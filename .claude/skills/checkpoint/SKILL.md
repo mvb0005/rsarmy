@@ -50,6 +50,9 @@ kubectl config current-context                        # must be minikube
 - Root repo: `git add` the specific paths you changed; check `git status` for files the user is editing and ask before
   including them. Server sub-repos commit separately on their `rsarmy` branch (`/engine-change`).
 - Message: imperative summary line, a body saying *why*, and the session's attribution trailer.
-- Don't push and don't open PRs unless the user asks.
+- Push the branch (`git push -u origin <branch>`). If the work is **verified** (tests pass and the feature was sanity-checked
+  for real), merge it now: `git switch main && git merge --ff-only <branch>` (plain `git merge` if ff isn't possible),
+  `git push origin main`, `git branch -d <branch>`. The user wants this without being asked. Never force-push `main`.
+  If it isn't verified yet, leave it on the branch and say what's missing.
 
 Finish by telling the user what's verified, what's not, and anything that needs them (an MBP test, a decision).

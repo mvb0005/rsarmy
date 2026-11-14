@@ -21,7 +21,8 @@ become skills after their first real run, when the steps are known rather than g
 - The project hook `.claude/hooks/guard-cluster.py` blocks minikube/kubectl/docker commands that could hit
   MTG. If it blocks something legitimate, fix the command (add the explicit target) rather than the hook. If
   the hook is genuinely wrong, update it **and** `.claude/hooks/test_guard_cluster.py` together.
-- Anything outward-facing (Windows firewall, Tailscale settings, pushing to GitHub, forking upstream) needs the user's OK first.
+- Anything outward-facing (Windows firewall, Tailscale settings, making a repo public, forking upstream) needs the user's OK
+  first. Pushing to our private `mvb0005/rsarmy` does not (see Commits).
 
 ## Shell scripts (`scripts/`)
 - `#!/usr/bin/env bash` + `set -euo pipefail`; a usage comment at the top; `cd "$(dirname "$0")/.."`.
@@ -62,7 +63,9 @@ become skills after their first real run, when the steps are known rather than g
 
 ## Commits
 - Feature branch, imperative subject, a body that says why, and the attribution trailer the session provides.
-- Commit at checkpoints. Never push or open PRs unless asked. Don't sweep the user's in-progress files into your
+- Commit at checkpoints, push the branch often (`git push -u origin <branch>`), and **merge into `main` as soon as it's
+  ready**: tests pass and the feature has been sanity-checked for real (e.g. deployed and verified). Fast-forward when possible,
+  push `main`, delete the merged branch. Never force-push `main`. Don't sweep the user's in-progress files into your
   commits without asking (check `git status`).
 - Server sub-repo commits are prefixed `rsarmy:`, and their heads are recorded in `pins.lock` (`<repo>_rsarmy=<sha>`).
 
