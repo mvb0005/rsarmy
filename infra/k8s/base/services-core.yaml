@@ -10,6 +10,12 @@ spec:
     metadata: {labels: {app: login}}
     spec:
       enableServiceLinks: false
+      initContainers:
+        - name: wait-db
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [wait-db]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
       containers:
         - name: login
           image: rsarmy/engine
@@ -40,6 +46,12 @@ spec:
     metadata: {labels: {app: friend}}
     spec:
       enableServiceLinks: false
+      initContainers:
+        - name: wait-db
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [wait-db]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
       containers:
         - name: friend
           image: rsarmy/engine
@@ -70,6 +82,12 @@ spec:
     metadata: {labels: {app: logger}}
     spec:
       enableServiceLinks: false
+      initContainers:
+        - name: wait-db
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [wait-db]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
       containers:
         - name: logger
           image: rsarmy/engine

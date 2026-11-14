@@ -26,3 +26,38 @@ Append-only. Format: date, decision, why, how to reverse.
 
 ## 2026-11-14: Measure before rewriting the server in Rust
 - Why: the expected bottleneck is the per-world tick. Engine-TS's actual limits are unknown until phase 1.
+
+## 2026-11-14: MBP access = minikube `--ports` bound to 127.0.0.1 + the Tailscale IP (not `--listen-address`)
+- Decision: `minikube start -p rsarmy --ports=127.0.0.1:8888:30888,100.123.76.47:8888:30888,...` (host:NodePort
+  for web 8888, game 43594, overseer 8899; see `scripts/up.sh`). The MBP uses the MagicDNS name
+  `mvb-desktop` (= 100.123.76.47, full `mvb-desktop.tail3aaeff.ts.net`); docker can only bind IPs, so the
+  bind uses the IP and URLs use the name.
+- Why: tested first with a throwaway container published on `100.123.76.47:18888`. It was reachable from
+  the MBP, with no Windows/Hyper-V firewall change needed (WSL `networkingMode=mirrored`). Unlike
+  `--listen-address=0.0.0.0`, this keeps the API server (8443) and SSH (22) of the rsarmy node on
+  loopback and off the LAN/tailnet. Cheaper and sturdier than a long-running `kubectl port-forward`.
+- Costs: (1) the port list is fixed at cluster creation; changing it = `scripts/down.sh --delete` and
+  `scripts/up.sh` (DB lives on a PVC, so it's lost on delete; fine in phase 0). (2) If Tailscale isn't up
+  when the node container starts, docker can't bind the IP and the node won't start; `up.sh` checks for it.
+  If the Tailscale IP ever changes, recreate the cluster.
+- Reverse: recreate with a different `--ports`/`RSARMY_BIND`, or add a port-forward for extra ports.
+
+## 2026-11-14: Phase-0 boot findings (engine 274 @ 5522cd0c)
+- Timings (16-core WSL host): `npm install` ≈ 40 s; first boot packs the cache in ≈ 12 s (world ready
+  13 s after start); image build ≈ 65 s from scratch; a pod with the prepacked cache is ready in ≈ 4 s.
+  A world idles at ≈ 760 MiB RSS.
+- **The engine does not read `process.env` at runtime.** It reads only `data/config/world.json`. The
+  `NODE_ID`/`LOGIN_HOST`/... names exist only for a one-time migration of a legacy `.env` into
+  world.json (`migrateFromLegacyEnv`, `src/util/WorldConfig.ts`). Our container entrypoint
+  (`infra/docker/entrypoint.sh`) dumps the relevant env into `.env` and lets the engine generate
+  world.json, so we reuse the upstream name mapping instead of maintaining our own.
+- Kubernetes service links inject `LOGIN_PORT=tcp://…` (Service `login`), `DB_PORT=…` and so on, which
+  clobber the engine's config names. Every engine pod sets `enableServiceLinks: false`.
+- No Java is needed: the RuneScript compiler is the npm package `@lostcityrs/runescript`. The webclient
+  bundle ships prebuilt in `engine/public/client`, so the image doesn't need `webclient/`.
+- Metrics are on the management port: `:8898/prometheus` (not `/metrics`). The same port serves
+  `/setup`, which can rewrite world.json, so 8898 is never exposed outside the cluster.
+- npm 11 warns that the prisma/esbuild install scripts aren't allowlisted. The image uses
+  `npm ci --ignore-scripts=false`, and multiworld `prisma migrate deploy` against MariaDB 11.4 was verified.
+- DB: MariaDB 11.4 StatefulSet (multiworld prisma schema); the migration runs as a Job (`db-migrate`).
+  SQLite is only for local single-process dev.

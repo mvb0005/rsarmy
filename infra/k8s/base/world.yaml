@@ -38,6 +38,12 @@ spec:
     spec:
       enableServiceLinks: false
       terminationGracePeriodSeconds: 60   # SIGTERM -> World.rebootTimer(0) saves players
+      initContainers:
+        - name: wait-db
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [wait-db]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
       containers:
         - name: world
           image: rsarmy/engine

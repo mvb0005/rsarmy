@@ -28,5 +28,24 @@ case "$role" in
     friend)  exec $TSX src/friend.ts ;;
     logger)  exec $TSX src/logger.ts ;;
     migrate) exec $TSX tools/server/prisma-multi.ts migrate deploy ;;
+    # Init container: block until the DB answers AND the schema is migrated. Otherwise login's
+    # world_startup handler (resets account_login.logged_in for the node) fails silently and
+    # accounts stay "already logged in" after a world restart.
+    wait-db) exec node -e '
+        const mysql = require("mysql2/promise");
+        const e = process.env;
+        (async () => {
+            for (let i = 0; ; i++) {
+                try {
+                    const c = await mysql.createConnection({ host: e.DB_HOST, port: +(e.DB_PORT || 3306), user: e.DB_USER, password: e.DB_PASS, database: e.DB_NAME });
+                    await c.query("SELECT 1 FROM account_login LIMIT 1");
+                    await c.end();
+                    console.log("[rsarmy] db ready"); process.exit(0);
+                } catch (err) {
+                    if (i % 5 === 0) console.log("[rsarmy] waiting for db:", err.code || err.message);
+                    await new Promise(r => setTimeout(r, 2000));
+                }
+            }
+        })();' ;;
     *)       exec "$@" ;;
 esac

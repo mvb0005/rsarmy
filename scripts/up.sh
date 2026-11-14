@@ -16,7 +16,8 @@ PROFILE=rsarmy
 CTX=rsarmy
 NS=rsarmy
 OVERLAY=infra/k8s/overlays/dev
-TS_IP="${TS_IP:-100.123.76.47}"
+TS_IP="${TS_IP:-100.123.76.47}"        # docker binds IPs, not names
+TS_NAME="${TS_NAME:-mvb-desktop}"     # Tailscale MagicDNS name of this host, for URLs
 BIND="${RSARMY_BIND:-127.0.0.1,$TS_IP}"
 # host port : NodePort  (--ports is fixed at cluster creation; see docs/DECISIONS.md)
 PORT_MAP=(8888:30888 43594:30594 8899:30899)
@@ -47,7 +48,7 @@ if [[ "$status" != "Running/Running" ]]; then
     fi
     log "starting minikube profile $PROFILE (was: ${status:-absent}); publishing ${ports[*]}"
     # Flags only apply on first creation; on an existing stopped profile minikube reuses its config.
-    minikube start -p "$PROFILE" --driver=docker \
+    minikube start -p "$PROFILE" --driver=docker --container-runtime=docker \
         --cpus="${RSARMY_CPUS:-10}" --memory="${RSARMY_MEM:-24g}" --disk-size="${RSARMY_DISK:-60g}" \
         --ports="$(IFS=,; echo "${ports[*]}")"
     restore_ctx
@@ -68,12 +69,14 @@ else
 fi
 
 # ---------- 3. deploy ----------
+# Only restart if engine workloads were already running an older image (not on a fresh create).
+had_world=0; k get sts/world >/dev/null 2>&1 && had_world=1
 log "applying $OVERLAY"
 # Jobs are immutable; drop the old migration job so apply re-creates (and re-runs) it.
 kubectl --context "$CTX" get ns "$NS" >/dev/null 2>&1 && k delete job db-migrate --ignore-not-found --wait=true >/dev/null
 kubectl --context "$CTX" apply -k "$OVERLAY"
 
-if [[ "$IMAGE_CHANGED" == 1 ]]; then
+if [[ "$IMAGE_CHANGED" == 1 && "$had_world" == 1 ]]; then
     log "image changed: restarting engine workloads"
     k rollout restart deploy/login deploy/friend deploy/logger sts/world >/dev/null 2>&1 || true
 fi
@@ -90,5 +93,5 @@ k get pods -o wide
 IFS=',' read -ra ips <<<"$BIND"
 rc=0
 for ip in "${ips[@]}"; do scripts/check-access.sh "$ip" || rc=1; done
-log "webclient: http://$TS_IP:8888/rs2.cgi"
+log "webclient (from the MBP): http://$TS_NAME:8888/rs2.cgi"
 exit $rc
