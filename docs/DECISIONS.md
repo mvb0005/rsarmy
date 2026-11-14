@@ -92,3 +92,25 @@ Append-only. Format: date, decision, why, how to reverse.
   exits, since 1,000 bots without tick-time numbers would be flying blind.
 - Why: a single bot doesn't depend on benchmarks, and working bots are the user's focus.
 - Reverse: free; it's scheduling.
+
+## 2026-11-14: Main world `world-0` runs `production=true`; bots share it
+- Decision (user): uptime first on the main world, and bots live on the same world, so `::spectate` can watch them.
+  `engine.env`: `NODE_PRODUCTION=true`, `NODE_RATELIMIT_ADDRESS_LOGIN=0`, `NODE_RATELIMIT_DEVICE_LOGIN=0` (all bots share
+  one IP), `NODE_DEBUG=true` (kept).
+- What production changes (verified in source): script errors log out the player / remove the NPC (`ScriptRunner.ts`);
+  Prometheus cycle histograms are observed (`World.ts:477`); live reload is off; **staff comes from the DB**. Without
+  production, `LoginThread.ts:49` forces level 4 on *every* login. Mod commands (`kick/ban/mute/teleto/setvis/broadcast`)
+  turn on; dev cheats (`~debugproc`, `::speed`, `::fly`, `::reload`) turn off.
+- Bots need `::tele` (staff 2) and `::give` (staff 3): engine `rsarmy` 4757ce4e auto-registers usernames that fully match
+  `RSARMY_BOT_PATTERN` (`^bot[0-9]+$`) at `RSARMY_BOT_STAFF_LEVEL` (3). Existing bot accounts were UPDATEd by hand.
+- Why `NODE_DEBUG=true`: with `debug=false` the client's IdleTimer packet forces an idle logout (`IdleTimerHandler.ts`),
+  which kicks an AFK spectator. Cost: random events can fire for everyone (`PlayerOps` AFK_EVENT is `debug || staff<2`).
+- Costs: bot load and bot bugs share the main world's tick. Revisit (a separate non-production bot world) if tick
+  time at N bots threatens the 600 ms budget.
+
+## 2026-11-14: `::spectate <name>` mirrors a player's packet stream (engine `rsarmy` 359579e1)
+- The watcher's socket receives the target's server→client stream byte for byte (opcode byte re-encrypted per ISAAC), so
+  the stock webclient renders it exactly as the target sees it. The watcher's own output is muted, its input dropped except
+  cheats, and it is hidden (vis 2). Attach/detach runs a full resync, plus a replay cache for client-side UI state the server
+  doesn't track (component text/models, tutorial chat, hint arrow). Same world only. Tested locally with two headless Chromiums.
+- Rejected: an invisible follower (no inventory/interfaces/chat) and a second login (the login server allows one session per account).

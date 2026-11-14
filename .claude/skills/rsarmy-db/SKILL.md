@@ -21,7 +21,10 @@ scripts/db.sh < some.sql
 | 3 | admin (`setvar` and other economy-destructive commands; can walk into unallocated zones) |
 | 4 | developer: all commands incl. `~debugproc`, **only when `production=false`** (our worlds) |
 
-Make the user's account a developer. Accounts exist only after first login (`website.registration=false` auto-creates them):
+**The DB level counts on `world-0`, which runs `production=true` (since 2026-11-14).** On a `production=false` world it's
+ignored: `src/server/login/LoginThread.ts:49-51` forces level 4 on every login. Bot accounts (`^bot[0-9]+$`) are
+auto-registered at 3 (`RSARMY_BOT_PATTERN` / `RSARMY_BOT_STAFF_LEVEL` in `infra/k8s/base/engine.env`), so only humans and
+pre-existing bots need a manual UPDATE. Accounts exist only after first login (`website.registration=false` auto-creates them):
 ```bash
 scripts/db.sh -e "UPDATE account SET staffmodlevel=4 WHERE username='<name>'; SELECT username, staffmodlevel FROM account WHERE username='<name>'"
 ```
