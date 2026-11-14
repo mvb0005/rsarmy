@@ -75,6 +75,11 @@ impl Out {
     /// Like the real client: walk next to the loc (server paths when NODE_CLIENT_ROUTEFINDER=false), then op it.
     /// `approach`: engine-verified tile to stand on (forceapproach-aware); defaults to the loc tile (server moves near).
     pub fn op_loc(&mut self, op: u8, id: u16, x: i32, z: i32, run: bool) { self.op_loc_from(op, id, x, z, (x, z), run) }
+    /// OPLOCn alone (no walk): for a player already on the approach tile (the crafter at its altar)
+    pub fn op_loc_here(&mut self, op: u8, id: u16, x: i32, z: i32) {
+        let opcode = match op { 1 => prot::client::OPLOC1, 2 => prot::client::OPLOC2, 3 => prot::client::OPLOC3, 4 => prot::client::OPLOC4, _ => prot::client::OPLOC5 };
+        self.send(opcode, 6, &Self::p2s(&[x, z, id as i32]));
+    }
     pub fn op_loc_from(&mut self, op: u8, id: u16, x: i32, z: i32, approach: (i32, i32), run: bool) {
         self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(approach.0, approach.1, run));
         let opcode = match op { 1 => prot::client::OPLOC1, 2 => prot::client::OPLOC2, 3 => prot::client::OPLOC3, 4 => prot::client::OPLOC4, _ => prot::client::OPLOC5 };

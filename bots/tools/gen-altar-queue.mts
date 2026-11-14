@@ -57,8 +57,12 @@ const sweep = (p: P) => { let a = Math.atan2(p[1] - cz, p[0] - cx) - a0; while (
 // the stone. Only tile 0 (beside the crafter, on its own side, toward the portal) is in ring 1; the spiral starts at ring 2.
 const TILE0: P = [CRAFTER[0], CRAFTER[1] - 1];
 const tiles: P[] = [TILE0];
+// each ring starts straight south of the crafter (in line behind tile 0, toward the portal) and runs east, north, west
 for (const r of [2, 3, 4]) {
-    tiles.push(...ring(r).filter(p => dist.has(key(p)) && key(p) !== key(CRAFTER)).sort((a, b) => sweep(a) - sweep(b)));
+    const start: P = [CRAFTER[0], CRAFTER[1] - r];
+    const s0 = Math.atan2(start[1] - cz, start[0] - cx);
+    const sw = (p: P) => { let a = Math.atan2(p[1] - cz, p[0] - cx) - s0; while (a < -1e-9) a += 2 * Math.PI; return a; };
+    tiles.push(...ring(r).filter(p => dist.has(key(p)) && key(p) !== key(CRAFTER)).sort((a, b) => sw(a) - sw(b)));
 }
 const gaps = tiles.slice(1).filter((p, i) => Math.max(Math.abs(p[0] - tiles[i][0]), Math.abs(p[1] - tiles[i][1])) > 1).length;
 console.log(`spiral: ${tiles.length} tiles, ${gaps} non-adjacent steps (blocked tiles skipped)`);

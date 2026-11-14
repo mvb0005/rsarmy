@@ -133,8 +133,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // craft the instant essence lands (this frame came right after the server's tick: the click makes the
                 // very next one), not on the next think
                 if job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && w.region() == swarm::world::Region::AirAltar && !exec.busy() {
+                    // the click itself goes out now; the exec action (whose first send waits for 1.2 s standing still) is
+                    // only the fallback, and it ends as soon as the essence is gone
+                    ss.out.op_loc_here(1, LOC_AIR_ALTAR.0, LOC_AIR_ALTAR.1, LOC_AIR_ALTAR.2);
                     exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
-                    let _ = exec.tick(&w, &mut ss.out);
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     sh.lock().unwrap().main.ess_landed = Some(Instant::now());
                 }
