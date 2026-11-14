@@ -19,7 +19,7 @@ scripts/db.sh < some.sql
 | 0 | player |
 | 2 | moderator (cheat commands get logged) |
 | 3 | admin (`setvar` and other economy-destructive commands; can walk into unallocated zones) |
-| 4 | developer: all commands incl. `~debugproc`, **only when `production=false`** (our worlds) |
+| 4 | developer: all commands incl. `~debugproc`, **only when `production=false`** (not world-0, which is production) |
 
 **The DB level counts on `world-0`, which runs `production=true` (since 2026-11-14).** On a `production=false` world it's
 ignored: `src/server/login/LoginThread.ts:49-51` forces level 4 on every login. Bot accounts (`^bot[0-9]+$`) are
