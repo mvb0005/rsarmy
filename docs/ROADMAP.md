@@ -21,6 +21,9 @@ before containerizing.
 - [x] Verify the MTG cluster is still healthy after everything (`minikube profile list`).
 - **Exit:** from a clean `minikube delete -p rsarmy`, running `scripts/up.sh` brings up a world. The user logs in
   from the MBP browser via the Tailscale IP, `scripts/check-access.sh` passes, and the MTG profile is untouched.
+- **Exit met 2026-11-14.** `minikube delete -p rsarmy` → `scripts/up.sh` → world up in 2m37s (re-run 15 s, idempotent).
+  `mvb` logged in from the MBP browser via `mvb-desktop:8888`; from the MBP, web returned 200 and `nc mvb-desktop 43594`
+  succeeded. MTG profile `minikube` OK throughout, context left on `minikube`.
 
 ## Phase 1: measurement harness
 - [ ] Expose `cycleStats` (per-phase tick ms) as Prometheus or JSON from the engine.
