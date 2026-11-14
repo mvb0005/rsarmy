@@ -56,7 +56,9 @@ pub mod stage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Member { pub name: String, pub job: Job, pub stage: u8 }
+pub struct Member { pub name: String, pub job: Job, pub stage: u8,
+    /// recycled (stranded / broke): logged out for good, replaced by a fresh account
+    #[serde(default)] pub retired: bool }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
@@ -103,6 +105,8 @@ pub struct Shared {
     /// the ferry's own trade desk (haulers → ferry, outside the ruins)
     pub ferry_q: TradeQ,
     pub bank_q: TradeQ,
+    /// fresh members waiting for main() to start their session
+    pub spawn_q: Vec<String>,
     /// the BankFerry currently holding the Falador bank desk
     pub bank_owner: Option<String>,
     pub events: VecDeque<String>,
@@ -152,7 +156,21 @@ impl Shared {
     pub fn desk_owner(&self, d: Desk) -> Option<String> {
         match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone() }
     }
-    pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j).count() }
+    pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
+    pub fn is_retired(&self, name: &str) -> bool { self.roster.iter().any(|m| m.name == name && m.retired) }
+    /// Recycle a member that can't work any more: retire it and enlist a fresh account (tutorial → quest → job).
+    pub fn retire(&mut self, name: &str, why: &str) {
+        let Some(m) = self.roster.iter_mut().find(|m| m.name == name && !m.retired) else { return };
+        if m.job == Job::Crafter { return; }
+        m.retired = true;
+        let fresh = names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n)).unwrap_or_else(|| format!("Geode{}", self.roster.len()));
+        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false });
+        self.spawn_q.push(fresh.clone());
+        if self.bank_owner.as_deref() == Some(name) { self.bank_owner = None; }
+        self.parked.remove(name);
+        self.save_roster();
+        self.event(format!("{name}: recycled ({why}); enlisting {fresh}"));
+    }
 
     /// Reload the last 3 h of crafter xp samples (written by previous runs).
     pub fn load_samples(&mut self) {
@@ -189,7 +207,7 @@ impl Shared {
                 match (at(hi), at(lo)) { (Some(a), Some(b)) => (a.saturating_sub(b)) as f64, _ => 0.0 }
             }).collect()
         };
-        let bots: Vec<serde_json::Value> = self.roster.iter().map(|m| {
+        let bots: Vec<serde_json::Value> = self.roster.iter().filter(|m| !m.retired).map(|m| {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
@@ -639,7 +657,10 @@ impl TradeCtl {
 pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
     let mut s = sh.lock().unwrap();
     let q = s.desk(desk);
-    if !q.queue.contains(&name.to_string()) && q.current.as_deref() != Some(name) { q.queue.push_back(name.into()); }
+    // only queue with something to hand over (right after our trade the role loop still calls us for a few seconds:
+    // re-queueing empty-handed would make the desk wait 12 s on a partner who never asks)
+    let holding = w.inv.count(desk_item(desk)) > 0;
+    if holding && !q.queue.contains(&name.to_string()) && q.current.as_deref() != Some(name) { q.queue.push_back(name.into()); }
     if q.current.as_deref() != Some(name) { tc.turn = false; return; }
     if !tc.turn { *tc = TradeCtl { turn: true, seen: tc.seen, ..Default::default() }; } // our turn: request right away
     let owner = s.desk_owner(desk).unwrap_or_default();
@@ -778,11 +799,15 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
     }
 }
 
-pub fn names() -> Vec<&'static str> {
-    vec!["Runelord", "Pebble", "Flint", "Shale", "Cobble", "Quartz", "Basalt", "Gneiss", "Slate", "Grit", "Marble", "Jasper",
+/// Account names in order: the mineral list, then Geode001… for replacements.
+pub fn names() -> Vec<String> {
+    let mut v: Vec<String> = BASE_NAMES.iter().map(|s| s.to_string()).collect();
+    v.extend((1..=999).map(|n| format!("Geode{n:03}")));
+    v
+}
+const BASE_NAMES: [&str; 60] = ["Runelord", "Pebble", "Flint", "Shale", "Cobble", "Quartz", "Basalt", "Gneiss", "Slate", "Grit", "Marble", "Jasper",
          "Onyx", "Garnet", "Agate", "Chert", "Mica", "Pumice", "Gabbro", "Talc", "Scoria", "Obsidia", "Feldspar", "Dolomite", "Tuff",
          "Beryl", "Topaz", "Opalis", "Zircon", "Galena", "Pyrite", "Hematite", "Calcite", "Fluorite", "Bauxite", "Cinnabar",
          "Malachite", "Azurite", "Rhodonite", "Sodalite", "Olivine", "Spinel", "Tourmaline", "Peridot", "Coral", "Amber", "Jet",
          "Lapis", "Turquois", "Iolite", "Kyanite", "Larimar", "Prehnite", "Sunstone", "Moonstone", "Bloodstn", "Tigereye",
-         "Cuprite", "Barite", "Gypsum"]
-}
+         "Cuprite", "Barite", "Gypsum"];

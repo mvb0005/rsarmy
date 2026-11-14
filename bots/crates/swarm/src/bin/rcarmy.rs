@@ -42,10 +42,10 @@ fn args() -> Result<Args> {
 fn load_roster(path: &str, runners: usize) -> Vec<Member> {
     let mut roster: Vec<Member> = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let names = army::names();
-    if roster.is_empty() { roster.push(Member { name: names[0].into(), job: Job::Crafter, stage: army::stage::TUTORIAL }); }
+    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false }); }
     let mut i = 1;
-    while roster.iter().filter(|m| m.job != Job::Crafter).count() < runners && i < names.len() {
-        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].into(), job: Job::Runner, stage: army::stage::TUTORIAL }); }
+    while roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).count() < runners && i < names.len() {
+        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false }); }
         i += 1;
     }
     roster
@@ -55,7 +55,7 @@ type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 
 async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) {
     loop {
-        if sh.lock().unwrap().shutdown { return; }
+        if sh.lock().unwrap().shutdown || sh.lock().unwrap().is_retired(&name) { return; }
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
@@ -95,6 +95,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let mut ev = swarm::events::EventCtl::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
+    let mut anchor: Option<(i32, i32, Instant)> = None;
     let mut pos_hist: std::collections::VecDeque<Option<(i32, i32, u8)>> = Default::default();
     loop {
         tokio::select! {
@@ -128,7 +129,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
             }
             _ = think.tick() => {
-                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name), s.shutdown) };
+                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name) || s.is_retired(name), s.shutdown) };
                 if paused || shutdown {
                     // log out like a player (the server saves immediately and the account can log straight back in)
                     ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
@@ -140,6 +141,15 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                // stranded: 10 min on the surface without moving 15 tiles, away from every place the army works
+                if let Some((x, z, _)) = w.pos() {
+                    if anchor.is_none_or(|(ax, az, _): (i32, i32, Instant)| (ax - x).abs().max((az - z).abs()) > 15) { anchor = Some((x, z, Instant::now())); }
+                    let work = [army::FAL_BANK, army::VAR_BANK, (3253, 3401), (2983, 3288), (3105, 3162), (3222, 3222), (3208, 3214), (3093, 3243), (3210, 3246), (3231, 3204)]
+                        .iter().any(|p| w.dist(p.0, p.1) <= 20);
+                    if job != Job::Crafter && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
+                        sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}"));
+                    }
+                }
                 job = member.job;
                 if job == Job::Ferry && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface {
                     sh.lock().unwrap().set_job(name, Job::Runner); job = Job::Runner; // lost the talisman: back to hauling
@@ -207,8 +217,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                         consecutive_fails += 1;
                         if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
                         if broke >= 2 {
-                            sh.lock().unwrap().event(format!("{name}: broke (no pickaxe, no coins, empty bank); parking"));
-                            sh.lock().unwrap().parked.insert(name.to_string());
+                            sh.lock().unwrap().retire(name, "broke: no pickaxe, no coins, empty bank");
                         }
                         backoff_until = Instant::now() + Duration::from_secs(2);
                         {
@@ -327,10 +336,17 @@ async fn main() -> Result<()> {
     }
     // staggered logins (fresh registrations bcrypt synchronously on the login server)
     let mut handles = vec![];
-    for m in roster {
+    for m in roster.iter().filter(|m| !m.retired) {
         if sh.lock().unwrap().shutdown { break; }
         handles.push(tokio::spawn(bot(m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone())));
         tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    // replacements for recycled members
+    loop {
+        let (fresh, shutdown) = { let mut s = sh.lock().unwrap(); (std::mem::take(&mut s.spawn_q), s.shutdown) };
+        if shutdown { break; }
+        for n in fresh { handles.push(tokio::spawn(bot(n, ep.clone(), sh.clone(), routes.clone(), appr.clone()))); }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for h in handles { let _ = h.await; }
     Ok(())
