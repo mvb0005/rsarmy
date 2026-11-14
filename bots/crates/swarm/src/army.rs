@@ -108,6 +108,10 @@ pub struct MainStats {
 pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pub since: Option<Instant>, pub picked: Option<Instant>,
     /// phase timing of the current trade (s after pick): desk's first request / window open
     pub t_req: Option<f32>, pub t_open: Option<f32>,
+    /// failed trades (window closed without the load) in a row: desk-wide, and per partner; benched partners
+    pub fails_row: u32, pub partner_fails: HashMap<String, u32>, pub benched: HashMap<String, Instant>,
+    /// a window with the current partner was open on the last think
+    pub was_open: bool,
     /// latest "<name>:tradereq:" the crafter saw: (name, when)
     pub req: Option<(String, Instant)> }
 
@@ -734,6 +738,12 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
 /// set once at startup from routes.json "_altar_queue"
 pub static ALTAR_QUEUE: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
 
+/// Post to the status TUI (scripts/show say), detached: the army's alarms reach the user, not just the log.
+pub fn show_say(msg: &str, level: &str) {
+    let _ = std::process::Command::new("scripts/show").args(["say", &format!("RC army: {msg}"), level])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+}
+
 /// free slots a miner leaves: a hauler's load must fit the ferry (27 = 28 minus its talisman)
 fn keep_free(w: &World) -> usize { if w.has(AIR_TALISMAN) { 0 } else { 1 } }
 
@@ -935,10 +945,35 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     };
     if s.desk(desk).current.is_none() {
         while let Some(n) = s.desk(desk).queue.pop_front() {
+            if s.desk(desk).benched.get(&n).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue; }
             if s.live.get(&n).is_some_and(|l| l.online && here(l)) { let q = s.desk(desk); q.current = Some(n); q.since = Some(Instant::now()); q.picked = q.since; tc.ess_before = w.inv.count(ESSENCE); tc.requested = None; break; }
         }
     }
     let Some(partner) = s.desk(desk).current.clone() else { return };
+    // a window with this partner closed without the load arriving: a failed trade. Panic on repeats.
+    {
+        let open = in_trade(w);
+        let q = s.desk(desk);
+        if q.was_open && !open && q.current.as_deref() == Some(partner.as_str()) {
+            q.fails_row += 1;
+            let pf = { let e = q.partner_fails.entry(partner.clone()).or_insert(0); *e += 1; *e };
+            let (desk_fails, bench) = (q.fails_row, pf >= 3);
+            q.was_open = false;
+            if bench {
+                q.partner_fails.remove(&partner); q.benched.insert(partner.clone(), Instant::now()); q.current = None; q.queue.retain(|n| n != &partner);
+                s.event(format!("PANIC: {desk:?} desk: trade with {partner} failed 3x in a row; benching it 60 s"));
+                show_say(&format!("{desk:?} desk: trades with {partner} failing; benched 60 s"), "warn");
+            }
+            if desk_fails >= 5 {
+                let q = s.desk(desk); q.fails_row = 0; q.current = None; q.queue.clear();
+                s.event(format!("PANIC: {desk:?} desk: 5 failed trades in a row; resetting the desk"));
+                show_say(&format!("{desk:?} desk: 5 failed trades in a row; desk reset"), "error");
+                drop(s); out.close_modal(); *tc = TradeCtl::default(); return;
+            }
+            if bench { drop(s); out.close_modal(); return; }
+        }
+        s.desk(desk).was_open = open;
+    }
     if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; let q = s.desk(desk); if q.t_open.is_none() { q.t_open = q.picked.map(|t| t.elapsed().as_secs_f32()); } } // progress: the timeout only covers "partner never showed"
     if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
         s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing"));
@@ -973,9 +1008,13 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             if desk == Desk::Crafter {
                 // we request. Crafting ends with p_delay(3) and the server DROPS a delayed player's ops (OpPlayerHandler):
                 // ask once the delay is over (~1.5 s after the craft's xp arrives), re-ask every 1.8 s (3 ticks)
+                // A second op while the first is in flight restarts the interaction and kills the trade at the confirm
+                // screen: re-ask only when the first never ran ("Sending trade offer..." is the server's receipt).
                 let craft_delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
-                if craft_delay_over && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) && w.chat.is_none() {
-                    out.op_player_trade(pid); tc.requested = Some(Instant::now());
+                let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
+                let retry = match tc.requested { None => true, Some(t) => if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
+                if craft_delay_over && retry && w.chat.is_none() {
+                    out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq;
                     let mut s = sh.lock().unwrap(); let q = s.desk(desk); if q.t_req.is_none() { q.t_req = q.picked.map(|t| t.elapsed().as_secs_f32()); }
                 }
                 return;
@@ -998,6 +1037,7 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
         if desk == Desk::Rescue { s.talisman_debt = Some((p.clone(), Instant::now())); s.rescuer = None; }
         if desk == Desk::Return { s.talisman_debt = None; }
     }
+    { let q = s.desk(desk); q.fails_row = 0; q.was_open = false; if let Some(p) = q.current.clone() { q.partner_fails.remove(&p); } }
     if let Some(p) = s.desk(desk).current.take() {
         if let Some(l) = s.live.get_mut(&p) { l.trips += 1; l.ess_delivered += got as u64; }
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);

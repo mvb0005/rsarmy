@@ -46,11 +46,28 @@ const ring = (r: number): P[] => {
     }
     return out;
 };
-const tiles: P[] = [];
-for (const r of [1, 2]) {
-    const t = ring(r).filter(p => dist.has(key(p)) && key(p) !== key(CRAFTER)).sort((a, b) => dist.get(key(a))! - dist.get(key(b))!);
-    tiles.push(...t);
+// 1) the line from the crafter toward the portal (the entry tile 2841,4830, where everyone arrives): a shortest path
+const ENTRY: P = [2841, 4830];
+const line: P[] = [];
+for (let c = ENTRY; key(c) !== key(CRAFTER); ) {
+    line.unshift(c);
+    const d = dist.get(key(c))!;
+    let next: P | null = null;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const n: P = [c[0] + dx, c[1] + dz];
+        if (dist.get(key(n)) === d - 1 && stepOk(n, c)) { next = n; break; }
+    }
+    if (!next) break;
+    c = next;
 }
+// 2) then wrap around the outside of the altar (rings 2 and 3), starting from the portal end
+const fromEntry = new Map<string, number>([[key(ENTRY), 0]]);
+{ const q2: P[] = [ENTRY]; while (q2.length) { const c = q2.shift()!; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n: P = [c[0] + dx, c[1] + dz]; if (!dist.has(key(n)) || fromEntry.has(key(n))) continue; fromEntry.set(key(n), fromEntry.get(key(c))! + 1); q2.push(n); } } }
+const used = new Set([key(CRAFTER), ...line.map(key)]);
+const outside = [...ring(2), ...ring(3)].filter(p => dist.has(key(p)) && !used.has(key(p)))
+    .sort((a, b) => (fromEntry.get(key(a)) ?? 999) - (fromEntry.get(key(b)) ?? 999));
+const tiles: P[] = [...line, ...outside];
+console.log(`line to portal: ${line.map(key).join(' ')}`);
 console.log(`altar queue: ${tiles.length} tiles; first ${tiles.slice(0, 6).map(key).join(' ')}`);
 const rp = path.join(root, 'bots/data/routes.json');
 const routes = JSON.parse(fs.readFileSync(rp, 'utf8'));
