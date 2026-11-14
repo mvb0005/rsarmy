@@ -385,7 +385,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                 else if junk && !in_trade(w) { vec![Action::Drop { keep: if owe { vec![AIR_RUNE, ESSENCE, AIR_TALISMAN] } else { vec![AIR_RUNE, ESSENCE] } }] }
                 // stand on the altar's approach tile: crafting needs no walk, and runners (who arrive on the entry tile
                 // 2841,4830) never share our tile, which breaks player-to-player ops
-                else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 1 && w.main_if.is_none() { vec![Action::WalkNear(CRAFTER_SPOT.0, CRAFTER_SPOT.1, 1)] }
+                else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 0 && w.main_if.is_none() { vec![Action::WalkTo(CRAFTER_SPOT.0, CRAFTER_SPOT.1)] }
                 else { vec![] }
             }
             Region::Surface if w.inv.count(AIR_RUNE) >= 1000 && w.in_danger() => {
@@ -786,8 +786,8 @@ pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
 pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confirm: bool, ess_before: u32, answered: Option<Instant>, req_seq: u64,
     /// it's our turn at the desk (reset when the turn starts: the first request goes out immediately)
     turn: bool, offered: Option<Instant>, moved: Option<Instant>,
-    /// crafter desk: when we sent our request; partner: msg seq of the crafter's request we answered
-    requested: Option<Instant>, answered_seq: u64,
+    /// giver at the crafter desk: when we sent our request
+    requested: Option<Instant>,
     /// last time a trade window was open: a runner whose essence sits in the offer must not plan an exit
     pub seen: Option<Instant> }
 
@@ -848,11 +848,21 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
             // by then, so its op fires instantly). A second pending op on either side makes that player walk to the
             // other *after* the window opened, which closes it ("Other player declined trade").
             if desk == Desk::Crafter {
-                // the crafter asks us (it knows when its craft is done): answer each of its requests exactly once
-                let req = format!("{owner}:tradereq:");
-                if let Some(seq) = w.recent.iter().rev().find(|(_, m)| m.eq_ignore_ascii_case(&req)).map(|(s, _)| *s) {
-                    if seq > tc.answered_seq && seq > tc.req_seq && w.chat.is_none() { out.op_player_trade(main_pid); tc.answered_seq = seq; tc.last = Some(Instant::now()); }
+                // The giver asks; the crafter answers once without moving. So: stand on queue tile 0 (next to the
+                // crafter) first, ask only once the crafter's craft delay is over (p_delay(3): a delayed player can't
+                // accept), and re-ask only without the server's "Sending trade offer..." receipt (a second op in flight
+                // kills the trade at the confirm screen).
+                if let Some(&(x, z)) = ALTAR_QUEUE.get().and_then(|t| t.first()) {
+                    if w.dist(x, z) > 0 {
+                        if tc.moved.is_none_or(|t| t.elapsed() > Duration::from_millis(1200)) { out.move_click(x, z, false); tc.moved = Some(Instant::now()); }
+                        return;
+                    }
                 }
+                let delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
+                let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
+                let bounced = w.msg_since(tc.req_seq, "is busy at the moment");
+                let retry = match tc.requested { None => true, Some(t) => if bounced { t.elapsed() > Duration::from_millis(1200) } else if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
+                if delay_over && retry && w.chat.is_none() { out.op_player_trade(main_pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq; tc.last = tc.requested; }
                 return;
             }
             let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
@@ -1005,24 +1015,12 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); } }
         _ => {
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
-            if desk == Desk::Crafter {
-                // we request. Crafting ends with p_delay(3) and the server DROPS a delayed player's ops (OpPlayerHandler):
-                // ask once the delay is over (~1.5 s after the craft's xp arrives), re-ask every 1.8 s (3 ticks)
-                // A second op while the first is in flight restarts the interaction and kills the trade at the confirm
-                // screen: re-ask only when the first never ran ("Sending trade offer..." is the server's receipt).
-                let craft_delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
-                let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
-                let retry = match tc.requested { None => true, Some(t) => if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
-                if craft_delay_over && retry && w.chat.is_none() {
-                    out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq;
-                    let mut s = sh.lock().unwrap(); let q = s.desk(desk); if q.t_req.is_none() { q.t_req = q.picked.map(|t| t.elapsed().as_secs_f32()); }
-                }
-                return;
-            }
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
+            // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
+            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
             if let Some((who, at)) = req {
-                if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) {
+                if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) && delay_over {
                     out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now());
                 }
             }
