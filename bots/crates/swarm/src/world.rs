@@ -23,6 +23,12 @@ pub struct World {
     pub trade_mine: Inv,
     pub trade_other: Inv,
     pub bank: Inv,
+    /// worn equipment (wornitems:wear)
+    pub worn: Inv,
+    /// the bank has been opened this session (so `bank` holds real counts)
+    pub bank_seen: bool,
+    /// IF_SETOBJECT: component → obj shown in it (strange box shapes)
+    pub if_objects: std::collections::HashMap<u16, u16>,
     pub tutorial: bool,
     /// messages since the last drain, and a monotonic counter for "message since step start" checks
     pub messages: Vec<String>,
@@ -65,9 +71,10 @@ impl World {
             prot::server::UPDATE_STAT => { let mut b = b(); let stat = b.g1(); let xp = b.g4() as u32; let lvl = b.g1(); self.stats.insert(stat, (xp, lvl)); }
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
             prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); }
+            prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
             prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); }
             prot::server::IF_OPENMAIN => { self.main_if = Some(b().g2()); self.side_if = None; }
-            prot::server::IF_OPENMAIN_SIDE => { let mut b = b(); self.main_if = Some(b.g2()); self.side_if = Some(b.g2()); }
+            prot::server::IF_OPENMAIN_SIDE => { let mut b = b(); self.main_if = Some(b.g2()); self.side_if = Some(b.g2()); if self.main_if == Some(ids::IF_BANK) { self.bank_seen = true; } }
             prot::server::IF_CLOSE => { self.chat = None; self.main_if = None; self.side_if = None; }
             prot::server::LOGOUT => { self.logged_out = true; }
             _ => {}
@@ -79,11 +86,13 @@ impl World {
         self.trade_mine.apply_full(body, ids::COM_TRADEMAIN_INV);
         self.trade_other.apply_full(body, ids::COM_TRADEMAIN_OTHERINV);
         self.bank.apply_full(body, ids::COM_BANK_INV);
+        self.worn.apply_full(body, ids::COM_WORN);
     }
     fn inv_alias_partial(&mut self, body: &[u8]) {
         self.trade_mine.apply_partial(body, ids::COM_TRADEMAIN_INV);
         self.trade_other.apply_partial(body, ids::COM_TRADEMAIN_OTHERINV);
         self.bank.apply_partial(body, ids::COM_BANK_INV);
+        self.worn.apply_partial(body, ids::COM_WORN);
     }
 
     pub fn pos(&self) -> Option<(i32, i32, u8)> { self.me.pos }
@@ -91,6 +100,8 @@ impl World {
     pub fn level(&self, stat: u8) -> u8 { self.stats.get(&stat).map(|s| s.1).unwrap_or(1) }
     pub fn free_slots(&self) -> usize { 28usize.saturating_sub(self.inv.used()) }
     pub fn has(&self, obj: u16) -> bool { self.inv.count(obj) > 0 }
+    /// mining accepts a pickaxe in the inventory or wielded (pickaxe_checker.rs2)
+    pub fn has_pickaxe(&self) -> bool { self.has(ids::BRONZE_PICKAXE) || self.worn.count(ids::BRONZE_PICKAXE) > 0 }
     pub fn dist(&self, x: i32, z: i32) -> i32 { self.pos().map(|(px, pz, _)| (px - x).abs().max((pz - z).abs())).unwrap_or(9999) }
     pub fn msg_since(&self, seq: u64, needle: &str) -> bool { self.recent.iter().any(|(s, m)| *s > seq && m.contains(needle)) }
 

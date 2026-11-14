@@ -78,10 +78,15 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let mut w = World::default();
     let mut exec = Exec::new(routes, appr);
     let mut tc = TradeCtl::default();
+    let mut tr = TradeCtl::default(); // the ferry's own turn at the crafter's desk (tc is its desk at the ruins)
+    let mut trade_open_seq: Option<u64> = None; // msg_seq when a trade window opened (to tell completed from declined)
+    let mut last_wield = Instant::now();
+    let mut trade_closed_at: Option<Instant> = None;
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut think = tokio::time::interval(Duration::from_millis(300));
     let mut rbuf = vec![0u8; 32768];
     let mut ess_prev = 0u32;
+    let mut notes_prev = 0u32;
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
@@ -110,6 +115,17 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 if job == Job::Crafter && ess > ess_prev && trading { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter); }
                 if job == Job::Ferry && ess > ess_prev && ferrying && w.region() == swarm::world::Region::Surface { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Ferry); }
                 ess_prev = ess;
+                let notes = w.inv.count(swarm::ids::ESSENCE_NOTE);
+                if job == Job::BankFerry && notes > notes_prev {
+                    let owner = { let s = sh.lock().unwrap(); s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
+                    if owner { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Bank); }
+                }
+                notes_prev = notes;
+                // tick-perfect trading: frames arrive right after the server's tick; think now (not up to 300 ms later)
+                // so our reply lands in the very next tick's input
+                if job != Job::Runner || army::in_trade(&w) || w.messages.iter().any(|m| m.contains(":tradereq:") || m.contains("busy at the moment")) {
+                    think.reset_immediately();
+                }
             }
             _ = think.tick() => {
                 let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name), s.shutdown) };
@@ -128,20 +144,61 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 if job == Job::Ferry && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface {
                     sh.lock().unwrap().set_job(name, Job::Runner); job = Job::Runner; // lost the talisman: back to hauling
                 }
-                // appoint a ferry when talisman-less haulers exist: the first talisman holder near the ruins
-                if job == Job::Runner && member.stage == army::stage::DONE && w.has(swarm::ids::AIR_TALISMAN) && !exec.busy()
-                    && (w.region() == swarm::world::Region::AirAltar || w.dist(army::FERRY_SPOT.0, army::FERRY_SPOT.1) <= 6) && w.inv.count(ESSENCE) == 0 {
+                // bank pipeline: after the quest, talisman holders ferry (up to MAX_BANK_FERRIES), everyone else mines.
+                // A talisman holder switches once its current load is delivered; a hauler switches right away.
+                if member.stage == army::stage::DONE && !army::in_trade(&w) && !w.has(swarm::ids::ESSENCE_NOTE) {
+                    let tal = w.has(swarm::ids::AIR_TALISMAN);
                     let mut s = sh.lock().unwrap();
-                    if s.ferry().is_none() && s.hauler_count() >= 2 { s.set_job(name, Job::Ferry); job = Job::Ferry; }
+                    let want = match job {
+                        Job::Runner | Job::Ferry if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < army::MAX_BANK_FERRIES { Job::BankFerry } else { Job::Miner }),
+                        Job::Runner | Job::Ferry if !tal => Some(Job::Miner),
+                        Job::BankFerry if !tal && w.region() == swarm::world::Region::Surface => Some(Job::Miner),
+                        _ => None,
+                    };
+                    if let Some(j) = want { s.set_job(name, j); job = j; exec.set(vec![]); }
+                }
+                // trade requests first, so a desk answers on this think (not the next)
+                for m in &w.messages {
+                    if let Some(who) = m.strip_suffix(":tradereq:") {
+                        if job == Job::Crafter { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::BankFerry { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); } }
+                    }
+                }
+                // a trade window closed without "Accepted trade.": record who closed it and what they were doing
+                // ("Accepted trade." can land a frame after the close: judge 1 s later)
+                match (army::in_trade(&w), trade_open_seq) {
+                    (true, None) => { trade_open_seq = Some(w.msg_seq); trade_closed_at = None; }
+                    (true, Some(_)) => trade_closed_at = None,
+                    (false, Some(_)) if trade_closed_at.is_none() => trade_closed_at = Some(Instant::now()),
+                    (false, Some(seq)) if trade_closed_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) => {
+                        trade_open_seq = None; trade_closed_at = None;
+                        if !w.msg_since(seq, "Accepted trade") {
+                            let why = if w.msg_since(seq, "declined") { "partner closed it" } else { "we closed it" };
+                            sh.lock().unwrap().event(format!("{name}: trade aborted ({why}; exec {}, region {:?})", exec.label(), w.region()));
+                        }
+                    }
+                    _ => {}
+                }
+                // nothing but the trade loop may send packets while a trade window is open: any walk/op closes it
+                if army::in_trade(&w) && exec.busy() {
+                    sh.lock().unwrap().event(format!("{name}: cancelling '{}' (trade window open)", exec.label()));
+                    exec.set(vec![]);
+                }
+                // wield the pickaxe: mining works with it worn, and it frees the 28th slot (27 essence + talisman)
+                if member.stage == army::stage::DONE && w.has(swarm::ids::BRONZE_PICKAXE) && !army::in_trade(&w) && w.chat.is_none() && last_wield.elapsed() > Duration::from_secs(3) {
+                    if let Some(slot) = w.inv.first_slot(swarm::ids::BRONZE_PICKAXE) { ss.out.wield_slot(swarm::ids::BRONZE_PICKAXE, slot); last_wield = Instant::now(); }
                 }
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
-                let on_stage = ev.mime_tick(&w, &mut ss.out);
+                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out));
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { exec.set(p); }
                 }
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
-                if !on_stage && !exec.busy() && Instant::now() >= backoff_until {
+                // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
+                let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w);
+                if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent {
                     let p = army::plan(&member, &w, &exec.routes);
                     if !p.is_empty() { exec.set(p); }
                 }
@@ -173,8 +230,17 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                     last_dismiss = Instant::now();
                 }
                 // role loops when the planner has nothing generic to do
+                if job == Job::Crafter {
+                    let starving = sh.lock().unwrap().bank_owner.is_some();
+                    army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
+                }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
-                else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
+                else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
+                else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
+                else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4
+                    && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) {
+                    if sh.lock().unwrap().bank_owner.is_some() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Bank); } // miner → bank desk
+                }
                 else if !exec.busy() && w.region() == swarm::world::Region::AirAltar && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Crafter);
                 } else if !exec.busy() && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface
@@ -193,10 +259,6 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();
                 for m in msgs {
-                    if let Some(who) = m.strip_suffix(":tradereq:") {
-                        if job == Job::Crafter { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
-                        if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
-                    }
                     if (job == Job::Crafter || w.region() == swarm::world::Region::AirAltar) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
                     if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?})", w.pos())); }
                     if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
@@ -229,6 +291,7 @@ async fn main() -> Result<()> {
     let roster = load_roster(&a.roster, a.runners);
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
     sh.lock().unwrap().save_roster();
+    { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples(); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
 

@@ -95,6 +95,10 @@ impl Out {
     pub fn drop_slot(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD5, prot::client_len::OPHELD5, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
     /// INV_BUTTON4 = "Offer-All" on the trade side inventory (trade.rs2 [inv_button4,tradeside:inv]).
     pub fn trade_offer_all(&mut self, obj: u16, slot: usize) { self.send(prot::client::INV_BUTTON4, prot::client_len::INV_BUTTON4, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_TRADESIDE_INV as i32])); }
+    /// OPHELD1 on an inventory item ("Open" on a strange box)
+    pub fn op_held1(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD1, prot::client_len::OPHELD1, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
+    /// OPHELD2 on an inventory item: "Wield" for weapons/pickaxes (iop2).
+    pub fn wield_slot(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD2, prot::client_len::OPHELD2, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
     pub fn logout(&mut self) { self.if_button(crate::ids::COM_LOGOUT); }
     pub fn inv_button(&mut self, op: u8, obj: u16, slot: usize, com: u16) {
         let opcode = match op { 1 => prot::client::INV_BUTTON1, 2 => prot::client::INV_BUTTON2, 3 => prot::client::INV_BUTTON3, 4 => prot::client::INV_BUTTON4, _ => prot::client::INV_BUTTON5 };

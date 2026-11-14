@@ -19,6 +19,34 @@ pub const IF_MIME_EMOTES: u16 = 6543;
 /// mime npc anims in content order (macro_event_mime.rs2 %npc_int 0..7) → button macro_mime_emotes:com_(2+i)
 pub const MIME_ANIMS: [u16; 8] = [860, 857, 861, 866, 1130, 1129, 1128, 1131];
 pub const COM_MIME_FIRST: u16 = 6546;
+/// Strange box (macro_event_strange_box.rs2): an untradeable, undroppable box that replicates until solved.
+/// Open it (opheld1) → macro_cube shows 3 shape objs + "What colour is the <shape>?" / "Which shape is <colour>?"
+pub const OBJ_STRANGE_BOX: u16 = 3062;
+pub const IF_CUBE: u16 = 6554;
+pub const COM_CUBE_MODELS: [u16; 3] = [6555, 6557, 6559]; // center, side, top (answers are in the same order)
+pub const COM_CUBE_QUESTION: u16 = 6561;
+pub const COM_CUBE_ANSWER_BUTTON1: u16 = 6562;
+pub const COM_CUBE_ANSWER_TEXT1: u16 = 6565;
+const CUBE_SHAPES: [&str; 5] = ["Triangle", "Square", "Circle", "Star", "Halfmoon"];
+const CUBE_COLOURS: [&str; 3] = ["Red", "Blue", "Yellow"];
+/// macro_cube_<colour><shape> objs are 3063 + 2*(shape*3 + colour) (certs interleaved)
+fn cube_obj(o: u16) -> Option<(&'static str, &'static str)> {
+    let k = o.checked_sub(3063)?;
+    if k % 2 != 0 || k / 2 >= 15 { return None; }
+    let k = (k / 2) as usize;
+    Some((CUBE_SHAPES[k / 3], CUBE_COLOURS[k % 3]))
+}
+/// index (0..3) of the right answer box
+pub fn cube_answer(w: &World) -> Option<usize> {
+    let q = w.texts.get(&COM_CUBE_QUESTION)?;
+    let models: Vec<(&str, &str)> = COM_CUBE_MODELS.iter().map(|c| w.if_objects.get(c).and_then(|o| cube_obj(*o))).collect::<Option<_>>()?;
+    let want = if let Some(shape) = q.strip_prefix("What colour is the ").and_then(|r| r.strip_suffix('?')) {
+        models.iter().find(|(s, _)| s.eq_ignore_ascii_case(shape))?.1
+    } else if let Some(col) = q.strip_prefix("Which shape is ").and_then(|r| r.strip_suffix('?')) {
+        models.iter().find(|(_, c)| c.eq_ignore_ascii_case(col))?.0
+    } else { return None };
+    (0..3).find(|i| w.texts.get(&(COM_CUBE_ANSWER_TEXT1 + *i as u16)).is_some_and(|t| t.eq_ignore_ascii_case(want)))
+}
 pub const LOC_MAZE_SHRINE: (u16, i32, i32) = (3634, 2911, 4575);
 pub const MAZE_STARTS: [(i32, i32); 4] = [(2891, 4597), (2933, 4597), (2933, 4555), (2891, 4555)];
 
@@ -30,6 +58,7 @@ pub struct EventCtl {
     mime_emote: Option<usize>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
+    cube_last: Option<Instant>,
     pub log: Vec<String>,
 }
 
@@ -79,6 +108,23 @@ impl EventCtl {
         None
     }
 
+    /// Strange box: open it and answer, one box at a time. Returns true while we hold one (the caller then skips
+    /// planning: the box can't be dropped, and it replicates while we ignore it).
+    pub fn cube_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
+        if !w.has(OBJ_STRANGE_BOX) { return false; }
+        if self.cube_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) { return true; }
+        if w.main_if == Some(IF_CUBE) {
+            match cube_answer(w) {
+                Some(i) => { out.if_button(COM_CUBE_ANSWER_BUTTON1 + i as u16); self.log.push(format!("random event: strange box; answering {i}")); }
+                None => { self.log.push(format!("random event: strange box; can't read question {:?}", w.texts.get(&COM_CUBE_QUESTION))); out.close_modal(); }
+            }
+        } else if w.chat.is_some() { out.resume(); }
+        else if w.main_if.is_none() { if let Some(slot) = w.inv.first_slot(OBJ_STRANGE_BOX) { out.op_held1(OBJ_STRANGE_BOX, slot); } }
+        else { out.close_modal(); }
+        self.cube_last = Some(Instant::now());
+        true
+    }
+
     /// Mime stage: watch the mime, then click the same emote when the emote chat opens. Returns true while on stage
     /// (the caller then skips its own planning).
     pub fn mime_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
@@ -103,5 +149,24 @@ impl EventCtl {
             self.mime_last_click = Some(Instant::now());
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strange_box_answers() {
+        let mut w = World::default();
+        // center = blue star (3063 + 2*(3*3+1) = 3083), side = red triangle (3063), top = yellow circle (3063 + 2*(2*3+2) = 3079)
+        w.if_objects.insert(COM_CUBE_MODELS[0], 3083);
+        w.if_objects.insert(COM_CUBE_MODELS[1], 3063);
+        w.if_objects.insert(COM_CUBE_MODELS[2], 3079);
+        w.texts.insert(COM_CUBE_QUESTION, "What colour is the Triangle?".into());
+        for (i, t) in ["Blue", "Red", "Yellow"].iter().enumerate() { w.texts.insert(COM_CUBE_ANSWER_TEXT1 + i as u16, t.to_string()); }
+        assert_eq!(cube_answer(&w), Some(1));
+        w.texts.insert(COM_CUBE_QUESTION, "Which shape is Yellow?".into());
+        for (i, t) in ["Star", "Triangle", "Circle"].iter().enumerate() { w.texts.insert(COM_CUBE_ANSWER_TEXT1 + i as u16, t.to_string()); }
+        assert_eq!(cube_answer(&w), Some(2));
     }
 }

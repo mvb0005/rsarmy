@@ -162,7 +162,15 @@ const ROUTES: Record<string, [number, P, P]> = {
     tower_to_draynor_bank: [0, [3105, 3162], [3093, 3243]],
     spawn_to_draynor_bank: [0, [3222, 3222], [3093, 3243]],
     draynor_bank_to_bob: [0, [3093, 3243], [3231, 3204]],
-    tower_to_castle_stairs: [0, [3105, 3162], [3206, 3209]]           // back to the Duke (lost talisman)
+    tower_to_castle_stairs: [0, [3105, 3162], [3206, 3209]],          // back to the Duke (lost talisman)
+    // bank pipeline: miners loop Aubury ↔ Varrock east bank, carry notes to Falador east bank; ferries loop that bank ↔ ruins
+    aubury_to_varrock_bank: [0, [3253, 3401], [3253, 3420]],          // mine exit (essence_mine_to_aubury 0_50_53_53_9); booths z=3419
+    varrock_bank_to_aubury: [0, [3253, 3420], [3253, 3400]],          // aubury (3253,3402) op4 = teleport
+    varrock_bank_to_falador_bank: [0, [3253, 3420], [3013, 3356]],    // Falador east booths (3011-3015,3354)
+    falador_bank_to_varrock_bank: [0, [3013, 3356], [3253, 3420]],
+    falador_bank_to_air_ruins: [0, [3013, 3356], [2985, 3289]],
+    air_exit_to_falador_bank: [0, [2983, 3288], [3013, 3356]],
+    tower_to_varrock_bank: [0, [3105, 3162], [3253, 3420]]            // first switch from the Sedridor loop
 };
 
 const out: Record<string, unknown> = {};
@@ -202,7 +210,9 @@ const APPROACH: [number, number, number, number, P][] = [
     [2465, 0, 2841, 4828, [2841, 4830]], // air exit portal
     [2491, 0, 2891, 4847, [2912, 4833]], [2491, 0, 2893, 4812, [2912, 4833]], [2491, 0, 2925, 4848, [2912, 4833]], [2491, 0, 2927, 4814, [2912, 4833]],
     [2492, 0, 2885, 4850, [2912, 4833]], [2492, 0, 2889, 4813, [2912, 4833]], [2492, 0, 2932, 4854, [2912, 4833]], [2492, 0, 2933, 4815, [2912, 4833]],
-    [2213, 0, 3091, 3243, [3093, 3243]] // Draynor bank booth (op2 = bank)
+    [2213, 0, 3091, 3243, [3093, 3243]], // Draynor bank booth (op2 = bank)
+    [2213, 0, 3253, 3419, [3253, 3420]], // Varrock east bank booth
+    [2213, 0, 3013, 3354, [3013, 3356]]  // Falador east bank booth
 ];
 const approach: Record<string, unknown> = {};
 for (const [id, level, x, z, from] of APPROACH) {

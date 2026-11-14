@@ -50,6 +50,16 @@ impl RcView {
         changed
     }
 
+    /// one-line summary for the TUI header (any view): crafter, level, live xp/h, runes
+    pub fn header(&mut self) -> Option<String> {
+        self.refresh();
+        let d = self.data.as_ref()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        if now.saturating_sub(d["updated"].as_u64().unwrap_or(0)) > 10 { return None; }
+        let m = &d["main"];
+        Some(format!("{} RC {} │ {} xp/h │ {} runes", m["name"].as_str().unwrap_or("?"), m["level"], fmt_n(m["xph_5m"].as_f64().unwrap_or(0.0)), fmt_n(m["runes"].as_f64().unwrap_or(0.0))))
+    }
+
     fn bots(&self) -> Vec<Value> { self.data.as_ref().and_then(|d| d["bots"].as_array().cloned()).unwrap_or_default() }
 
     fn control(&self) -> Value {
@@ -112,8 +122,8 @@ impl RcView {
         let val = |s: String, c: Color| Span::styled(s, Style::default().fg(c).add_modifier(Modifier::BOLD));
         let main_lines = vec![
             Line::from(vec![label("crafter"), val(m["name"].as_str().unwrap_or("?").to_string(), Color::Magenta), Span::raw(format!("   RC lvl {lvl}"))]),
-            Line::from(vec![label("xp / hour"), val(fmt_n(m["xph_10m"].as_f64().unwrap_or(0.0)), Color::Green), Span::styled(" (10 min)", Style::default().fg(Color::DarkGray)),
-                Span::raw(format!("  {} (60m)", fmt_n(m["xph_60m"].as_f64().unwrap_or(0.0))))]),
+            Line::from(vec![label("xp / hour"), val(fmt_n(m["xph_5m"].as_f64().unwrap_or(0.0)), Color::Green), Span::styled(" live (5 min)", Style::default().fg(Color::DarkGray)),
+                Span::raw(format!("  {} 10m  {} 60m", fmt_n(m["xph_10m"].as_f64().unwrap_or(0.0)), fmt_n(m["xph_60m"].as_f64().unwrap_or(0.0))))]),
             Line::from(vec![label("since start"), Span::raw(format!("{} xp/h, +{} xp", fmt_n(m["xph_total"].as_f64().unwrap_or(0.0)), fmt_n(m["xp_gained"].as_f64().unwrap_or(0.0))))]),
             Line::from(vec![label("air runes"), val(fmt_n(m["runes"].as_f64().unwrap_or(0.0)), Color::Cyan), Span::raw(format!("   crafts {}  ess {}", m["crafts"], m["ess_crafted"]))]),
             Line::from(vec![label("total xp"), Span::raw(fmt_n(xp as f64)), Span::styled(format!("   up {}h{:02}m{}", up / 3600, (up / 60) % 60, if stale { "  STALE" } else { "" }), Style::default().fg(if stale { Color::Red } else { Color::DarkGray }))]),
