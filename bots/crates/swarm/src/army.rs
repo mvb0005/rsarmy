@@ -285,7 +285,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         },
         Job::Ferry if m.stage == stage::DONE && w.has(AIR_TALISMAN) && w.inv.count(ESSENCE) == 0 && (region == Region::AirAltar || (region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) <= 30)) => {
             // ferry_tick drives the trading; the planner only brings it back to its spot
-            if region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) > 0 { vec![Action::WalkTo(FERRY_SPOT.0, FERRY_SPOT.1)] } else { vec![] }
+            // haulers carry 27 (no talisman slot): the ferry needs 27 free slots, so it keeps nothing but the talisman
+            if w.inv.slots.iter().flatten().any(|(o, _)| *o != AIR_TALISMAN) && !in_trade(w) { vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE] }] }
+            else if region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) > 0 { vec![Action::WalkTo(FERRY_SPOT.0, FERRY_SPOT.1)] } else { vec![] }
         }
         Job::Runner | Job::Ferry => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
