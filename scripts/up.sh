@@ -92,6 +92,12 @@ for w in deploy/login deploy/friend deploy/logger sts/world; do k rollout status
 k get pods -o wide
 IFS=',' read -ra ips <<<"$BIND"
 rc=0
-for ip in "${ips[@]}"; do scripts/check-access.sh "$ip" || rc=1; done
+# The pod turns Ready a few seconds before the web listener accepts (seen twice on 2026-11-14), so retry ~30 s.
+for ip in "${ips[@]}"; do
+    ok=1
+    for _ in $(seq 10); do scripts/check-access.sh "$ip" >/dev/null 2>&1 && { ok=0; break; }; sleep 3; done
+    scripts/check-access.sh "$ip" || ok=1
+    [[ $ok = 0 ]] || rc=1
+done
 log "webclient (from the MBP): http://$TS_NAME:8888/rs2.cgi"
 exit $rc

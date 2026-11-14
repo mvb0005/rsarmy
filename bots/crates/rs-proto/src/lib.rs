@@ -2,6 +2,7 @@
 //! thousands of bots. Ported from server/engine (the source of truth); see docs/PROTOCOL.md.
 pub mod buf;
 pub mod frame;
+pub mod inv;
 pub mod isaac;
 pub mod local;
 pub mod login;

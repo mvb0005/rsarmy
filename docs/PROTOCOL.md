@@ -48,7 +48,7 @@ Paths were verified 2026-11-14.
 - **Staying online:** TCP sockets idle for 30 s are dropped (`TcpServer` setTimeout). Send `NO_TIMEOUT` (op 120, len 0)
   every few seconds. There's no server AFK kick unless the client sends `IDLE_TIMER`.
 - **Spawn:** new accounts start on Tutorial Island (~3094,3106). `@start_tutorial` only runs while `%tutorial < 1000`
-  *and* the player is on the island, so one `::tele` off frees the account (bots currently get staff ≥ 2 on debug worlds).
+  *and* the player is on the island, so one `::tele` off frees the account. On non-production worlds every login is staff 4 (`LoginThread.ts`: `if (!production) staffmodlevel = 4`), so all cheats work and the DB column is ignored.
 - **Local position:** PLAYER_INFO starts in bit mode with the local player: `[1][2-bit type]`; type 3 (tele) =
   `level:2, x:7, z:7` relative to `((zone-6)*8)` from REBUILD_NORMAL (p2 zoneX, p2 zoneZ); type 1/2 = 3-bit walk/run
   dirs (CoordGrid.Direction: NW,N,NE,W,E,SW,S,SE; north = +z). Everything after is skipped via the packet length.
