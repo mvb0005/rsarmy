@@ -85,6 +85,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let mut backoff_until = Instant::now();
     let job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     let t0 = Instant::now();
+    let mut last_dismiss = Instant::now();
     loop {
         tokio::select! {
             _ = keepalive.tick() => ss.out.keepalive(),
@@ -112,7 +113,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 if !exec.busy() && Instant::now() >= backoff_until {
-                    let p = army::plan(&member, &w);
+                    let p = army::plan(&member, &w, &exec.routes);
                     if !p.is_empty() { exec.set(p); }
                 }
                 match exec.tick(&w, &mut ss.out) {
@@ -129,9 +130,17 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                     Status::Done => { consecutive_fails = 0; }
                     _ => {}
                 }
+                // a chat box nobody asked for (level-up "Congratulations…", mesboxes) makes the player "busy" for other
+                // players' ops until dismissed: dismiss it unless a Dialog action owns the chat
+                if w.chat.is_some() && !exec.in_dialog() && !army::in_trade(&w) && last_dismiss.elapsed() >= Duration::from_millis(1200) {
+                    ss.out.resume();
+                    ss.out.close_modal();
+                    w.chat = None; // optimistic; IF_OPENCHAT will set it again if still open
+                    last_dismiss = Instant::now();
+                }
                 // role loops when the planner has nothing generic to do
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
-                else if !exec.busy() && w.region() == swarm::world::Region::AirAltar && w.inv.count(ESSENCE) > 0 && member.stage == army::stage::DONE {
+                else if !exec.busy() && w.region() == swarm::world::Region::AirAltar && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc);
                 }
                 {
@@ -142,9 +151,16 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                     l.region = format!("{:?}", w.region());
                     l.pos = w.pos(); l.pid = w.pid; l.run_energy = w.run_energy; l.mining_lvl = w.level(STAT_MINING);
                     l.ess_held = w.inv.count(ESSENCE);
+                    l.inv = w.inv.slots.iter().flatten().copied().collect();
                 }
-                for m in w.messages.drain(..) {
-                    if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") {
+                let msgs: Vec<String> = w.messages.drain(..).collect();
+                for m in msgs {
+                    if job == Job::Crafter {
+                        if let Some(who) = m.strip_suffix(":tradereq:") { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
+                    }
+                    if (job == Job::Crafter || w.region() == swarm::world::Region::AirAltar) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
+                    if m.contains("dead") { let p = w.pos(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (region {:?})", w.region())); }
+                    if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
                         sh.lock().unwrap().event(format!("{name}: \"{m}\""));
                     }
                 }

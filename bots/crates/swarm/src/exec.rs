@@ -46,6 +46,8 @@ impl Cond {
 pub enum Action {
     Route(String),
     WalkTo(i32, i32),
+    /// walk until within `d` tiles (tile may be occupied / unreachable exactly)
+    WalkNear(i32, i32, i32),
     OpLoc { op: u8, id: u16, x: i32, z: i32, until: Cond, timeout: u64, resend: u64 },
     UseOnLoc { id: u16, x: i32, z: i32, obj: u16, until: Cond, timeout: u64 },
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
@@ -61,6 +63,7 @@ impl Action {
         match self {
             Action::Route(r) => format!("walk {r}"),
             Action::WalkTo(x, z) => format!("walk to {x},{z}"),
+            Action::WalkNear(x, z, d) => format!("walk near {x},{z} (≤{d})"),
             Action::OpLoc { op, id, .. } => format!("op{op} loc {id}"),
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
@@ -85,6 +88,7 @@ struct St {
     last_move: Option<Instant>,
     stalls: u32,
     sends: u32,
+    chose: Vec<String>,
 }
 
 pub struct Exec {
@@ -105,6 +109,7 @@ impl Exec {
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
     pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() }
+    pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
 
     fn run(&mut self, w: &World) -> bool {
@@ -130,6 +135,19 @@ impl Exec {
         let r = match &a {
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
+                if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 {
+                    // resume from the closest waypoint (restarts / re-plans mid-route), if we're near the route at all
+                    if let Some((i, d)) = route.steps.iter().enumerate()
+                        .filter_map(|(i, st)| if let Step::Walk(x, z) = st { Some((i, w.dist(*x, *z))) } else { None })
+                        .min_by_key(|(i, d)| (*d, std::cmp::Reverse(*i))) {
+                        if d <= 25 && i > 0 {
+                            // never skip a door that is still near us (we may be on its far side's approach)
+                            let door_before = route.steps[..i].iter().enumerate().rev()
+                                .find(|(_, st)| matches!(st, Step::Door { x, z, .. } if w.dist(*x, *z) <= 8)).map(|(j, _)| j);
+                            self.st.idx = match door_before { Some(j) => j.saturating_sub(1), None => i };
+                        }
+                    }
+                }
                 match route.steps.get(self.st.idx) {
                     None => Status::Done,
                     Some(Step::Walk(x, z)) => {
@@ -173,6 +191,14 @@ impl Exec {
                     Status::Running
                 }
             }
+            Action::WalkNear(x, z, d) => {
+                if w.dist(*x, *z) <= *d { Status::Done }
+                else if elapsed > Duration::from_secs(30) { return self.fail(format!("walk near {x},{z} timed out at {:?}", w.pos())); }
+                else {
+                    if since_send >= MOVE_RESEND && (still >= Duration::from_millis(1800) || since_send == Duration::MAX) { out.move_click(*x, *z, false); self.st.last_send = Some(now); }
+                    Status::Running
+                }
+            }
             Action::OpLoc { op, id, x, z, until, timeout, resend } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op{op} loc {id} at {x},{z}: timed out at {:?}", w.pos())); }
@@ -208,12 +234,15 @@ impl Exec {
             }
             Action::Dialog { choices, until, timeout } => {
                 if until.eval(w, self.st.msg0) && w.chat.is_none() && w.main_if.is_none() { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("dialogue timed out (chat {:?})", w.chat)); }
+                else if elapsed > Duration::from_secs(*timeout) {
+                    let last: Vec<&str> = w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect();
+                    return self.fail(format!("dialogue timed out (chat {:?}, main {:?}, chose {:?}, last msgs {:?})", w.chat, w.main_if, self.st.chose, last));
+                }
                 else {
                     if since_send >= Duration::from_millis(900) {
                         if let Some(opts) = w.choice_options() {
                             let pick = opts.iter().find(|(_, t)| choices.iter().any(|c| t.to_lowercase().contains(&c.to_lowercase()))).or(opts.first());
-                            if let Some((com, _)) = pick { out.if_button(*com); }
+                            if let Some((com, t)) = pick { out.if_button(*com); self.st.chose.push(t.clone()); if self.st.chose.len() > 6 { self.st.chose.remove(0); } }
                         } else if w.chat.is_some() { out.resume(); }
                         else if w.main_if.is_some() { out.close_modal(); }
                         else if until.eval(w, self.st.msg0) { /* waiting for chat to close */ }

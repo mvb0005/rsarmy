@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::exec::{Action, Cond, Exec};
 use crate::ids::*;
 use crate::net::Out;
+use crate::routes::{Route, Step};
 use crate::world::{Region, World};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +47,7 @@ pub struct Live {
     pub mining_lvl: u8,
     pub run_energy: u8,
     pub ess_held: u32,
+    pub inv: Vec<(u16, u32)>,
 }
 
 #[derive(Default, Serialize)]
@@ -63,7 +65,9 @@ pub struct MainStats {
 }
 
 #[derive(Default)]
-pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pub since: Option<Instant> }
+pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pub since: Option<Instant>,
+    /// latest "<name>:tradereq:" the crafter saw: (name, when)
+    pub req: Option<(String, Instant)> }
 
 #[derive(Default)]
 pub struct Shared {
@@ -125,7 +129,7 @@ impl Shared {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
-                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held,
+                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "pid": l.pid,
                 "paused": self.paused.contains(&m.name) })
         }).collect();
         serde_json::json!({
@@ -151,21 +155,46 @@ fn nearest(points: &[(i32, i32)], w: &World) -> (i32, i32) { *points.iter().min_
 const TOWER_OUT: (i32, i32) = (3105, 3162); // ladder-room tile: basement ladder arrival + laddertop approach
 const SPAWN: (i32, i32) = (3222, 3222);
 const RUINS_OUTSIDE: (i32, i32) = (2983, 3288);
+pub const CRAFTER_SPOT: (i32, i32) = (2842, 4833); // engine-verified approach tile of the air altar
 
 fn op_loc(op: u8, l: (u16, i32, i32), until: Cond, timeout: u64) -> Action { Action::OpLoc { op, id: l.0, x: l.1, z: l.2, until, timeout, resend: 6 } }
 
-/// From a surface position anywhere, how to get to the tower ladder top area.
-fn to_tower(w: &World) -> Vec<Action> {
-    if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { vec![] }
-    else if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 12 { vec![Action::WalkTo(TOWER_OUT.0, TOWER_OUT.1)] }
-    else if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 { vec![Action::Route("air_exit_to_tower_ladder".into())] }
+pub type Routes = HashMap<String, Route>;
+
+/// Does `name` pass within `d` tiles of us (so Exec can resume it)?
+fn on_route(rt: &Routes, name: &str, w: &World, d: i32) -> bool {
+    rt.get(name).is_some_and(|r| r.steps.iter().any(|s| matches!(s, Step::Walk(x, z) if w.dist(*x, *z) <= d)))
+}
+
+/// Lost (off every route): walk ≤ 50 tiles toward the nearest waypoint of any surface route, then re-plan.
+fn toward_nearest_waypoint(w: &World, rt: &Routes) -> Action {
+    let Some((px, pz, _)) = w.pos() else { return Action::Wait { until: Cond::Msg("never"), timeout: 3 } };
+    let best = rt.values().filter(|r| r.level == 0).flat_map(|r| r.steps.iter())
+        .filter_map(|s| if let Step::Walk(x, z) = s { (*z < 6400).then_some((*x, *z)) } else { None })
+        .min_by_key(|(x, z)| (x - px).abs().max((z - pz).abs()));
+    match best {
+        Some((x, z)) => {
+            let d = (x - px).abs().max((z - pz).abs());
+            if d <= 50 { Action::WalkTo(x, z) } else { let f = 50.0 / d as f64; Action::WalkTo(px + ((x - px) as f64 * f) as i32, pz + ((z - pz) as f64 * f) as i32) }
+        }
+        None => Action::WalkTo(TOWER_OUT.0, TOWER_OUT.1),
+    }
+}
+
+/// From a surface position anywhere, how to get to the tower ladder room.
+fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
+    if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
+    for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "aubury_to_tower_ladder"] {
+        if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
+    }
+    if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 { vec![Action::Route("air_exit_to_tower_ladder".into())] }
     else if w.dist(3253, 3400) <= 30 { vec![Action::Route("aubury_to_tower_ladder".into())] }
     else if w.dist(SPAWN.0, SPAWN.1) <= 30 || w.dist(3205, 3209) <= 10 {
         let mut v = vec![];
         if w.dist(3205, 3209) > 3 { v.push(Action::Route("spawn_to_castle_stairs".into())); }
         v.push(Action::Route("castle_to_tower_ladder".into()));
         v
-    } else { vec![Action::WalkTo(TOWER_OUT.0, TOWER_OUT.1)] } // best effort (server paths up to ~63 tiles)
+    } else { vec![toward_nearest_waypoint(w, rt)] }
 }
 
 fn down_ladder() -> Action { op_loc(1, LOC_TOWER_LADDERTOP, Cond::Region(Region::Basement), 40) }
@@ -174,7 +203,7 @@ fn up_ladder() -> Vec<Action> {
 }
 
 /// Quest + work planning for any member. Returns an empty plan when the role's own loop (trade/craft) should run.
-pub fn plan(m: &Member, w: &World) -> Vec<Action> {
+pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     let region = w.region();
     if m.stage == stage::TUTORIAL || region == Region::TutorialIsland {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
@@ -198,18 +227,24 @@ pub fn plan(m: &Member, w: &World) -> Vec<Action> {
         // only ever up here for the Duke; leave via the stairs once we hold a talisman
         return if w.has(AIR_TALISMAN) { vec![Action::Route("duke_to_castle_l1_stairs".into()), op_loc(3, LOC_CASTLE_STAIRS_MID, Cond::Level(0), 30)] } else { duke(true) };
     }
-    if m.stage == stage::DUKE && !w.has(AIR_TALISMAN) { return if region == Region::Surface { duke(false) } else { vec![] }; }
+    // no talisman before Sedridor has it (fresh, or lost on death): the Duke hands out another while the quest runs
+    if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Surface { return duke(false); }
+    if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Basement { return up_ladder(); }
 
     match m.job {
         Job::Crafter => match region {
             Region::AirAltar => {
                 let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, AIR_RUNE, ESSENCE].contains(o));
-                if junk { vec![Action::Drop { keep: vec![AIR_TALISMAN, AIR_RUNE, ESSENCE] }] } else { vec![] }
+                if junk { vec![Action::Drop { keep: vec![AIR_TALISMAN, AIR_RUNE, ESSENCE] }] }
+                // stand on the altar's approach tile: crafting needs no walk, and runners (who arrive on the entry tile
+                // 2841,4830) never share our tile, which breaks player-to-player ops
+                else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 1 && w.main_if.is_none() { vec![Action::WalkNear(CRAFTER_SPOT.0, CRAFTER_SPOT.1, 1)] }
+                else { vec![] }
             }
             Region::Surface => {
                 let mut v = vec![];
                 if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 {
-                    v.extend(to_tower(w));
+                    if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); }
                     v.push(Action::Route("tower_to_air_ruins".into()));
                 }
                 v.push(Action::UseOnLoc { id: LOC_AIR_RUINS.0, x: LOC_AIR_RUINS.1, z: LOC_AIR_RUINS.2, obj: AIR_TALISMAN, until: Cond::Region(Region::AirAltar), timeout: 40 });
@@ -220,30 +255,33 @@ pub fn plan(m: &Member, w: &World) -> Vec<Action> {
             _ => vec![],
         },
         Job::Runner => {
-            let q = |v: Vec<Action>| v;
+            let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
+            let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
+            let sed2 = || sedridor_talk(vec![], Cond::All(vec![Cond::Lacks(RESEARCH_NOTES), Cond::Has(AIR_TALISMAN)]));
+            let to_basement = |w: &World| { let mut v = to_tower(w, rt); v.push(down_ladder()); v };
+            let aubury = |w: &World, until: Cond| {
+                let mut v = vec![];
+                if w.dist(3253, 3400) > 30 { if !on_route(rt, "tower_to_aubury", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_aubury".into())); }
+                v.push(Action::OpNpc { op: 1, ntype: NPC_AUBURY, until: Cond::ChatOpen, timeout: 40 });
+                v.push(Action::Dialog { choices: vec!["sent here with a package"], until, timeout: 120 });
+                v
+            };
+            // quest stages: the stage names the NPC to visit next; lost items (deaths) send us back a step
+            let quest: Option<Vec<Action>> = match (m.stage, region) {
+                (stage::SEDRIDOR1, Region::Basement) => Some(sed1()),
+                (stage::SEDRIDOR1, Region::Surface) => Some({ let mut v = to_basement(w); v.extend(sed1()); v }),
+                (stage::AUBURY, Region::Basement) if w.has(RESEARCH_PACKAGE) => Some(up_ladder()),
+                (stage::AUBURY, Region::Surface) if w.has(RESEARCH_PACKAGE) => Some(aubury(w, Cond::Has(RESEARCH_NOTES))),
+                (stage::AUBURY, Region::Basement) => Some(sed_pkg_again()),
+                (stage::AUBURY, Region::Surface) => Some({ let mut v = to_basement(w); v.extend(sed_pkg_again()); v }),
+                (stage::SEDRIDOR2, Region::Basement) if w.has(RESEARCH_NOTES) => Some(sed2()),
+                (stage::SEDRIDOR2, Region::Surface) if w.has(RESEARCH_NOTES) => Some({ let mut v = to_basement(w); v.extend(sed2()); v }),
+                (stage::SEDRIDOR2, Region::Basement) => Some(up_ladder()),
+                (stage::SEDRIDOR2, Region::Surface) => Some(aubury(w, Cond::Has(RESEARCH_NOTES))), // "I lost them" is automatic
+                _ => None,
+            };
+            if let Some(q) = quest { return q; }
             match (m.stage, region) {
-                (stage::DUKE, Region::Surface) | (stage::SEDRIDOR1, Region::Surface) if !w.has(RESEARCH_PACKAGE) => {
-                    let mut v = to_tower(w);
-                    v.push(down_ladder());
-                    v.extend(sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE)));
-                    v
-                }
-                (stage::DUKE | stage::SEDRIDOR1, Region::Basement) if !w.has(RESEARCH_PACKAGE) => sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE)),
-                (stage::SEDRIDOR1 | stage::AUBURY, Region::Basement) if !w.has(RESEARCH_NOTES) => up_ladder(),
-                (stage::SEDRIDOR1 | stage::AUBURY, Region::Surface) if !w.has(RESEARCH_NOTES) => {
-                    let mut v = vec![];
-                    if w.dist(3253, 3400) > 30 { v.extend(to_tower(w)); v.push(Action::Route("tower_to_aubury".into())); }
-                    v.push(Action::OpNpc { op: 1, ntype: NPC_AUBURY, until: Cond::ChatOpen, timeout: 40 });
-                    v.push(Action::Dialog { choices: vec!["sent here with a package"], until: Cond::Has(RESEARCH_NOTES), timeout: 120 });
-                    q(v)
-                }
-                (stage::AUBURY | stage::SEDRIDOR2, Region::Surface) if w.has(RESEARCH_NOTES) => {
-                    let mut v = to_tower(w);
-                    v.push(down_ladder());
-                    v.extend(sedridor_talk(vec![], Cond::All(vec![Cond::Lacks(RESEARCH_NOTES), Cond::Has(AIR_TALISMAN)])));
-                    v
-                }
-                (stage::AUBURY | stage::SEDRIDOR2, Region::Basement) if w.has(RESEARCH_NOTES) => sedridor_talk(vec![], Cond::All(vec![Cond::Lacks(RESEARCH_NOTES), Cond::Has(AIR_TALISMAN)])),
                 // ---- work loop (quest done)
                 (_, Region::Basement) => {
                     if w.inv.count(ESSENCE) > 0 { let mut v = up_ladder(); v.push(Action::Route("tower_to_air_ruins".into())); v.push(enter_ruins()); v }
@@ -266,18 +304,19 @@ pub fn plan(m: &Member, w: &World) -> Vec<Action> {
                 (_, Region::Surface) => {
                     if w.inv.count(ESSENCE) > 0 {
                         let mut v = vec![];
-                        if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 { v.extend(to_tower(w)); v.push(Action::Route("tower_to_air_ruins".into())); }
+                        if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
                         v.push(enter_ruins());
                         v
                     } else {
-                        let mut v = to_tower(w);
+                        let mut v = to_tower(w, rt);
                         v.push(down_ladder());
                         v.push(Action::Route("basement_to_sedridor".into()));
                         v
                     }
                 }
                 (_, Region::AirAltar) => {
-                    if w.inv.count(ESSENCE) > 0 { vec![] } // trade loop
+                    // offering moves essence out of the inventory into the trade: still "delivering" until the window closes
+                    if w.inv.count(ESSENCE) > 0 || in_trade(w) { vec![] } // trade loop
                     else { vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)] }
                 }
                 _ => vec![],
@@ -285,6 +324,8 @@ pub fn plan(m: &Member, w: &World) -> Vec<Action> {
         }
     }
 }
+
+pub fn in_trade(w: &World) -> bool { matches!(w.main_if, Some(IF_TRADEMAIN) | Some(IF_TRADECONFIRM)) }
 
 fn sedridor_talk(choices: Vec<&'static str>, until: Cond) -> Vec<Action> {
     vec![
@@ -306,6 +347,8 @@ pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
         stage::DUKE if w.has(AIR_TALISMAN) => stage::SEDRIDOR1,
         stage::SEDRIDOR1 if w.has(RESEARCH_PACKAGE) => stage::AUBURY,
         stage::AUBURY if w.has(RESEARCH_NOTES) => stage::SEDRIDOR2,
+        // Aubury takes the package in one conversation and hands over the notes on the *next* one
+        stage::AUBURY if !w.has(RESEARCH_PACKAGE) && w.dist(3253, 3402) <= 12 => stage::SEDRIDOR2,
         stage::SEDRIDOR2 if !w.has(RESEARCH_NOTES) && w.has(AIR_TALISMAN) => stage::DONE,
         _ => s,
     };
@@ -316,9 +359,9 @@ pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
 // Trade loop (both sides). The worker requests first; the crafter answers with its own OPPLAYER4, which opens the
 // trade (trade.rs2 [opplayer4,_]). Worker offers all essence (INV_BUTTON4), both accept twice.
 
-pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confirm: bool, ess_before: u32 }
+pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confirm: bool, ess_before: u32, answered: Option<Instant>, req_seq: u64 }
 
-impl Default for TradeCtl { fn default() -> Self { TradeCtl { last: None, accepted_main: false, accepted_confirm: false, ess_before: 0 } } }
+impl Default for TradeCtl { fn default() -> Self { TradeCtl { last: None, accepted_main: false, accepted_confirm: false, ess_before: 0, answered: None, req_seq: 0 } } }
 
 impl TradeCtl {
     fn due(&self, ms: u64) -> bool { self.last.map(|t| t.elapsed() >= Duration::from_millis(ms)).unwrap_or(true) }
@@ -331,16 +374,22 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let crafter = s.crafter().map(|c| c.name.clone()).unwrap_or_default();
     let Some(main_pid) = s.live.get(&crafter).and_then(|l| l.pid) else { return };
     drop(s);
+    let dbg = |s: &str| sh.lock().unwrap().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if w.trade_mine.count(ESSENCE) == 0 {
-                if tc.due(1500) { if let Some(slot) = w.inv.first_slot(ESSENCE) { out.trade_offer_all(ESSENCE, slot); tc.last = Some(Instant::now()); } }
-            } else if !tc.accepted_main || tc.due(4000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); }
+                if tc.due(1500) { if let Some(slot) = w.inv.first_slot(ESSENCE) { out.trade_offer_all(ESSENCE, slot); tc.last = Some(Instant::now()); dbg(&format!("offer-all slot {slot}")); } }
+            } else if !tc.accepted_main || tc.due(4000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); dbg("accept"); }
         }
-        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); } }
-        _ => {
+        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); dbg("confirm"); } }
+        other => {
+            if other.is_some() && tc.due(3000) { dbg("unexpected interface open"); }
             tc.accepted_main = false; tc.accepted_confirm = false;
-            if tc.due(3000) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); }
+            // Strict handshake: exactly one op per side. We request once and wait; the crafter answers once (we're adjacent
+            // by then, so its op fires instantly). A second pending op on either side makes that player walk to the
+            // other *after* the window opened, which closes it ("Other player declined trade").
+            let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // crafter was mid-craft: retry soon
+            if (tc.due(20000) || (busy && tc.due(2500))) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); tc.req_seq = w.msg_seq; }
         }
     }
 }
@@ -382,15 +431,23 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         return;
     }
     let Some(pid) = s.live.get(&partner).and_then(|l| l.pid) else { return };
+    let req = s.trade.req.clone();
     drop(s);
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if w.trade_other.count(ESSENCE) > 0 && (!tc.accepted_main || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); }
+            // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
         Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); } }
         _ => {
             tc.accepted_main = false; tc.accepted_confirm = false;
-            if tc.due(2500) { out.op_player_trade(pid); tc.last = Some(Instant::now()); }
+            // answer the partner's own request exactly once: a second op landing after the window opened would restart
+            // the interaction and close the trade ("Other player declined trade")
+            if let Some((who, at)) = req {
+                if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) {
+                    out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now());
+                }
+            }
         }
     }
 }

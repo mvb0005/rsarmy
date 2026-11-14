@@ -7,6 +7,101 @@
   {
     "name": "Pebble",
     "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Flint",
+    "job": "Runner",
     "stage": 2
+  },
+  {
+    "name": "Shale",
+    "job": "Runner",
+    "stage": 2
+  },
+  {
+    "name": "Cobble",
+    "job": "Runner",
+    "stage": 2
+  },
+  {
+    "name": "Quartz",
+    "job": "Runner",
+    "stage": 2
+  },
+  {
+    "name": "Basalt",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Gneiss",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Slate",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Grit",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Marble",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Jasper",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Onyx",
+    "job": "Runner",
+    "stage": 3
+  },
+  {
+    "name": "Garnet",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Agate",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Chert",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Mica",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Pumice",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Gabbro",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Talc",
+    "job": "Runner",
+    "stage": 5
+  },
+  {
+    "name": "Scoria",
+    "job": "Runner",
+    "stage": 5
   }
 ]
