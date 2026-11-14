@@ -41,8 +41,9 @@ pins.lock          Upstream SHAs the workspace was built against
 ```
 `server/**` holds independent upstream git repos and is ignored by the root repo. Do our engine and
 content changes on a branch named `rsarmy` inside each sub-repo, and keep `pins.lock` updated.
-This root repo pushes to the private GitHub repo `mvb0005/rsarmy`. Forking the upstream server repos is still a TODO
-(ask first: forks of public repos are public).
+**Upstream is a source, not a target:** take useful upstream changes (merge or cherry-pick), but never design for
+upstream adoptability. Our `rsarmy` branches may diverge freely. This root repo pushes to the private GitHub repo
+`mvb0005/rsarmy`; the sub-repos' `rsarmy` branches push to private mirrors `mvb0005/rsarmy-<repo>` (plain repos, not forks).
 
 ## Environment facts (verified 2026-11-14)
 - The host is **WSL2 Ubuntu on Windows** ("MVB-Desktop"), 16 cores, 62 GB RAM. The user works from a
@@ -101,7 +102,7 @@ The cluster's published ports (8888/43594) clash with a local boot. See the skil
 - Upstream moves fast. Before relying on a file path from these docs, check that it still exists.
 - **Git flow (user policy, 2026-11-14):** commit at checkpoints; merge a branch into `main` as soon as it has passed
   tests **and** a sanity check of the feature itself; push to GitHub often without asking. Still ask before force-pushing
-  `main`, making anything public, or forking upstream.
+  `main` or making anything public.
 - Conventions (scripts, config, measurement, commits, docs): `docs/DEVELOPMENT.md`.
 
 ## Skills and guardrails (`.claude/`)

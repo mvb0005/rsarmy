@@ -21,8 +21,8 @@ become skills after their first real run, when the steps are known rather than g
 - The project hook `.claude/hooks/guard-cluster.py` blocks minikube/kubectl/docker commands that could hit
   MTG. If it blocks something legitimate, fix the command (add the explicit target) rather than the hook. If
   the hook is genuinely wrong, update it **and** `.claude/hooks/test_guard_cluster.py` together.
-- Anything outward-facing (Windows firewall, Tailscale settings, making a repo public, forking upstream) needs the user's OK
-  first. Pushing to our private `mvb0005/rsarmy` does not (see Commits).
+- Anything outward-facing (Windows firewall, Tailscale settings, making a repo public) needs the user's OK
+  first. Pushing to our private repos (`mvb0005/rsarmy`, `mvb0005/rsarmy-<repo>`) does not (see Commits).
 
 ## Shell scripts (`scripts/`)
 - `#!/usr/bin/env bash` + `set -euo pipefail`; a usage comment at the top; `cd "$(dirname "$0")/.."`.
@@ -70,10 +70,15 @@ become skills after their first real run, when the steps are known rather than g
 - Server sub-repo commits are prefixed `rsarmy:`, and their heads are recorded in `pins.lock` (`<repo>_rsarmy=<sha>`).
 
 ## Standards for procedures not yet run (turn into skills after the first real run)
-### Upstream sync (rebase our `rsarmy` branches onto new upstream `274`)
-`git -C server/<repo> fetch origin 274`, then `git log rsarmy..origin/274` to review what's incoming; `git rebase origin/274` on
-`rsarmy`. Then update `pins.lock` (`<repo>=` upstream base and `<repo>_rsarmy=` head), run `engine-local-boot`,
-`rsarmy-deploy`, and record notable upstream changes in DECISIONS.md. Never use `server/start.sh`'s "Update Source".
+### Consuming upstream (LostCity `274`)
+Upstream is a **source of useful changes, not a target**. Never shape our code to be upstreamable, and don't
+avoid renames or restructuring to keep merges easy. Pull upstream in when it's worth it:
+1. Review: `git -C server/<repo> fetch origin 274 && git -C server/<repo> log --oneline rsarmy..origin/274`.
+2. Take it all with `git merge origin/274` on `rsarmy`, or pick pieces with `git cherry-pick <sha>`. **Merge, don't
+   rebase**: our branch diverges on purpose, and a merge resolves each conflict once and keeps pushed history intact.
+3. Conflicts where we diverged deliberately: ours wins. Note significant upstream changes we skipped in DECISIONS.md.
+4. Update `pins.lock` (`<repo>=` the upstream SHA merged up to; `<repo>_rsarmy=` our new head), run
+   `engine-local-boot`, `rsarmy-deploy`, and push the mirror. Never use `server/start.sh`'s "Update Source".
 ### Adding a world
 Raise `replicas` in `infra/k8s/overlays/dev`. The ordinal maps to `NODE_ID=10+N` (entrypoint). In-cluster bots need nothing
 more (`world-N.world.rsarmy.svc`). For MBP reachability, add a per-world NodePort Service and a `PORT_MAP` entry in

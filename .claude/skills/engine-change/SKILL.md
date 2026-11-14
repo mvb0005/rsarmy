@@ -13,8 +13,8 @@ root repo ignores `server/**`, so changes there are tracked only by those sub-re
 git -C server/engine rev-parse --abbrev-ref HEAD      # must print rsarmy (same for content/, webclient/)
 git -C server/engine switch rsarmy                    # if not
 ```
-Never commit to the upstream `274` branch, and never `git pull` in these repos. Syncing upstream is a deliberate
-rebase (see docs/DEVELOPMENT.md, "Upstream sync").
+Never commit to the upstream `274` branch, and never `git pull` in these repos. Taking upstream changes is a deliberate
+merge/cherry-pick (docs/DEVELOPMENT.md, "Consuming upstream").
 
 ## 2. Verify before relying on docs
 Upstream moves fast, and our docs have been wrong before. CLAUDE.md once claimed env vars override world.json;
@@ -34,8 +34,8 @@ Prefer the smallest level that works (docs/ARCHITECTURE.md §1): content (RuneSc
 ```bash
 git -C server/engine add <paths> && git -C server/engine commit -m "rsarmy: <what>"   # explicit paths: -p/-i are interactive and unsupported here
 ```
-Include the attribution trailer the session specifies. Keep upstream-able fixes in their own commits:
-they could go upstream later, which shrinks our rebase surface.
+Include the attribution trailer the session specifies. Design for our needs only. Don't contort a change to
+keep it upstreamable or merge-friendly; restructure upstream code freely when that's the better design.
 
 ## 5. Record the pin
 `pins.lock` keeps the upstream SHAs we're based on (`engine=`, used by `PIN=1 scripts/bootstrap.sh`) **and** our
@@ -46,8 +46,13 @@ grep -q '^engine_rsarmy=' pins.lock && sed -i "s/^engine_rsarmy=.*/engine_rsarmy
 ```
 Then commit `pins.lock` in the root repo, so root-repo history says which server code each infra state ran.
 
-**Backup caveat:** our `rsarmy` branches exist only in these local clones (not forked yet; forking needs the user's OK).
-After significant engine work, mention this, or make a bundle: `git -C server/engine bundle create ~/rsarmy-engine.bundle rsarmy`.
+**Push to the private mirror** (plain private repo, not a GitHub fork). On first use, create it:
+```bash
+gh repo view mvb0005/rsarmy-engine >/dev/null 2>&1 || gh repo create mvb0005/rsarmy-engine --private --description "rsarmy divergent copy of LostCity Engine-TS"
+git -C server/engine remote get-url mine >/dev/null 2>&1 || git -C server/engine remote add mine https://github.com/mvb0005/rsarmy-engine.git
+git -C server/engine push -u mine rsarmy
+```
+(same for `content`, `webclient`). `origin` stays the upstream LostCity repo for fetching only.
 
 ## 6. Ship it
 The image bakes the code and the packed cache, so run `/rsarmy-deploy` (full build), then `/checkpoint`.

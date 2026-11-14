@@ -75,3 +75,13 @@ Append-only. Format: date, decision, why, how to reverse.
   gets a mechanical check rather than a doc rule only. Every pitfall hit in phase 0 (pkill self-match, zsh
   word-splitting, loose ready-greps, service-link env clobbering) is now written where it'll be read.
 - Reverse: delete `.claude/hooks` + the settings entry. Skills are plain markdown.
+
+## 2026-11-14: Upstream is a source, not a target; no forks, private mirrors instead
+- Decision (user): consume useful upstream LostCity changes, but never design with upstream adoptability in mind.
+  Our `rsarmy` branches diverge freely. Take upstream via `git merge origin/274` or cherry-pick, never rebase,
+  because a deliberately divergent branch is cheaper to merge into than to replay. Off-machine copies of our
+  branches go to private plain repos `mvb0005/rsarmy-<repo>` (remote `mine`), not GitHub forks.
+- Why: the goal is our own server and bot army, not contributing upstream. Upstream-compatibility would
+  constrain engine changes (perf work, bot hooks, Rust ports). Supersedes the "forking is a TODO" note in CLAUDE.md
+  and the "keep upstream-able fixes separate" advice in the engine-change skill.
+- Reverse: cheap in process, but expensive in code once we've diverged.
