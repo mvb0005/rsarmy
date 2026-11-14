@@ -896,7 +896,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                         return;
                     }
                 }
-                let delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
+                let delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
                 let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
                 let bounced = w.msg_since(tc.req_seq, "is busy at the moment");
                 let retry = match tc.requested { None => true, Some(t) => if bounced { t.elapsed() > Duration::from_millis(1200) } else if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
@@ -1058,7 +1058,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
             // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
-            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
+            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
             if let Some((who, at)) = req {
                 if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) && delay_over {
                     out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now());
