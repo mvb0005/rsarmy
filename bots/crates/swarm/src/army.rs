@@ -31,7 +31,7 @@ pub const MINER_DELIVER: u32 = 270;
 pub const MINER_DELIVER_STARVING: u32 = 81;
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 14;
+pub const MAX_BANK_FERRIES: usize = 20;
 
 /// Exit-portal arrival tile, outside the Air ruins: where the Ferry waits (haulers arrive next to it on (2984,3288)).
 pub const FERRY_SPOT: (i32, i32) = (2983, 3288);
@@ -157,15 +157,21 @@ impl Shared {
         match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone() }
     }
     pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
+    /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
+    pub fn enlist(&mut self) -> String {
+        let fresh = names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n)).unwrap_or_else(|| format!("Geode{}", self.roster.len()));
+        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false });
+        self.spawn_q.push(fresh.clone());
+        self.save_roster();
+        fresh
+    }
     pub fn is_retired(&self, name: &str) -> bool { self.roster.iter().any(|m| m.name == name && m.retired) }
     /// Recycle a member that can't work any more: retire it and enlist a fresh account (tutorial → quest → job).
     pub fn retire(&mut self, name: &str, why: &str) {
         let Some(m) = self.roster.iter_mut().find(|m| m.name == name && !m.retired) else { return };
         if m.job == Job::Crafter { return; }
         m.retired = true;
-        let fresh = names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n)).unwrap_or_else(|| format!("Geode{}", self.roster.len()));
-        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false });
-        self.spawn_q.push(fresh.clone());
+        let fresh = self.enlist();
         if self.bank_owner.as_deref() == Some(name) { self.bank_owner = None; }
         self.parked.remove(name);
         self.save_roster();

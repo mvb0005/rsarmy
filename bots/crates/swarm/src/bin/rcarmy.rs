@@ -287,7 +287,12 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).count() < runners {
+        let n = s.enlist();
+        s.event(format!("control: runners → {runners}; enlisting {n}"));
+    }
     if paused != s.paused { s.event(format!("control: paused = {:?}", { let mut p: Vec<_> = paused.iter().cloned().collect(); p.sort(); p })); s.paused = paused; }
 }
 
