@@ -32,8 +32,9 @@ pub const MINER_DELIVER_STARVING: u32 = 81;
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
 pub const MAX_BANK_FERRIES: usize = 20;
-/// the crafter banks its runes (Falador east) when it holds this many: a death can't cost more
-pub const CRAFTER_BANK_AT: u32 = 10_000;
+/// mule: once the crafter holds this many runes, its next bank-ferry trade hands the whole stack over (the ferry banks
+/// it at Falador east). The crafter itself only leaves to bank in an emergency (poisoned / attacked with runes).
+pub const MULE_AT: u32 = 100_000;
 
 /// Exit-portal arrival tile, outside the Air ruins: where the Ferry waits (haulers arrive next to it on (2984,3288)).
 pub const FERRY_SPOT: (i32, i32) = (2983, 3288);
@@ -89,6 +90,10 @@ pub struct MainStats {
     pub ess_crafted: u64,
     pub start_xp: Option<u32>,
     pub start_epoch: Option<u64>,
+    /// runes handed to mules (banked by ferries at Falador east), persisted in .tui/rcarmy-muled.txt
+    pub muled: u64,
+    #[serde(skip)]
+    pub held_prev: u32,
     #[serde(skip)]
     pub samples: VecDeque<(u64, u32)>, // (epoch s, xp) every ~5 s
 }
@@ -333,7 +338,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                 // needed in here; if we're ever thrown out, the quest is mid-way and the Duke hands out another.
                 let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_RUNE, ESSENCE].contains(o));
                 // a death drops everything: bank the runes every CRAFTER_BANK_AT, and right away when poisoned/low
-                if (w.inv.count(AIR_RUNE) >= CRAFTER_BANK_AT || (w.in_danger() && w.has(AIR_RUNE))) && !in_trade(w) && w.inv.count(ESSENCE) == 0 {
+                if w.in_danger() && w.inv.count(AIR_RUNE) >= 1000 && !in_trade(w) && w.inv.count(ESSENCE) == 0 {
                     vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)]
                 }
                 else if junk && !in_trade(w) { vec![Action::Drop { keep: vec![AIR_RUNE, ESSENCE] }] }
@@ -737,7 +742,16 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 }
             }
         }
-        s.main.runes = w.inv.count(AIR_RUNE) + if w.bank_seen { w.bank.count(AIR_RUNE) } else { 0 };
+        let held = w.inv.count(AIR_RUNE) + w.trade_mine.count(AIR_RUNE);
+        if held + 1000 < s.main.held_prev && s.main.held_prev > 0 && w.region() == Region::AirAltar && !w.in_danger() {
+            // the stack left in a trade (mule): count it as banked
+            let gone = s.main.held_prev - held;
+            s.main.muled += gone as u64;
+            let _ = std::fs::write(".tui/rcarmy-muled.txt", s.main.muled.to_string());
+            let total = s.main.muled; s.event(format!("{name}: muled {gone} air runes (total banked {total})"));
+        }
+        s.main.held_prev = held;
+        s.main.runes = held + s.main.muled as u32 + if w.bank_seen { w.bank.count(AIR_RUNE) } else { 0 };
         s.main.name = name.into();
     }
     if w.region() != Region::AirAltar || exec.busy() { return; }
@@ -791,15 +805,23 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     }
     let Some(pid) = s.live.get(&partner).and_then(|l| l.pid) else { return };
     let req = s.desk(desk).req.clone();
+    let mule = desk == Desk::Crafter && w.inv.count(AIR_RUNE) + w.trade_mine.count(AIR_RUNE) >= MULE_AT
+        && s.roster.iter().any(|m| m.name == partner && m.job == Job::BankFerry);
     drop(s);
     match w.main_if {
+        Some(IF_TRADEMAIN) if mule && w.trade_mine.count(AIR_RUNE) == 0 => {
+            // hand the rune stack to the mule first; accept once it shows in our offer (an offer change resets accepts)
+            if tc.offered.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) {
+                if let Some(slot) = w.inv.first_slot(AIR_RUNE) { out.trade_offer_all(AIR_RUNE, slot); tc.offered = Some(Instant::now()); }
+            }
+        }
         Some(IF_TRADEMAIN) => {
             if w.trade_other.count(desk_item(desk)) > 0 && (!tc.accepted_main || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); }
             // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
         Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); } }
         _ => {
-            tc.accepted_main = false; tc.accepted_confirm = false;
+            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
             if let Some((who, at)) = req {
