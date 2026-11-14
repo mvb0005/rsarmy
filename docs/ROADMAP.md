@@ -11,7 +11,8 @@ before containerizing.
       (cache pack, webclient bundle) and how long it takes. Record anything surprising in DECISIONS.md.
 - [x] Config for a bot-friendly dev world: `WEBSITE_REGISTRATION=false`, `LOGIN_SERVER=true`,
       `FRIEND_SERVER=true`, `NODE_CLIENT_ROUTEFINDER=false`, `NODE_PRODUCTION=false`, `NODE_MAX_CONNECTED=2000`.
-- [ ] Make the user's account staff (DB `account.staffmodlevel`, or however 274 does it; check).
+- [x] Make the user's account staff (DB `account.staffmodlevel`, or however 274 does it; check).
+      Done 2026-11-14: `mvb` = staffmodlevel 4 (developer; levels in skill `rsarmy-db`). Redo after a cluster recreate.
 - [x] `minikube start -p rsarmy` with the flags in K8S.md (incl. `--ports`), then restore the `minikube` context.
 - [x] Our own engine image (`infra/docker/engine.Dockerfile`; the upstream one runs the interactive start.sh).
       Cache pack built at image build time, or an init Job, not on every pod start.
