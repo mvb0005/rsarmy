@@ -971,8 +971,10 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         _ => {
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
             if desk == Desk::Crafter {
-                // we request (queued behind our own craft delay, so it fires on the first free tick); re-ask every 4 s
-                if tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) && w.chat.is_none() {
+                // we request. Crafting ends with p_delay(3) and the server DROPS a delayed player's ops (OpPlayerHandler):
+                // ask once the delay is over (~1.5 s after the craft's xp arrives), re-ask every 1.8 s (3 ticks)
+                let craft_delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500));
+                if craft_delay_over && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) && w.chat.is_none() {
                     out.op_player_trade(pid); tc.requested = Some(Instant::now());
                     let mut s = sh.lock().unwrap(); let q = s.desk(desk); if q.t_req.is_none() { q.t_req = q.picked.map(|t| t.elapsed().as_secs_f32()); }
                 }
