@@ -159,3 +159,14 @@ Append-only. Format: date, decision, why, how to reverse.
   Recovery: lost talisman mid-quest → Duke; lost pickaxe → withdraw the tutorial's 25 coins at Draynor bank → buy
   from Bob's Axes. (Selling starter gear fails once the shared general store is flooded: its price drops to 0.)
 - Reverse: free (bots only). Engine/content untouched by this ADR.
+
+## 2026-11-14: Random events are solved, not disabled; ferry + haulers for talisman-less runners
+- The engine rolls random events for every non-staff player (NODE_DEBUG=true). They took the army to 0 xp/h.
+  Options were: disable them / make bots staff (a cheat, ruled out) or play them. We play them: talk to event npcs
+  calling our name (decoded NPC overhead text), flee golems, solve the maze offline with the engine's collision and
+  one-way doors (`tools/gen-maze.mts`), copy the mime's decoded animation.
+- Talismans are lost for good on death after the quest. Instead of goblin farming (1/128 drop, needs combat + ground
+  items), such runners become haulers that trade a Ferry at the ruins. Generic "trade desk" (crafter, ferry).
+- Slot math matters: haulers carry 27, so the ferry keeps only its talisman and the crafter keeps only runes+essence
+  (its quest is mid-way, so the Duke would re-issue a talisman if it ever needs one).
+- Open: a coin source for broke bots (5 parked), routes home for teleported bots, a second ferry if haulers queue.
