@@ -1,0 +1,109 @@
+//! Connect + login + framed I/O for one bot (protocol in rs-proto; see docs/PROTOCOL.md).
+use std::time::Instant;
+
+use anyhow::{bail, Context, Result};
+use rs_proto::{frame::FrameDecoder, isaac::Isaac, login, prot, rsa::RsaKey, Buf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+#[derive(Clone)]
+pub struct Endpoint { pub host: String, pub port: u16, pub web_port: u16, pub key: std::sync::Arc<RsaKey>, pub crcs: [u8; 36] }
+
+impl Endpoint {
+    pub async fn new(host: &str, port: u16, web_port: u16, key_path: &str) -> Result<Self> {
+        let keyj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(key_path).with_context(|| format!("read {key_path}"))?)?;
+        let key = RsaKey::from_hex(keyj["n_hex"].as_str().unwrap(), keyj["e_hex"].as_str().unwrap()).context("bad key")?;
+        let crcs = fetch_crcs(host, web_port).await?;
+        Ok(Endpoint { host: host.into(), port, web_port, key: std::sync::Arc::new(key), crcs })
+    }
+}
+
+async fn fetch_crcs(host: &str, port: u16) -> Result<[u8; 36]> {
+    let mut s = TcpStream::connect((host, port)).await.context("connect web port for /crc")?;
+    s.write_all(format!("GET /crc0 HTTP/1.0\r\nHost: {host}\r\n\r\n").as_bytes()).await?;
+    let mut resp = Vec::new();
+    s.read_to_end(&mut resp).await?;
+    let split = resp.windows(4).position(|w| w == b"\r\n\r\n").context("bad HTTP response")? + 4;
+    let body = &resp[split..];
+    if body.len() < 36 { bail!("/crc body too short"); }
+    Ok(body[..36].try_into().unwrap())
+}
+
+fn rand_i32() -> i32 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(Instant::now().elapsed().as_nanos());
+    (h.finish() >> 1) as i32 % 99_999_999
+}
+
+/// Login result code as an error string "login failed: N (text)" (callers match transient codes 1/5/8).
+pub async fn connect(ep: &Endpoint, user: &str, pass: &str) -> Result<(TcpStream, Isaac, Isaac)> {
+    let mut s = TcpStream::connect((ep.host.as_str(), ep.port)).await.context("connect game port")?;
+    s.set_nodelay(true)?;
+    s.write_all(&[14, 0]).await?;
+    let mut hdr = [0u8; 17];
+    s.read_exact(&mut hdr).await.context("read seed")?;
+    if hdr[8] != 0 { bail!("login failed: {} ({})", hdr[8], login::response_text(hdr[8])); }
+    let server_seed = u64::from_be_bytes(hdr[9..17].try_into().unwrap());
+    let req = login::LoginRequest { username: user, password: pass, reconnect: false, low_mem: true, uid: 1337, crcs: &ep.crcs };
+    let (block, enc, dec) = login::build_login(&req, server_seed, [rand_i32(), rand_i32()], &ep.key);
+    s.write_all(&block).await?;
+    let code = s.read_u8().await.context("read login response")?;
+    if code != 2 { bail!("login failed: {code} ({})", login::response_text(code)); }
+    let _staff = s.read_u8().await?;
+    let _mouse = s.read_u8().await?;
+    Ok((s, enc, dec))
+}
+
+pub fn transient_login_error(e: &anyhow::Error) -> bool {
+    let m = format!("{e:#}");
+    ["login failed: 1 ", "login failed: 5 ", "login failed: 8 ", "connect game port", "read seed", "read login response"].iter().any(|c| m.contains(c))
+}
+
+/// Outgoing packets (owns the encryptor). Buffered; the session loop flushes.
+pub struct Out { enc: Isaac, pub buf: Vec<u8> }
+
+impl Out {
+    pub fn new(enc: Isaac) -> Self { Out { enc, buf: Vec::with_capacity(256) } }
+    pub fn send(&mut self, op: u8, len: i16, body: &[u8]) { self.buf.extend(login::encode(&mut self.enc, op, len, body)); }
+    fn p2s(vals: &[i32]) -> Vec<u8> { let mut b = Buf::new(); for v in vals { b.p2(*v); } b.data }
+    pub fn keepalive(&mut self) { self.send(prot::client::NO_TIMEOUT, prot::client_len::NO_TIMEOUT, &[]); }
+    pub fn move_click(&mut self, x: i32, z: i32, run: bool) {
+        self.send(prot::client::MOVE_GAMECLICK, prot::client_len::MOVE_GAMECLICK, &rs_proto::local::move_click_body(x, z, run));
+    }
+    /// Like the real client: walk next to the loc (server paths when NODE_CLIENT_ROUTEFINDER=false), then op it.
+    /// `approach`: engine-verified tile to stand on (forceapproach-aware); defaults to the loc tile (server moves near).
+    pub fn op_loc(&mut self, op: u8, id: u16, x: i32, z: i32, run: bool) { self.op_loc_from(op, id, x, z, (x, z), run) }
+    pub fn op_loc_from(&mut self, op: u8, id: u16, x: i32, z: i32, approach: (i32, i32), run: bool) {
+        self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(approach.0, approach.1, run));
+        let opcode = match op { 1 => prot::client::OPLOC1, 2 => prot::client::OPLOC2, 3 => prot::client::OPLOC3, 4 => prot::client::OPLOC4, _ => prot::client::OPLOC5 };
+        self.send(opcode, 6, &Self::p2s(&[x, z, id as i32]));
+    }
+    /// Use an inventory item on a loc (OPLOCU: x, z, loc, useObj, useSlot, useCom).
+    pub fn op_loc_u(&mut self, id: u16, x: i32, z: i32, approach: (i32, i32), obj: u16, slot: usize, run: bool) {
+        self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(approach.0, approach.1, run));
+        self.send(prot::client::OPLOCU, prot::client_len::OPLOCU, &Self::p2s(&[x, z, id as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
+    }
+    pub fn op_npc(&mut self, op: u8, nid: u16) {
+        let opcode = match op { 1 => prot::client::OPNPC1, 2 => prot::client::OPNPC2, 3 => prot::client::OPNPC3, 4 => prot::client::OPNPC4, _ => prot::client::OPNPC5 };
+        self.send(opcode, 2, &Self::p2s(&[nid as i32]));
+    }
+    pub fn op_player_trade(&mut self, pid: u16) { self.send(prot::client::OPPLAYER4, prot::client_len::OPPLAYER4, &Self::p2s(&[pid as i32])); }
+    pub fn if_button(&mut self, com: u16) { self.send(prot::client::IF_BUTTON, prot::client_len::IF_BUTTON, &Self::p2s(&[com as i32])); }
+    pub fn resume(&mut self) { self.send(prot::client::RESUME_PAUSEBUTTON, prot::client_len::RESUME_PAUSEBUTTON, &Self::p2s(&[0])); }
+    pub fn close_modal(&mut self) { self.send(prot::client::CLOSE_MODAL, prot::client_len::CLOSE_MODAL, &[]); }
+    pub fn drop_slot(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD5, prot::client_len::OPHELD5, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
+    /// INV_BUTTON4 = "Offer-All" on the trade side inventory (trade.rs2 [inv_button4,tradeside:inv]).
+    pub fn trade_offer_all(&mut self, obj: u16, slot: usize) { self.send(prot::client::INV_BUTTON4, prot::client_len::INV_BUTTON4, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_TRADESIDE_INV as i32])); }
+    pub fn logout(&mut self) { self.if_button(crate::ids::COM_LOGOUT); }
+}
+
+pub struct Session { pub stream: TcpStream, pub frames: FrameDecoder, pub out: Out }
+
+impl Session {
+    pub fn new(stream: TcpStream, enc: Isaac, dec: Isaac) -> Self { Session { stream, frames: FrameDecoder::new(dec), out: Out::new(enc) } }
+    pub async fn flush(&mut self) -> Result<()> {
+        if !self.out.buf.is_empty() { self.stream.write_all(&self.out.buf).await?; self.out.buf.clear(); }
+        Ok(())
+    }
+}

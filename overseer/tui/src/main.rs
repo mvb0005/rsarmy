@@ -5,6 +5,7 @@
 
 mod md;
 mod probes;
+mod rcarmy;
 mod showcase;
 
 use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ struct App {
     zoom: bool,
     started: Instant,
     flash: Option<(Instant, String)>,
+    rc: rcarmy::RcView,
+    rc_mode: bool,
 }
 
 fn find_root() -> PathBuf {
@@ -64,6 +67,8 @@ fn main() -> std::io::Result<()> {
         zoom: false,
         started: Instant::now(),
         flash: None,
+        rc: rcarmy::RcView::new(&root),
+        rc_mode: args.iter().any(|a| a == "--rc"),
     };
     app.tick_showcase();
     if let Some(n) = app.show.cards.len().checked_sub(1) {
@@ -80,6 +85,7 @@ fn main() -> std::io::Result<()> {
         let wait = std::env::var("RSARMY_TUI_DUMP_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(6u64);
         std::thread::sleep(Duration::from_secs(wait));
         app.tick_showcase();
+        app.rc.refresh();
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("test backend");
         term.draw(|f| draw(f, &mut app)).expect("draw");
         let buf = term.backend().buffer().clone();
@@ -106,6 +112,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
     loop {
         if last_scan.elapsed() >= Duration::from_millis(500) {
             dirty |= app.tick_showcase();
+            dirty |= app.rc.refresh();
             last_scan = Instant::now();
         }
         if dirty || last_draw.elapsed() >= Duration::from_secs(1) {
@@ -118,7 +125,17 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
                 Event::Key(k) if k.kind == KeyEventKind::Press => {
                     dirty = true;
                     let n = app.show.cards.len();
+                    if app.rc_mode {
+                        match k.code {
+                            KeyCode::Char('r') => { app.rc_mode = false; continue; }
+                            KeyCode::Char(c @ ('j' | 'k' | 'p' | '+' | '-' | '=')) => { app.rc.key(if c == '=' { '+' } else { c }); continue; }
+                            KeyCode::Down => { app.rc.key('j'); continue; }
+                            KeyCode::Up => { app.rc.key('k'); continue; }
+                            _ => {}
+                        }
+                    }
                     match k.code {
+                        KeyCode::Char('r') => app.rc_mode = true,
                         KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
                         KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
                         KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab if n > 0 => {
@@ -229,6 +246,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     draw_footer(f, rows[2], app);
 
     let body = rows[1];
+    if app.rc_mode {
+        app.rc.draw(f, body);
+        return;
+    }
     let ticker_h = if app.show.ticks.is_empty() { 0 } else { (app.show.ticks.len() as u16).min(4) + 2 };
     if app.zoom {
         draw_showcase(f, body, app);
@@ -527,7 +548,7 @@ fn draw_ticker(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
-    let mut s = vec![dim(" ←/→ card  j/k scroll  f follow  z zoom  q quit")];
+    let mut s = vec![dim(if app.rc_mode { " RC ARMY  j/k select  p pause/resume  +/- runners  r back  q quit" } else { " ←/→ card  j/k scroll  f follow  z zoom  r RC army  q quit" })];
     if let Some((t, msg)) = &app.flash {
         if t.elapsed() < Duration::from_secs(4) {
             s.push(Span::raw("   "));

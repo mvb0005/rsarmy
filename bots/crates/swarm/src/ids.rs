@@ -1,0 +1,41 @@
+//! Content ids (server/content/pack/*.pack, rev 274 @ content rsarmy). Verified 2026-11-14.
+// objs
+pub const AIR_TALISMAN: u16 = 1438;
+pub const RESEARCH_PACKAGE: u16 = 290;
+pub const RESEARCH_NOTES: u16 = 291;
+pub const ESSENCE: u16 = 1436; // blankrune
+pub const AIR_RUNE: u16 = 556;
+pub const BRONZE_PICKAXE: u16 = 1265;
+// npcs
+pub const NPC_GUIDE: u16 = 945;
+pub const NPC_DUKE: u16 = 741;
+pub const NPC_SEDRIDOR: u16 = 300; // head_wizard
+pub const NPC_AUBURY: u16 = 553;
+// locs (id, x, z)
+pub const LOC_CASTLE_STAIRS: (u16, i32, i32) = (1738, 3204, 3207); // L0 op1 Climb-up → L1 (3205,3209)
+pub const LOC_CASTLE_STAIRS_MID: (u16, i32, i32) = (1739, 3204, 3207); // L1 op3 Climb-down → L0 (3205,3209)
+pub const LOC_TOWER_LADDERTOP: (u16, i32, i32) = (2147, 3104, 3162); // op1 Climb-down → (3104,9576)
+pub const LOC_BASEMENT_LADDER: (u16, i32, i32) = (2148, 3103, 9576); // op1 Climb-up → (3105,3162)
+pub const LOC_AIR_RUINS: (u16, i32, i32) = (2452, 2984, 3291); // OPLOCU air talisman → (2841,4830)
+pub const LOC_AIR_ALTAR: (u16, i32, i32) = (2478, 2843, 4833); // op1 Craft-rune
+pub const LOC_AIR_EXIT_PORTAL: (u16, i32, i32) = (2465, 2841, 4828); // op1 → (2983,3288)
+pub const LOC_ESSENCE_ROCK: u16 = 2491; // 5x5, op1 Mine (auto-continues)
+pub const ESSENCE_ROCKS: [(i32, i32); 4] = [(2891, 4847), (2893, 4812), (2925, 4848), (2927, 4814)];
+pub const LOC_MINE_PORTAL: u16 = 2492; // op1 → near Sedridor (3106,9572)
+pub const MINE_PORTALS: [(i32, i32); 4] = [(2885, 4850), (2889, 4813), (2932, 4854), (2933, 4815)];
+// interfaces / components
+pub const COM_INVENTORY: u16 = 3214;
+pub const COM_PLAYER_KIT_ACCEPT: u16 = 3651;
+pub const COM_LOGOUT: u16 = 2458;
+pub const IF_TRADEMAIN: u16 = 3323;
+pub const IF_TRADECONFIRM: u16 = 3443;
+pub const COM_TRADESIDE_INV: u16 = 3322;
+pub const COM_TRADEMAIN_INV: u16 = 3415;
+pub const COM_TRADEMAIN_OTHERINV: u16 = 3416;
+pub const COM_TRADEMAIN_ACCEPT: u16 = 3420;
+pub const COM_TRADECONFIRM_ACCEPT: u16 = 3546;
+/// (chat interface id, option component ids) for p_choiceN / @multiN
+pub const MULTI: [(u16, &[u16]); 3] = [(2459, &[2461, 2462]), (2469, &[2471, 2472, 2473]), (2480, &[2482, 2483, 2484, 2485])];
+// stats
+pub const STAT_MINING: u8 = 14;
+pub const STAT_RUNECRAFT: u8 = 20;
