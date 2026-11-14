@@ -8,6 +8,13 @@ pub enum Step { Walk(i32, i32), Door { id: u16, x: i32, z: i32 } }
 pub struct Route { pub level: u8, pub steps: Vec<Step>, pub target: (i32, i32), pub from: (i32, i32), /** maze: waypoints are exact tiles; resume only from a tile we stand on */ pub exact: bool }
 
 /// Engine-verified approach tiles for loc interactions: (loc id, x, z) → tile to MOVE_OPCLICK to.
+/// Air Altar queue tiles (tools/gen-altar-queue.mts): index 0 is next to the crafter, then wrapping around the altar.
+pub fn load_altar_queue(path: &str) -> Vec<(i32, i32)> {
+    let Ok(t) = std::fs::read_to_string(path) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { return vec![] };
+    v["_altar_queue"].as_array().map(|a| a.iter().filter_map(|p| Some((p[0].as_i64()? as i32, p[1].as_i64()? as i32))).collect()).unwrap_or_default()
+}
+
 pub fn load_approach(path: &str) -> anyhow::Result<HashMap<(u16, i32, i32), (i32, i32)>> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     let mut out = HashMap::new();
