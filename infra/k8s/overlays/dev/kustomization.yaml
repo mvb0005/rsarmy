@@ -1,0 +1,7 @@
+# Dev: one world. Scale worlds with a replicas patch here (each extra world also needs a NodePort Service
+# and a minikube --ports entry if it should be reachable from the MBP).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../base]
+replicas:
+  - {name: world, count: 1}

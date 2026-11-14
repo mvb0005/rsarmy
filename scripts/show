@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Post to the rsarmy status TUI (overseer/tui). No compile needed; writes files atomically.
+#   scripts/show card <slug> [file.md]   # markdown from file or stdin; first "# line" = title
+#   scripts/show say "<message>" [info|ok|warn|err|new]
+#   scripts/show focus <slug>            # jump the TUI to a card
+#   scripts/show rm <slug> | ls | clear  # clear = remove all cards + ticker
+set -euo pipefail
+ROOT="${RSARMY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+DIR="$ROOT/.tui"; CARDS="$DIR/showcase"
+mkdir -p "$CARDS"
+slug_ok() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad slug: $1 (use [A-Za-z0-9._-])" >&2; exit 2; }; }
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  card|post)
+    slug="${1:?slug}"; slug_ok "$slug"
+    tmp="$(mktemp "$CARDS/.tmp.XXXXXX")"
+    if [[ -n "${2:-}" ]]; then cat -- "$2" >"$tmp"; else cat >"$tmp"; fi
+    mv -f "$tmp" "$CARDS/$slug.md"
+    echo "posted $slug" ;;
+  say)
+    msg="${1:?message}"; lvl="${2:-info}"
+    printf '%s\t%s\t%s\n' "$(date +%s)" "$lvl" "${msg//$'\n'/ }" >>"$DIR/ticker.log" ;;
+  focus)
+    slug="${1:?slug}"; slug_ok "$slug"; printf '%s\n' "$slug" >"$DIR/focus" ;;
+  rm)
+    slug="${1:?slug}"; slug_ok "$slug"; rm -f "$CARDS/$slug.md" ;;
+  ls)
+    ls -1t "$CARDS" 2>/dev/null | sed -n 's/\.md$//p' ;;
+  clear)
+    rm -f "$CARDS"/*.md "$DIR/ticker.log" ;;
+  *)
+    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

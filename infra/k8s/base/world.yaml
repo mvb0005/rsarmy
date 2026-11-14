@@ -1,0 +1,63 @@
+# Worlds: StatefulSet ordinal N -> NODE_ID 10+N (entrypoint). Each pod listens on the standard
+# ports (8888 web/ws, 43594 game) inside its own netns; per-world NodePort Services expose them.
+apiVersion: v1
+kind: Service
+metadata: {name: world}
+spec:
+  clusterIP: None   # headless, for StatefulSet DNS: world-0.world.rsarmy.svc
+  selector: {app: world}
+  ports:
+    - {name: web, port: 8888}
+    - {name: game, port: 43594}
+    - {name: mgmt, port: 8898}
+---
+# world-0 exposed to the host: minikube --ports maps host 8888->30888, 43594->30594.
+# Management port 8898 (/setup can rewrite config, /prometheus) is deliberately NOT exposed.
+apiVersion: v1
+kind: Service
+metadata: {name: world-0}
+spec:
+  type: NodePort
+  selector:
+    app: world
+    statefulset.kubernetes.io/pod-name: world-0
+  ports:
+    - {name: web, port: 8888, nodePort: 30888}
+    - {name: game, port: 43594, nodePort: 30594}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: world}
+spec:
+  serviceName: world
+  replicas: 1
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: world}}
+  template:
+    metadata: {labels: {app: world}}
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60   # SIGTERM -> World.rebootTimer(0) saves players
+      containers:
+        - name: world
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [world]
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
+          ports:
+            - {name: web, containerPort: 8888}
+            - {name: game, containerPort: 43594}
+            - {name: mgmt, containerPort: 8898}
+          readinessProbe:
+            httpGet: {path: /rs2.cgi, port: web}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: game}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {memory: 3Gi}

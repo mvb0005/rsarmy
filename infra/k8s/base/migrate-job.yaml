@@ -1,0 +1,18 @@
+# prisma migrate deploy (multiworld schema). Idempotent; scripts/up.sh re-creates and waits for it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      containers:
+        - name: migrate
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [migrate]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]

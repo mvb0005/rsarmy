@@ -1,0 +1,14 @@
+# Build context is the repo root; only server/{engine,content} and infra/docker/entrypoint.sh are used.
+**/.git
+**/node_modules
+**/target
+bots
+overseer
+docs
+server/webclient
+server/engine/data/pack
+server/engine/data/unpack
+server/engine/data/config/world.json
+server/engine/.env
+server/engine/db.sqlite*
+**/*.log

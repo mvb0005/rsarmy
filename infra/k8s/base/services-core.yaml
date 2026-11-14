@@ -1,0 +1,90 @@
+# login / friend / logger: one replica each, same image, different role.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: login}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: login}}
+  template:
+    metadata: {labels: {app: login}}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: login
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [login]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
+          ports: [{name: login, containerPort: 43500}]
+          readinessProbe: {tcpSocket: {port: login}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: login}
+spec:
+  selector: {app: login}
+  ports: [{name: login, port: 43500}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: friend}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: friend}}
+  template:
+    metadata: {labels: {app: friend}}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: friend
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [friend]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
+          ports: [{name: friend, containerPort: 45099}]
+          readinessProbe: {tcpSocket: {port: friend}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: friend}
+spec:
+  selector: {app: friend}
+  ports: [{name: friend, port: 45099}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: logger}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: logger}}
+  template:
+    metadata: {labels: {app: logger}}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: logger
+          image: rsarmy/engine
+          imagePullPolicy: IfNotPresent
+          args: [logger]
+          envFrom: [{configMapRef: {name: engine-env}}, {secretRef: {name: db}}]
+          ports: [{name: logger, containerPort: 43501}]
+          readinessProbe: {tcpSocket: {port: logger}, periodSeconds: 5}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: logger}
+spec:
+  selector: {app: logger}
+  ports: [{name: logger, port: 43501}]
