@@ -130,6 +130,14 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 let ess = w.inv.count(ESSENCE);
                 let (trading, ferrying) = { let s = sh.lock().unwrap(); (s.trade.current.is_some(), s.ferry_q.current.is_some()) };
                 if job == Job::Crafter && ess > ess_prev && trading { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter); }
+                // craft the instant essence lands (this frame came right after the server's tick: the click makes the
+                // very next one), not on the next think
+                if job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && w.region() == swarm::world::Region::AirAltar && !exec.busy() {
+                    exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
+                    let _ = exec.tick(&w, &mut ss.out);
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                    sh.lock().unwrap().main.ess_landed = Some(Instant::now());
+                }
                 let tal = w.inv.count(swarm::ids::AIR_TALISMAN);
                 if job == Job::Crafter && tal > tal_prev && sh.lock().unwrap().rescue_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Rescue); }
                 if tal > tal_prev && sh.lock().unwrap().talisman_debt.as_ref().is_some_and(|d| d.0 == name) && sh.lock().unwrap().return_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Return); }

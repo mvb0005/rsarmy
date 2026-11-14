@@ -100,6 +100,11 @@ pub struct MainStats {
     pub held_prev: u32,
     #[serde(skip)]
     pub last_craft: Option<Instant>,
+    /// when the last load landed in the crafter's inventory (craft latency = this → the craft's xp)
+    #[serde(skip)]
+    pub ess_landed: Option<Instant>,
+    #[serde(skip)]
+    pub craft_lat_ms: VecDeque<u32>,
     #[serde(skip)]
     pub samples: VecDeque<(u64, u32)>, // (epoch s, xp) every ~5 s
 }
@@ -276,6 +281,7 @@ impl Shared {
                 match (at(hi), at(lo)) { (Some(a), Some(b)) => (a.saturating_sub(b)) as f64, _ => 0.0 }
             }).collect()
         };
+        let craft_lat = { let mut v: Vec<u32> = self.main.craft_lat_ms.iter().copied().collect(); v.sort(); v.get(v.len() / 2).copied() };
         let bots: Vec<serde_json::Value> = self.roster.iter().filter(|m| !m.retired).map(|m| {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
@@ -289,7 +295,8 @@ impl Shared {
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
                       "xph_total": if total_h > 0.0 { (gained as f64 / total_h).round() } else { 0.0 },
-                      "xp_per_min_30": spark },
+                      "xp_per_min_30": spark,
+                      "craft_latency_ms": craft_lat },
             "ess_flow": {
                 // last 30 minutes, oldest first (a minute with no activity is 0)
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
@@ -912,7 +919,9 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         let xp = w.xp(STAT_RUNECRAFT);
         if xp > 0 {
             if s.main.start_xp.is_none() { s.main.start_xp = Some(xp); s.main.start_epoch = Some(epoch()); }
-            if xp > s.main.xp && s.main.xp > 0 { s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let n = (xp - s.main.xp) / 5; s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
+            if xp > s.main.xp && s.main.xp > 0 {
+                if let Some(t) = s.main.ess_landed.take() { let ms = t.elapsed().as_millis() as u32; s.main.craft_lat_ms.push_back(ms); if s.main.craft_lat_ms.len() > 50 { s.main.craft_lat_ms.pop_front(); } }
+                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let n = (xp - s.main.xp) / 5; s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
             let now = epoch();
