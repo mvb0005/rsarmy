@@ -106,6 +106,8 @@ pub struct MainStats {
 
 #[derive(Default)]
 pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pub since: Option<Instant>, pub picked: Option<Instant>,
+    /// phase timing of the current trade (s after pick): desk's first request / window open
+    pub t_req: Option<f32>, pub t_open: Option<f32>,
     /// latest "<name>:tradereq:" the crafter saw: (name, when)
     pub req: Option<(String, Instant)> }
 
@@ -937,7 +939,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         }
     }
     let Some(partner) = s.desk(desk).current.clone() else { return };
-    if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; } // progress: the timeout only covers "partner never showed"
+    if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; let q = s.desk(desk); if q.t_open.is_none() { q.t_open = q.picked.map(|t| t.elapsed().as_secs_f32()); } } // progress: the timeout only covers "partner never showed"
     if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
         s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing"));
         let q = s.desk(desk); q.current = None; q.queue.push_back(partner);
@@ -970,7 +972,10 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
             if desk == Desk::Crafter {
                 // we request (queued behind our own craft delay, so it fires on the first free tick); re-ask every 4 s
-                if tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) && w.chat.is_none() { out.op_player_trade(pid); tc.requested = Some(Instant::now()); }
+                if tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) && w.chat.is_none() {
+                    out.op_player_trade(pid); tc.requested = Some(Instant::now());
+                    let mut s = sh.lock().unwrap(); let q = s.desk(desk); if q.t_req.is_none() { q.t_req = q.picked.map(|t| t.elapsed().as_secs_f32()); }
+                }
                 return;
             }
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
@@ -994,7 +999,9 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
     if let Some(p) = s.desk(desk).current.take() {
         if let Some(l) = s.live.get_mut(&p) { l.trips += 1; l.ess_delivered += got as u64; }
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
-        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick)", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)" }, match desk { Desk::Bank => "notes", Desk::Rescue | Desk::Return => "talisman", _ => "essence" }));
+        let (tq, to) = { let q = s.desk(desk); (q.t_req.take(), q.t_open.take()) };
+        let phases = format!("req {} open {}", tq.map(|t| format!("{t:.1}")).unwrap_or("-".into()), to.map(|t| format!("{t:.1}")).unwrap_or("-".into()));
+        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)" }, match desk { Desk::Bank => "notes", Desk::Rescue | Desk::Return => "talisman", _ => "essence" }));
     }
 }
 
