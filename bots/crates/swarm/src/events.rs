@@ -134,7 +134,9 @@ impl EventCtl {
     /// banked at the bot's next bank visit.
     pub fn loot_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
         let wanted = [crate::ids::AIR_RUNE, crate::ids::COINS];
-        let Some((x, z, obj, n)) = w.nearest_obj(&wanted).filter(|(x, z, _, _)| w.dist(*x, *z) <= 15) else { self.loot_target = None; return false };
+        // worth a detour only in bulk (4 miners chased a single dropped rune): 100+ runes or 25+ coins
+        let Some((x, z, obj, n)) = w.nearest_obj(&wanted).filter(|(x, z, o, n)| w.dist(*x, *z) <= 15 && *n >= if *o == crate::ids::AIR_RUNE { 100 } else { 25 })
+            else { self.loot_target = None; return false };
         if w.free_slots() == 0 && !w.has(obj) { return false; } // nowhere to put it (a stackable we already hold always fits)
         if self.loot_target != Some((x, z, obj)) { self.loot_target = Some((x, z, obj)); self.log.push(format!("loot: {n} x obj {obj} at {x},{z}; taking it")); self.loot_last = None; }
         if self.loot_last.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) {
