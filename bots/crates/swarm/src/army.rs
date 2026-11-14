@@ -40,10 +40,11 @@ pub const MULE_AT: u32 = 100_000;
 pub const FERRY_SPOT: (i32, i32) = (2983, 3288);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty bank takes miners' notes */ Bank }
+pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty bank takes miners' notes */ Bank,
+    /** outside the ruins: the crafter, thrown out without its talisman, takes one from a ferry */ Rescue }
 
 /// what a desk's partners hand over
-pub fn desk_item(d: Desk) -> u16 { if d == Desk::Bank { ESSENCE_NOTE } else { ESSENCE } }
+pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank => ESSENCE_NOTE, Desk::Rescue => AIR_TALISMAN, _ => ESSENCE } }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -112,6 +113,9 @@ pub struct Shared {
     /// the ferry's own trade desk (haulers → ferry, outside the ruins)
     pub ferry_q: TradeQ,
     pub bank_q: TradeQ,
+    pub rescue_q: TradeQ,
+    /// the ferry chosen to hand the crafter its talisman
+    pub rescuer: Option<String>,
     /// fresh members waiting for main() to start their session
     pub spawn_q: Vec<String>,
     /// runners told "<crafter> is busy": if many pile up while the crafter thinks it's idle, its client and the server disagree
@@ -167,9 +171,9 @@ impl Shared {
     }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
     pub fn ferry(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Ferry) }
-    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q } }
+    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q } }
     pub fn desk_owner(&self, d: Desk) -> Option<String> {
-        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone() }
+        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()) }
     }
     pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
@@ -341,6 +345,14 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         return if w.has(AIR_TALISMAN) { vec![Action::Route("duke_to_castle_l1_stairs".into()), op_loc(3, LOC_CASTLE_STAIRS_MID, Cond::Level(0), 30)] } else { duke(true) };
     }
     // no talisman before Sedridor has it (fresh, or lost on death): the Duke hands out another while the quest runs
+    if m.job == Job::Crafter && !w.has(AIR_TALISMAN) && region == Region::Surface && rescue_possible() {
+        // a ferry will hand us its talisman (Desk::Rescue): wait just outside the ruins. Bank a big stack on the way?
+        // no: the rescue is seconds away, the walk to Falador isn't.
+        let mut v = vec![];
+        if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 25 { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
+        if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 1 { v.push(Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)); }
+        return v;
+    }
     if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Surface { return duke(false); }
     if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Basement { return up_ladder(); }
 
@@ -349,6 +361,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             Region::AirAltar => {
                 // keep only runes + essence: the ferry brings 27 (a talisman slot would leave 26). The talisman isn't
                 // needed in here; if we're ever thrown out, the quest is mid-way and the Duke hands out another.
+                // keep only runes + essence (27 per trade). Thrown out without a talisman, a ferry hands us one (Desk::Rescue).
                 let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_RUNE, ESSENCE].contains(o));
                 // a death drops everything: bank the runes every CRAFTER_BANK_AT, and right away when poisoned/low
                 if w.in_danger() && w.inv.count(AIR_RUNE) >= 1000 && !in_trade(w) && w.inv.count(ESSENCE) == 0 {
@@ -360,7 +373,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                 else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 1 && w.main_if.is_none() { vec![Action::WalkNear(CRAFTER_SPOT.0, CRAFTER_SPOT.1, 1)] }
                 else { vec![] }
             }
-            Region::Surface if w.inv.count(AIR_RUNE) >= 1000 => {
+            Region::Surface if w.inv.count(AIR_RUNE) >= 1000 && w.in_danger() => {
                 let mut v = to_falador_bank(w, rt);
                 v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1));
                 v.push(Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(AIR_RUNE)], timeout: 30 });
@@ -645,6 +658,39 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     }
 }
 
+/// any bank ferry online (set by the sessions each think): a talisman rescue for the crafter is possible
+pub static FERRIES_ONLINE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn rescue_possible() -> bool { FERRIES_ONLINE.load(std::sync::atomic::Ordering::Relaxed) > 0 }
+
+/// The crafter outside without a talisman: receive one (desk) at the ruins.
+pub fn crafter_rescue_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
+    if w.region() == Region::Surface && !w.has(AIR_TALISMAN) && w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 3 { desk_tick(w, out, sh, tc, Desk::Rescue); }
+}
+
+/// A BankFerry picked as rescuer: walk to the ruins and hand over the talisman. Returns true while rescuing.
+pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) -> bool {
+    let crafter_waiting = {
+        let s = sh.lock().unwrap();
+        let c = s.crafter().map(|m| m.name.clone()).unwrap_or_default();
+        s.live.get(&c).is_some_and(|l| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == AIR_TALISMAN))
+    };
+    let mut s = sh.lock().unwrap();
+    if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } return false; }
+    // pick: the first ferry on the surface near the ruins holding a talisman
+    if s.rescuer.is_none() && w.region() == Region::Surface && w.has(AIR_TALISMAN) && w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 40 && !in_trade(w) {
+        s.rescuer = Some(name.into()); s.event(format!("{name}: crafter needs a talisman; bringing mine"));
+    }
+    if s.rescuer.as_deref() != Some(name) { return false; }
+    drop(s);
+    if w.region() != Region::Surface { return false; }
+    if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 2 && !in_trade(w) {
+        if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)]); } // drop the ferry loop
+        return true;
+    }
+    if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Rescue); }
+    true
+}
+
 /// free slots a miner leaves: a hauler's load must fit the ferry (27 = 28 minus its talisman)
 fn keep_free(w: &World) -> usize { if w.has(AIR_TALISMAN) { 0 } else { 1 } }
 
@@ -705,6 +751,8 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     if !tc.turn { *tc = TradeCtl { turn: true, seen: tc.seen, ..Default::default() }; } // our turn: request right away
     let owner = s.desk_owner(desk).unwrap_or_default();
     let Some(main_pid) = s.live.get(&owner).and_then(|l| l.pid) else { return };
+    // the crafter's free slots: 28 minus its talisman and rune stack (offer-all, then take back the surplus in the same tick)
+    let fits = if desk == Desk::Crafter { s.live.get(&owner).map(|l| 28u32.saturating_sub(l.inv.len() as u32)).unwrap_or(27) } else { u32::MAX };
     drop(s);
     // a 28-essence hauler can't fit a ferry holding its talisman ("not enough inventory space"): drop one first
     if desk == Desk::Ferry && !in_trade(w) && w.inv.count(ESSENCE) > 27 {
@@ -718,7 +766,9 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
             tc.seen = Some(Instant::now());
             let item = desk_item(desk);
             if w.trade_mine.count(item) == 0 {
-                if tc.offered.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { if let Some(slot) = w.inv.first_slot(item) { out.trade_offer_all(item, slot); tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}")); } }
+                if tc.offered.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { if let Some(slot) = w.inv.first_slot(item) { out.trade_offer_all(item, slot);
+                    // trademain:inv inv_button1 = remove 1 (trade.rs2 @removefromtrade); same tick as the offer
+                    for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}")); } }
             } else if !tc.accepted_main || tc.due(3000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); dbg("accept"); }
         }
         Some(IF_TRADECONFIRM) => { tc.seen = Some(Instant::now()); if !tc.accepted_confirm || tc.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); dbg("confirm"); } }
@@ -814,6 +864,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Desk::Crafter => l.region == "AirAltar",
         Desk::Ferry => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FERRY_SPOT.0).abs().max((z - FERRY_SPOT.1).abs()) <= 3),
         Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
+        Desk::Rescue => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - RUINS_OUTSIDE.0).abs().max((z - RUINS_OUTSIDE.1).abs()) <= 4),
     };
     if s.desk(desk).current.is_none() {
         while let Some(n) = s.desk(desk).queue.pop_front() {
@@ -865,7 +916,7 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
     if let Some(p) = s.desk(desk).current.take() {
         if let Some(l) = s.live.get_mut(&p) { l.trips += 1; l.ess_delivered += got as u64; }
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
-        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick)", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk" }, if desk == Desk::Bank { "notes" } else { "essence" }));
+        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick)", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)" }, match desk { Desk::Bank => "notes", Desk::Rescue => "talisman", _ => "essence" }));
     }
 }
 
