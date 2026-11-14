@@ -5,19 +5,19 @@ Each phase has an exit criterion. Don't start phase N+1 until phase N's exit cri
 ## Phase 0: server up in minikube `rsarmy` (local + MBP), FIRST BIG TASK
 See `docs/K8S.md` for the target layout. Smoke-boot locally first so you know the engine works
 before containerizing.
-- [ ] `nvm install 24 && nvm use 24` (engine `engines.node >= 24`). Add `.nvmrc` in `server/`.
-- [ ] Create branch `rsarmy` in engine/content/webclient.
-- [ ] First boot via `cd server/engine && npm start` (see CLAUDE.md "How to boot"; not start.sh). Note what it builds
+- [x] `nvm install 24 && nvm use 24` (engine `engines.node >= 24`). Add `.nvmrc` in `server/`.
+- [x] Create branch `rsarmy` in engine/content/webclient.
+- [x] First boot via `cd server/engine && npm start` (see CLAUDE.md "How to boot"; not start.sh). Note what it builds
       (cache pack, webclient bundle) and how long it takes. Record anything surprising in DECISIONS.md.
-- [ ] Config for a bot-friendly dev world: `WEBSITE_REGISTRATION=false`, `LOGIN_SERVER=true`,
+- [x] Config for a bot-friendly dev world: `WEBSITE_REGISTRATION=false`, `LOGIN_SERVER=true`,
       `FRIEND_SERVER=true`, `NODE_CLIENT_ROUTEFINDER=false`, `NODE_PRODUCTION=false`, `NODE_MAX_CONNECTED=2000`.
 - [ ] Make the user's account staff (DB `account.staffmodlevel`, or however 274 does it; check).
-- [ ] `minikube start -p rsarmy` with the flags in K8S.md (incl. `--ports`), then restore the `minikube` context.
-- [ ] Our own engine image (`infra/docker/engine.Dockerfile`; the upstream one runs the interactive start.sh).
+- [x] `minikube start -p rsarmy` with the flags in K8S.md (incl. `--ports`), then restore the `minikube` context.
+- [x] Our own engine image (`infra/docker/engine.Dockerfile`; the upstream one runs the interactive start.sh).
       Cache pack built at image build time, or an init Job, not on every pod start.
-- [ ] Manifests in `infra/k8s/` (kustomize): namespace `rsarmy`, DB, login+friend+logger, world StatefulSet,
+- [x] Manifests in `infra/k8s/` (kustomize): namespace `rsarmy`, DB, login+friend+logger, world StatefulSet,
       Service exposure. Plus `scripts/up.sh` / `scripts/down.sh` that only touch `--context rsarmy`.
-- [ ] Verify the MTG cluster is still healthy after everything (`minikube profile list`).
+- [x] Verify the MTG cluster is still healthy after everything (`minikube profile list`).
 - **Exit:** from a clean `minikube delete -p rsarmy`, running `scripts/up.sh` brings up a world. The user logs in
   from the MBP browser via the Tailscale IP, `scripts/check-access.sh` passes, and the MTG profile is untouched.
 

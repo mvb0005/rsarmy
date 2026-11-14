@@ -96,3 +96,9 @@ npm start                                                 # = npm install && tsx
   bridge). Screenshots are only for "what does it look like".
 - Upstream moves fast. Before relying on a file path from these docs, check that it still exists.
 - Don't commit or push unless the user asks.
+
+## Status TUI (show the user what you built)
+The user may have `scripts/tui` open next to this session (see `overseer/tui/README.md`). When you
+finish something worth seeing (a benchmark, a new pod, or a working bot), post it there:
+`scripts/show card <slug> <<'EOF' … EOF` (markdown, with ```` ```bar ````/```` ```spark ```` charts) and
+`scripts/show say "msg" ok`. Keep cards factual: real numbers only.
