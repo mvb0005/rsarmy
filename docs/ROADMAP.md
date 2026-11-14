@@ -1,0 +1,52 @@
+# Roadmap
+
+Each phase has an exit criterion. Don't start phase N+1 until phase N's exit criterion has been demonstrated.
+
+## Phase 0: server up in minikube `rsarmy` (local + MBP), FIRST BIG TASK
+See `docs/K8S.md` for the target layout. Smoke-boot locally first so you know the engine works
+before containerizing.
+- [ ] `nvm install 24 && nvm use 24` (engine `engines.node >= 24`). Add `.nvmrc` in `server/`.
+- [ ] Create branch `rsarmy` in engine/content/webclient.
+- [ ] First boot via `cd server/engine && npm start` (see CLAUDE.md "How to boot"; not start.sh). Note what it builds
+      (cache pack, webclient bundle) and how long it takes. Record anything surprising in DECISIONS.md.
+- [ ] Config for a bot-friendly dev world: `WEBSITE_REGISTRATION=false`, `LOGIN_SERVER=true`,
+      `FRIEND_SERVER=true`, `NODE_CLIENT_ROUTEFINDER=false`, `NODE_PRODUCTION=false`, `NODE_MAX_CONNECTED=2000`.
+- [ ] Make the user's account staff (DB `account.staffmodlevel`, or however 274 does it; check).
+- [ ] `minikube start -p rsarmy` with the flags in K8S.md (incl. `--ports`), then restore the `minikube` context.
+- [ ] Our own engine image (`infra/docker/engine.Dockerfile`; the upstream one runs the interactive start.sh).
+      Cache pack built at image build time, or an init Job, not on every pod start.
+- [ ] Manifests in `infra/k8s/` (kustomize): namespace `rsarmy`, DB, login+friend+logger, world StatefulSet,
+      Service exposure. Plus `scripts/up.sh` / `scripts/down.sh` that only touch `--context rsarmy`.
+- [ ] Verify the MTG cluster is still healthy after everything (`minikube profile list`).
+- **Exit:** from a clean `minikube delete -p rsarmy`, running `scripts/up.sh` brings up a world. The user logs in
+  from the MBP browser via the Tailscale IP, `scripts/check-access.sh` passes, and the MTG profile is untouched.
+
+## Phase 1: measurement harness
+- [ ] Expose `cycleStats` (per-phase tick ms) as Prometheus or JSON from the engine.
+- [ ] Re-port the in-engine Tier-A agent (`docs/prior-art/`) cleanly, without the `(this as any).client`
+      hack. Make it a proper `isClientConnected`-aware path. Spawn via `::bots N` or the bridge.
+- [ ] Benchmark: tick ms vs N in {100, 500, 1000, 2000}, both spread out and clustered (e.g. all in
+      Lumbridge). **This sets our real per-world ceiling.**
+- **Exit:** a chart or table of tick time vs N, committed to `docs/bench/`.
+
+## Phase 2: headless Rust bot (single)
+- [ ] `bots/` cargo workspace: `rs-proto`, `rs-world`, `swarm`.
+- [ ] Login, stay online, walk, chop a tree, and drop logs. Golden packet tests against a recorded webclient session.
+- **Exit:** one Rust bot stays online for 1 h doing a loop, with zero desyncs.
+
+## Phase 3: swarm
+- [ ] N bots per process, staggered logins, reconnects, per-bot metrics.
+- [ ] Task library: woodcut/mine/fish + bank, plus a generic "walk to" over a waypoint graph.
+- [ ] Multi-world layout: scale the world StatefulSet to N replicas (ordinal → NODE_ID/port). Swarm runs as a Deployment in-cluster.
+- **Exit:** 1,000 Rust bots on one world. Report the bot-process RSS and CPU and the server tick time.
+
+## Phase 4: overseer + Claude
+- [ ] Engine overseer bridge + swarm control API (in-cluster Services), MCP server on the host reaching them via exposed ports. Registered in `.mcp.json`.
+- [ ] Webclient remote-control hook. Claude can screenshot, click, and command in the user's MBP session.
+- **Exit:** Claude, via MCP only, finds a stuck bot, looks at it in the user's live client, and fixes it.
+
+## Phase 5: scale and native speedups (measurement-driven)
+- [ ] Profile Engine-TS at the per-world ceiling. Move hot paths (player-info encoding, zone updates)
+      to native (Rust via napi-rs) or WASM.
+- [ ] Evaluate a Rust world server if TS stays the limit. Decide in DECISIONS.md with numbers.
+- **Exit:** a stated target (e.g. 10k concurrent bots across worlds on this box) met, or a documented reason why not.

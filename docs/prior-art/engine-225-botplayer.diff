@@ -1,0 +1,88 @@
+diff --git a/src/engine/World.ts b/src/engine/World.ts
+index 8b6240a6..f4ceae42 100644
+--- a/src/engine/World.ts
++++ b/src/engine/World.ts
+@@ -395,6 +395,8 @@ class World {
+             // - modes
+             this.processNpcs();
+ 
++            this.processBots();
++
+             // player processing
+             // - primary queue
+             // - weak queue
+@@ -778,6 +780,12 @@ class World {
+         this.cycleStats[WorldStat.PLAYER] = Date.now() - start;
+     }
+ 
++    private processBots(): void {
++        for (const player of this.players) {
++            player.processBot();
++        }
++    }
++
+     private processLogouts(): void {
+         const start: number = Date.now();
+ 
+diff --git a/src/engine/entity/Player.ts b/src/engine/entity/Player.ts
+index b05533e0..10698e25 100644
+--- a/src/engine/entity/Player.ts
++++ b/src/engine/entity/Player.ts
+@@ -28,7 +28,6 @@ import { ModalState } from '#/engine/entity/ModalState.js';
+ import { MoveRestrict } from '#/engine/entity/MoveRestrict.js';
+ import { MoveSpeed } from '#/engine/entity/MoveSpeed.js';
+ import { MoveStrategy } from '#/engine/entity/MoveStrategy.js';
+-import { isClientConnected } from '#/engine/entity/NetworkPlayer.js';
+ import Npc from '#/engine/entity/Npc.js';
+ import Obj from '#/engine/entity/Obj.js';
+ import PathingEntity from '#/engine/entity/PathingEntity.js';
+@@ -2100,7 +2099,7 @@ export default class Player extends PathingEntity {
+     }
+ 
+     write(message: OutgoingMessage) {
+-        if (!isClientConnected(this)) {
++        if (!(this as any).client) {
+             return;
+         }
+ 
+@@ -2168,4 +2167,8 @@ export default class Player extends PathingEntity {
+ 
+         return super.isValid();
+     }
++
++    processBot(): void {
++        // overridden by BotPlayer
++    }
+ }
+diff --git a/src/network/game/client/handler/ClientCheatHandler.ts b/src/network/game/client/handler/ClientCheatHandler.ts
+index f0df7e10..53a227ca 100644
+--- a/src/network/game/client/handler/ClientCheatHandler.ts
++++ b/src/network/game/client/handler/ClientCheatHandler.ts
+@@ -2,6 +2,7 @@ import { Visibility } from '@2004scape/rsbuf';
+ import { LocAngle, LocShape } from '@2004scape/rsmod-pathfinder';
+ 
+ import Component from '#/cache/config/Component.js';
++import { BotPlayer } from '#/engine/entity/BotPlayer.js';
+ import IdkType from '#/cache/config/IdkType.js';
+ import InvType from '#/cache/config/InvType.js';
+ import LocType from '#/cache/config/LocType.js';
+@@ -50,6 +51,19 @@ export default class ClientCheatHandler extends MessageHandler<ClientCheat> {
+         if (!Environment.NODE_PRODUCTION && player.staffModLevel >= 4) {
+             // developer commands
+ 
++            if (cmd === '::bot') {
++                const count = parseInt(args[0] ?? '1', 10);
++                for (let i = 0; i < count; i++) {
++                    const bot = new BotPlayer(`Bot${Math.floor(Math.random() * 10000)}`);
++                    bot.x = 3222; // Lumbridge
++                    bot.z = 3222;
++                    bot.level = 0;
++                    World.addPlayer(bot);
++                }
++                player.messageGame(`Spawned ${count} bots.`);
++                return true;
++            }
++
+             if (cmd[0] === Environment.NODE_DEBUGPROC_CHAR) {
+                 // debugprocs are NOT allowed on live ;)
+                 const script = ScriptProvider.getByName(`[debugproc,${cmd.slice(1)}]`);
