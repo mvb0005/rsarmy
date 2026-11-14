@@ -61,3 +61,17 @@ Append-only. Format: date, decision, why, how to reverse.
   `npm ci --ignore-scripts=false`, and multiworld `prisma migrate deploy` against MariaDB 11.4 was verified.
 - DB: MariaDB 11.4 StatefulSet (multiworld prisma schema); the migration runs as a Job (`db-migrate`).
   SQLite is only for local single-process dev.
+
+## 2026-11-14: Repeatable processes are project skills; a PreToolUse hook guards the MTG cluster
+- Decision: procedures live as skills in `.claude/skills/` (9 at creation: deploy, status, recreate, db,
+  engine-local-boot, engine-change, mbp-access-test, checkpoint, make-skill). The rule is that a process
+  done twice gets a skill. Not-yet-run procedures (upstream sync, adding a world, tick benchmark) are written
+  as standards in `docs/DEVELOPMENT.md` and become skills after their first real run. `scripts/check-skills.sh`
+  validates them.
+- Guard: `.claude/hooks/guard-cluster.py` (project `.claude/settings.json`) blocks minikube/kubectl/docker
+  commands lacking the rsarmy target. Verified live: it blocked `kubectl version` in-session. 38 block and
+  33 allow cases (incl. `--all`/`--purge` and `docker rm -f $(docker ps -aq)`) in `test_guard_cluster.py`, built from real session commands.
+- Why: the user asked to codify standards. The worst failure mode on this host is touching the MTG site, so it
+  gets a mechanical check rather than a doc rule only. Every pitfall hit in phase 0 (pkill self-match, zsh
+  word-splitting, loose ready-greps, service-link env clobbering) is now written where it'll be read.
+- Reverse: delete `.claude/hooks` + the settings entry. Skills are plain markdown.

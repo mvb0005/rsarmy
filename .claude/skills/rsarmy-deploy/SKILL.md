@@ -1,0 +1,43 @@
+---
+name: rsarmy-deploy
+description: Build the engine image and (re)deploy the rsarmy stack (MariaDB, login/friend/logger, world StatefulSet) into the `rsarmy` minikube profile with scripts/up.sh, then verify rollout and MBP access. Use this whenever engine/content/manifest/entrypoint changes need to reach the cluster, when the user says "deploy", "redeploy", "push it to the cluster", "bring it up", "restart the world", "apply the manifests", or after any edit under infra/, server/engine, or server/content that should be live. "Done" in this repo means it runs in the cluster, so reach for this at the end of most engine/content work.
+---
+
+# Deploy to the `rsarmy` cluster
+
+`scripts/up.sh` is the single entrypoint. It is idempotent: it creates the cluster only if it's not running,
+builds `rsarmy/engine:dev` inside the rsarmy node's docker, runs `kubectl apply -k infra/k8s/overlays/dev`,
+re-runs the `db-migrate` Job, waits for every rollout, and runs `scripts/check-access.sh` on each bound IP.
+Prefer it over hand-rolled kubectl so every deploy goes through the same checks.
+
+## Which path
+
+| What changed | Run | Why |
+|---|---|---|
+| `server/engine/**`, `server/content/**`, `infra/docker/**` | `scripts/up.sh` | The image bakes in the code **and the packed cache** (content is compiled at build time), so a rebuild is required. up.sh restarts workloads only when the image ID changed. |
+| Only `infra/k8s/**` (manifests, `engine.env`) | `SKIP_BUILD=1 scripts/up.sh` | Skips the ~65 s build. configMapGenerator hashes the name, so env changes roll pods automatically. |
+| `--ports`, CPU/memory/disk of the cluster | Not this skill: use `/rsarmy-recreate` | Those flags only apply at cluster creation. |
+
+Run it in the background with a log, since a cold build can take minutes:
+```bash
+S=<scratchpad>; { time scripts/up.sh ; } > $S/up.log 2>&1; echo "exit $?" >> $S/up.log
+```
+Wait for the literal line `^exit [0-9]`. Don't grep for "ready": the engine prints "please wait until you
+see the world is ready" long before it is.
+
+## Verify (don't skip; quote the results)
+1. `exit 0` plus `web OK` / `game OK` for both 127.0.0.1 and 100.123.76.47 in the log.
+2. `kubectl config current-context` must print `minikube`. up.sh's EXIT trap restores it. If it doesn't, run `kubectl config use-context minikube` immediately: that's the user's MTG site.
+3. On failure, use `/rsarmy-status` for logs. Typical causes:
+   - `db-migrate` restarting 2–3× on a fresh cluster is normal (MariaDB is still initialising). More than ~10 means the DB is broken.
+   - Engine pods stuck in `Init:0/1`: the `wait-db` init container is waiting for the DB **and** the migrated schema. Check `kubectl --context rsarmy -n rsarmy logs <pod> -c wait-db`.
+   - A config value that seems ignored: the engine only reads `world.json`, which the entrypoint generates from env using the upstream legacy `.env` names (`infra/docker/entrypoint.sh`). Check the `[rsarmy] node … login … db …` line at the top of the pod log.
+
+## Rules that keep the user's other cluster safe
+- Every kubectl call uses `--context rsarmy`, and every minikube call uses `-p rsarmy`. In zsh, wrap kubectl in a
+  function (`k(){ kubectl --context rsarmy -n rsarmy "$@"; }`). `K="kubectl --context rsarmy"; $K get` fails
+  because zsh doesn't word-split.
+- Jobs are immutable. If you change `migrate-job.yaml`, up.sh already deletes the old Job before apply. Keep it that way.
+- New engine pods need `enableServiceLinks: false`, or k8s injects `LOGIN_PORT=tcp://…` and similar vars that clobber the engine's config.
+
+Afterwards, run `/checkpoint` if this finished a unit of work.

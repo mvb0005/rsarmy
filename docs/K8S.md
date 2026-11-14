@@ -5,11 +5,12 @@
 `kubectl config use-context minikube`.
 
 ## Cluster
-Proposed start command (docker driver, same as the MTG cluster):
+Start command: **`scripts/up.sh` owns it** (see the ADR "MBP access = minikube `--ports` bound to 127.0.0.1 + the
+Tailscale IP"). As of 2026-11-14 it runs:
 ```
-minikube start -p rsarmy --driver=docker --cpus=10 --memory=24g --disk-size=60g \
-  --ports=8888:30888,43594:30594,8899:30899        # host port : NodePort
-kubectl config use-context minikube                 # give the MTG context back
+minikube start -p rsarmy --driver=docker --container-runtime=docker --cpus=10 --memory=24g --disk-size=60g \
+  --ports=127.0.0.1:8888:30888,127.0.0.1:43594:30594,127.0.0.1:8899:30899,100.123.76.47:8888:30888,...
+kubectl config use-context minikube                 # up.sh restores the previous context in an EXIT trap
 ```
 - **Resource budget:** the host has 16 cores / 62 GB, shared with MTG minikube (16 GB cap), the `atm10`
   Minecraft container (~12 GB), and immich. 10 CPU / 24 GB is the starting point. Revisit it after phase-1 benchmarks.
@@ -19,9 +20,9 @@ kubectl config use-context minikube                 # give the MTG context back
   Alternatives if this is too rigid: `kubectl --context rsarmy port-forward --address 0.0.0.0 ...`
   (long-running) or an ingress/`minikube tunnel -p rsarmy`. Pick one, record it in DECISIONS.md.
 - **MBP path:** MBP → Tailscale (100.123.76.47) → WSL host port → minikube container → NodePort.
-  The docker driver binds published ports on 127.0.0.1 by default (the MTG cluster's bindings are all 127.0.0.1).
-  **Verify** the ports are reachable on the Tailscale IP. If not: `--listen-address=0.0.0.0`
-  at start, or a host-side forward. Test with `scripts/check-access.sh` from the MBP.
+  The docker driver binds published ports on 127.0.0.1 by default (the MTG cluster's bindings are all 127.0.0.1),
+  so up.sh prefixes each port with the bind IP instead. Verified reachable from the MBP on 2026-11-14 with no
+  firewall change. `--listen-address=0.0.0.0` was rejected because it would also expose the API server/SSH.
 - Only bots and the overseer need the game port in-cluster. Swarm pods talk to world Services by DNS.
 
 ## Workloads (namespace `rsarmy`)

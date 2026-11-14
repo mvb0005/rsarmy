@@ -1,0 +1,37 @@
+---
+name: rsarmy-recreate
+description: Destroy and recreate the `rsarmy` minikube cluster from scratch (minikube delete -p rsarmy, then scripts/up.sh). Needed when the published host ports (--ports), bind IPs, or cluster CPU/memory/disk change, or to prove the "from clean" exit criterion. Deletes all in-cluster DB data. User-invoked only.
+disable-model-invocation: true
+argument-hint: "[reason, e.g. 'add port 8889 for world-1']"
+---
+
+# Recreate the rsarmy cluster
+
+Why this exists: minikube's docker driver publishes `--ports` and sets the node's size **only at creation**.
+Changing those means delete and recreate. This also wipes the MariaDB PVC (accounts, saves), so it is
+user-invoked only.
+
+## Before
+1. State the reason ($ARGUMENTS) and what will be lost: run `scripts/db.sh -e "SELECT COUNT(*) FROM account"`
+   and mention the count. If the user wants to keep data, dump it first:
+   `kubectl --context rsarmy -n rsarmy exec db-0 -c mariadb -- sh -c 'mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" lostcity' > <scratchpad>/lostcity.sql`
+   (the container's env already holds the password from the `db` secret)
+2. If ports or sizes change, edit `PORT_MAP` / `RSARMY_*` defaults in `scripts/up.sh` (and the NodePort
+   Service in `infra/k8s/`), and record the change in `docs/DECISIONS.md` (see the `/checkpoint` ADR format).
+3. Confirm the Tailscale IP is present: `ip -4 addr | grep 100.123.76.47`. Docker can't bind it otherwise.
+
+## Do
+```bash
+S=<scratchpad>
+scripts/down.sh --delete --yes > $S/down.log 2>&1      # = minikube delete -p rsarmy, nothing else
+{ time scripts/up.sh ; } > $S/up.log 2>&1; echo "exit $?" >> $S/up.log   # run in background; wait for ^exit
+```
+Never use bare `minikube delete` or `minikube stop`: the default profile is the user's MTG site.
+
+## Verify
+- `docker port rsarmy | sort`: app ports on 127.0.0.1 and 100.123.76.47; 8443/22 loopback only.
+- `kubectl config current-context` → `minikube`.
+- `minikube profile list` → both `minikube` and `rsarmy` `OK`.
+- Quote the wall time (reference: 2m37s on 2026-11-14).
+- Restore the dump if one was taken: `scripts/db.sh < $S/lostcity.sql`.
+- Staff accounts are gone with the DB. Re-apply them with `/rsarmy-db`.

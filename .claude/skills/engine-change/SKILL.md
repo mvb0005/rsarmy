@@ -1,0 +1,53 @@
+---
+name: engine-change
+description: The workflow for changing the LostCity server itself, meaning Engine-TS TypeScript (server/engine), RuneScript content/configs/maps (server/content), or the browser client (server/webclient). Covers branching inside the upstream sub-repos, verifying engine facts in source, testing, committing there, updating pins.lock, and shipping to the cluster. Use it whenever a task edits anything under server/, e.g. adding an admin hook, a metric, an in-engine bot agent, changing XP rates or spawns, or patching a packet handler, even if the user just says "make the server do X".
+---
+
+# Changing engine / content / webclient
+
+`server/` holds **independent upstream git repos** (LostCityRS Engine-TS, Content, Client-TS @ branch `274`). The
+root repo ignores `server/**`, so changes there are tracked only by those sub-repos.
+
+## 1. Branch: always `rsarmy` in the sub-repo
+```bash
+git -C server/engine rev-parse --abbrev-ref HEAD      # must print rsarmy (same for content/, webclient/)
+git -C server/engine switch rsarmy                    # if not
+```
+Never commit to the upstream `274` branch, and never `git pull` in these repos. Syncing upstream is a deliberate
+rebase (see docs/DEVELOPMENT.md, "Upstream sync").
+
+## 2. Verify before relying on docs
+Upstream moves fast, and our docs have been wrong before. CLAUDE.md once claimed env vars override world.json;
+they don't. Before building on a path, function, or config key, `grep` for it in source and cite `file:line` in your
+reasoning. If a doc is wrong, fix the doc in the same change.
+
+Prefer the smallest level that works (docs/ARCHITECTURE.md §1): content (RuneScript) first, engine TS second.
+
+## 3. Test locally, fast
+- Content or engine logic: `/engine-local-boot`. For content with live reload on, edits re-pack automatically.
+- Type check engine edits: `cd server/engine && npx tsc --noEmit` (Node 24 via nvm). Baseline on clean upstream
+  5522cd0c (2026-11-14): **0 errors, ~5 s**, so any error is yours.
+- Lint the touched files: `npx eslint --no-warn-ignored <files>` (clean on upstream; ~1.3 s per file; upstream's lint-staged runs it on commit too).
+- Anything perf-related needs a number: tick ms at N players (see docs/DEVELOPMENT.md, "Measurement").
+
+## 4. Commit in the sub-repo
+```bash
+git -C server/engine add <paths> && git -C server/engine commit -m "rsarmy: <what>"   # explicit paths: -p/-i are interactive and unsupported here
+```
+Include the attribution trailer the session specifies. Keep upstream-able fixes in their own commits:
+they could go upstream later, which shrinks our rebase surface.
+
+## 5. Record the pin
+`pins.lock` keeps the upstream SHAs we're based on (`engine=`, used by `PIN=1 scripts/bootstrap.sh`) **and** our
+branch heads, as `<repo>_rsarmy=<sha>` lines (bootstrap ignores unknown keys):
+```bash
+sha=$(git -C server/engine rev-parse HEAD)
+grep -q '^engine_rsarmy=' pins.lock && sed -i "s/^engine_rsarmy=.*/engine_rsarmy=$sha/" pins.lock || echo "engine_rsarmy=$sha" >> pins.lock
+```
+Then commit `pins.lock` in the root repo, so root-repo history says which server code each infra state ran.
+
+**Backup caveat:** our `rsarmy` branches exist only in these local clones (not forked yet; forking needs the user's OK).
+After significant engine work, mention this, or make a bundle: `git -C server/engine bundle create ~/rsarmy-engine.bundle rsarmy`.
+
+## 6. Ship it
+The image bakes the code and the packed cache, so run `/rsarmy-deploy` (full build), then `/checkpoint`.

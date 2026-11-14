@@ -55,9 +55,11 @@ Forking to GitHub is a TODO (ask the user first).
 - The engine's default web port on Linux is **8888**, so it doesn't need root. The game TCP port is 43594.
 
 ## Engine facts that shape the design (verified in source, rev 274 branch)
-- World config: `server/engine/data/config/world.json`, with env overrides parsed in
-  `src/util/WorldConfig.ts` (e.g. `NODE_ID`, `NODE_PORT`, `WEB_PORT`, `NODE_MAX_CONNECTED`,
-  `NODE_CLIENT_ROUTEFINDER`, `WEBSITE_REGISTRATION`, `LOGIN_SERVER`, `NODE_PRODUCTION`).
+- World config: `server/engine/data/config/world.json` is the **only** runtime config (schema:
+  `src/util/WorldConfig.ts`). The engine does **not** read `process.env`. The env-style names (`NODE_ID`,
+  `NODE_PORT`, `WEB_PORT`, `NODE_MAX_CONNECTED`, `NODE_CLIENT_ROUTEFINDER`, `WEBSITE_REGISTRATION`,
+  `LOGIN_SERVER`, `NODE_PRODUCTION`, …) are used only when world.json is missing and a legacy `.env`
+  exists (`migrateFromLegacyEnv`). Our container entrypoint relies on that (`infra/docker/entrypoint.sh`).
 - **Player cap per world: 2047.** This is a hard protocol limit (11-bit player index,
   `World.PLAYERS`). The soft cap `maxConnected` defaults to 1000. More bots than that means **multiple
   worlds** (distinct `NODE_ID`/`NODE_PORT`) sharing one login/friend server and DB.
@@ -74,14 +76,15 @@ Forking to GitHub is a TODO (ask the user first).
   superlinearly. Every efficiency claim must quote tick time at N bots.
 - RSA keys: `server/engine/data/config/{private,public}.pem`. ISAAC: `src/io/Isaac.ts`.
 
-## How to boot locally for dev (non-interactive; not yet run on the 274 checkout)
+## How to boot locally for dev (verified on 274, 2026-11-14; full steps: skill `engine-local-boot`)
 ```
-source ~/.nvm/nvm.sh && nvm install 24 && nvm use 24     # once
+source ~/.nvm/nvm.sh && nvm use 24                        # Node 24 installed; server/.nvmrc = 24
 cd server/engine
-# write data/config/world.json directly (schema: src/util/WorldConfig.ts), or set env vars.
+# write data/config/world.json directly (schema: src/util/WorldConfig.ts); env vars are ignored.
 # `npm run setup` (src/setup.ts) instead serves a *web* setup UI that writes world.json.
-npm start                                                 # = npm install && tsx src/app.ts
+npm install && npm run sqlite:migrate && npx tsx src/app.ts   # cache pack ≈12 s on first boot
 ```
+The cluster's published ports (8888/43594) clash with a local boot. See the skill.
 - **Don't use `server/start.sh` / `start.js`.** Its menu is interactive (Claude can't answer it), it
   unconditionally clones `javaclient/`, and its "Update Source" option runs `git pull` in every
   sub-repo, which would break the pins and our `rsarmy` branches. If the user wants it, they run `! server/start.sh`.
@@ -89,13 +92,34 @@ npm start                                                 # = npm install && tsx
 
 ## Working rules
 - **Measure before you optimize or rewrite.** Rust rewrites of the server (or more of the client)
-  are explicitly on the table, but only after benchmarks (`docs/ROADMAP.md` phase 4) show where the time goes.
+  are explicitly on the table, but only after benchmarks (`docs/ROADMAP.md` phase 1, acted on in phase 5) show where the time goes.
 - **Never run the Java client for bots.** That's a hard constraint. Bots are headless protocol clients
   (Rust) or in-engine agents. `javaclient/` is intentionally not cloned.
 - Keep oversight **structured-first**: Claude reads and acts through JSON state and commands (the overseer
   bridge). Screenshots are only for "what does it look like".
 - Upstream moves fast. Before relying on a file path from these docs, check that it still exists.
 - Don't commit or push unless the user asks.
+- Conventions (scripts, config, measurement, commits, docs): `docs/DEVELOPMENT.md`.
+
+## Skills and guardrails (`.claude/`)
+**House rule: a process done more than once gets a skill** (`/make-skill`). If a skill is wrong, fix it in the same
+session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first real run.
+
+| Skill | Use for |
+|---|---|
+| `rsarmy-deploy` | build image + `scripts/up.sh`: get any infra/engine/content change into the cluster |
+| `rsarmy-status` | read-only health: pods, logs, ports, context, MTG profile |
+| `rsarmy-recreate` | (user-only, destructive) delete and recreate the cluster when `--ports`/size change |
+| `rsarmy-db` | SQL via `scripts/db.sh`: staff levels, stuck logins, migration tests |
+| `engine-local-boot` | run Engine-TS locally for fast iteration |
+| `engine-change` | edit server/{engine,content,webclient} on `rsarmy` branches, update `pins.lock`, ship |
+| `mbp-access-test` | prove MBP reachability over Tailscale before choosing exposure |
+| `checkpoint` | close out work: verify, roadmap, ADR, TUI card, MTG check, commit |
+| `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
+
+**Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl
+and docker commands that could reach the MTG profile. Add the explicit target; don't work around the hook. Tests:
+`python3 .claude/hooks/test_guard_cluster.py`. Update them together with the hook.
 
 ## Status TUI (show the user what you built)
 The user may have `scripts/tui` open next to this session (see `overseer/tui/README.md`). When you
