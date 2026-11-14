@@ -103,5 +103,130 @@
     "name": "Scoria",
     "job": "Runner",
     "stage": 5
+  },
+  {
+    "name": "Obsidia",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Feldspar",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Dolomite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Tuff",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Beryl",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Topaz",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Opalis",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Zircon",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Galena",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Pyrite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Hematite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Calcite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Fluorite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Bauxite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Cinnabar",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Malachite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Azurite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Rhodonite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Sodalite",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Olivine",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Spinel",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Tourmaline",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Peridot",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Coral",
+    "job": "Runner",
+    "stage": 1
+  },
+  {
+    "name": "Amber",
+    "job": "Runner",
+    "stage": 1
   }
 ]

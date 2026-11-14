@@ -184,7 +184,7 @@ fn toward_nearest_waypoint(w: &World, rt: &Routes) -> Action {
 /// From a surface position anywhere, how to get to the tower ladder room.
 fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
-    for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "aubury_to_tower_ladder"] {
+    for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
         if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
     }
     if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 { vec![Action::Route("air_exit_to_tower_ladder".into())] }
@@ -211,7 +211,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
         if !from_upstairs {
-            if w.dist(3205, 3209) > 3 { v.push(Action::Route("spawn_to_castle_stairs".into())); }
+            if w.dist(3205, 3209) > 3 {
+                if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_castle_stairs".into())); }
+                else { if !on_route(rt, "tower_to_castle_stairs", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_castle_stairs".into())); }
+            }
             v.push(op_loc(1, LOC_CASTLE_STAIRS, Cond::Level(1), 30));
         }
         v.extend([
@@ -281,6 +284,36 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                 _ => None,
             };
             if let Some(q) = quest { return q; }
+            // lost the pickaxe (death keeps only 3 items): sell starter gear at the general store, buy one from Bob
+            if m.stage == stage::DONE && !w.has(BRONZE_PICKAXE) {
+                return match region {
+                    Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::Region(Region::Basement), 40)] }
+                    Region::Basement => up_ladder(),
+                    Region::AirAltar if w.inv.count(ESSENCE) == 0 && !in_trade(w) => vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)],
+                    // coins: the tutorial leaves 25 in every bank (selling gear fails once the general store is
+                    // flooded with the same starter items: its price drops to 0)
+                    Region::Surface if w.inv.count(COINS) == 0 => {
+                        let mut v = vec![];
+                        if w.dist(3092, 3243) > 6 {
+                            if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_draynor_bank".into())); }
+                            else { if !on_route(rt, "tower_to_draynor_bank", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_draynor_bank".into())); }
+                        }
+                        v.push(Action::Bank { booth: LOC_BANK_BOOTH_DRAYNOR, obj: COINS, until: Cond::Has(COINS), timeout: 60 });
+                        v
+                    }
+                    Region::Surface => {
+                        let mut v = vec![];
+                        if w.dist(3231, 3204) > 10 {
+                            if on_route(rt, "draynor_bank_to_bob", w, 25) { v.push(Action::Route("draynor_bank_to_bob".into())); }
+                            else if w.dist(3210, 3246) <= 25 { v.push(Action::Route("general_store_to_bob".into())); }
+                            else { v.push(Action::WalkNear(3231, 3204, 3)); }
+                        }
+                        v.push(Action::Shop { npc: NPC_BOB, sell: vec![], buy: Some((BRONZE_PICKAXE, 0)), until: Cond::Has(BRONZE_PICKAXE), timeout: 60 });
+                        v
+                    }
+                    _ => vec![],
+                };
+            }
             match (m.stage, region) {
                 // ---- work loop (quest done)
                 (_, Region::Basement) => {
@@ -464,5 +497,8 @@ pub fn crafter_trade_done(sh: &Arc<Mutex<Shared>>, got: u32) {
 pub fn names() -> Vec<&'static str> {
     vec!["Runelord", "Pebble", "Flint", "Shale", "Cobble", "Quartz", "Basalt", "Gneiss", "Slate", "Grit", "Marble", "Jasper",
          "Onyx", "Garnet", "Agate", "Chert", "Mica", "Pumice", "Gabbro", "Talc", "Scoria", "Obsidia", "Feldspar", "Dolomite", "Tuff",
-         "Beryl", "Topaz", "Opalis", "Zircon", "Galena"]
+         "Beryl", "Topaz", "Opalis", "Zircon", "Galena", "Pyrite", "Hematite", "Calcite", "Fluorite", "Bauxite", "Cinnabar",
+         "Malachite", "Azurite", "Rhodonite", "Sodalite", "Olivine", "Spinel", "Tourmaline", "Peridot", "Coral", "Amber", "Jet",
+         "Lapis", "Turquois", "Iolite", "Kyanite", "Larimar", "Prehnite", "Sunstone", "Moonstone", "Bloodstn", "Tigereye",
+         "Cuprite", "Barite", "Gypsum"]
 }

@@ -6,6 +6,15 @@ pub const RESEARCH_NOTES: u16 = 291;
 pub const ESSENCE: u16 = 1436; // blankrune
 pub const AIR_RUNE: u16 = 556;
 pub const BRONZE_PICKAXE: u16 = 1265;
+pub const COINS: u16 = 995;
+pub const NPC_GENERAL_STORE: u16 = 520; // generalshopkeeper1, Lumbridge (3209,3247)
+pub const NPC_BOB: u16 = 519;           // Bob's Brilliant Axes (3232,3203): stock slot 0 = bronze_pickaxe
+pub const IF_SHOP: u16 = 3824;          // shop_template
+pub const COM_SHOP_INV: u16 = 3900;     // shop_template:inv  (INV_BUTTON2 = buy 1)
+pub const COM_SHOP_SIDE_INV: u16 = 3823;
+pub const LOC_BANK_BOOTH_DRAYNOR: (u16, i32, i32) = (2213, 3091, 3243); // op2 = bank
+pub const IF_BANK: u16 = 5292;          // bank_main
+pub const COM_BANK_INV: u16 = 5382;     // bank_main:inv (INV_BUTTON4 = withdraw all) // shop_template_side:inv (INV_BUTTON2 = sell 1)
 // npcs
 pub const NPC_GUIDE: u16 = 945;
 pub const NPC_DUKE: u16 = 741;

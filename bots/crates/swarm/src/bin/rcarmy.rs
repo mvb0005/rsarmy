@@ -132,7 +132,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 // a chat box nobody asked for (level-up "Congratulations…", mesboxes) makes the player "busy" for other
                 // players' ops until dismissed: dismiss it unless a Dialog action owns the chat
-                if w.chat.is_some() && !exec.in_dialog() && !army::in_trade(&w) && last_dismiss.elapsed() >= Duration::from_millis(1200) {
+                if w.chat.is_some() && !exec.busy() && !army::in_trade(&w) && last_dismiss.elapsed() >= Duration::from_millis(1200) {
                     ss.out.resume();
                     ss.out.close_modal();
                     w.chat = None; // optimistic; IF_OPENCHAT will set it again if still open

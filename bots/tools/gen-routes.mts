@@ -150,7 +150,17 @@ const ROUTES: Record<string, [number, P, P]> = {
     tower_to_aubury: [0, [3105, 3162], [3253, 3400]],                 // aubury (3253,3402); bot first steps 3105,3162→3103,3164 (search from the arrival tile itself fails)
     aubury_to_tower_ladder: [0, [3253, 3400], [3105, 3162]],
     tower_to_air_ruins: [0, [3105, 3162], [2985, 3289]],              // ruins (2984,3291) 3x3; enter → (2841,4830)
-    air_exit_to_tower_ladder: [0, [2983, 3288], [3105, 3162]]         // exit portal (2841,4828) → (2983,3288)
+    air_exit_to_tower_ladder: [0, [2983, 3288], [3105, 3162]],        // exit portal (2841,4828) → (2983,3288)
+    // pickaxe recovery after a death: sell starter gear at the general store, buy a bronze pickaxe from Bob
+    spawn_to_general_store: [0, [3222, 3222], [3210, 3246]],          // generalshopkeeper1 (3209,3247); respawn is Lumbridge
+    tower_to_general_store: [0, [3105, 3162], [3210, 3246]],
+    general_store_to_bob: [0, [3210, 3246], [3231, 3204]],            // bob (3232,3203)
+    bob_to_tower_ladder: [0, [3231, 3204], [3105, 3162]],
+    // coins for the pickaxe: every account has the tutorial's 25 coins in its bank → Draynor bank
+    tower_to_draynor_bank: [0, [3105, 3162], [3093, 3243]],
+    spawn_to_draynor_bank: [0, [3222, 3222], [3093, 3243]],
+    draynor_bank_to_bob: [0, [3093, 3243], [3231, 3204]],
+    tower_to_castle_stairs: [0, [3105, 3162], [3206, 3209]]           // back to the Duke (lost talisman)
 };
 
 const out: Record<string, unknown> = {};
@@ -189,7 +199,8 @@ const APPROACH: [number, number, number, number, P][] = [
     [2478, 0, 2843, 4833, [2841, 4830]], // air altar
     [2465, 0, 2841, 4828, [2841, 4830]], // air exit portal
     [2491, 0, 2891, 4847, [2912, 4833]], [2491, 0, 2893, 4812, [2912, 4833]], [2491, 0, 2925, 4848, [2912, 4833]], [2491, 0, 2927, 4814, [2912, 4833]],
-    [2492, 0, 2885, 4850, [2912, 4833]], [2492, 0, 2889, 4813, [2912, 4833]], [2492, 0, 2932, 4854, [2912, 4833]], [2492, 0, 2933, 4815, [2912, 4833]]
+    [2492, 0, 2885, 4850, [2912, 4833]], [2492, 0, 2889, 4813, [2912, 4833]], [2492, 0, 2932, 4854, [2912, 4833]], [2492, 0, 2933, 4815, [2912, 4833]],
+    [2213, 0, 3091, 3243, [3093, 3243]] // Draynor bank booth (op2 = bank)
 ];
 const approach: Record<string, unknown> = {};
 for (const [id, level, x, z, from] of APPROACH) {

@@ -56,6 +56,10 @@ pub enum Action {
     Drop { keep: Vec<u16> },
     Wait { until: Cond, timeout: u64 },
     AcceptDesign,
+    /// open a shop (OPNPC3), sell every item in `sell` one at a time, then buy `buy` (obj, shop slot) until `until`
+    Shop { npc: u16, sell: Vec<u16>, buy: Option<(u16, usize)>, until: Cond, timeout: u64 },
+    /// open the bank at a booth (op2) and withdraw all of `obj`
+    Bank { booth: (u16, i32, i32), obj: u16, until: Cond, timeout: u64 },
 }
 
 impl Action {
@@ -71,6 +75,8 @@ impl Action {
             Action::Drop { .. } => "drop junk".into(),
             Action::Wait { .. } => "wait".into(),
             Action::AcceptDesign => "accept character design".into(),
+            Action::Shop { npc, .. } => format!("shop at npc {npc}"),
+            Action::Bank { obj, .. } => format!("bank: withdraw {obj}"),
         }
     }
 }
@@ -266,6 +272,42 @@ impl Exec {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail("wait timed out".into()); }
                 else { Status::Running }
+            }
+            Action::Shop { npc, sell, buy, until, timeout } => {
+                let open = w.main_if == Some(crate::ids::IF_SHOP);
+                if until.eval(w, self.st.msg0) { if open { out.close_modal(); } Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc} timed out (open {open})")); }
+                else if !open {
+                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() {
+                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *npc).min_by_key(|n| w.dist(n.x, n.z)) { out.op_npc(3, n.nid); self.st.last_send = Some(now); }
+                    }
+                    Status::Running
+                } else {
+                    if since_send >= Duration::from_millis(800) {
+                        if let Some((slot, Some((obj, _)))) = w.inv.slots.iter().enumerate().find(|(_, s)| matches!(s, Some((o, _)) if sell.contains(o))) {
+                            out.inv_button(2, *obj, slot, crate::ids::COM_SHOP_SIDE_INV);
+                        } else if let Some((obj, sslot)) = buy { out.inv_button(2, *obj, *sslot, crate::ids::COM_SHOP_INV); }
+                        self.st.last_send = Some(now);
+                    }
+                    Status::Running
+                }
+            }
+            Action::Bank { booth, obj, until, timeout } => {
+                let open = w.main_if == Some(crate::ids::IF_BANK);
+                if until.eval(w, self.st.msg0) { if open { out.close_modal(); } Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank: withdraw {obj} timed out (open {open}, bank has {})", w.bank.count(*obj))); }
+                else if !open {
+                    if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) && w.chat.is_none() {
+                        let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(2, booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
+                    }
+                    Status::Running
+                } else {
+                    if since_send >= Duration::from_millis(1200) {
+                        if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV); }
+                        self.st.last_send = Some(now);
+                    }
+                    Status::Running
+                }
             }
             Action::AcceptDesign => {
                 if self.st.sends == 0 { out.if_button(crate::ids::COM_PLAYER_KIT_ACCEPT); self.st.sends = 1; self.st.last_send = Some(now); Status::Running }

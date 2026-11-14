@@ -96,6 +96,10 @@ impl Out {
     /// INV_BUTTON4 = "Offer-All" on the trade side inventory (trade.rs2 [inv_button4,tradeside:inv]).
     pub fn trade_offer_all(&mut self, obj: u16, slot: usize) { self.send(prot::client::INV_BUTTON4, prot::client_len::INV_BUTTON4, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_TRADESIDE_INV as i32])); }
     pub fn logout(&mut self) { self.if_button(crate::ids::COM_LOGOUT); }
+    pub fn inv_button(&mut self, op: u8, obj: u16, slot: usize, com: u16) {
+        let opcode = match op { 1 => prot::client::INV_BUTTON1, 2 => prot::client::INV_BUTTON2, 3 => prot::client::INV_BUTTON3, 4 => prot::client::INV_BUTTON4, _ => prot::client::INV_BUTTON5 };
+        self.send(opcode, 6, &Self::p2s(&[obj as i32, slot as i32, com as i32]));
+    }
 }
 
 pub struct Session { pub stream: TcpStream, pub frames: FrameDecoder, pub out: Out }

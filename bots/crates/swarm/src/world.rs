@@ -22,6 +22,7 @@ pub struct World {
     /// trade window inventories
     pub trade_mine: Inv,
     pub trade_other: Inv,
+    pub bank: Inv,
     pub tutorial: bool,
     /// messages since the last drain, and a monotonic counter for "message since step start" checks
     pub messages: Vec<String>,
@@ -70,10 +71,12 @@ impl World {
     fn inv_alias_full(&mut self, body: &[u8]) {
         self.trade_mine.apply_full(body, ids::COM_TRADEMAIN_INV);
         self.trade_other.apply_full(body, ids::COM_TRADEMAIN_OTHERINV);
+        self.bank.apply_full(body, ids::COM_BANK_INV);
     }
     fn inv_alias_partial(&mut self, body: &[u8]) {
         self.trade_mine.apply_partial(body, ids::COM_TRADEMAIN_INV);
         self.trade_other.apply_partial(body, ids::COM_TRADEMAIN_OTHERINV);
+        self.bank.apply_partial(body, ids::COM_BANK_INV);
     }
 
     pub fn pos(&self) -> Option<(i32, i32, u8)> { self.me.pos }
