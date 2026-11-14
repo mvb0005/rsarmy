@@ -12,10 +12,19 @@ Design and rationale: docs/DECISIONS.md, "RC army design". Code: `bots/crates/sw
 ```bash
 scripts/rcarmy.sh start 45     # builds if needed; supervisor pid in .tui/rcarmy.pid, log .tui/rcarmy.log
 scripts/rcarmy.sh status       # main account RC level / xp / runes / xp/h, bots online
+scripts/rcarmy.sh reload       # ship a code change: rebuild, then hot-reload in place; every bot STAYS logged in
 scripts/rcarmy.sh stop         # every bot clicks logout (control file "shutdown"), then the process exits
 ```
-Prefer `stop`/`start` over killing the process. A hard kill leaves every account "already logged in" for ~60 s
-(the server's timeout), and interrupts quest dialogues and trades. Batch code changes, then restart once.
+**To deploy a code change, use `reload`, not stop/start.** The user spectates bots, and a logout ends their spectate.
+Reload (control `"reload": true`) makes each session snapshot at its next quiet moment (no trade window, max 15 s):
+socket fd, both ISAAC states, unread frame bytes, and the whole `World` (NPC and zone updates are incremental, so a
+fresh World on a live socket would desync). The process then re-execs the rebuilt binary with the fds left open and
+`--resume .tui/rcarmy-resume.json`. Verified 2026-11-14: 81/81 sessions handed over, 0 logins on the server.
+Bots still logging in at that moment get restarted fresh, as the log line `not ready (restarted fresh): [...]` shows.
+Lost on reload: in-flight exec plans, trade queues, the bank desk owner (all rebuilt within seconds). The xp samples
+(`.tui/rcarmy-xp.log`) and muled count (`.tui/rcarmy-muled.txt`) persist.
+Use `stop`/`start` only for a changed `--runners` default or a binary too old to reload (the first reload needs the
+reload code already running). A hard kill leaves every account "already logged in" for ~60 s.
 
 ## Watch it
 - TUI: `scripts/tui`, press **r** for the RC Army view: xp/h (10 min / 60 min / total), runes, xp-per-minute sparkline,

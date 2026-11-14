@@ -47,9 +47,10 @@ case "${1:-status}" in
   reload)
     alive || { echo "not running (use start)"; exit 1; }
     cargo build --release -q --manifest-path bots/Cargo.toml -p swarm --bin rcarmy
+    before=$(grep -c "hot reload: resumed" "$LOG" || true)
     set_ctl reload true
     # done when the new process logs that it resumed (sessions hand over at their next quiet moment, <= 15 s)
-    for _ in $(seq 1 60); do grep -q "hot reload: resumed" <(tail -n 400 "$LOG") && break; sleep 1; done
+    for _ in $(seq 1 90); do [[ $(grep -c "hot reload: resumed" "$LOG" || true) -gt $before ]] && break; sleep 1; done
     grep "hot reload" "$LOG" | tail -2
     ;;
   stop)

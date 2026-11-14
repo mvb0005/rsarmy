@@ -321,7 +321,8 @@ async fn hot_reload(sh: &Arc<Mutex<Shared>>, a: &Args) -> Result<()> {
         if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&t) { v["reload"] = serde_json::Value::Null; let _ = std::fs::write(&a.control, serde_json::to_vec_pretty(&v)?); }
     }
     let fds: Vec<i32> = snaps.iter().filter_map(|s| s["fd"].as_i64().map(|f| f as i32)).collect();
-    eprintln!("[rcarmy] hot reload: {} sessions handed over ({} still connecting are restarted fresh); exec", fds.len(), sh.lock().unwrap().in_session.len());
+    let pending: Vec<String> = sh.lock().unwrap().in_session.iter().cloned().collect();
+    eprintln!("[rcarmy] hot reload: {} sessions handed over after {:.1} s; {} not ready (restarted fresh): {:?}; exec", fds.len(), t0.elapsed().as_secs_f32(), pending.len(), pending);
     let mut args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|x| x == "--resume") { args.drain(i..(i + 2).min(args.len())); }
     let exe = args.remove(0);
