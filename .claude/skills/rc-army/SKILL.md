@@ -45,8 +45,20 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | stuck at a wall next to a door after a restart | route resume skipped a door step | resume never skips a door within 8 tiles |
 | bot holds 3 items (shortbow, sword, shield) | died: dark wizards (Varrock), highwaymen (by the air ruins) | avoid zones in gen-routes; Duke/Bob/bank recovery |
 | `macro_pickaxehandle` in inventory | mining random event broke the pickaxe | Draynor bank coins → Bob's Axes pickaxe |
+| Runelord stuck "walk … timed out" at (29xx,45xx) / (20xx,47xx) | random event: Old Man's maze / mime stage | `swarm::events`: maze routes (`scripts/gen-routes.sh maze`), mime copies the npc anim |
+| bots stranded in Yanille/Ardougne/upstairs somewhere | ignored the Old Man/Genie 3× → random teleport (members list) | talk to event npcs that say *our* name (npc overhead text, NPC_INFO masks) |
+| "use 1438: not in inventory" at the ruins | died after the quest: talisman gone for good (Duke only re-issues mid-quest) | runner becomes a **hauler**: trades essence to the **Ferry** at the exit-portal tile |
+| ferry/crafter "doesn't have enough inventory space" | haulers carry 27 (no talisman slot) | Ferry keeps only its talisman; Runelord keeps only runes + essence (drops the talisman) |
+| bot "broke … parking" | no pickaxe, coins, sellables or bank coins | parked (logged out) for this run; needs a coin source (not built) |
 | login code 5 / 8 loops | old session still timing out / world reconnecting to login | transient: retry; avoid hard kills |
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
+
+## Roles
+- **Crafter** (Runelord): lives on the altar's approach tile; crafts; answers each trade request once.
+- **Runner**: quest → mine → walk → enter the ruins → trade the crafter.
+- **Hauler** (runner without a talisman after the quest): mine → walk → stand on (2984,3288) → trade the Ferry.
+- **Ferry** (auto-appointed talisman holder once ≥ 2 haulers exist): waits on (2983,3288), takes a hauler's 27,
+  goes in, trades the crafter, exits. One ferry handled 13 loads in 8 min with 12 haulers queued (2026-11-14).
 
 ## Changing things safely
 - New place to walk: add a route to `bots/tools/gen-routes.mts` (`ROUTES`, and `APPROACH` for any loc you op), run

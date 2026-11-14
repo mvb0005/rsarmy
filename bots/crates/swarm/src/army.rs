@@ -263,8 +263,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     match m.job {
         Job::Crafter => match region {
             Region::AirAltar => {
-                let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, AIR_RUNE, ESSENCE].contains(o));
-                if junk { vec![Action::Drop { keep: vec![AIR_TALISMAN, AIR_RUNE, ESSENCE] }] }
+                // keep only runes + essence: the ferry brings 27 (a talisman slot would leave 26). The talisman isn't
+                // needed in here; if we're ever thrown out, the quest is mid-way and the Duke hands out another.
+                let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_RUNE, ESSENCE].contains(o));
+                if junk && !in_trade(w) { vec![Action::Drop { keep: vec![AIR_RUNE, ESSENCE] }] }
                 // stand on the altar's approach tile: crafting needs no walk, and runners (who arrive on the entry tile
                 // 2841,4830) never share our tile, which breaks player-to-player ops
                 else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 1 && w.main_if.is_none() { vec![Action::WalkNear(CRAFTER_SPOT.0, CRAFTER_SPOT.1, 1)] }
@@ -283,11 +285,21 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             Region::Mine => vec![{ let p = nearest(&MINE_PORTALS, w); op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::Region(Region::Basement), 40) }],
             _ => vec![],
         },
-        Job::Ferry if m.stage == stage::DONE && w.has(AIR_TALISMAN) && w.inv.count(ESSENCE) == 0 && (region == Region::AirAltar || (region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) <= 30)) => {
-            // ferry_tick drives the trading; the planner only brings it back to its spot
+        // the ferry never mines (it gives up its pickaxe for slots): it lives at the ruins and in the altar
+        Job::Ferry if m.stage == stage::DONE && w.has(AIR_TALISMAN) && matches!(region, Region::Surface | Region::AirAltar) => {
+            if region == Region::AirAltar || in_trade(w) { vec![] } // ferry_tick: trade to the crafter / exit
+            else if w.dist(FERRY_SPOT.0, FERRY_SPOT.1) > 30 {
+                let mut v = vec![];
+                if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); }
+                v.push(Action::Route("tower_to_air_ruins".into()));
+                v.push(Action::WalkTo(FERRY_SPOT.0, FERRY_SPOT.1));
+                v
+            }
+            else if w.inv.count(ESSENCE) > 0 { vec![enter_ruins()] }
             // haulers carry 27 (no talisman slot): the ferry needs 27 free slots, so it keeps nothing but the talisman
-            if w.inv.slots.iter().flatten().any(|(o, _)| *o != AIR_TALISMAN) && !in_trade(w) { vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE] }] }
-            else if region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) > 0 { vec![Action::WalkTo(FERRY_SPOT.0, FERRY_SPOT.1)] } else { vec![] }
+            else if w.inv.slots.iter().flatten().any(|(o, _)| *o != AIR_TALISMAN) { vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE] }] }
+            else if w.dist(FERRY_SPOT.0, FERRY_SPOT.1) > 0 { vec![Action::WalkTo(FERRY_SPOT.0, FERRY_SPOT.1)] }
+            else { vec![] }
         }
         Job::Runner | Job::Ferry => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
@@ -319,7 +331,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             };
             if let Some(q) = quest { return q; }
             // lost the pickaxe (death keeps only 3 items): sell starter gear at the general store, buy one from Bob
-            if m.stage == stage::DONE && !w.has(BRONZE_PICKAXE) {
+            if m.stage == stage::DONE && !w.has(BRONZE_PICKAXE) && m.job != Job::Ferry {
                 return match region {
                     Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::Region(Region::Basement), 40)] }
                     Region::Basement => up_ladder(),
