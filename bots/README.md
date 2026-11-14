@@ -1,6 +1,14 @@
 # bots/: headless Rust bot swarm (Tier B)
 
-Not created yet; phase 2 in `docs/ROADMAP.md`. Planned cargo workspace:
+Phase 2 in `docs/ROADMAP.md`. Working today: `rs-proto` (protocol) and `swarm` (binary `rsbot`).
+
+```
+cargo test -p rs-proto                      # golden tests vs engine-produced fixtures
+cargo run --release -p swarm --bin rsbot -- --user bot1 --pass botpass --secs 60 --tele 3222,3218 --walk 3226,3224
+scripts/gen-protocol.sh   scripts/gen-fixtures.sh   # regenerate tables/fixtures after upstream merges
+```
+
+Planned cargo workspace:
 
 ```
 bots/

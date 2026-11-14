@@ -1,0 +1,16 @@
+[package]
+name = "swarm"
+description = "Headless LostCity bots (Tier B). Binary: rsbot"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rsbot"
+path = "src/main.rs"
+
+[dependencies]
+rs-proto = { path = "../rs-proto" }
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "macros"] }
+anyhow = "1"
+serde_json = "1"
