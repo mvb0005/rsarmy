@@ -88,6 +88,9 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
 
 async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) -> String {
     let mut reload_wait: Option<Instant> = None;
+    // watchdogs: (interface ids, since) of the modal/chat state; a trade window's open time
+    let mut ui_seen: (Option<u16>, Option<u16>, Instant) = (None, None, Instant::now());
+    let mut trade_since: Option<Instant> = None;
     let mut exec = Exec::new(routes, appr);
     let mut tc = TradeCtl::default();
     let mut tr = TradeCtl::default(); // the ferry's own turn at the crafter's desk (tc is its desk at the ruins)
@@ -144,7 +147,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // hot reload: at a quiet moment (no trade window; at most 15 s wait) hand the connection over
                 if sh.lock().unwrap().reload {
                     let waited = reload_wait.get_or_insert_with(Instant::now).elapsed();
-                    if !army::in_trade(&w) || waited > Duration::from_secs(15) {
+                    // a desk mid-handshake (request answered, window not open yet) must not snapshot: the window would
+                    // open on the old process's watch and nobody would ever close it (Runelord stuck "busy")
+                    let desk_busy = { let s = sh.lock().unwrap(); (job == Job::Crafter && s.trade.current.is_some()) || s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
+                    if (!army::in_trade(&w) && !desk_busy) || waited > Duration::from_secs(15) {
                         if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                         let (enc, dec) = (ss.out.enc_state(), ss.frames.state());
                         let fd = match ss.stream.into_std() { Ok(s) => { use std::os::fd::IntoRawFd; s.into_raw_fd() } Err(e) => return format!("reload: into_std: {e}") };
@@ -193,6 +199,20 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         _ => None,
                     };
                     if let Some(j) = want { s.set_job(name, j); job = j; exec.set(vec![]); }
+                }
+                // watchdog 1: a trade window open for 20 s is dead (partner gone, frozen, or never offering): decline it
+                if army::in_trade(&w) { let t = *trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
+                    sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing it"));
+                    ss.out.close_modal(); w.main_if = None; w.side_if = None; trade_since = None;
+                } } else { trade_since = None; }
+                // watchdog 2: any interface / chat unchanged for 30 s outside a dialogue or bank action is stuck (it makes
+                // the player "busy" to everyone): continue / close it and say what it was
+                if (w.main_if, w.chat) != (ui_seen.0, ui_seen.1) { ui_seen = (w.main_if, w.chat, Instant::now()); }
+                else if (w.main_if.is_some() || w.chat.is_some()) && !army::in_trade(&w) && !exec.in_dialog() && !exec.label().starts_with("bank")
+                    && ui_seen.2.elapsed() > Duration::from_secs(30) {
+                    sh.lock().unwrap().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s; closing", w.main_if, w.chat));
+                    ss.out.resume(); ss.out.close_modal(); w.main_if = None; w.chat = None; w.side_if = None;
+                    ui_seen = (None, None, Instant::now());
                 }
                 // trade requests first, so a desk answers on this think (not the next)
                 for m in &w.messages {

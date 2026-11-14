@@ -114,6 +114,8 @@ pub struct Shared {
     pub bank_q: TradeQ,
     /// fresh members waiting for main() to start their session
     pub spawn_q: Vec<String>,
+    /// runners told "<crafter> is busy": if many pile up while the crafter thinks it's idle, its client and the server disagree
+    pub crafter_busy_hits: VecDeque<Instant>,
     /// hot reload requested (control "reload": true): sessions hand their sockets over instead of logging out
     pub reload: bool,
     /// sessions currently connected (main waits for these to snapshot)
@@ -727,6 +729,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
             // by then, so its op fires instantly). A second pending op on either side makes that player walk to the
             // other *after* the window opened, which closes it ("Other player declined trade").
             let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
+            if busy && desk == Desk::Crafter && tc.due(1200) { let mut s = sh.lock().unwrap(); s.crafter_busy_hits.push_back(Instant::now()); if s.crafter_busy_hits.len() > 50 { s.crafter_busy_hits.pop_front(); } }
             // first request the moment our turn starts; re-request only if nothing opened within 4 s (the desk answers
             // within one think, and we're adjacent by then), or soon after "busy" (the crafter was mid-craft)
             if (tc.due(4000) || (busy && tc.due(1200))) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); tc.req_seq = w.msg_seq; }
@@ -766,6 +769,18 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         s.main.name = name.into();
     }
     if w.region() != Region::AirAltar || exec.busy() { return; }
+    // watchdog 3: runners keep hearing "busy" but we see nothing open: the server has a modal we don't know about
+    {
+        let mut s = sh.lock().unwrap();
+        while s.crafter_busy_hits.front().is_some_and(|t| t.elapsed() > Duration::from_secs(20)) { s.crafter_busy_hits.pop_front(); }
+        if s.crafter_busy_hits.len() >= 6 {
+            s.crafter_busy_hits.clear();
+            s.event(format!("{name}: watchdog: runners keep hearing 'busy' (main {:?} chat {:?}); closing whatever is open", w.main_if, w.chat));
+            drop(s);
+            out.resume(); out.close_modal();
+            return;
+        }
+    }
     // craft whatever we hold as soon as no trade window is open
     if !in_trade(w) && w.inv.count(ESSENCE) > 0 {
         exec.set(vec![Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
