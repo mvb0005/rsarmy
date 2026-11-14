@@ -21,4 +21,5 @@ rs-proto = { path = "../rs-proto" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal"] }
 anyhow = "1"
 serde_json = "1"
+libc = "0.2"
 serde = { version = "1", features = ["derive"] }

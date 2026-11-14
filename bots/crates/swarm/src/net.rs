@@ -65,6 +65,7 @@ pub struct Out { enc: Isaac, pub buf: Vec<u8> }
 
 impl Out {
     pub fn new(enc: Isaac) -> Self { Out { enc, buf: Vec::with_capacity(256) } }
+    pub fn enc_state(&self) -> rs_proto::isaac::IsaacState { self.enc.state() }
     pub fn send(&mut self, op: u8, len: i16, body: &[u8]) { self.buf.extend(login::encode(&mut self.enc, op, len, body)); }
     fn p2s(vals: &[i32]) -> Vec<u8> { let mut b = Buf::new(); for v in vals { b.p2(*v); } b.data }
     pub fn keepalive(&mut self) { self.send(prot::client::NO_TIMEOUT, prot::client_len::NO_TIMEOUT, &[]); }

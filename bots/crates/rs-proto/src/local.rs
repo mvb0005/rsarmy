@@ -6,7 +6,7 @@ use crate::buf::BitReader;
 /// Direction → (dx, dz), engine CoordGrid.Direction order (north = +z).
 pub const DIR_DELTA: [(i32, i32); 8] = [(-1, 1), (0, 1), (1, 1), (-1, 0), (1, 0), (-1, -1), (0, -1), (1, -1)];
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LocalPlayer {
     pub zone: Option<(u16, u16)>,
     pub pos: Option<(i32, i32, u8)>, // absolute x, z, level

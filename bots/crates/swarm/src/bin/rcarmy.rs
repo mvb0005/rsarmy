@@ -20,18 +20,18 @@ use tokio::io::AsyncReadExt;
 
 const PASS: &str = "rsarmy-rc";
 
-struct Args { runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
+struct Args { resume: Option<String>, runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
 
 fn args() -> Result<Args> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut a = Args { runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
+    let mut a = Args { resume: None, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
         roster: format!("{root}/data/rcarmy-roster.json"), status: format!("{root}/../.tui/rcarmy.json"),
         control: format!("{root}/../.tui/rcarmy-control.json"), routes: format!("{root}/data/routes.json"), key: format!("{root}/keys/login-rsa.json") };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
-            "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
+            "--resume" => a.resume = Some(v()?), "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
             "--web-port" => a.web_port = v()?.parse()?, "--roster" => a.roster = v()?, "--status" => a.status = v()?, "--control" => a.control = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
@@ -53,9 +53,18 @@ fn load_roster(path: &str, runners: usize) -> Vec<Member> {
 
 type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 
-async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) {
+async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr, mut resume: Option<(Session, World)>) {
     loop {
-        if sh.lock().unwrap().shutdown || sh.lock().unwrap().is_retired(&name) { return; }
+        if let Some((ss, w)) = resume.take() {
+            sh.lock().unwrap().in_session.insert(name.clone());
+            let end = session(&name, ss, w, &sh, routes.clone(), appr.clone()).await;
+            sh.lock().unwrap().in_session.remove(&name);
+            if end == "reloading" { return; }
+            { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            continue;
+        }
+        if sh.lock().unwrap().shutdown || sh.lock().unwrap().reload || sh.lock().unwrap().is_retired(&name) { return; }
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
@@ -68,14 +77,17 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
             }
         };
         { sh.lock().unwrap().event(format!("{name}: logged in")); }
-        let end = session(&name, Session::new(stream, enc, dec), &sh, routes.clone(), appr.clone()).await;
+        sh.lock().unwrap().in_session.insert(name.clone());
+        let end = session(&name, Session::new(stream, enc, dec), World::default(), &sh, routes.clone(), appr.clone()).await;
+        sh.lock().unwrap().in_session.remove(&name);
+        if end == "reloading" { return; }
         { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
         tokio::time::sleep(Duration::from_secs(4)).await;
     }
 }
 
-async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) -> String {
-    let mut w = World::default();
+async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) -> String {
+    let mut reload_wait: Option<Instant> = None;
     let mut exec = Exec::new(routes, appr);
     let mut tc = TradeCtl::default();
     let mut tr = TradeCtl::default(); // the ferry's own turn at the crafter's desk (tc is its desk at the ruins)
@@ -85,8 +97,8 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut think = tokio::time::interval(Duration::from_millis(300));
     let mut rbuf = vec![0u8; 32768];
-    let mut ess_prev = 0u32;
-    let mut notes_prev = 0u32;
+    let mut ess_prev = w.inv.count(ESSENCE);
+    let mut notes_prev = w.inv.count(swarm::ids::ESSENCE_NOTE);
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
@@ -129,6 +141,18 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
             }
             _ = think.tick() => {
+                // hot reload: at a quiet moment (no trade window; at most 15 s wait) hand the connection over
+                if sh.lock().unwrap().reload {
+                    let waited = reload_wait.get_or_insert_with(Instant::now).elapsed();
+                    if !army::in_trade(&w) || waited > Duration::from_secs(15) {
+                        if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                        let (enc, dec) = (ss.out.enc_state(), ss.frames.state());
+                        let fd = match ss.stream.into_std() { Ok(s) => { use std::os::fd::IntoRawFd; s.into_raw_fd() } Err(e) => return format!("reload: into_std: {e}") };
+                        let snap = serde_json::json!({ "name": name, "fd": fd, "enc": enc, "dec": dec, "world": w, "job": format!("{job:?}") });
+                        sh.lock().unwrap().snaps.push(snap);
+                        return "reloading".into();
+                    }
+                }
                 let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name) || s.is_retired(name), s.shutdown) };
                 if paused || shutdown {
                     // log out like a player (the server saves immediately and the account can log straight back in)
@@ -280,10 +304,37 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     }
 }
 
+/// Wait for every connected session to snapshot, write the resume file, and exec the (rebuilt) binary in place with
+/// the sockets left open. The server never sees a logout.
+async fn hot_reload(sh: &Arc<Mutex<Shared>>, a: &Args) -> Result<()> {
+    let t0 = Instant::now();
+    while !sh.lock().unwrap().in_session.is_empty() && t0.elapsed() < Duration::from_secs(30) { tokio::time::sleep(Duration::from_millis(200)).await; }
+    let snaps = std::mem::take(&mut sh.lock().unwrap().snaps);
+    let path = ".tui/rcarmy-resume.json";
+    std::fs::write(path, serde_json::to_vec(&snaps)?)?;
+    sh.lock().unwrap().save_roster();
+    // clear the reload request, or the new process would reload again at once
+    if let Ok(t) = std::fs::read_to_string(&a.control) {
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&t) { v["reload"] = serde_json::Value::Null; let _ = std::fs::write(&a.control, serde_json::to_vec_pretty(&v)?); }
+    }
+    let fds: Vec<i32> = snaps.iter().filter_map(|s| s["fd"].as_i64().map(|f| f as i32)).collect();
+    eprintln!("[rcarmy] hot reload: {} sessions handed over ({} still connecting are restarted fresh); exec", fds.len(), sh.lock().unwrap().in_session.len());
+    let mut args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|x| x == "--resume") { args.drain(i..(i + 2).min(args.len())); }
+    let exe = args.remove(0);
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.args(&args).arg("--resume").arg(path);
+    unsafe { cmd.pre_exec(move || { for fd in &fds { libc::fcntl(*fd, libc::F_SETFD, 0); } Ok(()) }); }
+    let err = cmd.exec(); // only returns on failure
+    anyhow::bail!("hot reload exec failed: {err}")
+}
+
 fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
     let mut s = sh.lock().unwrap();
+    if v["reload"] == true && !s.reload { s.reload = true; s.event("control: hot reload requested; sessions handing over".into()); }
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
@@ -342,16 +393,36 @@ async fn main() -> Result<()> {
     }
     // staggered logins (fresh registrations bcrypt synchronously on the login server)
     let mut handles = vec![];
-    for m in roster.iter().filter(|m| !m.retired) {
+    // resumed sessions (hot reload): same sockets, same cipher state, same world model
+    let mut resumed = std::collections::HashSet::new();
+    if let Some(p) = &a.resume {
+        let snaps: Vec<serde_json::Value> = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let _ = std::fs::remove_file(p);
+        for sn in snaps {
+            let (Some(name), Some(fd)) = (sn["name"].as_str().map(String::from), sn["fd"].as_i64()) else { continue };
+            let std_stream = { use std::os::fd::FromRawFd; unsafe { std::net::TcpStream::from_raw_fd(fd as i32) } };
+            if std_stream.set_nonblocking(true).is_err() { continue; }
+            let Ok(stream) = tokio::net::TcpStream::from_std(std_stream) else { continue };
+            let (Ok(enc), Ok(dec), Ok(w)) = (serde_json::from_value::<rs_proto::isaac::IsaacState>(sn["enc"].clone()),
+                serde_json::from_value::<rs_proto::frame::FrameState>(sn["dec"].clone()), serde_json::from_value::<World>(sn["world"].clone())) else { continue };
+            let ss = Session { stream, frames: rs_proto::frame::FrameDecoder::from_state(&dec), out: net::Out::new(rs_proto::isaac::Isaac::from_state(&enc)) };
+            resumed.insert(name.clone());
+            handles.push(tokio::spawn(bot(name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));
+        }
+        sh.lock().unwrap().event(format!("hot reload: resumed {} sessions on their existing connections", resumed.len()));
+    }
+    for m in roster.iter().filter(|m| !m.retired && !resumed.contains(&m.name)) {
         if sh.lock().unwrap().shutdown { break; }
-        handles.push(tokio::spawn(bot(m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone())));
+        handles.push(tokio::spawn(bot(m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
         tokio::time::sleep(Duration::from_millis(1500)).await;
+        if sh.lock().unwrap().reload { break; }
     }
     // replacements for recycled members
     loop {
-        let (fresh, shutdown) = { let mut s = sh.lock().unwrap(); (std::mem::take(&mut s.spawn_q), s.shutdown) };
+        let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); (std::mem::take(&mut s.spawn_q), s.shutdown, s.reload) };
         if shutdown { break; }
-        for n in fresh { handles.push(tokio::spawn(bot(n, ep.clone(), sh.clone(), routes.clone(), appr.clone()))); }
+        if reload { return hot_reload(&sh, &a).await; }
+        for n in fresh { handles.push(tokio::spawn(bot(n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for h in handles { let _ = h.await; }

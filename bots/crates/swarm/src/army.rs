@@ -114,6 +114,12 @@ pub struct Shared {
     pub bank_q: TradeQ,
     /// fresh members waiting for main() to start their session
     pub spawn_q: Vec<String>,
+    /// hot reload requested (control "reload": true): sessions hand their sockets over instead of logging out
+    pub reload: bool,
+    /// sessions currently connected (main waits for these to snapshot)
+    pub in_session: std::collections::HashSet<String>,
+    /// per-session snapshots for the re-exec'd process
+    pub snaps: Vec<serde_json::Value>,
     /// the BankFerry currently holding the Falador bank desk
     pub bank_owner: Option<String>,
     pub events: VecDeque<String>,

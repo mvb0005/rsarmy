@@ -5,7 +5,19 @@ use rs_proto::{inv::Inv, local::LocalPlayer, npc::Npcs, prot, Buf};
 
 use crate::ids;
 
-#[derive(Default)]
+/// (x, z)-keyed maps as pair lists (JSON object keys must be strings)
+mod tuple_map {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+    pub fn serialize<S: Serializer>(m: &HashMap<(i32, i32), Vec<(u16, u32)>>, s: S) -> Result<S::Ok, S::Error> { m.iter().collect::<Vec<_>>().serialize(s) }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<(i32, i32), Vec<(u16, u32)>>, D::Error> {
+        Ok(Vec::<((i32, i32), Vec<(u16, u32)>)>::deserialize(d)?.into_iter().collect())
+    }
+}
+
+/// Everything a session knows about the game. Serializable so a hot reload can hand it to the re-exec'd process
+/// (NPC and zone updates are incremental: a fresh World on an existing connection would desync).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct World {
     pub me: LocalPlayer,
     pub inv: Inv,
@@ -31,8 +43,10 @@ pub struct World {
     pub if_objects: std::collections::HashMap<u16, u16>,
     pub tutorial: bool,
     /// last "You have been poisoned!"
+    #[serde(skip)]
     pub poisoned_at: Option<std::time::Instant>,
     /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
+    #[serde(with = "tuple_map")]
     pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
     /// base tile of the zone that standalone OBJ_* packets refer to (UPDATE_ZONE_PARTIAL_FOLLOWS / FULL_FOLLOWS)
     zone_base: Option<(i32, i32)>,
