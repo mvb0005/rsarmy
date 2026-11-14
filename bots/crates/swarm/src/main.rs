@@ -267,7 +267,7 @@ impl Woodcutter {
     }
 }
 
-struct Totals { frames: u64, bytes_in: u64, sessions: u64, counts: BTreeMap<&'static str, u64> }
+struct Totals { frames: u64, bytes_in: u64, sessions: u64, login_retries: u64, counts: BTreeMap<&'static str, u64> }
 
 enum End { Deadline, Relog, Logout, Closed }
 
@@ -377,10 +377,25 @@ async fn run_bot(args: Args, key: std::sync::Arc<RsaKey>, crcs: [u8; 36], deadli
     let key = &*key;
     let t0 = Instant::now();
     let mut brain = args.woodcut.then(|| Woodcutter::new(args.cheats));
-    let mut tot = Totals { frames: 0, bytes_in: 0, sessions: 0, counts: BTreeMap::new() };
+    let mut tot = Totals { frames: 0, bytes_in: 0, sessions: 0, login_retries: 0, counts: BTreeMap::new() };
     let mut world = World::default();
     let outcome: Result<&str> = loop {
-        let (s, enc, dec) = match connect(&args, key, &crcs).await { Ok(c) => c, Err(e) => break Err(e) };
+        let (s, enc, dec) = match connect(&args, key, &crcs).await {
+            Ok(c) => c,
+            Err(e) => {
+                // transient: 1 retry, 5 still logged in (old session timing out), 8 login server offline (e.g. world
+                // reconnecting after a login-pod restart). Back off and retry until the deadline.
+                let msg = format!("{e:#}");
+                if ["login failed: 1 ", "login failed: 5 ", "login failed: 8 "].iter().any(|c| msg.contains(c))
+                    && tokio::time::Instant::now() + Duration::from_secs(5) < deadline {
+                    eprintln!("[rsbot] {}: {msg}; retrying in 5 s", args.user);
+                    tot.login_retries += 1;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
+                break Err(e);
+            }
+        };
         tot.sessions += 1;
         world = World::default();
         match session(&args, s, enc, dec, &mut world, &mut brain, &mut tot, deadline).await {
@@ -393,7 +408,7 @@ async fn run_bot(args: Args, key: std::sync::Arc<RsaKey>, crcs: [u8; 36], deadli
     };
     let _ = LocalUpdate::None;
     let mut summary = serde_json::json!({
-        "user": args.user, "secs_online": t0.elapsed().as_secs_f64(), "sessions": tot.sessions, "frames": tot.frames,
+        "user": args.user, "secs_online": t0.elapsed().as_secs_f64(), "sessions": tot.sessions, "login_retries": tot.login_retries, "frames": tot.frames,
         "bytes_in": tot.bytes_in, "final_pos": world.me.pos, "moves": world.me.moves,
         "end": match &outcome { Ok(r) => r.to_string(), Err(e) => format!("ERROR: {e:#}") }, "opcodes": tot.counts,
     });
