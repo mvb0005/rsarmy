@@ -32,6 +32,8 @@ pub const MINER_DELIVER_STARVING: u32 = 81;
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
 pub const MAX_BANK_FERRIES: usize = 20;
+/// the crafter banks its runes (Falador east) when it holds this many: a death can't cost more
+pub const CRAFTER_BANK_AT: u32 = 10_000;
 
 /// Exit-portal arrival tile, outside the Air ruins: where the Ferry waits (haulers arrive next to it on (2984,3288)).
 pub const FERRY_SPOT: (i32, i32) = (2983, 3288);
@@ -330,17 +332,27 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                 // keep only runes + essence: the ferry brings 27 (a talisman slot would leave 26). The talisman isn't
                 // needed in here; if we're ever thrown out, the quest is mid-way and the Duke hands out another.
                 let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_RUNE, ESSENCE].contains(o));
-                if junk && !in_trade(w) { vec![Action::Drop { keep: vec![AIR_RUNE, ESSENCE] }] }
+                // a death drops everything: bank the runes every CRAFTER_BANK_AT, and right away when poisoned/low
+                if (w.inv.count(AIR_RUNE) >= CRAFTER_BANK_AT || (w.in_danger() && w.has(AIR_RUNE))) && !in_trade(w) && w.inv.count(ESSENCE) == 0 {
+                    vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)]
+                }
+                else if junk && !in_trade(w) { vec![Action::Drop { keep: vec![AIR_RUNE, ESSENCE] }] }
                 // stand on the altar's approach tile: crafting needs no walk, and runners (who arrive on the entry tile
                 // 2841,4830) never share our tile, which breaks player-to-player ops
                 else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 1 && w.main_if.is_none() { vec![Action::WalkNear(CRAFTER_SPOT.0, CRAFTER_SPOT.1, 1)] }
                 else { vec![] }
             }
+            Region::Surface if w.inv.count(AIR_RUNE) >= 1000 => {
+                let mut v = to_falador_bank(w, rt);
+                v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1));
+                v.push(Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(AIR_RUNE)], timeout: 30 });
+                v
+            }
             Region::Surface => {
                 let mut v = vec![];
                 if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 {
-                    if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); }
-                    v.push(Action::Route("tower_to_air_ruins".into()));
+                    if w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 { v.push(Action::Route("falador_bank_to_air_ruins".into())); }
+                    else { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
                 }
                 v.push(Action::UseOnLoc { id: LOC_AIR_RUINS.0, x: LOC_AIR_RUINS.1, z: LOC_AIR_RUINS.2, obj: AIR_TALISMAN, until: Cond::Region(Region::AirAltar), timeout: 40 });
                 v
@@ -491,8 +503,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
 }
 
 fn mine_plan(w: &World, keep: usize, portal_until: Cond) -> Vec<Action> {
-    let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE].contains(o));
-    if junk { vec![Action::Drop { keep: vec![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE] }] }
+    let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE, AIR_RUNE, COINS].contains(o));
+    if junk { vec![Action::Drop { keep: vec![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE, AIR_RUNE, COINS] }] }
     else if w.free_slots() > keep {
         let r = nearest(&ESSENCE_ROCKS, w);
         vec![Action::OpLoc { op: 1, id: LOC_ESSENCE_ROCK, x: r.0, z: r.1, until: Cond::Any(vec![Cond::FreeAtMost(keep), Cond::Msg("too full")]), timeout: 300, resend: 30 }]
@@ -536,7 +548,7 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
             }
             if w.has(ESSENCE) {
                 let mut v = to_varrock_bank(w, rt);
-                v.push(Action::BankOps { booth: VAR_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE),
+                v.push(Action::BankOps { booth: VAR_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE), BankOp::DepositAll(AIR_RUNE),
                     BankOp::Withdraw { obj: ESSENCE, got: ESSENCE_NOTE, noted: true, min: DELIVER_MIN.load(std::sync::atomic::Ordering::Relaxed) }], timeout: 45 });
                 return v;
             }
@@ -562,8 +574,12 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
         Region::Surface => {
             let near_bank = w.dist(FAL_BANK.0, FAL_BANK.1) <= 3;
             let stock = if w.bank_seen { Some(w.bank.count(ESSENCE)) } else { None };
-            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE].contains(o));
-            if junk { return vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE] }]; }
+            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS].contains(o));
+            if junk { return vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS] }]; }
+            if w.has(AIR_RUNE) && ess == 0 {
+                if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
+                return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(AIR_RUNE)], timeout: 30 }];
+            }
             if w.has(ESSENCE_NOTE) {
                 if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
                 return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE_NOTE), BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }], timeout: 45 }];
@@ -721,7 +737,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 }
             }
         }
-        s.main.runes = w.inv.count(AIR_RUNE);
+        s.main.runes = w.inv.count(AIR_RUNE) + if w.bank_seen { w.bank.count(AIR_RUNE) } else { 0 };
         s.main.name = name.into();
     }
     if w.region() != Region::AirAltar || exec.busy() { return; }

@@ -13,6 +13,8 @@ pub const NPC_OLD_MAN: u16 = 410;
 pub const NPC_GENIE: u16 = 409;
 pub const NPC_DWARF: u16 = 956;
 pub const NPC_SWARM: u16 = 411;
+/// Triffid (macro_triffidseed / _angry): springs up next to a player and attacks with poison (killed Runelord in the altar)
+pub const NPC_TRIFFIDS: [u16; 2] = [407, 408];
 pub const NPC_GOLEMS: [u16; 6] = [413, 414, 415, 416, 417, 418];
 pub const NPC_MIME: u16 = 1056;
 pub const IF_MIME_EMOTES: u16 = 6543;
@@ -55,10 +57,13 @@ pub struct EventCtl {
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
     in_maze: bool,
+    fled: Option<Instant>,
     mime_emote: Option<usize>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
+    loot_last: Option<Instant>,
+    loot_target: Option<(i32, i32, u16)>,
     pub log: Vec<String>,
 }
 
@@ -70,6 +75,22 @@ impl EventCtl {
         let said: Vec<(u16, u16, String)> = w.npc_said.drain(..).collect();
         self.talked.retain(|(_, t)| t.elapsed() < Duration::from_secs(30));
         if region != Region::Maze { self.in_maze = false; }
+        // something attacking us, or poisoned in the altar: leave, even mid-trade (a death drops everything we hold)
+        let hostile = w.npcs.list.iter().find(|n| (NPC_TRIFFIDS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype)) && w.dist(n.x, n.z) <= 3).map(|n| (n.x, n.z, n.ntype));
+        if hostile.is_some() || (region == Region::AirAltar && w.in_danger() && w.inv.count(crate::ids::AIR_RUNE) >= 1000) {
+            if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
+                self.fled = Some(Instant::now());
+                self.log.push(format!("danger ({}); leaving", hostile.map(|h| format!("npc {} at {},{}", h.2, h.0, h.1)).unwrap_or_else(|| "poisoned".into())));
+                match region {
+                    Region::AirAltar => return Some(vec![Action::OpLoc { op: 1, id: 2465, x: 2841, z: 4828, until: Cond::NotRegion(Region::AirAltar), timeout: 30, resend: 3 }]),
+                    Region::Mine => { let p = crate::army::nearest_portal(w); return Some(vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 }]); }
+                    _ => if let (Some((hx, hz, _)), Some((x, z, _))) = (hostile, w.pos()) {
+                        let (dx, dz) = ((x - hx).signum(), (z - hz).signum());
+                        return Some(vec![Action::WalkNear(x + dx * 10 + if dx == 0 && dz == 0 { 10 } else { 0 }, z + dz * 10, 2)]);
+                    },
+                }
+            }
+        }
         if trading { return None; }
 
         // someone is calling our name
@@ -106,6 +127,23 @@ impl EventCtl {
             ]);
         }
         None
+    }
+
+    /// Ground loot: any bot that sees air runes (a dead crafter's pile, revealed to everyone after 60 s) or coins within
+    /// 15 tiles walks over and takes them. Returns true while pursuing (the caller skips planning). The stack is
+    /// banked at the bot's next bank visit.
+    pub fn loot_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
+        let wanted = [crate::ids::AIR_RUNE, crate::ids::COINS];
+        let Some((x, z, obj, n)) = w.nearest_obj(&wanted).filter(|(x, z, _, _)| w.dist(*x, *z) <= 15) else { self.loot_target = None; return false };
+        if w.free_slots() == 0 && !w.has(obj) { return false; } // nowhere to put it (a stackable we already hold always fits)
+        if self.loot_target != Some((x, z, obj)) { self.loot_target = Some((x, z, obj)); self.log.push(format!("loot: {n} x obj {obj} at {x},{z}; taking it")); self.loot_last = None; }
+        if self.loot_last.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) {
+            if w.main_if.is_some() { out.close_modal(); }
+            out.move_click(x, z, true);
+            out.take_obj(x, z, obj);
+            self.loot_last = Some(Instant::now());
+        }
+        true
     }
 
     /// Strange box: open it and answer, one box at a time. Returns true while we hold one (the caller then skips

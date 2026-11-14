@@ -30,6 +30,12 @@ pub struct World {
     /// IF_SETOBJECT: component → obj shown in it (strange box shapes)
     pub if_objects: std::collections::HashMap<u16, u16>,
     pub tutorial: bool,
+    /// last "You have been poisoned!"
+    pub poisoned_at: Option<std::time::Instant>,
+    /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
+    pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
+    /// base tile of the zone that standalone OBJ_* packets refer to (UPDATE_ZONE_PARTIAL_FOLLOWS / FULL_FOLLOWS)
+    zone_base: Option<(i32, i32)>,
     /// messages since the last drain, and a monotonic counter for "message since step start" checks
     pub messages: Vec<String>,
     pub msg_seq: u64,
@@ -50,7 +56,30 @@ impl World {
                 self.npc_said.extend(said);
                 if self.npc_said.len() > 64 { let k = self.npc_said.len() - 64; self.npc_said.drain(..k); }
             }
-            prot::server::REBUILD_NORMAL => { let mut b = b(); let (zx, zz) = (b.g2(), b.g2()); self.me.on_rebuild(zx, zz); }
+            prot::server::REBUILD_NORMAL => { let mut b = b(); let (zx, zz) = (b.g2(), b.g2()); self.me.on_rebuild(zx, zz); self.objs.clear(); }
+            prot::server::UPDATE_ZONE_FULL_FOLLOWS | prot::server::UPDATE_ZONE_PARTIAL_FOLLOWS | prot::server::UPDATE_ZONE_PARTIAL_ENCLOSED => {
+                let mut b = b();
+                let Some((ox, oz)) = self.me.origin() else { return };
+                let base = (ox + b.g1() as i32, oz + b.g1() as i32);
+                if opcode == prot::server::UPDATE_ZONE_FULL_FOLLOWS { self.objs.retain(|(x, z), _| !(*x >= base.0 && *x < base.0 + 8 && *z >= base.1 && *z < base.1 + 8)); }
+                if opcode == prot::server::UPDATE_ZONE_PARTIAL_ENCLOSED {
+                    // a run of zone messages, each prefixed with its own opcode
+                    let rest = &body[2..];
+                    let mut i = 0;
+                    while i < rest.len() {
+                        let op = rest[i];
+                        let len = match op { prot::server::OBJ_ADD => 5, prot::server::OBJ_DEL => 3, prot::server::OBJ_COUNT => 7, prot::server::OBJ_REVEAL => 7,
+                            prot::server::LOC_ANIM => 4, prot::server::MAP_ANIM => 6, prot::server::MAP_PROJANIM => 15, prot::server::LOC_ADD_CHANGE => 4,
+                            prot::server::LOC_DEL => 2, prot::server::LOC_MERGE => 14, _ => break };
+                        if i + 1 + len > rest.len() { break; }
+                        self.zone_obj(op, &rest[i + 1..i + 1 + len], base);
+                        i += 1 + len;
+                    }
+                } else { self.zone_base = Some(base); }
+            }
+            prot::server::OBJ_ADD | prot::server::OBJ_DEL | prot::server::OBJ_COUNT | prot::server::OBJ_REVEAL => {
+                if let Some(base) = self.zone_base { self.zone_obj(opcode, body, base); }
+            }
             prot::server::UPDATE_INV_FULL => {
                 self.inv.apply_full(body, ids::COM_INVENTORY);
                 self.inv_alias_full(body);
@@ -64,6 +93,8 @@ impl World {
                 self.msg_seq += 1;
                 self.recent.push_back((self.msg_seq, m.clone()));
                 if self.recent.len() > 64 { self.recent.pop_front(); }
+                if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
+                if m.contains("poison has worn off") || m.contains("dead") { self.poisoned_at = None; }
                 self.messages.push(m);
             }
             prot::server::TUT_OPEN => { self.tutorial = true; }
@@ -79,6 +110,28 @@ impl World {
             prot::server::LOGOUT => { self.logged_out = true; }
             _ => {}
         }
+    }
+
+    /// one OBJ_* zone message (coord byte = (x&7)<<4 | (z&7) within the zone at `base`)
+    fn zone_obj(&mut self, op: u8, body: &[u8], base: (i32, i32)) {
+        let mut b = Buf::from(body.to_vec());
+        let c = b.g1() as i32;
+        let tile = (base.0 + ((c >> 4) & 7), base.1 + (c & 7));
+        let obj = b.g2();
+        let v = self.objs.entry(tile).or_default();
+        match op {
+            prot::server::OBJ_ADD | prot::server::OBJ_REVEAL => { let n = b.g2() as u32; v.push((obj, n)); }
+            prot::server::OBJ_DEL => { if let Some(i) = v.iter().position(|(o, _)| *o == obj) { v.remove(i); } }
+            prot::server::OBJ_COUNT => { let old = b.g2() as u32; let new = b.g2() as u32; if let Some(e) = v.iter_mut().find(|(o, n)| *o == obj && *n == old) { e.1 = new; } }
+            _ => {}
+        }
+        if v.is_empty() { self.objs.remove(&tile); }
+    }
+
+    /// nearest visible ground stack of any of `wanted`: (x, z, obj, count)
+    pub fn nearest_obj(&self, wanted: &[u16]) -> Option<(i32, i32, u16, u32)> {
+        self.objs.iter().flat_map(|((x, z), v)| v.iter().filter(|(o, _)| wanted.contains(o)).map(move |(o, n)| (*x, *z, *o, *n)))
+            .min_by_key(|(x, z, _, _)| self.dist(*x, *z))
     }
 
     // trade windows reuse UPDATE_INV_* with their own component ids
@@ -100,6 +153,8 @@ impl World {
     pub fn level(&self, stat: u8) -> u8 { self.stats.get(&stat).map(|s| s.1).unwrap_or(1) }
     pub fn free_slots(&self) -> usize { 28usize.saturating_sub(self.inv.used()) }
     pub fn has(&self, obj: u16) -> bool { self.inv.count(obj) > 0 }
+    /// poisoned in the last 3 min, or hitpoints (stat 3's current level) at 6 or less
+    pub fn in_danger(&self) -> bool { self.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 180) || self.stats.get(&3).is_some_and(|s| s.1 <= 6 && s.1 > 0) }
     /// mining accepts a pickaxe in the inventory or wielded (pickaxe_checker.rs2)
     pub fn has_pickaxe(&self) -> bool { self.has(ids::BRONZE_PICKAXE) || self.worn.count(ids::BRONZE_PICKAXE) > 0 }
     pub fn dist(&self, x: i32, z: i32) -> i32 { self.pos().map(|(px, pz, _)| (px - x).abs().max((pz - z).abs())).unwrap_or(9999) }
