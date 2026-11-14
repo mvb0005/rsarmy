@@ -46,29 +46,19 @@ const ring = (r: number): P[] => {
     }
     return out;
 };
-// 1) the line from the crafter toward the portal (the entry tile 2841,4830, where everyone arrives): a shortest path
-const ENTRY: P = [2841, 4830];
-const line: P[] = [];
-for (let c = ENTRY; key(c) !== key(CRAFTER); ) {
-    line.unshift(c);
-    const d = dist.get(key(c))!;
-    let next: P | null = null;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-        const n: P = [c[0] + dx, c[1] + dz];
-        if (dist.get(key(n)) === d - 1 && stepOk(n, c)) { next = n; break; }
-    }
-    if (!next) break;
-    c = next;
+// A spiral: ring 1 around the altar starting beside the crafter and heading toward the portal (south, then east,
+// north, west: counter-clockwise), then ring 2 the same way, then ring 3. Each ring ends next to where the next one
+// starts, so moving up the queue is always one step to an adjacent tile.
+const cx = ALTAR.x + (ALTAR.w - 1) / 2, cz = ALTAR.z + (ALTAR.l - 1) / 2;
+const a0 = Math.atan2(CRAFTER[1] - cz, CRAFTER[0] - cx); // the crafter's side (west)
+// from the crafter toward the portal: west → south → east → north (angle increasing from the west, x right / z up)
+const sweep = (p: P) => { let a = Math.atan2(p[1] - cz, p[0] - cx) - a0; while (a <= 0) a += 2 * Math.PI; while (a > 2 * Math.PI) a -= 2 * Math.PI; return a; };
+const tiles: P[] = [];
+for (const r of [1, 2, 3]) {
+    tiles.push(...ring(r).filter(p => dist.has(key(p)) && key(p) !== key(CRAFTER)).sort((a, b) => sweep(a) - sweep(b)));
 }
-// 2) then wrap around the outside of the altar (rings 2 and 3), starting from the portal end
-const fromEntry = new Map<string, number>([[key(ENTRY), 0]]);
-{ const q2: P[] = [ENTRY]; while (q2.length) { const c = q2.shift()!; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n: P = [c[0] + dx, c[1] + dz]; if (!dist.has(key(n)) || fromEntry.has(key(n))) continue; fromEntry.set(key(n), fromEntry.get(key(c))! + 1); q2.push(n); } } }
-const used = new Set([key(CRAFTER), ...line.map(key)]);
-const outside = [...ring(2), ...ring(3)].filter(p => dist.has(key(p)) && !used.has(key(p)))
-    .sort((a, b) => (fromEntry.get(key(a)) ?? 999) - (fromEntry.get(key(b)) ?? 999));
-const tiles: P[] = [...line, ...outside];
-console.log(`line to portal: ${line.map(key).join(' ')}`);
-console.log(`altar queue: ${tiles.length} tiles; first ${tiles.slice(0, 6).map(key).join(' ')}`);
+const gaps = tiles.slice(1).filter((p, i) => Math.max(Math.abs(p[0] - tiles[i][0]), Math.abs(p[1] - tiles[i][1])) > 1).length;
+console.log(`spiral: ${tiles.length} tiles, ${gaps} non-adjacent steps (blocked tiles skipped)`);
 const rp = path.join(root, 'bots/data/routes.json');
 const routes = JSON.parse(fs.readFileSync(rp, 'utf8'));
 routes['_altar_queue'] = tiles;
