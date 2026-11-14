@@ -5,3 +5,4 @@ target/
 *.log
 .tui/
 .claude/settings.local.json
+.backup/

@@ -1,4 +1,11 @@
 # login / friend / logger: one replica each, same image, different role.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: players}
+spec:
+  accessModes: [ReadWriteOnce]   # single login replica (strategy Recreate), so RWO is enough
+  resources: {requests: {storage: 2Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: login}
@@ -27,6 +34,12 @@ spec:
           resources:
             requests: {cpu: 250m, memory: 256Mi}
             limits: {memory: 1Gi}
+          # Player saves (.sav) are written by the LOGIN server to data/players/<profile>/ (LoginServer.ts). Without a
+          # volume they vanished on every deploy and accounts were then rejected (code 11, "no save data on disk").
+          volumeMounts: [{name: players, mountPath: /opt/server/engine/data/players}]
+      volumes:
+        - name: players
+          persistentVolumeClaim: {claimName: players}
 ---
 apiVersion: v1
 kind: Service

@@ -182,6 +182,16 @@ impl Woodcutter {
                 // Human-style skip: accept the character design, talk to the RuneScape Guide, click through, "Yes please."
                 let waited = now.duration_since(since);
                 let on_island = w.me.pos.is_some_and(|(x, z, _)| x < 3160 && z < 3160);
+                if step >= 1 && !on_island && w.me.pos.is_some() {
+                    // current content (rsarmy): OPNPC1 on the guide at %tutorial = 1 skips straight to tutorial_complete
+                    // (teleport to Lumbridge 0_50_50_22_22 + starter kit). The dialogue steps below are only a fallback.
+                    w.tutorial = false;
+                    self.tutorials += 1;
+                    eprintln!("[rsbot] tutorial skipped; now at {:?}", w.me.pos);
+                    self.state = Wc::Travel;
+                    self.last_action = now;
+                    return;
+                }
                 match step {
                     0 => { let mut b = Buf::new(); b.p2(COM_PLAYER_KIT_ACCEPT); out.send(prot::client::IF_BUTTON, prot::client_len::IF_BUTTON, &b.data);
                            self.state = Wc::Tutorial { step: 1, since: now }; }
@@ -296,7 +306,30 @@ async fn session(args: &Args, mut s: TcpStream, enc: Isaac, dec: Isaac, world: &
     if let Some(b) = brain.as_mut() { b.on_session(); }
     loop {
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => return Ok(End::Deadline),
+            _ = tokio::time::sleep_until(deadline) => {
+                // log out like a human (logout tab button) so the server saves now, instead of a 60 s socket timeout
+                // that also blocks the next login with "already logged in"
+                let mut b = Buf::new();
+                b.p2(COM_LOGOUT_BUTTON);
+                out.send(prot::client::IF_BUTTON, prot::client_len::IF_BUTTON, &b.data);
+                s.write_all(&out.buf).await?;
+                out.buf.clear();
+                let grace = tokio::time::sleep(Duration::from_secs(5));
+                tokio::pin!(grace);
+                loop {
+                    tokio::select! {
+                        _ = &mut grace => return Ok(End::Deadline),
+                        r = s.read(&mut rbuf) => {
+                            let n = r?;
+                            if n == 0 { return Ok(End::Deadline); }
+                            frames.push(&rbuf[..n]);
+                            while let Some(f) = frames.next()? {
+                                if f.opcode == prot::server::LOGOUT { return Ok(End::Deadline); }
+                            }
+                        }
+                    }
+                }
+            }
             _ = keepalive.tick() => out.send(prot::client::NO_TIMEOUT, prot::client_len::NO_TIMEOUT, &[]),
             _ = think.tick() => {
                 let t = t_login.elapsed().as_secs();

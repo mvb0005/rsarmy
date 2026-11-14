@@ -114,3 +114,24 @@ Append-only. Format: date, decision, why, how to reverse.
   cheats, and it is hidden (vis 2). Attach/detach runs a full resync, plus a replay cache for client-side UI state the server
   doesn't track (component text/models, tutorial chat, hint arrow). Same world only. Tested locally with two headless Chromiums.
 - Rejected: an invisible follower (no inventory/interfaces/chat) and a second login (the login server allows one session per account).
+
+## 2026-11-14 (later): Bots get no cheats; fresh accounts skip the tutorial through the guide (supersedes "bots at staff 3")
+- Decision (user): bots don't get cheat access by default. `RSARMY_BOT_PATTERN` was removed from `engine.env`, so bot
+  accounts register at staff 0 like humans. The engine support stays (LoginServer.ts), but nothing sets it.
+- Why else: content `death.rs2:48,105` make staff>1 unable to die when `map_live` (= production), so staff-3 bots were immortal.
+- Tutorial: the guide's "Do you want to skip the tutorial?" was gated on `map_live = false`, so it vanished when world-0
+  went production. Content `rsarmy` 7e405a489 offers it on live worlds too. Bots: accept the design, talk to the guide,
+  choose "Yes please.", and `[label,tutorial_complete]` puts them in Lumbridge with the starter kit.
+
+## 2026-11-14: Player saves live on a `players` PVC in the login pod (fixes saves lost on every deploy)
+- Bug (found when bot4 got login code 11, "on login, account_id 5 had no save data on disk!"): the LOGIN server
+  writes `.sav` files to `data/players/<profile>/` (LoginServer.ts), but the login pod had no volume, *and* the image
+  COPYed `server/engine/data/players` from the working tree, so local dev saves were baked in. Every deploy reset
+  saves to the image's copy, and accounts that had logged in before were then rejected for safety. The user's
+  progress from before 10:52 UTC was most likely lost across the morning's deploys.
+- Fix: PVC `players` (2Gi RWO; login stays a single `Recreate` replica) mounted at `/opt/server/engine/data/players`,
+  and `server/engine/data/players` added to the dockerignore. Migration: backed up the live saves
+  (`.backup/`, gitignored), restored only `mvb.sav` (the others were local-test junk), and reset `logout_time` for the
+  `^bot[0-9]+$` accounts so they start fresh.
+- Lesson: anything an engine role writes at runtime needs a volume. Check `grep -rn "writeFile\|mkdir" src/server`
+  before adding a new role. `scripts/down.sh` (default) keeps PVCs; `--purge` and `--delete` destroy saves.
