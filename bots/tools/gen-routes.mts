@@ -59,7 +59,9 @@ function setDoors(add: boolean) {
 setDoors(false);
 // Danger zones the routes must avoid (planning only): aggressive NPCs that kill low-level bots.
 // Dark wizard circle south of Varrock: 11 spawns in x 3223-3232, z 3363-3374 (content/maps, npc 172/174); killed Pebble.
-const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392]];
+// Highwaymen (npc 180, huntmode ranged, huntrange 5, wanderrange 12) at (3007,3273),(3009,3280): killed Mica on the
+// tower→air-ruins road (2026-11-14). Box = spawn ± wander + hunt, trimmed so the ruins (2984,3291) stay reachable.
+const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297]];
 for (const [x0, z0, x1, z1] of AVOID) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) rsmod.changeFloor(x, z, 0, true);
 console.log(`avoiding ${AVOID.length} danger zone(s)`);
 console.log(`removed ${doors.length} door/gate walls for planning`);

@@ -55,6 +55,7 @@ type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 
 async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) {
     loop {
+        if sh.lock().unwrap().shutdown { return; }
         let paused = sh.lock().unwrap().paused.contains(&name);
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
@@ -106,8 +107,13 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 ess_prev = ess;
             }
             _ = think.tick() => {
-                let paused = sh.lock().unwrap().paused.contains(name);
-                if paused { ss.out.logout(); let _ = ss.flush().await; tokio::time::sleep(Duration::from_secs(3)).await; return "paused".into(); }
+                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name), s.shutdown) };
+                if paused || shutdown {
+                    // log out like a player (the server saves immediately and the account can log straight back in)
+                    ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    return if shutdown { "shutdown".into() } else { "paused".into() };
+                }
                 if w.pos().is_none() && t0.elapsed() < Duration::from_secs(20) { continue; }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
@@ -174,6 +180,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
     let mut s = sh.lock().unwrap();
+    if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
     for (i, m) in s.roster.iter().filter(|m| m.job == Job::Runner).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
@@ -213,9 +220,19 @@ async fn main() -> Result<()> {
             }
         });
     }
+    // SIGTERM / SIGINT → graceful logout of every bot
+    {
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+            tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+            let mut s = sh.lock().unwrap(); s.shutdown = true; s.event("signal: shutdown; logging everyone out".into());
+        });
+    }
     // staggered logins (fresh registrations bcrypt synchronously on the login server)
     let mut handles = vec![];
     for m in roster {
+        if sh.lock().unwrap().shutdown { break; }
         handles.push(tokio::spawn(bot(m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone())));
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }

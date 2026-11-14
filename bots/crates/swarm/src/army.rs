@@ -79,6 +79,8 @@ pub struct Shared {
     pub roster_path: String,
     pub paused: std::collections::HashSet<String>,
     pub started: u64,
+    /// graceful stop requested (SIGTERM / control file): every bot logs out, then the process exits
+    pub shutdown: bool,
 }
 
 pub fn epoch() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
@@ -163,7 +165,7 @@ pub type Routes = HashMap<String, Route>;
 
 /// Does `name` pass within `d` tiles of us (so Exec can resume it)?
 fn on_route(rt: &Routes, name: &str, w: &World, d: i32) -> bool {
-    rt.get(name).is_some_and(|r| r.steps.iter().any(|s| matches!(s, Step::Walk(x, z) if w.dist(*x, *z) <= d)))
+    rt.get(name).is_some_and(|r| w.dist(r.from.0, r.from.1) <= d || r.steps.iter().any(|s| matches!(s, Step::Walk(x, z) if w.dist(*x, *z) <= d)))
 }
 
 /// Lost (off every route): walk ≤ 50 tiles toward the nearest waypoint of any surface route, then re-plan.
@@ -264,7 +266,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             let to_basement = |w: &World| { let mut v = to_tower(w, rt); v.push(down_ladder()); v };
             let aubury = |w: &World, until: Cond| {
                 let mut v = vec![];
+                // NPCs are only visible within ~15 tiles: get close before trying to talk
                 if w.dist(3253, 3400) > 30 { if !on_route(rt, "tower_to_aubury", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_aubury".into())); }
+                else if w.dist(3253, 3400) > 6 { v.push(Action::WalkNear(3253, 3400, 3)); }
                 v.push(Action::OpNpc { op: 1, ntype: NPC_AUBURY, until: Cond::ChatOpen, timeout: 40 });
                 v.push(Action::Dialog { choices: vec!["sent here with a package"], until, timeout: 120 });
                 v

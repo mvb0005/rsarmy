@@ -120,6 +120,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `mbp-access-test` | prove MBP reachability over Tailscale before choosing exposure |
 | `checkpoint` | close out work: verify, roadmap, ADR, TUI card, MTG check, commit |
 | `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
+| `rc-army` | run / monitor / tune / debug the runecrafting bot army (`scripts/rcarmy.sh`, TUI `r` view, failure catalog) |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl
 and docker commands that could reach the MTG profile. Add the explicit target; don't work around the hook. Tests:

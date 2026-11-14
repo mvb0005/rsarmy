@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NS="${1:-0 100}"; WINDOW="${2:-120}"; PREFIX="${3:-bench}"
-STAGGER_MS=100
+STAGGER_MS="${STAGGER_MS:-300}"   # 100 ms overran the login server (sync bcrypt per registration → 10 s timeouts → stuck sessions)
 BIN=bots/target/release/rsbot
 cargo build --release -q --manifest-path bots/Cargo.toml -p swarm
 day=$(date -u +%F)

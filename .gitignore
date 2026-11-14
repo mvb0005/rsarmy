@@ -6,3 +6,4 @@ target/
 .tui/
 .claude/settings.local.json
 .backup/
+bots/data/rcarmy-roster.json

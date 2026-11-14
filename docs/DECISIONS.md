@@ -135,3 +135,27 @@ Append-only. Format: date, decision, why, how to reverse.
   `^bot[0-9]+$` accounts so they start fresh.
 - Lesson: anything an engine role writes at runtime needs a volume. Check `grep -rn "writeFile\|mkdir" src/server`
   before adding a new role. `scripts/down.sh` (default) keeps PVCs; `--purge` and `--delete` destroy saves.
+
+## 2026-11-14: RC army design (crafter in the Air Altar, runners do Rune Mysteries); no cheats
+- **Roles.** One Crafter (Runelord) does Rune Mysteries up to the Duke's talisman and then lives inside the Air
+  Altar on the altar's approach tile (2842,4833), crafting each load it is traded. Runners do the whole quest (which
+  returns the air talisman *and* unlocks Sedridor's essence teleport), then loop: Sedridor op3 teleport → mine 26
+  essence → mine portal → basement ladder → walk 243 tiles → use talisman on the ruins → trade the Crafter → exit
+  portal → walk back. Orchestrated in one process (`rcarmy`); player indexes are shared via UPDATE_PID.
+- **Why this shape:** a crafter inside the altar never walks, so its ceiling is trade speed (clean trade ≈ 2 s);
+  throughput scales by adding runners. Banking isn't needed anywhere.
+- **Trade handshake rules (all found live):** (1) exactly one OPPLAYER4 per side: a second pending op walks the
+  player toward the partner *after* the window opened, which closes it ("Other player declined trade"); the runner
+  requests, the crafter answers each fresh request once. (2) Offering moves essence out of the inventory, so a runner
+  stays put while a trade window is open. (3) Level-up chat boxes make a player "busy" to other players until
+  dismissed, so bots dismiss stray chat boxes when they have no plan. (4) Never share a tile with the trade partner.
+- **Map knowledge from the engine:** routes, doors (incl. unnamed `loc_NNNN` and diagonal shape-9 doors) and loc
+  approach tiles (forceapproach) are precomputed with the engine's own collision + PathFinder and verified with
+  `reached()` (`bots/tools/gen-routes.mts`). Danger zones (dark wizards south of Varrock, highwaymen south-east of the
+  air ruins) are blocked at planning time.
+- **Quest facts that mattered:** Aubury takes the package in one conversation and gives the notes on the *next*;
+  the Duke re-issues a talisman to anyone mid-quest without one; NPCs are only visible within ~15 tiles.
+- **Failures and recovery:** deaths keep 3 items. Mining random events break pickaxes (`macro_pickaxehandle`).
+  Recovery: lost talisman mid-quest → Duke; lost pickaxe → withdraw the tutorial's 25 coins at Draynor bank → buy
+  from Bob's Axes. (Selling starter gear fails once the shared general store is flooded: its price drops to 0.)
+- Reverse: free (bots only). Engine/content untouched by this ADR.

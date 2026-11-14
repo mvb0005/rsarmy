@@ -29,17 +29,23 @@ before containerizing.
   succeeded. MTG profile `minikube` OK throughout, context left on `minikube`.
 
 ## Phase 1: measurement harness
-- [ ] Expose `cycleStats` (per-phase tick ms) as Prometheus or JSON from the engine.
+- [x] Expose `cycleStats` (per-phase tick ms) as Prometheus or JSON from the engine.
+      Done 2026-11-14: engine 9d7bc35c TickRing → GET /rsarmy/ticks (8898); `scripts/ticks.sh`. Prometheus histograms also on (world-0 production).
 - [ ] Re-port the in-engine Tier-A agent (`docs/prior-art/`) cleanly, without the `(this as any).client`
       hack. Make it a proper `isClientConnected`-aware path. Spawn via `::bots N` or the bridge.
-- [ ] Benchmark: tick ms vs N in {100, 500, 1000, 2000}, both spread out and clustered (e.g. all in
+- [x] Benchmark: tick ms vs N in {100, 500, 1000, 2000}, both spread out and clustered (e.g. all in
       Lumbridge). **This sets our real per-world ceiling.**
+      Done for clustered idle N ∈ {100, 500, 1000}: `docs/bench/2026-11-14-tick.md` (load = real Rust bots, not the in-engine agent). Spread/active and N=2000 still open.
 - **Exit:** a chart or table of tick time vs N, committed to `docs/bench/`.
+- **Exit met 2026-11-14:** `docs/bench/2026-11-14-tick.md` (N=1000 clustered: 136 ms mean, 218 ms max; `client_out` ≈ 80%).
 
 ## Phase 2: headless Rust bot (single)
-- [ ] `bots/` cargo workspace: `rs-proto`, `rs-world`, `swarm`.
-- [ ] Login, stay online, walk, chop a tree, and drop logs. Golden packet tests against a recorded webclient session.
+- [x] `bots/` cargo workspace: `rs-proto`, `rs-world`, `swarm`.
+      Done: `rs-proto` + `swarm` (lib + `rsbot` + `rcarmy`); the world model lives in `swarm::world`.
+- [x] Login, stay online, walk, chop a tree, and drop logs. Golden packet tests against a recorded webclient session.
+      Done except the recorded-webclient replay: golden tests use engine-produced fixtures (ISAAC, RSA, tables).
 - **Exit:** one Rust bot stays online for 1 h doing a loop, with zero desyncs.
+- **Exit met 2026-11-14:** bot5, cheat-free woodcut loop, 3,660 s online, 1 session, 15,792 frames, 0 desyncs, 38 logs chopped and dropped.
 
 ## Phase 3: swarm
 - [ ] N bots per process, staggered logins, reconnects, per-bot metrics.

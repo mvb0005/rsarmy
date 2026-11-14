@@ -5,7 +5,7 @@ use std::collections::HashMap;
 pub enum Step { Walk(i32, i32), Door { id: u16, x: i32, z: i32 } }
 
 #[derive(Debug, Clone)]
-pub struct Route { pub level: u8, pub steps: Vec<Step>, pub target: (i32, i32) }
+pub struct Route { pub level: u8, pub steps: Vec<Step>, pub target: (i32, i32), pub from: (i32, i32) }
 
 /// Engine-verified approach tiles for loc interactions: (loc id, x, z) → tile to MOVE_OPCLICK to.
 pub fn load_approach(path: &str) -> anyhow::Result<HashMap<(u16, i32, i32), (i32, i32)>> {
@@ -32,7 +32,7 @@ pub fn load(path: &str) -> anyhow::Result<HashMap<String, Route>> {
             if let Some(w) = s.get("walk") { let (x, z) = p(w); Step::Walk(x, z) }
             else { let d = &s["door"]; Step::Door { id: d["id"].as_u64().unwrap() as u16, x: d["x"].as_i64().unwrap() as i32, z: d["z"].as_i64().unwrap() as i32 } }
         }).collect();
-        out.insert(name.clone(), Route { level: r["level"].as_u64().unwrap() as u8, steps, target: p(&r["target"]) });
+        out.insert(name.clone(), Route { level: r["level"].as_u64().unwrap() as u8, steps, target: p(&r["target"]), from: p(&r["from"]) });
     }
     Ok(out)
 }
