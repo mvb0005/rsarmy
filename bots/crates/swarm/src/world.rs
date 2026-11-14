@@ -86,7 +86,7 @@ impl World {
                             prot::server::LOC_ANIM => 4, prot::server::MAP_ANIM => 6, prot::server::MAP_PROJANIM => 15, prot::server::LOC_ADD_CHANGE => 4,
                             prot::server::LOC_DEL => 2, prot::server::LOC_MERGE => 14, _ => break };
                         if i + 1 + len > rest.len() { break; }
-                        self.zone_obj(op, &rest[i + 1..i + 1 + len], base);
+                        if matches!(op, prot::server::OBJ_ADD | prot::server::OBJ_DEL | prot::server::OBJ_COUNT | prot::server::OBJ_REVEAL) { self.zone_obj(op, &rest[i + 1..i + 1 + len], base); }
                         i += 1 + len;
                     }
                 } else { self.zone_base = Some(base); }

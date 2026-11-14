@@ -334,6 +334,33 @@ async fn hot_reload(sh: &Arc<Mutex<Shared>>, a: &Args) -> Result<()> {
     anyhow::bail!("hot reload exec failed: {err}")
 }
 
+/// Run a bot task under a supervisor: a panic (a decoder bug, say) must not leave a silent zombie that stays logged
+/// in doing nothing. Log it, drop the session (its socket closes) and start the bot again.
+fn spawn_bot(args: (String, Endpoint, Arc<Mutex<Shared>>, Arc<HashMap<String, Route>>, Appr, Option<(Session, World)>)) -> tokio::task::JoinHandle<()> {
+    let (name, ep, sh, routes, appr, resume) = args;
+    tokio::spawn(async move {
+        let mut resume = resume;
+        loop {
+            let r = tokio::spawn(bot(name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), resume.take())).await;
+            match r {
+                Err(e) if e.is_panic() => {
+                    let msg = { let p = e.into_panic(); p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "?".into()) };
+                    let stop = {
+                        let mut s = sh.lock().unwrap();
+                        s.in_session.remove(&name);
+                        if let Some(l) = s.live.get_mut(&name) { l.online = false; }
+                        s.event(format!("{name}: PANIC ({msg}); restarting the bot"));
+                        s.shutdown || s.reload
+                    };
+                    if stop { return; }
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                _ => return,
+            }
+        }
+    })
+}
+
 fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
@@ -411,13 +438,13 @@ async fn main() -> Result<()> {
                 serde_json::from_value::<rs_proto::frame::FrameState>(sn["dec"].clone()), serde_json::from_value::<World>(sn["world"].clone())) else { continue };
             let ss = Session { stream, frames: rs_proto::frame::FrameDecoder::from_state(&dec), out: net::Out::new(rs_proto::isaac::Isaac::from_state(&enc)) };
             resumed.insert(name.clone());
-            handles.push(tokio::spawn(bot(name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));
+            handles.push(spawn_bot((name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));
         }
         sh.lock().unwrap().event(format!("hot reload: resumed {} sessions on their existing connections", resumed.len()));
     }
     for m in roster.iter().filter(|m| !m.retired && !resumed.contains(&m.name)) {
         if sh.lock().unwrap().shutdown { break; }
-        handles.push(tokio::spawn(bot(m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
+        handles.push(spawn_bot((m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
         tokio::time::sleep(Duration::from_millis(1500)).await;
         if sh.lock().unwrap().reload { break; }
     }
@@ -426,7 +453,7 @@ async fn main() -> Result<()> {
         let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); (std::mem::take(&mut s.spawn_q), s.shutdown, s.reload) };
         if shutdown { break; }
         if reload { return hot_reload(&sh, &a).await; }
-        for n in fresh { handles.push(tokio::spawn(bot(n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }
+        for n in fresh { handles.push(spawn_bot((n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for h in handles { let _ = h.await; }
