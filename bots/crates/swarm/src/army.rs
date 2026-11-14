@@ -178,6 +178,11 @@ impl Shared {
         self.save_roster();
         fresh
     }
+    /// Ferries wanted: one per 3 miners who have finished the quest (miners are the supply; idle ferries only queue)
+    pub fn ferry_target(&self) -> usize {
+        let miners = self.roster.iter().filter(|m| m.job == Job::Miner && m.stage == stage::DONE && !m.retired).count();
+        miners.div_ceil(3).clamp(3, MAX_BANK_FERRIES)
+    }
     pub fn is_retired(&self, name: &str) -> bool { self.roster.iter().any(|m| m.name == name && m.retired) }
     /// Recycle a member that can't work any more: retire it and enlist a fresh account (tutorial → quest → job).
     pub fn retire(&mut self, name: &str, why: &str) {

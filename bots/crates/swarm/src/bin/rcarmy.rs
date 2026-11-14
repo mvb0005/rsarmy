@@ -184,7 +184,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let tal = w.has(swarm::ids::AIR_TALISMAN);
                     let mut s = sh.lock().unwrap();
                     let want = match job {
-                        Job::Runner | Job::Ferry if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < army::MAX_BANK_FERRIES { Job::BankFerry } else { Job::Miner }),
+                        Job::Runner | Job::Ferry if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),
+                        // too many ferries for the supply: one waiting at an empty bank goes mining (pickaxe stays wielded)
+                        Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && !w.has(swarm::ids::AIR_RUNE)
+                            && w.bank_seen && w.bank.count(ESSENCE) == 0 && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4 && s.bank_owner.as_deref() != Some(name) => Some(Job::Miner),
                         Job::Runner | Job::Ferry if !tal => Some(Job::Miner),
                         Job::BankFerry if !tal && w.region() == swarm::world::Region::Surface => Some(Job::Miner),
                         _ => None,
