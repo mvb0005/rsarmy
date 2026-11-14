@@ -132,6 +132,10 @@ pub struct Shared {
     pub rescuer: Option<String>,
     /// fresh members waiting for main() to start their session
     pub spawn_q: Vec<String>,
+    /// essence flow per minute: (epoch minute, mined by everyone, crafted by the crafter); finished minutes are
+    /// appended to .tui/rcarmy-ess.log so the graph survives reloads
+    pub ess_flow: VecDeque<(u64, u32, u32)>,
+    pub ess_mined_total: u64,
     /// runners told "<crafter> is busy": if many pile up while the crafter thinks it's idle, its client and the server disagree
     pub crafter_busy_hits: VecDeque<Instant>,
     /// hot reload requested (control "reload": true): sessions hand their sockets over instead of logging out
@@ -216,6 +220,27 @@ impl Shared {
         self.event(format!("{name}: recycled ({why}); enlisting {fresh}"));
     }
 
+    /// Count essence into the current minute's bucket (mined: true = mined, false = crafted).
+    pub fn ess_flow_add(&mut self, mined: bool, n: u32) {
+        let m = epoch() / 60;
+        if self.ess_flow.back().is_none_or(|b| b.0 != m) {
+            if let Some(&(t, a, b)) = self.ess_flow.back() {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(".tui/rcarmy-ess.log") { let _ = writeln!(f, "{t} {a} {b}"); }
+            }
+            self.ess_flow.push_back((m, 0, 0));
+            while self.ess_flow.len() > 180 { self.ess_flow.pop_front(); }
+        }
+        let b = self.ess_flow.back_mut().unwrap();
+        if mined { b.1 += n; self.ess_mined_total += n as u64; } else { b.2 += n; }
+    }
+    pub fn load_ess_flow(&mut self) {
+        let Ok(t) = std::fs::read_to_string(".tui/rcarmy-ess.log") else { return };
+        let now = epoch() / 60;
+        self.ess_flow = t.lines().filter_map(|l| { let v: Vec<u64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect(); (v.len() == 3).then(|| (v[0], v[1] as u32, v[2] as u32)) })
+            .filter(|(m, _, _)| now.saturating_sub(*m) <= 180).collect();
+    }
+
     /// Reload the last 3 h of crafter xp samples (written by previous runs).
     pub fn load_samples(&mut self) {
         let Ok(txt) = std::fs::read_to_string(&self.samples_path) else { return };
@@ -265,6 +290,12 @@ impl Shared {
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
                       "xph_total": if total_h > 0.0 { (gained as f64 / total_h).round() } else { 0.0 },
                       "xp_per_min_30": spark },
+            "ess_flow": {
+                // last 30 minutes, oldest first (a minute with no activity is 0)
+                "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
+                "used": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.2).unwrap_or(0) }).collect::<Vec<_>>(),
+                "mined_total": self.ess_mined_total, "used_total": self.main.ess_crafted,
+            },
             "trade": { "current": self.trade.current, "queue": self.trade.queue },
             "bots": bots,
             "events": self.events,
@@ -881,7 +912,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         let xp = w.xp(STAT_RUNECRAFT);
         if xp > 0 {
             if s.main.start_xp.is_none() { s.main.start_xp = Some(xp); s.main.start_epoch = Some(epoch()); }
-            if xp > s.main.xp && s.main.xp > 0 { s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; s.main.ess_crafted += ((xp - s.main.xp) / 5) as u64; }
+            if xp > s.main.xp && s.main.xp > 0 { s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let n = (xp - s.main.xp) / 5; s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
             let now = epoch();

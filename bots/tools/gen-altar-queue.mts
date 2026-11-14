@@ -53,8 +53,11 @@ const cx = ALTAR.x + (ALTAR.w - 1) / 2, cz = ALTAR.z + (ALTAR.l - 1) / 2;
 const a0 = Math.atan2(CRAFTER[1] - cz, CRAFTER[0] - cx); // the crafter's side (west)
 // from the crafter toward the portal: west → south → east → north (angle increasing from the west, x right / z up)
 const sweep = (p: P) => { let a = Math.atan2(p[1] - cz, p[0] - cx) - a0; while (a <= 0) a += 2 * Math.PI; while (a > 2 * Math.PI) a -= 2 * Math.PI; return a; };
-const tiles: P[] = [];
-for (const r of [1, 2, 3]) {
+// Ring 1 touches the 3x3 collision footprint, but the altar MODEL overhangs it: bots there look like they stand inside
+// the stone. Only tile 0 (beside the crafter, on its own side, toward the portal) is in ring 1; the spiral starts at ring 2.
+const TILE0: P = [CRAFTER[0], CRAFTER[1] - 1];
+const tiles: P[] = [TILE0];
+for (const r of [2, 3, 4]) {
     tiles.push(...ring(r).filter(p => dist.has(key(p)) && key(p) !== key(CRAFTER)).sort((a, b) => sweep(a) - sweep(b)));
 }
 const gaps = tiles.slice(1).filter((p, i) => Math.max(Math.abs(p[0] - tiles[i][0]), Math.abs(p[1] - tiles[i][1])) > 1).length;
