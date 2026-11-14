@@ -50,12 +50,12 @@ Wait for the real ready line, `World ready: Visit http://localhost:8888/rs2.cgi`
 `until grep -q -E "World ready|Error|EADDRINUSE" boot.log; do sleep 1; done`.
 Then check with `scripts/check-access.sh 127.0.0.1`.
 
-## Stop gracefully (saves players)
-```bash
-kill -INT $(pgrep -f "src/app[.]ts")      # [.] stops the pattern matching this shell's own command line
-```
-`pkill -f "tsx src/app.ts"` kills the very shell running it, because the pattern appears in its own argv. That
-happened on 2026-11-14. Look for `Server shutdown complete` in the log.
+## Stop it (only YOUR engine)
+Start the engine with `exec npx tsx src/app.ts` as a **background task**, and stop it with **TaskStop on that task id**.
+That kills exactly your process. Never pattern-kill (`pkill -f`, `kill $(pgrep -f src/app.ts)`): other Claude sessions
+may run engines on this machine (seen 2026-11-14), and pattern kills also match their processes. The auto-mode
+classifier blocks them for that reason. (Earlier the same day, `pkill -f "tsx src/app.ts"` also killed its own shell.)
+TaskStop is a hard stop. If you need a graceful save, send SIGINT to the exact PID you recorded when starting it.
 
 ## Notes
 - The cache in `data/pack/` is reused; delete `data/pack/server/script.dat` (or run `npm run build`) to force a repack after content changes when live reload is off.

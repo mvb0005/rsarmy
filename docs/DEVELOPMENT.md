@@ -34,7 +34,8 @@ become skills after their first real run, when the steps are known rather than g
 
 ### Interactive shell pitfalls (the user's shell is zsh), all hit on 2026-11-14
 - zsh doesn't word-split `$VAR`: `K="kubectl --context rsarmy"; $K get pods` fails. Use a function.
-- `pkill -f "<pattern>"` also matches the shell running it. Use `pgrep -f "src/app[.]ts"`-style bracket patterns.
+- Never pattern-kill (`pkill -f`, `kill $(pgrep -f …)`). It matches the shell running it, and other sessions' processes
+  on this shared host. Run long processes as background tasks and stop them by task id, or by an exact recorded PID.
 - When waiting on logs, match the exact success line *and* the failure signatures (`World ready|Error|EADDRINUSE`);
   loose words like `ready` match "please wait until … ready".
 - Run long jobs (image builds, `up.sh`) in the background, log to the scratchpad, and print a final `exit $?` line to wait on.

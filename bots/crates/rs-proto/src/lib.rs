@@ -6,6 +6,7 @@ pub mod inv;
 pub mod isaac;
 pub mod local;
 pub mod login;
+pub mod npc;
 pub mod prot;
 pub mod rsa;
 
