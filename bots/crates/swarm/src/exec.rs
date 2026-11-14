@@ -51,6 +51,8 @@ pub enum Action {
     OpLoc { op: u8, id: u16, x: i32, z: i32, until: Cond, timeout: u64, resend: u64 },
     UseOnLoc { id: u16, x: i32, z: i32, obj: u16, until: Cond, timeout: u64 },
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
+    /// op a specific npc (by index): random-event npcs that call *our* name
+    OpNpcId { op: u8, nid: u16, until: Cond, timeout: u64 },
     /// click through chat; when a choice box is open pick the first option containing one of `choices`
     Dialog { choices: Vec<&'static str>, until: Cond, timeout: u64 },
     Drop { keep: Vec<u16> },
@@ -71,6 +73,7 @@ impl Action {
             Action::OpLoc { op, id, .. } => format!("op{op} loc {id}"),
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
+            Action::OpNpcId { op, nid, .. } => format!("event: op{op} npc #{nid}"),
             Action::Dialog { .. } => "dialogue".into(),
             Action::Drop { .. } => "drop junk".into(),
             Action::Wait { .. } => "wait".into(),
@@ -141,7 +144,10 @@ impl Exec {
         let r = match &a {
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
-                if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 {
+                if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 && route.exact {
+                    // one-way-door mazes: only resume from a waypoint tile we stand on exactly (walls everywhere)
+                    if let Some(i) = route.steps.iter().rposition(|st| matches!(st, Step::Walk(x, z) if w.dist(*x, *z) == 0)) { self.st.idx = i; }
+                } else if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 {
                     // resume from the closest waypoint (restarts / re-plans mid-route), if we're near the route at all
                     if let Some((i, d)) = route.steps.iter().enumerate()
                         .filter_map(|(i, st)| if let Step::Walk(x, z) = st { Some((i, w.dist(*x, *z))) } else { None })
@@ -158,7 +164,7 @@ impl Exec {
                     None => Status::Done,
                     Some(Step::Walk(x, z)) => {
                         let last = self.st.idx + 1 == route.steps.len();
-                        if w.dist(*x, *z) <= if last { 0 } else { 2 } {
+                        if w.dist(*x, *z) <= if last || route.exact { 0 } else { 2 } {
                             self.st.idx += 1; self.st.leg_started = None; self.st.last_send = None; Status::Running
                         } else {
                             let leg = *self.st.leg_started.get_or_insert(now);
@@ -235,6 +241,14 @@ impl Exec {
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
                         }
                     }
+                    Status::Running
+                }
+            }
+            Action::OpNpcId { op, nid, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) { out.op_npc(*op, *nid); self.st.last_send = Some(now); }
                     Status::Running
                 }
             }

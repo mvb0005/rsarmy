@@ -159,6 +159,8 @@ const SPAWN: (i32, i32) = (3222, 3222);
 const RUINS_OUTSIDE: (i32, i32) = (2983, 3288);
 pub const CRAFTER_SPOT: (i32, i32) = (2842, 4833); // engine-verified approach tile of the air altar
 
+pub fn nearest_portal(w: &World) -> (u16, i32, i32) { let p = nearest(&MINE_PORTALS, w); (LOC_MINE_PORTAL, p.0, p.1) }
+
 fn op_loc(op: u8, l: (u16, i32, i32), until: Cond, timeout: u64) -> Action { Action::OpLoc { op, id: l.0, x: l.1, z: l.2, until, timeout, resend: 6 } }
 
 pub type Routes = HashMap<String, Route>;

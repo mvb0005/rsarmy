@@ -1,15 +1,17 @@
 //! Nearby-NPC tracker from NPC_INFO (server rsbuf/info.ts NpcInfoEncoder; client Client.ts getNpcPos*Vis).
-//! Bit section only: masks (byte-mode update blocks) are skipped because the frame length is known.
+//! Then the byte-mode update blocks (client getNpcPosExtended) for every npc flagged "extend", in flag order:
+//!   mask:1; 0x1 hit2 (4) · 0x2 anim g2+g1 · 0x4 face-entity g2 · 0x8 say jstr · 0x10 hit (4) · 0x20 change-type g2
+//!   · 0x40 spotanim g2+g4 · 0x80 face-square g2+g2. We keep anim and say (random events: mime, old man).
 //!   existing: count:8, then per known npc (in server order): 0 = idle | 1 + type:2 {0 extend, 1 walk dir:3 ext:1,
 //!             2 run dir:3 dir:3 ext:1, 3 remove}
 //!   new:      while bitPos + 21 < len*8: nid:14 (16383 = end), type:11, dx:5 (signed), dz:5 (signed), jump:1, extend:1
 use crate::{buf::BitReader, local::DIR_DELTA};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Npc { pub nid: u16, pub ntype: u16, pub x: i32, pub z: i32 }
+pub struct Npc { pub nid: u16, pub ntype: u16, pub x: i32, pub z: i32, pub anim: u16, pub anim_n: u32 }
 
 #[derive(Default, Debug, Clone)]
-pub struct Npcs { pub list: Vec<Npc> }
+pub struct Npcs { pub list: Vec<Npc>, /** overhead text said this frame: (nid, text) */ pub says: Vec<(u16, String)> }
 
 fn signed5(v: u32) -> i32 { if v > 15 { v as i32 - 32 } else { v as i32 } }
 
@@ -19,15 +21,16 @@ impl Npcs {
         let mut r = BitReader::new(body, 0);
         let count = r.g_bits(8) as usize;
         let mut kept = Vec::with_capacity(self.list.len().min(255) + 8);
+        let mut upd: Vec<usize> = vec![]; // indexes into `kept` with an update block, in wire order
         for i in 0..count.min(self.list.len()) {
             let mut n = self.list[i];
             if r.g_bits(1) == 0 { kept.push(n); continue; }
             match r.g_bits(2) {
-                0 => kept.push(n),
-                1 => { let (dx, dz) = DIR_DELTA[r.g_bits(3) as usize & 7]; n.x += dx; n.z += dz; r.g_bits(1); kept.push(n); }
+                0 => { upd.push(kept.len()); kept.push(n) }
+                1 => { let (dx, dz) = DIR_DELTA[r.g_bits(3) as usize & 7]; n.x += dx; n.z += dz; if r.g_bits(1) == 1 { upd.push(kept.len()); } kept.push(n); }
                 2 => {
                     for _ in 0..2 { let (dx, dz) = DIR_DELTA[r.g_bits(3) as usize & 7]; n.x += dx; n.z += dz; }
-                    r.g_bits(1);
+                    if r.g_bits(1) == 1 { upd.push(kept.len()); }
                     kept.push(n);
                 }
                 _ => {} // removed
@@ -41,8 +44,32 @@ impl Npcs {
             let dx = signed5(r.g_bits(5));
             let dz = signed5(r.g_bits(5));
             r.g_bits(1); // jump
-            r.g_bits(1); // has update block
-            kept.push(Npc { nid, ntype, x: mx + dx, z: mz + dz });
+            if r.g_bits(1) == 1 { upd.push(kept.len()); }
+            let prev = self.list.iter().find(|o| o.nid == nid);
+            kept.push(Npc { nid, ntype, x: mx + dx, z: mz + dz, anim: prev.map_or(0xffff, |o| o.anim), anim_n: prev.map_or(0, |o| o.anim_n) });
+        }
+        self.says.clear();
+        let mut p = r.bit_pos.div_ceil(8);
+        let g1 = |p: &mut usize| -> Option<u32> { let v = *body.get(*p)? as u32; *p += 1; Some(v) };
+        for i in upd {
+            let Some(mask) = g1(&mut p) else { break };
+            if mask & 0x1 != 0 { p += 4; }
+            if mask & 0x2 != 0 {
+                let (Some(a), Some(b)) = (g1(&mut p), g1(&mut p)) else { break };
+                p += 1; // delay
+                kept[i].anim = ((a << 8) | b) as u16; kept[i].anim_n = kept[i].anim_n.wrapping_add(1);
+            }
+            if mask & 0x4 != 0 { p += 2; }
+            if mask & 0x8 != 0 {
+                let start = p;
+                while p < body.len() && body[p] != 10 { p += 1; }
+                self.says.push((kept[i].nid, String::from_utf8_lossy(&body[start.min(body.len())..p.min(body.len())]).into_owned()));
+                p += 1;
+            }
+            if mask & 0x10 != 0 { p += 4; }
+            if mask & 0x20 != 0 { let (Some(a), Some(b)) = (g1(&mut p), g1(&mut p)) else { break }; kept[i].ntype = ((a << 8) | b) as u16; }
+            if mask & 0x40 != 0 { p += 6; }
+            if mask & 0x80 != 0 { p += 4; }
         }
         self.list = kept;
     }
@@ -74,12 +101,20 @@ mod tests {
         b.put(14, 9); b.put(11, 1); b.put(5, 16); b.put(5, 15); b.put(1, 0); b.put(1, 0);
         b.put(14, 16383);
         npcs.on_npc_info(&b.v, Some((3094, 3106)));
-        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3097, z: 3104 }, Npc { nid: 9, ntype: 1, x: 3078, z: 3121 }]);
+        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3097, z: 3104, anim: 0xffff, anim_n: 0 }, Npc { nid: 9, ntype: 1, x: 3078, z: 3121, anim: 0xffff, anim_n: 0 }]);
         // tick 2: 2 known: nid 5 walks east (dir 4), nid 9 removed; no new npcs
         let mut b = Bits::new();
         b.put(8, 2); b.put(1, 1); b.put(2, 1); b.put(3, 4); b.put(1, 0); b.put(1, 1); b.put(2, 3);
         npcs.on_npc_info(&b.v, Some((3094, 3106)));
-        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3098, z: 3104 }]);
+        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3098, z: 3104, anim: 0xffff, anim_n: 0 }]);
         assert_eq!(npcs.find_type(945).map(|n| n.nid), Some(5));
+        // tick 3: nid 5 idle-with-update (op 0); end marker; then mask 0x2|0x8: anim 1130 delay 0, say "Hi Bob"
+        let mut b = Bits::new();
+        b.put(8, 1); b.put(1, 1); b.put(2, 0); b.put(14, 16383);
+        let mut body = b.v.clone();
+        body.extend([0x0a, 0x04, 0x6a, 0x00]); body.extend(b"Hi Bob\n");
+        npcs.on_npc_info(&body, Some((3094, 3106)));
+        assert_eq!((npcs.list[0].anim, npcs.list[0].anim_n), (1130, 1));
+        assert_eq!(npcs.says, vec![(5, "Hi Bob".to_string())]);
     }
 }

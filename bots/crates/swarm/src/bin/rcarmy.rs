@@ -87,6 +87,8 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     let t0 = Instant::now();
     let mut last_dismiss = Instant::now();
+    let mut ev = swarm::events::EventCtl::default();
+    let mut pos_hist: std::collections::VecDeque<Option<(i32, i32, u8)>> = Default::default();
     loop {
         tokio::select! {
             _ = keepalive.tick() => ss.out.keepalive(),
@@ -118,11 +120,19 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
-                if !exec.busy() && Instant::now() >= backoff_until {
+                pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
+                let on_stage = ev.mime_tick(&w, &mut ss.out);
+                if !on_stage {
+                    let trading = army::in_trade(&w);
+                    if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { exec.set(p); }
+                }
+                for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
+                if !on_stage && !exec.busy() && Instant::now() >= backoff_until {
                     let p = army::plan(&member, &w, &exec.routes);
                     if !p.is_empty() { exec.set(p); }
                 }
-                match exec.tick(&w, &mut ss.out) {
+                match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     Status::Failed(why) => {
                         consecutive_fails += 1;
                         backoff_until = Instant::now() + Duration::from_secs(2);
@@ -138,7 +148,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 // a chat box nobody asked for (level-up "Congratulations…", mesboxes) makes the player "busy" for other
                 // players' ops until dismissed: dismiss it unless a Dialog action owns the chat
-                if w.chat.is_some() && !exec.busy() && !army::in_trade(&w) && last_dismiss.elapsed() >= Duration::from_millis(1200) {
+                if w.chat.is_some() && !on_stage && !exec.busy() && !army::in_trade(&w) && last_dismiss.elapsed() >= Duration::from_millis(1200) {
                     ss.out.resume();
                     ss.out.close_modal();
                     w.chat = None; // optimistic; IF_OPENCHAT will set it again if still open
@@ -165,7 +175,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                         if let Some(who) = m.strip_suffix(":tradereq:") { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
                     }
                     if (job == Job::Crafter || w.region() == swarm::world::Region::AirAltar) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
-                    if m.contains("dead") { let p = w.pos(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (region {:?})", w.region())); }
+                    if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?})", w.pos())); }
                     if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
                         sh.lock().unwrap().event(format!("{name}: \"{m}\""));
                     }
