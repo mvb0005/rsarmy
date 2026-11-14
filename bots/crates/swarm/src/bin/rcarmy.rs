@@ -44,7 +44,7 @@ fn load_roster(path: &str, runners: usize) -> Vec<Member> {
     let names = army::names();
     if roster.is_empty() { roster.push(Member { name: names[0].into(), job: Job::Crafter, stage: army::stage::TUTORIAL }); }
     let mut i = 1;
-    while roster.iter().filter(|m| m.job == Job::Runner).count() < runners && i < names.len() {
+    while roster.iter().filter(|m| m.job != Job::Crafter).count() < runners && i < names.len() {
         if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].into(), job: Job::Runner, stage: army::stage::TUTORIAL }); }
         i += 1;
     }
@@ -56,7 +56,7 @@ type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) {
     loop {
         if sh.lock().unwrap().shutdown { return; }
-        let paused = sh.lock().unwrap().paused.contains(&name);
+        let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
             Ok(c) => c,
@@ -84,10 +84,12 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let mut ess_prev = 0u32;
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
-    let job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
+    let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     let t0 = Instant::now();
     let mut last_dismiss = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
+    // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
+    let mut broke = 0u32;
     let mut pos_hist: std::collections::VecDeque<Option<(i32, i32, u8)>> = Default::default();
     loop {
         tokio::select! {
@@ -104,12 +106,13 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 if w.logged_out { return "server sent LOGOUT".into(); }
                 let ess = w.inv.count(ESSENCE);
-                let trading = sh.lock().unwrap().trade.current.is_some();
-                if job == Job::Crafter && ess > ess_prev && trading { army::crafter_trade_done(sh, ess - ess_prev); }
+                let (trading, ferrying) = { let s = sh.lock().unwrap(); (s.trade.current.is_some(), s.ferry_q.current.is_some()) };
+                if job == Job::Crafter && ess > ess_prev && trading { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter); }
+                if job == Job::Ferry && ess > ess_prev && ferrying && w.region() == swarm::world::Region::Surface { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Ferry); }
                 ess_prev = ess;
             }
             _ = think.tick() => {
-                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name), s.shutdown) };
+                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name), s.shutdown) };
                 if paused || shutdown {
                     // log out like a player (the server saves immediately and the account can log straight back in)
                     ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
@@ -121,6 +124,16 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                job = member.job;
+                if job == Job::Ferry && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface {
+                    sh.lock().unwrap().set_job(name, Job::Runner); job = Job::Runner; // lost the talisman: back to hauling
+                }
+                // appoint a ferry when talisman-less haulers exist: the first talisman holder near the ruins
+                if job == Job::Runner && member.stage == army::stage::DONE && w.has(swarm::ids::AIR_TALISMAN) && !exec.busy()
+                    && (w.region() == swarm::world::Region::AirAltar || w.dist(army::FERRY_SPOT.0, army::FERRY_SPOT.1) <= 6) && w.inv.count(ESSENCE) == 0 {
+                    let mut s = sh.lock().unwrap();
+                    if s.ferry().is_none() && s.hauler_count() >= 2 { s.set_job(name, Job::Ferry); job = Job::Ferry; }
+                }
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
                 let on_stage = ev.mime_tick(&w, &mut ss.out);
                 if !on_stage {
@@ -135,6 +148,11 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     Status::Failed(why) => {
                         consecutive_fails += 1;
+                        if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
+                        if broke >= 2 {
+                            sh.lock().unwrap().event(format!("{name}: broke (no pickaxe, no coins, empty bank); parking"));
+                            sh.lock().unwrap().parked.insert(name.to_string());
+                        }
                         backoff_until = Instant::now() + Duration::from_secs(2);
                         {
                             let mut s = sh.lock().unwrap();
@@ -156,8 +174,12 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 // role loops when the planner has nothing generic to do
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
+                else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if !exec.busy() && w.region() == swarm::world::Region::AirAltar && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
-                    army::runner_trade(name, &w, &mut ss.out, sh, &mut tc);
+                    army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Crafter);
+                } else if !exec.busy() && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface
+                    && w.dist(2984, 3288) <= 1 && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && sh.lock().unwrap().ferry().is_some() {
+                    army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Ferry); // hauler → ferry
                 }
                 {
                     let mut s = sh.lock().unwrap();
@@ -171,8 +193,9 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();
                 for m in msgs {
-                    if job == Job::Crafter {
-                        if let Some(who) = m.strip_suffix(":tradereq:") { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
+                    if let Some(who) = m.strip_suffix(":tradereq:") {
+                        if job == Job::Crafter { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
                     }
                     if (job == Job::Crafter || w.region() == swarm::world::Region::AirAltar) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
                     if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?})", w.pos())); }
@@ -193,7 +216,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job == Job::Runner).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     if paused != s.paused { s.event(format!("control: paused = {:?}", { let mut p: Vec<_> = paused.iter().cloned().collect(); p.sort(); p })); s.paused = paused; }
 }
 

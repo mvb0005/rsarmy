@@ -15,7 +15,13 @@ use crate::routes::{Route, Step};
 use crate::world::{Region, World};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Job { Crafter, Runner }
+pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, carries haulers' essence in to the crafter */ Ferry }
+
+/// Exit-portal arrival tile, outside the Air ruins: where the Ferry waits (haulers arrive next to it on (2984,3288)).
+pub const FERRY_SPOT: (i32, i32) = (2983, 3288);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Desk { Crafter, Ferry }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -75,9 +81,13 @@ pub struct Shared {
     pub live: HashMap<String, Live>,
     pub main: MainStats,
     pub trade: TradeQ,
+    /// the ferry's own trade desk (haulers → ferry, outside the ruins)
+    pub ferry_q: TradeQ,
     pub events: VecDeque<String>,
     pub roster_path: String,
     pub paused: std::collections::HashSet<String>,
+    /// stuck for good this run (broke: no pickaxe/coins/sellables/bank): logged out, not polled from the control file
+    pub parked: std::collections::HashSet<String>,
     pub started: u64,
     /// graceful stop requested (SIGTERM / control file): every bot logs out, then the process exits
     pub shutdown: bool,
@@ -103,7 +113,19 @@ impl Shared {
         }
         self.event(format!("{name}: quest stage → {}", stage::name(st)));
     }
+    pub fn set_job(&mut self, name: &str, job: Job) {
+        if let Some(m) = self.roster.iter_mut().find(|m| m.name == name) { if m.job != job { m.job = job; self.save_roster(); } }
+        self.event(format!("{name}: job → {job:?}"));
+    }
+    /// runners who finished the quest but lost the talisman (deaths): they mine and hand essence to the ferry
+    pub fn hauler_count(&self) -> usize {
+        self.roster.iter().filter(|m| m.job == Job::Runner && m.stage == stage::DONE)
+            .filter(|m| self.live.get(&m.name).is_some_and(|l| l.online && !l.inv.iter().any(|(o, _)| *o == AIR_TALISMAN))).count()
+    }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
+    pub fn ferry(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Ferry) }
+    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q } }
+    pub fn desk_owner(&self, d: Desk) -> Option<String> { match d { Desk::Crafter => self.crafter(), Desk::Ferry => self.ferry() }.map(|m| m.name.clone()) }
 
     /// xp/h over the last `secs` seconds (from 5 s samples).
     pub fn xp_rate(&self, secs: u64) -> f64 {
@@ -261,7 +283,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             Region::Mine => vec![{ let p = nearest(&MINE_PORTALS, w); op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::Region(Region::Basement), 40) }],
             _ => vec![],
         },
-        Job::Runner => {
+        Job::Ferry if m.stage == stage::DONE && w.has(AIR_TALISMAN) && w.inv.count(ESSENCE) == 0 && (region == Region::AirAltar || (region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) <= 30)) => {
+            // ferry_tick drives the trading; the planner only brings it back to its spot
+            if region == Region::Surface && w.dist(FERRY_SPOT.0, FERRY_SPOT.1) > 0 { vec![Action::WalkTo(FERRY_SPOT.0, FERRY_SPOT.1)] } else { vec![] }
+        }
+        Job::Runner | Job::Ferry => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
             let sed2 = || sedridor_talk(vec![], Cond::All(vec![Cond::Lacks(RESEARCH_NOTES), Cond::Has(AIR_TALISMAN)]));
@@ -298,6 +324,17 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                     Region::AirAltar if w.inv.count(ESSENCE) == 0 && !in_trade(w) => vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)],
                     // coins: the tutorial leaves 25 in every bank (selling gear fails once the general store is
                     // flooded with the same starter items: its price drops to 0)
+                    // coins, first choice: sell what we carry (essence kept on death sells for ~1 gp; a pickaxe is 1 gp)
+                    Region::Surface if w.inv.count(COINS) == 0 && w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, COINS].contains(o)) => {
+                        let mut v = vec![];
+                        if w.dist(3210, 3246) > 10 {
+                            if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_general_store".into())); }
+                            else { if !on_route(rt, "tower_to_general_store", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_general_store".into())); }
+                        }
+                        let sell: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| ![AIR_TALISMAN, COINS].contains(o)).collect();
+                        v.push(Action::Shop { npc: NPC_GENERAL_STORE, sell, buy: None, until: Cond::Has(COINS), timeout: 60 });
+                        v
+                    }
                     Region::Surface if w.inv.count(COINS) == 0 => {
                         let mut v = vec![];
                         if w.dist(3092, 3243) > 6 {
@@ -340,11 +377,14 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                         vec![Action::OpLoc { op: 1, id: LOC_ESSENCE_ROCK, x: r.0, z: r.1, until: Cond::Any(vec![Cond::InvFull, Cond::Msg("too full")]), timeout: 300, resend: 30 }]
                     } else { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::Region(Region::Basement), 40)] }
                 }
+                (_, Region::Surface) if in_trade(w) => vec![], // hauler mid-trade with the ferry: offered essence left the inventory
                 (_, Region::Surface) => {
                     if w.inv.count(ESSENCE) > 0 {
                         let mut v = vec![];
                         if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
-                        v.push(enter_ruins());
+                        // hauler (talisman lost after the quest: the Duke won't give another): hand it to the ferry
+                        if !w.has(AIR_TALISMAN) { if w.dist(2984, 3288) > 0 { v.push(Action::WalkTo(2984, 3288)); } }
+                        else { v.push(enter_ruins()); }
                         v
                     } else {
                         let mut v = to_tower(w, rt);
@@ -406,12 +446,13 @@ impl TradeCtl {
     fn due(&self, ms: u64) -> bool { self.last.map(|t| t.elapsed() >= Duration::from_millis(ms)).unwrap_or(true) }
 }
 
-pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
+pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
     let mut s = sh.lock().unwrap();
-    if !s.trade.queue.contains(&name.to_string()) && s.trade.current.as_deref() != Some(name) { s.trade.queue.push_back(name.into()); }
-    if s.trade.current.as_deref() != Some(name) { return; }
-    let crafter = s.crafter().map(|c| c.name.clone()).unwrap_or_default();
-    let Some(main_pid) = s.live.get(&crafter).and_then(|l| l.pid) else { return };
+    let q = s.desk(desk);
+    if !q.queue.contains(&name.to_string()) && q.current.as_deref() != Some(name) { q.queue.push_back(name.into()); }
+    if q.current.as_deref() != Some(name) { return; }
+    let owner = s.desk_owner(desk).unwrap_or_default();
+    let Some(main_pid) = s.live.get(&owner).and_then(|l| l.pid) else { return };
     drop(s);
     let dbg = |s: &str| sh.lock().unwrap().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
     match w.main_if {
@@ -424,53 +465,80 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
         other => {
             if other.is_some() && tc.due(3000) { dbg("unexpected interface open"); }
             tc.accepted_main = false; tc.accepted_confirm = false;
-            // Strict handshake: exactly one op per side. We request once and wait; the crafter answers once (we're adjacent
+            // Strict handshake: exactly one op per side. We request once and wait; the desk answers once (we're adjacent
             // by then, so its op fires instantly). A second pending op on either side makes that player walk to the
             // other *after* the window opened, which closes it ("Other player declined trade").
-            let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // crafter was mid-craft: retry soon
+            let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
             if (tc.due(20000) || (busy && tc.due(2500))) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); tc.req_seq = w.msg_seq; }
         }
     }
 }
 
 pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
-    let mut s = sh.lock().unwrap();
-    // stats for the dashboard
-    let xp = w.xp(STAT_RUNECRAFT);
-    if xp > 0 {
-        if s.main.start_xp.is_none() { s.main.start_xp = Some(xp); s.main.start_epoch = Some(epoch()); }
-        if xp > s.main.xp && s.main.xp > 0 { s.main.crafts += 1; s.main.ess_crafted += ((xp - s.main.xp) / 5) as u64; }
-        s.main.xp = xp;
-        s.main.level = w.level(STAT_RUNECRAFT);
-        let now = epoch();
-        if s.main.samples.back().map(|(t, _)| now >= t + 5).unwrap_or(true) { s.main.samples.push_back((now, xp)); if s.main.samples.len() > 2000 { s.main.samples.pop_front(); } }
+    {
+        let mut s = sh.lock().unwrap();
+        // stats for the dashboard
+        let xp = w.xp(STAT_RUNECRAFT);
+        if xp > 0 {
+            if s.main.start_xp.is_none() { s.main.start_xp = Some(xp); s.main.start_epoch = Some(epoch()); }
+            if xp > s.main.xp && s.main.xp > 0 { s.main.crafts += 1; s.main.ess_crafted += ((xp - s.main.xp) / 5) as u64; }
+            s.main.xp = xp;
+            s.main.level = w.level(STAT_RUNECRAFT);
+            let now = epoch();
+            if s.main.samples.back().map(|(t, _)| now >= t + 5).unwrap_or(true) { s.main.samples.push_back((now, xp)); if s.main.samples.len() > 2000 { s.main.samples.pop_front(); } }
+        }
+        s.main.runes = w.inv.count(AIR_RUNE);
+        s.main.name = name.into();
     }
-    s.main.runes = w.inv.count(AIR_RUNE);
-    s.main.name = name.into();
     if w.region() != Region::AirAltar || exec.busy() { return; }
-
-    let in_trade = matches!(w.main_if, Some(IF_TRADEMAIN) | Some(IF_TRADECONFIRM));
     // craft whatever we hold as soon as no trade window is open
-    if !in_trade && w.inv.count(ESSENCE) > 0 {
+    if !in_trade(w) && w.inv.count(ESSENCE) > 0 {
         exec.set(vec![Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
         return;
     }
-    // pick the next partner
-    if s.trade.current.is_none() {
-        while let Some(n) = s.trade.queue.pop_front() {
-            if s.live.get(&n).is_some_and(|l| l.online && l.region == "AirAltar") { s.trade.current = Some(n); s.trade.since = Some(Instant::now()); tc.ess_before = w.inv.count(ESSENCE); break; }
+    desk_tick(w, out, sh, tc, Desk::Crafter);
+}
+
+/// The ferry: outside the ruins it is a trade desk for haulers; with essence it goes in and is a runner to the crafter.
+pub fn ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
+    if exec.busy() || !w.has(AIR_TALISMAN) { return; }
+    let desk_busy = sh.lock().unwrap().ferry_q.current.is_some();
+    match w.region() {
+        Region::AirAltar => {
+            if w.inv.count(ESSENCE) > 0 || in_trade(w) { runner_trade(name, w, out, sh, tc, Desk::Crafter); }
+            else { exec.set(vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)]); }
+        }
+        Region::Surface if w.dist(FERRY_SPOT.0, FERRY_SPOT.1) <= 3 => {
+            if w.inv.count(ESSENCE) > 0 && !in_trade(w) && !desk_busy { exec.set(vec![enter_ruins()]); }
+            else { desk_tick(w, out, sh, tc, Desk::Ferry); }
+        }
+        _ => {}
+    }
+}
+
+/// Receiving side of a trade (crafter in the altar, ferry at the ruins): pick the next queued partner who is here,
+/// answer their request once, accept both screens.
+fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
+    let mut s = sh.lock().unwrap();
+    let here = |l: &Live| match desk {
+        Desk::Crafter => l.region == "AirAltar",
+        Desk::Ferry => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FERRY_SPOT.0).abs().max((z - FERRY_SPOT.1).abs()) <= 3),
+    };
+    if s.desk(desk).current.is_none() {
+        while let Some(n) = s.desk(desk).queue.pop_front() {
+            if s.live.get(&n).is_some_and(|l| l.online && here(l)) { let q = s.desk(desk); q.current = Some(n); q.since = Some(Instant::now()); tc.ess_before = w.inv.count(ESSENCE); break; }
         }
     }
-    let Some(partner) = s.trade.current.clone() else { return };
-    if s.trade.since.is_some_and(|t| t.elapsed() > Duration::from_secs(45)) {
-        s.event(format!("trade with {partner} timed out; requeueing"));
-        s.trade.current = None; s.trade.queue.push_back(partner);
+    let Some(partner) = s.desk(desk).current.clone() else { return };
+    if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(45)) {
+        s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing"));
+        let q = s.desk(desk); q.current = None; q.queue.push_back(partner);
         drop(s);
         out.close_modal();
         return;
     }
     let Some(pid) = s.live.get(&partner).and_then(|l| l.pid) else { return };
-    let req = s.trade.req.clone();
+    let req = s.desk(desk).req.clone();
     drop(s);
     match w.main_if {
         Some(IF_TRADEMAIN) => {
@@ -491,12 +559,12 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     }
 }
 
-/// Called by the crafter's session when its essence count rises (trade completed) — closes the trade slot.
-pub fn crafter_trade_done(sh: &Arc<Mutex<Shared>>, got: u32) {
+/// Called by a desk owner's session when its essence count rises (trade completed): closes the trade slot.
+pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
     let mut s = sh.lock().unwrap();
-    if let Some(p) = s.trade.current.take() {
+    if let Some(p) = s.desk(desk).current.take() {
         if let Some(l) = s.live.get_mut(&p) { l.trips += 1; l.ess_delivered += got as u64; }
-        s.event(format!("{p} → crafter: {got} essence"));
+        s.event(format!("{p} → {}: {got} essence", if desk == Desk::Crafter { "crafter" } else { "ferry" }));
     }
 }
 
