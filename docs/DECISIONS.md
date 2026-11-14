@@ -85,3 +85,10 @@ Append-only. Format: date, decision, why, how to reverse.
   constrain engine changes (perf work, bot hooks, Rust ports). Supersedes the "forking is a TODO" note in CLAUDE.md
   and the "keep upstream-able fixes separate" advice in the engine-change skill.
 - Reverse: cheap in process, but expensive in code once we've diverged.
+
+## 2026-11-14: Phases 1 (measurement) and 2 (Rust bot) run in parallel
+- Decision (user): work on the measurement harness and the single headless Rust bot at the same time, with bots
+  as the priority. Overrides the roadmap's strict phase ordering for these two only. Phase 3 (swarm) still needs both
+  exits, since 1,000 bots without tick-time numbers would be flying blind.
+- Why: a single bot doesn't depend on benchmarks, and working bots are the user's focus.
+- Reverse: free; it's scheduling.

@@ -2,6 +2,9 @@
 
 Each phase has an exit criterion. Don't start phase N+1 until phase N's exit criterion has been demonstrated.
 
+> **2026-11-14 (user):** phases 1 and 2 run **in parallel**; bots are the priority. Each still needs its own exit
+> criterion before it counts as done. Phase 3 still waits for both, since the swarm needs Phase 1's tick numbers.
+
 ## Phase 0: server up in minikube `rsarmy` (local + MBP), FIRST BIG TASK
 See `docs/K8S.md` for the target layout. Smoke-boot locally first so you know the engine works
 before containerizing.
