@@ -6,6 +6,7 @@
 mod md;
 mod probes;
 mod rcarmy;
+mod reload;
 mod showcase;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ struct App {
     flash: Option<(Instant, String)>,
     rc: rcarmy::RcView,
     rc_mode: bool,
+    reloader: reload::Reloader,
+    reload_msg: Option<String>,
 }
 
 fn find_root() -> PathBuf {
@@ -69,11 +72,22 @@ fn main() -> std::io::Result<()> {
         flash: None,
         rc: rcarmy::RcView::new(&root),
         rc_mode: args.iter().any(|a| a == "--rc"),
+        reloader: reload::Reloader::new(&root),
+        reload_msg: None,
     };
     app.tick_showcase();
     if let Some(n) = app.show.cards.len().checked_sub(1) {
         app.sel = n;
     }
+    // state handed over by a hot reload
+    let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(slug) = arg("--card") {
+        if let Some(i) = app.show.cards.iter().position(|c| c.slug == slug) { app.sel = i; }
+    }
+    if let Some(n) = arg("--rc-sel").and_then(|s| s.parse().ok()) { app.rc.sel = n; }
+    if let Some(n) = arg("--scroll").and_then(|s| s.parse().ok()) { app.scroll = n; }
+    if args.iter().any(|a| a == "--no-follow") { app.follow = false; }
+    if args.iter().any(|a| a == "--zoom") { app.zoom = true; }
 
     if let Some(i) = args.iter().position(|a| a == "--dump") {
         let (w, h) = args
@@ -110,6 +124,22 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
     let mut last_scan = Instant::now();
     let mut dirty = true;
     loop {
+        if let Some(exe) = app.reloader.poll() {
+            let mut a: Vec<String> = Vec::new();
+            if app.rc_mode { a.push("--rc".into()); }
+            if let Some(c) = app.show.cards.get(app.sel) { a.extend(["--card".into(), c.slug.clone()]); }
+            a.extend(["--rc-sel".into(), app.rc.sel.to_string(), "--scroll".into(), app.scroll.to_string()]);
+            if !app.follow { a.push("--no-follow".into()); }
+            if app.zoom { a.push("--zoom".into()); }
+            let err = reload::exec(&exe, &a); // only returns on failure
+            app.flash = Some((Instant::now(), format!("hot reload failed: {err}")));
+        }
+        let msg = app.reloader.status.lock().unwrap().clone();
+        if msg != app.reload_msg {
+            if let Some(m) = &msg { app.flash = Some((Instant::now(), m.clone())); }
+            app.reload_msg = msg;
+            dirty = true;
+        }
         if last_scan.elapsed() >= Duration::from_millis(500) {
             dirty |= app.tick_showcase();
             dirty |= app.rc.refresh();

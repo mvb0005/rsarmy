@@ -58,7 +58,8 @@ impl RcView {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         if now.saturating_sub(d["updated"].as_u64().unwrap_or(0)) > 10 { return None; }
         let m = &d["main"];
-        Some(format!("{} RC {} │ {} xp/h │ {} runes", m["name"].as_str().unwrap_or("?"), m["level"], fmt_n(m["xph_5m"].as_f64().unwrap_or(0.0)), fmt_n(m["runes"].as_f64().unwrap_or(0.0))))
+        Some(format!("{} RC {} │ {} xp/h │ {} runes │ ⛏ {} xp/h", m["name"].as_str().unwrap_or("?"), m["level"], fmt_n(m["xph_5m"].as_f64().unwrap_or(0.0)), fmt_n(m["runes"].as_f64().unwrap_or(0.0)),
+            fmt_n(d["mining"]["xph_10m"].as_f64().unwrap_or(0.0))))
     }
 
     fn bots(&self) -> Vec<Value> { self.data.as_ref().and_then(|d| d["bots"].as_array().cloned()).unwrap_or_default() }
@@ -129,8 +130,10 @@ impl RcView {
             Line::from(vec![label("air runes"), val(fmt_n(m["runes"].as_f64().unwrap_or(0.0)), Color::Cyan), Span::raw(format!("   crafts {}  ess {}", m["crafts"], m["ess_crafted"]))]),
             Line::from(vec![label("total xp"), Span::raw(fmt_n(xp as f64)), Span::styled(format!("   up {}h{:02}m{}", up / 3600, (up / 60) % 60, if stale { "  STALE" } else { "" }), Style::default().fg(if stale { Color::Red } else { Color::DarkGray }))]),
         ];
-        let mp = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(5), Constraint::Length(1)]).split(inner(top[0]));
-        f.render_widget(panel("Main account", Color::Magenta), top[0]);
+        let left = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(8), Constraint::Min(5)]).split(top[0]);
+        let mp = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(5), Constraint::Length(1)]).split(inner(left[0]));
+        f.render_widget(panel("Main account", Color::Magenta), left[0]);
+        self.draw_mining(f, left[1], &d["mining"]);
         f.render_widget(Paragraph::new(main_lines), mp[0]);
         f.render_widget(Gauge::default().ratio(frac).gauge_style(Style::default().fg(Color::Magenta).bg(Color::Black))
             .label(format!("lvl {lvl} → {}: {}/{} xp", lvl + 1, fmt_n((xp.saturating_sub(lo)) as f64), fmt_n((hi - lo) as f64))), mp[1]);
@@ -201,6 +204,30 @@ impl RcView {
             Line::from(Span::styled(s, Style::default().fg(c)))
         }).collect()).unwrap_or_default();
         f.render_widget(Paragraph::new(ev).block(panel("Events (newest first)", Color::Gray)), bot[1]);
+    }
+}
+
+impl RcView {
+    /// whole-army mining xp: total, xp/h, levels, xp per minute
+    fn draw_mining(&self, f: &mut Frame, area: Rect, mi: &Value) {
+        let label = |k: &str| Span::styled(format!("{k:>9} "), Style::default().fg(Color::DarkGray));
+        let lv: Vec<u64> = mi["levels"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).collect()).unwrap_or_default();
+        let avg = if lv.is_empty() { 0.0 } else { lv.iter().sum::<u64>() as f64 / lv.len() as f64 };
+        let n99 = lv.iter().filter(|&&l| l >= 99).count();
+        let lines = vec![
+            Line::from(vec![label("total xp"), Span::styled(fmt_n(mi["total_xp"].as_f64().unwrap_or(0.0)), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("  +{} tracked · {} accts", fmt_n(mi["gained"].as_f64().unwrap_or(0.0)), mi["accounts"]), Style::default().fg(Color::DarkGray))]),
+            Line::from(vec![label("xp / hour"), Span::styled(fmt_n(mi["xph_10m"].as_f64().unwrap_or(0.0)), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                Span::raw(format!(" 10m  {} 60m", fmt_n(mi["xph_60m"].as_f64().unwrap_or(0.0))))]),
+            Line::from(vec![label("levels"), Span::raw(format!("avg {avg:.1}  min {}  max {}{}", lv.first().unwrap_or(&0), lv.last().unwrap_or(&0),
+                if n99 > 0 { format!("  {n99}×99") } else { String::new() }))]),
+        ];
+        let spark: Vec<u64> = mi["xp_per_min_30"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as u64).collect()).unwrap_or_default();
+        f.render_widget(panel("Army mining", Color::Yellow), area);
+        let ia = inner(area);
+        let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(1)]).split(ia);
+        f.render_widget(Paragraph::new(lines), parts[0]);
+        f.render_widget(Sparkline::default().data(&spark).style(Style::default().fg(Color::Yellow)), parts[1]);
     }
 }
 
