@@ -608,7 +608,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                         if w.dist(3231, 3204) > 10 {
                             if on_route(rt, "draynor_bank_to_bob", w, 25) { v.push(Action::Route("draynor_bank_to_bob".into())); }
                             else if w.dist(3210, 3246) <= 25 { v.push(Action::Route("general_store_to_bob".into())); }
-                            else { v.push(Action::WalkNear(3231, 3204, 3)); }
+                            // anywhere else (e.g. Varrock, ~200 tiles: past the server's 104-tile pathfinding): tower → store → Bob
+                            else {
+                                if !on_route(rt, "tower_to_general_store", w, 25) { v.extend(to_tower(w, rt)); }
+                                v.push(Action::Route("tower_to_general_store".into()));
+                                v.push(Action::Route("general_store_to_bob".into()));
+                            }
                         }
                         v.push(Action::Shop { npc: NPC_BOB, sell: vec![], buy: Some((BRONZE_PICKAXE, 0)), until: Cond::Has(BRONZE_PICKAXE), timeout: 60 });
                         v
