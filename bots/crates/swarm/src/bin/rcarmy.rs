@@ -269,6 +269,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { if trading { ss.out.close_modal(); w.main_if = None; } exec.set(p); }
+                    else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading) == 2 && !exec.label().starts_with("wait") {
+                        exec.set(vec![swarm::exec::Action::Wait { until: swarm::exec::Cond::All(vec![swarm::exec::Cond::Lacks(swarm::events::OBJ_GENIE_LAMP), swarm::exec::Cond::Lacks(swarm::events::OBJ_PICKAXE_HANDLE)]), timeout: 3 }]);
+                    }
                 }
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet

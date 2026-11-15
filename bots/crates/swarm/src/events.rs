@@ -69,12 +69,59 @@ pub struct EventCtl {
     /// strange plants that answered "It's not here for you." (someone else's event)
     plant_not_ours: Vec<u16>,
     plant_try: Option<(u16, Instant)>,
+    house_last: Option<Instant>,
     loot_last: Option<Instant>,
     loot_target: Option<(i32, i32, u16)>,
     pub log: Vec<String>,
 }
 
+/// event rewards with no use to the army: dropped so loads stay full (drunken dwarf, old man gift, triffid)
+pub const JUNK: [u16; 5] = [1971 /* kebab */, 1917 /* beer */, 1969 /* spinach roll */, 405 /* casket */, OBJ_TRIFFID_FRUIT];
+pub const OBJ_GENIE_LAMP: u16 = 2528;
+const IF_XPLAMP: u16 = 2808;
+const XPLAMP_RUNECRAFT: u16 = 2823;
+const XPLAMP_MINING: u16 = 2824;
+const XPLAMP_CONFIRM: u16 = 2831;
+pub const OBJ_PICKAXE_HANDLE: u16 = 466;
+/// macro_<metal>_pickaxehead, bronze..rune (the lost-pickaxe event throws it up to 7 tiles away)
+pub const PICKAXE_HEADS: [u16; 6] = [480, 482, 484, 486, 488, 490];
+const WEARPOS_RHAND: usize = 3;
+
 impl EventCtl {
+    /// Leftovers from random events, one packet per 1.2 s, only outside trades and dialogues:
+    /// rub the genie lamp (Runecraft for the crafter, Mining for everyone else), put a lost pickaxe head back on its
+    /// handle, drop junk rewards. Returns 0 = nothing, 1 = sent, 2 = sent and the bot must stand still (walking would
+    /// close the lamp window or cancel the pickup).
+    pub fn housekeeping(&mut self, w: &World, out: &mut crate::net::Out, crafter: bool, trading: bool) -> u8 {
+        if trading || w.chat.is_some() || self.house_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return 0; }
+        let done = |s: &mut Self| { s.house_last = Some(Instant::now()); 2 };
+        // genie lamp: the xplamp interface is open → pick the skill, then confirm
+        if w.main_if == Some(IF_XPLAMP) {
+            let skill = if crafter { XPLAMP_RUNECRAFT } else { XPLAMP_MINING };
+            out.if_button(skill); out.if_button(XPLAMP_CONFIRM);
+            self.log.push(format!("genie lamp: xp into {}", if crafter { "Runecraft" } else { "Mining" }));
+            return done(self);
+        }
+        if w.main_if.is_some() { return 0; }
+        if let Some(slot) = w.inv.first_slot(OBJ_GENIE_LAMP) { out.op_held1(OBJ_GENIE_LAMP, slot); return done(self); }
+        // lost pickaxe head: handle off the hand, head off the floor, then use one on the other
+        let handle_worn = w.worn.slots.get(WEARPOS_RHAND).copied().flatten().is_some_and(|(o, _)| o == OBJ_PICKAXE_HANDLE);
+        let handle_slot = w.inv.first_slot(OBJ_PICKAXE_HANDLE);
+        if handle_worn || handle_slot.is_some() {
+            let head = PICKAXE_HEADS.iter().find_map(|h| w.inv.first_slot(*h).map(|s| (*h, s)));
+            match (handle_slot, head) {
+                (Some(hs), Some((h, s))) => { out.op_held_u(h, s, OBJ_PICKAXE_HANDLE, hs); self.log.push("lost pickaxe: head reattached".into()); return done(self); }
+                (None, _) if handle_worn && w.free_slots() > 0 => { out.inv_button(1, OBJ_PICKAXE_HANDLE, WEARPOS_RHAND, crate::ids::COM_WORN); return done(self); }
+                (_, None) => if let Some((x, z, o, _)) = w.nearest_obj(&PICKAXE_HEADS) {
+                    if w.dist(x, z) <= 12 && w.free_slots() > 0 { out.take_obj(x, z, o); return done(self); }
+                },
+                _ => {}
+            }
+        }
+        if let Some((o, slot)) = JUNK.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.drop_slot(o, slot); self.house_last = Some(Instant::now()); return 1; }
+        0
+    }
+
     /// Called every think tick. Returns a plan that must pre-empt whatever the bot is doing.
     pub fn interrupt(&mut self, name: &str, w: &mut World, trading: bool, busy: bool) -> Option<Vec<Action>> {
         let region = w.region();
@@ -89,10 +136,6 @@ impl EventCtl {
         }
         self.plant_not_ours.retain(|nid| w.npcs.list.iter().any(|n| n.nid == *nid && n.ntype == NPC_PLANT));
         if !trading {
-            if w.has(OBJ_TRIFFID_FRUIT) {
-                let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != OBJ_TRIFFID_FRUIT).collect();
-                return Some(vec![Action::Drop { keep }]);
-            }
             let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
                 if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
