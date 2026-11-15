@@ -2,6 +2,10 @@
 //! (JS number arithmetic there is wrapped by ToInt32/ToUint32 at every bitwise op and Int32Array store,
 //! so plain wrapping u32 arithmetic is equivalent. Verified against engine output in tests/fixtures/isaac.json.)
 
+/// Exported cipher state (hot reload: a session's ISAAC streams move to the re-exec'd process).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct IsaacState { pub count: usize, pub rsl: Vec<u32>, pub mem: Vec<u32>, pub a: u32, pub b: u32, pub c: u32 }
+
 pub struct Isaac {
     count: usize,
     rsl: [u32; 256],
@@ -25,6 +29,12 @@ macro_rules! mix {
 }
 
 impl Isaac {
+    pub fn state(&self) -> IsaacState { IsaacState { count: self.count, rsl: self.rsl.to_vec(), mem: self.mem.to_vec(), a: self.a, b: self.b, c: self.c } }
+    pub fn from_state(s: &IsaacState) -> Self {
+        let mut rsl = [0u32; 256]; rsl.copy_from_slice(&s.rsl);
+        let mut mem = [0u32; 256]; mem.copy_from_slice(&s.mem);
+        Isaac { count: s.count, rsl, mem, a: s.a, b: s.b, c: s.c }
+    }
     pub fn new(seed: &[i32]) -> Self {
         let mut s = Isaac { count: 0, rsl: [0; 256], mem: [0; 256], a: 0, b: 0, c: 0 };
         for (i, v) in seed.iter().enumerate() {

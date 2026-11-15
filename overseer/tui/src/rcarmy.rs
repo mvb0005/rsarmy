@@ -7,7 +7,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table, TableState, Wrap};
+use ratatui::widgets::{Axis, Block, BorderType, Borders, Cell, Chart, Dataset, Gauge, GraphType, Paragraph, Row, Sparkline, Table, TableState, Wrap};
+use ratatui::symbols;
 use ratatui::Frame;
 use serde_json::Value;
 
@@ -48,6 +49,16 @@ impl RcView {
         let changed = new.as_ref().map(|v| v["updated"].clone()) != self.data.as_ref().map(|v| v["updated"].clone());
         if new.is_some() { self.data = new; }
         changed
+    }
+
+    /// one-line summary for the TUI header (any view): crafter, level, live xp/h, runes
+    pub fn header(&mut self) -> Option<String> {
+        self.refresh();
+        let d = self.data.as_ref()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        if now.saturating_sub(d["updated"].as_u64().unwrap_or(0)) > 10 { return None; }
+        let m = &d["main"];
+        Some(format!("{} RC {} │ {} xp/h │ {} runes", m["name"].as_str().unwrap_or("?"), m["level"], fmt_n(m["xph_5m"].as_f64().unwrap_or(0.0)), fmt_n(m["runes"].as_f64().unwrap_or(0.0))))
     }
 
     fn bots(&self) -> Vec<Value> { self.data.as_ref().and_then(|d| d["bots"].as_array().cloned()).unwrap_or_default() }
@@ -99,7 +110,7 @@ impl RcView {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let stale = now.saturating_sub(d["updated"].as_u64().unwrap_or(0)) > 5;
         let rows = Layout::default().direction(Direction::Vertical)
-            .constraints([Constraint::Length(9), Constraint::Min(6), Constraint::Length(9)]).split(area);
+            .constraints([Constraint::Length(16), Constraint::Min(6), Constraint::Length(9)]).split(area);
         // ---- top: main account
         let top = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(46), Constraint::Min(30)]).split(rows[0]);
         let m = &d["main"];
@@ -112,8 +123,8 @@ impl RcView {
         let val = |s: String, c: Color| Span::styled(s, Style::default().fg(c).add_modifier(Modifier::BOLD));
         let main_lines = vec![
             Line::from(vec![label("crafter"), val(m["name"].as_str().unwrap_or("?").to_string(), Color::Magenta), Span::raw(format!("   RC lvl {lvl}"))]),
-            Line::from(vec![label("xp / hour"), val(fmt_n(m["xph_10m"].as_f64().unwrap_or(0.0)), Color::Green), Span::styled(" (10 min)", Style::default().fg(Color::DarkGray)),
-                Span::raw(format!("  {} (60m)", fmt_n(m["xph_60m"].as_f64().unwrap_or(0.0))))]),
+            Line::from(vec![label("xp / hour"), val(fmt_n(m["xph_5m"].as_f64().unwrap_or(0.0)), Color::Green), Span::styled(" live (5 min)", Style::default().fg(Color::DarkGray)),
+                Span::raw(format!("  {} 10m  {} 60m", fmt_n(m["xph_10m"].as_f64().unwrap_or(0.0)), fmt_n(m["xph_60m"].as_f64().unwrap_or(0.0))))]),
             Line::from(vec![label("since start"), Span::raw(format!("{} xp/h, +{} xp", fmt_n(m["xph_total"].as_f64().unwrap_or(0.0)), fmt_n(m["xp_gained"].as_f64().unwrap_or(0.0))))]),
             Line::from(vec![label("air runes"), val(fmt_n(m["runes"].as_f64().unwrap_or(0.0)), Color::Cyan), Span::raw(format!("   crafts {}  ess {}", m["crafts"], m["ess_crafted"]))]),
             Line::from(vec![label("total xp"), Span::raw(fmt_n(xp as f64)), Span::styled(format!("   up {}h{:02}m{}", up / 3600, (up / 60) % 60, if stale { "  STALE" } else { "" }), Style::default().fg(if stale { Color::Red } else { Color::DarkGray }))]),
@@ -125,7 +136,25 @@ impl RcView {
             .label(format!("lvl {lvl} → {}: {}/{} xp", lvl + 1, fmt_n((xp.saturating_sub(lo)) as f64), fmt_n((hi - lo) as f64))), mp[1]);
         let spark: Vec<u64> = m["xp_per_min_30"].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as u64).collect()).unwrap_or_default();
         let peak = spark.iter().max().copied().unwrap_or(0);
-        f.render_widget(Sparkline::default().block(panel(&format!("xp / minute, last 30 min (peak {})", fmt_n(peak as f64)), Color::Green)).data(&spark).style(Style::default().fg(Color::Green)), top[1]);
+        let right = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(6), Constraint::Min(8)]).split(top[1]);
+        f.render_widget(Sparkline::default().block(panel(&format!("xp / minute, last 30 min (peak {})", fmt_n(peak as f64)), Color::Green)).data(&spark).style(Style::default().fg(Color::Green)), right[0]);
+        // essence flow: mined by the army vs crafted by the main account, per minute
+        let flow = &d["ess_flow"];
+        let series = |k: &str| -> Vec<(f64, f64)> { flow[k].as_array().map(|a| a.iter().enumerate().map(|(i, v)| (i as f64, v.as_f64().unwrap_or(0.0))).collect()).unwrap_or_default() };
+        let (mined, used) = (series("mined"), series("used"));
+        let ymax = mined.iter().chain(used.iter()).map(|p| p.1).fold(27.0, f64::max) * 1.1;
+        let sum = |v: &[(f64, f64)], n: usize| -> f64 { v.iter().rev().take(n).map(|p| p.1).sum() };
+        let title = format!("essence / min, 30 min · mined {} · used {} (last 10 min: {} vs {}/min)",
+            fmt_n(flow["mined_total"].as_f64().unwrap_or(0.0)), fmt_n(flow["used_total"].as_f64().unwrap_or(0.0)),
+            fmt_n(sum(&mined, 10) / 10.0), fmt_n(sum(&used, 10) / 10.0));
+        let chart = Chart::new(vec![
+            Dataset::default().name("mined").marker(symbols::Marker::Braille).graph_type(GraphType::Line).style(Style::default().fg(Color::Yellow)).data(&mined),
+            Dataset::default().name("used").marker(symbols::Marker::Braille).graph_type(GraphType::Line).style(Style::default().fg(Color::Magenta)).data(&used),
+        ])
+            .block(panel(&title, Color::Yellow))
+            .x_axis(Axis::default().bounds([0.0, 29.0]).labels(vec![Span::raw("-30m"), Span::raw("-15m"), Span::raw("now")]).style(Style::default().fg(Color::DarkGray)))
+            .y_axis(Axis::default().bounds([0.0, ymax]).labels(vec![Span::raw("0"), Span::raw(fmt_n(ymax / 2.0)), Span::raw(fmt_n(ymax))]).style(Style::default().fg(Color::DarkGray)));
+        f.render_widget(chart, right[1]);
 
         // ---- middle: bot table
         let bots = self.bots();

@@ -239,8 +239,9 @@ fn draw(f: &mut Frame, app: &mut App) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
         .split(area);
+    let army = app.rc.header();
     let st = app.shared.lock().unwrap();
-    draw_header(f, rows[0], &st);
+    draw_header(f, rows[0], &st, army);
     let status_lines = status_lines(&st, rows[1].width.saturating_sub(2));
     drop(st);
     draw_footer(f, rows[2], app);
@@ -281,7 +282,7 @@ fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn draw_header(f: &mut Frame, area: Rect, st: &State) {
+fn draw_header(f: &mut Frame, area: Rect, st: &State, army: Option<String>) {
     let (load, used, total) = probes::host_stats();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let clock = local_hms(now as i64);
@@ -317,6 +318,10 @@ fn draw_header(f: &mut Frame, area: Rect, st: &State) {
         } else {
             spans.push(Span::raw(c.current_context.clone()));
         }
+    }
+    if let Some(a) = army {
+        spans.push(dim("  │ "));
+        spans.push(Span::styled(format!("⚡ {a}"), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)));
     }
     spans.push(dim(format!("  │ load {load} mem {used:.0}/{total:.0}G  {clock}")));
     f.render_widget(Paragraph::new(Line::from(spans)), area);

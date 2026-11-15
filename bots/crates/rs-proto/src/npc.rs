@@ -7,10 +7,10 @@
 //!   new:      while bitPos + 21 < len*8: nid:14 (16383 = end), type:11, dx:5 (signed), dz:5 (signed), jump:1, extend:1
 use crate::{buf::BitReader, local::DIR_DELTA};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Npc { pub nid: u16, pub ntype: u16, pub x: i32, pub z: i32, pub anim: u16, pub anim_n: u32 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Npcs { pub list: Vec<Npc>, /** overhead text said this frame: (nid, text) */ pub says: Vec<(u16, String)> }
 
 fn signed5(v: u32) -> i32 { if v > 15 { v as i32 - 32 } else { v as i32 } }

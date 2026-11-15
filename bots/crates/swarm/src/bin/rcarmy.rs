@@ -20,18 +20,18 @@ use tokio::io::AsyncReadExt;
 
 const PASS: &str = "rsarmy-rc";
 
-struct Args { runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
+struct Args { resume: Option<String>, runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
 
 fn args() -> Result<Args> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut a = Args { runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
+    let mut a = Args { resume: None, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
         roster: format!("{root}/data/rcarmy-roster.json"), status: format!("{root}/../.tui/rcarmy.json"),
         control: format!("{root}/../.tui/rcarmy-control.json"), routes: format!("{root}/data/routes.json"), key: format!("{root}/keys/login-rsa.json") };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
-            "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
+            "--resume" => a.resume = Some(v()?), "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
             "--web-port" => a.web_port = v()?.parse()?, "--roster" => a.roster = v()?, "--status" => a.status = v()?, "--control" => a.control = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
@@ -42,10 +42,10 @@ fn args() -> Result<Args> {
 fn load_roster(path: &str, runners: usize) -> Vec<Member> {
     let mut roster: Vec<Member> = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let names = army::names();
-    if roster.is_empty() { roster.push(Member { name: names[0].into(), job: Job::Crafter, stage: army::stage::TUTORIAL }); }
+    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false }); }
     let mut i = 1;
-    while roster.iter().filter(|m| m.job != Job::Crafter).count() < runners && i < names.len() {
-        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].into(), job: Job::Runner, stage: army::stage::TUTORIAL }); }
+    while roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).count() < runners && i < names.len() {
+        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false }); }
         i += 1;
     }
     roster
@@ -53,9 +53,18 @@ fn load_roster(path: &str, runners: usize) -> Vec<Member> {
 
 type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 
-async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) {
+async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr, mut resume: Option<(Session, World)>) {
     loop {
-        if sh.lock().unwrap().shutdown { return; }
+        if let Some((ss, w)) = resume.take() {
+            sh.lock().unwrap().in_session.insert(name.clone());
+            let end = session(&name, ss, w, &sh, routes.clone(), appr.clone()).await;
+            sh.lock().unwrap().in_session.remove(&name);
+            if end == "reloading" { return; }
+            { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            continue;
+        }
+        if sh.lock().unwrap().shutdown || sh.lock().unwrap().reload || sh.lock().unwrap().is_retired(&name) { return; }
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
@@ -68,20 +77,32 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
             }
         };
         { sh.lock().unwrap().event(format!("{name}: logged in")); }
-        let end = session(&name, Session::new(stream, enc, dec), &sh, routes.clone(), appr.clone()).await;
+        sh.lock().unwrap().in_session.insert(name.clone());
+        let end = session(&name, Session::new(stream, enc, dec), World::default(), &sh, routes.clone(), appr.clone()).await;
+        sh.lock().unwrap().in_session.remove(&name);
+        if end == "reloading" { return; }
         { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
         tokio::time::sleep(Duration::from_secs(4)).await;
     }
 }
 
-async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) -> String {
-    let mut w = World::default();
+async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr) -> String {
+    let mut reload_wait: Option<Instant> = None;
+    // watchdogs: (interface ids, since) of the modal/chat state; a trade window's open time
+    let mut ui_seen: (Option<u16>, Option<u16>, Instant) = (None, None, Instant::now());
+    let mut trade_since: Option<Instant> = None;
     let mut exec = Exec::new(routes, appr);
     let mut tc = TradeCtl::default();
+    let mut tr = TradeCtl::default(); // the ferry's own turn at the crafter's desk (tc is its desk at the ruins)
+    let mut trade_open_seq: Option<u64> = None; // msg_seq when a trade window opened (to tell completed from declined)
+    let mut last_wield = Instant::now();
+    let mut trade_closed_at: Option<Instant> = None;
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut think = tokio::time::interval(Duration::from_millis(300));
     let mut rbuf = vec![0u8; 32768];
-    let mut ess_prev = 0u32;
+    let mut ess_prev = w.inv.count(ESSENCE);
+    let mut notes_prev = w.inv.count(swarm::ids::ESSENCE_NOTE);
+    let mut tal_prev = w.inv.count(swarm::ids::AIR_TALISMAN);
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
@@ -90,6 +111,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     let mut ev = swarm::events::EventCtl::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
+    let mut anchor: Option<(i32, i32, Instant)> = None;
     let mut pos_hist: std::collections::VecDeque<Option<(i32, i32, u8)>> = Default::default();
     loop {
         tokio::select! {
@@ -108,11 +130,53 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 let ess = w.inv.count(ESSENCE);
                 let (trading, ferrying) = { let s = sh.lock().unwrap(); (s.trade.current.is_some(), s.ferry_q.current.is_some()) };
                 if job == Job::Crafter && ess > ess_prev && trading { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter); }
+                // craft the instant essence lands (this frame came right after the server's tick: the click makes the
+                // very next one), not on the next think
+                if job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && w.region() == swarm::world::Region::AirAltar && !exec.busy() {
+                    // the click itself goes out now; the exec action (whose first send waits for 1.2 s standing still) is
+                    // only the fallback, and it ends as soon as the essence is gone
+                    ss.out.op_loc_here(1, LOC_AIR_ALTAR.0, LOC_AIR_ALTAR.1, LOC_AIR_ALTAR.2);
+                    exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                    sh.lock().unwrap().main.ess_landed = Some(Instant::now());
+                }
+                let tal = w.inv.count(swarm::ids::AIR_TALISMAN);
+                if job == Job::Crafter && tal > tal_prev && sh.lock().unwrap().rescue_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Rescue); }
+                if tal > tal_prev && sh.lock().unwrap().talisman_debt.as_ref().is_some_and(|d| d.0 == name) && sh.lock().unwrap().return_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Return); }
+                tal_prev = tal;
                 if job == Job::Ferry && ess > ess_prev && ferrying && w.region() == swarm::world::Region::Surface { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Ferry); }
+                // essence mined: our count rising inside the mine (trades and banking happen elsewhere)
+                if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
                 ess_prev = ess;
+                let notes = w.inv.count(swarm::ids::ESSENCE_NOTE);
+                if job == Job::BankFerry && notes > notes_prev {
+                    let owner = { let s = sh.lock().unwrap(); s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
+                    if owner { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Bank); }
+                }
+                notes_prev = notes;
+                // tick-perfect trading: frames arrive right after the server's tick; think now (not up to 300 ms later)
+                // so our reply lands in the very next tick's input
+                if job != Job::Runner || army::in_trade(&w) || w.messages.iter().any(|m| m.contains(":tradereq:") || m.contains("busy at the moment")) {
+                    think.reset_immediately();
+                }
             }
             _ = think.tick() => {
-                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name), s.shutdown) };
+                // hot reload: at a quiet moment (no trade window; at most 15 s wait) hand the connection over
+                if sh.lock().unwrap().reload {
+                    let waited = reload_wait.get_or_insert_with(Instant::now).elapsed();
+                    // a desk mid-handshake (request answered, window not open yet) must not snapshot: the window would
+                    // open on the old process's watch and nobody would ever close it (Runelord stuck "busy")
+                    let desk_busy = { let s = sh.lock().unwrap(); (job == Job::Crafter && s.trade.current.is_some()) || s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
+                    if (!army::in_trade(&w) && !desk_busy) || waited > Duration::from_secs(15) {
+                        if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                        let (enc, dec) = (ss.out.enc_state(), ss.frames.state());
+                        let fd = match ss.stream.into_std() { Ok(s) => { use std::os::fd::IntoRawFd; s.into_raw_fd() } Err(e) => return format!("reload: into_std: {e}") };
+                        let snap = serde_json::json!({ "name": name, "fd": fd, "enc": enc, "dec": dec, "world": w, "job": format!("{job:?}") });
+                        sh.lock().unwrap().snaps.push(snap);
+                        return "reloading".into();
+                    }
+                }
+                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name) || s.is_retired(name), s.shutdown) };
                 if paused || shutdown {
                     // log out like a player (the server saves immediately and the account can log straight back in)
                     ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
@@ -124,24 +188,94 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                // stranded: 10 min on the surface without moving 15 tiles, away from every place the army works
+                if let Some((x, z, _)) = w.pos() {
+                    if anchor.is_none_or(|(ax, az, _): (i32, i32, Instant)| (ax - x).abs().max((az - z).abs()) > 15) { anchor = Some((x, z, Instant::now())); }
+                    let work = [army::FAL_BANK, army::VAR_BANK, (3253, 3401), (2983, 3288), (3105, 3162), (3222, 3222), (3208, 3214), (3093, 3243), (3210, 3246), (3231, 3204)]
+                        .iter().any(|p| w.dist(p.0, p.1) <= 20);
+                    if job != Job::Crafter && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
+                        sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}"));
+                    }
+                }
                 job = member.job;
                 if job == Job::Ferry && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface {
                     sh.lock().unwrap().set_job(name, Job::Runner); job = Job::Runner; // lost the talisman: back to hauling
                 }
-                // appoint a ferry when talisman-less haulers exist: the first talisman holder near the ruins
-                if job == Job::Runner && member.stage == army::stage::DONE && w.has(swarm::ids::AIR_TALISMAN) && !exec.busy()
-                    && (w.region() == swarm::world::Region::AirAltar || w.dist(army::FERRY_SPOT.0, army::FERRY_SPOT.1) <= 6) && w.inv.count(ESSENCE) == 0 {
+                // bank pipeline: after the quest, talisman holders ferry (up to MAX_BANK_FERRIES), everyone else mines.
+                // A talisman holder switches once its current load is delivered; a hauler switches right away.
+                if member.stage == army::stage::DONE && !army::in_trade(&w) && !w.has(swarm::ids::ESSENCE_NOTE) {
+                    let tal = w.has(swarm::ids::AIR_TALISMAN);
                     let mut s = sh.lock().unwrap();
-                    if s.ferry().is_none() && s.hauler_count() >= 2 { s.set_job(name, Job::Ferry); job = Job::Ferry; }
+                    let want = match job {
+                        Job::Runner | Job::Ferry if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),
+                        // too many ferries for the supply: one waiting at an empty bank goes mining (pickaxe stays wielded)
+                        Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && !w.has(swarm::ids::AIR_RUNE)
+                            && w.bank_seen && w.bank.count(ESSENCE) == 0 && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4 && s.bank_owner.as_deref() != Some(name) => Some(Job::Miner),
+                        Job::Runner | Job::Ferry if !tal => Some(Job::Miner),
+                        Job::BankFerry if !tal && w.region() == swarm::world::Region::Surface && !s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) => Some(Job::Miner),
+                        _ => None,
+                    };
+                    if let Some(j) = want { s.set_job(name, j); job = j; exec.set(vec![]); }
+                }
+                // watchdog 1: a trade window open for 20 s is dead (partner gone, frozen, or never offering): decline it
+                if army::in_trade(&w) { let t = *trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
+                    sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing it"));
+                    ss.out.close_modal(); w.main_if = None; w.side_if = None; trade_since = None;
+                } } else { trade_since = None; }
+                // watchdog 2: any interface / chat unchanged for 30 s outside a dialogue or bank action is stuck (it makes
+                // the player "busy" to everyone): continue / close it and say what it was
+                if (w.main_if, w.chat) != (ui_seen.0, ui_seen.1) { ui_seen = (w.main_if, w.chat, Instant::now()); }
+                else if (w.main_if.is_some() || w.chat.is_some()) && !army::in_trade(&w) && !exec.in_dialog() && !exec.label().starts_with("bank")
+                    && ui_seen.2.elapsed() > Duration::from_secs(30) {
+                    sh.lock().unwrap().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s; closing", w.main_if, w.chat));
+                    ss.out.resume(); ss.out.close_modal(); w.main_if = None; w.chat = None; w.side_if = None;
+                    ui_seen = (None, None, Instant::now());
+                }
+                // trade requests first, so a desk answers on this think (not the next)
+                for m in &w.messages {
+                    if let Some(who) = m.strip_suffix(":tradereq:") {
+                        if job == Job::Crafter { let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
+                        if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::BankFerry { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
+                            if s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) { s.return_q.req = Some((who.to_string(), Instant::now())); } }
+                    }
+                }
+                // a trade window closed without "Accepted trade.": record who closed it and what they were doing
+                // ("Accepted trade." can land a frame after the close: judge 1 s later)
+                match (army::in_trade(&w), trade_open_seq) {
+                    (true, None) => { trade_open_seq = Some(w.msg_seq); trade_closed_at = None; }
+                    (true, Some(_)) => trade_closed_at = None,
+                    (false, Some(_)) if trade_closed_at.is_none() => trade_closed_at = Some(Instant::now()),
+                    (false, Some(seq)) if trade_closed_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) => {
+                        trade_open_seq = None; trade_closed_at = None;
+                        if !w.msg_since(seq, "Accepted trade") {
+                            let why = if w.msg_since(seq, "declined") { "partner closed it" } else { "we closed it" };
+                            sh.lock().unwrap().event(format!("{name}: trade aborted ({why}; exec {}, region {:?})", exec.label(), w.region()));
+                        }
+                    }
+                    _ => {}
+                }
+                // nothing but the trade loop may send packets while a trade window is open: any walk/op closes it
+                if army::in_trade(&w) && exec.busy() {
+                    sh.lock().unwrap().event(format!("{name}: cancelling '{}' (trade window open)", exec.label()));
+                    exec.set(vec![]);
+                }
+                // wield the pickaxe: mining works with it worn, and it frees the 28th slot (27 essence + talisman)
+                if member.stage == army::stage::DONE && w.has(swarm::ids::BRONZE_PICKAXE) && !army::in_trade(&w) && w.chat.is_none() && last_wield.elapsed() > Duration::from_secs(3) {
+                    if let Some(slot) = w.inv.first_slot(swarm::ids::BRONZE_PICKAXE) { ss.out.wield_slot(swarm::ids::BRONZE_PICKAXE, slot); last_wield = Instant::now(); }
                 }
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
-                let on_stage = ev.mime_tick(&w, &mut ss.out);
+                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && ev.loot_tick(&w, &mut ss.out));
                 if !on_stage {
                     let trading = army::in_trade(&w);
-                    if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { exec.set(p); }
+                    if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { if trading { ss.out.close_modal(); w.main_if = None; } exec.set(p); }
                 }
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
-                if !on_stage && !exec.busy() && Instant::now() >= backoff_until {
+                // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
+                let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w);
+                let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name)
+                    || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::ids::AIR_TALISMAN) || w.inv.count(swarm::ids::AIR_TALISMAN) >= 2)) };
+                if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing {
                     let p = army::plan(&member, &w, &exec.routes);
                     if !p.is_empty() { exec.set(p); }
                 }
@@ -150,8 +284,7 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                         consecutive_fails += 1;
                         if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
                         if broke >= 2 {
-                            sh.lock().unwrap().event(format!("{name}: broke (no pickaxe, no coins, empty bank); parking"));
-                            sh.lock().unwrap().parked.insert(name.to_string());
+                            sh.lock().unwrap().retire(name, "broke: no pickaxe, no coins, empty bank");
                         }
                         backoff_until = Instant::now() + Duration::from_secs(2);
                         {
@@ -173,8 +306,23 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                     last_dismiss = Instant::now();
                 }
                 // role loops when the planner has nothing generic to do
+                if job == Job::Crafter {
+                    let (starving, ferries) = { let s = sh.lock().unwrap();
+                        (s.bank_owner.is_some(), s.roster.iter().filter(|m| m.job == Job::BankFerry && s.live.get(&m.name).is_some_and(|l| l.online)).count()) };
+                    army::FERRIES_ONLINE.store(ferries, std::sync::atomic::Ordering::Relaxed);
+                    army::TALISMAN_DEBT.store(sh.lock().unwrap().talisman_debt.is_some(), std::sync::atomic::Ordering::Relaxed);
+                    army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
+                }
+                if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
-                else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
+                else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
+                else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
+                else if job == Job::BankFerry && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
+                else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
+                else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4
+                    && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) {
+                    if sh.lock().unwrap().bank_owner.is_some() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Bank); } // miner → bank desk
+                }
                 else if !exec.busy() && w.region() == swarm::world::Region::AirAltar && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Crafter);
                 } else if !exec.busy() && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface
@@ -193,10 +341,6 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();
                 for m in msgs {
-                    if let Some(who) = m.strip_suffix(":tradereq:") {
-                        if job == Job::Crafter { sh.lock().unwrap().trade.req = Some((who.to_string(), Instant::now())); }
-                        if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
-                    }
                     if (job == Job::Crafter || w.region() == swarm::world::Region::AirAltar) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
                     if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?})", w.pos())); }
                     if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
@@ -209,14 +353,74 @@ async fn session(name: &str, mut ss: Session, sh: &Arc<Mutex<Shared>>, routes: A
     }
 }
 
+/// Wait for every connected session to snapshot, write the resume file, and exec the (rebuilt) binary in place with
+/// the sockets left open. The server never sees a logout.
+async fn hot_reload(sh: &Arc<Mutex<Shared>>, a: &Args) -> Result<()> {
+    let t0 = Instant::now();
+    while !sh.lock().unwrap().in_session.is_empty() && t0.elapsed() < Duration::from_secs(30) { tokio::time::sleep(Duration::from_millis(200)).await; }
+    let snaps = std::mem::take(&mut sh.lock().unwrap().snaps);
+    let path = ".tui/rcarmy-resume.json";
+    std::fs::write(path, serde_json::to_vec(&snaps)?)?;
+    sh.lock().unwrap().save_roster();
+    // clear the reload request, or the new process would reload again at once
+    if let Ok(t) = std::fs::read_to_string(&a.control) {
+        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&t) { v["reload"] = serde_json::Value::Null; let _ = std::fs::write(&a.control, serde_json::to_vec_pretty(&v)?); }
+    }
+    let fds: Vec<i32> = snaps.iter().filter_map(|s| s["fd"].as_i64().map(|f| f as i32)).collect();
+    let pending: Vec<String> = sh.lock().unwrap().in_session.iter().cloned().collect();
+    eprintln!("[rcarmy] hot reload: {} sessions handed over after {:.1} s; {} not ready (restarted fresh): {:?}; exec", fds.len(), t0.elapsed().as_secs_f32(), pending.len(), pending);
+    let mut args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|x| x == "--resume") { args.drain(i..(i + 2).min(args.len())); }
+    let exe = args.remove(0);
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.args(&args).arg("--resume").arg(path);
+    unsafe { cmd.pre_exec(move || { for fd in &fds { libc::fcntl(*fd, libc::F_SETFD, 0); } Ok(()) }); }
+    let err = cmd.exec(); // only returns on failure
+    anyhow::bail!("hot reload exec failed: {err}")
+}
+
+/// Run a bot task under a supervisor: a panic (a decoder bug, say) must not leave a silent zombie that stays logged
+/// in doing nothing. Log it, drop the session (its socket closes) and start the bot again.
+fn spawn_bot(args: (String, Endpoint, Arc<Mutex<Shared>>, Arc<HashMap<String, Route>>, Appr, Option<(Session, World)>)) -> tokio::task::JoinHandle<()> {
+    let (name, ep, sh, routes, appr, resume) = args;
+    tokio::spawn(async move {
+        let mut resume = resume;
+        loop {
+            let r = tokio::spawn(bot(name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), resume.take())).await;
+            match r {
+                Err(e) if e.is_panic() => {
+                    let msg = { let p = e.into_panic(); p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "?".into()) };
+                    let stop = {
+                        let mut s = sh.lock().unwrap();
+                        s.in_session.remove(&name);
+                        if let Some(l) = s.live.get_mut(&name) { l.online = false; }
+                        s.event(format!("{name}: PANIC ({msg}); restarting the bot"));
+                        s.shutdown || s.reload
+                    };
+                    if stop { return; }
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                _ => return,
+            }
+        }
+    })
+}
+
 fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
     let mut s = sh.lock().unwrap();
+    if v["reload"] == true && !s.reload { s.reload = true; s.event("control: hot reload requested; sessions handing over".into()); }
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).count() < runners {
+        let n = s.enlist();
+        s.event(format!("control: runners → {runners}; enlisting {n}"));
+    }
     if paused != s.paused { s.event(format!("control: paused = {:?}", { let mut p: Vec<_> = paused.iter().cloned().collect(); p.sort(); p })); s.paused = paused; }
 }
 
@@ -225,10 +429,13 @@ async fn main() -> Result<()> {
     let a = args()?;
     let routes = Arc::new(routes::load(&a.routes)?);
     let appr: Appr = Arc::new(routes::load_approach(&a.routes)?);
+    let _ = army::ALTAR_QUEUE.set(routes::load_altar_queue(&a.routes));
     let ep = Endpoint::new(&a.host, a.port, a.web_port, &a.key).await?;
     let roster = load_roster(&a.roster, a.runners);
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
     sh.lock().unwrap().save_roster();
+    { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
+      s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
 
@@ -264,10 +471,37 @@ async fn main() -> Result<()> {
     }
     // staggered logins (fresh registrations bcrypt synchronously on the login server)
     let mut handles = vec![];
-    for m in roster {
+    // resumed sessions (hot reload): same sockets, same cipher state, same world model
+    let mut resumed = std::collections::HashSet::new();
+    if let Some(p) = &a.resume {
+        let snaps: Vec<serde_json::Value> = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let _ = std::fs::remove_file(p);
+        for sn in snaps {
+            let (Some(name), Some(fd)) = (sn["name"].as_str().map(String::from), sn["fd"].as_i64()) else { continue };
+            let std_stream = { use std::os::fd::FromRawFd; unsafe { std::net::TcpStream::from_raw_fd(fd as i32) } };
+            if std_stream.set_nonblocking(true).is_err() { continue; }
+            let Ok(stream) = tokio::net::TcpStream::from_std(std_stream) else { continue };
+            let (Ok(enc), Ok(dec), Ok(w)) = (serde_json::from_value::<rs_proto::isaac::IsaacState>(sn["enc"].clone()),
+                serde_json::from_value::<rs_proto::frame::FrameState>(sn["dec"].clone()), serde_json::from_value::<World>(sn["world"].clone())) else { continue };
+            let ss = Session { stream, frames: rs_proto::frame::FrameDecoder::from_state(&dec), out: net::Out::new(rs_proto::isaac::Isaac::from_state(&enc)) };
+            resumed.insert(name.clone());
+            handles.push(spawn_bot((name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));
+        }
+        sh.lock().unwrap().event(format!("hot reload: resumed {} sessions on their existing connections", resumed.len()));
+    }
+    for m in roster.iter().filter(|m| !m.retired && !resumed.contains(&m.name)) {
         if sh.lock().unwrap().shutdown { break; }
-        handles.push(tokio::spawn(bot(m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone())));
+        handles.push(spawn_bot((m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
         tokio::time::sleep(Duration::from_millis(1500)).await;
+        if sh.lock().unwrap().reload { break; }
+    }
+    // replacements for recycled members
+    loop {
+        let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); (std::mem::take(&mut s.spawn_q), s.shutdown, s.reload) };
+        if shutdown { break; }
+        if reload { return hot_reload(&sh, &a).await; }
+        for n in fresh { handles.push(spawn_bot((n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for h in handles { let _ = h.await; }
     Ok(())

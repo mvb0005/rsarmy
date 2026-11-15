@@ -14,6 +14,10 @@ pub const COM_SHOP_INV: u16 = 3900;     // shop_template:inv  (INV_BUTTON2 = buy
 pub const COM_SHOP_SIDE_INV: u16 = 3823;
 pub const LOC_BANK_BOOTH_DRAYNOR: (u16, i32, i32) = (2213, 3091, 3243); // op2 = bank
 pub const IF_BANK: u16 = 5292;          // bank_main
+pub const COM_BANK_SIDE_INV: u16 = 2006; // bank_side:inv (INV_BUTTON4 = deposit all)
+pub const COM_BANK_NOTE: u16 = 5386;     // bank_main:com_93 (withdraw as note)
+pub const ESSENCE_NOTE: u16 = 1437;     // cert_blankrune
+pub const LOC_BANK_BOOTH: u16 = 2213;
 pub const COM_BANK_INV: u16 = 5382;     // bank_main:inv (INV_BUTTON4 = withdraw all) // shop_template_side:inv (INV_BUTTON2 = sell 1)
 // npcs
 pub const NPC_GUIDE: u16 = 945;
@@ -34,6 +38,7 @@ pub const LOC_MINE_PORTAL: u16 = 2492; // op1 → near Sedridor (3106,9572)
 pub const MINE_PORTALS: [(i32, i32); 4] = [(2885, 4850), (2889, 4813), (2932, 4854), (2933, 4815)];
 // interfaces / components
 pub const COM_INVENTORY: u16 = 3214;
+pub const COM_WORN: u16 = 1688;       // wornitems:wear (interface.pack)
 pub const COM_PLAYER_KIT_ACCEPT: u16 = 3651;
 pub const COM_LOGOUT: u16 = 2458;
 pub const IF_TRADEMAIN: u16 = 3323;

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the RC army detached from any terminal / Claude session, with auto-restart.
 #   scripts/rcarmy.sh start [runners=45]   build if needed, start under nohup (restarts on exit unless stopped)
+#   scripts/rcarmy.sh reload               hot reload: rebuild, then re-exec in place keeping every bot logged in
 #   scripts/rcarmy.sh stop                 graceful: every bot clicks logout (control file), then the process exits
 #   scripts/rcarmy.sh status               pid + the last summary line + main account numbers
 #   scripts/rcarmy.sh log                  follow the log
@@ -42,6 +43,15 @@ case "${1:-status}" in
         done' "$BIN" "$RUNNERS" "$LOG" "$CTL" > /dev/null 2>&1 &
     echo $! > "$PIDF"
     echo "started: supervisor pid $!, $RUNNERS runners, log $LOG"
+    ;;
+  reload)
+    alive || { echo "not running (use start)"; exit 1; }
+    cargo build --release -q --manifest-path bots/Cargo.toml -p swarm --bin rcarmy
+    before=$(grep -c "hot reload: resumed" "$LOG" || true)
+    set_ctl reload true
+    # done when the new process logs that it resumed (sessions hand over at their next quiet moment, <= 15 s)
+    for _ in $(seq 1 90); do [[ $(grep -c "hot reload: resumed" "$LOG" || true) -gt $before ]] && break; sleep 1; done
+    grep "hot reload" "$LOG" | tail -2
     ;;
   stop)
     if ! alive; then echo "not running"; rm -f "$PIDF"; exit 0; fi

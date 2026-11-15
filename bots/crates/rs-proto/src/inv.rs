@@ -5,7 +5,7 @@ use crate::buf::Buf;
 /// Component id of the player's backpack (content pack/interface.pack: 3214=inventory:inv).
 pub const INVENTORY_COM: u16 = 3214;
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Inv { pub slots: Vec<Option<(u16, u32)>> }
 
 fn read_obj(b: &mut Buf) -> Option<(u16, u32)> {

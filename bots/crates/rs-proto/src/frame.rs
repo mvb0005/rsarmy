@@ -15,6 +15,9 @@ impl std::fmt::Display for FrameError {
 }
 impl std::error::Error for FrameError {}
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct FrameState { pub dec: crate::isaac::IsaacState, pub buf: Vec<u8>, pub opcode: Option<u8>, pub len: Option<usize> }
+
 pub struct FrameDecoder {
     dec: Isaac,
     buf: Vec<u8>,
@@ -27,6 +30,9 @@ impl FrameDecoder {
     pub fn new(dec: Isaac) -> Self { FrameDecoder { dec, buf: Vec::with_capacity(8192), opcode: None, len: None } }
 
     pub fn push(&mut self, data: &[u8]) { self.buf.extend_from_slice(data); }
+    /// hot reload: cipher + unread bytes + half-parsed header
+    pub fn state(&self) -> FrameState { FrameState { dec: self.dec.state(), buf: self.buf.clone(), opcode: self.opcode, len: self.len } }
+    pub fn from_state(s: &FrameState) -> Self { FrameDecoder { dec: crate::isaac::Isaac::from_state(&s.dec), buf: s.buf.clone(), opcode: s.opcode, len: s.len } }
 
     /// Next complete frame, Ok(None) if more bytes are needed.
     pub fn next(&mut self) -> Result<Option<Frame>, FrameError> {

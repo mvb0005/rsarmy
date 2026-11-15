@@ -13,6 +13,8 @@ pub enum Cond {
     Has(u16),
     Lacks(u16),
     InvFull,
+    /// at most n free inventory slots
+    FreeAtMost(usize),
     Region(Region),
     NotRegion(Region),
     Level(u8),
@@ -30,6 +32,7 @@ impl Cond {
             Cond::Has(o) => w.has(*o),
             Cond::Lacks(o) => !w.has(*o),
             Cond::InvFull => w.free_slots() == 0,
+            Cond::FreeAtMost(n) => w.free_slots() <= *n,
             Cond::Region(r) => w.region() == *r,
             Cond::NotRegion(r) => w.region() != *r && w.region() != Region::Unknown,
             Cond::Level(l) => w.pos().is_some_and(|p| p.2 == *l),
@@ -62,6 +65,18 @@ pub enum Action {
     Shop { npc: u16, sell: Vec<u16>, buy: Option<(u16, usize)>, until: Cond, timeout: u64 },
     /// open the bank at a booth (op2) and withdraw all of `obj`
     Bank { booth: (u16, i32, i32), obj: u16, until: Cond, timeout: u64 },
+    /// open the bank at a booth (op2), run `ops` in order (one per tick), close it
+    BankOps { booth: (u16, i32, i32), ops: Vec<BankOp>, timeout: u64 },
+}
+
+#[derive(Debug, Clone)]
+pub enum BankOp {
+    /// deposit every `obj` we carry (bank_side:inv INV_BUTTON4; certs are un-noted on deposit)
+    DepositAll(u16),
+    /// withdraw all of `obj`, as notes if `noted` (bank_main:com_93 sets %bankcert; it resets on every open);
+    /// done once `got` (the obj that lands in the inventory) is held, or the bank has none
+    /// (unnoted: done when the inventory is full or the bank ran out). Skipped when the bank holds fewer than `min`.
+    Withdraw { obj: u16, got: u16, noted: bool, min: u32 },
 }
 
 impl Action {
@@ -80,6 +95,7 @@ impl Action {
             Action::AcceptDesign => "accept character design".into(),
             Action::Shop { npc, .. } => format!("shop at npc {npc}"),
             Action::Bank { obj, .. } => format!("bank: withdraw {obj}"),
+            Action::BankOps { ops, .. } => format!("bank: {ops:?}"),
         }
     }
 }
@@ -322,6 +338,35 @@ impl Exec {
                     }
                     Status::Running
                 }
+            }
+            Action::BankOps { booth, ops, timeout } => {
+                let open = w.main_if == Some(crate::ids::IF_BANK);
+                if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank ops timed out at op {} of {ops:?} (open {open})", self.st.idx)); }
+                if !open {
+                    if self.st.idx > 0 { return Status::Done; } // closed after the last op
+                    if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) && w.chat.is_none() {
+                        let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(2, booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
+                    }
+                    return Status::Running;
+                }
+                let tick = since_send >= Duration::from_millis(650);
+                match ops.get(self.st.idx) {
+                    None => { out.close_modal(); self.current = None; return Status::Done; }
+                    Some(BankOp::DepositAll(o)) => {
+                        if !w.has(*o) { self.st.idx += 1; self.st.sends = 0; }
+                        else if tick { if let Some(slot) = w.inv.first_slot(*o) { out.inv_button(4, *o, slot, crate::ids::COM_BANK_SIDE_INV); self.st.last_send = Some(now); } }
+                    }
+                    Some(BankOp::Withdraw { obj, got, noted, min }) => {
+                        let done = if *noted { w.has(*got) } else { w.free_slots() == 0 };
+                        if done || w.bank.count(*obj) == 0 || (self.st.sends == 0 && w.bank.count(*obj) < *min) { self.st.idx += 1; self.st.sends = 0; }
+                        else if tick {
+                            if *noted && self.st.sends == 0 { out.if_button(crate::ids::COM_BANK_NOTE); }
+                            else if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV); }
+                            self.st.sends += 1; self.st.last_send = Some(now);
+                        }
+                    }
+                }
+                Status::Running
             }
             Action::AcceptDesign => {
                 if self.st.sends == 0 { out.if_button(crate::ids::COM_PLAYER_KIT_ACCEPT); self.st.sends = 1; self.st.last_send = Some(now); Status::Running }

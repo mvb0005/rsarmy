@@ -65,6 +65,7 @@ pub struct Out { enc: Isaac, pub buf: Vec<u8> }
 
 impl Out {
     pub fn new(enc: Isaac) -> Self { Out { enc, buf: Vec::with_capacity(256) } }
+    pub fn enc_state(&self) -> rs_proto::isaac::IsaacState { self.enc.state() }
     pub fn send(&mut self, op: u8, len: i16, body: &[u8]) { self.buf.extend(login::encode(&mut self.enc, op, len, body)); }
     fn p2s(vals: &[i32]) -> Vec<u8> { let mut b = Buf::new(); for v in vals { b.p2(*v); } b.data }
     pub fn keepalive(&mut self) { self.send(prot::client::NO_TIMEOUT, prot::client_len::NO_TIMEOUT, &[]); }
@@ -74,6 +75,11 @@ impl Out {
     /// Like the real client: walk next to the loc (server paths when NODE_CLIENT_ROUTEFINDER=false), then op it.
     /// `approach`: engine-verified tile to stand on (forceapproach-aware); defaults to the loc tile (server moves near).
     pub fn op_loc(&mut self, op: u8, id: u16, x: i32, z: i32, run: bool) { self.op_loc_from(op, id, x, z, (x, z), run) }
+    /// OPLOCn alone (no walk): for a player already on the approach tile (the crafter at its altar)
+    pub fn op_loc_here(&mut self, op: u8, id: u16, x: i32, z: i32) {
+        let opcode = match op { 1 => prot::client::OPLOC1, 2 => prot::client::OPLOC2, 3 => prot::client::OPLOC3, 4 => prot::client::OPLOC4, _ => prot::client::OPLOC5 };
+        self.send(opcode, 6, &Self::p2s(&[x, z, id as i32]));
+    }
     pub fn op_loc_from(&mut self, op: u8, id: u16, x: i32, z: i32, approach: (i32, i32), run: bool) {
         self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(approach.0, approach.1, run));
         let opcode = match op { 1 => prot::client::OPLOC1, 2 => prot::client::OPLOC2, 3 => prot::client::OPLOC3, 4 => prot::client::OPLOC4, _ => prot::client::OPLOC5 };
@@ -95,6 +101,12 @@ impl Out {
     pub fn drop_slot(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD5, prot::client_len::OPHELD5, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
     /// INV_BUTTON4 = "Offer-All" on the trade side inventory (trade.rs2 [inv_button4,tradeside:inv]).
     pub fn trade_offer_all(&mut self, obj: u16, slot: usize) { self.send(prot::client::INV_BUTTON4, prot::client_len::INV_BUTTON4, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_TRADESIDE_INV as i32])); }
+    /// OPOBJ3 = "Take" a ground item (absolute tile)
+    pub fn take_obj(&mut self, x: i32, z: i32, obj: u16) { self.send(prot::client::OPOBJ3, prot::client_len::OPOBJ3, &Self::p2s(&[x, z, obj as i32])); }
+    /// OPHELD1 on an inventory item ("Open" on a strange box)
+    pub fn op_held1(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD1, prot::client_len::OPHELD1, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
+    /// OPHELD2 on an inventory item: "Wield" for weapons/pickaxes (iop2).
+    pub fn wield_slot(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD2, prot::client_len::OPHELD2, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
     pub fn logout(&mut self) { self.if_button(crate::ids::COM_LOGOUT); }
     pub fn inv_button(&mut self, op: u8, obj: u16, slot: usize, com: u16) {
         let opcode = match op { 1 => prot::client::INV_BUTTON1, 2 => prot::client::INV_BUTTON2, 3 => prot::client::INV_BUTTON3, 4 => prot::client::INV_BUTTON4, _ => prot::client::INV_BUTTON5 };
