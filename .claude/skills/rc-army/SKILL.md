@@ -83,6 +83,13 @@ Not reachable for us: fishing, woodcutting, thieving, prayer events, and mining 
 - **Ferry** (auto-appointed talisman holder once ≥ 2 haulers exist): waits on (2983,3288), takes a hauler's 27,
   goes in, trades the crafter, exits. One ferry handled 13 loads in 8 min with 12 haulers queued (2026-11-14).
 
+## Names and the family tree
+Founders are the mineral names (`BASE_NAMES`). Every later bot is a founder's child, "<Given> <Founder>" (≤ 12 chars,
+`family_names()` in army.rs). `scripts/rcarmy-family.py [Founder]` prints the tree with jobs. Renaming a live account goes through
+the in-army queue (`plan_renames`/`rename_step`: park → logout → `scripts/rcarmy-rename.sh old new` renames `account.username`
+plus the login server's `data/players/main/<safe>.sav` → relog). One bot at a time, ~15 s each, never the crafter. Everything
+else in the DB is keyed by account id. The 62 GeodeNNN accounts were renamed this way (2026-11-15).
+
 ## Changing things safely
 - New place to walk: add a route to `bots/tools/gen-routes.mts` (`ROUTES`, and `APPROACH` for any loc you op), run
   `scripts/gen-routes.sh` and check every line says `ok`. Never hand-write coordinates for doors or approach tiles.

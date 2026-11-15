@@ -65,6 +65,7 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
             continue;
         }
         if sh.lock().unwrap().shutdown || sh.lock().unwrap().reload || sh.lock().unwrap().is_retired(&name) { return; }
+        if !sh.lock().unwrap().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
@@ -469,7 +470,7 @@ async fn main() -> Result<()> {
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
     sh.lock().unwrap().save_roster();
     { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
-      s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining(); }
+      s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining(); army::plan_renames(&mut s); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
 
@@ -535,6 +536,7 @@ async fn main() -> Result<()> {
         if shutdown { break; }
         if reload { return hot_reload(&sh, &a).await; }
         for n in fresh { handles.push(spawn_bot((n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }
+        army::rename_step(&sh).await;
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for h in handles { let _ = h.await; }

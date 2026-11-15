@@ -219,6 +219,9 @@ pub struct Shared {
     pub tt: Vec<(&'static str, Instant)>,
     pub tt_t0: Option<Instant>,
     pub courier_q: TradeQ,
+    /// account renames still to do (old → new) and the one in progress (logging out since)
+    pub rename_q: VecDeque<(String, String)>,
+    pub renaming: Option<(String, String, Instant)>,
     pub events: VecDeque<String>,
     pub roster_path: String,
     /// crafter xp samples, appended every 5 s and reloaded at start: xp/h survives army restarts
@@ -1314,11 +1317,90 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
 }
 
 /// Account names in order: the mineral list, then Geode001… for replacements.
+/// Queue a rename for every GeodeNNN account: each becomes the next free founder's-child name.
+pub fn plan_renames(s: &mut Shared) {
+    let taken: std::collections::HashSet<String> = s.roster.iter().map(|m| m.name.clone()).collect();
+    let mut fresh = family_names().into_iter().filter(|n| !taken.contains(n));
+    let mut olds: Vec<String> = s.roster.iter().map(|m| m.name.clone()).filter(|n| n.starts_with("Geode") && n[5..].chars().all(|c| c.is_ascii_digit())).collect();
+    olds.sort();
+    for o in olds { if let Some(n) = fresh.next() { s.rename_q.push_back((o, n)); } }
+    if !s.rename_q.is_empty() { let n = s.rename_q.len(); s.event(format!("rename: {n} Geode accounts queued for family names")); }
+}
+
+/// One step of the rename queue (call every couple of seconds): park the next bot, wait for its logout, rename the
+/// account + save file (scripts/rcarmy-rename.sh), then relog it under the new name. One bot at a time.
+pub async fn rename_step(sh: &Arc<Mutex<Shared>>) {
+    let ready = {
+        let mut s = sh.lock().unwrap();
+        match s.renaming.clone() {
+            None => {
+                let busy = |s: &Shared, n: &str| [&s.trade, &s.ferry_q, &s.bank_q, &s.rescue_q, &s.return_q, &s.var_q, &s.courier_q].iter().any(|q| q.current.as_deref() == Some(n));
+                let pick = s.rename_q.iter().position(|(o, _)| s.live.get(o).is_some_and(|l| l.online) && !busy(&s, o)
+                    && s.roster.iter().any(|m| &m.name == o && m.job != Job::Crafter));
+                if let Some(i) = pick {
+                    let (o, n) = s.rename_q.remove(i).unwrap();
+                    s.parked.insert(o.clone());
+                    s.event(format!("rename: {o} → {n}: logging out"));
+                    s.renaming = Some((o, n, Instant::now()));
+                }
+                None
+            }
+            Some((o, n, t)) => {
+                if !s.in_session.contains(&o) && t.elapsed() > Duration::from_secs(4) { Some((o, n)) }
+                else if t.elapsed() > Duration::from_secs(90) { s.parked.remove(&o); s.renaming = None; s.event(format!("rename: {o} never logged out; skipped")); None }
+                else { None }
+            }
+        }
+    };
+    let Some((o, n)) = ready else { return };
+    let (oa, na) = (o.clone(), n.clone());
+    let out = tokio::task::spawn_blocking(move || std::process::Command::new("scripts/rcarmy-rename.sh").arg(&oa).arg(&na).output()).await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    let mut s = sh.lock().unwrap();
+    s.renaming = None;
+    s.parked.remove(&o);
+    match out {
+        Ok(r) if r.status.success() => {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == o) { m.name = n.clone(); }
+            if let Some(l) = s.live.remove(&o) { s.live.insert(n.clone(), l); }
+            if let Some(x) = s.mine_xp.remove(&o) { s.mine_xp.insert(n.clone(), x); }
+            s.save_roster();
+            s.spawn_q.push(n.clone());
+            let left = s.rename_q.len();
+            s.event(format!("rename: {o} is now {n} (child of {}; {left} to go)", founder_of(&n).unwrap_or("?")));
+        }
+        Ok(r) => { let e = String::from_utf8_lossy(&r.stderr).trim().to_string(); s.event(format!("rename: {o} → {n} FAILED ({e}); {o} logs back in")); }
+        Err(e) => s.event(format!("rename: {o} → {n} FAILED to run the script ({e}); {o} logs back in")),
+    }
+}
+
 pub fn names() -> Vec<String> {
     let mut v: Vec<String> = BASE_NAMES.iter().map(|s| s.to_string()).collect();
-    v.extend((1..=999).map(|n| format!("Geode{n:03}")));
+    v.extend(family_names());
     v
 }
+
+/// Given names for the founders' children (short: "<Given> <Founder>" must fit RS2's 12-character names)
+const GIVEN: [&str; 50] = ["Ada", "Bo", "Cy", "Eli", "Ivo", "Lux", "Mae", "Ned", "Ora", "Pip", "Rex", "Sol", "Tam", "Ula", "Vic",
+    "Wyn", "Zed", "Kit", "Fen", "Gus", "Hal", "Ike", "Jo", "Lia", "Max", "Nia", "Oli", "Ren", "Sam", "Tia", "Bram", "Cora", "Edda",
+    "Finn", "Gwen", "Hugo", "Iris", "Juno", "Kai", "Lena", "Mira", "Nils", "Otto", "Pia", "Rhea", "Siv", "Tove", "Una", "Vera", "Wren"];
+
+/// Pseudo family tree: every bot after the founders (the mineral names) is a founder's child, "<Given> <Founder>".
+/// Children are dealt round-robin across founders (one child each, then a second, ...), each family with distinct given names.
+pub fn family_names() -> Vec<String> {
+    let founders: Vec<&str> = BASE_NAMES[1..].iter().copied().filter(|f| f.len() <= 9).collect();
+    let mut v = vec![];
+    for round in 0..GIVEN.len() {
+        for (fi, f) in founders.iter().enumerate() {
+            let g = GIVEN[(round + fi * 7) % GIVEN.len()];
+            if g.len() + 1 + f.len() <= 12 { v.push(format!("{g} {f}")); }
+        }
+    }
+    v
+}
+
+/// a child's founder (its surname), if it has one
+pub fn founder_of(name: &str) -> Option<&str> { name.split_once(' ').map(|(_, f)| f) }
 const BASE_NAMES: [&str; 60] = ["Runelord", "Pebble", "Flint", "Shale", "Cobble", "Quartz", "Basalt", "Gneiss", "Slate", "Grit", "Marble", "Jasper",
          "Onyx", "Garnet", "Agate", "Chert", "Mica", "Pumice", "Gabbro", "Talc", "Scoria", "Obsidia", "Feldspar", "Dolomite", "Tuff",
          "Beryl", "Topaz", "Opalis", "Zircon", "Galena", "Pyrite", "Hematite", "Calcite", "Fluorite", "Bauxite", "Cinnabar",
