@@ -79,7 +79,15 @@ The level-1 strip north of Edgeville is ~30 tiles from the monastery.
 - The first attacker gets skulled and loses every item on death. Spar with nothing to lose, and never fight to the death.
 - Free healing: Edgeville monks heal 2 + 20% of max hp per "Can you heal me?" dialog (`monastery/scripts/monk.rs2`).
 
-**Verdict: a fallback, not the main method.** A fighter's xp/h is capped by its own damage per second either way. NPCs
+- Death respawns only at Lumbridge (3221,3218), fully healed (`player/scripts/death.rs2`). There is no Edgeville respawn.
+- **Duel Arena (members; we are):** when a duel ends, *both* players are reset to full stats and teleported to the
+  lobby next to the arena (3355–3379, 3267–3279), and the loser keeps every unstaked item
+  (`minigames/game_duelarena/scripts/duel_arena_finish.rs2`: `~duel_reset_all` → `~stat_reset_all`). So fighting
+  to the death costs nothing: no food, no monk trips, no Lumbridge walk. Overhead is the challenge plus two settings
+  screens per duel. Al Kharid bank is nearby. Nurses also heal 12 hp per dialog (`heal.rs2`). **This turns PvP from
+  a fallback into a candidate main method.** Measure duel xp/h against monsters in phase 2.
+
+**Verdict without the Duel Arena: a fallback, not the main method.** A fighter's xp/h is capped by its own damage per second either way. NPCs
 respawn at full hp for free, but a sparring partner's hp has to be refilled with food (≈1 trout per 28 xp) or monk
 trips (walking + dialog downtime, roughly halving xp/h). PvP pays where NPCs are scarce, e.g. 20 fighters at 9
 Varrock guards, or as a sink for fished food. The partner's defence is set by us, so accuracy can be high.
