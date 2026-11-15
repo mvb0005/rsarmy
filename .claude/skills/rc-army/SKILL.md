@@ -22,13 +22,15 @@ fresh World on a live socket would desync). The process then re-execs the rebuil
 `--resume .tui/rcarmy-resume.json`. Verified 2026-11-14: 81/81 sessions handed over, 0 logins on the server.
 Bots still logging in at that moment get restarted fresh, as the log line `not ready (restarted fresh): [...]` shows.
 Lost on reload: in-flight exec plans, trade queues, the bank desk owner (all rebuilt within seconds). The xp samples
-(`.tui/rcarmy-xp.log`) and muled count (`.tui/rcarmy-muled.txt`) persist.
+(`.tui/rcarmy-xp.log`), mining xp (`.tui/rcarmy-mining.json`, `rcarmy-mining-gain.log`) and muled count (`.tui/rcarmy-muled.txt`) persist.
 Use `stop`/`start` only for a changed `--runners` default or a binary too old to reload (the first reload needs the
 reload code already running). A hard kill leaves every account "already logged in" for ~60 s.
 
 ## Watch it
 - TUI: `scripts/tui`, press **r** for the RC Army view: xp/h (10 min / 60 min / total), runes, xp-per-minute sparkline,
-  army table, trade desk, events. **j/k** select a bot, **p** pause/resume it, **+/-** change active runners. These
+  army mining panel (total mining xp, army mining xp/h, level spread), army table, trade desk, events. The TUI hot-reloads
+  itself: edit `overseer/tui/src`, and a running TUI rebuilds in the background and execs the new binary in the same
+  terminal, keeping its view (a TUI started before 2026-11-14 16:40 needs one manual restart to get this). **j/k** select a bot, **p** pause/resume it, **+/-** change active runners. These
   write `.tui/rcarmy-control.json`, which the swarm polls every 2 s.
 - Raw: `.tui/rcarmy.json` (status, rewritten every second), with per-bot `inv` (obj ids), `pid`, `stage`, `last_error`.
 - Monitor (wakes you on what matters):

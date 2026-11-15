@@ -141,6 +141,12 @@ pub struct Shared {
     /// appended to .tui/rcarmy-ess.log so the graph survives reloads
     pub ess_flow: VecDeque<(u64, u32, u32)>,
     pub ess_mined_total: u64,
+    /// mining xp per account (incl. retired ones), persisted in .tui/rcarmy-mining.json
+    pub mine_xp: HashMap<String, u32>,
+    /// mining xp gained by the army (sum of per-bot increases; a bot's first report only sets its baseline)
+    pub mine_gained: u64,
+    /// (epoch s, mine_gained) every ~5 s, appended to .tui/rcarmy-mining-gain.log
+    pub mine_samples: VecDeque<(u64, u64)>,
     /// runners told "<crafter> is busy": if many pile up while the crafter thinks it's idle, its client and the server disagree
     pub crafter_busy_hits: VecDeque<Instant>,
     /// hot reload requested (control "reload": true): sessions hand their sockets over instead of logging out
@@ -246,6 +252,44 @@ impl Shared {
             .filter(|(m, _, _)| now.saturating_sub(*m) <= 180).collect();
     }
 
+    /// Record a bot's mining xp; samples the army total every 5 s and persists it every 30 s.
+    pub fn mine_xp_set(&mut self, name: &str, xp: u32) {
+        if xp == 0 { return; }
+        match self.mine_xp.insert(name.into(), xp) {
+            Some(prev) if prev == xp => return,
+            Some(prev) if xp > prev => self.mine_gained += (xp - prev) as u64,
+            _ => {}
+        }
+        let now = epoch();
+        if self.mine_samples.back().is_some_and(|b| now < b.0 + 5) { return; }
+        let persist = self.mine_samples.back().is_none_or(|b| now / 30 != b.0 / 30);
+        self.mine_samples.push_back((now, self.mine_gained));
+        while self.mine_samples.len() > 2200 { self.mine_samples.pop_front(); }
+        if persist {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(".tui/rcarmy-mining-gain.log") { let _ = writeln!(f, "{now} {}", self.mine_gained); }
+            let j = serde_json::json!({ "xp": self.mine_xp, "gained": self.mine_gained });
+            let _ = std::fs::write(".tui/rcarmy-mining.json.tmp", j.to_string()).and_then(|_| std::fs::rename(".tui/rcarmy-mining.json.tmp", ".tui/rcarmy-mining.json"));
+        }
+    }
+    pub fn load_mining(&mut self) {
+        if let Some(v) = std::fs::read_to_string(".tui/rcarmy-mining.json").ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            if let Some(m) = v.get("xp").and_then(|m| serde_json::from_value(m.clone()).ok()) { self.mine_xp = m; }
+            self.mine_gained = v["gained"].as_u64().unwrap_or(0);
+        }
+        let Ok(txt) = std::fs::read_to_string(".tui/rcarmy-mining-gain.log") else { return };
+        let now = epoch();
+        self.mine_samples = txt.lines().filter_map(|l| { let mut it = l.split_whitespace(); Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?)) })
+            .filter(|(t, _)| now.saturating_sub(*t) <= 3 * 3600).collect();
+    }
+    fn mine_rate(&self, secs: u64) -> f64 {
+        let s = &self.mine_samples;
+        let Some(&(t1, x1)) = s.back() else { return 0.0 };
+        let Some(&(t0, x0)) = s.iter().find(|(t, _)| t1 - *t <= secs) else { return 0.0 };
+        if t1 <= t0 { return 0.0; }
+        x1.saturating_sub(x0) as f64 * 3600.0 / (t1 - t0) as f64
+    }
+
     /// Reload the last 3 h of crafter xp samples (written by previous runs).
     pub fn load_samples(&mut self) {
         let Ok(txt) = std::fs::read_to_string(&self.samples_path) else { return };
@@ -289,6 +333,7 @@ impl Shared {
                 "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "pid": l.pid,
                 "paused": self.paused.contains(&m.name) })
         }).collect();
+        let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
         serde_json::json!({
             "updated": now, "started": self.started,
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
@@ -302,6 +347,17 @@ impl Shared {
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
                 "used": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.2).unwrap_or(0) }).collect::<Vec<_>>(),
                 "mined_total": self.ess_mined_total, "used_total": self.main.ess_crafted,
+            },
+            "mining": {
+                "total_xp": self.mine_xp.values().map(|&x| x as u64).sum::<u64>(), "accounts": self.mine_xp.len(), "gained": self.mine_gained,
+                "xph_10m": self.mine_rate(600).round(), "xph_60m": self.mine_rate(3600).round(),
+                "levels": mine_lvls,
+                // mining xp gained per minute over the last 30 min
+                "xp_per_min_30": (0..30).rev().map(|m| {
+                    let hi = now.saturating_sub(m * 60); let lo = hi.saturating_sub(60);
+                    let at = |t: u64| self.mine_samples.iter().rev().find(|(ts, _)| *ts <= t).map(|(_, x)| *x);
+                    match (at(hi), at(lo)) { (Some(a), Some(b)) => a.saturating_sub(b) as f64, _ => 0.0 }
+                }).collect::<Vec<_>>(),
             },
             "trade": { "current": self.trade.current, "queue": self.trade.queue },
             "bots": bots,
