@@ -70,6 +70,20 @@ whether the giants can be reached without the key before planning phase 5.
   `quest_waterfall`), **Knight's Sword** = 12,725 Smithing (≈ 29, `quest_squire`, needs blurite from the ice
   dungeon), **Vampire Slayer** = 4,825 Attack. Grinding comes first because quest automation is expensive.
 
+## PvP sparring (evaluated 2026-11-15)
+Fighters can train on each other in the Wilderness, which starts at z=3520 (`area_wilderness/configs/wilderness_zones.dbrow`).
+The level-1 strip north of Edgeville is ~30 tiles from the monastery.
+- XP is the same 4 per damage, times a PvP bonus of 1 + (combat/20)/40, capped at 1.125 (`pvp/pvp_combat.rs2:131`).
+  That's +2.5% at combat 20 and +5% at 40.
+- In wilderness level N, players can only attack within N combat levels, so pairs at level 1 must match within 1.
+- The first attacker gets skulled and loses every item on death. Spar with nothing to lose, and never fight to the death.
+- Free healing: Edgeville monks heal 2 + 20% of max hp per "Can you heal me?" dialog (`monastery/scripts/monk.rs2`).
+
+**Verdict: a fallback, not the main method.** A fighter's xp/h is capped by its own damage per second either way. NPCs
+respawn at full hp for free, but a sparring partner's hp has to be refilled with food (≈1 trout per 28 xp) or monk
+trips (walking + dialog downtime, roughly halving xp/h). PvP pays where NPCs are scarce, e.g. 20 fighters at 9
+Varrock guards, or as a sink for fished food. The partner's defence is set by us, so accuracy can be high.
+
 ## Measurement
 Per bot: xp/h per skill, kills/h, deaths/h, food used per kill, talismans per hour. Status json gets a `combat`
 section (like `mining`), and the TUI gets a family view.
