@@ -747,10 +747,22 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
 }
 
 /// BankFerry role loop: trade the crafter inside; hold the Falador desk while our bank is empty.
+/// a ferry keeps taking deliveries while miners wait, until its bank holds this much essence (then another takes over)
+const BANK_DESK_MAX: u32 = 2000;
+
 pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, tr: &mut TradeCtl) {
     let ess = w.inv.count(ESSENCE);
     // waiting for notes: bank empty and less than a full load (a partial load waits here to be topped up)
-    let idle_at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && ess < FULL_LOAD && w.bank_seen && w.bank.count(ESSENCE) == 0;
+    // ...or miners are waiting with notes and this ferry's bank isn't full yet. (Only "bank empty" stalled the
+    // pipeline: ferries with stock never took deliveries, and 84 miners stood at the desk holding ~23k essence.)
+    let at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && ess < FULL_LOAD && w.bank_seen;
+    let miners_waiting = at_bank && {
+        let s = sh.lock().unwrap();
+        s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired).filter_map(|m| s.live.get(&m.name))
+            .any(|l| l.online && l.region == "Surface" && l.inv.iter().any(|(o, _)| *o == ESSENCE_NOTE)
+                && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4))
+    };
+    let idle_at_bank = at_bank && (w.bank.count(ESSENCE) == 0 || (miners_waiting && w.bank.count(ESSENCE) < BANK_DESK_MAX));
     {
         let mut s = sh.lock().unwrap();
         if s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_none() && !in_trade(w) && (exec.busy() || !idle_at_bank) { s.bank_owner = None; }
@@ -763,7 +775,7 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
         Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().unwrap().bank_owner.as_deref() == Some(name)) => {
             let mine = {
                 let mut s = sh.lock().unwrap();
-                if s.bank_owner.is_none() { s.bank_owner = Some(name.into()); s.event(format!("{name}: bank empty; holding the miners' desk")); }
+                if s.bank_owner.is_none() { s.bank_owner = Some(name.into()); let why = if w.bank.count(ESSENCE) == 0 { "bank empty" } else { "miners waiting" }; s.event(format!("{name}: {why}; holding the miners' desk")); }
                 s.bank_owner.as_deref() == Some(name)
             };
             if mine { desk_tick(w, out, sh, tc, Desk::Bank); }
