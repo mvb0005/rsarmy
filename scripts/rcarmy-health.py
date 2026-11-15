@@ -38,8 +38,20 @@ if len(couriers) < 2: alerts.append(f"couriers {len(couriers)}/2")
 notes = lambda b: sum(n for o, n in b.get("inv", []) if o == 1437)
 
 # recent log: ~last 10 minutes at current volume
-with open(os.path.join(TUI, "rcarmy.log"), errors="replace") as f:
-    f.seek(0, 2); f.seek(max(0, f.tell() - 400_000)); log = f.read().splitlines()[-2500:]
+# the log has no timestamps: remember (time, size) samples and read what was appended in the last ~10 min
+logp = os.path.join(TUI, "rcarmy.log")
+statep = os.path.join(TUI, "rcarmy-health.state")
+size = os.path.getsize(logp)
+try: samples = [s for s in json.load(open(statep)) if now - s[0] < 1200 and s[1] <= size]
+except Exception: samples = []
+old = [s for s in samples if now - s[0] >= 600]
+start = old[-1][1] if old else (samples[0][1] if samples else max(0, size - 400_000))
+samples.append([now, size])
+try: json.dump(samples, open(statep, "w"))
+except Exception: pass
+with open(logp, errors="replace") as f:
+    f.seek(start); log = f.read().splitlines()[1:] if start else f.read().splitlines()
+window_min = (now - (old[-1][0] if old else (samples[0][0] if len(samples) > 1 else now - 600))) / 60
 c = collections.Counter()
 fails = collections.Counter()
 for ln in log:
@@ -55,7 +67,7 @@ if c["panic"] > 3: alerts.append(f"{c['panic']} PANIC lines")
 if c["help"]: alerts.append(f"{c['help']} HELP calls")
 if c["danger"] > 40: alerts.append(f"{c['danger']} flee lines (mass flee?)")
 if c["loot"] > 40: alerts.append(f"{c['loot']} loot lines (loot loop?)")
-if c["trades"] < 20: alerts.append(f"only {c['trades']} crafter trades in recent log")
+if window_min >= 3 and c["trades"] < 4 * window_min: alerts.append(f"only {c['trades']} crafter trades in {window_min:.0f} min")
 # Shale's sedridor dialogue is a known long-standing case: reported, not alerted
 known = {"Shale"}
 stuck = [f"{n}×{k}" for n, k in fails.most_common() if k >= 8 and n not in known]
@@ -63,7 +75,7 @@ if stuck: alerts.append("repeated FAILs: " + " ".join(stuck[:6]))
 
 m = st.get("main", {})
 summary = (f"xph10={m.get('xph_10m', 0):.0f} xph60={m.get('xph_60m', 0):.0f} lvl={m.get('level')} online={online}/{len(bots)} "
-           f"trades={c['trades']} xp_quiet={quiet}s couriers=" + ",".join(f"{b['name']}:{notes(b)}" for b in couriers)
+           f"trades={c['trades']}/{window_min:.0f}min xp_quiet={quiet}s couriers=" + ",".join(f"{b['name']}:{notes(b)}" for b in couriers)
            + f" offerX={c['offerx']}")
 if alerts:
     print("ALERT " + summary)
