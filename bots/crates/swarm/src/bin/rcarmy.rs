@@ -227,6 +227,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && !w.has(swarm::ids::AIR_RUNE)
                             && w.bank_seen && w.bank.count(ESSENCE) == 0 && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4 && s.bank_owner.as_deref() != Some(name) => Some(Job::Miner),
                         Job::Runner | Job::Ferry if !tal => Some(Job::Miner),
+                        // short of ferries (the crafter's 8-tick cycle outpaces 18 of them): an empty-handed miner with a talisman ferries
+                        Job::Miner if tal && s.job_count(Job::BankFerry) < s.ferry_target() && w.region() == swarm::world::Region::Surface
+                            && w.inv.count(ESSENCE) == 0 => Some(Job::BankFerry),
                         Job::Miner if s.job_count(Job::Courier) < army::COURIERS && w.region() == swarm::world::Region::Surface
                             && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 6 && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::Courier),
                         Job::BankFerry if !tal && w.region() == swarm::world::Region::Surface && !s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) => Some(Job::Miner),

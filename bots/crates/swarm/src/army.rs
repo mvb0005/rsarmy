@@ -34,7 +34,7 @@ pub const MINER_DELIVER_STARVING: u32 = 81;
 /// note couriers (Varrock east → Falador east): how many; the Falador courier's stock at which the Varrock one sets off
 /// (≈ the walk, ~3 min, at the crafter's ~220/min, plus margin); the least worth a trip; the chunk dealt to each BankFerry
 pub const COURIERS: usize = 2;
-pub const COURIER_LOW: u32 = 800;
+pub const COURIER_LOW: u32 = 1500; // ~4.5 min at 337/min: covers the ~3 min walk
 pub const COURIER_MIN_LOAD: u32 = 270;
 pub const COURIER_CHUNK: u32 = 270;
 /// for the miners' planner: 0 = no couriers (carry notes to Falador), 1 = couriers but none collecting (just bank),
@@ -44,7 +44,7 @@ pub static COURIER_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::Atomic
 pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 20;
+pub const MAX_BANK_FERRIES: usize = 30; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
 /// the only load anyone hands the crafter: a full inventory (28 minus the talisman)
 pub const FULL_LOAD: u32 = 27;
 /// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
