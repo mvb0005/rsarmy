@@ -48,6 +48,9 @@ pub struct World {
     /// last time our hitpoints dropped (a hit landed): tells an untargeted hostile npc apart from one attacking us
     #[serde(skip)]
     pub hurt_at: Option<std::time::Instant>,
+    /// bumped on every P_COUNTDIALOG ("Enter amount"): the answer goes back as RESUME_P_COUNTDIALOG
+    #[serde(default)]
+    pub count_dialog_seq: u64,
     /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
     #[serde(with = "tuple_map")]
     pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
@@ -120,6 +123,7 @@ impl World {
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
             prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
+            prot::server::P_COUNTDIALOG => { self.count_dialog_seq += 1; }
             prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); }
             prot::server::IF_OPENMAIN => { self.main_if = Some(b().g2()); self.side_if = None; }
             prot::server::IF_OPENMAIN_SIDE => { let mut b = b(); self.main_if = Some(b.g2()); self.side_if = Some(b.g2()); if self.main_if == Some(ids::IF_BANK) { self.bank_seen = true; } }
