@@ -726,7 +726,10 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
             }
             if w.has(ESSENCE_NOTE) {
                 if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
-                return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE_NOTE), BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }], timeout: 45 }];
+                let mut ops = vec![BankOp::DepositAll(ESSENCE_NOTE)];
+                if w.has(COINS) { ops.push(BankOp::DepositAll(COINS)); }
+                ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 });
+                return vec![Action::BankOps { booth: FAL_BOOTH, ops, timeout: 45 }];
             }
             if ess >= FULL_LOAD {
                 let mut v = vec![];
@@ -738,7 +741,9 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
                 return v;
             }
             if near_bank {
-                if stock != Some(0) { vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }], timeout: 45 }] }
+                // (a coin stack would take the 28th slot: 26-essence partials, which never leave)
+                if w.has(COINS) { vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(COINS)], timeout: 30 }] }
+                else if stock != Some(0) { vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }], timeout: 45 }] }
                 else { vec![] } // bank_ferry_tick: hold the miners' desk until notes arrive
             } else { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); v }
         }
@@ -755,7 +760,8 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     // waiting for notes: bank empty and less than a full load (a partial load waits here to be topped up)
     // ...or miners are waiting with notes and this ferry's bank isn't full yet. (Only "bank empty" stalled the
     // pipeline: ferries with stock never took deliveries, and 84 miners stood at the desk holding ~23k essence.)
-    let at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && ess < FULL_LOAD && w.bank_seen;
+    // a desk needs a free slot for the notes (Geode029 held it with 28 slots used: every delivery bounced)
+    let at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && ess < FULL_LOAD && w.bank_seen && w.free_slots() >= 1;
     let miners_waiting = at_bank && {
         let s = sh.lock().unwrap();
         s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired).filter_map(|m| s.live.get(&m.name))
