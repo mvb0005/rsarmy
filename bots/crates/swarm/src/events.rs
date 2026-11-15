@@ -15,6 +15,10 @@ pub const NPC_DWARF: u16 = 956;
 pub const NPC_SWARM: u16 = 411;
 /// Triffid (macro_triffidseed / _angry): springs up next to a player and attacks with poison (killed Runelord in the altar)
 pub const NPC_TRIFFIDS: [u16; 2] = [407, 408];
+/// macro_triffidseed ("Strange plant"): harmless; its target picks the fruit (op1) and the event ends. Ignored for
+/// ~54 s it turns into 408 (hostile, poison 10). content: macro_event_triffid.rs2
+pub const NPC_PLANT: u16 = 407;
+pub const OBJ_TRIFFID_FRUIT: u16 = 464;
 pub const NPC_GOLEMS: [u16; 6] = [413, 414, 415, 416, 417, 418];
 pub const NPC_MIME: u16 = 1056;
 pub const IF_MIME_EMOTES: u16 = 6543;
@@ -62,6 +66,9 @@ pub struct EventCtl {
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
+    /// strange plants that answered "It's not here for you." (someone else's event)
+    plant_not_ours: Vec<u16>,
+    plant_try: Option<(u16, Instant)>,
     loot_last: Option<Instant>,
     loot_target: Option<(i32, i32, u16)>,
     pub log: Vec<String>,
@@ -75,11 +82,31 @@ impl EventCtl {
         let said: Vec<(u16, u16, String)> = w.npc_said.drain(..).collect();
         self.talked.retain(|(_, t)| t.elapsed() < Duration::from_secs(30));
         if region != Region::Maze { self.in_maze = false; }
+        // strange plant (triffid event): pick its fruit; that ends the event before it turns hostile
+        for m in w.messages.iter() {
+            if m.contains("not here for you") { if let Some((nid, _)) = self.plant_try { if !self.plant_not_ours.contains(&nid) { self.plant_not_ours.push(nid); } } }
+            if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); self.plant_try = None; }
+        }
+        self.plant_not_ours.retain(|nid| w.npcs.list.iter().any(|n| n.nid == *nid && n.ntype == NPC_PLANT));
+        if !trading {
+            if w.has(OBJ_TRIFFID_FRUIT) {
+                let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != OBJ_TRIFFID_FRUIT).collect();
+                return Some(vec![Action::Drop { keep }]);
+            }
+            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            if let Some(nid) = plant {
+                if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
+                    if self.plant_try.is_none_or(|(n, _)| n != nid) { self.log.push(format!("triffid event: strange plant #{nid} next to us; picking")); }
+                    self.plant_try = Some((nid, Instant::now()));
+                    return Some(vec![Action::OpNpcId { op: 1, nid, until: Cond::Any(vec![Cond::Has(OBJ_TRIFFID_FRUIT), Cond::Msg("not here for you"), Cond::Msg("isn't ready"), Cond::Msg("You pick the fruit")]), timeout: 6 }]);
+                }
+            }
+        }
         // something attacking us, or poisoned in the altar: leave, even mid-trade (a death drops everything we hold)
         // only when it is after *us* (face-entity = our slot): a random-event npc targets one player, and at a busy bank
         // "anything within 3 tiles" scattered ~60 bots for one triffid. No target known yet: only when adjacent.
         let mine = w.pid.map(|p| p + 32768);
-        let hostile = w.npcs.list.iter().find(|n| (NPC_TRIFFIDS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
+        let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
             && w.dist(n.x, n.z) <= 3 && (Some(n.face) == mine || (n.face == 0xffff && w.dist(n.x, n.z) <= 1))).map(|n| (n.x, n.z, n.ntype));
         if hostile.is_some() || (region == Region::AirAltar && w.in_danger() && w.inv.count(crate::ids::AIR_RUNE) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
