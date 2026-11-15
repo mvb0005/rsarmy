@@ -69,6 +69,8 @@ pub struct EventCtl {
     /// strange plants that answered "It's not here for you." (someone else's event)
     plant_not_ours: Vec<u16>,
     plant_try: Option<(u16, Instant)>,
+    /// lost pickaxe: when we started on it (a head we can't reach in 30 s is given up: drop the handle, get a new pickaxe)
+    pickaxe_since: Option<Instant>,
     house_last: Option<Instant>,
     loot_last: Option<Instant>,
     loot_target: Option<(i32, i32, u16)>,
@@ -107,13 +109,18 @@ impl EventCtl {
         // lost pickaxe head: handle off the hand, head off the floor, then use one on the other
         let handle_worn = w.worn.slots.get(WEARPOS_RHAND).copied().flatten().is_some_and(|(o, _)| o == OBJ_PICKAXE_HANDLE);
         let handle_slot = w.inv.first_slot(OBJ_PICKAXE_HANDLE);
+        if !handle_worn && handle_slot.is_none() { self.pickaxe_since = None; }
+        let given_up = self.pickaxe_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(30) && (handle_worn || handle_slot.is_some());
+        if given_up && PICKAXE_HEADS.iter().all(|h| !w.has(*h)) {
+            if let Some(hs) = handle_slot { out.drop_slot(OBJ_PICKAXE_HANDLE, hs); self.log.push("lost pickaxe: head out of reach for 30 s; dropping the handle".into()); self.house_last = Some(Instant::now()); return 1; }
+        }
         if handle_worn || handle_slot.is_some() {
             let head = PICKAXE_HEADS.iter().find_map(|h| w.inv.first_slot(*h).map(|s| (*h, s)));
             match (handle_slot, head) {
                 (Some(hs), Some((h, s))) => { out.op_held_u(h, s, OBJ_PICKAXE_HANDLE, hs); self.log.push("lost pickaxe: head reattached".into()); return done(self); }
                 (None, _) if handle_worn && w.free_slots() > 0 => { out.inv_button(1, OBJ_PICKAXE_HANDLE, WEARPOS_RHAND, crate::ids::COM_WORN); return done(self); }
                 (_, None) => if let Some((x, z, o, _)) = w.nearest_obj(&PICKAXE_HEADS) {
-                    if w.dist(x, z) <= 12 && w.free_slots() > 0 { out.take_obj(x, z, o); return done(self); }
+                    if w.dist(x, z) <= 12 && w.free_slots() > 0 && !given_up { out.take_obj(x, z, o); return done(self); }
                 },
                 _ => {}
             }
