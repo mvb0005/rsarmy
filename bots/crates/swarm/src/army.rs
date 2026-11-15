@@ -138,8 +138,8 @@ pub struct MainStats {
     pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
 }
 
-/// ideal ticks per crafter cycle: land → craft 1, craft → window open 5 (p_delay(3) + ops read the tick after), open → land 3
-pub const IDEAL_CYCLE: u32 = 9;
+/// ideal ticks per crafter cycle: land → craft 1, craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2
+pub const IDEAL_CYCLE: u32 = 8;
 
 impl MainStats {
     /// a load landed (crafter's frame `f`): rate the trade that brought it against the previous landing
@@ -1009,6 +1009,8 @@ pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confi
     requested: Option<Instant>,
     /// offer-X pressed: the count-dialog seq at that moment (answer the next dialog)
     x_seq: Option<u64>,
+    /// desk: accepted with the partner's offer visible (vs a blind accept at window open)
+    offer_acc: bool,
     /// last time a trade window was open: a runner whose essence sits in the offer must not plan an exit
     pub seen: Option<Instant> }
 
@@ -1062,7 +1064,11 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                     else if chunk && w.inv.count(item) > COURIER_CHUNK { out.inv_button(5, item, slot, COM_TRADESIDE_INV); tc.x_seq = Some(w.count_dialog_seq); } // offer-X: answered below
                     else { out.trade_offer_all(item, slot); if desk == Desk::Crafter { tt(sh, "g.offer"); } }
                     // trademain:inv inv_button1 = remove 1 (trade.rs2 @removefromtrade); same tick as the offer
-                    for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}")); } }
+                    for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}"));
+                    // crafter desk: accept in the same packet batch (read after the offer in the same tick): with the crafter's
+                    // accept-at-open, the confirm screen can open the very tick after the window did
+                    if desk == Desk::Crafter && tc.x_seq.is_none() { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tt(sh, "g.accept"); }
+                } }
             } else if !tc.accepted_main || tc.due(3000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); dbg("accept"); if desk == Desk::Crafter { tt(sh, "g.accept"); } }
             // offer-X: the server asked "Enter amount" (P_COUNTDIALOG) since we pressed it
             if let Some(seq) = tc.x_seq { if w.count_dialog_seq > seq { out.resume_count(COURIER_CHUNK as i32); tc.x_seq = None; dbg(&format!("offer-X {COURIER_CHUNK}")); } }
@@ -1259,12 +1265,16 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         }
         Some(IF_TRADEMAIN) => {
             if desk == Desk::Crafter { tt(sh, "c.open"); if w.trade_other.count(desk_item(desk)) > 0 { tt(sh, "c.offerseen"); } let mut s = sh.lock().unwrap(); if s.main.f_open.is_none() && s.main.f_xp.is_some() { s.main.f_open = Some(w.frames); } }
-            if w.trade_other.count(desk_item(desk)) > 0 && (!tc.accepted_main || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
+            // crafter: accept the moment the window opens. The giver's offer + accept arrive in the same tick; if its packets are
+            // read before ours (login order) the confirm screen opens a tick sooner. If ours went first, the offer reset it:
+            // accept again on the first frame that shows the offer.
+            if desk == Desk::Crafter && !tc.accepted_main && w.trade_other.count(desk_item(desk)) == 0 { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); tt(sh, "c.blind"); }
+            else if w.trade_other.count(desk_item(desk)) > 0 && (!tc.offer_acc || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.offer_acc = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
             // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
         Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.confirm"); } } }
         _ => {
-            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
+            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None; tc.offer_acc = false;
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
             // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
