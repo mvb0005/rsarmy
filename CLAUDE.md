@@ -121,6 +121,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `checkpoint` | close out work: verify, roadmap, ADR, TUI card, MTG check, commit |
 | `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
 | `rc-army` | run / monitor / tune / debug the runecrafting bot army (`scripts/rcarmy.sh`, TUI `r` view, failure catalog) |
+| `tick-perfect` | minimize the server ticks of any bot interaction: engine tick order, delays, dropped ops, login order, frame-counted timing, TT traces + RATE lines |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl
 and docker commands that could reach the MTG profile. Add the explicit target; don't work around the hook. Tests:

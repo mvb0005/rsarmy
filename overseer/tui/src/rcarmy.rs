@@ -128,9 +128,19 @@ impl RcView {
                 Span::raw(format!("  {} 10m  {} 60m", fmt_n(m["xph_10m"].as_f64().unwrap_or(0.0)), fmt_n(m["xph_60m"].as_f64().unwrap_or(0.0))))]),
             Line::from(vec![label("since start"), Span::raw(format!("{} xp/h, +{} xp", fmt_n(m["xph_total"].as_f64().unwrap_or(0.0)), fmt_n(m["xp_gained"].as_f64().unwrap_or(0.0))))]),
             Line::from(vec![label("air runes"), val(fmt_n(m["runes"].as_f64().unwrap_or(0.0)), Color::Cyan), Span::raw(format!("   crafts {}  ess {}", m["crafts"], m["ess_crafted"]))]),
+            {
+                // per-trade tick rating (rcarmy RATE): averages over the last 50 trades + the last few cycles
+                let t = &m["trades"]; let a = &t["avg50"]; let ideal = t["ideal_cycle"].as_f64().unwrap_or(9.0);
+                let cyc = a["cycle"].as_f64().unwrap_or(0.0);
+                let c = if a["n"].as_u64().unwrap_or(0) == 0 { Color::DarkGray } else if cyc <= ideal + 0.5 { Color::Green } else if cyc <= ideal * 1.3 { Color::Yellow } else { Color::Red };
+                let last: Vec<String> = t["last"].as_array().map(|v| v.iter().take(8).map(|x| x["cycle"].to_string()).collect()).unwrap_or_default();
+                Line::from(vec![label("trade ticks"), val(format!("{cyc:.1}"), c),
+                    Span::raw(format!(" cycle (ideal {ideal:.0}) · open {:.1} close {:.1} craft {:.1} · {:.0} ess", a["open"].as_f64().unwrap_or(0.0), a["close"].as_f64().unwrap_or(0.0), a["craft"].as_f64().unwrap_or(0.0), a["ess"].as_f64().unwrap_or(0.0))),
+                    Span::styled(format!("  last {}", last.join(" ")), Style::default().fg(Color::DarkGray))])
+            },
             Line::from(vec![label("total xp"), Span::raw(fmt_n(xp as f64)), Span::styled(format!("   up {}h{:02}m{}", up / 3600, (up / 60) % 60, if stale { "  STALE" } else { "" }), Style::default().fg(if stale { Color::Red } else { Color::DarkGray }))]),
         ];
-        let left = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(8), Constraint::Min(5)]).split(top[0]);
+        let left = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(9), Constraint::Min(5)]).split(top[0]);
         let mp = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(5), Constraint::Length(1)]).split(inner(left[0]));
         f.render_widget(panel("Main account", Color::Magenta), left[0]);
         self.draw_mining(f, left[1], &d["mining"]);

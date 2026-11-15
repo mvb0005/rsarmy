@@ -1,0 +1,90 @@
+---
+name: tick-perfect
+description: Analyze and minimize the server ticks any bot interaction takes (trades, crafting, ops on players/locs/npcs, banking, dialogs, shops) by reasoning from the engine's tick order and measuring per-tick timelines. Use it whenever the user says a bot "feels slow", "waits too long", "wastes ticks", asks for "tick perfect"/"tick manipulation"/"frame perfect", wants an interaction rated or timed, or before writing any new multi-step bot interaction (design it tick-exact from the start). Also use when xp/h is below the computed ceiling.
+---
+
+# Tick-perfect bot interactions
+
+The server runs one tick every 600 ms. Every bot interaction is a chain of packets, and each link can cost a whole
+tick. The method: **derive the minimum from the engine, measure the real timeline per tick, close the gap one link at
+a time, and rate every interaction so regressions show up.** Worked example (2026-11-15): crafter trade cycle 13–15 → 8 ticks
+(~190 → ~337 essence/min capacity), commits `632a714`, `751c472` on `supply-tuning`.
+
+## 1. The engine tick order (rev 274; re-verify in source before relying on it)
+`server/engine/src/engine/World.ts` (cycle) → `processClientsIn` → npcs → `processPlayers` → outputs:
+1. **Read every player's packets** (`processClientsIn`). Button handlers (`IF_BUTTON`, `INV_BUTTON*`: offer, accept,
+   confirm, bank ops) **run immediately here**. Ops (`OPPLAYER*`, `OPLOC*`, `OPNPC*`) only *set an interaction*.
+2. NPCs.
+3. **Players, in `playerLoop` order** (`processPlayers`): clear a finished delay, resume scripts, queues, timers,
+   then `processInteraction` (the op's script runs here, if `canAccess()` = not protected and not busy).
+4. Each client gets one frame (one `PLAYER_INFO`) with the results.
+
+Consequences that cost us ticks:
+- **A bot reacts at best one tick later**: it sees tick T's result in frame T, and its reply is read at T+1.
+- **Buttons in the same batch run in order** within step 1, so "offer then accept" in one batch both count in one tick.
+- **`playerLoop` order = login order** when bots share an IP (one hash bucket, appended on login:
+  `World.ts` ~line 920). Whose packets are read first in step 1, and whose op runs first in step 3, depends on who
+  logged in later. Design so **both orders work**, or check which order you're in; a relog can flip it.
+- **`p_delay(n)`** (`engine/script/handlers/PlayerOps.ts`): `delayedUntil = tick + 1 + n`; the delay is cleared in
+  step 3 of that tick, *after* packets were read. **Ops sent while delayed are dropped**
+  (`network/game/client/handler/OpPlayerHandler.ts`: `if (player.delayed) return false`). They aren't queued.
+  So after a delay starting in tick C, the first op that counts is read in tick **C+n+2**. Send it on frame C+n+1.
+- **`busy()` = delayed or a modal open** (`Player.ts`). Scripts that check `.busy` (the trade request in
+  `server/content/scripts/interface_trade/scripts/trade.rs2`) answer "is busy at the moment" and the op is gone.
+- An interaction kept pending while *not* delayed survives (`processInteraction` only clears it on validation failure).
+- Read the content script for each step: `p_delay`, `.busy` checks, and status resets (e.g. any offer change resets
+  both trade accepts in `trade.rs2`; the craft ends with `p_delay(3)` in `skill_runecraft/scripts/runecraft.rs2`).
+
+## 2. Derive the ideal timeline first
+Write the chain as a table: tick, what is read/run, and why it can't be earlier. Count from the event that starts
+the cycle. Crafter cycle (tick 0 = load lands):
+
+| tick | event |
+|---|---|
+| 0 | both confirms read in step 1 → essence moves, windows close |
+| 1 | altar click (sent on frame 0) runs in step 3 → xp, `p_delay(3)` |
+| 2–5 | delayed; 5 is lost because the delay clears after packets were read |
+| 6 | both sides' trade requests (sent on frame 5) read → second op processed opens the window |
+| 7 | giver's offer+accept and crafter's accept (sent at window open) read → confirm screen |
+| 8 | both confirms → next tick 0 |
+
+Anything above the ideal is a link to fix. Anything needing a content/engine change (e.g. removing the craft delay)
+is a **cheat: ask the user first**.
+
+## 3. Measure: per-tick timeline and ratings
+- **Count frames, not milliseconds.** `World.frames` (`bots/crates/swarm/src/world.rs`) increments per
+  `PLAYER_INFO` = one per server tick. Wall-clock thresholds slip a tick on frame jitter (a 2100 ms threshold fired a
+  tick early ~1 in 4 cycles, 2026-11-15). Use frames within one session. Across sessions, use wall time from a shared
+  `Instant` with a half-tick margin, and make a late send harmless.
+- **Timeline trace** (`army::tt(sh, "label")`, `army::tt_land`): first occurrence of each event, in ms after cycle start,
+  logged as `TT <bot>: cycle N ms (~T ticks): c.click 0 · c.xp 601 · g.req 2982 …` (`c.` = desk/crafter side, `g.` = giver).
+  Add `tt` calls at every send and every observed state change of a new interaction before optimizing it.
+- **Ratings** (`MainStats::rate_landing`): one `RATE <partner>: 27 ess · craft 1t · open 5t · close 2t · cycle 8t (100%)`
+  line per trade, from the crafter's own frame clock. Rolling averages are in `.tui/rcarmy.json` under
+  `main.trades`, and in the TUI "trade ticks" line. Give every new interaction type a RATE line.
+- Collect after a hot reload (`scripts/rcarmy.sh reload`; bots stay logged in):
+  ```bash
+  timeout 100 tail -n0 -f .tui/rcarmy.log | grep --line-buffered -E "RATE |TT " > /tmp/x.log
+  grep RATE /tmp/x.log | sed -E 's/.*open ([0-9]+)t · close ([0-9]+)t · cycle ([0-9]+)t.*/open \1 close \2 cycle \3/' | sort | uniq -c
+  ```
+  Success signal: the most common bucket equals the ideal. Long outliers with late `g.req`/`c.req` mean the partner
+  wasn't there yet (supply-bound), not a timing bug.
+
+## 4. Fix patterns that worked (and the bugs behind them)
+- **Act on the frame the state lands, even if the client still shows the old UI.** Essence arriving means the trade
+  completed. The confirm window's close came a frame later, so `in_trade()` blocked the instant craft click for 2 extra ticks.
+- **Time a request to the first tick the target is free**, and **send from both sides at once**: whichever op runs
+  second opens the window, in either login order. Bounces ("busy") are retried on the very next frame, not after 1.2 s.
+- **Batch packets that may share a tick**: offer + accept together; the crafter accepts blind at window open. If its
+  accept is read before the offer, the offer resets it, so re-accept on the first frame that shows the offer.
+- **One op per side.** A second pending op after a window opened makes that player walk and closes the trade
+  ("Other player declined trade"). Never send an op on a non-adjacent player from a bot that must not move.
+- **Think on frame arrival** (`think.reset_immediately()` in `bin/rcarmy.rs`), not on a timer: a 300 ms think
+  loop alone adds up to half a tick per link.
+
+## 5. Pitfalls
+- A dropped op is silent: no message, nothing. Only the trace shows it (a `c.req` with no window after it).
+- `p_delay` arithmetic is off by one if you count from the frame where you *sent* the click. Count from the frame
+  where its effect (xp) appears.
+- Hot reload resets in-memory timing state. Ignore the first cycle after a reload.
+- Verify every engine claim above in source when the engine is updated (`git -C server/engine log`), since upstream moves.

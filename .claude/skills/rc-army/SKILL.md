@@ -66,7 +66,7 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | login code 5 / 8 loops | old session still timing out / world reconnecting to login | transient: retry; avoid hard kills |
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
 
-## Random events (all of rev 274's that can reach us; content `scripts/macro events/`)
+## Random events (all of rev 274's that can reach us; content dir "macro events" under server/content/scripts)
 | Event | Handling |
 |---|---|
 | Old Man gift / Genie / Drunken dwarf | talk when it says our name; gift junk (kebab, spinach roll, casket, beer) dropped; genie lamp rubbed → Runecraft (Runelord) / Mining |
@@ -82,6 +82,22 @@ Not reachable for us: fishing, woodcutting, thieving, prayer events, and mining 
 - **Hauler** (runner without a talisman after the quest): mine → walk → stand on (2984,3288) → trade the Ferry.
 - **Ferry** (auto-appointed talisman holder once ≥ 2 haulers exist): waits on (2983,3288), takes a hauler's 27,
   goes in, trades the crafter, exits. One ferry handled 13 loads in 8 min with 12 haulers queued (2026-11-14).
+
+## Fleet-wide event ownership (2026-11-15)
+Every random event belongs to one player, so `army::events_observe` keeps a shared registry (`Shared.rand_events`, nid →
+owner; `rand_events` in the status json). Every bot reports the event npcs it sees each think. The owner is pinned by
+whoever can tell first: the npc faces a player's slot (swarm/golem/triffid/genie), calls a bot's name (longest match:
+"Ora Jet" contains "Jet"), or the owner claims it (talked / picked the fruit). `EventCtl::interrupt` never flees from or
+picks another bot's event. Strange plants have no face or name, so they're tried one bot at a time, closest first and the
+crafter last. A "not here for you" answer marks that bot fleet-wide, and after 20 s anyone may try. Log: `event owner: …`.
+Before this, 108 bots fled one swarm, and 13 bots queued to pick one plant.
+
+## Names and the family tree
+Founders are the mineral names (`BASE_NAMES`). Every later bot is a founder's child, "<Given> <Founder>" (≤ 12 chars,
+`family_names()` in army.rs). `scripts/rcarmy-family.py [Founder]` prints the tree with jobs. Renaming a live account goes through
+the in-army queue (`plan_renames`/`rename_step`: park → logout → `scripts/rcarmy-rename.sh old new` renames `account.username`
+plus the login server's `data/players/main/<safe>.sav` → relog). One bot at a time, ~15 s each, never the crafter. Everything
+else in the DB is keyed by account id. The 62 GeodeNNN accounts were renamed this way (2026-11-15).
 
 ## Changing things safely
 - New place to walk: add a route to `bots/tools/gen-routes.mts` (`ROUTES`, and `APPROACH` for any loc you op), run

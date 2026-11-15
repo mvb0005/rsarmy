@@ -17,7 +17,9 @@ use crate::world::{Region, World};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, carries haulers' essence in to the crafter */ Ferry,
     /** bank pipeline: mines via Aubury, banks at Varrock east; carries notes to the bank desk at Falador east */ Miner,
-    /** bank pipeline: talisman holder looping Falador east bank ↔ ruins; takes miners' notes when its bank is empty */ BankFerry }
+    /** bank pipeline: talisman holder looping Falador east bank ↔ ruins; takes miners' notes when its bank is empty */ BankFerry,
+    /** bank pipeline: note courier. Collects miners' notes at Varrock east, carries them to Falador east when the
+     *  Falador courier runs low; the Falador courier hands them to BankFerries in chunks */ Courier }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
 pub const VAR_BANK: (i32, i32) = (3253, 3420);
@@ -29,11 +31,26 @@ const AUBURY_AREA: (i32, i32) = (3253, 3405);
 /// is starving (holding the desk with an empty bank). Set by the crafter's session each think.
 pub const MINER_DELIVER: u32 = 270;
 pub const MINER_DELIVER_STARVING: u32 = 81;
+/// note couriers (Varrock east → Falador east): how many; the Falador courier's stock at which the Varrock one sets off
+/// (≈ the walk, ~3 min, at the crafter's ~220/min, plus margin); the least worth a trip; the chunk dealt to each BankFerry
+pub const COURIERS: usize = 2;
+pub const COURIER_LOW: u32 = 1500; // ~4.5 min at 337/min: covers the ~3 min walk
+pub const COURIER_MIN_LOAD: u32 = 270;
+pub const COURIER_CHUNK: u32 = 270;
+/// for the miners' planner: 0 = no couriers (carry notes to Falador), 1 = couriers but none collecting (just bank),
+/// 2 = a courier collects at Varrock east (hand it the notes there)
+pub static COURIER_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// courier goals for the planner: 0 = collect at Varrock, 1 = carry to Falador, 2 = Falador courier
+pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 20;
+pub const MAX_BANK_FERRIES: usize = 30; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
 /// the only load anyone hands the crafter: a full inventory (28 minus the talisman)
 pub const FULL_LOAD: u32 = 27;
+/// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
+pub const DELAY_OVER_MS: u64 = 2100;
+/// a full load: 27 essence, or every slot taken (a spare talisman leaves room for 26)
+pub fn full_load(w: &World) -> bool { let e = w.inv.count(ESSENCE); e >= FULL_LOAD || (e > 0 && w.free_slots() == 0) }
 /// mule: once the crafter holds this many runes, its next bank-ferry trade hands the whole stack over (the ferry banks
 /// it at Falador east). The crafter itself only leaves to bank in an emergency (poisoned / attacked with runes).
 pub const MULE_AT: u32 = 100_000;
@@ -44,10 +61,12 @@ pub const FERRY_SPOT: (i32, i32) = (2983, 3288);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty bank takes miners' notes */ Bank,
     /** outside the ruins: the crafter, thrown out without its talisman, takes one from a ferry */ Rescue,
-    /** outside the ruins: the rescue donor gets its talisman back from a ferry the crafter passed it to */ Return }
+    /** outside the ruins: the rescue donor gets its talisman back from a ferry the crafter passed it to */ Return,
+    /** Varrock east bank: the collecting courier takes miners' notes */ Varrock,
+    /** Falador east bank: the arriving courier hands its notes to the Falador courier */ Courier }
 
 /// what a desk's partners hand over
-pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank => ESSENCE_NOTE, Desk::Rescue | Desk::Return => AIR_TALISMAN, _ => ESSENCE } }
+pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => AIR_TALISMAN, _ => ESSENCE } }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -107,6 +126,36 @@ pub struct MainStats {
     pub craft_lat_ms: VecDeque<u32>,
     #[serde(skip)]
     pub samples: VecDeque<(u64, u32)>, // (epoch s, xp) every ~5 s
+    /// crafter's own tick clock (World.frames) at: the last load landing, its craft's xp, the next window opening
+    #[serde(skip)]
+    pub f_land: Option<u64>,
+    #[serde(skip)]
+    pub f_xp: Option<u64>,
+    #[serde(skip)]
+    pub f_open: Option<u64>,
+    /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
+    #[serde(skip)]
+    pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
+}
+
+/// ideal ticks per crafter cycle: land → craft 1, craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2
+pub const IDEAL_CYCLE: u32 = 8;
+
+impl MainStats {
+    /// a load landed (crafter's frame `f`): rate the trade that brought it against the previous landing
+    pub fn rate_landing(&mut self, partner: &str, ess: u32, f: u64) -> Option<String> {
+        let line = match (self.f_land, self.f_xp, self.f_open) {
+            (Some(l), Some(x), Some(o)) if l < x && x < o && o < f => {
+                let (craft, open, close, cycle) = ((x - l) as u32, (o - x) as u32, (f - o) as u32, (f - l) as u32);
+                self.rates.push_back((partner.to_string(), ess, craft, open, close, cycle));
+                if self.rates.len() > 200 { self.rates.pop_front(); }
+                Some(format!("RATE {partner}: {ess} ess · craft {craft}t · open {open}t · close {close}t · cycle {cycle}t ({}%)", IDEAL_CYCLE * 100 / cycle.max(1)))
+            }
+            _ => None,
+        };
+        self.f_land = Some(f); self.f_xp = None; self.f_open = None;
+        line
+    }
 }
 
 #[derive(Default)]
@@ -161,6 +210,20 @@ pub struct Shared {
     pub snaps: Vec<serde_json::Value>,
     /// the BankFerry currently holding the Falador bank desk
     pub bank_owner: Option<String>,
+    /// couriers: the one collecting at Varrock east, the one distributing at Falador east, the one on its way there
+    pub var_owner: Option<String>,
+    pub fal_courier: Option<String>,
+    pub courier_transit: Option<String>,
+    pub var_q: TradeQ,
+    /// tick trace of the current crafter cycle: (event, when), first occurrence only; t0 = the previous load landing
+    pub tt: Vec<(&'static str, Instant)>,
+    pub tt_t0: Option<Instant>,
+    pub courier_q: TradeQ,
+    /// account renames still to do (old → new) and the one in progress (logging out since)
+    pub rename_q: VecDeque<(String, String)>,
+    /// fleet-wide random events: event npc nid (server-global) → who it belongs to (events_observe)
+    pub rand_events: HashMap<u16, RandEvent>,
+    pub renaming: Option<(String, String, Instant)>,
     pub events: VecDeque<String>,
     pub roster_path: String,
     /// crafter xp samples, appended every 5 s and reloaded at start: xp/h survives army restarts
@@ -204,9 +267,9 @@ impl Shared {
     }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
     pub fn ferry(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Ferry) }
-    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q } }
+    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q } }
     pub fn desk_owner(&self, d: Desk) -> Option<String> {
-        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()) }
+        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone() }
     }
     pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
@@ -230,6 +293,7 @@ impl Shared {
         m.retired = true;
         let fresh = self.enlist();
         if self.bank_owner.as_deref() == Some(name) { self.bank_owner = None; }
+        for r in [&mut self.var_owner, &mut self.fal_courier, &mut self.courier_transit] { if r.as_deref() == Some(name) { *r = None; } }
         self.parked.remove(name);
         self.save_roster();
         self.event(format!("{name}: recycled ({why}); enlisting {fresh}"));
@@ -338,14 +402,28 @@ impl Shared {
                 "paused": self.paused.contains(&m.name) })
         }).collect();
         let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
+        let rand_json: Vec<serde_json::Value> = self.rand_events.iter().map(|(nid, e)| serde_json::json!({
+            "nid": nid, "type": e.ntype, "owner": e.owner, "how": e.how, "pos": [e.pos.0, e.pos.1], "trying": e.trying.as_ref().map(|t| t.0.clone()), "not_owners": e.not_owners.len(), "age_s": e.first.elapsed().as_secs() })).collect();
+        let trades_json = {
+            let r = &self.main.rates;
+            let v: Vec<&(String, u32, u32, u32, u32, u32)> = r.iter().rev().take(50).collect();
+            let n = v.len().max(1) as f32;
+            let avg = |f: fn(&(String, u32, u32, u32, u32, u32)) -> u32| v.iter().map(|x| f(x) as f32).sum::<f32>() / n;
+            serde_json::json!({
+                "ideal_cycle": IDEAL_CYCLE,
+                "last": r.iter().rev().take(20).map(|x| serde_json::json!({"from": x.0, "ess": x.1, "craft": x.2, "open": x.3, "close": x.4, "cycle": x.5})).collect::<Vec<_>>(),
+                "avg50": {"n": v.len(), "ess": avg(|x| x.1), "craft": avg(|x| x.2), "open": avg(|x| x.3), "close": avg(|x| x.4), "cycle": avg(|x| x.5)},
+            })
+        };
         serde_json::json!({
-            "updated": now, "started": self.started,
+            "updated": now, "started": self.started, "rand_events": rand_json,
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
                       "xph_total": if total_h > 0.0 { (gained as f64 / total_h).round() } else { 0.0 },
                       "xp_per_min_30": spark,
-                      "craft_latency_ms": craft_lat },
+                      "craft_latency_ms": craft_lat,
+                      "trades": trades_json },
             "ess_flow": {
                 // last 30 minutes, oldest first (a minute with no activity is 0)
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
@@ -523,7 +601,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         }
         Job::Miner if m.stage == stage::DONE && w.has_pickaxe() => miner_plan(w, rt),
         Job::BankFerry if m.stage == stage::DONE && w.has(AIR_TALISMAN) => bank_ferry_plan(w, rt),
-        Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry => {
+        Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
+        Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
             let sed2 = || sedridor_talk(vec![], Cond::All(vec![Cond::Lacks(RESEARCH_NOTES), Cond::Has(AIR_TALISMAN)]));
@@ -585,7 +664,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                         if w.dist(3231, 3204) > 10 {
                             if on_route(rt, "draynor_bank_to_bob", w, 25) { v.push(Action::Route("draynor_bank_to_bob".into())); }
                             else if w.dist(3210, 3246) <= 25 { v.push(Action::Route("general_store_to_bob".into())); }
-                            else { v.push(Action::WalkNear(3231, 3204, 3)); }
+                            // anywhere else (e.g. Varrock, ~200 tiles: past the server's 104-tile pathfinding): tower → store → Bob
+                            else {
+                                if !on_route(rt, "tower_to_general_store", w, 25) { v.extend(to_tower(w, rt)); }
+                                v.push(Action::Route("tower_to_general_store".into()));
+                                v.push(Action::Route("general_store_to_bob".into()));
+                            }
                         }
                         v.push(Action::Shop { npc: NPC_BOB, sell: vec![], buy: Some((BRONZE_PICKAXE, 0)), until: Cond::Has(BRONZE_PICKAXE), timeout: 60 });
                         v
@@ -684,16 +768,24 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
         Region::AirAltar => vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)],
         Region::Surface if in_trade(w) => vec![],
         Region::Surface => {
+            let courier = COURIER_MODE.load(std::sync::atomic::Ordering::Relaxed);
             if w.has(ESSENCE_NOTE) {
-                if w.dist(FAL_BANK.0, FAL_BANK.1) <= 3 { return vec![]; } // the session's trade hook hands them over
-                let mut v = to_falador_bank(w, rt);
-                v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1));
-                return v;
+                // couriers on duty: miners never walk to Falador (one already close finishes its delivery there)
+                if courier == 0 || w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 {
+                    if w.dist(FAL_BANK.0, FAL_BANK.1) <= 3 { return vec![]; } // the session's trade hook hands them over
+                    let mut v = to_falador_bank(w, rt);
+                    v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1));
+                    return v;
+                }
+                if w.dist(VAR_BANK.0, VAR_BANK.1) > 3 { let mut v = to_varrock_bank(w, rt); v.push(Action::WalkNear(VAR_BANK.0, VAR_BANK.1, 1)); return v; }
+                if courier == 2 { return vec![]; } // the session's trade hook hands them to the Varrock courier
+                return vec![Action::BankOps { booth: VAR_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE_NOTE)], timeout: 30 }]; // courier away: bank them
             }
             if w.has(ESSENCE) {
                 let mut v = to_varrock_bank(w, rt);
-                v.push(Action::BankOps { booth: VAR_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE), BankOp::DepositAll(AIR_RUNE),
-                    BankOp::Withdraw { obj: ESSENCE, got: ESSENCE_NOTE, noted: true, min: DELIVER_MIN.load(std::sync::atomic::Ordering::Relaxed) }], timeout: 45 });
+                let mut ops = vec![BankOp::DepositAll(ESSENCE), BankOp::DepositAll(AIR_RUNE)];
+                if courier != 1 { ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE_NOTE, noted: true, min: DELIVER_MIN.load(std::sync::atomic::Ordering::Relaxed) }); }
+                v.push(Action::BankOps { booth: VAR_BOOTH, ops, timeout: 45 });
                 return v;
             }
             if w.dist(AUBURY_AREA.0, AUBURY_AREA.1) <= 25 {
@@ -711,7 +803,7 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
 fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
     let ess = w.inv.count(ESSENCE);
     match w.region() {
-        Region::AirAltar => if ess >= FULL_LOAD || in_trade(w) { vec![] } else { vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)] },
+        Region::AirAltar => if full_load(w) || in_trade(w) { vec![] } else { vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)] },
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),
         Region::Surface if in_trade(w) => vec![],
@@ -731,7 +823,8 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
                 ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 });
                 return vec![Action::BankOps { booth: FAL_BOOTH, ops, timeout: 45 }];
             }
-            if ess >= FULL_LOAD {
+            // (a full inventory is a full load: a spare talisman, e.g. one passed back after a rescue, leaves room for 26)
+            if full_load(w) {
                 let mut v = vec![];
                 if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 {
                     if w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 || on_route(rt, "falador_bank_to_air_ruins", w, 25) { v.push(Action::Route("falador_bank_to_air_ruins".into())); }
@@ -756,19 +849,23 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
 const BANK_DESK_MAX: u32 = 2000;
 
 pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, tr: &mut TradeCtl) {
-    let ess = w.inv.count(ESSENCE);
+    // (ess: see full_load)
     // waiting for notes: bank empty and less than a full load (a partial load waits here to be topped up)
     // ...or miners are waiting with notes and this ferry's bank isn't full yet. (Only "bank empty" stalled the
     // pipeline: ferries with stock never took deliveries, and 84 miners stood at the desk holding ~23k essence.)
     // a desk needs a free slot for the notes (Geode029 held it with 28 slots used: every delivery bounced)
-    let at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && ess < FULL_LOAD && w.bank_seen && w.free_slots() >= 1;
+    let at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && !full_load(w) && w.bank_seen && w.free_slots() >= 1;
     let miners_waiting = at_bank && {
         let s = sh.lock().unwrap();
         s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired).filter_map(|m| s.live.get(&m.name))
             .any(|l| l.online && l.region == "Surface" && l.inv.iter().any(|(o, _)| *o == ESSENCE_NOTE)
                 && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4))
     };
-    let idle_at_bank = at_bank && (w.bank.count(ESSENCE) == 0 || (miners_waiting && w.bank.count(ESSENCE) < BANK_DESK_MAX));
+    // the Falador courier, holding notes, deals them out a chunk at a time: only to ferries short of a chunk
+    let courier_waiting = at_bank && { let s = sh.lock().unwrap(); s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
+        && l.inv.iter().any(|(o, n)| *o == ESSENCE_NOTE && *n > 0) && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4)) };
+    let idle_at_bank = at_bank && (w.bank.count(ESSENCE) == 0 || (miners_waiting && w.bank.count(ESSENCE) < BANK_DESK_MAX)
+        || (courier_waiting && w.bank.count(ESSENCE) < COURIER_CHUNK));
     {
         let mut s = sh.lock().unwrap();
         if s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_none() && !in_trade(w) && (exec.busy() || !idle_at_bank) { s.bank_owner = None; }
@@ -776,7 +873,7 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     if exec.busy() { return; }
     match w.region() {
         Region::AirAltar => {
-            if ess >= FULL_LOAD || in_trade(w) || tr.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { runner_trade(name, w, out, sh, tr, Desk::Crafter); }
+            if full_load(w) || in_trade(w) || tr.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { runner_trade(name, w, out, sh, tr, Desk::Crafter); }
         }
         Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().unwrap().bank_owner.as_deref() == Some(name)) => {
             let mine = {
@@ -917,6 +1014,10 @@ pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confi
     turn: bool, offered: Option<Instant>, moved: Option<Instant>,
     /// giver at the crafter desk: when we sent our request
     requested: Option<Instant>,
+    /// offer-X pressed: the count-dialog seq at that moment (answer the next dialog)
+    x_seq: Option<u64>,
+    /// desk: accepted with the partner's offer visible (vs a blind accept at window open)
+    offer_acc: bool,
     /// last time a trade window was open: a runner whose essence sits in the offer must not plan an exit
     pub seen: Option<Instant> }
 
@@ -930,7 +1031,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     // only queue with something to hand over (right after our trade the role loop still calls us for a few seconds:
     // re-queueing empty-handed would make the desk wait 12 s on a partner who never asks)
     // the crafter only ever gets full loads (one trade = one craft = 27 essence)
-    let holding = w.inv.count(desk_item(desk)) >= if desk == Desk::Crafter { FULL_LOAD } else { 1 };
+    let holding = if desk == Desk::Crafter { full_load(w) } else { w.inv.count(desk_item(desk)) >= 1 };
     if holding && !q.queue.contains(&name.to_string()) && q.current.as_deref() != Some(name) { q.queue.push_back(name.into()); }
     if q.current.as_deref() != Some(name) {
         tc.turn = false;
@@ -949,6 +1050,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let owner = s.desk_owner(desk).unwrap_or_default();
     let Some(main_pid) = s.live.get(&owner).and_then(|l| l.pid) else { return };
     // the crafter's free slots: 28 minus its talisman and rune stack (offer-all, then take back the surplus in the same tick)
+    let chunk = desk == Desk::Bank && s.roster.iter().any(|m| m.name == name && m.job == Job::Courier);
     let fits = if desk == Desk::Crafter { s.live.get(&owner).map(|l| 28u32.saturating_sub(l.inv.len() as u32)).unwrap_or(27) } else { u32::MAX };
     drop(s);
     // a 28-essence hauler can't fit a ferry holding its talisman ("not enough inventory space"): drop one first
@@ -961,15 +1063,24 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
         // react on the first think after the window changes (offer, accept and confirm can each land on the next tick)
         Some(IF_TRADEMAIN) => {
             tc.seen = Some(Instant::now());
+            if desk == Desk::Crafter { tt(sh, "g.open"); }
             let item = desk_item(desk);
             if w.trade_mine.count(item) == 0 {
                 if tc.offered.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { if let Some(slot) = w.inv.first_slot(item) {
-                    if desk == Desk::Return { out.inv_button(1, item, slot, COM_TRADESIDE_INV); } else { out.trade_offer_all(item, slot); }
+                    if desk == Desk::Return { out.inv_button(1, item, slot, COM_TRADESIDE_INV); }
+                    else if chunk && w.inv.count(item) > COURIER_CHUNK { out.inv_button(5, item, slot, COM_TRADESIDE_INV); tc.x_seq = Some(w.count_dialog_seq); } // offer-X: answered below
+                    else { out.trade_offer_all(item, slot); if desk == Desk::Crafter { tt(sh, "g.offer"); } }
                     // trademain:inv inv_button1 = remove 1 (trade.rs2 @removefromtrade); same tick as the offer
-                    for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}")); } }
-            } else if !tc.accepted_main || tc.due(3000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); dbg("accept"); }
+                    for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}"));
+                    // crafter desk: accept in the same packet batch (read after the offer in the same tick): with the crafter's
+                    // accept-at-open, the confirm screen can open the very tick after the window did
+                    if desk == Desk::Crafter && tc.x_seq.is_none() { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tt(sh, "g.accept"); }
+                } }
+            } else if !tc.accepted_main || tc.due(3000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); dbg("accept"); if desk == Desk::Crafter { tt(sh, "g.accept"); } }
+            // offer-X: the server asked "Enter amount" (P_COUNTDIALOG) since we pressed it
+            if let Some(seq) = tc.x_seq { if w.count_dialog_seq > seq { out.resume_count(COURIER_CHUNK as i32); tc.x_seq = None; dbg(&format!("offer-X {COURIER_CHUNK}")); } }
         }
-        Some(IF_TRADECONFIRM) => { tc.seen = Some(Instant::now()); if !tc.accepted_confirm || tc.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); dbg("confirm"); } }
+        Some(IF_TRADECONFIRM) => { tc.seen = Some(Instant::now()); if !tc.accepted_confirm || tc.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); dbg("confirm"); if desk == Desk::Crafter { tt(sh, "g.confirm"); } } }
         other => {
             if other.is_some() && tc.due(3000) { dbg("unexpected interface open"); }
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
@@ -987,11 +1098,14 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                         return;
                     }
                 }
-                let delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
+                // craft seen in frame C; p_delay(3) frees the crafter during tick C+4's player loop, and ops sent while it is
+                // delayed are dropped: send on frame C+4 (≥ 2.1 s after the xp frame) so it is read at C+5
+                let delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(DELAY_OVER_MS));
                 let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
                 let bounced = w.msg_since(tc.req_seq, "is busy at the moment");
-                let retry = match tc.requested { None => true, Some(t) => if bounced { t.elapsed() > Duration::from_millis(1200) } else if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
-                if delay_over && retry && w.chat.is_none() { out.op_player_trade(main_pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq; tc.last = tc.requested; }
+                let retry = match tc.requested { None => true, Some(t) => if bounced { t.elapsed() > Duration::from_millis(300) } else if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
+                if bounced { tt(sh, "g.busy"); }
+                if delay_over && retry && w.chat.is_none() { out.op_player_trade(main_pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq; tc.last = tc.requested; tt(sh, if tc.req_seq > 0 && bounced { "g.req2" } else { "g.req" }); }
                 return;
             }
             let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
@@ -1014,6 +1128,8 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 if let Some(t) = s.main.ess_landed.take() { let ms = t.elapsed().as_millis() as u32; s.main.craft_lat_ms.push_back(ms); if s.main.craft_lat_ms.len() > 50 { s.main.craft_lat_ms.pop_front(); } }
                 s.last_xp_at = Some(Instant::now());
                 if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); show_say(&m, "ok"); }
+                if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != "c.xp") { s.tt.push(("c.xp", Instant::now())); }
+                if s.main.f_xp.is_none() { s.main.f_xp = Some(w.frames); }
                 s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let n = (xp - s.main.xp) / 5; s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
@@ -1094,6 +1210,8 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Desk::Ferry => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FERRY_SPOT.0).abs().max((z - FERRY_SPOT.1).abs()) <= 3),
         Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
         Desk::Rescue | Desk::Return => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - RUINS_OUTSIDE.0).abs().max((z - RUINS_OUTSIDE.1).abs()) <= 4),
+        Desk::Varrock => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - VAR_BANK.0).abs().max((z - VAR_BANK.1).abs()) <= 4),
+        Desk::Courier => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
     };
     if s.desk(desk).current.is_none() {
         while let Some(n) = s.desk(desk).queue.pop_front() {
@@ -1135,6 +1253,8 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         return;
     }
     let Some(pid) = s.live.get(&partner).and_then(|l| l.pid) else { return };
+    // (an op on a non-adjacent player would walk the crafter off its spot)
+    let partner_adjacent = s.live.get(&partner).and_then(|l| l.pos).zip(w.pos()).is_some_and(|((x, z, _), (mx, mz, _))| (x - mx).abs() + (z - mz).abs() == 1);
     let req = s.desk(desk).req.clone();
     let partner_ferry = s.roster.iter().any(|m| m.name == partner && m.job == Job::BankFerry);
     let mule = desk == Desk::Crafter && w.inv.count(AIR_RUNE) + w.trade_mine.count(AIR_RUNE) >= MULE_AT && partner_ferry;
@@ -1151,19 +1271,32 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             }
         }
         Some(IF_TRADEMAIN) => {
-            if w.trade_other.count(desk_item(desk)) > 0 && (!tc.accepted_main || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); }
+            if desk == Desk::Crafter { tt(sh, "c.open"); if w.trade_other.count(desk_item(desk)) > 0 { tt(sh, "c.offerseen"); } let mut s = sh.lock().unwrap(); if s.main.f_open.is_none() && s.main.f_xp.is_some() { s.main.f_open = Some(w.frames); } }
+            // crafter: accept the moment the window opens. The giver's offer + accept arrive in the same tick; if its packets are
+            // read before ours (login order) the confirm screen opens a tick sooner. If ours went first, the offer reset it:
+            // accept again on the first frame that shows the offer.
+            if desk == Desk::Crafter && !tc.accepted_main && w.trade_other.count(desk_item(desk)) == 0 { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); tt(sh, "c.blind"); }
+            else if w.trade_other.count(desk_item(desk)) > 0 && (!tc.offer_acc || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.offer_acc = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
             // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
-        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); } }
+        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.confirm"); } } }
         _ => {
-            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
+            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None; tc.offer_acc = false;
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
             // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
-            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
+            // craft in tick C (xp in frame C): p_delay(3) ends in C+4's player loop and the server drops ops sent while
+            // delayed, so send on frame C+4 (read at C+5). Counted in our own frames: wall time jitters by a tick.
+            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.f_xp.is_none_or(|f| w.frames >= f + 4);
+            if desk == Desk::Crafter && delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && partner_adjacent
+                && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+                out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.last = tc.requested; tt(sh, "c.req");
+                return;
+            }
+            if desk == Desk::Crafter && tc.requested.is_some_and(|t| t.elapsed() < Duration::from_secs(4)) { return; } // our op opens it: never a second
             if let Some((who, at)) = req {
                 if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) && delay_over {
-                    out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now());
+                    out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.answer"); }
                 }
             }
         }
@@ -1183,19 +1316,251 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
         let (tq, to) = { let q = s.desk(desk); (q.t_req.take(), q.t_open.take()) };
         let phases = format!("req {} open {}", tq.map(|t| format!("{t:.1}")).unwrap_or("-".into()), to.map(|t| format!("{t:.1}")).unwrap_or("-".into()));
-        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)" }, match desk { Desk::Bank => "notes", Desk::Rescue | Desk::Return => "talisman", _ => "essence" }));
+        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", _ => "essence" }));
     }
 }
 
 /// Account names in order: the mineral list, then Geode001… for replacements.
+#[derive(Clone, Debug)]
+pub struct RandEvent { pub ntype: u16, pub owner: Option<String>, pub how: &'static str, pub pos: (i32, i32), pub first: Instant, pub seen: Instant,
+    /// strange plants (no face, no name): the bot taking its turn to try, and the bots the plant already turned down
+    pub trying: Option<(String, Instant)>, pub not_owners: Vec<String> }
+
+/// Every bot, every think: report the random-event npcs it sees to the fleet, and pin each to its owner as soon as anyone
+/// can tell: the npc faces a player's slot (all of them target one player), it calls a bot's name, or the owner claims
+/// it (talked to it / picked the fruit). Returns the fleet's view nid → owner, so no bot acts on another's event.
+pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut crate::events::EventCtl) -> (HashMap<u16, String>, Vec<u16>) {
+    let claims = std::mem::take(&mut ev.claims);
+    let mut s = sh.lock().unwrap();
+    let now = Instant::now();
+    let mut found: Vec<String> = vec![];
+    for n in w.npcs.list.iter().filter(|n| crate::events::is_event_npc(n.ntype)) {
+        let pos = (n.x, n.z);
+        let face_owner = if n.face != 0xffff && n.face >= 32768 {
+            let pid = n.face - 32768;
+            s.live.iter().find(|(_, l)| l.online && l.pid == Some(pid)).map(|(k, _)| k.clone()).or_else(|| Some(format!("player#{pid}")))
+        } else { None };
+        let e = s.rand_events.entry(n.nid).or_insert(RandEvent { ntype: n.ntype, owner: None, how: "", pos, first: now, seen: now, trying: None, not_owners: vec![] });
+        e.pos = pos; e.seen = now;
+        if e.owner.is_none() { if let Some(o) = face_owner { e.owner = Some(o); e.how = "faces them"; found.push(format!("#{} ({}) at {},{}: {} ({}; seen by {name})", n.nid, n.ntype, pos.0, pos.1, e.owner.clone().unwrap(), e.how)); } }
+    }
+    // an event npc calling a bot by name
+    let bots: Vec<String> = s.live.keys().cloned().collect();
+    for (nid, ntype, text) in &w.npc_said {
+        if !crate::events::is_event_npc(*ntype) { continue; }
+        let t = text.to_lowercase();
+        if let Some(b) = bots.iter().filter(|b| t.contains(&b.to_lowercase())).max_by_key(|b| b.len()) { // longest: "Ora Jet" also contains "Jet"
+            if let Some(e) = s.rand_events.get_mut(nid) { if e.owner.as_deref() != Some(b) { e.owner = Some(b.clone()); e.how = "calls their name"; found.push(format!("#{nid} ({ntype}): {b} (calls their name; heard by {name})")); } }
+        }
+    }
+    for (nid, how) in claims {
+        if let Some(e) = s.rand_events.get_mut(&nid) { if e.owner.as_deref() != Some(name) { e.owner = Some(name.into()); e.how = how; found.push(format!("#{nid} ({}): {name} ({how}; own report)", e.ntype)); } }
+    }
+    for nid in std::mem::take(&mut ev.not_mine) {
+        if let Some(e) = s.rand_events.get_mut(&nid) { if !e.not_owners.iter().any(|n| n == name) { e.not_owners.push(name.into()); } if e.trying.as_ref().is_some_and(|t| t.0 == name) { e.trying = None; } }
+    }
+    for nid in std::mem::take(&mut ev.trying) {
+        if let Some(e) = s.rand_events.get_mut(&nid) { if e.trying.as_ref().is_none_or(|t| t.0 == name) { e.trying = Some((name.into(), now)); } }
+    }
+    // a plant's turn: nobody else trying (or their try went stale), and it hasn't turned us down
+    // (the plant springs up next to its owner: closest bots go first, the crafter last since a wasted try costs it trade ticks)
+    let crafter = s.crafter().map(|m| m.name.clone());
+    let rank = |s: &Shared, n: &str, (px, pz): (i32, i32)| s.live.get(n).filter(|l| l.online).and_then(|l| l.pos)
+        .map(|(x, z, _)| (x - px).abs().max((z - pz).abs()) + if crafter.as_deref() == Some(n) { 100 } else { 0 });
+    let plant_turn: Vec<u16> = s.rand_events.iter().filter(|(_, e)| e.ntype == crate::events::NPC_PLANT && e.owner.as_deref().is_none_or(|o| o == name)
+        && !e.not_owners.iter().any(|n| n == name) && e.trying.as_ref().is_none_or(|t| t.0 == name || t.1.elapsed() > Duration::from_secs(5))
+        // (closest first; after 20 s anyone may go, in case the closest bot is stuck in a trade)
+        && (e.first.elapsed() > Duration::from_secs(20) || rank(&s, name, e.pos).is_some_and(|me| !s.live.keys().any(|o| o != name && !e.not_owners.iter().any(|n| n == o)
+            && rank(&s, o, e.pos).is_some_and(|r| r < me || (r == me && o.as_str() < name))))))
+        .map(|(k, _)| *k).collect();
+    s.rand_events.retain(|_, e| e.seen.elapsed() < Duration::from_secs(60));
+    for f in found { s.event(format!("event owner: {f}")); }
+    (s.rand_events.iter().filter_map(|(k, e)| e.owner.clone().map(|o| (*k, o))).collect(), plant_turn)
+}
+
+/// Queue a rename for every GeodeNNN account: each becomes the next free founder's-child name.
+pub fn plan_renames(s: &mut Shared) {
+    let taken: std::collections::HashSet<String> = s.roster.iter().map(|m| m.name.clone()).collect();
+    let mut fresh = family_names().into_iter().filter(|n| !taken.contains(n));
+    let mut olds: Vec<String> = s.roster.iter().map(|m| m.name.clone()).filter(|n| n.starts_with("Geode") && n[5..].chars().all(|c| c.is_ascii_digit())).collect();
+    olds.sort();
+    for o in olds { if let Some(n) = fresh.next() { s.rename_q.push_back((o, n)); } }
+    if !s.rename_q.is_empty() { let n = s.rename_q.len(); s.event(format!("rename: {n} Geode accounts queued for family names")); }
+}
+
+/// One step of the rename queue (call every couple of seconds): park the next bot, wait for its logout, rename the
+/// account + save file (scripts/rcarmy-rename.sh), then relog it under the new name. One bot at a time.
+pub async fn rename_step(sh: &Arc<Mutex<Shared>>) {
+    let ready = {
+        let mut s = sh.lock().unwrap();
+        match s.renaming.clone() {
+            None => {
+                let busy = |s: &Shared, n: &str| [&s.trade, &s.ferry_q, &s.bank_q, &s.rescue_q, &s.return_q, &s.var_q, &s.courier_q].iter().any(|q| q.current.as_deref() == Some(n));
+                let pick = s.rename_q.iter().position(|(o, _)| s.live.get(o).is_some_and(|l| l.online) && !busy(&s, o)
+                    && s.roster.iter().any(|m| &m.name == o && m.job != Job::Crafter));
+                if let Some(i) = pick {
+                    let (o, n) = s.rename_q.remove(i).unwrap();
+                    s.parked.insert(o.clone());
+                    s.event(format!("rename: {o} → {n}: logging out"));
+                    s.renaming = Some((o, n, Instant::now()));
+                }
+                None
+            }
+            Some((o, n, t)) => {
+                if !s.in_session.contains(&o) && t.elapsed() > Duration::from_secs(4) { Some((o, n)) }
+                else if t.elapsed() > Duration::from_secs(90) { s.parked.remove(&o); s.renaming = None; s.event(format!("rename: {o} never logged out; skipped")); None }
+                else { None }
+            }
+        }
+    };
+    let Some((o, n)) = ready else { return };
+    let (oa, na) = (o.clone(), n.clone());
+    let out = tokio::task::spawn_blocking(move || std::process::Command::new("scripts/rcarmy-rename.sh").arg(&oa).arg(&na).output()).await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    let mut s = sh.lock().unwrap();
+    s.renaming = None;
+    s.parked.remove(&o);
+    match out {
+        Ok(r) if r.status.success() => {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == o) { m.name = n.clone(); }
+            if let Some(l) = s.live.remove(&o) { s.live.insert(n.clone(), l); }
+            if let Some(x) = s.mine_xp.remove(&o) { s.mine_xp.insert(n.clone(), x); }
+            s.save_roster();
+            s.spawn_q.push(n.clone());
+            let left = s.rename_q.len();
+            s.event(format!("rename: {o} is now {n} (child of {}; {left} to go)", founder_of(&n).unwrap_or("?")));
+        }
+        Ok(r) => { let e = String::from_utf8_lossy(&r.stderr).trim().to_string(); s.event(format!("rename: {o} → {n} FAILED ({e}); {o} logs back in")); }
+        Err(e) => s.event(format!("rename: {o} → {n} FAILED to run the script ({e}); {o} logs back in")),
+    }
+}
+
 pub fn names() -> Vec<String> {
     let mut v: Vec<String> = BASE_NAMES.iter().map(|s| s.to_string()).collect();
-    v.extend((1..=999).map(|n| format!("Geode{n:03}")));
+    v.extend(family_names());
     v
 }
+
+/// Given names for the founders' children (short: "<Given> <Founder>" must fit RS2's 12-character names)
+const GIVEN: [&str; 50] = ["Ada", "Bo", "Cy", "Eli", "Ivo", "Lux", "Mae", "Ned", "Ora", "Pip", "Rex", "Sol", "Tam", "Ula", "Vic",
+    "Wyn", "Zed", "Kit", "Fen", "Gus", "Hal", "Ike", "Jo", "Lia", "Max", "Nia", "Oli", "Ren", "Sam", "Tia", "Bram", "Cora", "Edda",
+    "Finn", "Gwen", "Hugo", "Iris", "Juno", "Kai", "Lena", "Mira", "Nils", "Otto", "Pia", "Rhea", "Siv", "Tove", "Una", "Vera", "Wren"];
+
+/// Pseudo family tree: every bot after the founders (the mineral names) is a founder's child, "<Given> <Founder>".
+/// Children are dealt round-robin across founders (one child each, then a second, ...), each family with distinct given names.
+pub fn family_names() -> Vec<String> {
+    let founders: Vec<&str> = BASE_NAMES[1..].iter().copied().filter(|f| f.len() <= 9).collect();
+    let mut v = vec![];
+    for round in 0..GIVEN.len() {
+        for (fi, f) in founders.iter().enumerate() {
+            let g = GIVEN[(round + fi * 7) % GIVEN.len()];
+            if g.len() + 1 + f.len() <= 12 { v.push(format!("{g} {f}")); }
+        }
+    }
+    v
+}
+
+/// a child's founder (its surname), if it has one
+pub fn founder_of(name: &str) -> Option<&str> { name.split_once(' ').map(|(_, f)| f) }
 const BASE_NAMES: [&str; 60] = ["Runelord", "Pebble", "Flint", "Shale", "Cobble", "Quartz", "Basalt", "Gneiss", "Slate", "Grit", "Marble", "Jasper",
          "Onyx", "Garnet", "Agate", "Chert", "Mica", "Pumice", "Gabbro", "Talc", "Scoria", "Obsidia", "Feldspar", "Dolomite", "Tuff",
          "Beryl", "Topaz", "Opalis", "Zircon", "Galena", "Pyrite", "Hematite", "Calcite", "Fluorite", "Bauxite", "Cinnabar",
          "Malachite", "Azurite", "Rhodonite", "Sodalite", "Olivine", "Spinel", "Tourmaline", "Peridot", "Coral", "Amber", "Jet",
          "Lapis", "Turquois", "Iolite", "Kyanite", "Larimar", "Prehnite", "Sunstone", "Moonstone", "Bloodstn", "Tigereye",
          "Cuprite", "Barite", "Gypsum"];
+
+// ---- note couriers: miners hand notes over at Varrock east; the courier carries them to Falador east -----------------
+
+fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
+    let goal = COURIER_GOAL.lock().unwrap().get(name).copied().unwrap_or(0);
+    match w.region() {
+        Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
+        Region::Basement => up_ladder(),
+        Region::AirAltar => vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)],
+        Region::Surface if in_trade(w) => vec![],
+        Region::Surface => {
+            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![ESSENCE_NOTE, BRONZE_PICKAXE, COINS, AIR_RUNE].contains(o));
+            if junk { return vec![Action::Drop { keep: vec![ESSENCE_NOTE, BRONZE_PICKAXE, COINS, AIR_RUNE] }]; }
+            let (x, z) = if goal == 0 { VAR_BANK } else { FAL_BANK };
+            if w.dist(x, z) <= 2 { return vec![]; } // courier_tick works the desks
+            let mut v = if goal == 0 { to_varrock_bank(w, rt) } else { to_falador_bank(w, rt) };
+            v.push(Action::WalkNear(x, z, 1));
+            v
+        }
+        _ => vec![],
+    }
+}
+
+/// crafter-cycle trace point (first occurrence per cycle)
+pub fn tt(sh: &Arc<Mutex<Shared>>, what: &'static str) { let mut s = sh.lock().unwrap(); if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != what) { s.tt.push((what, Instant::now())); } }
+/// the load landed in the crafter's inventory: log the cycle's timeline (ms and ~ticks after the previous landing), start the next
+pub fn tt_land(sh: &Arc<Mutex<Shared>>, from: &str) {
+    let mut s = sh.lock().unwrap();
+    if let Some(t0) = s.tt_t0 {
+        let total = t0.elapsed().as_millis();
+        let parts: Vec<String> = s.tt.iter().map(|(w, t)| format!("{w} {}", t.duration_since(t0).as_millis())).collect();
+        let m = format!("TT {from}: cycle {total} ms (~{:.1} ticks): {}", total as f32 / 600.0, parts.join(" · "));
+        s.event(m);
+    }
+    s.tt.clear(); s.tt_t0 = Some(Instant::now());
+}
+
+fn live_notes(l: &Live) -> u32 { l.inv.iter().filter(|(o, _)| *o == ESSENCE_NOTE).map(|(_, n)| *n).sum() }
+
+/// Courier role loop. Roles sort themselves out: a courier at Varrock east collects (Desk::Varrock) and sets off once
+/// the Falador courier holds less than COURIER_LOW; arriving at Falador it hands everything to the Falador courier
+/// (Desk::Courier), or becomes the Falador courier if there is none. The Falador courier deals COURIER_CHUNK notes to
+/// each BankFerry holding the bank desk.
+pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, tr: &mut TradeCtl) {
+    let notes = w.inv.count(ESSENCE_NOTE);
+    let surface = w.region() == Region::Surface;
+    let at_var = surface && w.dist(VAR_BANK.0, VAR_BANK.1) <= 4;
+    let at_fal = surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4;
+    let recent = in_trade(w) || [&*tc, &*tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)));
+    let goal = {
+        let mut s = sh.lock().unwrap();
+        let me = Some(name.to_string());
+        let gone = |s: &Shared, r: &Option<String>| r.as_ref().is_some_and(|n| s.live.get(n).is_some_and(|l| !l.online)); // (no entry yet = just reloaded, not gone)
+        if gone(&s, &s.var_owner.clone()) { s.var_owner = None; }
+        if gone(&s, &s.fal_courier.clone()) { s.fal_courier = None; }
+        if gone(&s, &s.courier_transit.clone()) { s.courier_transit = None; }
+        // roles live in memory only: after a hot reload, a courier standing at Falador takes that role back at once,
+        // and nobody sets off before the others have re-claimed theirs
+        if at_fal && s.fal_courier.is_none() && s.courier_transit.is_none() && !recent {
+            s.fal_courier = me.clone(); s.event(format!("{name}: courier: Falador courier ({notes} notes)"));
+        }
+        let settled = epoch().saturating_sub(s.started) > 20;
+        let fal_stock = s.fal_courier.as_ref().filter(|c| Some(*c) != me.as_ref()).and_then(|c| s.live.get(c)).map(live_notes).unwrap_or(0);
+        if s.fal_courier == me { 2 }
+        else if s.courier_transit == me {
+            if at_fal && s.fal_courier.is_none() {
+                s.fal_courier = me.clone(); s.courier_transit = None;
+                s.event(format!("{name}: courier: now the Falador courier ({notes} notes)")); 2
+            } else if at_fal && notes == 0 && !recent {
+                s.courier_transit = None; s.event(format!("{name}: courier: delivered; back to Varrock")); 0
+            } else { 1 }
+        } else {
+            if at_var && s.var_owner.is_none() && !recent { s.var_owner = me.clone(); s.event(format!("{name}: courier: collecting at Varrock east")); }
+            if s.var_owner == me && s.var_q.current.is_none() && !recent && s.courier_transit.is_none()
+                && notes >= COURIER_MIN_LOAD && fal_stock < COURIER_LOW && settled {
+                s.var_owner = None; s.courier_transit = me.clone();
+                let m = format!("{name}: courier: leaving Varrock with {notes} notes (Falador courier holds {fal_stock})");
+                s.event(m.clone()); show_say(&m, "info"); 1
+            } else if notes > 0 && s.var_owner != me && !at_var && s.courier_transit.is_none() && fal_stock < COURIER_LOW && settled {
+                s.courier_transit = me.clone(); 1 // notes in hand, away from Varrock (e.g. after a reload): deliver them
+            } else { 0 }
+        }
+    };
+    COURIER_GOAL.lock().unwrap().insert(name.to_string(), goal);
+    if exec.busy() { return; }
+    match goal {
+        0 if at_var && sh.lock().unwrap().var_owner.as_deref() == Some(name) => desk_tick(w, out, sh, tc, Desk::Varrock),
+        1 if at_fal && (notes > 0 || in_trade(w)) && sh.lock().unwrap().fal_courier.is_some() => runner_trade(name, w, out, sh, tr, Desk::Courier),
+        2 if at_fal => {
+            let receiving = { let s = sh.lock().unwrap(); s.courier_q.current.is_some() || (!s.courier_q.queue.is_empty() && s.bank_q.current.as_deref() != Some(name)) };
+            if receiving { desk_tick(w, out, sh, tc, Desk::Courier); }
+            else if (notes > 0 || in_trade(w)) && sh.lock().unwrap().bank_owner.is_some() { runner_trade(name, w, out, sh, tr, Desk::Bank); }
+        }
+        _ => {}
+    }
+}

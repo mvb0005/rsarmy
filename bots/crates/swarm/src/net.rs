@@ -97,6 +97,8 @@ impl Out {
     pub fn op_player_trade(&mut self, pid: u16) { self.send(prot::client::OPPLAYER4, prot::client_len::OPPLAYER4, &Self::p2s(&[pid as i32])); }
     pub fn if_button(&mut self, com: u16) { self.send(prot::client::IF_BUTTON, prot::client_len::IF_BUTTON, &Self::p2s(&[com as i32])); }
     pub fn resume(&mut self) { self.send(prot::client::RESUME_PAUSEBUTTON, prot::client_len::RESUME_PAUSEBUTTON, &Self::p2s(&[0])); }
+    /// answer an "Enter amount" dialog (offer-X / withdraw-X)
+    pub fn resume_count(&mut self, n: i32) { let mut b = Buf::new(); b.p4(n); self.send(prot::client::RESUME_P_COUNTDIALOG, prot::client_len::RESUME_P_COUNTDIALOG, &b.data); }
     pub fn close_modal(&mut self) { self.send(prot::client::CLOSE_MODAL, prot::client_len::CLOSE_MODAL, &[]); }
     pub fn drop_slot(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD5, prot::client_len::OPHELD5, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }
     /// INV_BUTTON4 = "Offer-All" on the trade side inventory (trade.rs2 [inv_button4,tradeside:inv]).
