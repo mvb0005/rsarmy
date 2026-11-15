@@ -66,7 +66,7 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | login code 5 / 8 loops | old session still timing out / world reconnecting to login | transient: retry; avoid hard kills |
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
 
-## Random events (all of rev 274's that can reach us; content `scripts/macro events/`)
+## Random events (all of rev 274's that can reach us; content dir "macro events" under server/content/scripts)
 | Event | Handling |
 |---|---|
 | Old Man gift / Genie / Drunken dwarf | talk when it says our name; gift junk (kebab, spinach roll, casket, beer) dropped; genie lamp rubbed → Runecraft (Runelord) / Mining |
