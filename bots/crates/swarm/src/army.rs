@@ -1281,10 +1281,16 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let goal = {
         let mut s = sh.lock().unwrap();
         let me = Some(name.to_string());
-        let gone = |s: &Shared, r: &Option<String>| r.as_ref().is_some_and(|n| !s.live.get(n).is_some_and(|l| l.online));
+        let gone = |s: &Shared, r: &Option<String>| r.as_ref().is_some_and(|n| s.live.get(n).is_some_and(|l| !l.online)); // (no entry yet = just reloaded, not gone)
         if gone(&s, &s.var_owner.clone()) { s.var_owner = None; }
         if gone(&s, &s.fal_courier.clone()) { s.fal_courier = None; }
         if gone(&s, &s.courier_transit.clone()) { s.courier_transit = None; }
+        // roles live in memory only: after a hot reload, a courier standing at Falador takes that role back at once,
+        // and nobody sets off before the others have re-claimed theirs
+        if at_fal && s.fal_courier.is_none() && s.courier_transit.is_none() && !recent {
+            s.fal_courier = me.clone(); s.event(format!("{name}: courier: Falador courier ({notes} notes)"));
+        }
+        let settled = epoch().saturating_sub(s.started) > 20;
         let fal_stock = s.fal_courier.as_ref().filter(|c| Some(*c) != me.as_ref()).and_then(|c| s.live.get(c)).map(live_notes).unwrap_or(0);
         if s.fal_courier == me { 2 }
         else if s.courier_transit == me {
@@ -1297,11 +1303,11 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         } else {
             if at_var && s.var_owner.is_none() && !recent { s.var_owner = me.clone(); s.event(format!("{name}: courier: collecting at Varrock east")); }
             if s.var_owner == me && s.var_q.current.is_none() && !recent && s.courier_transit.is_none()
-                && notes >= COURIER_MIN_LOAD && fal_stock < COURIER_LOW {
+                && notes >= COURIER_MIN_LOAD && fal_stock < COURIER_LOW && settled {
                 s.var_owner = None; s.courier_transit = me.clone();
                 let m = format!("{name}: courier: leaving Varrock with {notes} notes (Falador courier holds {fal_stock})");
                 s.event(m.clone()); show_say(&m, "info"); 1
-            } else if notes > 0 && s.var_owner != me && !at_var && s.courier_transit.is_none() && fal_stock < COURIER_LOW {
+            } else if notes > 0 && s.var_owner != me && !at_var && s.courier_transit.is_none() && fal_stock < COURIER_LOW && settled {
                 s.courier_transit = me.clone(); 1 // notes in hand, away from Varrock (e.g. after a reload): deliver them
             } else { 0 }
         }
