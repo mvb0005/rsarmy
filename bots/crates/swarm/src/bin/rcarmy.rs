@@ -265,7 +265,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Some(slot) = w.inv.first_slot(swarm::ids::BRONZE_PICKAXE) { ss.out.wield_slot(swarm::ids::BRONZE_PICKAXE, slot); last_wield = Instant::now(); }
                 }
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
-                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && ev.loot_tick(&w, &mut ss.out));
+                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && w.region() != swarm::world::Region::AirAltar));
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { if trading { ss.out.close_modal(); w.main_if = None; } exec.set(p); }
@@ -276,7 +276,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
                 let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w);
-                let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name)
+                let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
                     || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::ids::AIR_TALISMAN) || w.inv.count(swarm::ids::AIR_TALISMAN) >= 2)) };
                 if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing {
                     let p = army::plan(&member, &w, &exec.routes);
