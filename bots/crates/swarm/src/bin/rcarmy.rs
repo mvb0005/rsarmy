@@ -265,7 +265,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Some(slot) = w.inv.first_slot(swarm::ids::BRONZE_PICKAXE) { ss.out.wield_slot(swarm::ids::BRONZE_PICKAXE, slot); last_wield = Instant::now(); }
                 }
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
-                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && ev.loot_tick(&w, &mut ss.out));
+                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && w.region() != swarm::world::Region::AirAltar));
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy()) { if trading { ss.out.close_modal(); w.main_if = None; } exec.set(p); }

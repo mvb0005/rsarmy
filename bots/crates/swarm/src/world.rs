@@ -45,6 +45,9 @@ pub struct World {
     /// last "You have been poisoned!"
     #[serde(skip)]
     pub poisoned_at: Option<std::time::Instant>,
+    /// last time our hitpoints dropped (a hit landed): tells an untargeted hostile npc apart from one attacking us
+    #[serde(skip)]
+    pub hurt_at: Option<std::time::Instant>,
     /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
     #[serde(with = "tuple_map")]
     pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
@@ -113,7 +116,7 @@ impl World {
             }
             prot::server::TUT_OPEN => { self.tutorial = true; }
             prot::server::UPDATE_PID => { self.pid = Some(b().g2()); }
-            prot::server::UPDATE_STAT => { let mut b = b(); let stat = b.g1(); let xp = b.g4() as u32; let lvl = b.g1(); self.stats.insert(stat, (xp, lvl)); }
+            prot::server::UPDATE_STAT => { let mut b = b(); let stat = b.g1(); let xp = b.g4() as u32; let lvl = b.g1(); if stat == 3 && self.stats.get(&3).is_some_and(|s| lvl < s.1) { self.hurt_at = Some(std::time::Instant::now()); } self.stats.insert(stat, (xp, lvl)); }
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
             prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
@@ -168,6 +171,7 @@ impl World {
     pub fn free_slots(&self) -> usize { 28usize.saturating_sub(self.inv.used()) }
     pub fn has(&self, obj: u16) -> bool { self.inv.count(obj) > 0 }
     /// poisoned in the last 3 min, or hitpoints (stat 3's current level) at 6 or less
+    pub fn hurt_recently(&self, secs: u64) -> bool { self.hurt_at.is_some_and(|t| t.elapsed().as_secs() < secs) }
     pub fn in_danger(&self) -> bool { self.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 180) || self.stats.get(&3).is_some_and(|s| s.1 <= 6 && s.1 > 0) }
     /// mining accepts a pickaxe in the inventory or wielded (pickaxe_checker.rs2)
     pub fn has_pickaxe(&self) -> bool { self.has(ids::BRONZE_PICKAXE) || self.worn.count(ids::BRONZE_PICKAXE) > 0 }
