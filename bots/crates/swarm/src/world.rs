@@ -51,6 +51,9 @@ pub struct World {
     /// bumped on every P_COUNTDIALOG ("Enter amount"): the answer goes back as RESUME_P_COUNTDIALOG
     #[serde(default)]
     pub count_dialog_seq: u64,
+    /// server ticks seen (one PLAYER_INFO per tick): our own clock for tick-exact timing
+    #[serde(default)]
+    pub frames: u64,
     /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
     #[serde(with = "tuple_map")]
     pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
@@ -69,7 +72,7 @@ impl World {
     pub fn on_frame(&mut self, opcode: u8, body: &[u8]) {
         let b = || Buf::from(body.to_vec());
         match opcode {
-            prot::server::PLAYER_INFO => { self.me.on_player_info(body); }
+            prot::server::PLAYER_INFO => { self.frames += 1; self.me.on_player_info(body); }
             prot::server::NPC_INFO => {
                 self.npcs.on_npc_info(body, self.me.pos.map(|(x, z, _)| (x, z)));
                 let said: Vec<(u16, u16, String)> = self.npcs.says.iter().filter_map(|(nid, t)| self.npcs.list.iter().find(|n| n.nid == *nid).map(|n| (*nid, n.ntype, t.clone()))).collect();

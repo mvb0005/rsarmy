@@ -129,13 +129,23 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if w.logged_out { return "server sent LOGOUT".into(); }
                 let ess = w.inv.count(ESSENCE);
                 let (trading, ferrying) = { let s = sh.lock().unwrap(); (s.trade.current.is_some(), s.ferry_q.current.is_some()) };
-                if job == Job::Crafter && ess > ess_prev && trading { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter); }
+                if job == Job::Crafter && ess > ess_prev && trading {
+                    army::tt_land(sh, name);
+                    { let mut s = sh.lock().unwrap(); let p = s.trade.current.clone().unwrap_or_default();
+                      if let Some(line) = s.main.rate_landing(&p, ess - ess_prev, w.frames) { s.event(line); } }
+                    army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter);
+                }
                 // craft the instant essence lands (this frame came right after the server's tick: the click makes the
                 // very next one), not on the next think
+                // essence landing means the trade completed (both_moveinv): the confirm window's close is still in flight
+                if job == Job::Crafter && ess > ess_prev && w.main_if == Some(swarm::ids::IF_TRADECONFIRM) { w.main_if = None; w.side_if = None; }
+                if job == Job::Crafter && ess > 0 && ess > ess_prev && (army::in_trade(&w) || exec.busy()) {
+                    sh.lock().unwrap().event(format!("{name}: TT no instant craft: in_trade {} main_if {:?} exec '{}'", army::in_trade(&w), w.main_if, exec.label()));
+                }
                 if job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && w.region() == swarm::world::Region::AirAltar && !exec.busy() {
                     // the click itself goes out now; the exec action (whose first send waits for 1.2 s standing still) is
                     // only the fallback, and it ends as soon as the essence is gone
-                    ss.out.op_loc_here(1, LOC_AIR_ALTAR.0, LOC_AIR_ALTAR.1, LOC_AIR_ALTAR.2);
+                    ss.out.op_loc_here(1, LOC_AIR_ALTAR.0, LOC_AIR_ALTAR.1, LOC_AIR_ALTAR.2); army::tt(sh, "c.click");
                     exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     sh.lock().unwrap().main.ess_landed = Some(Instant::now());
@@ -241,7 +251,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // trade requests first, so a desk answers on this think (not the next)
                 for m in &w.messages {
                     if let Some(who) = m.strip_suffix(":tradereq:") {
-                        if job == Job::Crafter { let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
+                        if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
                         if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
