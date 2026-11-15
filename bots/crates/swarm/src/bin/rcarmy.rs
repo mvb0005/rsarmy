@@ -317,7 +317,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
-                else if job == Job::BankFerry && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
+                else if (job == Job::BankFerry || (job == Job::Miner && sh.lock().unwrap().help_since.is_some())) && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) {

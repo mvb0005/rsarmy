@@ -135,6 +135,10 @@ pub struct Shared {
     pub talisman_debt: Option<(String, Instant)>,
     /// the ferry chosen to hand the crafter its talisman
     pub rescuer: Option<String>,
+    /// Runelord has gained no xp for 60 s: he "calls for help" (alert, and any talisman holder anywhere may rescue)
+    pub help_since: Option<Instant>,
+    /// last time the crafter gained xp (or, before the first craft, when we started watching)
+    pub last_xp_at: Option<Instant>,
     /// fresh members waiting for main() to start their session
     pub spawn_q: Vec<String>,
     /// essence flow per minute: (epoch minute, mined by everyone, crafted by the crafter); finished minutes are
@@ -453,9 +457,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         return if w.has(AIR_TALISMAN) { vec![Action::Route("duke_to_castle_l1_stairs".into()), op_loc(3, LOC_CASTLE_STAIRS_MID, Cond::Level(0), 30)] } else { duke(true) };
     }
     // no talisman before Sedridor has it (fresh, or lost on death): the Duke hands out another while the quest runs
-    if m.job == Job::Crafter && !w.has(AIR_TALISMAN) && region == Region::Surface && rescue_possible() {
-        // a ferry will hand us its talisman (Desk::Rescue): wait just outside the ruins. Bank a big stack on the way?
-        // no: the rescue is seconds away, the walk to Falador isn't.
+    if m.job == Job::Crafter && !w.has(AIR_TALISMAN) && region == Region::Surface {
+        // the crafter never fetches a talisman himself (user rule): wait just outside the ruins; a ferry hands over its
+        // talisman (Desk::Rescue), and after 60 s without xp his help call widens that to any talisman holder.
         let mut v = vec![];
         if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 25 { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
         if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 1 { v.push(Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)); }
@@ -772,7 +776,6 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
 pub static FERRIES_ONLINE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// the crafter holds a borrowed talisman to pass back (set by the crafter's session each think)
 pub static TALISMAN_DEBT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn rescue_possible() -> bool { FERRIES_ONLINE.load(std::sync::atomic::Ordering::Relaxed) > 0 }
 
 /// The crafter outside without a talisman: receive one (desk) at the ruins.
 pub fn crafter_rescue_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
@@ -789,11 +792,25 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let mut s = sh.lock().unwrap();
     if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } return false; }
     // pick: the first ferry on the surface near the ruins holding a talisman
-    if s.rescuer.is_none() && w.region() == Region::Surface && w.has(AIR_TALISMAN) && w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 40 && !in_trade(w) {
-        s.rescuer = Some(name.into()); s.event(format!("{name}: crafter needs a talisman; bringing mine"));
+    // pick: a ferry on the surface near the ruins; once he has called for help, anyone with a talisman, anywhere
+    // (ferries queued inside the altar step out through the portal first)
+    // (the altar and the ruins' surroundings first; after another minute, anyone on the surface)
+    let help = s.help_since.is_some();
+    let help_long = s.help_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(60));
+    let eligible = w.has(AIR_TALISMAN) && !in_trade(w) && match w.region() {
+        Region::Surface => w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 40 || help_long,
+        Region::AirAltar => help,
+        _ => false,
+    };
+    if s.rescuer.is_none() && eligible {
+        s.rescuer = Some(name.into()); s.event(format!("{name}: crafter needs a talisman; bringing mine{}", if help { " (help call)" } else { "" }));
     }
     if s.rescuer.as_deref() != Some(name) { return false; }
     drop(s);
+    if w.region() == Region::AirAltar {
+        if !in_trade(w) && !exec.label().starts_with("op1 loc 2465") { exec.set(vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)]); }
+        return true;
+    }
     if w.region() != Region::Surface { return false; }
     if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 2 && !in_trade(w) {
         if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)]); } // drop the ferry loop
@@ -977,9 +994,20 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             if s.main.start_xp.is_none() { s.main.start_xp = Some(xp); s.main.start_epoch = Some(epoch()); }
             if xp > s.main.xp && s.main.xp > 0 {
                 if let Some(t) = s.main.ess_landed.take() { let ms = t.elapsed().as_millis() as u32; s.main.craft_lat_ms.push_back(ms); if s.main.craft_lat_ms.len() > 50 { s.main.craft_lat_ms.pop_front(); } }
+                s.last_xp_at = Some(Instant::now());
+                if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); show_say(&m, "ok"); }
                 s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let n = (xp - s.main.xp) / 5; s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
+            let quiet = s.last_xp_at.get_or_insert_with(Instant::now).elapsed();
+            if quiet >= Duration::from_secs(60) && s.help_since.is_none() {
+                s.help_since = Some(Instant::now());
+                let need = if w.region() != Region::AirAltar && !w.has(AIR_TALISMAN) { "needs a talisman at the ruins" } else if w.region() == Region::AirAltar { "no essence arriving" } else { "stuck" };
+                let m = format!("{name}: HELP: no xp for 60 s ({need}; {:?} at {:?}, queue {})", w.region(), w.pos(), s.trade.queue.len());
+                s.event(m.clone()); show_say(&m, "warn");
+                // a stalled desk (current partner gone or wedged) is the commonest in-altar cause: reset it
+                if w.region() == Region::AirAltar { s.trade.current = None; }
+            }
             let now = epoch();
             if s.main.samples.back().map(|(t, _)| now >= t + 5).unwrap_or(true) {
                 s.main.samples.push_back((now, xp)); if s.main.samples.len() > 2000 { s.main.samples.pop_front(); }

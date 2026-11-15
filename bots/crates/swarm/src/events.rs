@@ -76,7 +76,11 @@ impl EventCtl {
         self.talked.retain(|(_, t)| t.elapsed() < Duration::from_secs(30));
         if region != Region::Maze { self.in_maze = false; }
         // something attacking us, or poisoned in the altar: leave, even mid-trade (a death drops everything we hold)
-        let hostile = w.npcs.list.iter().find(|n| (NPC_TRIFFIDS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype)) && w.dist(n.x, n.z) <= 3).map(|n| (n.x, n.z, n.ntype));
+        // only when it is after *us* (face-entity = our slot): a random-event npc targets one player, and at a busy bank
+        // "anything within 3 tiles" scattered ~60 bots for one triffid. No target known yet: only when adjacent.
+        let mine = w.pid.map(|p| p + 32768);
+        let hostile = w.npcs.list.iter().find(|n| (NPC_TRIFFIDS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
+            && w.dist(n.x, n.z) <= 3 && (Some(n.face) == mine || (n.face == 0xffff && w.dist(n.x, n.z) <= 1))).map(|n| (n.x, n.z, n.ntype));
         if hostile.is_some() || (region == Region::AirAltar && w.in_danger() && w.inv.count(crate::ids::AIR_RUNE) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
                 self.fled = Some(Instant::now());
