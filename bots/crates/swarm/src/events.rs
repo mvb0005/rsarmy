@@ -15,6 +15,10 @@ pub const NPC_DWARF: u16 = 956;
 pub const NPC_SWARM: u16 = 411;
 /// Triffid (macro_triffidseed / _angry): springs up next to a player and attacks with poison (killed Runelord in the altar)
 pub const NPC_TRIFFIDS: [u16; 2] = [407, 408];
+/// macro_triffidseed ("Strange plant"): harmless; its target picks the fruit (op1) and the event ends. Ignored for
+/// ~54 s it turns into 408 (hostile, poison 10). content: macro_event_triffid.rs2
+pub const NPC_PLANT: u16 = 407;
+pub const OBJ_TRIFFID_FRUIT: u16 = 464;
 pub const NPC_GOLEMS: [u16; 6] = [413, 414, 415, 416, 417, 418];
 pub const NPC_MIME: u16 = 1056;
 pub const IF_MIME_EMOTES: u16 = 6543;
@@ -62,12 +66,62 @@ pub struct EventCtl {
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
+    /// strange plants that answered "It's not here for you." (someone else's event)
+    plant_not_ours: Vec<u16>,
+    plant_try: Option<(u16, Instant)>,
+    house_last: Option<Instant>,
     loot_last: Option<Instant>,
     loot_target: Option<(i32, i32, u16)>,
     pub log: Vec<String>,
 }
 
+/// event rewards with no use to the army: dropped so loads stay full (drunken dwarf, old man gift, triffid)
+pub const JUNK: [u16; 5] = [1971 /* kebab */, 1917 /* beer */, 1969 /* spinach roll */, 405 /* casket */, OBJ_TRIFFID_FRUIT];
+pub const OBJ_GENIE_LAMP: u16 = 2528;
+const IF_XPLAMP: u16 = 2808;
+const XPLAMP_RUNECRAFT: u16 = 2823;
+const XPLAMP_MINING: u16 = 2824;
+const XPLAMP_CONFIRM: u16 = 2831;
+pub const OBJ_PICKAXE_HANDLE: u16 = 466;
+/// macro_<metal>_pickaxehead, bronze..rune (the lost-pickaxe event throws it up to 7 tiles away)
+pub const PICKAXE_HEADS: [u16; 6] = [480, 482, 484, 486, 488, 490];
+const WEARPOS_RHAND: usize = 3;
+
 impl EventCtl {
+    /// Leftovers from random events, one packet per 1.2 s, only outside trades and dialogues:
+    /// rub the genie lamp (Runecraft for the crafter, Mining for everyone else), put a lost pickaxe head back on its
+    /// handle, drop junk rewards. Returns 0 = nothing, 1 = sent, 2 = sent and the bot must stand still (walking would
+    /// close the lamp window or cancel the pickup).
+    pub fn housekeeping(&mut self, w: &World, out: &mut crate::net::Out, crafter: bool, trading: bool) -> u8 {
+        if trading || w.chat.is_some() || self.house_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return 0; }
+        let done = |s: &mut Self| { s.house_last = Some(Instant::now()); 2 };
+        // genie lamp: the xplamp interface is open → pick the skill, then confirm
+        if w.main_if == Some(IF_XPLAMP) {
+            let skill = if crafter { XPLAMP_RUNECRAFT } else { XPLAMP_MINING };
+            out.if_button(skill); out.if_button(XPLAMP_CONFIRM);
+            self.log.push(format!("genie lamp: xp into {}", if crafter { "Runecraft" } else { "Mining" }));
+            return done(self);
+        }
+        if w.main_if.is_some() { return 0; }
+        if let Some(slot) = w.inv.first_slot(OBJ_GENIE_LAMP) { out.op_held1(OBJ_GENIE_LAMP, slot); return done(self); }
+        // lost pickaxe head: handle off the hand, head off the floor, then use one on the other
+        let handle_worn = w.worn.slots.get(WEARPOS_RHAND).copied().flatten().is_some_and(|(o, _)| o == OBJ_PICKAXE_HANDLE);
+        let handle_slot = w.inv.first_slot(OBJ_PICKAXE_HANDLE);
+        if handle_worn || handle_slot.is_some() {
+            let head = PICKAXE_HEADS.iter().find_map(|h| w.inv.first_slot(*h).map(|s| (*h, s)));
+            match (handle_slot, head) {
+                (Some(hs), Some((h, s))) => { out.op_held_u(h, s, OBJ_PICKAXE_HANDLE, hs); self.log.push("lost pickaxe: head reattached".into()); return done(self); }
+                (None, _) if handle_worn && w.free_slots() > 0 => { out.inv_button(1, OBJ_PICKAXE_HANDLE, WEARPOS_RHAND, crate::ids::COM_WORN); return done(self); }
+                (_, None) => if let Some((x, z, o, _)) = w.nearest_obj(&PICKAXE_HEADS) {
+                    if w.dist(x, z) <= 12 && w.free_slots() > 0 { out.take_obj(x, z, o); return done(self); }
+                },
+                _ => {}
+            }
+        }
+        if let Some((o, slot)) = JUNK.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.drop_slot(o, slot); self.house_last = Some(Instant::now()); return 1; }
+        0
+    }
+
     /// Called every think tick. Returns a plan that must pre-empt whatever the bot is doing.
     pub fn interrupt(&mut self, name: &str, w: &mut World, trading: bool, busy: bool) -> Option<Vec<Action>> {
         let region = w.region();
@@ -75,8 +129,28 @@ impl EventCtl {
         let said: Vec<(u16, u16, String)> = w.npc_said.drain(..).collect();
         self.talked.retain(|(_, t)| t.elapsed() < Duration::from_secs(30));
         if region != Region::Maze { self.in_maze = false; }
+        // strange plant (triffid event): pick its fruit; that ends the event before it turns hostile
+        for m in w.messages.iter() {
+            if m.contains("not here for you") { if let Some((nid, _)) = self.plant_try { if !self.plant_not_ours.contains(&nid) { self.plant_not_ours.push(nid); } } }
+            if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); self.plant_try = None; }
+        }
+        self.plant_not_ours.retain(|nid| w.npcs.list.iter().any(|n| n.nid == *nid && n.ntype == NPC_PLANT));
+        if !trading {
+            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            if let Some(nid) = plant {
+                if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
+                    if self.plant_try.is_none_or(|(n, _)| n != nid) { self.log.push(format!("triffid event: strange plant #{nid} next to us; picking")); }
+                    self.plant_try = Some((nid, Instant::now()));
+                    return Some(vec![Action::OpNpcId { op: 1, nid, until: Cond::Any(vec![Cond::Has(OBJ_TRIFFID_FRUIT), Cond::Msg("not here for you"), Cond::Msg("isn't ready"), Cond::Msg("You pick the fruit")]), timeout: 6 }]);
+                }
+            }
+        }
         // something attacking us, or poisoned in the altar: leave, even mid-trade (a death drops everything we hold)
-        let hostile = w.npcs.list.iter().find(|n| (NPC_TRIFFIDS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype)) && w.dist(n.x, n.z) <= 3).map(|n| (n.x, n.z, n.ntype));
+        // only when it is after *us* (face-entity = our slot): a random-event npc targets one player, and at a busy bank
+        // "anything within 3 tiles" scattered ~60 bots for one triffid. No target known yet: only when adjacent.
+        let mine = w.pid.map(|p| p + 32768);
+        let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
+            && w.dist(n.x, n.z) <= 3 && (Some(n.face) == mine || (n.face == 0xffff && w.dist(n.x, n.z) <= 1))).map(|n| (n.x, n.z, n.ntype));
         if hostile.is_some() || (region == Region::AirAltar && w.in_danger() && w.inv.count(crate::ids::AIR_RUNE) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
                 self.fled = Some(Instant::now());

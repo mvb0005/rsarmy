@@ -8,7 +8,10 @@
 use crate::{buf::BitReader, local::DIR_DELTA};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Npc { pub nid: u16, pub ntype: u16, pub x: i32, pub z: i32, pub anim: u16, pub anim_n: u32 }
+pub struct Npc { pub nid: u16, pub ntype: u16, pub x: i32, pub z: i32, pub anim: u16, pub anim_n: u32,
+    /** face-entity: player slot + 32768, npc nid, or 0xffff = none (only sent on change, so kept across ticks) */
+    #[serde(default = "no_face")] pub face: u16 }
+fn no_face() -> u16 { 0xffff }
 
 #[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Npcs { pub list: Vec<Npc>, /** overhead text said this frame: (nid, text) */ pub says: Vec<(u16, String)> }
@@ -46,7 +49,7 @@ impl Npcs {
             r.g_bits(1); // jump
             if r.g_bits(1) == 1 { upd.push(kept.len()); }
             let prev = self.list.iter().find(|o| o.nid == nid);
-            kept.push(Npc { nid, ntype, x: mx + dx, z: mz + dz, anim: prev.map_or(0xffff, |o| o.anim), anim_n: prev.map_or(0, |o| o.anim_n) });
+            kept.push(Npc { nid, ntype, x: mx + dx, z: mz + dz, anim: prev.map_or(0xffff, |o| o.anim), anim_n: prev.map_or(0, |o| o.anim_n), face: prev.map_or(0xffff, |o| o.face) });
         }
         self.says.clear();
         let mut p = r.bit_pos.div_ceil(8);
@@ -59,7 +62,7 @@ impl Npcs {
                 p += 1; // delay
                 kept[i].anim = ((a << 8) | b) as u16; kept[i].anim_n = kept[i].anim_n.wrapping_add(1);
             }
-            if mask & 0x4 != 0 { p += 2; }
+            if mask & 0x4 != 0 { let (Some(a), Some(b)) = (g1(&mut p), g1(&mut p)) else { break }; kept[i].face = ((a << 8) | b) as u16; }
             if mask & 0x8 != 0 {
                 let start = p;
                 while p < body.len() && body[p] != 10 { p += 1; }
@@ -101,12 +104,12 @@ mod tests {
         b.put(14, 9); b.put(11, 1); b.put(5, 16); b.put(5, 15); b.put(1, 0); b.put(1, 0);
         b.put(14, 16383);
         npcs.on_npc_info(&b.v, Some((3094, 3106)));
-        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3097, z: 3104, anim: 0xffff, anim_n: 0 }, Npc { nid: 9, ntype: 1, x: 3078, z: 3121, anim: 0xffff, anim_n: 0 }]);
+        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3097, z: 3104, anim: 0xffff, anim_n: 0, face: 0xffff }, Npc { nid: 9, ntype: 1, x: 3078, z: 3121, anim: 0xffff, anim_n: 0, face: 0xffff }]);
         // tick 2: 2 known: nid 5 walks east (dir 4), nid 9 removed; no new npcs
         let mut b = Bits::new();
         b.put(8, 2); b.put(1, 1); b.put(2, 1); b.put(3, 4); b.put(1, 0); b.put(1, 1); b.put(2, 3);
         npcs.on_npc_info(&b.v, Some((3094, 3106)));
-        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3098, z: 3104, anim: 0xffff, anim_n: 0 }]);
+        assert_eq!(npcs.list, vec![Npc { nid: 5, ntype: 945, x: 3098, z: 3104, anim: 0xffff, anim_n: 0, face: 0xffff }]);
         assert_eq!(npcs.find_type(945).map(|n| n.nid), Some(5));
         // tick 3: nid 5 idle-with-update (op 0); end marker; then mask 0x2|0x8: anim 1130 delay 0, say "Hi Bob"
         let mut b = Bits::new();

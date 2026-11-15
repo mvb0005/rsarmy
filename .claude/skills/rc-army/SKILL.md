@@ -54,6 +54,8 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | "op1 npc N timed out (visible npcs …)" | NPCs only visible within ~15 tiles | walk within 6 tiles first |
 | "I can't reach that!" at stairs/ladders | wrong side of a forceapproach loc | engine-verified approach tiles (`_approach` in routes.json) |
 | stuck at a wall next to a door after a restart | route resume skipped a door step | resume never skips a door within 8 tiles |
+| Runelord fled a triffid, lost the talisman, deadlocked (all ferries queued inside the altar) and walked to the Duke | strange plant (npc 407) ignored → turns hostile (408); rescue only looked on the surface | pick the plant's fruit (`events.rs`); crafter never fetches a talisman; help call after 60 s without xp pulls ferries out of the altar |
+| ~60 bots "danger … leaving" at once | flee from any hostile within 3 tiles, but an event npc targets one player | flee only when its face-entity is our slot |
 | bot holds 3 items (shortbow, sword, shield) | died: dark wizards (Varrock), highwaymen (by the air ruins) | avoid zones in gen-routes; Duke/Bob/bank recovery |
 | `macro_pickaxehandle` in inventory | mining random event broke the pickaxe | Draynor bank coins → Bob's Axes pickaxe |
 | Runelord stuck "walk … timed out" at (29xx,45xx) / (20xx,47xx) | random event: Old Man's maze / mime stage | `swarm::events`: maze routes (`scripts/gen-routes.sh maze`), mime copies the npc anim |
@@ -63,6 +65,16 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | bot "broke … parking" | no pickaxe, coins, sellables or bank coins | parked (logged out) for this run; needs a coin source (not built) |
 | login code 5 / 8 loops | old session still timing out / world reconnecting to login | transient: retry; avoid hard kills |
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
+
+## Random events (all of rev 274's that can reach us; content `scripts/macro events/`)
+| Event | Handling |
+|---|---|
+| Old Man gift / Genie / Drunken dwarf | talk when it says our name; gift junk (kebab, spinach roll, casket, beer) dropped; genie lamp rubbed → Runecraft (Runelord) / Mining |
+| Strange box, mime, maze | `cube_tick`, `mime_tick`, maze routes |
+| Strange plant (triffid) | pick the fruit (only its target can: "It's not here for you" → ignore it); fruit dropped |
+| Swarm, angry triffid, rock golem | flee when it targets us (portal out of the mine/altar) |
+| Lost pickaxe | handle off, head picked up (≤12 tiles), head used on handle, re-wield |
+Not reachable for us: fishing, woodcutting, thieving, prayer events, and mining gas (not on rune essence).
 
 ## Roles
 - **Crafter** (Runelord): lives on the altar's approach tile; crafts; answers each trade request once.
