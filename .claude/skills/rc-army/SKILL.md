@@ -83,6 +83,15 @@ Not reachable for us: fishing, woodcutting, thieving, prayer events, and mining 
 - **Ferry** (auto-appointed talisman holder once ≥ 2 haulers exist): waits on (2983,3288), takes a hauler's 27,
   goes in, trades the crafter, exits. One ferry handled 13 loads in 8 min with 12 haulers queued (2026-11-14).
 
+## Fleet-wide event ownership (2026-11-15)
+Every random event belongs to one player, so `army::events_observe` keeps a shared registry (`Shared.rand_events`, nid →
+owner; `rand_events` in the status json). Every bot reports the event npcs it sees each think. The owner is pinned by
+whoever can tell first: the npc faces a player's slot (swarm/golem/triffid/genie), calls a bot's name (longest match:
+"Ora Jet" contains "Jet"), or the owner claims it (talked / picked the fruit). `EventCtl::interrupt` never flees from or
+picks another bot's event. Strange plants have no face or name, so they're tried one bot at a time, closest first and the
+crafter last. A "not here for you" answer marks that bot fleet-wide, and after 20 s anyone may try. Log: `event owner: …`.
+Before this, 108 bots fled one swarm, and 13 bots queued to pick one plant.
+
 ## Names and the family tree
 Founders are the mineral names (`BASE_NAMES`). Every later bot is a founder's child, "<Given> <Founder>" (≤ 12 chars,
 `family_names()` in army.rs). `scripts/rcarmy-family.py [Founder]` prints the tree with jobs. Renaming a live account goes through

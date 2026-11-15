@@ -221,6 +221,8 @@ pub struct Shared {
     pub courier_q: TradeQ,
     /// account renames still to do (old → new) and the one in progress (logging out since)
     pub rename_q: VecDeque<(String, String)>,
+    /// fleet-wide random events: event npc nid (server-global) → who it belongs to (events_observe)
+    pub rand_events: HashMap<u16, RandEvent>,
     pub renaming: Option<(String, String, Instant)>,
     pub events: VecDeque<String>,
     pub roster_path: String,
@@ -400,6 +402,8 @@ impl Shared {
                 "paused": self.paused.contains(&m.name) })
         }).collect();
         let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
+        let rand_json: Vec<serde_json::Value> = self.rand_events.iter().map(|(nid, e)| serde_json::json!({
+            "nid": nid, "type": e.ntype, "owner": e.owner, "how": e.how, "pos": [e.pos.0, e.pos.1], "trying": e.trying.as_ref().map(|t| t.0.clone()), "not_owners": e.not_owners.len(), "age_s": e.first.elapsed().as_secs() })).collect();
         let trades_json = {
             let r = &self.main.rates;
             let v: Vec<&(String, u32, u32, u32, u32, u32)> = r.iter().rev().take(50).collect();
@@ -412,7 +416,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started,
+            "updated": now, "started": self.started, "rand_events": rand_json,
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -1317,6 +1321,63 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
 }
 
 /// Account names in order: the mineral list, then Geode001… for replacements.
+#[derive(Clone, Debug)]
+pub struct RandEvent { pub ntype: u16, pub owner: Option<String>, pub how: &'static str, pub pos: (i32, i32), pub first: Instant, pub seen: Instant,
+    /// strange plants (no face, no name): the bot taking its turn to try, and the bots the plant already turned down
+    pub trying: Option<(String, Instant)>, pub not_owners: Vec<String> }
+
+/// Every bot, every think: report the random-event npcs it sees to the fleet, and pin each to its owner as soon as anyone
+/// can tell: the npc faces a player's slot (all of them target one player), it calls a bot's name, or the owner claims
+/// it (talked to it / picked the fruit). Returns the fleet's view nid → owner, so no bot acts on another's event.
+pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut crate::events::EventCtl) -> (HashMap<u16, String>, Vec<u16>) {
+    let claims = std::mem::take(&mut ev.claims);
+    let mut s = sh.lock().unwrap();
+    let now = Instant::now();
+    let mut found: Vec<String> = vec![];
+    for n in w.npcs.list.iter().filter(|n| crate::events::is_event_npc(n.ntype)) {
+        let pos = (n.x, n.z);
+        let face_owner = if n.face != 0xffff && n.face >= 32768 {
+            let pid = n.face - 32768;
+            s.live.iter().find(|(_, l)| l.online && l.pid == Some(pid)).map(|(k, _)| k.clone()).or_else(|| Some(format!("player#{pid}")))
+        } else { None };
+        let e = s.rand_events.entry(n.nid).or_insert(RandEvent { ntype: n.ntype, owner: None, how: "", pos, first: now, seen: now, trying: None, not_owners: vec![] });
+        e.pos = pos; e.seen = now;
+        if e.owner.is_none() { if let Some(o) = face_owner { e.owner = Some(o); e.how = "faces them"; found.push(format!("#{} ({}) at {},{}: {} ({}; seen by {name})", n.nid, n.ntype, pos.0, pos.1, e.owner.clone().unwrap(), e.how)); } }
+    }
+    // an event npc calling a bot by name
+    let bots: Vec<String> = s.live.keys().cloned().collect();
+    for (nid, ntype, text) in &w.npc_said {
+        if !crate::events::is_event_npc(*ntype) { continue; }
+        let t = text.to_lowercase();
+        if let Some(b) = bots.iter().filter(|b| t.contains(&b.to_lowercase())).max_by_key(|b| b.len()) { // longest: "Ora Jet" also contains "Jet"
+            if let Some(e) = s.rand_events.get_mut(nid) { if e.owner.as_deref() != Some(b) { e.owner = Some(b.clone()); e.how = "calls their name"; found.push(format!("#{nid} ({ntype}): {b} (calls their name; heard by {name})")); } }
+        }
+    }
+    for (nid, how) in claims {
+        if let Some(e) = s.rand_events.get_mut(&nid) { if e.owner.as_deref() != Some(name) { e.owner = Some(name.into()); e.how = how; found.push(format!("#{nid} ({}): {name} ({how}; own report)", e.ntype)); } }
+    }
+    for nid in std::mem::take(&mut ev.not_mine) {
+        if let Some(e) = s.rand_events.get_mut(&nid) { if !e.not_owners.iter().any(|n| n == name) { e.not_owners.push(name.into()); } if e.trying.as_ref().is_some_and(|t| t.0 == name) { e.trying = None; } }
+    }
+    for nid in std::mem::take(&mut ev.trying) {
+        if let Some(e) = s.rand_events.get_mut(&nid) { if e.trying.as_ref().is_none_or(|t| t.0 == name) { e.trying = Some((name.into(), now)); } }
+    }
+    // a plant's turn: nobody else trying (or their try went stale), and it hasn't turned us down
+    // (the plant springs up next to its owner: closest bots go first, the crafter last since a wasted try costs it trade ticks)
+    let crafter = s.crafter().map(|m| m.name.clone());
+    let rank = |s: &Shared, n: &str, (px, pz): (i32, i32)| s.live.get(n).filter(|l| l.online).and_then(|l| l.pos)
+        .map(|(x, z, _)| (x - px).abs().max((z - pz).abs()) + if crafter.as_deref() == Some(n) { 100 } else { 0 });
+    let plant_turn: Vec<u16> = s.rand_events.iter().filter(|(_, e)| e.ntype == crate::events::NPC_PLANT && e.owner.as_deref().is_none_or(|o| o == name)
+        && !e.not_owners.iter().any(|n| n == name) && e.trying.as_ref().is_none_or(|t| t.0 == name || t.1.elapsed() > Duration::from_secs(5))
+        // (closest first; after 20 s anyone may go, in case the closest bot is stuck in a trade)
+        && (e.first.elapsed() > Duration::from_secs(20) || rank(&s, name, e.pos).is_some_and(|me| !s.live.keys().any(|o| o != name && !e.not_owners.iter().any(|n| n == o)
+            && rank(&s, o, e.pos).is_some_and(|r| r < me || (r == me && o.as_str() < name))))))
+        .map(|(k, _)| *k).collect();
+    s.rand_events.retain(|_, e| e.seen.elapsed() < Duration::from_secs(60));
+    for f in found { s.event(format!("event owner: {f}")); }
+    (s.rand_events.iter().filter_map(|(k, e)| e.owner.clone().map(|o| (*k, o))).collect(), plant_turn)
+}
+
 /// Queue a rename for every GeodeNNN account: each becomes the next free founder's-child name.
 pub fn plan_renames(s: &mut Shared) {
     let taken: std::collections::HashSet<String> = s.roster.iter().map(|m| m.name.clone()).collect();

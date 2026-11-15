@@ -21,6 +21,8 @@ pub const NPC_PLANT: u16 = 407;
 pub const OBJ_TRIFFID_FRUIT: u16 = 464;
 pub const NPC_GOLEMS: [u16; 6] = [413, 414, 415, 416, 417, 418];
 pub const NPC_MIME: u16 = 1056;
+/// every random-event npc (their owner is tracked fleet-wide: army::events_observe)
+pub fn is_event_npc(t: u16) -> bool { [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF, NPC_SWARM, NPC_MIME].contains(&t) || NPC_TRIFFIDS.contains(&t) || NPC_GOLEMS.contains(&t) }
 pub const IF_MIME_EMOTES: u16 = 6543;
 /// mime npc anims in content order (macro_event_mime.rs2 %npc_int 0..7) → button macro_mime_emotes:com_(2+i)
 pub const MIME_ANIMS: [u16; 8] = [860, 857, 861, 866, 1130, 1129, 1128, 1131];
@@ -69,6 +71,11 @@ pub struct EventCtl {
     /// strange plants that answered "It's not here for you." (someone else's event)
     plant_not_ours: Vec<u16>,
     plant_try: Option<(u16, Instant)>,
+    /// event npcs this bot found to be its own (called by name, fruit picked): reported to the fleet registry
+    pub claims: Vec<(u16, &'static str)>,
+    /// plants: "not here for you" answers, and plants we're trying now (one bot at a time, fleet-wide)
+    pub not_mine: Vec<u16>,
+    pub trying: Vec<u16>,
     /// lost pickaxe: when we started on it (a head we can't reach in 30 s is given up: drop the handle, get a new pickaxe)
     pickaxe_since: Option<Instant>,
     house_last: Option<Instant>,
@@ -130,7 +137,8 @@ impl EventCtl {
     }
 
     /// Called every think tick. Returns a plan that must pre-empt whatever the bot is doing.
-    pub fn interrupt(&mut self, name: &str, w: &mut World, trading: bool, busy: bool) -> Option<Vec<Action>> {
+    pub fn interrupt(&mut self, name: &str, w: &mut World, trading: bool, busy: bool, owners: &std::collections::HashMap<u16, String>, plant_turn: &[u16]) -> Option<Vec<Action>> {
+        let others = |nid: u16| owners.get(&nid).is_some_and(|o| o != name); // the fleet knows it's someone else's event
         let region = w.region();
         let me = name.to_lowercase();
         let said: Vec<(u16, u16, String)> = w.npc_said.drain(..).collect();
@@ -138,16 +146,17 @@ impl EventCtl {
         if region != Region::Maze { self.in_maze = false; }
         // strange plant (triffid event): pick its fruit; that ends the event before it turns hostile
         for m in w.messages.iter() {
-            if m.contains("not here for you") { if let Some((nid, _)) = self.plant_try { if !self.plant_not_ours.contains(&nid) { self.plant_not_ours.push(nid); } } }
-            if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); self.plant_try = None; }
+            if m.contains("not here for you") { if let Some((nid, _)) = self.plant_try { self.not_mine.push(nid); if !self.plant_not_ours.contains(&nid) { self.plant_not_ours.push(nid); } } }
+            if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); } self.plant_try = None; }
         }
         self.plant_not_ours.retain(|nid| w.npcs.list.iter().any(|n| n.nid == *nid && n.ntype == NPC_PLANT));
         if !trading {
-            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.contains(&n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
                 if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
                     if self.plant_try.is_none_or(|(n, _)| n != nid) { self.log.push(format!("triffid event: strange plant #{nid} next to us; picking")); }
                     self.plant_try = Some((nid, Instant::now()));
+                    self.trying.push(nid);
                     return Some(vec![Action::OpNpcId { op: 1, nid, until: Cond::Any(vec![Cond::Has(OBJ_TRIFFID_FRUIT), Cond::Msg("not here for you"), Cond::Msg("isn't ready"), Cond::Msg("You pick the fruit")]), timeout: 6 }]);
                 }
             }
@@ -157,7 +166,7 @@ impl EventCtl {
         // "anything within 3 tiles" scattered ~60 bots for one triffid. No target known yet: only when adjacent.
         let mine = w.pid.map(|p| p + 32768);
         let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
-            && w.dist(n.x, n.z) <= 3 && (Some(n.face) == mine || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
+            && w.dist(n.x, n.z) <= 3 && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
         if hostile.is_some() || (region == Region::AirAltar && w.in_danger() && w.inv.count(crate::ids::AIR_RUNE) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
                 self.fled = Some(Instant::now());
@@ -179,6 +188,7 @@ impl EventCtl {
             if ![NPC_OLD_MAN, NPC_GENIE, NPC_DWARF].contains(ntype) || !text.to_lowercase().contains(&me) { continue; }
             if self.talked.iter().any(|(n, _)| n == nid) { continue; }
             self.talked.push((*nid, Instant::now()));
+            self.claims.push((*nid, "called us"));
             self.log.push(format!("random event: npc {ntype} says \"{text}\"; talking to it"));
             return Some(vec![
                 Action::OpNpcId { op: 1, nid: *nid, until: Cond::ChatOpen, timeout: 15 },
