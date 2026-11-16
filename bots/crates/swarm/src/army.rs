@@ -630,8 +630,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         if w.dist(o.0, o.1) > 1 { v.push(Action::WalkNear(o.0, o.1, 1)); }
         return v;
     }
-    if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Surface { return duke(false); }
-    if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Basement { return up_ladder(); }
+    // (never the crafter: Runelord is still at stage 2 of Rune Mysteries; once the crafter branch above keyed on the
+    // site's talisman, a body talisman in hand sent him to the Duke for an air one, 2026-11-16)
+    if m.job != Job::Crafter && (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Surface { return duke(false); }
+    if m.job != Job::Crafter && (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Basement { return up_ladder(); }
 
     if site::wrong_altar(w) && !in_trade(w) && !(m.job == Job::Crafter && w.inv.count(ESSENCE) > 0) { return vec![site::exit_altar(w)]; }
     match m.job {
