@@ -86,6 +86,8 @@ pub struct DuelBoard {
     pub kills: u64,
     pub kill_times: VecDeque<Instant>,
     pub hp_now: HashMap<String, u8>,
+    /// guards some bot couldn't reach ("I can't reach that"): nid → when; skipped by the pack for 2 min
+    pub unreachable: HashMap<u16, Instant>,
 }
 
 impl DuelBoard {
@@ -172,7 +174,8 @@ pub struct DuelCtl {
     // guard pack (guards.rs)
     pub g_close: Option<Instant>, pub g_eat: Option<Instant>, pub g_loot: Option<Instant>, pub g_walk: Option<Instant>,
     pub g_tal: u32, pub g_target: Option<u16>,
-    pub g_wait: Option<Instant>, pub g_follow: Option<Instant>,
+    pub g_wait: Option<Instant>, pub g_follow: Option<Instant>, pub g_op_seq: u64,
+    pub g_loot_tile: Option<(i32, i32)>, pub g_bad_tiles: Vec<((i32, i32), Instant)>,
 }
 
 /// who the duel screen says we're dueling ("Dueling with: Ada Steel")

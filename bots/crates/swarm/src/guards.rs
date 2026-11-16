@@ -64,17 +64,33 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     // loot: anything we can see near us (drops are private to the killer at first)
     // everything (user: bones too, "pick up everything"), inside the camp only; full inventory → the planner banks
     if w.inv.slots.iter().flatten().all(|(o, _)| KEEP.contains(o)) { BANKED.lock().unwrap().insert(name.to_string()); }
-    let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && in_zone(*x, *z))
+    // an item we couldn't reach (behind a wall): skip that tile for 2 min
+    if let Some(t) = c.g_loot_tile { if w.msg_since(c.g_op_seq, "I can't reach that") { c.g_bad_tiles.push((t, Instant::now())); c.g_loot_tile = None; c.g_op_seq = w.msg_seq; } }
+    c.g_bad_tiles.retain(|(_, t)| t.elapsed() < Duration::from_secs(120));
+    let bad = c.g_bad_tiles.clone();
+    let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && in_zone(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
         .flat_map(|((x, z), v)| v.iter().map(move |(o, _)| (*x, *z, *o)))
         .min_by_key(|(x, z, _)| w.dist(*x, *z));
     if let Some((x, z, o)) = loot {
-        if (w.free_slots() > 0 || w.has(o)) && throttle(&c.g_loot, 1200) { out.take_obj(x, z, o); c.g_loot = Some(Instant::now()); return true; }
+        if (w.free_slots() > 0 || w.has(o)) && throttle(&c.g_loot, 1200) { out.take_obj(x, z, o); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; return true; }
     }
 
-    // shared target: keep it while anyone can see it; else the guard nearest the camp that we can see
+    // shared target: keep it while anyone can see it; else the guard nearest the camp that we can see.
+    // "I can't reach that" (a guard behind a wall or a closed door, e.g. the house at 2955-2961,3384-3387) bars that
+    // guard for the whole pack for 2 min; every bot spammed the message at one unreachable guard (2026-11-15).
     let visible = |nid: u16| w.npcs.list.iter().any(|n| n.nid == nid && n.ntype == NPC_GUARD);
+    let unreachable = c.g_loot_tile.is_none() && c.last_op.is_some() && w.msg_since(c.g_op_seq, "I can't reach that");
     let target = {
         let mut s = sh.lock().unwrap();
+        if unreachable {
+            if let Some(t) = c.g_target {
+                if !s.duel.unreachable.contains_key(&t) { s.event(format!("{name}: GUARDS can't reach guard #{t}; the pack skips it for 2 min")); }
+                s.duel.unreachable.insert(t, Instant::now());
+                if s.duel.guard_target.is_some_and(|g| g.0 == t) { s.duel.guard_target = None; }
+            }
+            c.g_op_seq = w.msg_seq;
+        }
+        s.duel.unreachable.retain(|_, t| t.elapsed() < Duration::from_secs(120));
         let keep = s.duel.guard_target.filter(|(nid, at)| visible(*nid) || at.elapsed() < Duration::from_secs(3));
         match keep {
             Some((nid, _)) => { if visible(nid) { s.duel.guard_target = Some((nid, Instant::now())); } Some(nid) }
@@ -84,7 +100,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
                     s.duel.kills += 1; s.duel.kill_times.push_back(Instant::now());
                     while s.duel.kill_times.len() > 500 { s.duel.kill_times.pop_front(); }
                 }
-                let pick = w.npcs.list.iter().filter(|n| n.ntype == NPC_GUARD && in_zone(n.x, n.z))
+                let pick = w.npcs.list.iter().filter(|n| n.ntype == NPC_GUARD && in_zone(n.x, n.z) && !s.duel.unreachable.contains_key(&n.nid))
                     .min_by_key(|n| (n.x - CAMP.0).abs().max((n.z - CAMP.1).abs())).map(|n| n.nid);
                 s.duel.guard_target = pick.map(|n| (n, Instant::now()));
                 // everyone attacks on one tick: the first try waits for a shared moment one tick from now, by which
@@ -105,7 +121,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     let fresh = c.g_target != Some(nid) && attack_at.is_none_or(|t| Instant::now() >= t);
     let quiet = c.xp_seen.1.is_none_or(|t| t.elapsed().as_millis() > 3600) && w.hurt_at.is_none_or(|t| t.elapsed().as_millis() > 3600);
     if visible(nid) && (fresh || (c.g_target == Some(nid) && quiet && throttle(&c.last_op, 2400))) {
-        out.op_npc(2, nid); c.last_op = Some(Instant::now()); c.g_target = Some(nid);
+        out.op_npc(2, nid); c.last_op = Some(Instant::now()); c.g_target = Some(nid); c.g_op_seq = w.msg_seq; c.g_loot_tile = None;
     }
     true
 }
