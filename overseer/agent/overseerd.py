@@ -27,6 +27,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEALTH_EVERY_S = 1800
 RUN_TIMEOUT_S = 15 * 60
 MAX_TRIES = 2
+# quota throttle: routine alarms are batched into at most one run per MIN_GAP_S; only these wake it at once
+MIN_GAP_S = 30 * 60
+URGENT = {"crafter_died", "recover_help", "crafter_teleported", "message", "approval"}
 
 ALLOWED_TOOLS = [
     "Read", "Grep", "Glob",
@@ -200,6 +203,9 @@ def worker(c):
         resume = next((r for r in rows if r[2] == "approval" and r[5]), None)
         batch = [resume] if resume else [r for r in rows if not (r[2] == "approval" and r[5])]
         if not batch: continue
+        last = c.execute("SELECT max(started) FROM runs").fetchone()[0] or 0
+        if not any(r[2] in URGENT for r in batch) and time.time() - last < MIN_GAP_S:
+            continue  # routine only: wait for the gap; they ride along with the next run
         ids = [r[0] for r in batch]
         run_id = c.execute("INSERT INTO runs(started, events) VALUES(?, ?)", (time.time(), json.dumps(ids))).lastrowid
         lines = "\n".join(f"- #{r[0]} [{r[1]}/{r[2]}] {time.strftime('%H:%M:%S', time.localtime(r[4]))}: {r[3]}" for r in batch)
