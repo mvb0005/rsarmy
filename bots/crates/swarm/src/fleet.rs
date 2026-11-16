@@ -82,7 +82,9 @@ pub struct Live {
 /// The Quartermaster's trade desk: one partner at a time, picked from the queue of bots standing at the desk.
 #[derive(Default)]
 pub struct Desk { pub queue: VecDeque<String>, pub current: Option<String>, pub picked: Option<Instant>, pub req: Option<(String, Instant)>,
-    pub opened: bool, pub stock_before: [u32; 3] }
+    pub opened: bool, pub stock_before: [u32; 3],
+    /// "Accepted trade." seen: book it once the inventory update lands (it can trail the message)
+    pub done_at: Option<Instant> }
 
 #[derive(Default)]
 pub struct Shared {
@@ -174,7 +176,8 @@ type Routes = HashMap<String, Route>;
 
 fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
     let r = rt.get(name)?;
-    r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).min()
+    // the start tile counts too: the first waypoint can be a whole leg (40 tiles) away from it
+    r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).chain(std::iter::once(w.dist(r.from.0, r.from.1))).min()
 }
 
 /// Walk to `dest`: on arrival nothing; else the candidate route we're closest to (within 25 tiles of a waypoint), or
@@ -260,6 +263,9 @@ pub fn plan(m: &FMember, w: &World, rt: &Routes, s: &Sites, rot: &mut Rot, sh: &
                 .filter(|(_, (_, o, _))| *o != IRON || w.level(STAT_MINING) >= 15)
                 .map(|(i, (_, o, n))| ((stock[i] + w.inv.count(*o)) * 100 / n, *o)).collect();
             want.sort();
+            // iron bootstrap: the first gatherer trains on copper (17.5 xp vs clay's 5) until Mining 15 unlocks iron
+            let first = sh.lock().unwrap().roster.iter().find(|x| x.job == FJob::Gatherer).is_some_and(|x| x.name == m.name);
+            if first && w.level(STAT_MINING) < 15 { want = vec![(0, COPPER)]; }
             let rock_of = |o: u16| -> &'static [u16] { match o { CLAY => &[2108, 2109], COPPER => &[2090, 2091], IRON => &[2092, 2093], _ => &[2094, 2095] } };
             // try the neediest ore's rocks; after repeated misses (all depleted or contested), any rock we can mine
             let pick: Vec<[i32; 3]> = if rot.fails < 4 { s.gather.locs.iter().filter(|l| rock_of(want[0].1).contains(&(l[0] as u16))).cloned().collect() }
@@ -305,7 +311,8 @@ pub fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let qm_pid = {
         let mut s = sh.lock().unwrap();
         let q = &mut s.desk;
-        if q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
+        let has_business = if give { has_notes(w) } else { !has_notes(w) && !has_kit_ores(w) };
+        if has_business && !in_trade(w) && q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
         if q.current.as_deref() != Some(name) { return; }
         let Some(qm) = s.qm().map(|m| m.name.clone()) else { return };
         s.live.get(&qm).and_then(|l| l.pid)
@@ -349,12 +356,22 @@ pub fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrad
             let here = s.live.get(&c).is_some_and(near);
             if !here { continue; } // walked off: it re-queues when it's back
             if m.job == FJob::Quester && !can_kit { s.desk.queue.push_back(c); continue; }
-            s.desk.current = Some(c); s.desk.picked = Some(Instant::now()); s.desk.opened = false; s.desk.stock_before = s.stock;
+            s.desk.current = Some(c); s.desk.picked = Some(Instant::now()); s.desk.opened = false; s.desk.stock_before = s.stock; s.desk.done_at = None;
             *ft = FTrade::default();
             break;
         }
     }
     let Some(partner) = s.desk.current.clone() else { return };
+    // a completed trade: book it when the stock moved (or after 2 s)
+    if let Some(t) = s.desk.done_at {
+        let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
+        if !in_trade(w) && (now != s.desk.stock_before || t.elapsed() > Duration::from_secs(2)) { drop(s); book_trade(w, sh); return; }
+        return;
+    }
+    // partner walked off (or logged out) without trading: free the desk
+    if !in_trade(w) && !s.live.get(&partner).is_some_and(near) {
+        s.event(format!("desk: {partner} left; next")); s.desk.current = None; return;
+    }
     let quester = s.member(&partner).is_some_and(|m| m.job == FJob::Quester);
     if in_trade(w) { s.desk.opened = true; s.desk.picked = Some(Instant::now()); }
     if s.desk.picked.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
@@ -401,9 +418,15 @@ pub fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrad
     }
 }
 
-/// Called by the Quartermaster's session when a trade completed ("Accepted trade."): book it, free the desk.
-pub fn qm_trade_done(w: &World, sh: &Arc<Mutex<Shared>>) {
+/// Called by the Quartermaster's session on "Accepted trade.": qm_tick books it once the inventory update lands.
+pub fn qm_trade_done(_w: &World, sh: &Arc<Mutex<Shared>>) {
     let mut s = sh.lock().unwrap();
+    if s.desk.current.is_some() { s.desk.done_at = Some(Instant::now()); }
+}
+
+fn book_trade(w: &World, sh: &Arc<Mutex<Shared>>) {
+    let mut s = sh.lock().unwrap();
+    s.desk.done_at = None;
     let Some(p) = s.desk.current.take() else { return };
     let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
     let before = s.desk.stock_before;
