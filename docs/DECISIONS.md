@@ -170,3 +170,9 @@ Append-only. Format: date, decision, why, how to reverse.
 - Slot math matters: haulers carry 27, so the ferry keeps only its talisman and the crafter keeps only runes+essence
   (its quest is mid-way, so the Duke would re-issue a talisman if it ever needs one).
 - Open: a coin source for broke bots (5 parked), routes home for teleported bots, a second ferry if haulers queue.
+
+## 2026-11-16: body runes cutover via a runtime site switch
+One `Site` table (site.rs) chosen by control `"rune"`, instead of a separate body pipeline: the bank pipeline's
+geometry (Varrock east miners → couriers → ferry bank → ruins → crafter) is the same; only the ferry bank (Falador
+east → Edgeville), the ruins/altar and the talisman change. Air stays the default, so a reload is a no-op until the
+flag flips. The user chose to cut over live without a local cheat test; the four bugs it hit are in docs/BODY.md.

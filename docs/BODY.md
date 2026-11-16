@@ -43,8 +43,27 @@ distribute them. That is `bots/crates/swarm/src/body.rs`, driven by the control 
   again: Olivine got about 8.
 - The staging ferry must not also take the miners' bank desk.
 
-## Step 2: the switch (next)
-Bank pipeline at Edgeville, routes and approach tiles for the body ruins, altar and portal, an altar queue, and a
-local-engine test of the trade cycle at the body altar. Then a `"rune": "air" | "body"` control flag. At the switch:
-- ferries swap talismans at the bank;
-- Runelord moves last: mule his runes first, and don't move him mid-recovery.
+## Step 2: the switch (done 2026-11-16 13:27, first body craft 14:00)
+`bots/crates/swarm/src/site.rs` holds one `Site` per rune: talisman, rune, ruins/altar/portal, crafter spot, exit
+landing, ferry bank + booth, route names. Control `"rune": "air" | "body"` (default air) picks it at runtime.
+- Body facts (content): rune obj 559; temple arrival (2523,4838); portal lands (3050,3442); Edgeville booth (3095,3491),
+  public side west (stand 3094,3491); crafter spot (2523,4833); queue `_altar_queue_body`. `Region::BodyAltar`.
+- Routes (gen-routes): Edgeville bank ↔ body ruins / Varrock east / tower, Falador east → Edgeville, air exit → body
+  ruins. New AVOID boxes: giant spiders, dark bears, brown bear, black knights (trimmed for the Monastery spot), and the
+  whole wilderness (z ≥ 3520).
+- At the flip: bots in the old altar leave by its own portal (the crafter crafts what it holds first); each BankFerry
+  banks its air talisman and withdraws its staged body one at Edgeville (banks are per account); couriers deliver to
+  Edgeville; the crafter walks to the body ruins and borrows a talisman through the rescue/return desks; the old
+  site's runes go out on the crafter's next ferry trade.
+
+**Lessons, each a live failure at the cutover:**
+- `pub const` sites: every use is a fresh copy, so `std::ptr::eq(site(), &BODY)` never matched and every body-only
+  branch was dead (ferries ended on recovery routes). Sites are statics; `tests/body_plan.rs` checks the plans offline.
+- The rescuer pick never expired: Beryl (stuck at the wilderness ditch) held it while 22 ferries waited one portal
+  away. Now: 2 min to deliver, then benched; help-call range 80 tiles.
+- Runelord is at Rune Mysteries stage 2. With a body talisman in hand the quest branch sent him to the Duke for an
+  air one. The quest branches never apply to the crafter.
+- Two rune stacks (37k air + body) left 26 slots for essence. The old rune is muled at once, whatever the amount.
+
+Result: 113k xp/h over the first 10 min (reload and mule aftermath; 201 of 232 trade cycles were the full 8 ticks,
+tick 57 ms mean). Air was ~100k.
