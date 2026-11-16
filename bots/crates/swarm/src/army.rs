@@ -1192,14 +1192,17 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             }
         }
         let held = w.inv.count(AIR_RUNE) + w.trade_mine.count(AIR_RUNE);
-        if held + 1000 < s.main.held_prev && s.main.held_prev > 0 && w.region() == Region::AirAltar && !w.in_danger() {
+        // judge only with no trade window up: during a trade the offered stack can blink out of both inventories for a
+        // frame, which counted aborted mules as banked (~2M phantom runes, 2026-11-15)
+        if in_trade(w) { s.main.held_prev = s.main.held_prev.max(held); }
+        else if held + 1000 < s.main.held_prev && s.main.held_prev > 0 && w.region() == Region::AirAltar && !w.in_danger() {
             // the stack left in a trade (mule): count it as banked
             let gone = s.main.held_prev - held;
             s.main.muled += gone as u64;
             let _ = std::fs::write(".tui/rcarmy-muled.txt", s.main.muled.to_string());
             let total = s.main.muled; s.event(format!("{name}: muled {gone} air runes (total banked {total})"));
         }
-        s.main.held_prev = held;
+        if !in_trade(w) { s.main.held_prev = held; }
         s.main.runes = held + s.main.muled as u32 + if w.bank_seen { w.bank.count(AIR_RUNE) } else { 0 };
         s.main.name = name.into();
     }
@@ -1328,7 +1331,10 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // craft in tick C (xp in frame C): p_delay(3) ends in C+4's player loop and the server drops ops sent while
             // delayed, so send on frame C+4 (read at C+5). Counted in our own frames: wall time jitters by a tick.
             let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.f_xp.is_none_or(|f| w.frames >= f + 4);
-            if desk == Desk::Crafter && delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && partner_adjacent
+            // never between the two trade screens (main_if is None for a frame): a mule trade (runes offered, accepts
+            // reset) outlasts the 4 s re-request, and that second op closed it ("Other player declined trade"), 2026-11-15
+            let window_gap = tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+            if desk == Desk::Crafter && delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && partner_adjacent && !window_gap
                 && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
                 out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.last = tc.requested; tt(sh, "c.req");
                 return;
