@@ -18,7 +18,7 @@ pub const BODY_TALISMAN: u16 = 1446;
 const COINS: u16 = 995;
 const FOOD: [u16; 2] = [315, 2309]; // shrimp, bread (tutorial kit)
 /// what a guard fighter carries (a body talisman is banked at once, user 2026-11-15); everything else is banked at the Falador west bank on arrival
-pub fn keep(o: u16) -> bool { [315, 2309, COINS, crate::duel::WOODEN_SHIELD].contains(&o) || crate::duel::WEAPONS.contains(&o) }
+pub fn keep(o: u16) -> bool { [315, 2309, COINS, crate::duel::WOODEN_SHIELD].contains(&o) || crate::duel::WEAPONS.contains(&o) || crate::body::keep(o) }
 /// Falador west bank: stand tile and a booth (pack/loc.pack 2213 at 2945-2949,3367, m46_52.jm2)
 pub const WEST_BANK: (i32, i32) = (2946, 3368);
 pub const WEST_BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 2946, 3367);

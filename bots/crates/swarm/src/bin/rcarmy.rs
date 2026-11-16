@@ -105,6 +105,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut notes_prev = w.inv.count(swarm::ids::ESSENCE_NOTE);
     let mut tal_prev = w.inv.count(swarm::ids::AIR_TALISMAN);
     let mut body_prev = w.inv.count(swarm::guards::BODY_TALISMAN);
+    let mut cert_prev = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
@@ -170,6 +171,16 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let t = s.duel.talismans; s.event(format!("{name}: GUARDS body talisman picked up (fleet total {t})"));
                 }
                 body_prev = body;
+                // body talisman notes arriving: the collector's desk (from a fighter) or a staging ferry (from the collector)
+                let certs = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
+                if certs > cert_prev {
+                    if swarm::body::is_collector(name) && swarm::body::phase() == swarm::body::COLLECT { army::desk_trade_done(sh, certs - cert_prev, army::Desk::Collect); }
+                    if swarm::body::stage_owner().as_deref() == Some(name) { army::desk_trade_done(sh, certs - cert_prev, army::Desk::Stage); swarm::body::mark_staged(name); *swarm::body::STAGE_OWNER.lock().unwrap() = None; } // staged now (not after the deposit: Ned picked Olivine twice)
+                }
+                cert_prev = certs;
+                if job == Job::BankFerry && w.bank_seen && w.bank.count(swarm::ids::BODY_TALISMAN) > 0 && swarm::body::mark_staged(name) {
+                    let n = swarm::body::STAGED.lock().unwrap().len(); sh.lock().unwrap().event(format!("{name}: body talisman banked (staged ferries: {n})"));
+                }
                 if job == Job::Ferry && ess > ess_prev && ferrying && w.region() == swarm::world::Region::Surface { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Ferry); }
                 // essence mined: our count rising inside the mine (trades and banking happen elsewhere)
                 if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
@@ -300,6 +311,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Some(who) = m.strip_suffix(":tradereq:") {
                         if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
                         if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
+                        if swarm::body::is_collector(name) { sh.lock().unwrap().collect_q.req = Some((who.to_string(), Instant::now())); }
+                        if swarm::body::stage_owner().as_deref() == Some(name) { sh.lock().unwrap().stage_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
@@ -388,8 +401,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                       army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
                     army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
                 }
-                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                let talisman_job = job == Job::Duelist && (swarm::body::is_collector(name) || swarm::body::giving(name, &w));
+                if talisman_job && !on_stage && !exec.busy() { army::body_tick(name, &w, &mut ss.out, sh, &mut tc); }
+                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() && !talisman_job { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
+                // the staging ferry: no withdrawal now (a full inventory can't take the note), then receive it like a desk
+                if job == Job::BankFerry && swarm::body::stage_owner().as_deref() == Some(name) && exec.busy() && exec.label().starts_with("bank") && !army::in_trade(&w) { exec.set(vec![]); ss.out.close_modal(); }
+                if job == Job::BankFerry && swarm::body::stage_owner().as_deref() == Some(name) && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4 && !exec.busy() { army::stage_owner_tick(&w, &mut ss.out, sh, &mut tr); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
@@ -504,6 +522,11 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "duel_mode": "guards" → the combat family fights the Falador guards together (guards.rs); anything else → duels
     let guards = v["duel_mode"].as_str() == Some("guards");
     if swarm::guards::GUARDS_MODE.swap(guards, std::sync::atomic::Ordering::Relaxed) != guards { s.event(format!("control: duel_mode → {}", if guards { "guards" } else { "duel" })); }
+    // body talisman logistics (body.rs): "body_talismans": "collect" | "stage" | off, "talisman_collector": name
+    let bp = match v["body_talismans"].as_str() { Some("collect") => swarm::body::COLLECT, Some("stage") => swarm::body::STAGE, _ => swarm::body::OFF };
+    let bc = v["talisman_collector"].as_str().map(String::from);
+    if *swarm::body::COLLECTOR.lock().unwrap() != bc { *swarm::body::COLLECTOR.lock().unwrap() = bc.clone(); s.event(format!("control: talisman collector → {bc:?}")); }
+    if swarm::body::PHASE.swap(bp, std::sync::atomic::Ordering::Relaxed) != bp { s.event(format!("control: body talismans → {}", ["off", "collect", "stage"][bp as usize])); }
     if s.roster.iter().filter(|m| m.job == Job::Duelist).count() < duelists.min(swarm::duel::DEFAULT_COUNT) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }

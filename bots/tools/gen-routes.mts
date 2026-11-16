@@ -181,7 +181,9 @@ const ROUTES: Record<string, [number, P, P]> = {
     // guard pack (docs/COMBAT.md): multi-combat guards in NW Falador, 5 at 2950-2968,3379-3384 (+3 north gate, +3 at 3006,3322)
     duel_lobby_to_fal_guards: [0, [3365, 3272], [2958, 3383]],
     spawn_to_fal_guards: [0, [3222, 3222], [2958, 3383]],
-    tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]]
+    tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]],
+    // body talismans (docs/BODY.md): the collector carries the notes from the guard pack's bank to the BankFerries' bank
+    fal_west_bank_to_fal_east_bank: [0, [2946, 3368], [3013, 3356]]
 };
 
 const out: Record<string, unknown> = {};

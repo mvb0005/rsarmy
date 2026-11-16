@@ -66,10 +66,12 @@ pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty
     /** outside the ruins: the crafter, thrown out without its talisman, takes one from a ferry */ Rescue,
     /** outside the ruins: the rescue donor gets its talisman back from a ferry the crafter passed it to */ Return,
     /** Varrock east bank: the collecting courier takes miners' notes */ Varrock,
-    /** Falador east bank: the arriving courier hands its notes to the Falador courier */ Courier }
+    /** Falador east bank: the arriving courier hands its notes to the Falador courier */ Courier,
+    /** body runes (docs/BODY.md): Falador west bank, every fighter hands its noted body talismans to the collector */ Collect,
+    /** body runes: Falador east bank, the collector hands one noted body talisman to a BankFerry (who banks it) */ Stage }
 
 /// what a desk's partners hand over
-pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => AIR_TALISMAN, _ => ESSENCE } }
+pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => AIR_TALISMAN, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, _ => ESSENCE } }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -226,6 +228,9 @@ pub struct Shared {
     pub tt: Vec<(&'static str, Instant)>,
     pub tt_t0: Option<Instant>,
     pub courier_q: TradeQ,
+    /// body talismans (body.rs): fighters → collector at Falador west; collector → BankFerries at Falador east
+    pub collect_q: TradeQ,
+    pub stage_q: TradeQ,
     /// account renames still to do (old → new) and the one in progress (logging out since)
     pub rename_q: VecDeque<(String, String)>,
     /// fleet-wide random events: event npc nid (server-global) → who it belongs to (events_observe)
@@ -276,9 +281,9 @@ impl Shared {
     }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
     pub fn ferry(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Ferry) }
-    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q } }
+    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q, Desk::Collect => &mut self.collect_q, Desk::Stage => &mut self.stage_q } }
     pub fn desk_owner(&self, d: Desk) -> Option<String> {
-        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone() }
+        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone(), Desk::Collect => crate::body::collector(), Desk::Stage => crate::body::stage_owner() }
     }
     pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
@@ -435,7 +440,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "body": crate::body::json(&self.live),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -564,6 +569,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         v
     };
     if m.job == Job::Duelist && crate::guards::on() {
+        // body talismans on the move (body.rs): bank → notes → collector, ahead of fighting
+        if let Some(v) = crate::body::fighter_plan(&m.name, w) { return v; }
         // guard pack: walk to the Falador camp (a running duel finishes first; duel::tick drives the camp).
         // At the camp, bank everything but food, coins, talismans and weapons first (user, 2026-11-15): the Falador
         // west bank is ~15 tiles south (booths 2945-2949,3367).
@@ -674,6 +681,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             else { vec![] }
         }
         Job::Miner if m.stage == stage::DONE && w.has_pickaxe() => miner_plan(w, rt),
+        Job::BankFerry if crate::body::stage_owner().as_deref() == Some(m.name.as_str()) && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 => vec![], // the collector is handing us a talisman
         Job::BankFerry if m.stage == stage::DONE && w.has(AIR_TALISMAN) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
@@ -885,8 +893,13 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
         Region::Surface => {
             let near_bank = w.dist(FAL_BANK.0, FAL_BANK.1) <= 3;
             let stock = if w.bank_seen { Some(w.bank.count(ESSENCE)) } else { None };
-            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS].contains(o));
-            if junk { return vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS] }]; }
+            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS, BODY_TALISMAN, CERT_BODY_TALISMAN].contains(o));
+            if junk { return vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS, BODY_TALISMAN, CERT_BODY_TALISMAN] }]; }
+            // a staged body talisman (docs/BODY.md) goes straight into the bank: it waits there for the switch
+            if (w.has(CERT_BODY_TALISMAN) || w.has(BODY_TALISMAN)) && !in_trade(w) {
+                if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
+                return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(CERT_BODY_TALISMAN), BankOp::DepositAll(BODY_TALISMAN)], timeout: 30 }];
+            }
             if w.has(AIR_RUNE) && ess == 0 {
                 if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
                 return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(AIR_RUNE)], timeout: 30 }];
@@ -953,7 +966,7 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
         Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().unwrap().bank_owner.as_deref() == Some(name)) => {
             let mine = {
                 let mut s = sh.lock().unwrap();
-                if s.bank_owner.is_none() { s.bank_owner = Some(name.into()); let why = if w.bank.count(ESSENCE) == 0 { "bank empty" } else { "miners waiting" }; s.event(format!("{name}: {why}; holding the miners' desk")); }
+                if s.bank_owner.is_none() && crate::body::stage_owner().as_deref() != Some(name) { s.bank_owner = Some(name.into()); let why = if w.bank.count(ESSENCE) == 0 { "bank empty" } else { "miners waiting" }; s.event(format!("{name}: {why}; holding the miners' desk")); }
                 s.bank_owner.as_deref() == Some(name)
             };
             if mine { desk_tick(w, out, sh, tc, Desk::Bank); }
@@ -1145,7 +1158,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
             let item = desk_item(desk);
             if w.trade_mine.count(item) == 0 {
                 if tc.offered.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { if let Some(slot) = w.inv.first_slot(item) {
-                    if desk == Desk::Return { out.inv_button(1, item, slot, COM_TRADESIDE_INV); }
+                    if desk == Desk::Return || desk == Desk::Stage { out.inv_button(1, item, slot, COM_TRADESIDE_INV); } // one each
                     else if chunk && w.inv.count(item) > COURIER_CHUNK { out.inv_button(5, item, slot, COM_TRADESIDE_INV); tc.x_seq = Some(w.count_dialog_seq); } // offer-X: answered below
                     else { out.trade_offer_all(item, slot); if desk == Desk::Crafter { tt(sh, "g.offer"); } }
                     // trademain:inv inv_button1 = remove 1 (trade.rs2 @removefromtrade); same tick as the offer
@@ -1303,7 +1316,8 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
         Desk::Rescue | Desk::Return => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - RUINS_OUTSIDE.0).abs().max((z - RUINS_OUTSIDE.1).abs()) <= 4),
         Desk::Varrock => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - VAR_BANK.0).abs().max((z - VAR_BANK.1).abs()) <= 4),
-        Desk::Courier => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
+        Desk::Courier | Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
+        Desk::Collect => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - crate::guards::WEST_BANK.0).abs().max((z - crate::guards::WEST_BANK.1).abs()) <= 4),
     };
     if s.desk(desk).current.is_none() {
         while let Some(n) = s.desk(desk).queue.pop_front() {
@@ -1398,6 +1412,36 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     }
 }
 
+/// Body talismans (body.rs): the collector's desk and its staging rounds, and a giver's turn in line.
+pub fn body_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
+    let near = |p: (i32, i32)| w.dist(p.0, p.1) <= 4 && w.region() == Region::Surface;
+    match crate::body::phase() {
+        crate::body::COLLECT if crate::body::is_collector(name) => { if near(crate::guards::WEST_BANK) { desk_tick(w, out, sh, tc, Desk::Collect); } }
+        crate::body::COLLECT => { if near(crate::guards::WEST_BANK) { runner_trade(name, w, out, sh, tc, Desk::Collect); } }
+        crate::body::STAGE if crate::body::is_collector(name) && near(FAL_BANK) && w.has(CERT_BODY_TALISMAN) => {
+            // pick the next BankFerry standing at the bank with nothing staged (never the bank-desk owner: it's trading)
+            let mut s = sh.lock().unwrap();
+            let at_bank = |l: &Live| l.online && l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4);
+            let cur = crate::body::stage_owner();
+            if cur.as_ref().is_some_and(|c| !s.live.get(c).is_some_and(|l| at_bank(l) && l.inv.len() < 28) || s.bank_owner.as_ref() == Some(c)) { *crate::body::STAGE_OWNER.lock().unwrap() = None; s.stage_q.current = None; s.stage_q.queue.clear(); }
+            if crate::body::stage_owner().is_none() {
+                // a free slot for the note: a ferry just back from the altar, before it withdraws its 27 (a loaded one can't take
+                // it: the server closes the trade, 2026-11-16); being the stage owner holds it at the bank until the note lands
+                let pick = s.roster.iter().filter(|m| m.job == Job::BankFerry && !m.retired && !crate::body::staged(&m.name) && s.bank_owner.as_deref() != Some(m.name.as_str()))
+                    .find(|m| s.live.get(&m.name).is_some_and(|l| at_bank(l) && l.inv.len() < 28)).map(|m| m.name.clone());
+                if let Some(p) = pick { s.event(format!("{name}: staging a body talisman with {p}")); *crate::body::STAGE_OWNER.lock().unwrap() = Some(p); }
+            }
+            let go = crate::body::stage_owner().is_some();
+            drop(s);
+            if go { runner_trade(name, w, out, sh, tc, Desk::Stage); }
+        }
+        _ => {}
+    }
+}
+
+/// The BankFerry the collector is handing a talisman to: receive it like any desk.
+pub fn stage_owner_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) { desk_tick(w, out, sh, tc, Desk::Stage); }
+
 /// Called by a desk owner's session when its essence count rises (trade completed): closes the trade slot.
 pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
     let mut s = sh.lock().unwrap();
@@ -1411,7 +1455,7 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
         let (tq, to) = { let q = s.desk(desk); (q.t_req.take(), q.t_open.take()) };
         let phases = format!("req {} open {}", tq.map(|t| format!("{t:.1}")).unwrap_or("-".into()), to.map(|t| format!("{t:.1}")).unwrap_or("-".into()));
-        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", _ => "essence" }));
+        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier", Desk::Collect => "talisman collector", Desk::Stage => "ferry (body talisman)" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", Desk::Collect | Desk::Stage => "body talisman notes", _ => "essence" }));
     }
 }
 
