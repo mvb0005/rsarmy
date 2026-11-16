@@ -67,3 +67,10 @@ landing, ferry bank + booth, route names. Control `"rune": "air" | "body"` (defa
 
 Result: 113k xp/h over the first 10 min (reload and mule aftermath; 201 of 232 trade cycles were the full 8 ticks,
 tick 57 ms mean). Air was ~100k.
+
+**More ferries (same day).** The Edgeville ↔ body ruins leg is 117 tiles each way (the river: via the Barbarian
+Village bridge), air's was 82, so 24 ferries left the crafter waiting (trade queue 1-2). Ferry target in body mode is
+miners/2 (cap 40). While `body_talismans` is `stage`, the collector stands at the site bank and idle miners are promoted
+to ferries that wait there for a note (Ned collected 39: spares + new guard drops). Result: 36 ferries, **149k xp/h over
+15 min**, 160 of 184 cycles 8 ticks, queue 4. The body altar queue starts directly north of the crafter and runs
+clockwise (ferries arrive from the north).
