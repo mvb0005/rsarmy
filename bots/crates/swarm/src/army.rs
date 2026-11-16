@@ -192,6 +192,9 @@ pub struct Shared {
     pub talisman_debt: Option<(String, Instant)>,
     /// the ferry chosen to hand the crafter its talisman
     pub rescuer: Option<String>,
+    /// when the rescuer was picked, and rescuers that didn't deliver in time (not picked again while the crafter waits)
+    pub rescuer_since: Option<Instant>,
+    pub rescuer_benched: Vec<String>,
     /// Runelord has gained no xp for 60 s: he "calls for help" (alert, and any talisman holder anywhere may rescue)
     pub help_since: Option<Instant>,
     /// last supply-watchdog reset (crafter idle 3+ min in the altar)
@@ -1047,7 +1050,13 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         s.live.get(&c).is_some_and(|l| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == site().talisman))
     };
     let mut s = sh.lock().unwrap();
-    if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } return false; }
+    if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } s.rescuer_benched.clear(); return false; }
+    // a rescuer that hasn't delivered in 2 min is stuck (Beryl at the wilderness ditch held the pick for 10+ min on the
+    // body switch, 2026-11-16, while 22 ferries waited one portal away): drop it, pick another
+    if s.rescuer.as_deref() == Some(name) && s.rescuer_since.is_some_and(|t| t.elapsed() > Duration::from_secs(120)) {
+        s.event(format!("{name}: talisman rescue not delivered in 2 min; letting another ferry do it"));
+        s.rescuer = None; s.rescuer_benched.push(name.into());
+    }
     // pick: the first ferry on the surface near the ruins holding a talisman
     // pick: a ferry on the surface near the ruins; once he has called for help, anyone with a talisman, anywhere
     // (ferries queued inside the altar step out through the portal first)
@@ -1055,12 +1064,13 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let help = s.help_since.is_some();
     let help_long = s.help_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(60));
     let eligible = w.has(site().talisman) && !in_trade(w) && match w.region() {
-        Region::Surface => w.dist(site().outside.0, site().outside.1) <= 40 || help_long,
+        // (help_long: anywhere a short walk away; WalkNear has no route, so not across the map)
+        Region::Surface => w.dist(site().outside.0, site().outside.1) <= if help_long { 80 } else { 40 },
         r if r == site().region => help,
         _ => false,
     };
-    if s.rescuer.is_none() && eligible {
-        s.rescuer = Some(name.into()); s.event(format!("{name}: crafter needs a talisman; bringing mine{}", if help { " (help call)" } else { "" }));
+    if s.rescuer.is_none() && eligible && !s.rescuer_benched.iter().any(|b| b == name) {
+        s.rescuer = Some(name.into()); s.rescuer_since = Some(Instant::now()); s.event(format!("{name}: crafter needs a talisman; bringing mine{}", if help { " (help call)" } else { "" }));
     }
     if s.rescuer.as_deref() != Some(name) { return false; }
     drop(s);
