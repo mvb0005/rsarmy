@@ -41,7 +41,8 @@ pub fn mark_staged(name: &str) -> bool {
 }
 
 fn near_west(w: &World, d: i32) -> bool { w.dist(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1) <= d }
-fn near_east(w: &World, d: i32) -> bool { w.dist(crate::army::FAL_BANK.0, crate::army::FAL_BANK.1) <= d }
+/// the staging bank: the current site's ferry bank (Falador east for air, Edgeville for body)
+fn near_east(w: &World, d: i32) -> bool { let b = crate::site::site().bank; w.dist(b.0, b.1) <= d }
 
 /// A giver: a fighter (not the collector) holding notes for it during the collect phase.
 /// (Notes sitting in the open trade window count: offered, the fight tick took over and closed the window as a
@@ -70,8 +71,12 @@ pub fn fighter_plan(name: &str, w: &World) -> Option<Vec<Action>> {
     if p == STAGE && me && w.has(CERT_BODY_TALISMAN) {
         if near_east(w, 2) { return Some(vec![]); }
         let mut v = vec![];
+        let body = std::ptr::eq(crate::site::site(), &crate::site::BODY);
         if near_west(w, 25) { v.push(Action::Route("fal_west_bank_to_fal_east_bank".into())); }
-        v.push(Action::WalkNear(crate::army::FAL_BANK.0, crate::army::FAL_BANK.1, 1));
+        // body: on to Edgeville, where talisman-less ferries wait for a note (docs/BODY.md, more ferries)
+        if body && (near_west(w, 25) || w.dist(crate::army::FAL_BANK.0, crate::army::FAL_BANK.1) <= 30) { v.push(Action::Route("falador_bank_to_edgeville_bank".into())); }
+        let b = crate::site::site().bank;
+        v.push(Action::WalkNear(b.0, b.1, 1));
         return Some(v);
     }
     None

@@ -48,7 +48,7 @@ const UNDECIDED: u8 = 255;
 pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 30; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
+pub const MAX_BANK_FERRIES: usize = 40; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
 /// the only load anyone hands the crafter: a full inventory (28 minus the talisman)
 pub const FULL_LOAD: u32 = 27;
 /// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
@@ -309,7 +309,8 @@ impl Shared {
     /// Ferries wanted: one per 3 miners who have finished the quest (miners are the supply; idle ferries only queue)
     pub fn ferry_target(&self) -> usize {
         let miners = self.roster.iter().filter(|m| m.job == Job::Miner && m.stage == stage::DONE && !m.retired).count();
-        miners.div_ceil(3).clamp(3, MAX_BANK_FERRIES)
+        // body: the Edgeville ↔ body ruins leg is 117 tiles each way (air: 82), so ~45% more ferries feed the same cycle
+        if std::ptr::eq(site(), &site::BODY) { miners.div_ceil(2).clamp(3, MAX_BANK_FERRIES) } else { miners.div_ceil(3).clamp(3, 30) }
     }
     pub fn is_retired(&self, name: &str) -> bool { self.roster.iter().any(|m| m.name == name && m.retired) }
     /// Recycle a member that can't work any more: retire it and enlist a fresh account (tutorial → quest → job).
@@ -688,9 +689,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             else { vec![] }
         }
         Job::Miner if m.stage == stage::DONE && w.has_pickaxe() => miner_plan(w, rt),
-        Job::BankFerry if crate::body::stage_owner().as_deref() == Some(m.name.as_str()) && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 => vec![], // the collector is handing us a talisman
+        Job::BankFerry if crate::body::stage_owner().as_deref() == Some(m.name.as_str()) && w.dist(site().bank.0, site().bank.1) <= 4 => vec![], // the collector is handing us a talisman
         // any talisman: a ferry holding the other site's (after a switch) swaps it at the bank (bank_ferry_plan)
-        Job::BankFerry if m.stage == stage::DONE && site::TALISMANS.iter().any(|t| w.has(*t)) => bank_ferry_plan(w, rt),
+        Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
@@ -882,6 +883,11 @@ fn to_site_ruins(w: &World, rt: &Routes) -> Vec<Action> {
     v
 }
 
+/// body staging is on and the collector still holds notes: a BankFerry without a talisman waits for one at the bank
+pub fn awaiting_talisman() -> bool { std::ptr::eq(site(), &site::BODY) && crate::body::phase() == crate::body::STAGE && COLLECTOR_NOTES.load(std::sync::atomic::Ordering::Relaxed) > 0 }
+/// the collector's notes in hand (set by its session each think)
+pub static COLLECTOR_NOTES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// runes of every kind the crafter holds (the old site's stack rides along until it is muled)
 pub fn runes_held(w: &World) -> u32 { site::RUNES.iter().map(|r| w.inv.count(*r)).sum() }
 
@@ -955,6 +961,8 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
             // in rcarmy.rs turns us into a miner if the bank has none)
             if !w.has(s.talisman) && !in_trade(w) {
                 if !near_bank { return to_bank(); }
+                // a new ferry with nothing to swap and an empty bank: wait here for the collector's note (Desk::Stage)
+                if w.bank_seen && w.bank.count(s.talisman) == 0 && !w.has(CERT_BODY_TALISMAN) && !other_tal.iter().any(|t| w.has(*t)) { return vec![]; }
                 let mut ops = vec![BankOp::DepositAll(CERT_BODY_TALISMAN)];
                 ops.extend(other_tal.iter().map(|t| BankOp::DepositAll(*t)));
                 ops.extend(site::RUNES.iter().map(|r| BankOp::DepositAll(*r)));
@@ -1388,7 +1396,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Desk::Rescue | Desk::Return => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().outside.0).abs().max((z - site().outside.1).abs()) <= 4),
         Desk::Varrock => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - VAR_BANK.0).abs().max((z - VAR_BANK.1).abs()) <= 4),
         Desk::Courier => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
-        Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
+        Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
         Desk::Collect => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - crate::guards::WEST_BANK.0).abs().max((z - crate::guards::WEST_BANK.1).abs()) <= 4),
     };
     if s.desk(desk).current.is_none() {
@@ -1496,17 +1504,21 @@ pub fn body_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, 
     match crate::body::phase() {
         crate::body::COLLECT if crate::body::is_collector(name) => { if near(crate::guards::WEST_BANK) { desk_tick(w, out, sh, tc, Desk::Collect); } }
         crate::body::COLLECT => { if near(crate::guards::WEST_BANK) { runner_trade(name, w, out, sh, tc, Desk::Collect); } }
-        crate::body::STAGE if crate::body::is_collector(name) && near(FAL_BANK) && w.has(CERT_BODY_TALISMAN) => {
+        crate::body::STAGE if crate::body::is_collector(name) && near(site().bank) && w.has(CERT_BODY_TALISMAN) => {
             // pick the next BankFerry standing at the bank with nothing staged (never the bank-desk owner: it's trading)
             let mut s = sh.lock().unwrap();
-            let at_bank = |l: &Live| l.online && l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4);
+            let b = site().bank;
+            let at_bank = |l: &Live| l.online && l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - b.0).abs().max((z - b.1).abs()) <= 4);
+            // air: ferries with nothing staged yet; body: ferries without a body talisman (new ones, promoted while staging)
+            let body = std::ptr::eq(site(), &site::BODY);
+            let needs = |n: &str, l: &Live| if body { !l.inv.iter().any(|(o, _)| *o == BODY_TALISMAN || *o == CERT_BODY_TALISMAN) } else { !crate::body::staged(n) };
             let cur = crate::body::stage_owner();
             if cur.as_ref().is_some_and(|c| !s.live.get(c).is_some_and(|l| at_bank(l) && l.inv.len() < 28) || s.bank_owner.as_ref() == Some(c)) { *crate::body::STAGE_OWNER.lock().unwrap() = None; s.stage_q.current = None; s.stage_q.queue.clear(); }
             if crate::body::stage_owner().is_none() {
                 // a free slot for the note: a ferry just back from the altar, before it withdraws its 27 (a loaded one can't take
                 // it: the server closes the trade, 2026-11-16); being the stage owner holds it at the bank until the note lands
-                let pick = s.roster.iter().filter(|m| m.job == Job::BankFerry && !m.retired && !crate::body::staged(&m.name) && s.bank_owner.as_deref() != Some(m.name.as_str()))
-                    .find(|m| s.live.get(&m.name).is_some_and(|l| at_bank(l) && l.inv.len() < 28)).map(|m| m.name.clone());
+                let pick = s.roster.iter().filter(|m| m.job == Job::BankFerry && !m.retired && s.bank_owner.as_deref() != Some(m.name.as_str()))
+                    .find(|m| s.live.get(&m.name).is_some_and(|l| needs(&m.name, l) && at_bank(l) && l.inv.len() < 28)).map(|m| m.name.clone());
                 if let Some(p) = pick { s.event(format!("{name}: staging a body talisman with {p}")); *crate::body::STAGE_OWNER.lock().unwrap() = Some(p); }
             }
             let go = crate::body::stage_owner().is_some();
