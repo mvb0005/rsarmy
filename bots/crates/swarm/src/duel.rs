@@ -1,0 +1,233 @@
+//! Combat family ("<Given> Steel", docs/COMBAT.md): melee training by dueling each other in the Duel Arena.
+//! Both duelists are reset to full stats after every duel (content minigames/game_duelarena/scripts/
+//! duel_arena_finish.rs2 `~duel_reset_all` → `~stat_reset_all`), so fighting to the death costs no food and no items.
+//! Defence is never trained (user decision 2026-11-15): both sides keep 1 defence and no armour, so hits land often.
+//!
+//! Flow (duel_arena.rs2): both send OPPLAYER1 (challenge) at once → the second op opens duel_select_type for both →
+//! both click accept → duel_confirm → both accept → teleported into a fight arena, 4-tick countdown → OPPLAYER2
+//! ("Fight") until one dies → both teleported to the lobby with full stats; the winner gets the duel_win screen.
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use crate::army::Shared;
+use crate::net::Out;
+use crate::world::World;
+
+pub const FAMILY: &str = "Steel";
+pub const DEFAULT_COUNT: usize = 20;
+
+// pack/interface.pack
+pub const IF_DUEL_SELECT: u16 = 6575;
+pub const COM_DUEL_SELECT_ACCEPT: u16 = 6674;
+/// rule toggle: both duelists start on adjacent tiles (duel_arena_start.rs2), so no walking before the first hit
+pub const COM_DUEL_NO_MOVEMENT: u16 = 6722;
+pub const IF_DUEL_CONFIRM: u16 = 6412;
+pub const COM_DUEL_CONFIRM_ACCEPT: u16 = 6520;
+pub const IF_DUEL_WIN: u16 = 6733;
+// combat tab style buttons (skill_combat/scripts/player/player_attackstyles.rs2; style table configs/combat.dbrow):
+// stab swords: 0 accurate (attack), 1 aggressive (strength); slash (scimitars): 0 accurate, 1 aggressive
+const COM_STAB_ACCURATE: u16 = 2282;
+const COM_STAB_AGGRESSIVE: u16 = 2285;
+const COM_HACK_ACCURATE: u16 = 2429;
+const COM_HACK_AGGRESSIVE: u16 = 2432;
+// pack/obj.pack
+pub const BRONZE_SWORD: u16 = 1277;
+pub const WOODEN_SHIELD: u16 = 1171;
+const SCIMITARS: [u16; 4] = [1321, 1323, 1325, 1329];
+const STAB_SWORDS: [u16; 1] = [BRONZE_SWORD];
+
+const ATTACK: u8 = 0;
+const DEFENCE: u8 = 1;
+const STRENGTH: u8 = 2;
+const HITPOINTS: u8 = 3;
+
+/// The duel challenge area (duelarena.dbrow duel_arena_zones: 0_52_50_0_3 .. 0_53_51_1_61)
+pub fn in_duel_area(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3328..=3393).contains(&x) && (3203..=3325).contains(&z)) }
+/// One of the three plain fight arenas (duel_arena_fight_zones)
+pub fn in_fight_arena(w: &World) -> bool {
+    const Z: [(i32, i32, i32, i32); 3] = [(3333, 3244, 3357, 3258), (3364, 3225, 3388, 3239), (3333, 3206, 3357, 3220)];
+    w.pos().is_some_and(|(x, z, l)| l == 0 && Z.iter().any(|&(x0, z0, x1, z1)| (x0..=x1).contains(&x) && (z0..=z1).contains(&z)))
+}
+/// Post-duel teleport zone, right next to the arenas: where duelists wait and challenge
+pub const LOBBY: (i32, i32) = (3365, 3272);
+
+pub fn names() -> Vec<String> { crate::army::GIVEN.iter().take(DEFAULT_COUNT).map(|g| format!("{g} {FAMILY}")).collect() }
+
+/// Fleet-wide duel bookkeeping (in Shared)
+#[derive(Default)]
+pub struct DuelBoard {
+    /// waiting in the lobby, unpaired: name → last seen ready (entries expire)
+    pub ready: HashMap<String, Instant>,
+    /// name → (partner, paired at); always both ways
+    pub pairs: HashMap<String, (String, Instant)>,
+    /// finished duels: (winner, loser, setup s, fight s)
+    pub done: VecDeque<(String, String, f32, f32)>,
+    pub duels: u64,
+    /// name → (attack, strength, defence, hitpoints levels, total combat xp)
+    pub stats: HashMap<String, (u8, u8, u8, u8, u64)>,
+    /// combat xp when this process first saw each duelist: gains are measured from here (a new account's
+    /// starting xp is not a gain)
+    pub base: HashMap<String, u64>,
+    /// (epoch s, combat xp gained by all duelists) every ~10 s
+    pub samples: VecDeque<(u64, u64)>,
+}
+
+impl DuelBoard {
+    fn partner(&self, name: &str) -> Option<String> { self.pairs.get(name).map(|p| p.0.clone()) }
+    fn unpair(&mut self, name: &str) {
+        if let Some((p, _)) = self.pairs.remove(name) { if self.pairs.get(&p).is_some_and(|q| q.0 == name) { self.pairs.remove(&p); } }
+    }
+    /// mark `name` ready; pair it with the ready duelist closest in level (a lopsided duel ends fast, wasting the setup)
+    fn ready(&mut self, name: &str, lvl: u32) -> Option<String> {
+        if let Some(p) = self.partner(name) { return Some(p); }
+        self.ready.insert(name.to_string(), Instant::now());
+        self.ready.retain(|_, t| t.elapsed().as_secs() < 5);
+        let lv = |n: &str, s: &HashMap<String, (u8, u8, u8, u8, u64)>| s.get(n).map(|x| x.0 as u32 + x.1 as u32 + x.3 as u32).unwrap_or(0);
+        let best = self.ready.keys().filter(|n| n.as_str() != name && !self.pairs.contains_key(*n))
+            .min_by_key(|n| (lv(n, &self.stats) as i64 - lvl as i64).abs()).cloned()?;
+        let now = Instant::now();
+        self.ready.remove(name); self.ready.remove(&best);
+        self.pairs.insert(name.to_string(), (best.clone(), now));
+        self.pairs.insert(best.clone(), (name.to_string(), now));
+        Some(best)
+    }
+    pub fn xp_rate(&self, secs: u64) -> f64 {
+        let Some(&(t1, x1)) = self.samples.back() else { return 0.0 };
+        let Some(&(t0, x0)) = self.samples.iter().find(|(t, _)| t1.saturating_sub(*t) <= secs) else { return 0.0 };
+        if t1 <= t0 { 0.0 } else { (x1.saturating_sub(x0)) as f64 * 3600.0 / (t1 - t0) as f64 }
+    }
+    pub fn json(&self) -> serde_json::Value {
+        let n = self.done.len().max(1) as f32;
+        let mut bots: Vec<_> = self.stats.iter().map(|(k, v)| serde_json::json!({"name": k, "att": v.0, "str": v.1, "def": v.2, "hp": v.3, "xp": v.4})).collect();
+        bots.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        serde_json::json!({
+            "duels": self.duels, "pairs": self.pairs.len() / 2,
+            "avg_setup_s": self.done.iter().map(|d| d.2).sum::<f32>() / n, "avg_fight_s": self.done.iter().map(|d| d.3).sum::<f32>() / n,
+            "xph_fleet_10m": self.xp_rate(600).round(), "xph_fleet_60m": self.xp_rate(3600).round(),
+            "bots": bots,
+        })
+    }
+}
+
+/// Per-bot duel state (lives in the session loop)
+#[derive(Default)]
+pub struct DuelCtl {
+    last_op: Option<Instant>,
+    last_btn: Option<Instant>,
+    /// combat xp total when we last saw it change, and when
+    xp_seen: (u64, Option<Instant>),
+    style: Option<u16>,
+    paired_at: Option<Instant>,
+    fight_at: Option<Instant>,
+    /// who we're fighting (the pair is gone by the time the winner reports: the loser may unpair first)
+    opponent: Option<String>,
+    was_fighting: bool,
+    msg_seq: u64,
+    /// the rule screen we already toggled "No movement" on (by partner + time): toggle once per window
+    rules_set: Option<Instant>,
+}
+
+fn combat_xp(w: &World) -> u64 { [ATTACK, STRENGTH, DEFENCE, HITPOINTS].iter().map(|s| w.stats.get(s).map(|x| x.0 as u64).unwrap_or(0)).sum() }
+fn base_level(xp: u32) -> u8 {
+    let mut pts = 0f64;
+    for lvl in 1..99u32 {
+        pts += (lvl as f64 + 300.0 * 2f64.powf(lvl as f64 / 7.0)).floor();
+        if (pts / 4.0).floor() as u32 > xp { return lvl as u8; }
+    }
+    99
+}
+
+/// Drive a duelist. Returns true while it owns the bot (in the duel area); false = let the planner walk it there.
+pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &mut DuelCtl) -> bool {
+    // publish levels (base levels from xp: hitpoints drop during a fight)
+    let lv = |s: u8| w.stats.get(&s).map(|x| base_level(x.0)).unwrap_or(1);
+    let (att, str_, def, hp) = (lv(ATTACK), lv(STRENGTH), lv(DEFENCE), lv(HITPOINTS).max(10));
+    let xp = combat_xp(w);
+    {
+        let mut s = sh.lock().unwrap();
+        s.duel.stats.insert(name.to_string(), (att, str_, def, hp, xp));
+        s.duel.base.entry(name.to_string()).or_insert(xp);
+        let now = crate::army::epoch();
+        if s.duel.samples.back().is_none_or(|b| now >= b.0 + 10) {
+            let tot = s.duel.stats.iter().map(|(n, v)| v.4.saturating_sub(s.duel.base.get(n).copied().unwrap_or(v.4))).sum();
+            s.duel.samples.push_back((now, tot));
+            while s.duel.samples.len() > 400 { s.duel.samples.pop_front(); }
+        }
+    }
+    if xp != c.xp_seen.0 { c.xp_seen = (xp, Some(Instant::now())); }
+    if !in_duel_area(w) { sh.lock().unwrap().duel.unpair(name); return false; }
+    let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
+
+    // wield the sword (the starter kit has it in the inventory); never wear the shield: no defence bonus either side
+    let weapon = w.worn.slots.iter().flatten().map(|(o, _)| *o).find(|o| SCIMITARS.contains(o) || STAB_SWORDS.contains(o));
+    if weapon.is_none() {
+        let best = SCIMITARS.iter().rev().chain(STAB_SWORDS.iter()).find(|o| w.has(**o));
+        if let Some(&o) = best { if throttle(&c.last_btn, 1800) { if let Some(slot) = w.inv.first_slot(o) { out.wield_slot(o, slot); c.last_btn = Some(Instant::now()); } } }
+    }
+
+    // the winner's "You are victorious!" screen
+    if w.main_if == Some(IF_DUEL_WIN) { if throttle(&c.last_btn, 600) { out.close_modal(); c.last_btn = Some(Instant::now()); } return true; }
+
+    let fighting = in_fight_arena(w);
+    if fighting {
+        if !c.was_fighting { c.fight_at = Some(Instant::now()); c.was_fighting = true; c.style = None; c.opponent = sh.lock().unwrap().duel.partner(name); }
+        // train the lower of attack/strength (strength on ties: max hit is what speeds kills); never defence
+        let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
+        let want = match (str_ <= att, slash) { (true, false) => COM_STAB_AGGRESSIVE, (false, false) => COM_STAB_ACCURATE, (true, true) => COM_HACK_AGGRESSIVE, (false, true) => COM_HACK_ACCURATE };
+        if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
+        // keep attacking: re-send "Fight" when nothing happened for a while (countdown, a dropped op)
+        let partner = sh.lock().unwrap().duel.partner(name);
+        let pid = partner.as_ref().and_then(|p| sh.lock().unwrap().live.get(p).and_then(|l| l.pid));
+        let quiet = c.xp_seen.1.is_none_or(|t| t.elapsed().as_millis() > 3600) && w.hurt_at.is_none_or(|t| t.elapsed().as_millis() > 3600);
+        if let Some(pid) = pid { if quiet && throttle(&c.last_op, 1200) { out.op_player(2, pid); c.last_op = Some(Instant::now()); } }
+        return true;
+    }
+    if c.was_fighting {
+        // back in the lobby: the duel is over (both sides reset to full stats)
+        c.was_fighting = false;
+        let won = w.msg_since(c.msg_seq, "You have defeated");
+        let mut s = sh.lock().unwrap();
+        if won {
+            let loser = c.opponent.take().unwrap_or_default();
+            let setup = match (c.paired_at, c.fight_at) { (Some(p), Some(f)) => f.duration_since(p).as_secs_f32(), _ => 0.0 };
+            let fight = c.fight_at.map(|f| f.elapsed().as_secs_f32()).unwrap_or(0.0);
+            s.duel.duels += 1;
+            s.duel.done.push_back((name.to_string(), loser.clone(), setup, fight));
+            while s.duel.done.len() > 50 { s.duel.done.pop_front(); }
+            s.event(format!("DUEL {name} beat {loser}: setup {setup:.1} s · fight {fight:.1} s · {name} att {att} str {str_} hp {hp}"));
+        }
+        s.duel.unpair(name);
+        c.paired_at = None; c.fight_at = None; c.msg_seq = w.msg_seq;
+    }
+
+    // the two accept screens: accept (idempotent; re-sent in case the partner's first accept reset nothing yet)
+    if w.main_if == Some(IF_DUEL_SELECT) {
+        // the alphabetically first of the pair sets "No movement" (each challenge starts with every rule off;
+        // a toggle resets the other side's accept, which it re-sends below)
+        let lead = sh.lock().unwrap().duel.partner(name).is_some_and(|p| name < p.as_str());
+        if lead && c.rules_set.is_none_or(|t| c.paired_at.is_some_and(|p| t < p)) { out.if_button(COM_DUEL_NO_MOVEMENT); c.rules_set = Some(Instant::now()); }
+        if throttle(&c.last_btn, 1200) { out.if_button(COM_DUEL_SELECT_ACCEPT); c.last_btn = Some(Instant::now()); }
+        return true;
+    }
+    if w.main_if == Some(IF_DUEL_CONFIRM) { if throttle(&c.last_btn, 1200) { out.if_button(COM_DUEL_CONFIRM_ACCEPT); c.last_btn = Some(Instant::now()); } return true; }
+    if w.main_if.is_some() { return true; }
+
+    // lobby: find a partner and challenge it (both sides at once: whichever op runs second opens the window)
+    let partner = sh.lock().unwrap().duel.ready(name, att as u32 + str_ as u32 + hp as u32);
+    let Some(p) = partner else { c.paired_at = None; return true; };
+    let since = *c.paired_at.get_or_insert_with(Instant::now);
+    if since.elapsed().as_secs() > 20 {
+        // never got a window (partner busy, offline, stuck in a dialog): split up and try someone else
+        let mut s = sh.lock().unwrap();
+        s.event(format!("{name}: duel with {p} never opened; re-pairing"));
+        s.duel.unpair(name);
+        c.paired_at = None;
+        return true;
+    }
+    let target = { let s = sh.lock().unwrap(); s.live.get(&p).and_then(|l| l.pid.zip(l.pos)) };
+    if let Some((pid, (x, z, _))) = target {
+        if w.dist(x, z) <= 60 && throttle(&c.last_op, 1800) { out.op_player(1, pid); c.last_op = Some(Instant::now()); c.msg_seq = w.msg_seq; }
+    }
+    true
+}

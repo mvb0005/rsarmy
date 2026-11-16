@@ -44,7 +44,7 @@ fn load_roster(path: &str, runners: usize) -> Vec<Member> {
     let names = army::names();
     if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false }); }
     let mut i = 1;
-    while roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).count() < runners && i < names.len() {
+    while roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).count() < runners && i < names.len() {
         if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false }); }
         i += 1;
     }
@@ -110,6 +110,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let t0 = Instant::now();
     let mut last_dismiss = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
+    let mut duel = swarm::duel::DuelCtl::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
     let mut anchor: Option<(i32, i32, Instant)> = None;
@@ -208,7 +209,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if let Some((x, z, _)) = w.pos() {
                     if anchor.is_none_or(|(ax, az, _): (i32, i32, Instant)| (ax - x).abs().max((az - z).abs()) > 15) { anchor = Some((x, z, Instant::now())); }
                     let work = [army::FAL_BANK, army::VAR_BANK, (3253, 3401), (2983, 3288), (3105, 3162), (3222, 3222), (3208, 3214), (3093, 3243), (3210, 3246), (3231, 3204)]
-                        .iter().any(|p| w.dist(p.0, p.1) <= 20);
+                        .iter().any(|p| w.dist(p.0, p.1) <= 20) || (job == Job::Duelist && swarm::duel::in_duel_area(&w));
                     if job != Job::Crafter && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}"));
                     }
@@ -285,7 +286,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     exec.set(vec![]);
                 }
                 // wield the pickaxe: mining works with it worn, and it frees the 28th slot (27 essence + talisman)
-                if member.stage == army::stage::DONE && w.has(swarm::ids::BRONZE_PICKAXE) && !army::in_trade(&w) && w.chat.is_none() && last_wield.elapsed() > Duration::from_secs(3) {
+                if member.stage == army::stage::DONE && job != Job::Duelist && w.has(swarm::ids::BRONZE_PICKAXE) && !army::in_trade(&w) && w.chat.is_none() && last_wield.elapsed() > Duration::from_secs(3) {
                     if let Some(slot) = w.inv.first_slot(swarm::ids::BRONZE_PICKAXE) { ss.out.wield_slot(swarm::ids::BRONZE_PICKAXE, slot); last_wield = Instant::now(); }
                 }
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
@@ -343,6 +344,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                       army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
                     army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
                 }
+                if job == Job::Duelist && !on_stage && !exec.busy() { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
@@ -451,9 +453,14 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
+    let duelists = v["duelists"].as_u64().unwrap_or(0) as usize;
+    if s.roster.iter().filter(|m| m.job == Job::Duelist).count() < duelists.min(swarm::duel::DEFAULT_COUNT) {
+        if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
+    }
     // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
-    if s.roster.iter().filter(|m| m.job != Job::Crafter && !m.retired).count() < runners {
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).count() < runners {
         let n = s.enlist();
         s.event(format!("control: runners → {runners}; enlisting {n}"));
     }
