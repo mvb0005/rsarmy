@@ -170,3 +170,18 @@ Append-only. Format: date, decision, why, how to reverse.
 - Slot math matters: haulers carry 27, so the ferry keeps only its talisman and the crafter keeps only runes+essence
   (its quest is mid-way, so the Duke would re-issue a talisman if it ever needs one).
 - Open: a coin source for broke bots (5 parked), routes home for teleported bots, a second ferry if haulers queue.
+
+## 2026-11-16: Fleet curriculum: generated guides, quests first, no fleet-wide Agility (proposal)
+- **Guides are generated, not hand-written.** `bots/tools/gen-guides.py` reads the content source (dbrow/struct tables,
+  map spawns, quest journals, `stat()` checks, quest-complete blocks) and writes `docs/guides/`. 63 quests and 15
+  skills in about 5 s. Hand-transcribing 105k lines of quest script would rot on the next upstream sync. Limits:
+  coded requirements miss forced fights and quest-point gates, and some journals render with small artefacts. Read
+  the quest script before building a quest bot.
+- **Run energy:** per `Player.updateEnergy`, walking recovers like standing, `floor(agi/6)+8` per tick, and running
+  drains 67+ per tick. Sustained speed goes from 1.11 to 1.26 tiles/tick between Agility 1 and 99. On our real loops
+  that is −7.2% ticks at Agility 50 and −12.3% at 99, against −38% for unlimited energy. Decision: more bots per
+  pipeline and short relay legs beat Agility. Agility goes to logistics bots, or serves as a parking job.
+- **Quests first:** quest xp costs engineering once and then applies to every account. Waterfall alone is 27.5k xp a
+  bot; Doric's 1,300 Mining is exactly level 10, the Knight's Sword requirement. But most big quests have a
+  combat floor that only the journal states (Waterfall: "fight Level 84 Giants"), so tiers interleave combat and quests.
+- Reverse: free (docs and tools only).
