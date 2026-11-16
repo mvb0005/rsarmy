@@ -42,6 +42,8 @@ pub const COURIER_CHUNK: u32 = 270;
 /// 2 = a courier collects at Varrock east (hand it the notes there)
 pub static COURIER_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// courier goals for the planner: 0 = collect at Varrock, 1 = carry to Falador, 2 = Falador courier
+/// courier_tick: roles not settled yet; courier_plan stands still
+const UNDECIDED: u8 = 255;
 pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
@@ -187,6 +189,8 @@ pub struct Shared {
     pub rescuer: Option<String>,
     /// Runelord has gained no xp for 60 s: he "calls for help" (alert, and any talisman holder anywhere may rescue)
     pub help_since: Option<Instant>,
+    /// last supply-watchdog reset (crafter idle 3+ min in the altar)
+    pub supply_reset_at: Option<Instant>,
     /// last time the crafter gained xp (or, before the first craft, when we started watching)
     pub last_xp_at: Option<Instant>,
     /// fresh members waiting for main() to start their session
@@ -1167,6 +1171,17 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 // a stalled desk (current partner gone or wedged) is the commonest in-altar cause: reset it
                 if w.region() == Region::AirAltar { s.trade.current = None; }
             }
+            // supply watchdog: 3+ min in the altar with nothing arriving. The Falador hand-off (bank desk, courier
+            // roles) wedged for ~20 min on 2026-11-15 and only a hot reload (which rebuilds those in-memory roles)
+            // freed it. Log the state for the root cause, then do the same reset: couriers and ferries re-claim.
+            if quiet >= Duration::from_secs(180) && w.region() == Region::AirAltar && s.supply_reset_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
+                s.supply_reset_at = Some(Instant::now());
+                let m = format!("{name}: supply watchdog: no xp for {} s; resetting desks (bank_owner {:?}, bank_q cur {:?} q {}, courier_q cur {:?} q {}, ferry_q cur {:?}, fal_courier {:?}, var_owner {:?}, transit {:?})",
+                    quiet.as_secs(), s.bank_owner, s.bank_q.current, s.bank_q.queue.len(), s.courier_q.current, s.courier_q.queue.len(), s.ferry_q.current, s.fal_courier, s.var_owner, s.courier_transit);
+                s.event(m.clone()); show_say(&m, "warn");
+                s.bank_owner = None; s.fal_courier = None; s.var_owner = None; s.courier_transit = None;
+                for d in [Desk::Bank, Desk::Courier, Desk::Ferry, Desk::Varrock] { let q = s.desk(d); q.current = None; q.queue.clear(); q.benched.clear(); q.fails_row = 0; }
+            }
             let now = epoch();
             if s.main.samples.back().map(|(t, _)| now >= t + 5).unwrap_or(true) {
                 s.main.samples.push_back((now, xp)); if s.main.samples.len() > 2000 { s.main.samples.pop_front(); }
@@ -1497,7 +1512,9 @@ const BASE_NAMES: [&str; 60] = ["Runelord", "Pebble", "Flint", "Shale", "Cobble"
 // ---- note couriers: miners hand notes over at Varrock east; the courier carries them to Falador east -----------------
 
 fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
-    let goal = COURIER_GOAL.lock().unwrap().get(name).copied().unwrap_or(0);
+    // no goal yet (courier_tick hasn't run since a hot reload): stay put. Defaulting to Varrock sent the Falador
+    // courier on a ~200-tile round trip after every reload, starving the Falador ferries (2026-11-15).
+    let Some(goal) = COURIER_GOAL.lock().unwrap().get(name).copied() else { return vec![] };
     match w.region() {
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),
@@ -1573,10 +1590,17 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 s.event(m.clone()); show_say(&m, "info"); 1
             } else if notes > 0 && s.var_owner != me && !at_var && s.courier_transit.is_none() && fal_stock < COURIER_LOW && settled {
                 s.courier_transit = me.clone(); 1 // notes in hand, away from Varrock (e.g. after a reload): deliver them
-            } else { 0 }
+            } else if notes > 0 && !at_var && !settled { UNDECIDED } // roles still being re-claimed after a reload
+            else { 0 }
         }
     };
-    COURIER_GOAL.lock().unwrap().insert(name.to_string(), goal);
+    // a changed goal cancels the walk in progress (a route runs to its end otherwise: the Falador courier ran
+    // ~200 tiles to Varrock and back after each hot reload, 2026-11-15); undecided = stand still (courier_plan)
+    {
+        let mut g = COURIER_GOAL.lock().unwrap();
+        let prev = if goal == UNDECIDED { g.remove(name) } else { g.insert(name.to_string(), goal) };
+        if prev != Some(goal) && exec.busy() && !in_trade(w) && exec.label().starts_with("walk") { exec.set(vec![]); }
+    }
     if exec.busy() { return; }
     match goal {
         0 if at_var && sh.lock().unwrap().var_owner.as_deref() == Some(name) => desk_tick(w, out, sh, tc, Desk::Varrock),

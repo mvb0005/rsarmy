@@ -47,9 +47,13 @@ const HITPOINTS: u8 = 3;
 /// The duel challenge area (duelarena.dbrow duel_arena_zones: 0_52_50_0_3 .. 0_53_51_1_61)
 pub fn in_duel_area(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3328..=3393).contains(&x) && (3203..=3325).contains(&z)) }
 /// One of the three plain fight arenas (duel_arena_fight_zones)
-pub fn in_fight_arena(w: &World) -> bool {
-    const Z: [(i32, i32, i32, i32); 3] = [(3333, 3244, 3357, 3258), (3364, 3225, 3388, 3239), (3333, 3206, 3357, 3220)];
-    w.pos().is_some_and(|(x, z, l)| l == 0 && Z.iter().any(|&(x0, z0, x1, z1)| (x0..=x1).contains(&x) && (z0..=z1).contains(&z)))
+const ARENAS: [(i32, i32, i32, i32); 3] = [(3333, 3244, 3357, 3258), (3364, 3225, 3388, 3239), (3333, 3206, 3357, 3220)];
+pub fn in_fight_arena(w: &World) -> bool { arena_middle(w).is_some() }
+/// the middle tile of the fight arena we stand in
+fn arena_middle(w: &World) -> Option<(i32, i32)> {
+    let (x, z, l) = w.pos()?;
+    if l != 0 { return None; }
+    ARENAS.iter().find(|&&(x0, z0, x1, z1)| (x0..=x1).contains(&x) && (z0..=z1).contains(&z)).map(|&(x0, z0, x1, z1)| ((x0 + x1) / 2, (z0 + z1) / 2))
 }
 /// Post-duel teleport zone, right next to the arenas: where duelists wait and challenge
 pub const LOBBY: (i32, i32) = (3365, 3272);
@@ -112,6 +116,10 @@ impl DuelBoard {
     }
 }
 
+/// varp `dueloptions` (configs/duelarena.varp, transmit=yes; id from pack/varp.pack) and its `^no_movement` bit
+const VARP_DUELOPTIONS: u16 = 286;
+const DUEL_NO_MOVEMENT_BIT: u32 = 1;
+
 /// Per-bot duel state (lives in the session loop)
 #[derive(Default)]
 pub struct DuelCtl {
@@ -130,6 +138,12 @@ pub struct DuelCtl {
     rules_set: Option<Instant>,
     /// last time a duel window (rules / confirm) was open
     window_at: Option<Instant>,
+    /// opponent unknown in the arena (a hot reload wipes pairings): adjacent duelists tried so far
+    guess_n: usize,
+    /// last walk toward the arena middle (unstick)
+    last_walk: Option<Instant>,
+    /// the duel_win screen opened since the last fight
+    won: bool,
 }
 
 /// who the duel screen says we're dueling ("Dueling with: Ada Steel")
@@ -176,7 +190,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     }
 
     // the winner's "You are victorious!" screen
-    if w.main_if == Some(IF_DUEL_WIN) { if throttle(&c.last_btn, 600) { out.close_modal(); c.last_btn = Some(Instant::now()); } return true; }
+    if w.main_if == Some(IF_DUEL_WIN) { c.won = true; if throttle(&c.last_btn, 600) { out.close_modal(); c.last_btn = Some(Instant::now()); } return true; }
 
     let fighting = in_fight_arena(w);
     if fighting {
@@ -190,13 +204,34 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         // the opponent from the duel screen, not the board: a stale board entry must never leave a duel unfought
         let pid = c.opponent.as_ref().and_then(|p| sh.lock().unwrap().live.get(p).and_then(|l| l.pid));
         let quiet = c.xp_seen.1.is_none_or(|t| t.elapsed().as_millis() > 3600) && w.hurt_at.is_none_or(|t| t.elapsed().as_millis() > 3600);
+        // unstuck: nothing landed either way for 6 s (opponent out of sight, a duel with movement allowed, or the
+        // opponent unknown after a hot reload): walk to the arena middle, where both sides of a pair meet (user idea,
+        // 2026-11-15). In a no-movement duel the walk is refused by the server and costs nothing.
+        let stuck = c.xp_seen.1.is_none_or(|t| t.elapsed().as_secs() >= 6) && w.hurt_at.is_none_or(|t| t.elapsed().as_secs() >= 6)
+            && c.fight_at.is_some_and(|t| t.elapsed().as_secs() >= 6);
+        if stuck && throttle(&c.last_walk, 4000) {
+            if let Some((mx, mz)) = arena_middle(w) { if w.dist(mx, mz) > 2 { out.move_click(mx, mz, true); c.last_walk = Some(Instant::now()); } }
+        }
         if let Some(pid) = pid { if quiet && throttle(&c.last_op, 1200) { out.op_player(2, pid); c.last_op = Some(Instant::now()); } }
+        else if quiet && throttle(&c.last_op, 2400) {
+            // nobody known (a hot reload wiped the pairing; the window text is gone): try the duelists next to us in
+            // turn ("You can only attack your opponent!" from the wrong one is harmless).
+            let s = sh.lock().unwrap();
+            let me = w.pos();
+            let mut near: Vec<(i32, u16)> = s.roster.iter().filter(|m| m.job == crate::army::Job::Duelist && m.name != name)
+                .filter_map(|m| s.live.get(&m.name)).filter(|l| l.online)
+                .filter_map(|l| l.pos.zip(me).map(|((x, z, _), (mx, mz, _))| (x - mx).abs().max((z - mz).abs())).filter(|d| *d <= 3).zip(l.pid))
+                .collect();
+            near.sort();
+            if !near.is_empty() { out.op_player(2, near[c.guess_n % near.len()].1); c.guess_n += 1; c.last_op = Some(Instant::now()); }
+        }
         return true;
     }
     if c.was_fighting {
         // back in the lobby: the duel is over (both sides reset to full stats)
         c.was_fighting = false;
-        let won = w.msg_since(c.msg_seq, "You have defeated");
+        // (the kill message is one of 11 random lines in pvp_combat.rs2: only the winner's duel_win screen is reliable)
+        let won = std::mem::take(&mut c.won) || w.msg_since(c.msg_seq, "You have defeated");
         let mut s = sh.lock().unwrap();
         if won {
             let loser = c.opponent.take().unwrap_or_default();
@@ -224,8 +259,15 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     if w.main_if == Some(IF_DUEL_SELECT) {
         // the alphabetically first of the pair sets "No movement" (each challenge starts with every rule off;
         // a toggle resets the other side's accept, which it re-sends below)
-        let lead = sh.lock().unwrap().duel.partner(name).is_some_and(|p| name < p.as_str());
-        if lead && c.rules_set.is_none_or(|t| c.paired_at.is_some_and(|p| t < p)) { out.if_button(COM_DUEL_NO_MOVEMENT); c.rules_set = Some(Instant::now()); }
+        // read the rule from the transmitted varp, never toggle blind: the old "once per pairing" toggle skipped duels
+        // (a window opened by the partner's challenge, a double toggle), and pairs started apart and fought nobody (2026-11-15).
+        // Both sides read the same shared options; the leader turns it on, then waits for the varp to show it.
+        let no_move = w.varps.get(&VARP_DUELOPTIONS).is_some_and(|v| v & (1 << DUEL_NO_MOVEMENT_BIT) != 0);
+        let lead = window_opponent(w).or_else(|| sh.lock().unwrap().duel.partner(name)).is_some_and(|p| name < p.as_str());
+        if !no_move {
+            if lead && c.rules_set.is_none_or(|t| t.elapsed().as_millis() > 1800) { out.if_button(COM_DUEL_NO_MOVEMENT); c.rules_set = Some(Instant::now()); }
+            return true; // don't accept a duel without the rule
+        }
         if throttle(&c.last_btn, 1200) { out.if_button(COM_DUEL_SELECT_ACCEPT); c.last_btn = Some(Instant::now()); }
         return true;
     }

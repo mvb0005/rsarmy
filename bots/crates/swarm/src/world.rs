@@ -28,6 +28,9 @@ pub struct World {
     pub run_energy: u8,
     /// component → text (dialogue option texts arrive as IF_SETTEXT on multiN:com_k)
     pub texts: HashMap<u16, String>,
+    /// varps the server transmitted (VARP_SMALL / VARP_LARGE)
+    #[serde(default)]
+    pub varps: HashMap<u16, i32>,
     pub chat: Option<u16>,
     pub main_if: Option<u16>,
     pub side_if: Option<u16>,
@@ -123,6 +126,8 @@ impl World {
             prot::server::TUT_OPEN => { self.tutorial = true; }
             prot::server::UPDATE_PID => { self.pid = Some(b().g2()); }
             prot::server::UPDATE_STAT => { let mut b = b(); let stat = b.g1(); let xp = b.g4() as u32; let lvl = b.g1(); if stat == 3 && self.stats.get(&3).is_some_and(|s| lvl < s.1) { self.hurt_at = Some(std::time::Instant::now()); } self.stats.insert(stat, (xp, lvl)); }
+            prot::server::VARP_SMALL => { let mut b = b(); let id = b.g2(); let v = b.g1() as i8 as i32; self.varps.insert(id, v); }
+            prot::server::VARP_LARGE => { let mut b = b(); let id = b.g2(); let v = b.g4() as i32; self.varps.insert(id, v); }
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
             prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
