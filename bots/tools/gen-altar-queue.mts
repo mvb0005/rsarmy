@@ -17,8 +17,10 @@ World.reload();
 World.gameMap.init();
 
 type P = [number, number];
-const CRAFTER: P = [2842, 4833];
-const ALTAR = { x: 2843, z: 4833, w: 3, l: 3 };
+// ALTAR_SITE=body: the Body Altar (docs/BODY.md; crafter on the altar's approach tile 2523,4833) → "_altar_queue_body"
+const BODY = process.env.ALTAR_SITE === 'body';
+const CRAFTER: P = BODY ? [2523, 4833] : [2842, 4833];
+const ALTAR = BODY ? { x: 2524, z: 4831, w: 3, l: 3 } : { x: 2843, z: 4833, w: 3, l: 3 };
 const key = (p: P) => `${p[0]},${p[1]}`;
 function stepOk(a: P, b: P): boolean {
     const r: Uint32Array = rsmod.findPath(0, a[0], a[1], b[0], b[1], 1, 1, 1, 0, -1, false, 0, 4, CollisionType.NORMAL);
@@ -68,6 +70,6 @@ const gaps = tiles.slice(1).filter((p, i) => Math.max(Math.abs(p[0] - tiles[i][0
 console.log(`spiral: ${tiles.length} tiles, ${gaps} non-adjacent steps (blocked tiles skipped)`);
 const rp = path.join(root, 'bots/data/routes.json');
 const routes = JSON.parse(fs.readFileSync(rp, 'utf8'));
-routes['_altar_queue'] = tiles;
+routes[BODY ? '_altar_queue_body' : '_altar_queue'] = tiles;
 fs.writeFileSync(rp, JSON.stringify(routes, null, 1));
 process.exit(0);

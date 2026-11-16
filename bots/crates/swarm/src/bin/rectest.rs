@@ -21,12 +21,15 @@ async fn main() -> Result<()> {
     let (mut key, mut routes_path) = (format!("{root}/keys/login-rsa.json"), format!("{root}/data/routes.json"));
     let (mut only, mut limit, mut user) = (None::<String>, 1500u64, "rectest1".to_string());
     let mut probe = false;
+    let mut cheats: Option<String> = None;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
             "--routes" => routes_path = v()?, "--only" => only = Some(v()?), "--limit-secs" => limit = v()?.parse()?, "--user" => user = v()?, "--probe-worn" => { probe = true; }
+            // setup only: run these cheats ("a|b|c", one per 700 ms), log out, exit (docs/BODY.md local test)
+            "--cheats" => cheats = Some(v()?),
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
@@ -36,6 +39,26 @@ async fn main() -> Result<()> {
     let routes = std::sync::Arc::new(swarm::routes::load(&routes_path)?);
     let appr = std::sync::Arc::new(swarm::routes::load_approach(&routes_path)?);
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    if let Some(c) = cheats {
+        let (stream, enc, dec) = net::connect(&ep, &user, "rsarmy-rc").await?;
+        let mut ss = Session::new(stream, enc, dec);
+        let mut rbuf = vec![0u8; 32768];
+        let mut w = World::default();
+        let cmds: Vec<&str> = c.split('|').map(str::trim).filter(|c| !c.is_empty()).collect();
+        let t0 = Instant::now(); let mut i = 0usize; let mut next = Instant::now() + Duration::from_secs(3);
+        loop {
+            tokio::select! {
+                r = ss.stream.read(&mut rbuf) => { let n = r?; anyhow::ensure!(n > 0, "server closed the connection"); ss.frames.push(&rbuf[..n]); while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); } }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+            if Instant::now() >= next {
+                if let Some(c) = cmds.get(i) { ss.out.cheat(c); i += 1; next = Instant::now() + Duration::from_millis(700); }
+                else { println!("{user}: {} cheats done at {:?}, inv {:?}", cmds.len(), w.pos(), w.inv.slots.iter().flatten().collect::<Vec<_>>()); ss.out.logout(); ss.flush().await?; tokio::time::sleep(Duration::from_secs(2)).await; return Ok(()); }
+                ss.flush().await?;
+            }
+            anyhow::ensure!(t0.elapsed() < Duration::from_secs(120), "setup timed out");
+        }
+    }
     let (stream, enc, dec) = net::connect(&ep, &user, "rsarmy-rc").await?;
     let mut ss = Session::new(stream, enc, dec);
     let mut w = World::default();

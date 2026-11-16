@@ -12,6 +12,7 @@ use crate::exec::{Action, BankOp, Cond, Exec};
 use crate::ids::*;
 use crate::net::Out;
 use crate::routes::{Route, Step};
+use crate::site::{self, site};
 use crate::world::{Region, World};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +72,7 @@ pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty
     /** body runes: Falador east bank, the collector hands one noted body talisman to a BankFerry (who banks it) */ Stage }
 
 /// what a desk's partners hand over
-pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => AIR_TALISMAN, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, _ => ESSENCE } }
+pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => site().talisman, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, _ => ESSENCE } }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -514,10 +515,11 @@ fn toward_nearest_waypoint(w: &World, rt: &Routes) -> Action {
 /// From a surface position anywhere, how to get to the tower ladder room.
 fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
-    for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
+    for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "body_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
         if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
     }
     if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 { vec![Action::Route("air_exit_to_tower_ladder".into())] }
+    else if w.dist(site::BODY.outside.0, site::BODY.outside.1) <= 25 { vec![Action::Route(site::BODY.exit_to_tower.into())] }
     else if w.dist(3253, 3400) <= 30 { vec![Action::Route("aubury_to_tower_ladder".into())] }
     // far from every work route (a random-event teleport): the recovery route passing closest, it ends at the tower
     else if let Some(r) = crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
@@ -616,48 +618,48 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         return if w.has(AIR_TALISMAN) { vec![Action::Route("duke_to_castle_l1_stairs".into()), op_loc(3, LOC_CASTLE_STAIRS_MID, Cond::Level(0), 30)] } else { duke(true) };
     }
     // no talisman before Sedridor has it (fresh, or lost on death): the Duke hands out another while the quest runs
-    if m.job == Job::Crafter && !w.has(AIR_TALISMAN) && region == Region::Surface {
+    if m.job == Job::Crafter && !w.has(site().talisman) && region == Region::Surface {
         // the crafter never fetches a talisman himself (user rule): wait just outside the ruins; a ferry hands over its
         // talisman (Desk::Rescue), and after 60 s without xp his help call widens that to any talisman holder.
         let mut v = vec![];
-        if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 25 { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
-        if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 1 { v.push(Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)); }
+        let o = site().outside;
+        if w.dist(o.0, o.1) > 25 { v.extend(to_site_ruins(w, rt)); }
+        if w.dist(o.0, o.1) > 1 { v.push(Action::WalkNear(o.0, o.1, 1)); }
         return v;
     }
     if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Surface { return duke(false); }
     if (m.stage == stage::DUKE || m.stage == stage::SEDRIDOR1) && !w.has(AIR_TALISMAN) && region == Region::Basement { return up_ladder(); }
 
+    if site::wrong_altar(w) && !in_trade(w) && !(m.job == Job::Crafter && w.inv.count(ESSENCE) > 0) { return vec![site::exit_altar(w)]; }
     match m.job {
         Job::Crafter => match region {
-            Region::AirAltar => {
+            r if r == site().region => {
                 // keep only runes + essence: the ferry brings 27 (a talisman slot would leave 26). The talisman isn't
                 // needed in here; if we're ever thrown out, the quest is mid-way and the Duke hands out another.
                 // keep only runes + essence (27 per trade). Thrown out without a talisman, a ferry hands us one (Desk::Rescue).
                 let owe = TALISMAN_DEBT.load(std::sync::atomic::Ordering::Relaxed);
-                let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_RUNE, ESSENCE].contains(o) && !(owe && *o == AIR_TALISMAN));
+                let tal = site().talisman;
+                let junk = w.inv.slots.iter().flatten().any(|(o, _)| !site::RUNES.contains(o) && *o != ESSENCE && !(owe && *o == tal));
                 // a death drops everything: bank the runes every CRAFTER_BANK_AT, and right away when poisoned/low
-                if w.in_danger() && w.inv.count(AIR_RUNE) >= 1000 && !in_trade(w) && w.inv.count(ESSENCE) == 0 {
-                    vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)]
+                if w.in_danger() && runes_held(w) >= 1000 && !in_trade(w) && w.inv.count(ESSENCE) == 0 {
+                    vec![site::exit_altar(w)]
                 }
-                else if junk && !in_trade(w) { vec![Action::Drop { keep: if owe { vec![AIR_RUNE, ESSENCE, AIR_TALISMAN] } else { vec![AIR_RUNE, ESSENCE] } }] }
+                else if junk && !in_trade(w) { vec![Action::Drop { keep: if owe { vec![AIR_RUNE, BODY_RUNE, ESSENCE, tal] } else { vec![AIR_RUNE, BODY_RUNE, ESSENCE] } }] }
                 // stand on the altar's approach tile: crafting needs no walk, and runners (who arrive on the entry tile
                 // 2841,4830) never share our tile, which breaks player-to-player ops
-                else if w.dist(CRAFTER_SPOT.0, CRAFTER_SPOT.1) > 0 && w.main_if.is_none() { vec![Action::WalkTo(CRAFTER_SPOT.0, CRAFTER_SPOT.1)] }
+                else if w.dist(site().crafter_spot.0, site().crafter_spot.1) > 0 && w.main_if.is_none() { vec![Action::WalkTo(site().crafter_spot.0, site().crafter_spot.1)] }
                 else { vec![] }
             }
-            Region::Surface if w.inv.count(AIR_RUNE) >= 1000 && w.in_danger() => {
-                let mut v = to_falador_bank(w, rt);
-                v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1));
-                v.push(Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(AIR_RUNE)], timeout: 30 });
+            Region::Surface if runes_held(w) >= 1000 && w.in_danger() => {
+                let b = site().bank;
+                let mut v = to_site_bank(w, rt);
+                v.push(Action::WalkNear(b.0, b.1, 1));
+                v.push(Action::BankOps { booth: site().booth, ops: vec![BankOp::DepositAll(AIR_RUNE), BankOp::DepositAll(BODY_RUNE)], timeout: 30 });
                 v
             }
             Region::Surface => {
-                let mut v = vec![];
-                if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 {
-                    if w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 { v.push(Action::Route("falador_bank_to_air_ruins".into())); }
-                    else { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
-                }
-                v.push(Action::UseOnLoc { id: LOC_AIR_RUINS.0, x: LOC_AIR_RUINS.1, z: LOC_AIR_RUINS.2, obj: AIR_TALISMAN, until: Cond::Region(Region::AirAltar), timeout: 40 });
+                let mut v = to_site_ruins(w, rt);
+                v.push(site::enter_ruins());
                 v
             }
             Region::Basement => up_ladder(),
@@ -682,7 +684,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         }
         Job::Miner if m.stage == stage::DONE && w.has_pickaxe() => miner_plan(w, rt),
         Job::BankFerry if crate::body::stage_owner().as_deref() == Some(m.name.as_str()) && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 => vec![], // the collector is handing us a talisman
-        Job::BankFerry if m.stage == stage::DONE && w.has(AIR_TALISMAN) => bank_ferry_plan(w, rt),
+        // any talisman: a ferry holding the other site's (after a switch) swaps it at the bank (bank_ferry_plan)
+        Job::BankFerry if m.stage == stage::DONE && site::TALISMANS.iter().any(|t| w.has(*t)) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
@@ -825,6 +828,8 @@ fn mine_plan(w: &World, keep: usize, portal_until: Cond) -> Vec<Action> {
 fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(VAR_BANK.0, VAR_BANK.1) <= 3 { return vec![]; }
     if w.dist(AUBURY_AREA.0, AUBURY_AREA.1) <= 25 { return vec![Action::Route("aubury_to_varrock_bank".into())]; }
+    let s = site();
+    if w.dist(s.bank.0, s.bank.1) <= 30 || on_route(rt, s.bank_to_varrock, w, 25) { return vec![Action::Route(s.bank_to_varrock.into())]; }
     if w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 || on_route(rt, "falador_bank_to_varrock_bank", w, 25) { return vec![Action::Route("falador_bank_to_varrock_bank".into())]; }
     let mut v = vec![];
     if !on_route(rt, "tower_to_varrock_bank", w, 25) { v.extend(to_tower(w, rt)); }
@@ -832,10 +837,24 @@ fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
     v
 }
 
-fn to_falador_bank(w: &World, rt: &Routes) -> Vec<Action> {
-    if w.dist(FAL_BANK.0, FAL_BANK.1) <= 3 { return vec![]; }
-    if w.dist(VAR_BANK.0, VAR_BANK.1) <= 30 || on_route(rt, "varrock_bank_to_falador_bank", w, 25) { return vec![Action::Route("varrock_bank_to_falador_bank".into())]; }
-    if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 || on_route(rt, "air_exit_to_falador_bank", w, 25) { return vec![Action::Route("air_exit_to_falador_bank".into())]; }
+/// to the current site's ferry bank (Falador east for air, Edgeville for body)
+fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
+    let s = site();
+    if w.dist(s.bank.0, s.bank.1) <= 3 { return vec![]; }
+    if w.dist(VAR_BANK.0, VAR_BANK.1) <= 30 || on_route(rt, s.varrock_to_bank, w, 25) { return vec![Action::Route(s.varrock_to_bank.into())]; }
+    if w.dist(s.outside.0, s.outside.1) <= 25 || on_route(rt, s.exit_to_bank, w, 25) { return vec![Action::Route(s.exit_to_bank.into())]; }
+    if std::ptr::eq(s, &site::BODY) {
+        // the switch: ferries and couriers at Falador east (or the air ruins) walk over
+        let mut v = vec![];
+        if w.dist(site::AIR.outside.0, site::AIR.outside.1) <= 25 && !on_route(rt, "falador_bank_to_edgeville_bank", w, 25) { v.push(Action::Route("air_exit_to_falador_bank".into())); }
+        else if !(w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 || on_route(rt, "falador_bank_to_edgeville_bank", w, 25)) {
+            if !on_route(rt, s.tower_to_bank, w, 25) { v.extend(to_tower(w, rt)); }
+            v.push(Action::Route(s.tower_to_bank.into()));
+            return v;
+        }
+        v.push(Action::Route("falador_bank_to_edgeville_bank".into()));
+        return v;
+    }
     let mut v = vec![];
     if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); }
     v.push(Action::Route("tower_to_air_ruins".into()));
@@ -843,21 +862,40 @@ fn to_falador_bank(w: &World, rt: &Routes) -> Vec<Action> {
     v
 }
 
+/// to the current site's ruins (ends at the exit-portal landing, `site().outside`); empty when already within 25 tiles
+fn to_site_ruins(w: &World, rt: &Routes) -> Vec<Action> {
+    let s = site();
+    if w.dist(s.ruins.1, s.ruins.2) <= 25 { return vec![]; }
+    if w.dist(s.bank.0, s.bank.1) <= 30 || on_route(rt, s.bank_to_ruins, w, 25) { return vec![Action::Route(s.bank_to_ruins.into())]; }
+    // the switch: the crafter walks from the air ruins straight to the body ruins
+    if std::ptr::eq(s, &site::BODY) && (w.dist(site::AIR.outside.0, site::AIR.outside.1) <= 25 || on_route(rt, "air_exit_to_body_ruins", w, 25)) {
+        return vec![Action::Route("air_exit_to_body_ruins".into())];
+    }
+    let mut v = vec![];
+    if !on_route(rt, s.tower_to_ruins, w, 25) { v.extend(to_tower(w, rt)); }
+    v.push(Action::Route(s.tower_to_ruins.into()));
+    v
+}
+
+/// runes of every kind the crafter holds (the old site's stack rides along until it is muled)
+pub fn runes_held(w: &World) -> u32 { site::RUNES.iter().map(|r| w.inv.count(*r)).sum() }
+
 /// Miner: mine via Aubury → deposit at Varrock east → at MINER_DELIVER, carry the stack as notes to the Falador desk.
 fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
     match w.region() {
         Region::Mine => mine_plan(w, 0, Cond::NotRegion(Region::Mine)),
         Region::Basement => up_ladder(), // left via Sedridor once: walk over to Varrock
-        Region::AirAltar => vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)],
+        r if site::of_region(r).is_some() => vec![site::exit_altar(w)],
         Region::Surface if in_trade(w) => vec![],
         Region::Surface => {
             let courier = COURIER_MODE.load(std::sync::atomic::Ordering::Relaxed);
             if w.has(ESSENCE_NOTE) {
                 // couriers on duty: miners never walk to Falador (one already close finishes its delivery there)
-                if courier == 0 || w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 {
-                    if w.dist(FAL_BANK.0, FAL_BANK.1) <= 3 { return vec![]; } // the session's trade hook hands them over
-                    let mut v = to_falador_bank(w, rt);
-                    v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1));
+                let b = site().bank;
+                if courier == 0 || w.dist(b.0, b.1) <= 30 {
+                    if w.dist(b.0, b.1) <= 3 { return vec![]; } // the session's trade hook hands them over
+                    let mut v = to_site_bank(w, rt);
+                    v.push(Action::WalkNear(b.0, b.1, 1));
                     return v;
                 }
                 if w.dist(VAR_BANK.0, VAR_BANK.1) > 3 { let mut v = to_varrock_bank(w, rt); v.push(Action::WalkNear(VAR_BANK.0, VAR_BANK.1, 1)); return v; }
@@ -866,7 +904,7 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
             }
             if w.has(ESSENCE) {
                 let mut v = to_varrock_bank(w, rt);
-                let mut ops = vec![BankOp::DepositAll(ESSENCE), BankOp::DepositAll(AIR_RUNE)];
+                let mut ops = vec![BankOp::DepositAll(ESSENCE), BankOp::DepositAll(AIR_RUNE), BankOp::DepositAll(BODY_RUNE)];
                 if courier != 1 { ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE_NOTE, noted: true, min: DELIVER_MIN.load(std::sync::atomic::Ordering::Relaxed) }); }
                 v.push(Action::BankOps { booth: VAR_BOOTH, ops, timeout: 45 });
                 return v;
@@ -885,48 +923,62 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
 /// BankFerry: Falador east bank → 27 essence → ruins → crafter → back. An empty bank: wait as the miners' desk.
 fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
     let ess = w.inv.count(ESSENCE);
+    let s = site();
+    let (bank, booth) = (s.bank, s.booth);
+    let to_bank = || { let mut v = to_site_bank(w, rt); v.push(Action::WalkNear(bank.0, bank.1, 1)); v };
     match w.region() {
-        Region::AirAltar => if full_load(w) || in_trade(w) { vec![] } else { vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)] },
+        r if r == s.region => if full_load(w) || in_trade(w) { vec![] } else { vec![site::exit_altar(w)] },
+        r if site::of_region(r).is_some() => if in_trade(w) { vec![] } else { vec![site::exit_altar(w)] },
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),
         Region::Surface if in_trade(w) => vec![],
         Region::Surface => {
-            let near_bank = w.dist(FAL_BANK.0, FAL_BANK.1) <= 3;
+            let near_bank = w.dist(bank.0, bank.1) <= 3;
             let stock = if w.bank_seen { Some(w.bank.count(ESSENCE)) } else { None };
-            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS, BODY_TALISMAN, CERT_BODY_TALISMAN].contains(o));
-            if junk { return vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, COINS, BODY_TALISMAN, CERT_BODY_TALISMAN] }]; }
-            // a staged body talisman (docs/BODY.md) goes straight into the bank: it waits there for the switch
-            if (w.has(CERT_BODY_TALISMAN) || w.has(BODY_TALISMAN)) && !in_trade(w) {
-                if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
-                return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(CERT_BODY_TALISMAN), BankOp::DepositAll(BODY_TALISMAN)], timeout: 30 }];
+            let keep = vec![AIR_TALISMAN, BODY_TALISMAN, ESSENCE, ESSENCE_NOTE, AIR_RUNE, BODY_RUNE, COINS, CERT_BODY_TALISMAN];
+            if w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) { return vec![Action::Drop { keep }]; }
+            // a staged body talisman (docs/BODY.md) goes straight into the bank: it waits there for the switch.
+            // (banks are per account, not per booth: what was staged at Falador east is there at Edgeville too)
+            let other_tal: Vec<u16> = site::TALISMANS.into_iter().filter(|t| *t != s.talisman).collect();
+            if (w.has(CERT_BODY_TALISMAN) || other_tal.iter().any(|t| w.has(*t))) && w.has(s.talisman) && !in_trade(w) {
+                if !near_bank { return to_bank(); }
+                let mut ops = vec![BankOp::DepositAll(CERT_BODY_TALISMAN)];
+                ops.extend(other_tal.iter().map(|t| BankOp::DepositAll(*t)));
+                return vec![Action::BankOps { booth, ops, timeout: 30 }];
             }
-            if w.has(AIR_RUNE) && ess == 0 {
-                if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
-                return vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(AIR_RUNE)], timeout: 30 }];
+            // the switch: no talisman for this site yet → bank the other one, take the staged one (the demotion check
+            // in rcarmy.rs turns us into a miner if the bank has none)
+            if !w.has(s.talisman) && !in_trade(w) {
+                if !near_bank { return to_bank(); }
+                let mut ops = vec![BankOp::DepositAll(CERT_BODY_TALISMAN)];
+                ops.extend(other_tal.iter().map(|t| BankOp::DepositAll(*t)));
+                ops.extend(site::RUNES.iter().map(|r| BankOp::DepositAll(*r)));
+                ops.push(BankOp::WithdrawOne(s.talisman));
+                return vec![Action::BankOps { booth, ops, timeout: 45 }];
+            }
+            if site::RUNES.iter().any(|r| w.has(*r)) && ess == 0 {
+                if !near_bank { return to_bank(); }
+                return vec![Action::BankOps { booth, ops: site::RUNES.iter().map(|r| BankOp::DepositAll(*r)).collect(), timeout: 30 }];
             }
             if w.has(ESSENCE_NOTE) {
-                if !near_bank { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); return v; }
+                if !near_bank { return to_bank(); }
                 let mut ops = vec![BankOp::DepositAll(ESSENCE_NOTE)];
                 if w.has(COINS) { ops.push(BankOp::DepositAll(COINS)); }
                 ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 });
-                return vec![Action::BankOps { booth: FAL_BOOTH, ops, timeout: 45 }];
+                return vec![Action::BankOps { booth, ops, timeout: 45 }];
             }
             // (a full inventory is a full load: a spare talisman, e.g. one passed back after a rescue, leaves room for 26)
             if full_load(w) {
-                let mut v = vec![];
-                if w.dist(LOC_AIR_RUINS.1, LOC_AIR_RUINS.2) > 25 {
-                    if w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 || on_route(rt, "falador_bank_to_air_ruins", w, 25) { v.push(Action::Route("falador_bank_to_air_ruins".into())); }
-                    else { if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_air_ruins".into())); }
-                }
-                v.push(enter_ruins());
+                let mut v = to_site_ruins(w, rt);
+                v.push(site::enter_ruins());
                 return v;
             }
             if near_bank {
                 // (a coin stack would take the 28th slot: 26-essence partials, which never leave)
-                if w.has(COINS) { vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::DepositAll(COINS)], timeout: 30 }] }
-                else if stock != Some(0) { vec![Action::BankOps { booth: FAL_BOOTH, ops: vec![BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }], timeout: 45 }] }
+                if w.has(COINS) { vec![Action::BankOps { booth, ops: vec![BankOp::DepositAll(COINS)], timeout: 30 }] }
+                else if stock != Some(0) { vec![Action::BankOps { booth, ops: vec![BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }], timeout: 45 }] }
                 else { vec![] } // bank_ferry_tick: hold the miners' desk until notes arrive
-            } else { let mut v = to_falador_bank(w, rt); v.push(Action::WalkNear(FAL_BANK.0, FAL_BANK.1, 1)); v }
+            } else { to_bank() }
         }
         _ => vec![],
     }
@@ -942,16 +994,17 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     // ...or miners are waiting with notes and this ferry's bank isn't full yet. (Only "bank empty" stalled the
     // pipeline: ferries with stock never took deliveries, and 84 miners stood at the desk holding ~23k essence.)
     // a desk needs a free slot for the notes (Geode029 held it with 28 slots used: every delivery bounced)
-    let at_bank = w.region() == Region::Surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4 && !w.has(ESSENCE_NOTE) && !full_load(w) && w.bank_seen && w.free_slots() >= 1;
+    let bank = site().bank;
+    let at_bank = w.region() == Region::Surface && w.dist(bank.0, bank.1) <= 4 && w.has(site().talisman) && !w.has(ESSENCE_NOTE) && !full_load(w) && w.bank_seen && w.free_slots() >= 1;
     let miners_waiting = at_bank && {
         let s = sh.lock().unwrap();
         s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired).filter_map(|m| s.live.get(&m.name))
             .any(|l| l.online && l.region == "Surface" && l.inv.iter().any(|(o, _)| *o == ESSENCE_NOTE)
-                && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4))
+                && l.pos.is_some_and(|(x, z, _)| (x - bank.0).abs().max((z - bank.1).abs()) <= 4))
     };
     // the Falador courier, holding notes, deals them out a chunk at a time: only to ferries short of a chunk
     let courier_waiting = at_bank && { let s = sh.lock().unwrap(); s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
-        && l.inv.iter().any(|(o, n)| *o == ESSENCE_NOTE && *n > 0) && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4)) };
+        && l.inv.iter().any(|(o, n)| *o == ESSENCE_NOTE && *n > 0) && l.pos.is_some_and(|(x, z, _)| (x - bank.0).abs().max((z - bank.1).abs()) <= 4)) };
     let idle_at_bank = at_bank && (w.bank.count(ESSENCE) == 0 || (miners_waiting && w.bank.count(ESSENCE) < BANK_DESK_MAX)
         || (courier_waiting && w.bank.count(ESSENCE) < COURIER_CHUNK));
     {
@@ -960,7 +1013,7 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     }
     if exec.busy() { return; }
     match w.region() {
-        Region::AirAltar => {
+        r if r == site().region => {
             if full_load(w) || in_trade(w) || tr.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { runner_trade(name, w, out, sh, tr, Desk::Crafter); }
         }
         Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().unwrap().bank_owner.as_deref() == Some(name)) => {
@@ -982,7 +1035,8 @@ pub static TALISMAN_DEBT: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 /// The crafter outside without a talisman: receive one (desk) at the ruins.
 pub fn crafter_rescue_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
-    if w.region() == Region::Surface && !w.has(AIR_TALISMAN) && w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 3 { desk_tick(w, out, sh, tc, Desk::Rescue); }
+    let o = site().outside;
+    if w.region() == Region::Surface && !w.has(site().talisman) && w.dist(o.0, o.1) <= 3 { desk_tick(w, out, sh, tc, Desk::Rescue); }
 }
 
 /// A BankFerry picked as rescuer: walk to the ruins and hand over the talisman. Returns true while rescuing.
@@ -990,7 +1044,7 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let crafter_waiting = {
         let s = sh.lock().unwrap();
         let c = s.crafter().map(|m| m.name.clone()).unwrap_or_default();
-        s.live.get(&c).is_some_and(|l| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == AIR_TALISMAN))
+        s.live.get(&c).is_some_and(|l| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == site().talisman))
     };
     let mut s = sh.lock().unwrap();
     if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } return false; }
@@ -1000,9 +1054,9 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // (the altar and the ruins' surroundings first; after another minute, anyone on the surface)
     let help = s.help_since.is_some();
     let help_long = s.help_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(60));
-    let eligible = w.has(AIR_TALISMAN) && !in_trade(w) && match w.region() {
-        Region::Surface => w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 40 || help_long,
-        Region::AirAltar => help,
+    let eligible = w.has(site().talisman) && !in_trade(w) && match w.region() {
+        Region::Surface => w.dist(site().outside.0, site().outside.1) <= 40 || help_long,
+        r if r == site().region => help,
         _ => false,
     };
     if s.rescuer.is_none() && eligible {
@@ -1010,13 +1064,13 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     }
     if s.rescuer.as_deref() != Some(name) { return false; }
     drop(s);
-    if w.region() == Region::AirAltar {
-        if !in_trade(w) && !exec.label().starts_with("op1 loc 2465") { exec.set(vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)]); }
+    if w.region() == site().region {
+        if !in_trade(w) && !exec.label().starts_with(&format!("op1 loc {}", site().portal.0)) { exec.set(vec![site::exit_altar(w)]); }
         return true;
     }
     if w.region() != Region::Surface { return false; }
-    if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) > 2 && !in_trade(w) {
-        if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)]); } // drop the ferry loop
+    if w.dist(site().outside.0, site().outside.1) > 2 && !in_trade(w) {
+        if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(site().outside.0, site().outside.1, 1)]); } // drop the ferry loop
         return true;
     }
     if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Rescue); }
@@ -1034,15 +1088,15 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
         return false;
     }
     if w.region() != Region::Surface { return false; }
-    let at_ruins = w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 2;
+    let at_ruins = w.dist(site().outside.0, site().outside.1) <= 2;
     if donor == name {
-        if w.has(AIR_TALISMAN) { return false; }
-        if !at_ruins { if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)]); } return true; }
+        if w.has(site().talisman) { return false; }
+        if !at_ruins { if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(site().outside.0, site().outside.1, 1)]); } return true; }
         if !exec.busy() { desk_tick(w, out, sh, tc, Desk::Return); }
         return true;
     }
-    if w.inv.count(AIR_TALISMAN) >= 2 {
-        if !at_ruins && !in_trade(w) { if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1, 1)]); } return true; }
+    if w.inv.count(site().talisman) >= 2 {
+        if !at_ruins && !in_trade(w) { if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(site().outside.0, site().outside.1, 1)]); } return true; }
         if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Return); }
         return true;
     }
@@ -1051,6 +1105,9 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
 
 /// set once at startup from routes.json "_altar_queue"
 pub static ALTAR_QUEUE: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
+/// routes.json "_altar_queue_body": the same spiral around the Body Altar (docs/BODY.md)
+pub static ALTAR_QUEUE_BODY: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
+fn altar_queue() -> Option<&'static Vec<(i32, i32)>> { if std::ptr::eq(site(), &site::BODY) { ALTAR_QUEUE_BODY.get() } else { ALTAR_QUEUE.get() } }
 
 /// Post to the status TUI (scripts/show say), detached: the army's alarms reach the user, not just the log.
 pub fn show_say(msg: &str, level: &str) {
@@ -1129,7 +1186,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
         // wait in line around the altar: queue position k stands on tile k+1 (tile 0, next to the crafter, is the
         // current partner's), so the next in line is always the closest
         if desk == Desk::Crafter && holding && !in_trade(w) {
-            if let (Some(k), Some(tiles)) = (q.queue.iter().position(|n| n == name), ALTAR_QUEUE.get()) {
+            if let (Some(k), Some(tiles)) = (q.queue.iter().position(|n| n == name), altar_queue()) {
                 if let Some(&(x, z)) = tiles.get((k + 1).min(tiles.len().saturating_sub(1))) {
                     if w.dist(x, z) > 0 && tc.moved.is_none_or(|t| t.elapsed() > Duration::from_millis(1200)) { out.move_click(x, z, false); tc.moved = Some(Instant::now()); }
                 }
@@ -1183,7 +1240,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 // crafter) first, ask only once the crafter's craft delay is over (p_delay(3): a delayed player can't
                 // accept), and re-ask only without the server's "Sending trade offer..." receipt (a second op in flight
                 // kills the trade at the confirm screen).
-                if let Some(&(x, z)) = ALTAR_QUEUE.get().and_then(|t| t.first()) {
+                if let Some(&(x, z)) = altar_queue().and_then(|t| t.first()) {
                     if w.dist(x, z) > 0 {
                         if tc.moved.is_none_or(|t| t.elapsed() > Duration::from_millis(1200)) { out.move_click(x, z, false); tc.moved = Some(Instant::now()); }
                         return;
@@ -1221,22 +1278,22 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); show_say(&m, "ok"); }
                 if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != "c.xp") { s.tt.push(("c.xp", Instant::now())); }
                 if s.main.f_xp.is_none() { s.main.f_xp = Some(w.frames); }
-                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let n = (xp - s.main.xp) / 5; s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
+                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let d = xp - s.main.xp; let n = if std::ptr::eq(site(), &site::BODY) { (d * 2 + 7) / 15 } else { d / 5 }; /* 5 / 7.5 xp per essence */ s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
             let quiet = s.last_xp_at.get_or_insert_with(Instant::now).elapsed();
             if quiet >= Duration::from_secs(60) && s.help_since.is_none() {
                 s.help_since = Some(Instant::now());
-                let need = if w.region() != Region::AirAltar && !w.has(AIR_TALISMAN) { "needs a talisman at the ruins" } else if w.region() == Region::AirAltar { "no essence arriving" } else { "stuck" };
+                let need = if w.region() != site().region && !w.has(site().talisman) { "needs a talisman at the ruins" } else if w.region() == site().region { "no essence arriving" } else { "stuck" };
                 let m = format!("{name}: HELP: no xp for 60 s ({need}; {:?} at {:?}, queue {})", w.region(), w.pos(), s.trade.queue.len());
                 s.event(m.clone()); show_say(&m, "warn");
                 // a stalled desk (current partner gone or wedged) is the commonest in-altar cause: reset it
-                if w.region() == Region::AirAltar { s.trade.current = None; }
+                if w.region() == site().region { s.trade.current = None; }
             }
             // supply watchdog: 3+ min in the altar with nothing arriving. The Falador hand-off (bank desk, courier
             // roles) wedged for ~20 min on 2026-11-15 and only a hot reload (which rebuilds those in-memory roles)
             // freed it. Log the state for the root cause, then do the same reset: couriers and ferries re-claim.
-            if quiet >= Duration::from_secs(180) && w.region() == Region::AirAltar && s.supply_reset_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
+            if quiet >= Duration::from_secs(180) && w.region() == site().region && s.supply_reset_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
                 s.supply_reset_at = Some(Instant::now());
                 let m = format!("{name}: supply watchdog: no xp for {} s; resetting desks (bank_owner {:?}, bank_q cur {:?} q {}, courier_q cur {:?} q {}, ferry_q cur {:?}, fal_courier {:?}, var_owner {:?}, transit {:?})",
                     quiet.as_secs(), s.bank_owner, s.bank_q.current, s.bank_q.queue.len(), s.courier_q.current, s.courier_q.queue.len(), s.ferry_q.current, s.fal_courier, s.var_owner, s.courier_transit);
@@ -1253,22 +1310,23 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 }
             }
         }
-        let held = w.inv.count(AIR_RUNE) + w.trade_mine.count(AIR_RUNE);
+        let held = runes_held(w) + site::RUNES.iter().map(|r| w.trade_mine.count(*r)).sum::<u32>();
         // judge only with no trade window up: during a trade the offered stack can blink out of both inventories for a
         // frame, which counted aborted mules as banked (~2M phantom runes, 2026-11-15)
         if in_trade(w) { s.main.held_prev = s.main.held_prev.max(held); }
-        else if held + 1000 < s.main.held_prev && s.main.held_prev > 0 && w.region() == Region::AirAltar && !w.in_danger() {
+        else if held + 1000 < s.main.held_prev && s.main.held_prev > 0 && site::in_altar(w) && !w.in_danger() {
             // the stack left in a trade (mule): count it as banked
             let gone = s.main.held_prev - held;
             s.main.muled += gone as u64;
             let _ = std::fs::write(".tui/rcarmy-muled.txt", s.main.muled.to_string());
-            let total = s.main.muled; s.event(format!("{name}: muled {gone} air runes (total banked {total})"));
+            let total = s.main.muled; s.event(format!("{name}: muled {gone} runes (total banked {total})"));
         }
         if !in_trade(w) { s.main.held_prev = held; }
-        s.main.runes = held + s.main.muled as u32 + if w.bank_seen { w.bank.count(AIR_RUNE) } else { 0 };
+        s.main.runes = held + s.main.muled as u32 + if w.bank_seen { site::RUNES.iter().map(|r| w.bank.count(*r)).sum() } else { 0 };
         s.main.name = name.into();
     }
-    if w.region() != Region::AirAltar || exec.busy() { return; }
+    let Some(here) = site::of_region(w.region()) else { return };
+    if exec.busy() { return; }
     // watchdog 3: runners keep hearing "busy" but we see nothing open: the server has a modal we don't know about
     {
         let mut s = sh.lock().unwrap();
@@ -1283,9 +1341,10 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     }
     // craft whatever we hold as soon as no trade window is open
     if !in_trade(w) && w.inv.count(ESSENCE) > 0 {
-        exec.set(vec![Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
+        exec.set(vec![Action::OpLoc { op: 1, id: here.altar.0, x: here.altar.1, z: here.altar.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
         return;
     }
+    if !std::ptr::eq(here, site()) { return; } // the old site: plan() walks us out
     desk_tick(w, out, sh, tc, Desk::Crafter);
 }
 
@@ -1311,12 +1370,13 @@ pub fn ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Ar
 fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
     let mut s = sh.lock().unwrap();
     let here = |l: &Live| match desk {
-        Desk::Crafter => l.region == "AirAltar",
+        Desk::Crafter => l.region == format!("{:?}", site().region),
         Desk::Ferry => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FERRY_SPOT.0).abs().max((z - FERRY_SPOT.1).abs()) <= 3),
-        Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
-        Desk::Rescue | Desk::Return => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - RUINS_OUTSIDE.0).abs().max((z - RUINS_OUTSIDE.1).abs()) <= 4),
+        Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
+        Desk::Rescue | Desk::Return => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().outside.0).abs().max((z - site().outside.1).abs()) <= 4),
         Desk::Varrock => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - VAR_BANK.0).abs().max((z - VAR_BANK.1).abs()) <= 4),
-        Desk::Courier | Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
+        Desk::Courier => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
+        Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - FAL_BANK.0).abs().max((z - FAL_BANK.1).abs()) <= 4),
         Desk::Collect => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - crate::guards::WEST_BANK.0).abs().max((z - crate::guards::WEST_BANK.1).abs()) <= 4),
     };
     if s.desk(desk).current.is_none() {
@@ -1363,11 +1423,13 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     let partner_adjacent = s.live.get(&partner).and_then(|l| l.pos).zip(w.pos()).is_some_and(|((x, z, _), (mx, mz, _))| (x - mx).abs() + (z - mz).abs() == 1);
     let req = s.desk(desk).req.clone();
     let partner_ferry = s.roster.iter().any(|m| m.name == partner && m.job == Job::BankFerry);
-    let mule = desk == Desk::Crafter && w.inv.count(AIR_RUNE) + w.trade_mine.count(AIR_RUNE) >= MULE_AT && partner_ferry;
+    // (counts every rune kind: after a switch the old site's stack rides out with the first mule)
+    let mule = desk == Desk::Crafter && site::RUNES.iter().map(|r| w.inv.count(*r) + w.trade_mine.count(*r)).sum::<u32>() >= MULE_AT && partner_ferry;
+    let tal = site().talisman;
     // a borrowed talisman rides back out with the next ferry, which returns it to the donor at the ruins
-    let pass_tal = desk == Desk::Crafter && s.talisman_debt.is_some() && partner_ferry && w.inv.count(AIR_TALISMAN) + w.trade_mine.count(AIR_TALISMAN) > 0;
+    let pass_tal = desk == Desk::Crafter && s.talisman_debt.is_some() && partner_ferry && w.inv.count(tal) + w.trade_mine.count(tal) > 0;
     drop(s);
-    let give: Vec<u16> = [(mule, AIR_RUNE), (pass_tal, AIR_TALISMAN)].iter().filter(|(on, o)| *on && w.trade_mine.count(*o) == 0).map(|(_, o)| *o).collect();
+    let give: Vec<u16> = [(mule && w.has(AIR_RUNE), AIR_RUNE), (mule && w.has(BODY_RUNE), BODY_RUNE), (pass_tal, tal)].iter().filter(|(on, o)| *on && w.trade_mine.count(*o) == 0).map(|(_, o)| *o).collect();
     match w.main_if {
         Some(IF_TRADEMAIN) if !give.is_empty() => {
             // hand over first; accept once it shows in our offer (an offer change resets both accepts)
@@ -1617,14 +1679,14 @@ fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     match w.region() {
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),
-        Region::AirAltar => vec![op_loc(1, LOC_AIR_EXIT_PORTAL, Cond::NotRegion(Region::AirAltar), 30)],
+        r if site::of_region(r).is_some() => vec![site::exit_altar(w)],
         Region::Surface if in_trade(w) => vec![],
         Region::Surface => {
-            let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![ESSENCE_NOTE, BRONZE_PICKAXE, COINS, AIR_RUNE].contains(o));
-            if junk { return vec![Action::Drop { keep: vec![ESSENCE_NOTE, BRONZE_PICKAXE, COINS, AIR_RUNE] }]; }
-            let (x, z) = if goal == 0 { VAR_BANK } else { FAL_BANK };
+            let keep = vec![ESSENCE_NOTE, BRONZE_PICKAXE, COINS, AIR_RUNE, BODY_RUNE];
+            if w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) { return vec![Action::Drop { keep }]; }
+            let (x, z) = if goal == 0 { VAR_BANK } else { site().bank };
             if w.dist(x, z) <= 2 { return vec![]; } // courier_tick works the desks
-            let mut v = if goal == 0 { to_varrock_bank(w, rt) } else { to_falador_bank(w, rt) };
+            let mut v = if goal == 0 { to_varrock_bank(w, rt) } else { to_site_bank(w, rt) };
             v.push(Action::WalkNear(x, z, 1));
             v
         }
@@ -1656,7 +1718,7 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let notes = w.inv.count(ESSENCE_NOTE);
     let surface = w.region() == Region::Surface;
     let at_var = surface && w.dist(VAR_BANK.0, VAR_BANK.1) <= 4;
-    let at_fal = surface && w.dist(FAL_BANK.0, FAL_BANK.1) <= 4;
+    let at_fal = surface && w.dist(site().bank.0, site().bank.1) <= 4; // the ferry bank (Falador east for air, Edgeville for body)
     let recent = in_trade(w) || [&*tc, &*tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)));
     let goal = {
         let mut s = sh.lock().unwrap();

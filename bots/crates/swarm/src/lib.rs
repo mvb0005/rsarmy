@@ -10,4 +10,5 @@ pub mod exec;
 pub mod ids;
 pub mod net;
 pub mod routes;
+pub mod site;
 pub mod world;

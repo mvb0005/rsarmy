@@ -65,7 +65,13 @@ setDoors(false);
 // tower→air-ruins road (2026-11-14). Box = spawn ± wander + hunt, trimmed so the ruins (2984,3291) stay reachable.
 // Al Kharid mine scorpions (npc 107, lvl 14, hunt "cowardly" = attacks players up to 2x its level, huntrange 2, wander 12):
 // spawns x 3292-3303, z 3278-3315 (2026-11-15).
-const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297], [3279, 3266, 3318, 3327]];
+// Body runes (docs/BODY.md, 2026-11-16 scan of hunt-mode npcs in x 3000-3270, z 3380-3519): giant spiders (3145-3149,
+// 3478-3482), dark bears (3150,3507),(3162,3514), brown bear (3230,3500), aggressive black knights
+// (3022-3032, 3502-3517, huntrange 5; box trimmed so the Monastery recovery spot 3045,3491 stays reachable). The chaos
+// monk (3213,3476) is inside Varrock palace, off our roads: not boxed (it would cut off the recovery spot f3). Plus the whole wilderness (z >= 3520): no route may cross the ditch.
+const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297], [3279, 3266, 3318, 3327],
+    [3134, 3467, 3160, 3493], [3141, 3498, 3172, 3523], [3216, 3486, 3244, 3514], [3007, 3490, 3043, 3532],
+    [2940, 3520, 3400, 3600]];
 for (const [x0, z0, x1, z1] of AVOID) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) rsmod.changeFloor(x, z, 0, true);
 console.log(`avoiding ${AVOID.length} danger zone(s)`);
 console.log(`removed ${doors.length} door/gate walls for planning`);
@@ -183,7 +189,18 @@ const ROUTES: Record<string, [number, P, P]> = {
     spawn_to_fal_guards: [0, [3222, 3222], [2958, 3383]],
     tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]],
     // body talismans (docs/BODY.md): the collector carries the notes from the guard pack's bank to the BankFerries' bank
-    fal_west_bank_to_fal_east_bank: [0, [2946, 3368], [3013, 3356]]
+    fal_west_bank_to_fal_east_bank: [0, [2946, 3368], [3013, 3356]],
+    // body runes (docs/BODY.md): ruins 2457 (3052,3444) 3x3, exit portal lands (3050,3442); BankFerries loop Edgeville bank
+    edgeville_bank_to_body_ruins: [0, [3094, 3491], [3050, 3442]],
+    body_exit_to_edgeville_bank: [0, [3050, 3442], [3094, 3491]],
+    varrock_bank_to_edgeville_bank: [0, [3253, 3420], [3094, 3491]],
+    edgeville_bank_to_varrock_bank: [0, [3094, 3491], [3253, 3420]],
+    tower_to_edgeville_bank: [0, [3105, 3162], [3094, 3491]],
+    tower_to_body_ruins: [0, [3105, 3162], [3050, 3442]],
+    body_exit_to_tower_ladder: [0, [3050, 3442], [3105, 3162]],
+    // cutover from air: ferries/couriers at Falador east, the crafter from the air exit portal
+    falador_bank_to_edgeville_bank: [0, [3013, 3356], [3094, 3491]],
+    air_exit_to_body_ruins: [0, [2983, 3288], [3050, 3442]]
 };
 
 const out: Record<string, unknown> = {};
@@ -225,7 +242,11 @@ const APPROACH: [number, number, number, number, P][] = [
     [2492, 0, 2885, 4850, [2912, 4833]], [2492, 0, 2889, 4813, [2912, 4833]], [2492, 0, 2932, 4854, [2912, 4833]], [2492, 0, 2933, 4815, [2912, 4833]],
     [2213, 0, 3091, 3243, [3093, 3243]], // Draynor bank booth (op2 = bank)
     [2213, 0, 3253, 3419, [3253, 3420]], // Varrock east bank booth
-    [2213, 0, 3013, 3354, [3013, 3356]]  // Falador east bank booth
+    [2213, 0, 3013, 3354, [3013, 3356]], // Falador east bank booth
+    [2213, 0, 3095, 3491, [3094, 3491]], // Edgeville bank booth
+    [2457, 0, 3052, 3444, [3050, 3442]], // body ruins
+    [2483, 0, 2524, 4831, [2523, 4838]], // body altar (from the arrival tile)
+    [2470, 0, 2523, 4825, [2523, 4838]]  // body exit portal
 ];
 const approach: Record<string, unknown> = {};
 for (const [id, level, x, z, from] of APPROACH) {
