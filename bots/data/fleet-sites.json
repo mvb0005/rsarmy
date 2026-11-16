@@ -251,7 +251,7 @@
      3336
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_draynor_manor_2",
@@ -412,7 +412,7 @@
      3382
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_cooks_guild",
@@ -498,7 +498,7 @@
      3411
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_jail",
@@ -584,7 +584,7 @@
      3232
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_varrock",
@@ -655,7 +655,7 @@
      3440
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_rimmington",
@@ -726,7 +726,7 @@
      3203
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_draynor_manor_3",
@@ -817,7 +817,7 @@
      3309
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_market",
@@ -873,7 +873,7 @@
      3261
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_varrock_2",
@@ -924,7 +924,7 @@
      3455
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "wc_lumbridge",
@@ -985,7 +985,7 @@
      3229
     ]
    ],
-   "cap": 12
+   "cap": 25
   },
   {
    "name": "mine_exam_centre",
@@ -1071,7 +1071,7 @@
      3368
     ]
    ],
-   "cap": 6
+   "cap": 8
   },
   {
    "name": "mine_river_lum",
@@ -1122,7 +1122,7 @@
      3376
     ]
    ],
-   "cap": 6
+   "cap": 8
   },
   {
    "name": "fish_market",
@@ -1132,7 +1132,7 @@
     3229
    ],
    "npc": 327,
-   "cap": 15
+   "cap": 30
   },
   {
    "name": "fish_rimmington",
@@ -1142,7 +1142,7 @@
     3168
    ],
    "npc": 325,
-   "cap": 15
+   "cap": 30
   }
  ]
 }

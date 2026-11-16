@@ -40,15 +40,29 @@ fn args() -> Result<Args> {
 }
 
 /// Grow the roster to `size`: the first member is the Quartermaster, the next `gatherers` mine for it, the rest quest.
-fn grow(s: &mut Shared, size: usize, gatherers: usize) -> Option<String> {
+fn grow(s: &mut Shared, size: usize, gatherers: usize, questers: usize, sites: &Sites) -> Option<String> {
     if s.roster.len() >= size { return None; }
     let names = fleet::names();
     let name = names.into_iter().find(|n| !s.roster.iter().any(|m| &m.name == n))?;
-    let job = if s.count(FJob::Quartermaster) == 0 { FJob::Quartermaster } else if s.count(FJob::Gatherer) < gatherers { FJob::Gatherer } else { FJob::Quester };
+    let job = if s.count(FJob::Quartermaster) == 0 { FJob::Quartermaster } else if s.count(FJob::Gatherer) < gatherers { FJob::Gatherer }
+        else if s.count(FJob::Quester) < questers { FJob::Quester } else { FJob::Woodcutter };
     s.roster.push(FMember { name: name.clone(), job, site: None, doric: false });
+    // beyond the quester slots: straight to a wide interim job; drafted for Doric when a slot frees up
+    if job == FJob::Woodcutter { s.assign_job(&name, sites); }
     s.save_roster();
-    s.event(format!("enlisted {name} as {job:?}"));
+    s.event(format!("enlisted {name} as {:?}", s.member(&name).map(|m| m.job)));
     Some(name)
+}
+
+/// Keep `questers` bots on Doric's Quest: draft interim bots that haven't done it (they keep their site slot freed).
+fn draft(s: &mut Shared, questers: usize) {
+    if s.count(FJob::Quester) >= questers { return; }
+    let can_kit = s.stock.iter().zip(fleet::KIT.iter()).all(|(st, (_, _, n))| st >= n);
+    if !can_kit { return; }
+    if let Some(m) = s.roster.iter_mut().find(|m| !m.doric && matches!(m.job, FJob::Woodcutter | FJob::Miner | FJob::Fisher)) {
+        let n = m.name.clone(); m.job = FJob::Quester; m.site = None;
+        s.event(format!("{n}: drafted for Doric's Quest")); s.save_roster();
+    }
 }
 
 type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
@@ -197,13 +211,14 @@ async fn session(name: &str, mut ss: Session, cx: &Ctx) -> String {
     }
 }
 
-fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, size: &mut usize, gatherers: &mut usize) {
+fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, size: &mut usize, gatherers: &mut usize, questers: &mut usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
     let mut s = sh.lock().unwrap();
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown; logging everyone out".into()); }
     if let Some(n) = v["size"].as_u64() { *size = n as usize; }
     if let Some(n) = v["gatherers"].as_u64() { *gatherers = n as usize; }
+    if let Some(n) = v["questers"].as_u64() { *questers = n as usize; }
     let paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     if paused != s.paused { s.event(format!("control: paused {paused:?}")); s.paused = paused; }
 }
@@ -217,8 +232,8 @@ async fn main() -> Result<()> {
     let sites = Arc::new(Sites::load(&a.sites)?);
     let roster: Vec<FMember> = std::fs::read_to_string(&a.roster).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let sh = Arc::new(Mutex::new(Shared { roster, roster_path: a.roster.clone(), started: fleet::epoch(), ..Default::default() }));
-    let (mut size, mut gatherers) = (a.size, a.gatherers);
-    read_control(&a.control, &sh, &mut size, &mut gatherers);
+    let (mut size, mut gatherers, mut questers) = (a.size, a.gatherers, 10usize);
+    read_control(&a.control, &sh, &mut size, &mut gatherers, &mut questers);
     { let mut s = sh.lock().unwrap(); let n = s.roster.len(); s.event(format!("fleet up: {} routes, {} sites, roster {n} (size {size}, gatherers {gatherers})", rt.len(), sites.sites.len())); }
     let cx = Arc::new(Ctx { ep: Endpoint::new(&a.host, a.port, a.web_port, &a.key).await?, sh: sh.clone(), routes: Arc::new(rt), appr: Arc::new(ap), sites });
     {
@@ -242,11 +257,12 @@ async fn main() -> Result<()> {
     loop {
         // one login per 1.5 s (fresh registrations bcrypt synchronously on the login server)
         if let Some(n) = pending.pop() { handles.push(spawn(n)); }
-        else if tick % 2 == 0 { if let Some(n) = grow(&mut sh.lock().unwrap(), size, gatherers) { handles.push(spawn(n)); } }
+        else { let g = grow(&mut sh.lock().unwrap(), size, gatherers, questers, &cx.sites); if let Some(n) = g { handles.push(spawn(n)); } }
+        if tick % 20 == 0 { draft(&mut sh.lock().unwrap(), questers); }
         tokio::time::sleep(Duration::from_millis(1500)).await;
         tick += 1;
         if tick % 2 == 0 {
-            read_control(&a.control, &sh, &mut size, &mut gatherers);
+            read_control(&a.control, &sh, &mut size, &mut gatherers, &mut questers);
             let j = sh.lock().unwrap().status_json();
             let tmp = format!("{}.tmp", a.status);
             if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &a.status); }

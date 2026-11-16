@@ -82,7 +82,7 @@ trees = [p for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['lo
 for cl in clusters(trees, top=10, near=SPAWN):
     tid_at = {p: t for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])}
     sites.append({'name': 'wc_' + slug(place(*cl['center'])), 'kind': 'wc', 'center': cl['center'],
-                  'locs': [[ids['loc'][tid_at[p]], p[0], p[1]] for p in cl['pts']], 'cap': 12})
+                  'locs': [[ids['loc'][tid_at[p]], p[0], p[1]] for p in cl['pts']], 'cap': 25})
 # mining (drop): copper + tin, level 1, 17.5 xp. Rimmington is the Quartermaster's ore site, not a drop site.
 ores = {ids['loc'][n]: n for n in ('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2')}
 rock_pts = [p for i in ores for p in locs.get(i, [])]
@@ -90,10 +90,10 @@ rock_at = {p: i for i in ores for p in locs.get(i, [])}
 for cl in clusters(rock_pts, min_n=4, top=4, near=SPAWN, apart=30):
     if math.dist(cl['center'], RIM_MINE) < 20: continue
     sites.append({'name': 'mine_' + slug(place(*cl['center'])), 'kind': 'mine', 'center': cl['center'],
-                  'locs': [[rock_at[p], p[0], p[1]] for p in cl['pts'] if p in rock_at], 'cap': 6})
+                  'locs': [[rock_at[p], p[0], p[1]] for p in cl['pts'] if p in rock_at], 'cap': 8})
 # fishing (net, shrimp 10 xp): spots never deplete; Draynor and the Rimmington coast are the toll-free ones
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
-    sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 15})
+    sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 30})
 # the Quartermaster's ore site
 rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}

@@ -122,14 +122,16 @@ impl Shared {
     fn qm(&self) -> Option<&FMember> { self.roster.iter().find(|m| m.job == FJob::Quartermaster) }
     /// Quest done: deal an interim job and site. Kinds go round-robin (wc, mine, fish, wc, wc, fish…) by the share
     /// of free capacity, and within a kind the least-loaded site wins, so the fleet spreads wide.
-    pub fn assign_interim(&mut self, name: &str, sites: &Sites) {
+    pub fn assign_interim(&mut self, name: &str, sites: &Sites) { self.assign_job(name, sites); }
+    pub fn assign_job(&mut self, name: &str, sites: &Sites) {
         let load = |s: &Shared, site: &str| s.roster.iter().filter(|m| m.site.as_deref() == Some(site)).count();
         let best = sites.sites.iter().filter(|s| load(self, &s.name) < s.cap)
             .min_by_key(|s| (load(self, &s.name) * 1000 / s.cap.max(1), s.name.clone()));
         let Some(site) = best.cloned() else { self.event(format!("{name}: every site is full; staying a quester")); return; };
         let job = match site.kind.as_str() { "wc" => FJob::Woodcutter, "mine" => FJob::Miner, _ => FJob::Fisher };
         if let Some(m) = self.member_mut(name) { m.job = job; m.site = Some(site.name.clone()); }
-        self.event(format!("{name}: Doric's Quest done → {job:?} at {}", site.name));
+        let done = self.member(name).is_some_and(|m| m.doric);
+        self.event(format!("{name}: {} → {job:?} at {}", if done { "Doric's Quest done" } else { "interim job" }, site.name));
         self.save_roster();
     }
     pub fn status_json(&self) -> serde_json::Value {
@@ -248,6 +250,13 @@ pub fn plan(m: &FMember, w: &World, rt: &Routes, s: &Sites, rot: &mut Rot, sh: &
             let ores = [CLAY, COPPER, IRON, TIN];
             let held: u32 = ores.iter().map(|o| w.inv.count(*o)).sum();
             if has_notes(w) { return to_qm(rt, w, s).unwrap_or_else(|| lost("the Quartermaster")); } // then gatherer_tick trades
+            // iron bootstrap: while the desk has copper to spare, the first gatherer power-mines copper to Mining 15
+            // (dropping, not walking 188 tiles to the bank with every load)
+            let first = sh.lock().unwrap().roster.iter().find(|x| x.job == FJob::Gatherer).is_some_and(|x| x.name == m.name);
+            let stock = sh.lock().unwrap().stock;
+            if first && w.level(STAT_MINING) < 15 && stock[1] >= 20 && w.free_slots() == 0 && w.dist(rim.0, rim.1) <= 15 {
+                return vec![Action::Drop { keep: KEEP.to_vec() }];
+            }
             if w.free_slots() == 0 || (held > 0 && w.dist(s.qm_spot[0], s.qm_spot[1]) <= 6) {
                 let Some(v) = to_qm(rt, w, s) else { return lost("the bank") };
                 if !v.is_empty() { return v; }
@@ -258,13 +267,11 @@ pub fn plan(m: &FMember, w: &World, rt: &Routes, s: &Sites, rot: &mut Rot, sh: &
             let Some(v) = go(rt, w, rim, &["f_spawn_to_rim".into(), "f_qm_to_rim".into()]) else { return lost("Rimmington mine") };
             if !v.is_empty() { return v; }
             // mine what the desk is shortest of, per kit share (iron needs Mining 15)
-            let stock = sh.lock().unwrap().stock;
             let mut want: Vec<(u32, u16)> = KIT.iter().enumerate()
                 .filter(|(_, (_, o, _))| *o != IRON || w.level(STAT_MINING) >= 15)
                 .map(|(i, (_, o, n))| ((stock[i] + w.inv.count(*o)) * 100 / n, *o)).collect();
             want.sort();
             // iron bootstrap: the first gatherer trains on copper (17.5 xp vs clay's 5) until Mining 15 unlocks iron
-            let first = sh.lock().unwrap().roster.iter().find(|x| x.job == FJob::Gatherer).is_some_and(|x| x.name == m.name);
             if first && w.level(STAT_MINING) < 15 { want = vec![(0, COPPER)]; }
             let rock_of = |o: u16| -> &'static [u16] { match o { CLAY => &[2108, 2109], COPPER => &[2090, 2091], IRON => &[2092, 2093], _ => &[2094, 2095] } };
             // try the neediest ore's rocks; after repeated misses (all depleted or contested), any rock we can mine
