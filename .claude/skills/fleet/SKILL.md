@@ -1,6 +1,6 @@
 ---
 name: fleet
-description: Run, monitor, grow and debug the curriculum fleet (binary `fleet`, bots/crates/swarm/src/fleet.rs): the Quartermaster desk at Falador west bank, ore Gatherers at Rimmington, Doric's Quest questers, and the wide interim jobs (woodcut, mine, fish) dealt over many small sites. Use it whenever the user asks about the fleet, the curriculum bots, Doric's Quest bots, the Quartermaster or kits, "grow the fleet", "how many bots are levelling", or a fleet bot is stuck, lost or failing. Not for the RC army (that's rc-army).
+description: "Run, monitor, grow and debug the curriculum fleet (binary `fleet`, bots/crates/swarm/src/fleet.rs): the Quartermaster desk at Falador west bank, ore Gatherers at Rimmington, Doric's Quest questers, and the wide interim jobs (woodcut, mine, fish) dealt over many small sites. Use it whenever the user asks about the fleet, the curriculum bots, Doric's Quest bots, the Quartermaster or kits, \"grow the fleet\", \"how many bots are levelling\", or a fleet bot is stuck, lost or failing. Not for the RC army (that's rc-army)."
 ---
 
 # Curriculum fleet
