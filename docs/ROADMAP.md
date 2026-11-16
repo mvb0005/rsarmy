@@ -63,3 +63,11 @@ before containerizing.
       to native (Rust via napi-rs) or WASM.
 - [ ] Evaluate a Rust world server if TS stays the limit. Decide in DECISIONS.md with numbers.
 - **Exit:** a stated target (e.g. 10k concurrent bots across worlds on this box) met, or a documented reason why not.
+
+## Track: fleet curriculum (parallel to phase 3; plan in `docs/CURRICULUM.md`)
+- [x] Skill and quest guides generated from content: `bots/tools/gen-guides.py` → `docs/guides/` (15 skills, 63 quests, monsters).
+- [x] Run-energy analysis (`bots/tools/energy-sim.py`): Agility 50 makes loops ~7% faster, so no fleet-wide Agility focus.
+- [ ] Gatherer jobs (woodcut, fish, essence as the Mining track) with banking; xp/h and tick time at 100 and 500 bots.
+- [ ] Quartermaster kit desk + Doric's Quest bot; then The Knight's Sword (+ Smelter).
+- [ ] Waterfall Quest bot (13,750 Attack + 13,750 Strength per bot).
+- **Exit:** 1,000 bots on curriculum jobs, with the tick time at that count reported.
