@@ -351,6 +351,9 @@ out['_approach'] = approach;
             if (!(x.land[0] < level || (ug && x.land[2] < 6400))) continue;
             const sub = escape(x.land[0], [x.land[1], x.land[2]], depth + 1); if (!sub) continue;
             const hop: Hop = { level, ug, from, loc: { id: c.id, x: c.x, z: c.z }, op: x.op, land: x.land, name: `${LocType.get(c.id).debugname}@${c.x},${c.z}` };
+            // the executor ops this loc from its engine-verified approach tile (server pathing may pick a side the stairs
+            // don't face: rectest f7 Rimmington stood south of an east-facing stairstop forever, 2026-11-16)
+            const key = `${c.id}@${c.x},${c.z}`; if (!(key in approach)) approach[key] = { tile: ap, ok: true };
             if (cheb(from, ap) > 0) hop.route = JSON.stringify(ap); // filled in below
             return { hops: [hop, ...sub.hops], land: sub.land };
         }
