@@ -80,7 +80,11 @@ pub fn at_spot(w: &World) -> bool {
 }
 
 /// What a lost bot does next. `Err(why)` = it can't get back by itself (HELP).
-pub fn plan(job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
+/// bots that took a recovery hop recently (name → when): only they use `exit_route` (the Falador Shield Shop landing is
+/// inside the guard camp: the whole pack walked off to the tower, 2026-11-16)
+static CAME_DOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn plan(name: &str, job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
     if !lost(job, w) { return None; }
     let (x, z, l) = w.pos()?;
     let ug = z >= 6400;
@@ -100,6 +104,7 @@ pub fn plan(job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
     let hop = spots().iter().flat_map(|s| s.hops.iter()).filter(|h| h.level == l && h.ug == ug && w.dist(h.loc.1, h.loc.2) <= 40)
         .min_by_key(|h| w.dist(h.loc.1, h.loc.2));
     if let Some(h) = hop {
+        CAME_DOWN.lock().unwrap().insert(name.to_string(), std::time::Instant::now());
         let mut v = vec![];
         if let Some(r) = &h.route { v.push(Action::Route(r.clone())); }
         v.push(Action::OpLoc { op: h.op, id: h.loc.0, x: h.loc.1, z: h.loc.2, until: Cond::LeftFloor(l, ug), timeout: 40, resend: 6 });
@@ -113,8 +118,9 @@ pub fn plan(job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
 /// Just came down a precomputed stair/ladder (the landing is inside a building): its own door-aware ground route out.
 /// The job routes "within 25 tiles" may be behind the building's walls (Rex Steel walled in under the Lumbridge north
 /// gate tower ladder, 2026-11-16). Ground-floor spots are open ground: not needed there.
-pub fn exit_route(w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<&'static str> {
+pub fn exit_route(name: &str, w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<&'static str> {
     if w.region() != Region::Surface { return None; }
+    if !CAME_DOWN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120)) { return None; }
     spots().iter().filter(|s| !s.hops.is_empty()).filter_map(|s| s.ground.as_deref())
         .find(|g| rt.get(*g).is_some_and(|r| w.dist(r.from.0, r.from.1) <= 4 && !on_work_route(rt, r.from)))
 }

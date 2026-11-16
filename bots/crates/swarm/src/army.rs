@@ -535,12 +535,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
     }
     // teleported somewhere (a failed random event, docs/RECOVERY.md): get down and back to the mainland first
-    match crate::recovery::plan(m.job, w) {
+    match crate::recovery::plan(&m.name, m.job, w) {
         Some(Ok(v)) => return v,
         Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }], // the session logs RECOVER HELP
         None => {}
     }
-    if let Some(r) = crate::recovery::exit_route(w, rt) { return vec![Action::Route(r.into())]; }
+    if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
         if !from_upstairs {

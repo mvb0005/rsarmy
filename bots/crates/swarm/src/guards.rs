@@ -45,14 +45,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     if w.main_if.is_some() { if throttle(&c.g_close, 1200) { out.close_modal(); c.g_close = Some(Instant::now()); } return true; }
     if !in_camp(w) { return false; }
 
-    // talisman count: log each new one (who holds them is fine; they're collected later)
-    let tal = w.inv.count(BODY_TALISMAN);
-    if tal > c.g_tal {
-        let mut s = sh.lock().unwrap();
-        s.duel.talismans += (tal - c.g_tal) as u64;
-        let t = s.duel.talismans; s.event(format!("{name}: GUARDS body talisman picked up (fleet total {t})"));
-    }
-    c.g_tal = tal;
+    // talisman count: bin/rcarmy.rs (session loop; this tick doesn't run while the bank trip is busy)
 
     // eat below half (a guard hits up to 3; the pack rarely lets one live long, so this is a backstop)
     if hp_now * 2 < hp_max {
