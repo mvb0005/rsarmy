@@ -18,6 +18,8 @@ pub enum Cond {
     Region(Region),
     NotRegion(Region),
     Level(u8),
+    /// no longer on this floor: another level, or crossed between underground (z ≥ 6400) and the surface
+    LeftFloor(u8, bool),
     Near(i32, i32, i32),
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
@@ -36,6 +38,7 @@ impl Cond {
             Cond::Region(r) => w.region() == *r,
             Cond::NotRegion(r) => w.region() != *r && w.region() != Region::Unknown,
             Cond::Level(l) => w.pos().is_some_and(|p| p.2 == *l),
+            Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
             Cond::Msg(m) => w.msg_since(since_msg, m),
             Cond::ChatOpen => w.chat.is_some(),

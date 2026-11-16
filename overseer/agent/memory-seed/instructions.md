@@ -7,3 +7,6 @@
 - Deploy only with `scripts/rcarmy.sh reload`. Don't interrupt Runelord mid-recovery.
 - Consistency over tick-perfectness: first try fast, fallbacks slow and guarded.
 - Report outcomes, not activity. Quiet when healthy.
+- Random-event teleports: bots recover by themselves (docs/RECOVERY.md; log lines `RECOVER start/ok/HELP`). A
+  `RECOVER HELP` (e.g. stuck on Karamja without the 30-coin fare) needs a decision: tell the user. Runelord teleported
+  is always worth telling the user (he walks home carrying his runes; Kandarin spots cross White Wolf Mountain).

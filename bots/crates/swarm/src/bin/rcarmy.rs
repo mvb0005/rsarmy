@@ -114,6 +114,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
     let mut anchor: Option<(i32, i32, Instant)> = None;
+    // random-event teleport recovery (swarm::recovery): since when, from where, HELP already raised
+    let mut rec: Option<(Instant, String, bool)> = None;
+    let mut rec_prev: Option<(i32, i32, u8)> = None;
     let mut pos_hist: std::collections::VecDeque<Option<(i32, i32, u8)>> = Default::default();
     loop {
         tokio::select! {
@@ -205,6 +208,29 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                // teleported? Elsewhere (upstairs / a cellar / Karamja), or a jump of > 40 tiles in one think onto a known
+                // ground-floor teleport spot: drop the running action so the planner starts the recovery from here (docs/RECOVERY.md)
+                {
+                    use swarm::recovery;
+                    let jumped = matches!((rec_prev, w.pos()), (Some((ax, az, al)), Some((x, z, l))) if al == 0 && l == 0 && (ax - x).abs().max((az - z).abs()) > 40) && recovery::at_spot(&w);
+                    let lost = recovery::lost(job, &w) || exec.label().starts_with("walk rec_");
+                    if (lost || jumped) && rec.is_none() {
+                        let (x, z, l) = w.pos().unwrap_or_default();
+                        let from = recovery::nearest_spot(&w).map(|s| s.name.clone()).unwrap_or_else(|| "?".into());
+                        sh.lock().unwrap().event(format!("{name}: RECOVER start: {} at {x},{z} level {l} (spot: {from}); exec was {}", if jumped { "teleported" } else { "lost" }, exec.label()));
+                        rec = Some((Instant::now(), format!("{x},{z},{l}"), false));
+                        if !army::in_trade(&w) { exec.set(vec![]); }
+                    } else if let Some((t, from, help)) = rec.as_mut() {
+                        if !lost && !jumped {
+                            sh.lock().unwrap().event(format!("{name}: RECOVER ok: back from {from} in {} s", t.elapsed().as_secs()));
+                            rec = None;
+                        } else if !*help {
+                            let why = match recovery::plan(job, &w) { Some(Err(why)) => Some(why), _ if t.elapsed() > Duration::from_secs(1500) => Some(format!("still lost after 25 min at {:?}", w.pos())), _ => None };
+                            if let Some(why) = why { sh.lock().unwrap().event(format!("{name}: RECOVER HELP: {why}")); *help = true; }
+                        }
+                    }
+                    rec_prev = w.pos();
+                }
                 // stranded: 10 min on the surface without moving 15 tiles, away from every place the army works
                 if let Some((x, z, _)) = w.pos() {
                     if anchor.is_none_or(|(ax, az, _): (i32, i32, Instant)| (ax - x).abs().max((az - z).abs()) > 15) { anchor = Some((x, z, Instant::now())); }
@@ -347,7 +373,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                       army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
                     army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
                 }
-                if job == Job::Duelist && !on_stage && !exec.busy() { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
@@ -479,6 +505,9 @@ async fn main() -> Result<()> {
     let routes = Arc::new(routes::load(&a.routes)?);
     let appr: Appr = Arc::new(routes::load_approach(&a.routes)?);
     let _ = army::ALTAR_QUEUE.set(routes::load_altar_queue(&a.routes));
+    let spots = swarm::recovery::load(&a.routes);
+    eprintln!("recovery: {} random-event teleport spots", spots.len());
+    let _ = swarm::recovery::SPOTS.set(spots);
     let ep = Endpoint::new(&a.host, a.port, a.web_port, &a.key).await?;
     let roster = load_roster(&a.roster, a.runners);
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));

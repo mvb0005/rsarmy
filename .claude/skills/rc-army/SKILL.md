@@ -75,6 +75,10 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | Swarm, angry triffid, rock golem | flee when it targets us (portal out of the mine/altar) |
 | Lost pickaxe | handle off, head picked up (≤12 tiles), head used on handle, re-wield |
 Not reachable for us: fishing, woodcutting, thieving, prayer events, and mining gas (not on rune essence).
+**Teleported anyway** (a failed Old Man / Genie, or a blocked maze/mime return): `recovery.rs` takes over. It goes
+down floor by floor, walks a `rec_*` route to the tower, and takes the 30-coin boat off Karamja. Log lines are
+`RECOVER start/ok/HELP`. All 37 spots are precomputed and tested with `bin/rectest` on a local engine: docs/RECOVERY.md.
+If a new spot or landing fails, regenerate with `scripts/gen-routes.sh` (it exits non-zero if any spot has no way back).
 
 ## Roles
 - **Crafter** (Runelord): lives on the altar's approach tile; crafts; answers each trade request once.

@@ -3,6 +3,7 @@
 pub mod army;
 pub mod duel;
 pub mod guards;
+pub mod recovery;
 pub mod events;
 pub mod exec;
 pub mod ids;

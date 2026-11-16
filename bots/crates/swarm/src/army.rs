@@ -510,6 +510,11 @@ fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     }
     if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 { vec![Action::Route("air_exit_to_tower_ladder".into())] }
     else if w.dist(3253, 3400) <= 30 { vec![Action::Route("aubury_to_tower_ladder".into())] }
+    // far from every work route (a random-event teleport): the recovery route passing closest, it ends at the tower
+    else if let Some(r) = crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
+        .min_by_key(|r| rt.get(*r).map(|r| r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).min().unwrap_or(9999)).unwrap_or(9999)) {
+        vec![Action::Route(r.into())]
+    }
     else if w.dist(SPAWN.0, SPAWN.1) <= 30 || w.dist(3205, 3209) <= 10 {
         let mut v = vec![];
         if w.dist(3205, 3209) > 3 { v.push(Action::Route("spawn_to_castle_stairs".into())); }
@@ -528,6 +533,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     let region = w.region();
     if m.stage == stage::TUTORIAL || region == Region::TutorialIsland {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
+    }
+    // teleported somewhere (a failed random event, docs/RECOVERY.md): get down and back to the mainland first
+    match crate::recovery::plan(m.job, w) {
+        Some(Ok(v)) => return v,
+        Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }], // the session logs RECOVER HELP
+        None => {}
     }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];

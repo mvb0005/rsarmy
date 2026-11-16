@@ -1,0 +1,113 @@
+//! Getting back after a random-event teleport (docs/RECOVERY.md).
+//! A failed Mysterious Old Man / Genie event teleports the player to one of ~37 spots
+//! (content: macro_events_teleports.enum, members + free lists), many of them upstairs or in cellars. The maze and
+//! mime return you, or drop you in Lumbridge when the return tile is blocked.
+//! `bots/tools/gen-routes.mts` precomputes for every spot:
+//! - the hops down: per floor, a door-aware route to a stair or ladder plus the op that descends. Landing tiles are
+//!   parsed from content/scripts/ladders+stairs.
+//! - a ground route `rec_<i>` from the bottom to the Wizards' Tower ladder room (TOWER_OUT), where every job's
+//!   `to_tower` leads.
+//! - Karamja (an island): walk to the customs officer, pay 30 coins, cross the gangplank off the Ardougne deck, then walk.
+//! Runtime: `plan` takes over while the bot is `Region::Elsewhere` (any floor but the Duke's, an unknown cellar) or
+//! on Karamja. Back on the mainland, `to_tower` resumes the nearest `rec_*` route.
+use crate::army::Job;
+use crate::exec::{Action, Cond};
+use crate::world::{Region, World};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone)]
+pub struct Hop { pub level: u8, pub ug: bool, pub route: Option<String>, pub loc: (u16, i32, i32), pub op: u8, pub land: (u8, i32, i32), pub name: String }
+#[derive(Debug, Clone)]
+pub struct Boat { pub officer: (i32, i32), pub npc: u16, pub deck: (u8, i32, i32), pub plank: (u16, i32, i32), pub route: String }
+#[derive(Debug, Clone)]
+pub struct Spot { pub name: String, pub at: (u8, i32, i32), pub hops: Vec<Hop>, pub ground: Option<String>, pub boat: Option<Boat> }
+
+pub static SPOTS: OnceLock<Vec<Spot>> = OnceLock::new();
+pub fn spots() -> &'static [Spot] { SPOTS.get().map(|v| v.as_slice()).unwrap_or(&[]) }
+/// the boat fare off Karamja (customs_officer.rs2)
+pub const FARE: u32 = 30;
+const COINS: u16 = 995;
+
+pub fn load(path: &str) -> Vec<Spot> {
+    let Ok(t) = std::fs::read_to_string(path) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { return vec![] };
+    let i = |j: &serde_json::Value| j.as_i64().unwrap_or(0) as i32;
+    let p2 = |j: &serde_json::Value| (i(&j[0]), i(&j[1]));
+    let p3 = |j: &serde_json::Value| (i(&j[0]) as u8, i(&j[1]), i(&j[2]));
+    let loc = |j: &serde_json::Value| (i(&j["id"]) as u16, i(&j["x"]), i(&j["z"]));
+    v["_recovery"].as_array().map(|a| a.iter().filter(|e| e["ok"].as_bool().unwrap_or(false)).map(|e| Spot {
+        name: e["name"].as_str().unwrap_or("").into(),
+        at: p3(&e["at"]),
+        hops: e["hops"].as_array().map(|h| h.iter().map(|h| Hop {
+            level: i(&h["level"]) as u8, ug: h["ug"].as_bool().unwrap_or(false), route: h["route"].as_str().map(String::from),
+            loc: loc(&h["loc"]), op: i(&h["op"]) as u8, land: p3(&h["land"]), name: h["name"].as_str().unwrap_or("").into(),
+        }).collect()).unwrap_or_default(),
+        ground: e["ground"].as_str().map(String::from),
+        boat: e["boat"].is_object().then(|| Boat { officer: p2(&e["boat"]["officer"]), npc: i(&e["boat"]["npc"]) as u16, deck: p3(&e["boat"]["deck"]),
+            plank: loc(&e["boat"]["plank"]), route: e["boat"]["route"].as_str().unwrap_or("").into() }),
+    }).collect()).unwrap_or_default()
+}
+
+/// Karamja: north-west of the volcano down to Brimhaven; the only spot here (Brimhaven dock) is 4 tiles from the officer
+fn on_karamja(w: &World) -> Option<&'static Boat> {
+    spots().iter().filter_map(|s| s.boat.as_ref()).find(|b| w.pos().is_some_and(|p| p.2 == 0 && p.1 < 6400) && w.dist(b.officer.0, b.officer.1) <= 40)
+}
+fn on_deck(w: &World) -> Option<&'static Boat> {
+    spots().iter().filter_map(|s| s.boat.as_ref()).find(|b| w.pos().is_some_and(|p| p.2 == b.deck.0) && w.dist(b.deck.1, b.deck.2) <= 12)
+}
+
+/// Is this bot somewhere only a teleport puts it? (The planner hands it to `plan` below.)
+pub fn lost(job: Job, w: &World) -> bool {
+    match w.region() {
+        Region::Elsewhere => true,
+        // the Wizards' Tower basement (a teleport spot) is work for questers and miners, not for fighters
+        Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
+        Region::Surface => on_karamja(w).is_some(),
+        _ => false,
+    }
+}
+
+/// the spot this position most likely came from (for the log)
+pub fn nearest_spot(w: &World) -> Option<&'static Spot> {
+    let (_, _, l) = w.pos()?;
+    spots().iter().filter(|s| s.at.0 == l || s.hops.iter().any(|h| h.level == l)).min_by_key(|s| w.dist(s.at.1, s.at.2))
+}
+
+/// standing on a ground-floor teleport spot (Varrock fountain, Edgeville, …)? Mine/altar/portal teleports are not spots.
+pub fn at_spot(w: &World) -> bool {
+    w.region() == Region::Surface && spots().iter().any(|s| s.at.0 == 0 && s.at.2 < 6400 && w.dist(s.at.1, s.at.2) <= 12)
+}
+
+/// What a lost bot does next. `Err(why)` = it can't get back by itself (HELP).
+pub fn plan(job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
+    if !lost(job, w) { return None; }
+    let (x, z, l) = w.pos()?;
+    let ug = z >= 6400;
+    if let Some(b) = on_deck(w) {
+        return Some(Ok(vec![Action::OpLoc { op: 1, id: b.plank.0, x: b.plank.1, z: b.plank.2, until: Cond::Level(0), timeout: 30, resend: 6 }]));
+    }
+    if let Some(b) = on_karamja(w) {
+        if w.inv.count(COINS) < FARE { return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS)))); }
+        let mut v = vec![];
+        if w.dist(b.officer.0, b.officer.1) > 3 { v.push(Action::Route(b.route.clone())); }
+        v.push(Action::OpNpc { op: 1, ntype: b.npc, until: Cond::ChatOpen, timeout: 30 });
+        // "Can I journey on this ship?" → "Search away, I have nothing to hide." → "Ok." → the voyage → the Ardougne deck (L1)
+        v.push(Action::Dialog { choices: vec!["journey on this ship", "Search away", "Ok."], until: Cond::Level(1), timeout: 60 });
+        return Some(Ok(v));
+    }
+    // the nearest precomputed way down from this floor
+    let hop = spots().iter().flat_map(|s| s.hops.iter()).filter(|h| h.level == l && h.ug == ug && w.dist(h.loc.1, h.loc.2) <= 40)
+        .min_by_key(|h| w.dist(h.loc.1, h.loc.2));
+    if let Some(h) = hop {
+        let mut v = vec![];
+        if let Some(r) = &h.route { v.push(Action::Route(r.clone())); }
+        v.push(Action::OpLoc { op: h.op, id: h.loc.0, x: h.loc.1, z: h.loc.2, until: Cond::LeftFloor(l, ug), timeout: 40, resend: 6 });
+        return Some(Ok(v));
+    }
+    // the Duke's floor for a fighter: down the castle stairs like everyone else
+    if w.region() == Region::CastleUpstairs || w.region() == Region::Basement { return None; }
+    Some(Err(format!("no known way down from level {l} at {x},{z}")))
+}
+
+/// Recovery ground routes (they all end at the Wizards' Tower ladder room)
+pub fn ground_routes() -> impl Iterator<Item = &'static str> { spots().iter().filter_map(|s| s.ground.as_deref()) }

@@ -202,6 +202,8 @@ impl World {
                 else if (3080..3140).contains(&x) && (9540..9600).contains(&z) { Region::Basement }
                 else if l == 1 && (3195..3225).contains(&x) && (3200..3230).contains(&z) { Region::CastleUpstairs }
                 else if (3050..3160).contains(&x) && (3050..3125).contains(&z) { Region::TutorialIsland }
+                // upstairs anywhere else, or an unknown cellar: only a random-event teleport (or a boat) puts us here
+                else if l > 0 || z >= 6400 { Region::Elsewhere }
                 else { Region::Surface }
             }
         }
@@ -216,4 +218,5 @@ impl World {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, /** random events */ Maze, MimeStage }
+pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, /** random events */ Maze, MimeStage,
+    /** off the map we work on: upstairs (not the Duke's floor) or an unknown cellar; recovery.rs gets us down */ Elsewhere }

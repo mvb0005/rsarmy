@@ -120,6 +120,8 @@ impl Out {
         self.send(prot::client::OPHELDU, prot::client_len::OPHELDU, &Self::p2s(&[onto as i32, onto_slot as i32, c, obj as i32, slot as i32, c]));
     }
     pub fn logout(&mut self) { self.if_button(crate::ids::COM_LOGOUT); }
+    /// `::cmd` (staff cheats). Test tools on a local production=false engine only (bin/rectest); the army never cheats.
+    pub fn cheat(&mut self, cmd: &str) { let mut b: Vec<u8> = cmd.bytes().collect(); b.push(10); self.send(prot::client::CLIENT_CHEAT, prot::client_len::CLIENT_CHEAT, &b); }
     pub fn inv_button(&mut self, op: u8, obj: u16, slot: usize, com: u16) {
         let opcode = match op { 1 => prot::client::INV_BUTTON1, 2 => prot::client::INV_BUTTON2, 3 => prot::client::INV_BUTTON3, 4 => prot::client::INV_BUTTON4, _ => prot::client::INV_BUTTON5 };
         self.send(opcode, 6, &Self::p2s(&[obj as i32, slot as i32, com as i32]));
