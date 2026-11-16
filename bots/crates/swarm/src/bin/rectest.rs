@@ -3,7 +3,7 @@
 //! For each spot in routes.json `_recovery`: teleport there, then let the army planner (Duelist, guards off: to_tower →
 //! tower_to_duel_lobby) bring the bot back. Pass = it stands in the Wizards' Tower ladder room or has started a job
 //! route, within the time limit.
-//!   cargo run --release --bin rectest -- --port 53594 --web-port 18888 [--only m18] [--limit-secs 1500]
+//!   cargo run --release --bin rectest -- --port 53594 --web-port 18888 [--only m18,f3] [--limit-secs 1500]
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
 use swarm::army::{self, Job, Member};
@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
     let mut setup_done = false;
     let mut cur: Option<(usize, Instant, Instant, bool)> = None; // (spot index, start, last progress, teleported)
     let mut died = 0u32; let mut far_from_spawn = false;
-    let todo: Vec<usize> = (0..spots.len()).filter(|&i| only.as_ref().is_none_or(|o| spots[i].name.starts_with(&format!("{o} ")))).collect();
+    let todo: Vec<usize> = (0..spots.len()).filter(|&i| only.as_ref().is_none_or(|o| o.split(',').any(|o| spots[i].name.starts_with(&format!("{o} ")) || (o == "lumbridge" && spots[i].name.starts_with("lumbridge"))))).collect();
     let mut next = 0usize;
     let mut think = tokio::time::interval(Duration::from_millis(300));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));

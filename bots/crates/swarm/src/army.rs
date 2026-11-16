@@ -540,6 +540,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }], // the session logs RECOVER HELP
         None => {}
     }
+    if let Some(r) = crate::recovery::exit_route(w, rt) { return vec![Action::Route(r.into())]; }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
         if !from_upstairs {

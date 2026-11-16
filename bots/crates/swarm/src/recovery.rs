@@ -75,7 +75,8 @@ pub fn nearest_spot(w: &World) -> Option<&'static Spot> {
 
 /// standing on a ground-floor teleport spot (Varrock fountain, Edgeville, …)? Mine/altar/portal teleports are not spots.
 pub fn at_spot(w: &World) -> bool {
-    w.region() == Region::Surface && spots().iter().any(|s| s.at.0 == 0 && s.at.2 < 6400 && w.dist(s.at.1, s.at.2) <= 12)
+    w.region() == Region::Surface && w.dist(3222, 3218) > 12 // Lumbridge is the death respawn (and home): not a teleport worth a log
+        && spots().iter().any(|s| s.at.0 == 0 && s.at.2 < 6400 && w.dist(s.at.1, s.at.2) <= 12)
 }
 
 /// What a lost bot does next. `Err(why)` = it can't get back by itself (HELP).
@@ -107,6 +108,23 @@ pub fn plan(job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
     // the Duke's floor for a fighter: down the castle stairs like everyone else
     if w.region() == Region::CastleUpstairs || w.region() == Region::Basement { return None; }
     Some(Err(format!("no known way down from level {l} at {x},{z}")))
+}
+
+/// Just came down a precomputed stair/ladder (the landing is inside a building): its own door-aware ground route out.
+/// The job routes "within 25 tiles" may be behind the building's walls (Rex Steel walled in under the Lumbridge north
+/// gate tower ladder, 2026-11-16). Ground-floor spots are open ground: not needed there.
+pub fn exit_route(w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<&'static str> {
+    if w.region() != Region::Surface { return None; }
+    spots().iter().filter(|s| !s.hops.is_empty()).filter_map(|s| s.ground.as_deref())
+        .find(|g| rt.get(*g).is_some_and(|r| w.dist(r.from.0, r.from.1) <= 4 && !on_work_route(rt, r.from)))
+}
+
+/// a tile a ground-floor work route passes (≤ 2): landings there (castle stairs, the tower ladder room) are everyday ground, and
+/// sending everyone standing on them down a recovery route would loop
+fn on_work_route(rt: &std::collections::HashMap<String, crate::routes::Route>, p: (i32, i32)) -> bool {
+    let d = |x: i32, z: i32| (x - p.0).abs().max((z - p.1).abs()) <= 2;
+    rt.iter().filter(|(n, r)| r.level == 0 && !n.starts_with("rec_") && !n.starts_with("maze_")).any(|(_, r)| d(r.from.0, r.from.1) || d(r.target.0, r.target.1)
+        || r.steps.iter().any(|s| matches!(s, crate::routes::Step::Walk(x, z) if d(*x, *z))))
 }
 
 /// Recovery ground routes (they all end at the Wizards' Tower ladder room)

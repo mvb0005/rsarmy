@@ -221,7 +221,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         rec = Some((Instant::now(), format!("{x},{z},{l}"), false));
                         if !army::in_trade(&w) { exec.set(vec![]); }
                     } else if let Some((t, from, help)) = rec.as_mut() {
-                        if !lost && !jumped {
+                        // done once the planner has picked something that isn't recovery (off the last floor, the walk
+                        // home still follows: "ok" after the ladder logged a second start for the walk, 2026-11-16)
+                        if !lost && !jumped && exec.busy() {
                             sh.lock().unwrap().event(format!("{name}: RECOVER ok: back from {from} in {} s", t.elapsed().as_secs()));
                             rec = None;
                         } else if !*help {
