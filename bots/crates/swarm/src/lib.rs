@@ -5,6 +5,7 @@ pub mod duel;
 pub mod guards;
 pub mod events;
 pub mod exec;
+pub mod fleet;
 pub mod ids;
 pub mod net;
 pub mod routes;

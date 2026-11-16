@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Fleet work sites (docs/CURRICULUM.md) from the content maps → bots/data/fleet-sites.json, plus the route list the
+route generator walks (bots/data/fleet-routes-def.json; then `scripts/gen-routes.sh fleet` → bots/data/fleet-routes.json).
+
+Sites are spread wide on purpose (user, 2026-11-16): many small groups instead of one dense area (tick cost grows
+superlinearly with players in view). Usage: python3 bots/tools/gen-fleet-sites.py
+"""
+import json, math, os, re, subprocess
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, '../..'))
+def content():
+    p = os.path.join(ROOT, 'server/content')
+    if os.path.isdir(p): return p
+    common = subprocess.run(['git', '-C', HERE, 'rev-parse', '--git-common-dir'], capture_output=True, text=True).stdout.strip()
+    return os.path.join(os.path.dirname(os.path.abspath(os.path.join(HERE, common))), 'server/content')
+C = content()
+
+SPAWN = (3222, 3222)
+QM_SPOT = (2946, 3370)        # Falador west bank, in front of the booths (2945-2949, 3367)
+FAL_W_BOOTH = (2213, 2947, 3367)
+DORIC = (2951, 3449)          # Doric npc 284 stands at (2952,3451) inside his house north of Falador
+RIM_MINE = (2979, 3240)       # Rimmington: copper x5, iron x6, tin x2, clay x2
+# route planning keeps out of these boxes (copied from gen-routes.mts AVOID; the generator applies them)
+AVOID = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327)]
+
+ids = {}
+for kind in ('loc', 'npc'):
+    ids[kind] = {}
+    for line in open(os.path.join(C, f'pack/{kind}.pack')):
+        if '=' in line: i, n = line.strip().split('=', 1); ids[kind][n] = int(i)
+f2p = set()
+for line in open(os.path.join(C, 'maps/free2play.csv')):
+    p = line.strip().split('_')
+    if len(p) == 5 and p[0] == '0': f2p.add((int(p[1]), int(p[2])))
+
+locs, npcs = {}, {}
+for fn in os.listdir(os.path.join(C, 'maps')):
+    m = re.match(r'm(\d+)_(\d+)\.jm2$', fn)
+    if not m: continue
+    bx, bz = int(m[1]) * 64, int(m[2]) * 64; sec = None
+    for line in open(os.path.join(C, 'maps', fn)):
+        if line.startswith('===='): sec = line.strip('= \n'); continue
+        if sec not in ('LOC', 'NPC') or ':' not in line: continue
+        a, b = line.split(':', 1); lvl, lx, lz = map(int, a.split())
+        if lvl: continue
+        (locs if sec == 'LOC' else npcs).setdefault(int(b.split()[0]), []).append((bx + lx, bz + lz))
+
+def ok_tile(x, z):
+    return (x // 64, z // 64) in f2p and z < 3520 and not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
+
+def labels():
+    out = []
+    for line in open(os.path.join(C, 'maps/labels.txt')):
+        p = line.strip().lstrip('=').split(',')
+        if len(p) >= 3: out.append((p[0].replace('/', ' '), int(p[1]), int(p[2])))
+    return out
+LABELS = labels()
+def place(x, z): return min(LABELS, key=lambda l: (l[1] - x) ** 2 + (l[2] - z) ** 2)[0]
+def slug(s): return re.sub(r'[^a-z0-9]+', '_', s.lower()).strip('_')
+
+def clusters(points, cell=16, min_n=8, apart=45, top=8, near=None):
+    """greedy: densest 16x16 cells first, at least `apart` tiles from each other"""
+    bins = {}
+    for x, z in points:
+        if ok_tile(x, z): bins.setdefault((x // cell, z // cell), []).append((x, z))
+    picked = []
+    for (cx, cz), pts in sorted(bins.items(), key=lambda kv: -len(kv[1])):
+        if len(pts) < min_n: break
+        mx, mz = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        if near and math.dist((mx, mz), near) > 260: continue
+        if any(math.dist((mx, mz), (p['center'][0], p['center'][1])) < apart for p in picked): continue
+        # members: every point within 12 tiles of the centroid (cells cut clusters arbitrarily)
+        mem = sorted([p for p in points if ok_tile(*p) and math.dist(p, (mx, mz)) <= 12], key=lambda p: math.dist(p, (mx, mz)))
+        picked.append({'center': [round(mx), round(mz)], 'pts': mem[:30]})
+        if len(picked) >= top: break
+    return picked
+
+sites = []
+# woodcutting (normal trees: level 1, 25 xp): spread over the F2P mainland within reach of Lumbridge
+trees = [p for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])]
+for cl in clusters(trees, top=10, near=SPAWN):
+    tid_at = {p: t for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])}
+    sites.append({'name': 'wc_' + slug(place(*cl['center'])), 'kind': 'wc', 'center': cl['center'],
+                  'locs': [[ids['loc'][tid_at[p]], p[0], p[1]] for p in cl['pts']], 'cap': 12})
+# mining (drop): copper + tin, level 1, 17.5 xp. Rimmington is the Quartermaster's ore site, not a drop site.
+ores = {ids['loc'][n]: n for n in ('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2')}
+rock_pts = [p for i in ores for p in locs.get(i, [])]
+rock_at = {p: i for i in ores for p in locs.get(i, [])}
+for cl in clusters(rock_pts, min_n=4, top=4, near=SPAWN, apart=30):
+    if math.dist(cl['center'], RIM_MINE) < 20: continue
+    sites.append({'name': 'mine_' + slug(place(*cl['center'])), 'kind': 'mine', 'center': cl['center'],
+                  'locs': [[rock_at[p], p[0], p[1]] for p in cl['pts'] if p in rock_at], 'cap': 6})
+# fishing (net, shrimp 10 xp): spots never deplete; Draynor and the Rimmington coast are the toll-free ones
+for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
+    sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 15})
+# the Quartermaster's ore site
+rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
+rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}
+gather = {'name': 'rim_mine', 'kind': 'gather', 'center': list(RIM_MINE),
+          'locs': [[rim_at[p], p[0], p[1]] for p in rim if math.dist(p, RIM_MINE) <= 14]}
+
+seen = {}
+for s in sites:
+    seen[s['name']] = seen.get(s['name'], 0) + 1
+    if seen[s['name']] > 1: s['name'] += f"_{seen[s['name']]}"
+routes = {
+    'f_spawn_to_qm': [0, list(SPAWN), list(QM_SPOT)],
+    'f_qm_to_doric': [0, list(QM_SPOT), list(DORIC)],
+    'f_doric_to_qm': [0, list(DORIC), list(QM_SPOT)],
+    'f_spawn_to_rim': [0, list(SPAWN), list(RIM_MINE)],
+    'f_rim_to_qm': [0, list(RIM_MINE), list(QM_SPOT)],
+    'f_qm_to_rim': [0, list(QM_SPOT), list(RIM_MINE)],
+}
+for s in sites:
+    routes[f"f_doric_to_{s['name']}"] = [0, list(DORIC), s['center']]
+    routes[f"f_spawn_to_{s['name']}"] = [0, list(SPAWN), s['center']]
+approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
+
+out = {'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
+os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
+json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
+json.dump({'routes': routes, 'approach': approach}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
+for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")
+print(f"gather rim_mine: {len(gather['locs'])} rocks; {len(routes)} routes")

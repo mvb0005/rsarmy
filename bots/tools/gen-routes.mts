@@ -184,9 +184,11 @@ const ROUTES: Record<string, [number, P, P]> = {
     tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]]
 };
 
+// ROUTE_SET=fleet: the fleet's routes (bots/data/fleet-routes-def.json from gen-fleet-sites.py) → fleet-routes.json
+const FLEET = process.env.ROUTE_SET === 'fleet' ? JSON.parse(fs.readFileSync(path.join(root, 'bots/data/fleet-routes-def.json'), 'utf8')) : null;
 const out: Record<string, unknown> = {};
 let fails = 0;
-for (const [name, [lvl, from, to]] of Object.entries(ROUTES)) {
+for (const [name, [lvl, from, to]] of Object.entries((FLEET?.routes ?? ROUTES) as Record<string, [number, P, P]>)) {
     const r = route(lvl, from, to);
     out[name] = { level: lvl, from, to, ...r };
     const nd = r.steps.filter(s => 'door' in s).length;
@@ -226,7 +228,7 @@ const APPROACH: [number, number, number, number, P][] = [
     [2213, 0, 3013, 3354, [3013, 3356]]  // Falador east bank booth
 ];
 const approach: Record<string, unknown> = {};
-for (const [id, level, x, z, from] of APPROACH) {
+for (const [id, level, x, z, from] of (FLEET?.approach ?? APPROACH) as [number, number, number, number, P][]) {
     const lm = locMap.get(`${id}@${level},${x},${z}`);
     const t = LocType.get(id);
     if (!lm) { console.log(`FAIL approach ${id}@${x},${z}: loc not in map`); fails++; continue; }
@@ -254,5 +256,5 @@ for (const [id, level, x, z, from] of APPROACH) {
 out['_approach'] = approach;
 
 fs.mkdirSync(path.join(root, 'bots/data'), { recursive: true });
-fs.writeFileSync(path.join(root, 'bots/data/routes.json'), JSON.stringify(out, null, 1) + '\n');
+fs.writeFileSync(path.join(root, FLEET ? 'bots/data/fleet-routes.json' : 'bots/data/routes.json'), JSON.stringify(out, null, 1) + '\n');
 process.exit(fails ? 1 : 0);
