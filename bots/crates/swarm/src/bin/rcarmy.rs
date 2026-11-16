@@ -209,9 +209,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if let Some((x, z, _)) = w.pos() {
                     if anchor.is_none_or(|(ax, az, _): (i32, i32, Instant)| (ax - x).abs().max((az - z).abs()) > 15) { anchor = Some((x, z, Instant::now())); }
                     let work = [army::FAL_BANK, army::VAR_BANK, (3253, 3401), (2983, 3288), (3105, 3162), (3222, 3222), (3208, 3214), (3093, 3243), (3210, 3246), (3231, 3204)]
-                        .iter().any(|p| w.dist(p.0, p.1) <= 20) || (job == Job::Duelist && swarm::duel::in_duel_area(&w));
+                        .iter().any(|p| w.dist(p.0, p.1) <= 20)
+                        || (job == Job::Duelist && (swarm::duel::in_duel_area(&w) || swarm::guards::in_camp(&w)
+                            || w.dist(swarm::guards::WEST_BANK.0, swarm::guards::WEST_BANK.1) <= 20)); // the guard camp is work too
                     if job != Job::Crafter && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}"));
+                        anchor = Some((x, z, Instant::now())); // once per 10 min, not every think (44k "would retire" lines, 2026-11-15)
                     }
                 }
                 job = member.job;
