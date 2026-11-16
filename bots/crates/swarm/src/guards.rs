@@ -17,8 +17,8 @@ pub const NPC_GUARD: u16 = 9;
 pub const BODY_TALISMAN: u16 = 1446;
 const COINS: u16 = 995;
 const FOOD: [u16; 2] = [315, 2309]; // shrimp, bread (tutorial kit)
-/// what a guard fighter carries; everything else is banked at the Falador west bank on arrival
-pub const KEEP: [u16; 14] = [315, 2309, BODY_TALISMAN, COINS, 1277, 1279, 1281, 1283, 1285, 1321, 1323, 1325, 1329, 1331];
+/// what a guard fighter carries (a body talisman is banked at once, user 2026-11-15); everything else is banked at the Falador west bank on arrival
+pub const KEEP: [u16; 13] = [315, 2309, COINS, 1277, 1279, 1281, 1283, 1285, 1321, 1323, 1325, 1329, 1331];
 /// Falador west bank: stand tile and a booth (pack/loc.pack 2213 at 2945-2949,3367, m46_52.jm2)
 pub const WEST_BANK: (i32, i32) = (2946, 3368);
 pub const WEST_BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 2946, 3367);
