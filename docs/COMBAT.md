@@ -6,6 +6,11 @@ per bot (fleet ~23k/h), 32 duels in 7 min, setup ~6 s + fight ~72 s per duel. At
 the floor: xp/h should grow with Strength. Compare against monsters before phase 3. Lessons:
 - The engine drops an op on a player your client can't see (`OpPlayerHandler`: `rsbuf.hasPlayer`). After the duel
   teleport, partners can be ~25 tiles apart, so walk to within 8 tiles before challenging.
+- Read "No movement" from varp 286 (`dueloptions`, bit 1) and don't accept until it's on. The blind once-per-pairing
+  toggle sometimes didn't apply, so pairs started apart and stood idle. A duelist with nothing landing for 6 s walks
+  to the arena middle, and with no known opponent (after a hot reload) tries the duelists within 3 tiles. Wins come
+  from the `duel_win` screen: the kill message is one of 11 random lines. Before these fixes: ~580 xp/h per bot,
+  most of the fleet idle. After: ~3.3k xp/h per bot (fleet ~59k/h) at combat 5–12 (2026-11-15).
 - Take the opponent from the rule screen text (`duel_select_type:otherplayer`, "Dueling with: X"), not from the pairing
   board. A stale board entry left whole arenas of bots standing idle for a 60-minute duel timeout.
 
