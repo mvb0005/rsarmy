@@ -6,13 +6,14 @@ number here comes from those guides or the engine source, unless it is marked *e
 
 ## Summary
 1. **Quests are the cheapest xp the fleet can get.** Each quest bot is engineered once and then runs on every account.
-   For example, Waterfall gives 13,750 Attack and 13,750 Strength (1→30 in both) with no skill checks in code. Across
-   1,000 bots that is 27.5M xp from a single quest script. Doric's Quest gives 1,300 Mining, exactly level 10, which
-   is The Knight's Sword's only coded requirement; that quest then gives 12,725 Smithing (level 29).
+   For example, Waterfall gives 13,750 Attack and 13,750 Strength (1→30 in both): 27.5M xp across 1,000 bots from a
+   single quest script. Most big quests have a **combat floor**, though. Their journals say so even where the code
+   doesn't check: Waterfall says "fight Level 84 Giants". Combat comes before them. Two quests have no floor: Doric's
+   Quest (1,300 Mining, exactly level 10, The Knight's Sword's coded requirement) and Druidic Ritual.
 2. **Support roles should feed the questers, not just the skillers.** Most early quests need items a level-1 bot can't
    make, such as iron ore (Mining 15), iron bars (Smithing 15) and redberry pies. One **Quartermaster** desk that
    hands out quest kits, fed by gatherer bots, is the RC pattern (one served by many) turned around.
-3. **Mining scales on rune essence.** Copper and tin have about 58 rocks each world-wide, while essence never depletes,
+3. **Mining scales on rune essence.** There are 53 copper and 62 tin rocks world-wide, while essence never depletes,
    gives 5 xp each, and already feeds the RC army. Rune Mysteries is already automated.
 4. **Run energy: don't put the whole fleet on Agility.** From the engine formula, Agility 50 makes our real loops only
    about 7% faster, and 99 about 12%. Use more bots per pipeline and shorter relay legs. Train Agility only on
@@ -78,19 +79,35 @@ Agility. "Run only when able" instead of the 10/40 toggle made no measurable dif
 
 ## Curriculum (every bot)
 Tiers run in order, and each tier is a set of jobs the swarm can assign. Quest xp is from the guides' reward
-blocks. "Code reqs" are only the `stat()` checks found in code. **Read each quest's guide and script before building
-it**: several quests force fights that their code doesn't check for, such as Tree Gnome Village's Khazard warlord.
+blocks. The combat floor is what the quest's own stage-0 journal says. **Read each quest's guide and script before
+building it.** Coded checks miss forced fights and quest-point gates; Dragon Slayer, for example, needs 32 QP.
+
+| quest | xp reward | journal-stated floor | other |
+|---|---|---|---|
+| Doric's Quest | 1,300 Mining (→10) | none | needs 2 iron ore (Mining 15) from the Quartermaster |
+| Druidic Ritual | 250 Herblore | none | unlocks Herblore |
+| The Restless Ghost | 1,125 Prayer | "unafraid of a Level 13 Skeleton" | |
+| The Knight's Sword | 12,725 Smithing (→29) | "advantage if combat level 20"; Ice giants in the blurite cave | code req Mining 10; 2 iron bars, a redberry pie |
+| Vampire Slayer | 4,825 Attack | "kill a level 34 Vampire" | |
+| Witch's House | 6,325 Hitpoints | "defeat a level 53 enemy" | |
+| Waterfall Quest | 13,750 Attack + 13,750 Strength | "fight Level 84 Giants" | heaviest engineering: raft, dungeon, a tomb with no weapons or armour, pillar puzzle; far from any route we have |
+| Tree Gnome Village | 11,450 Attack | "defeat a level 112 Warlord" | |
+| Fight Arena | 12,175 Attack | "defeat a level 137 enemy" | |
+| Grand Tree | 18,400 Attack, 7,900 Agility, 2,150 Magic | "level 172 demon" | code req Agility 25 |
+| Holy Grail | 15,300 Defence, 11,000 Prayer | Black Knight Titan (needs Excalibur) | Merlin's Crystal first |
 
 | tier | goal | jobs | xp source |
 |---|---|---|---|
 | T0 recruit | tutorial skip, Rune Mysteries | exists (`army.rs` runners) | unlocks essence |
 | T1 gatherers | Mining 1→30 on essence (2,673 essence each), Woodcutting on normal/oak trees, Fishing shrimp→trout | Miner (exists), new woodcut/fish jobs with banking | 5 / 25 / 10–50 xp per action |
-| T2 quest pack A (cheap, high value) | Doric's (+1,300 Mining → 10), The Knight's Sword (+12,725 Smithing → 29), Restless Ghost (+1,125 Prayer), Waterfall (+13,750 Atk, +13,750 Str → 30/30), Witch's House (+6,325 HP), Vampire Slayer (+4,825 Atk) | one quest bot per quest, kits from the Quartermaster | about 54k xp per bot |
-| T3 combat | the Steel curriculum (`docs/COMBAT.md`), starting at 30/30 Atk/Str after Waterfall instead of 1/1 | Duelist / fighter | combat |
-| T4 quest pack B | Fight Arena (+12,175 Atk), Tree Gnome Village (+11,450 Atk), Holy Grail (+15,300 Def, +11,000 Prayer), Druidic Ritual (unlocks Herblore), Grand Tree (+18,400 Atk, +7,900 Agility; code req Agility 25) | needs combat 40s+ | about 79k xp per bot |
-| T5 production | Smithing, Crafting, Cooking, Herblore, Magic in support pipelines (below) | support roles | |
+| T2 no-floor quests | Doric's (Mining → 10), Druidic Ritual | quest bots, kits from the Quartermaster | 1,550 xp; unlocks |
+| T3 combat to ~20 | the Steel curriculum (`docs/COMBAT.md`), as fighters on chickens, cows and goblins | Duelist / fighter (exists) | combat |
+| T4 low-floor quests | Restless Ghost, Knight's Sword (Smithing → 29), Vampire Slayer, Witch's House | quest bots | about 25k xp per bot |
+| T5 combat to ~40s, then Waterfall | Waterfall (Attack and Strength +13,750 each); Steel bots fight in the 40s first | quest bot | 27.5k xp per bot |
+| T6 high-floor quests | Tree Gnome Village, Fight Arena, Grand Tree, Holy Grail | quest bots | about 78k xp per bot |
+| T7 production | Smithing, Crafting, Cooking, Herblore, Magic in support pipelines (below) | support roles | |
 
-After T2 and T4, Attack alone is at 60,600 xp (level 44) from quests, before any combat training.
+Through T6, quests alone give 60,600 Attack xp (level 44).
 
 ## Support roles: one bot served by many
 The RC army proved the shape: one stationary producer, many cheap feeders, and handoffs through trade desks and bank
@@ -108,12 +125,22 @@ notes. Candidates, in order of what they unlock for the fleet:
 ## Build order (proposed)
 1. Gatherer jobs on the swarm: woodcut and fish with banking, and essence mining as the default Mining track.
    Measure xp/h and tick time at 100, then 500 bots.
-2. Quartermaster desk plus Doric's Quest bot, a short quest that proves the kit flow. Then Knight's Sword, which
-   adds the Smelter.
-3. Waterfall Quest bot, the biggest single payoff. It also gives the combat family 30/30.
+2. Quartermaster desk plus Doric's Quest bot, a short quest with no combat floor that proves the kit flow.
+3. Restless Ghost and Knight's Sword (adds the Smelter), once fighters reach about combat 20.
 4. Phase 3 scale-out: staggered logins, multiple worlds, 1,000 bots spread over T1 jobs.
+5. Waterfall, once the Steel family reaches the 40s. It's the biggest payoff, but the hardest quest bot and the
+   farthest from our routes.
 
 ## Open questions for the user
 - Should the T1 essence surplus feed a second Runelord, or should each bot craft its own essence so RC levels spread
   across the fleet? The second option means more bots walking to altars.
-- How many accounts should be logistics bots that get Agility, versus parking surplus bots on the Agility courses?
+- What should the fleet do while all this gets built? There are two candidates, and both are gated by the same
+  phase 3 tick limit:
+
+  | | essence mining (existing Miner job) | Agility courses |
+  |---|---|---|
+  | new code | none: route and job assignment only | a course bot, plus routes to the Gnome Stronghold (none exist yet) |
+  | capacity | unlimited rocks | single-file obstacles on 3 courses (Barbarian needs Agility 35, Wilderness 52) |
+  | pays back | Mining xp now, plus essence for RC | about 7% faster logistics loops at Agility 50 |
+
+  Recommendation: essence mining. Agility goes to the logistics bots once they exist.

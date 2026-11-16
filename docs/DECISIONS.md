@@ -182,5 +182,6 @@ Append-only. Format: date, decision, why, how to reverse.
   that is −7.2% ticks at Agility 50 and −12.3% at 99, against −38% for unlimited energy. Decision: more bots per
   pipeline and short relay legs beat Agility. Agility goes to logistics bots, or serves as a parking job.
 - **Quests first:** quest xp costs engineering once and then applies to every account. Waterfall alone is 27.5k xp a
-  bot; Doric's 1,300 Mining is exactly level 10, the Knight's Sword requirement.
+  bot; Doric's 1,300 Mining is exactly level 10, the Knight's Sword requirement. But most big quests have a
+  combat floor that only the journal states (Waterfall: "fight Level 84 Giants"), so tiers interleave combat and quests.
 - Reverse: free (docs and tools only).

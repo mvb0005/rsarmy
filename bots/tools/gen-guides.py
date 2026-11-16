@@ -272,8 +272,8 @@ def new_lines_by_stage(stages):
         out.append((cond, fresh))
     return out
 
-def quest_guide(c, comp, var, done, title_hint):
-    qdir, jpath = quest_dir_for(c, comp)
+def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
+    qdir, jpath = quest_dir_for(c, comp) if not qdir_override else (qdir_override, None)
     files = c.under(qdir) if qdir else []
     jtitle, stages = journal(c, jpath, comp) if jpath else (None, [])
     title = title_hint or jtitle or comp
@@ -535,9 +535,18 @@ def main():
         m = re.match(r'^\[(\w+)\]', line)
         if m: cur = m[1]
         elif cur and line.startswith('text='): titles[cur] = line.strip()[5:]
-    metas = []
+    metas = []; used = set()
     for comp, var, done in quest_list(c):
         slug, md, meta = quest_guide(c, comp, var, done, titles.get(comp))
+        open(f'{outdir}/quests/{comp}.md', 'w').write(md); metas.append(meta)
+        used.add(quest_dir_for(c, comp)[0])
+    # quest dirs with no quest-list entry (miniquests such as the Barbarian bar crawl): no journal, same scans
+    qroot = os.path.join(c.scripts, 'quests')
+    for d in sorted(os.listdir(qroot)):
+        qd = os.path.join(qroot, d)
+        if not d.startswith('quest_') or qd in used: continue
+        comp = d[len('quest_'):]
+        slug, md, meta = quest_guide(c, comp, '(none: not in the quest list)', '?', f'{comp} (miniquest, no quest-list entry)', qd)
         open(f'{outdir}/quests/{comp}.md', 'w').write(md); metas.append(meta)
     skills = []
     for d in sorted(os.listdir(c.scripts)):
