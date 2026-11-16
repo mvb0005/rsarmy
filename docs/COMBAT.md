@@ -1,6 +1,13 @@
 # Combat family ("Steel") — training curriculum
 
-Status: **design, nothing run yet** (2026-11-15). When a phase has run live, move its how-to into the rc-army skill.
+Status (2026-11-15): **phase 1 live as Duel Arena training** (`bots/crates/swarm/src/duel.rs`, `Job::Duelist`; control
+file `"duelists": 20`). Defence is never trained, no shield worn. First measurement at levels 1–4: ~1,160 combat xp/h
+per bot (fleet ~23k/h), 32 duels in 7 min, setup ~6 s + fight ~72 s per duel. At level 1 the max hit is 1, so this is
+the floor: xp/h should grow with Strength. Compare against monsters before phase 3. Lessons:
+- The engine drops an op on a player your client can't see (`OpPlayerHandler`: `rsbuf.hasPlayer`). After the duel
+  teleport, partners can be ~25 tiles apart, so walk to within 8 tiles before challenging.
+- Take the opponent from the rule screen text (`duel_select_type:otherplayer`, "Dueling with: X"), not from the pairing
+  board. A stale board entry left whole arenas of bots standing idle for a 60-minute duel timeout.
 
 ## Why
 Body runes give 7.5 xp per essence, against 5 for air. Crafted from the Edgeville bank, that raises Runelord's

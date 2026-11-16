@@ -25,6 +25,8 @@ pub const COM_DUEL_NO_MOVEMENT: u16 = 6722;
 pub const IF_DUEL_CONFIRM: u16 = 6412;
 pub const COM_DUEL_CONFIRM_ACCEPT: u16 = 6520;
 pub const IF_DUEL_WIN: u16 = 6733;
+/// "Dueling with: <name>" on the rule screen: who the server actually paired us with
+const COM_DUEL_OTHERPLAYER: u16 = 6671;
 // combat tab style buttons (skill_combat/scripts/player/player_attackstyles.rs2; style table configs/combat.dbrow):
 // stab swords: 0 accurate (attack), 1 aggressive (strength); slash (scimitars): 0 accurate, 1 aggressive
 const COM_STAB_ACCURATE: u16 = 2282;
@@ -126,6 +128,13 @@ pub struct DuelCtl {
     msg_seq: u64,
     /// the rule screen we already toggled "No movement" on (by partner + time): toggle once per window
     rules_set: Option<Instant>,
+    /// last time a duel window (rules / confirm) was open
+    window_at: Option<Instant>,
+}
+
+/// who the duel screen says we're dueling ("Dueling with: Ada Steel")
+fn window_opponent(w: &World) -> Option<String> {
+    w.texts.get(&COM_DUEL_OTHERPLAYER).and_then(|t| t.strip_prefix("Dueling with: ")).map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
 fn combat_xp(w: &World) -> u64 { [ATTACK, STRENGTH, DEFENCE, HITPOINTS].iter().map(|s| w.stats.get(s).map(|x| x.0 as u64).unwrap_or(0)).sum() }
@@ -171,14 +180,15 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
 
     let fighting = in_fight_arena(w);
     if fighting {
-        if !c.was_fighting { c.fight_at = Some(Instant::now()); c.was_fighting = true; c.style = None; c.opponent = sh.lock().unwrap().duel.partner(name); }
+        if !c.was_fighting { c.fight_at = Some(Instant::now()); c.was_fighting = true; c.style = None; }
+        if c.opponent.is_none() { c.opponent = window_opponent(w).or_else(|| sh.lock().unwrap().duel.partner(name)); }
         // train the lower of attack/strength (strength on ties: max hit is what speeds kills); never defence
         let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
         let want = match (str_ <= att, slash) { (true, false) => COM_STAB_AGGRESSIVE, (false, false) => COM_STAB_ACCURATE, (true, true) => COM_HACK_AGGRESSIVE, (false, true) => COM_HACK_ACCURATE };
         if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
         // keep attacking: re-send "Fight" when nothing happened for a while (countdown, a dropped op)
-        let partner = sh.lock().unwrap().duel.partner(name);
-        let pid = partner.as_ref().and_then(|p| sh.lock().unwrap().live.get(p).and_then(|l| l.pid));
+        // the opponent from the duel screen, not the board: a stale board entry must never leave a duel unfought
+        let pid = c.opponent.as_ref().and_then(|p| sh.lock().unwrap().live.get(p).and_then(|l| l.pid));
         let quiet = c.xp_seen.1.is_none_or(|t| t.elapsed().as_millis() > 3600) && w.hurt_at.is_none_or(|t| t.elapsed().as_millis() > 3600);
         if let Some(pid) = pid { if quiet && throttle(&c.last_op, 1200) { out.op_player(2, pid); c.last_op = Some(Instant::now()); } }
         return true;
@@ -198,10 +208,19 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
             s.event(format!("DUEL {name} beat {loser}: setup {setup:.1} s · fight {fight:.1} s · {name} att {att} str {str_} hp {hp}"));
         }
         s.duel.unpair(name);
-        c.paired_at = None; c.fight_at = None; c.msg_seq = w.msg_seq;
+        c.paired_at = None; c.fight_at = None; c.msg_seq = w.msg_seq; c.opponent = None; c.window_at = None;
     }
 
     // the two accept screens: accept (idempotent; re-sent in case the partner's first accept reset nothing yet)
+    if matches!(w.main_if, Some(IF_DUEL_SELECT) | Some(IF_DUEL_CONFIRM)) {
+        // a window is open: the pairing is real now. Pin it (both ways) from the server's own text.
+        c.window_at = Some(Instant::now());
+        if let Some(o) = window_opponent(w) {
+            c.opponent = Some(o.clone());
+            let mut s = sh.lock().unwrap();
+            if s.duel.partner(name).as_deref() != Some(o.as_str()) { s.duel.unpair(name); s.duel.unpair(&o); let now = Instant::now(); s.duel.pairs.insert(name.to_string(), (o.clone(), now)); s.duel.pairs.insert(o, (name.to_string(), now)); }
+        }
+    }
     if w.main_if == Some(IF_DUEL_SELECT) {
         // the alphabetically first of the pair sets "No movement" (each challenge starts with every rule off;
         // a toggle resets the other side's accept, which it re-sends below)
@@ -217,17 +236,24 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     let partner = sh.lock().unwrap().duel.ready(name, att as u32 + str_ as u32 + hp as u32);
     let Some(p) = partner else { c.paired_at = None; return true; };
     let since = *c.paired_at.get_or_insert_with(Instant::now);
-    if since.elapsed().as_secs() > 20 {
+    if since.elapsed().as_secs() > 20 && c.window_at.is_none_or(|t| t.elapsed().as_secs() > 20) {
         // never got a window (partner busy, offline, stuck in a dialog): split up and try someone else
         let mut s = sh.lock().unwrap();
-        s.event(format!("{name}: duel with {p} never opened; re-pairing"));
+        let pl = s.live.get(&p).map(|l| (l.pos, l.pid, l.online, l.state.clone()));
+        let recent: Vec<&String> = w.recent.iter().rev().take(4).map(|(_, m)| m).collect();
+        s.event(format!("{name}: duel with {p} never opened; re-pairing (me {:?} if {:?} chat {:?}; partner {pl:?}; msgs {recent:?})", w.pos(), w.main_if, w.chat));
         s.duel.unpair(name);
         c.paired_at = None;
         return true;
     }
     let target = { let s = sh.lock().unwrap(); s.live.get(&p).and_then(|l| l.pid.zip(l.pos)) };
     if let Some((pid, (x, z, _))) = target {
-        if w.dist(x, z) <= 60 && throttle(&c.last_op, 1800) { out.op_player(1, pid); c.last_op = Some(Instant::now()); c.msg_seq = w.msg_seq; }
+        // the engine drops an op on a player our client can't see (OpPlayerHandler: rsbuf.hasPlayer), and the post-duel
+        // teleport scatters the lobby over ~25 tiles: walk toward the partner first, challenge once it's close
+        if throttle(&c.last_op, 1800) {
+            if w.dist(x, z) > 8 { out.move_click(x, z, false); } else { out.op_player(1, pid); c.msg_seq = w.msg_seq; }
+            c.last_op = Some(Instant::now());
+        }
     }
     true
 }
