@@ -554,7 +554,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         let junk: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !crate::guards::KEEP.contains(o)).collect(); v.sort(); v.dedup(); v };
         let near_bank = w.dist(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1) <= 25;
         // bank on arrival, then whenever loot (bones, drops) fills the inventory
-        if !junk.is_empty() && (w.free_slots() < 3 || !crate::guards::banked(&m.name)) && region == Region::Surface && (crate::guards::in_camp(w) || near_bank) {
+        if !junk.is_empty() && (w.free_slots() < 3 || !crate::guards::banked(&m.name) || w.has(crate::guards::BODY_TALISMAN)) && region == Region::Surface && (crate::guards::in_camp(w) || near_bank) {
             return vec![Action::WalkNear(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1, 1),
                 Action::BankOps { booth: crate::guards::WEST_BOOTH, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }];
         }
