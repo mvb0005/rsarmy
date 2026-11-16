@@ -133,7 +133,7 @@ async fn session(name: &str, mut ss: Session, cx: &Ctx) -> String {
                 for msg in &msgs {
                     if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == FJob::Quartermaster { sh.lock().unwrap().desk.req = Some((who.to_string(), Instant::now())); } }
                     if m.job == FJob::Quartermaster && msg.contains("Accepted trade") { fleet::qm_trade_done(&w, sh); }
-                    if m.job == FJob::Quester && (msg.contains("hands you 180 coins") || msg.contains("completed")) && !m.doric {
+                    if m.job == FJob::Quester && msg.contains("hands you 180 coins") && !m.doric {
                         let mut s = sh.lock().unwrap();
                         if let Some(mm) = s.member_mut(name) { mm.doric = true; }
                         s.doric_done += 1;
@@ -143,6 +143,18 @@ async fn session(name: &str, mut ss: Session, cx: &Ctx) -> String {
                     }
                     if msg.contains("Oh dear, you are dead") { sh.lock().unwrap().event(format!("{name}: DIED near {:?}", w.pos())); }
                     if msg.contains("advanced") || msg.contains("You need") || msg.contains("can't reach") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
+                }
+                // the server's word on Doric: its reward is exactly 1,300 Mining xp, and questers mine nothing else
+                if m.job == FJob::Quester && w.stats.contains_key(&STAT_MINING) {
+                    let done = w.xp(STAT_MINING) >= 1300;
+                    let mut s = sh.lock().unwrap();
+                    if done != m.doric {
+                        if let Some(mm) = s.member_mut(name) { mm.doric = done; }
+                        s.event(format!("{name}: Doric {} (Mining xp {})", if done { "done" } else { "NOT done: flag corrected" }, w.xp(STAT_MINING)));
+                        if done { s.doric_done += 1; }
+                        s.save_roster();
+                    }
+                    if done { let sites = cx.sites.clone(); s.assign_interim(name, &sites); exec.set(vec![]); }
                 }
                 let m = sh.lock().unwrap().member(name).cloned().unwrap();
                 // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed

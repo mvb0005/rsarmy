@@ -125,9 +125,9 @@ impl Shared {
     pub fn assign_interim(&mut self, name: &str, sites: &Sites) { self.assign_job(name, sites); }
     pub fn assign_job(&mut self, name: &str, sites: &Sites) {
         let load = |s: &Shared, site: &str| s.roster.iter().filter(|m| m.site.as_deref() == Some(site)).count();
-        let best = sites.sites.iter().filter(|s| load(self, &s.name) < s.cap)
-            .min_by_key(|s| (load(self, &s.name) * 1000 / s.cap.max(1), s.name.clone()));
-        let Some(site) = best.cloned() else { self.event(format!("{name}: every site is full; staying a quester")); return; };
+        // least loaded relative to its cap; when every site is full a finished quester still gets one (over cap)
+        let best = sites.sites.iter().min_by_key(|s| (load(self, &s.name) * 1000 / s.cap.max(1), s.name.clone()));
+        let Some(site) = best.cloned() else { return };
         let job = match site.kind.as_str() { "wc" => FJob::Woodcutter, "mine" => FJob::Miner, _ => FJob::Fisher };
         if let Some(m) = self.member_mut(name) { m.job = job; m.site = Some(site.name.clone()); }
         let done = self.member(name).is_some_and(|m| m.doric);
@@ -456,7 +456,7 @@ pub fn wants_desk(m: &FMember, w: &World, s: &Sites) -> bool {
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
         FJob::Gatherer => has_notes(w) || in_trade(w),
-        FJob::Quester => (!has_notes(w) && !has_kit_ores(w) && !m.doric) || in_trade(w),
+        FJob::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w)) || in_trade(w)),
         _ => false,
     }
 }
