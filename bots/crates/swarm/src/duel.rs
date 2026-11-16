@@ -144,6 +144,13 @@ pub struct DuelCtl {
     last_walk: Option<Instant>,
     /// the duel_win screen opened since the last fight
     won: bool,
+    select_at: Option<Instant>,
+    select_logged: bool,
+    first_window: Option<Instant>,
+    repairs: u32,
+    n_select: u32,
+    n_toggle: u32,
+    confirm_at: Option<Instant>,
 }
 
 /// who the duel screen says we're dueling ("Dueling with: Ada Steel")
@@ -236,13 +243,15 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         if won {
             let loser = c.opponent.take().unwrap_or_default();
             let setup = match (c.paired_at, c.fight_at) { (Some(p), Some(f)) => f.duration_since(p).as_secs_f32(), _ => 0.0 };
+            let to_win = match (c.paired_at, c.first_window) { (Some(p), Some(f)) => f.duration_since(p).as_secs_f32(), _ => -1.0 };
             let fight = c.fight_at.map(|f| f.elapsed().as_secs_f32()).unwrap_or(0.0);
             s.duel.duels += 1;
             s.duel.done.push_back((name.to_string(), loser.clone(), setup, fight));
             while s.duel.done.len() > 50 { s.duel.done.pop_front(); }
-            s.event(format!("DUEL {name} beat {loser}: setup {setup:.1} s · fight {fight:.1} s · {name} att {att} str {str_} hp {hp}"));
+            s.event(format!("DUEL {name} beat {loser}: setup {setup:.1} s (first window {to_win:.1} s, re-pairs {}, rule screens {}, toggles {}, confirm at {:.1} s) · fight {fight:.1} s · {name} att {att} str {str_} hp {hp}", c.repairs, c.n_select, c.n_toggle, match (c.paired_at, c.confirm_at) { (Some(p), Some(f)) => f.duration_since(p).as_secs_f32(), _ => -1.0 }));
         }
         s.duel.unpair(name);
+        c.first_window = None; c.repairs = 0; c.n_select = 0; c.n_toggle = 0; c.confirm_at = None;
         c.paired_at = None; c.fight_at = None; c.msg_seq = w.msg_seq; c.opponent = None; c.window_at = None;
     }
 
@@ -250,6 +259,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     if matches!(w.main_if, Some(IF_DUEL_SELECT) | Some(IF_DUEL_CONFIRM)) {
         // a window is open: the pairing is real now. Pin it (both ways) from the server's own text.
         c.window_at = Some(Instant::now());
+        if c.first_window.is_none() { c.first_window = Some(Instant::now()); }
         if let Some(o) = window_opponent(w) {
             c.opponent = Some(o.clone());
             let mut s = sh.lock().unwrap();
@@ -264,13 +274,22 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         // Both sides read the same shared options; the leader turns it on, then waits for the varp to show it.
         let no_move = w.varps.get(&VARP_DUELOPTIONS).is_some_and(|v| v & (1 << DUEL_NO_MOVEMENT_BIT) != 0);
         let lead = window_opponent(w).or_else(|| sh.lock().unwrap().duel.partner(name)).is_some_and(|p| name < p.as_str());
+        if c.select_at.is_none() { c.select_at = Some(Instant::now()); c.n_select += 1; }
+        if c.select_at.is_some_and(|t| t.elapsed().as_secs() >= 8) && !c.select_logged {
+            c.select_logged = true;
+            let bp = sh.lock().unwrap().duel.partner(name);
+            let m = format!("{name}: rules screen 8 s: varp286 {:?} no_move {no_move} lead {lead} window_opp {:?} board {:?} status {:?}", w.varps.get(&VARP_DUELOPTIONS), window_opponent(w), bp, w.texts.get(&6684));
+            sh.lock().unwrap().event(m);
+        }
         if !no_move {
-            if lead && c.rules_set.is_none_or(|t| t.elapsed().as_millis() > 1800) { out.if_button(COM_DUEL_NO_MOVEMENT); c.rules_set = Some(Instant::now()); }
+            if lead && c.rules_set.is_none_or(|t| t.elapsed().as_millis() > 1800) { out.if_button(COM_DUEL_NO_MOVEMENT); c.rules_set = Some(Instant::now()); c.n_toggle += 1; }
             return true; // don't accept a duel without the rule
         }
         if throttle(&c.last_btn, 1200) { out.if_button(COM_DUEL_SELECT_ACCEPT); c.last_btn = Some(Instant::now()); }
         return true;
     }
+    c.select_at = None; c.select_logged = false;
+    if w.main_if == Some(IF_DUEL_CONFIRM) && c.confirm_at.is_none() { c.confirm_at = Some(Instant::now()); }
     if w.main_if == Some(IF_DUEL_CONFIRM) { if throttle(&c.last_btn, 1200) { out.if_button(COM_DUEL_CONFIRM_ACCEPT); c.last_btn = Some(Instant::now()); } return true; }
     if w.main_if.is_some() { return true; }
 
@@ -285,7 +304,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         let recent: Vec<&String> = w.recent.iter().rev().take(4).map(|(_, m)| m).collect();
         s.event(format!("{name}: duel with {p} never opened; re-pairing (me {:?} if {:?} chat {:?}; partner {pl:?}; msgs {recent:?})", w.pos(), w.main_if, w.chat));
         s.duel.unpair(name);
-        c.paired_at = None;
+        c.paired_at = None; c.repairs += 1;
         return true;
     }
     let target = { let s = sh.lock().unwrap(); s.live.get(&p).and_then(|l| l.pid.zip(l.pos)) };
