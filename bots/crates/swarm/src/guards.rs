@@ -18,7 +18,7 @@ pub const BODY_TALISMAN: u16 = 1446;
 const COINS: u16 = 995;
 const FOOD: [u16; 2] = [315, 2309]; // shrimp, bread (tutorial kit)
 /// what a guard fighter carries (a body talisman is banked at once, user 2026-11-15); everything else is banked at the Falador west bank on arrival
-pub const KEEP: [u16; 13] = [315, 2309, COINS, 1277, 1279, 1281, 1283, 1285, 1321, 1323, 1325, 1329, 1331];
+pub fn keep(o: u16) -> bool { [315, 2309, COINS, crate::duel::WOODEN_SHIELD].contains(&o) || crate::duel::WEAPONS.contains(&o) }
 /// Falador west bank: stand tile and a booth (pack/loc.pack 2213 at 2945-2949,3367, m46_52.jm2)
 pub const WEST_BANK: (i32, i32) = (2946, 3368);
 pub const WEST_BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 2946, 3367);
@@ -56,7 +56,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
 
     // loot: anything we can see near us (drops are private to the killer at first)
     // everything (user: bones too, "pick up everything"), inside the camp only; full inventory → the planner banks
-    if w.inv.slots.iter().flatten().all(|(o, _)| KEEP.contains(o)) { BANKED.lock().unwrap().insert(name.to_string()); }
+    if w.inv.slots.iter().flatten().all(|(o, _)| keep(*o)) { BANKED.lock().unwrap().insert(name.to_string()); }
     // an item we couldn't reach (behind a wall): skip that tile for 2 min
     if let Some(t) = c.g_loot_tile { if w.msg_since(c.g_op_seq, "I can't reach that") { c.g_bad_tiles.push((t, Instant::now())); c.g_loot_tile = None; c.g_op_seq = w.msg_seq; } }
     c.g_bad_tiles.retain(|(_, t)| t.elapsed() < Duration::from_secs(120));

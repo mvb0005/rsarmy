@@ -20,12 +20,13 @@ async fn main() -> Result<()> {
     let (mut host, mut port, mut web_port) = ("127.0.0.1".to_string(), 53594u16, 18888u16);
     let (mut key, mut routes_path) = (format!("{root}/keys/login-rsa.json"), format!("{root}/data/routes.json"));
     let (mut only, mut limit, mut user) = (None::<String>, 1500u64, "rectest1".to_string());
+    let mut probe = false;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
-            "--routes" => routes_path = v()?, "--only" => only = Some(v()?), "--limit-secs" => limit = v()?.parse()?, "--user" => user = v()?,
+            "--routes" => routes_path = v()?, "--only" => only = Some(v()?), "--limit-secs" => limit = v()?.parse()?, "--user" => user = v()?, "--probe-worn" => { probe = true; }
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
@@ -46,6 +47,8 @@ async fn main() -> Result<()> {
     // setup: off Tutorial Island, coins for the Karamja boat
     let mut setup = Instant::now() + Duration::from_secs(3);
     let mut setup_done = false;
+    let mut setup_i = 0usize;
+    let mut coins_due: Option<Instant> = None;
     let mut cur: Option<(usize, Instant, Instant, bool)> = None; // (spot index, start, last progress, teleported)
     let mut died = 0u32; let mut far_from_spawn = false;
     let todo: Vec<usize> = (0..spots.len()).filter(|&i| only.as_ref().is_none_or(|o| o.split(',').any(|o| spots[i].name.starts_with(&format!("{o} ")) || (o == "lumbridge" && spots[i].name.starts_with("lumbridge"))))).collect();
@@ -64,19 +67,28 @@ async fn main() -> Result<()> {
                 if w.pos().is_none() { continue; }
                 if !setup_done {
                     if Instant::now() >= setup {
-                        for c in ["setvar tutorial 1000", "give coins 100", "give bronze_scimitar 1"] { ss.out.cheat(c); }
-                        setup_done = true; setup = Instant::now();
+                        // one cheat per think: the server takes one per tick (the rest were dropped)
+                        const SETUP: [&str; 4] = ["give coins 100", "give bronze_scimitar 1", "setvar tutorial 1000", "tele 0,50,50,22,22"];
+                        ss.out.cheat(SETUP[setup_i]); setup_i += 1; setup = Instant::now() + Duration::from_millis(700);
+                        if setup_i == SETUP.len() { setup_done = true; setup = Instant::now(); }
                     }
                     ss.flush().await?; continue;
                 }
                 if setup.elapsed() < Duration::from_secs(2) { continue; }
+                if coins_due.is_some_and(|t| Instant::now() >= t) { ss.out.cheat("give coins 100"); coins_due = None; }
+                if probe {
+                    let t = setup.elapsed().as_secs();
+                    if t == 2 { if let Some(sl) = w.inv.first_slot(1321) { ss.out.wield_slot(1321, sl); } }
+                    if t >= 8 { println!("worn={:?}\ninv={:?}\nmsgs={:?}", w.worn.slots, w.inv.slots.iter().flatten().collect::<Vec<_>>(), w.recent); break; }
+                    ss.flush().await?; continue;
+                }
                 match cur {
                     None => {
                         let Some(&i) = todo.get(next) else { break };
                         let s = &spots[i];
                         exec.set(vec![]);
                         ss.out.cheat(&format!("tele {}", tele_arg(s.at.0, s.at.1, s.at.2)));
-                        if w.inv.count(995) < swarm::recovery::FARE { ss.out.cheat("give coins 100"); }
+                        if w.inv.count(995) < swarm::recovery::FARE { coins_due = Some(Instant::now() + Duration::from_millis(1500)); }
                         cur = Some((i, Instant::now(), Instant::now(), false)); died = 0; far_from_spawn = false;
                     }
                     Some((i, t0, ref mut prog, ref mut tele)) => {
@@ -96,7 +108,7 @@ async fn main() -> Result<()> {
                         // death: respawned in Lumbridge after being far away (wolves on White Wolf Mountain, …)
                         if w.dist(3222, 3218) > 60 { far_from_spawn = true; } else if far_from_spawn && w.dist(3222, 3218) <= 4 { died += 1; far_from_spawn = false; println!("   {}: died (respawn)", s.name); }
                         let label = exec.label();
-                        let home = w.dist(3105, 3162) <= 3 && w.pos().is_some_and(|p| p.2 == 0) || label == "walk tower_to_duel_lobby";
+                        let home = w.dist(3105, 3162) <= 3 && w.pos().is_some_and(|p| p.2 == 0) || label == "walk tower_to_duel_lobby" || swarm::duel::in_duel_area(&w); // (after a death: spawn → lobby)
                         let secs = t0.elapsed().as_secs();
                         if home {
                             results.push(format!("ok   {} in {secs} s{}", s.name, if died > 0 { format!(" (died {died}x on the way)") } else { String::new() })); println!("{}", results.last().unwrap());

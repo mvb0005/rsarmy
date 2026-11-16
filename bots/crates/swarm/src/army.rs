@@ -104,6 +104,8 @@ pub struct Live {
     pub run_energy: u8,
     pub ess_held: u32,
     pub inv: Vec<(u16, u32)>,
+    /// equipment (weapon, shield, …)
+    pub worn: Vec<(u16, u32)>,
 }
 
 #[derive(Default, Serialize)]
@@ -415,7 +417,7 @@ impl Shared {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
-                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "pid": l.pid,
+                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid,
                 "paused": self.paused.contains(&m.name) })
         }).collect();
         let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
@@ -481,6 +483,8 @@ pub fn nearest_portal(w: &World) -> (u16, i32, i32) { let p = nearest(&MINE_PORT
 fn op_loc(op: u8, l: (u16, i32, i32), until: Cond, timeout: u64) -> Action { Action::OpLoc { op, id: l.0, x: l.1, z: l.2, until, timeout, resend: 6 } }
 
 pub type Routes = HashMap<String, Route>;
+/// gear withdrawals at the guard bank (worn tracking verified 2026-11-16: all 20 fighters wear sword + shield)
+const GEAR_ON: bool = true;
 
 /// Does `name` pass within `d` tiles of us (so Exec can resume it)?
 fn on_route(rt: &Routes, name: &str, w: &World, d: i32) -> bool {
@@ -563,22 +567,38 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         // guard pack: walk to the Falador camp (a running duel finishes first; duel::tick drives the camp).
         // At the camp, bank everything but food, coins, talismans and weapons first (user, 2026-11-15): the Falador
         // west bank is ~15 tiles south (booths 2945-2949,3367).
-        let junk: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !crate::guards::KEEP.contains(o)).collect(); v.sort(); v.dedup(); v };
+        let junk: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !crate::guards::keep(*o)).collect(); v.sort(); v.dedup(); v };
         let near_bank = w.dist(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1) <= 25;
-        // bank on arrival, then whenever loot (bones, drops) fills the inventory
-        if !junk.is_empty() && (w.free_slots() < 3 || !crate::guards::banked(&m.name) || w.has(crate::guards::BODY_TALISMAN)) && region == Region::Surface && (crate::guards::in_camp(w) || near_bank) {
+        // gear from the bank (user 2026-11-16: equip any upgrade): a weapon after a death (Ada, Ula fought unarmed), and the
+        // tutorial's wooden shield (banked on arrival; the swords are one-handed). Unknown bank (not opened this session) = look.
+        let carried = |o: u16| w.has(o) || w.worn.slots.iter().flatten().any(|(x, _)| *x == o);
+        let armed = crate::duel::WEAPONS.iter().any(|o| carried(*o));
+        let gear: Vec<u16> = if !GEAR_ON { vec![] } else if !w.bank_seen { if !armed || !carried(crate::duel::WOODEN_SHIELD) { vec![crate::duel::WOODEN_SHIELD] } else { vec![] } } else {
+            let mut g = vec![];
+            if !armed { if let Some(o) = crate::duel::WEAPONS.iter().find(|o| w.bank.count(**o) > 0) { g.push(*o); } }
+            if !carried(crate::duel::WOODEN_SHIELD) && w.bank.count(crate::duel::WOODEN_SHIELD) > 0 { g.push(crate::duel::WOODEN_SHIELD); }
+            g
+        };
+        // bank on arrival, then whenever loot (bones, drops) fills the inventory, a talisman lands, or gear is waiting
+        let deposit = !junk.is_empty() && (w.free_slots() < 3 || !crate::guards::banked(&m.name) || w.has(crate::guards::BODY_TALISMAN));
+        if (deposit || !gear.is_empty()) && region == Region::Surface && (crate::guards::in_camp(w) || near_bank) {
+            let mut ops: Vec<BankOp> = junk.into_iter().map(BankOp::DepositAll).collect();
+            // bank not seen yet: this trip opens it (the shield withdraw skips if absent); the next plan picks the best weapon
+            ops.extend(gear.into_iter().map(BankOp::WithdrawOne));
             return vec![Action::WalkNear(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1, 1),
-                Action::BankOps { booth: crate::guards::WEST_BOOTH, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }];
+                Action::BankOps { booth: crate::guards::WEST_BOOTH, ops, timeout: 45 }];
         }
         if crate::guards::in_camp(w) || crate::duel::in_fight_arena(w) || region != Region::Surface || crate::guards::holding(&m.name)
             || (crate::duel::in_duel_area(w) && !crate::guards::released(&m.name)) { return vec![]; }
-        for r in ["duel_lobby_to_fal_guards", "spawn_to_fal_guards", "tower_to_fal_guards"] { if on_route(rt, r, w, 25) { return vec![Action::Route(r.into())]; } }
+        // spawn_* only from the spawn itself: inside Lumbridge castle (stairs bottom, 17 tiles away) its first leg is behind walls
+        // (a fighter teleported to the castle's first floor stalled there, rectest f15 2026-11-16); to_tower handles the castle
+        for r in ["duel_lobby_to_fal_guards", "spawn_to_fal_guards", "tower_to_fal_guards"] { if on_route(rt, r, w, 25) && (r != "spawn_to_fal_guards" || w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; } }
         let mut v = to_tower(w, rt); v.push(Action::Route("tower_to_fal_guards".into()));
         return v;
     }
     if m.job == Job::Duelist {
         if crate::duel::in_duel_area(w) || region != Region::Surface { return vec![]; }
-        if on_route(rt, "spawn_to_duel_lobby", w, 25) { return vec![Action::Route("spawn_to_duel_lobby".into())]; }
+        if on_route(rt, "spawn_to_duel_lobby", w, 25) && w.dist(SPAWN.0, SPAWN.1) <= 12 { return vec![Action::Route("spawn_to_duel_lobby".into())]; }
         let mut v = vec![];
         if !on_route(rt, "tower_to_duel_lobby", w, 25) { v.extend(to_tower(w, rt)); }
         v.push(Action::Route("tower_to_duel_lobby".into()));

@@ -80,6 +80,8 @@ pub enum BankOp {
     /// done once `got` (the obj that lands in the inventory) is held, or the bank has none
     /// (unnoted: done when the inventory is full or the bank ran out). Skipped when the bank holds fewer than `min`.
     Withdraw { obj: u16, got: u16, noted: bool, min: u32 },
+    /// withdraw exactly one `obj` (bank_main:inv INV_BUTTON1); skipped once held or when the bank has none
+    WithdrawOne(u16),
 }
 
 impl Action {
@@ -358,6 +360,13 @@ impl Exec {
                     Some(BankOp::DepositAll(o)) => {
                         if !w.has(*o) { self.st.idx += 1; self.st.sends = 0; }
                         else if tick { if let Some(slot) = w.inv.first_slot(*o) { out.inv_button(4, *o, slot, crate::ids::COM_BANK_SIDE_INV); self.st.last_send = Some(now); } }
+                    }
+                    Some(BankOp::WithdrawOne(obj)) => {
+                        if w.has(*obj) || w.bank.count(*obj) == 0 || self.st.sends >= 5 { self.st.idx += 1; self.st.sends = 0; }
+                        else if tick {
+                            if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(1, *obj, slot, crate::ids::COM_BANK_INV); }
+                            self.st.sends += 1; self.st.last_send = Some(now);
+                        }
                     }
                     Some(BankOp::Withdraw { obj, got, noted, min }) => {
                         let done = if *noted { w.has(*got) } else { w.free_slots() == 0 };
