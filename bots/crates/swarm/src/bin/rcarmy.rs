@@ -103,7 +103,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut rbuf = vec![0u8; 32768];
     let mut ess_prev = w.inv.count(ESSENCE);
     let mut notes_prev = w.inv.count(swarm::ids::ESSENCE_NOTE);
-    let mut tal_prev = w.inv.count(swarm::ids::AIR_TALISMAN);
+    let mut tal_prev = w.inv.count(swarm::site::site().talisman);
+    let mut body_prev = w.inv.count(swarm::guards::BODY_TALISMAN);
+    let mut cert_prev = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
@@ -114,6 +116,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
     let mut anchor: Option<(i32, i32, Instant)> = None;
+    // random-event teleport recovery (swarm::recovery): since when, from where, HELP already raised
+    let mut rec: Option<(Instant, String, bool)> = None;
+    let mut rec_prev: Option<(i32, i32, u8)> = None;
     let mut pos_hist: std::collections::VecDeque<Option<(i32, i32, u8)>> = Default::default();
     loop {
         tokio::select! {
@@ -144,18 +149,40 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Crafter && ess > 0 && ess > ess_prev && (army::in_trade(&w) || exec.busy()) {
                     sh.lock().unwrap().event(format!("{name}: TT no instant craft: in_trade {} main_if {:?} exec '{}'", army::in_trade(&w), w.main_if, exec.label()));
                 }
-                if job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && w.region() == swarm::world::Region::AirAltar && !exec.busy() {
+                let here = swarm::site::of_region(w.region());
+                if let Some(here) = here.filter(|_| job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && !exec.busy()) {
                     // the click itself goes out now; the exec action (whose first send waits for 1.2 s standing still) is
                     // only the fallback, and it ends as soon as the essence is gone
-                    ss.out.op_loc_here(1, LOC_AIR_ALTAR.0, LOC_AIR_ALTAR.1, LOC_AIR_ALTAR.2); army::tt(sh, "c.click");
-                    exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: LOC_AIR_ALTAR.0, x: LOC_AIR_ALTAR.1, z: LOC_AIR_ALTAR.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
+                    let a = here.altar;
+                    ss.out.op_loc_here(1, a.0, a.1, a.2); army::tt(sh, "c.click");
+                    exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: a.0, x: a.1, z: a.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     sh.lock().unwrap().main.ess_landed = Some(Instant::now());
                 }
-                let tal = w.inv.count(swarm::ids::AIR_TALISMAN);
+                let tal = w.inv.count(swarm::site::site().talisman);
                 if job == Job::Crafter && tal > tal_prev && sh.lock().unwrap().rescue_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Rescue); }
                 if tal > tal_prev && sh.lock().unwrap().talisman_debt.as_ref().is_some_and(|d| d.0 == name) && sh.lock().unwrap().return_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Return); }
                 tal_prev = tal;
+                // guard pack loot: every body talisman that lands in a fighter's inventory (the camp tick missed most:
+                // the pickup starts the bank trip at once, 1 of 45 counted overnight 2026-11-16). Persisted across reloads.
+                let body = w.inv.count(swarm::guards::BODY_TALISMAN);
+                if job == Job::Duelist && body > body_prev && w.main_if != Some(swarm::ids::IF_BANK) {
+                    let mut s = sh.lock().unwrap();
+                    s.duel.talismans += (body - body_prev) as u64;
+                    let _ = std::fs::write(".tui/guards-talismans.txt", s.duel.talismans.to_string());
+                    let t = s.duel.talismans; s.event(format!("{name}: GUARDS body talisman picked up (fleet total {t})"));
+                }
+                body_prev = body;
+                // body talisman notes arriving: the collector's desk (from a fighter) or a staging ferry (from the collector)
+                let certs = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
+                if certs > cert_prev {
+                    if swarm::body::is_collector(name) && swarm::body::phase() == swarm::body::COLLECT { army::desk_trade_done(sh, certs - cert_prev, army::Desk::Collect); }
+                    if swarm::body::stage_owner().as_deref() == Some(name) { army::desk_trade_done(sh, certs - cert_prev, army::Desk::Stage); swarm::body::mark_staged(name); *swarm::body::STAGE_OWNER.lock().unwrap() = None; } // staged now (not after the deposit: Ned picked Olivine twice)
+                }
+                cert_prev = certs;
+                if job == Job::BankFerry && w.bank_seen && w.bank.count(swarm::ids::BODY_TALISMAN) > 0 && swarm::body::mark_staged(name) {
+                    let n = swarm::body::STAGED.lock().unwrap().len(); sh.lock().unwrap().event(format!("{name}: body talisman banked (staged ferries: {n})"));
+                }
                 if job == Job::Ferry && ess > ess_prev && ferrying && w.region() == swarm::world::Region::Surface { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Ferry); }
                 // essence mined: our count rising inside the mine (trades and banking happen elsewhere)
                 if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
@@ -205,10 +232,35 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                // teleported? Elsewhere (upstairs / a cellar / Karamja), or a jump of > 40 tiles in one think onto a known
+                // ground-floor teleport spot: drop the running action so the planner starts the recovery from here (docs/RECOVERY.md)
+                {
+                    use swarm::recovery;
+                    let jumped = matches!((rec_prev, w.pos()), (Some((ax, az, al)), Some((x, z, l))) if al == 0 && l == 0 && (ax - x).abs().max((az - z).abs()) > 40) && recovery::at_spot(&w);
+                    let lost = recovery::lost(job, &w) || exec.label().starts_with("walk rec_");
+                    if (lost || jumped) && rec.is_none() {
+                        let (x, z, l) = w.pos().unwrap_or_default();
+                        let from = recovery::nearest_spot(&w).map(|s| s.name.clone()).unwrap_or_else(|| "?".into());
+                        sh.lock().unwrap().event(format!("{name}: RECOVER start: {} at {x},{z} level {l} (spot: {from}); exec was {}", if jumped { "teleported" } else { "lost" }, exec.label()));
+                        rec = Some((Instant::now(), format!("{x},{z},{l}"), false));
+                        if !army::in_trade(&w) { exec.set(vec![]); }
+                    } else if let Some((t, from, help)) = rec.as_mut() {
+                        // done once the planner has picked something that isn't recovery (off the last floor, the walk
+                        // home still follows: "ok" after the ladder logged a second start for the walk, 2026-11-16)
+                        if !lost && !jumped && exec.busy() {
+                            sh.lock().unwrap().event(format!("{name}: RECOVER ok: back from {from} in {} s", t.elapsed().as_secs()));
+                            rec = None;
+                        } else if !*help {
+                            let why = match recovery::plan(name, job, &w) { Some(Err(why)) => Some(why), _ if t.elapsed() > Duration::from_secs(1500) => Some(format!("still lost after 25 min at {:?}", w.pos())), _ => None };
+                            if let Some(why) = why { sh.lock().unwrap().event(format!("{name}: RECOVER HELP: {why}")); *help = true; }
+                        }
+                    }
+                    rec_prev = w.pos();
+                }
                 // stranded: 10 min on the surface without moving 15 tiles, away from every place the army works
                 if let Some((x, z, _)) = w.pos() {
                     if anchor.is_none_or(|(ax, az, _): (i32, i32, Instant)| (ax - x).abs().max((az - z).abs()) > 15) { anchor = Some((x, z, Instant::now())); }
-                    let work = [army::FAL_BANK, army::VAR_BANK, (3253, 3401), (2983, 3288), (3105, 3162), (3222, 3222), (3208, 3214), (3093, 3243), (3210, 3246), (3231, 3204)]
+                    let work = [army::FAL_BANK, army::VAR_BANK, (3253, 3401), (2983, 3288), swarm::site::BODY.bank, swarm::site::BODY.outside, (3105, 3162), (3222, 3222), (3208, 3214), (3093, 3243), (3210, 3246), (3231, 3204)]
                         .iter().any(|p| w.dist(p.0, p.1) <= 20)
                         || (job == Job::Duelist && (swarm::duel::in_duel_area(&w) || swarm::guards::in_camp(&w)
                             || w.dist(swarm::guards::WEST_BANK.0, swarm::guards::WEST_BANK.1) <= 20)); // the guard camp is work too
@@ -224,20 +276,30 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // bank pipeline: after the quest, talisman holders ferry (up to MAX_BANK_FERRIES), everyone else mines.
                 // A talisman holder switches once its current load is delivered; a hauler switches right away.
                 if member.stage == army::stage::DONE && !army::in_trade(&w) && !w.has(swarm::ids::ESSENCE_NOTE) {
-                    let tal = w.has(swarm::ids::AIR_TALISMAN);
+                    let site = swarm::site::site();
+                    let tal = w.has(site.talisman);
+                    // a ferry mid-switch (holding the old site's talisman, or the new one still in its bank) stays a ferry
+                    let tal_any = swarm::site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(swarm::ids::CERT_BODY_TALISMAN) || (w.bank_seen && w.bank.count(site.talisman) > 0)
+                        || army::awaiting_talisman();
                     let mut s = sh.lock().unwrap();
+                    // body staging: promote an idle miner while the collector holds more notes than ferries are waiting for one
+                    let waiting = s.roster.iter().filter(|m| m.job == Job::BankFerry && !m.retired).filter_map(|m| s.live.get(&m.name))
+                        .filter(|l| l.online && !l.inv.iter().any(|(o, _)| *o == swarm::ids::BODY_TALISMAN || *o == swarm::ids::CERT_BODY_TALISMAN)).count() as u32;
+                    let recruit = army::awaiting_talisman() && waiting < army::COLLECTOR_NOTES.load(std::sync::atomic::Ordering::Relaxed);
                     let want = match job {
                         Job::Runner | Job::Ferry if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),
                         // too many ferries for the supply: one waiting at an empty bank goes mining (pickaxe stays wielded)
-                        Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && !w.has(swarm::ids::AIR_RUNE)
-                            && w.bank_seen && w.bank.count(ESSENCE) == 0 && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4 && s.bank_owner.as_deref() != Some(name) => Some(Job::Miner),
+                        Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && army::runes_held(&w) == 0 && tal
+                            && w.bank_seen && w.bank.count(ESSENCE) == 0 && w.dist(site.bank.0, site.bank.1) <= 4 && s.bank_owner.as_deref() != Some(name) => Some(Job::Miner),
                         Job::Runner | Job::Ferry if !tal => Some(Job::Miner),
                         // short of ferries (the crafter's 8-tick cycle outpaces 18 of them): an empty-handed miner with a talisman ferries
                         Job::Miner if tal && s.job_count(Job::BankFerry) < s.ferry_target() && w.region() == swarm::world::Region::Surface
                             && w.inv.count(ESSENCE) == 0 => Some(Job::BankFerry),
+                        Job::Miner if recruit && !tal && s.job_count(Job::BankFerry) < s.ferry_target() && w.region() == swarm::world::Region::Surface
+                            && w.inv.count(ESSENCE) == 0 => Some(Job::BankFerry),
                         Job::Miner if s.job_count(Job::Courier) < army::COURIERS && w.region() == swarm::world::Region::Surface
                             && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 6 && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::Courier),
-                        Job::BankFerry if !tal && w.region() == swarm::world::Region::Surface && !s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) => Some(Job::Miner),
+                        Job::BankFerry if !tal_any && w.region() == swarm::world::Region::Surface && !s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) => Some(Job::Miner),
                         _ => None,
                     };
                     if let Some(j) = want { s.set_job(name, j); job = j; exec.set(vec![]); }
@@ -261,6 +323,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Some(who) = m.strip_suffix(":tradereq:") {
                         if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
                         if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
+                        if swarm::body::is_collector(name) { sh.lock().unwrap().collect_q.req = Some((who.to_string(), Instant::now())); }
+                        if swarm::body::stage_owner().as_deref() == Some(name) { sh.lock().unwrap().stage_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
@@ -292,8 +356,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if member.stage == army::stage::DONE && job != Job::Duelist && w.has(swarm::ids::BRONZE_PICKAXE) && !army::in_trade(&w) && w.chat.is_none() && last_wield.elapsed() > Duration::from_secs(3) {
                     if let Some(slot) = w.inv.first_slot(swarm::ids::BRONZE_PICKAXE) { ss.out.wield_slot(swarm::ids::BRONZE_PICKAXE, slot); last_wield = Instant::now(); }
                 }
-                // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl
-                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && w.region() != swarm::world::Region::AirAltar));
+                // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl. Fighters
+                // loot in guards::tick: this generic coin loot pre-empted their whole fight loop (5 of 20 stood on kill-tile
+                // coin piles and never fought, 2026-11-16)
+                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && (member.job != army::Job::Duelist && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && !swarm::site::in_altar(&w))));
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     let (owners, plant_turn) = army::events_observe(name, &w, sh, &mut ev);
@@ -306,7 +372,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
                 let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w);
                 let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
-                    || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::ids::AIR_TALISMAN) || w.inv.count(swarm::ids::AIR_TALISMAN) >= 2)) };
+                    || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || w.inv.count(swarm::site::site().talisman) >= 2)) };
                 if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing {
                     let p = army::plan(&member, &w, &exec.routes);
                     if !p.is_empty() { exec.set(p); }
@@ -347,8 +413,14 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                       army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
                     army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
                 }
-                if job == Job::Duelist && !on_stage && !exec.busy() { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                if swarm::body::collector().as_deref() == Some(name) { army::COLLECTOR_NOTES.store(w.inv.count(swarm::ids::CERT_BODY_TALISMAN) + w.trade_mine.count(swarm::ids::CERT_BODY_TALISMAN), std::sync::atomic::Ordering::Relaxed); }
+                let talisman_job = job == Job::Duelist && (swarm::body::is_collector(name) || swarm::body::giving(name, &w));
+                if talisman_job && !on_stage && !exec.busy() { army::body_tick(name, &w, &mut ss.out, sh, &mut tc); }
+                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() && !talisman_job { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
+                // the staging ferry: no withdrawal now (a full inventory can't take the note), then receive it like a desk
+                if job == Job::BankFerry && swarm::body::stage_owner().as_deref() == Some(name) && exec.busy() && exec.label().starts_with("bank") && !army::in_trade(&w) { exec.set(vec![]); ss.out.close_modal(); }
+                if job == Job::BankFerry && swarm::body::stage_owner().as_deref() == Some(name) && w.dist(swarm::site::site().bank.0, swarm::site::site().bank.1) <= 4 && !exec.busy() { army::stage_owner_tick(&w, &mut ss.out, sh, &mut tr); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
@@ -363,7 +435,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) {
                     if sh.lock().unwrap().bank_owner.is_some() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Bank); } // miner → bank desk
                 }
-                else if !exec.busy() && w.region() == swarm::world::Region::AirAltar && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
+                else if !exec.busy() && w.region() == swarm::site::site().region && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Crafter);
                 } else if !exec.busy() && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface
                     && w.dist(2984, 3288) <= 1 && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && sh.lock().unwrap().ferry().is_some() {
@@ -373,16 +445,17 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let mut s = sh.lock().unwrap();
                     let l = s.live.entry(name.into()).or_default();
                     l.online = true;
-                    l.state = if exec.busy() { exec.label() } else if w.region() == swarm::world::Region::AirAltar { "trading/crafting".into() } else { "thinking".into() };
+                    l.state = if exec.busy() { exec.label() } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
                     l.region = format!("{:?}", w.region());
                     l.pos = w.pos(); l.pid = w.pid; l.run_energy = w.run_energy; l.mining_lvl = w.level(STAT_MINING);
                     l.ess_held = w.inv.count(ESSENCE);
                     l.inv = w.inv.slots.iter().flatten().copied().collect();
+                    l.worn = w.worn.slots.iter().flatten().copied().collect();
                     s.mine_xp_set(name, w.xp(STAT_MINING));
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();
                 for m in msgs {
-                    if (job == Job::Crafter || w.region() == swarm::world::Region::AirAltar) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
+                    if (job == Job::Crafter || swarm::site::in_altar(&w)) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
                     if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?})", w.pos())); }
                     if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
                         sh.lock().unwrap().event(format!("{name}: \"{m}\""));
@@ -462,6 +535,14 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "duel_mode": "guards" → the combat family fights the Falador guards together (guards.rs); anything else → duels
     let guards = v["duel_mode"].as_str() == Some("guards");
     if swarm::guards::GUARDS_MODE.swap(guards, std::sync::atomic::Ordering::Relaxed) != guards { s.event(format!("control: duel_mode → {}", if guards { "guards" } else { "duel" })); }
+    // body talisman logistics (body.rs): "body_talismans": "collect" | "stage" | off, "talisman_collector": name
+    let bp = match v["body_talismans"].as_str() { Some("collect") => swarm::body::COLLECT, Some("stage") => swarm::body::STAGE, _ => swarm::body::OFF };
+    let bc = v["talisman_collector"].as_str().map(String::from);
+    if *swarm::body::COLLECTOR.lock().unwrap() != bc { *swarm::body::COLLECTOR.lock().unwrap() = bc.clone(); s.event(format!("control: talisman collector → {bc:?}")); }
+    // which rune the army crafts (site.rs, docs/BODY.md): "rune": "air" (default) | "body"
+    let body = v["rune"].as_str() == Some("body");
+    if swarm::site::set(body) { s.event(format!("control: rune → {}", swarm::site::site().name)); }
+    if swarm::body::PHASE.swap(bp, std::sync::atomic::Ordering::Relaxed) != bp { s.event(format!("control: body talismans → {}", ["off", "collect", "stage"][bp as usize])); }
     if s.roster.iter().filter(|m| m.job == Job::Duelist).count() < duelists.min(swarm::duel::DEFAULT_COUNT) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }
@@ -478,13 +559,18 @@ async fn main() -> Result<()> {
     let a = args()?;
     let routes = Arc::new(routes::load(&a.routes)?);
     let appr: Appr = Arc::new(routes::load_approach(&a.routes)?);
-    let _ = army::ALTAR_QUEUE.set(routes::load_altar_queue(&a.routes));
+    let _ = army::ALTAR_QUEUE.set(routes::load_altar_queue(&a.routes, "_altar_queue"));
+    let _ = army::ALTAR_QUEUE_BODY.set(routes::load_altar_queue(&a.routes, "_altar_queue_body"));
+    let spots = swarm::recovery::load(&a.routes);
+    eprintln!("recovery: {} random-event teleport spots", spots.len());
+    let _ = swarm::recovery::SPOTS.set(spots);
     let ep = Endpoint::new(&a.host, a.port, a.web_port, &a.key).await?;
     let roster = load_roster(&a.roster, a.runners);
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
     sh.lock().unwrap().save_roster();
     { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
-      s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining(); army::plan_renames(&mut s); }
+      s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining();
+      s.duel.talismans = std::fs::read_to_string(".tui/guards-talismans.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); army::plan_renames(&mut s); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
 

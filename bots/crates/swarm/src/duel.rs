@@ -37,7 +37,11 @@ const COM_HACK_AGGRESSIVE: u16 = 2432;
 pub const BRONZE_SWORD: u16 = 1277;
 pub const WOODEN_SHIELD: u16 = 1171;
 const SCIMITARS: [u16; 4] = [1321, 1323, 1325, 1329];
-const STAB_SWORDS: [u16; 1] = [BRONZE_SWORD];
+/// one-handed weapons best first by strength bonus (max hit is what speeds kills; skill_combat/configs/melee/*.obj):
+/// mithril scimitar/sword, steel scimitar 14, steel sword 12, iron scimitar 9, iron sword 7, bronze scimitar 6, bronze sword 5,
+/// iron dagger 4 (stab +5: a wash with the bronze sword, so only a fallback), bronze dagger 3. Longswords hit slower.
+pub const WEAPONS: [u16; 11] = [1329, 1285, 1325, 1281, 1323, 1279, 1321, BRONZE_SWORD, 1207, 1203, 1205];
+fn rank(o: u16) -> Option<usize> { WEAPONS.iter().position(|&x| x == o) }
 
 const ATTACK: u8 = 0;
 const DEFENCE: u8 = 1;
@@ -196,10 +200,15 @@ fn base_level(xp: u32) -> u8 {
 /// Drive a duelist. Returns true while it owns the bot (in the duel area); false = let the planner walk it there.
 /// wield the best sword (the starter kit has it in the inventory); never the shield: no defence trained or worn
 fn wield(w: &World, out: &mut Out, c: &mut DuelCtl) -> Option<u16> {
-    let weapon = w.worn.slots.iter().flatten().map(|(o, _)| *o).find(|o| SCIMITARS.contains(o) || STAB_SWORDS.contains(o));
-    if weapon.is_none() {
-        let best = SCIMITARS.iter().rev().chain(STAB_SWORDS.iter()).find(|o| w.has(**o));
-        if let Some(&o) = best { if c.last_btn.is_none_or(|t| t.elapsed().as_millis() >= 1800) { if let Some(slot) = w.inv.first_slot(o) { out.wield_slot(o, slot); c.last_btn = Some(Instant::now()); } } }
+    let weapon = w.worn.slots.iter().flatten().map(|(o, _)| *o).find(|o| rank(*o).is_some());
+    // the best one we carry, if it beats what we wear (picked-up upgrades, or a weapon withdrawn after a death)
+    let best = WEAPONS.iter().find(|o| w.has(**o)).copied();
+    let wear = match (best, weapon) { (Some(b), None) => Some(b), (Some(b), Some(cur)) if rank(b) < rank(cur) => Some(b), _ => None };
+    // a shield: the bronze sword is one-handed, every fighter has the tutorial's wooden shield banked
+    let shield = w.worn.slots.iter().flatten().any(|(o, _)| *o == WOODEN_SHIELD);
+    let want = wear.or_else(|| (!shield && w.has(WOODEN_SHIELD)).then_some(WOODEN_SHIELD));
+    if let Some(o) = want {
+        if c.last_btn.is_none_or(|t| t.elapsed().as_millis() >= 1800) { if let Some(slot) = w.inv.first_slot(o) { out.wield_slot(o, slot); c.last_btn = Some(Instant::now()); } }
     }
     weapon
 }

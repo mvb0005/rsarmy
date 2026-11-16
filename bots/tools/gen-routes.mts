@@ -65,7 +65,13 @@ setDoors(false);
 // tower→air-ruins road (2026-11-14). Box = spawn ± wander + hunt, trimmed so the ruins (2984,3291) stay reachable.
 // Al Kharid mine scorpions (npc 107, lvl 14, hunt "cowardly" = attacks players up to 2x its level, huntrange 2, wander 12):
 // spawns x 3292-3303, z 3278-3315 (2026-11-15).
-const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297], [3279, 3266, 3318, 3327]];
+// Body runes (docs/BODY.md, 2026-11-16 scan of hunt-mode npcs in x 3000-3270, z 3380-3519): giant spiders (3145-3149,
+// 3478-3482), dark bears (3150,3507),(3162,3514), brown bear (3230,3500), aggressive black knights
+// (3022-3032, 3502-3517, huntrange 5; box trimmed so the Monastery recovery spot 3045,3491 stays reachable). The chaos
+// monk (3213,3476) is inside Varrock palace, off our roads: not boxed (it would cut off the recovery spot f3). Plus the whole wilderness (z >= 3520): no route may cross the ditch.
+const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297], [3279, 3266, 3318, 3327],
+    [3134, 3467, 3160, 3493], [3141, 3498, 3172, 3523], [3216, 3486, 3244, 3514], [3007, 3490, 3043, 3532],
+    [2940, 3520, 3400, 3600]];
 for (const [x0, z0, x1, z1] of AVOID) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) rsmod.changeFloor(x, z, 0, true);
 console.log(`avoiding ${AVOID.length} danger zone(s)`);
 console.log(`removed ${doors.length} door/gate walls for planning`);
@@ -181,7 +187,20 @@ const ROUTES: Record<string, [number, P, P]> = {
     // guard pack (docs/COMBAT.md): multi-combat guards in NW Falador, 5 at 2950-2968,3379-3384 (+3 north gate, +3 at 3006,3322)
     duel_lobby_to_fal_guards: [0, [3365, 3272], [2958, 3383]],
     spawn_to_fal_guards: [0, [3222, 3222], [2958, 3383]],
-    tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]]
+    tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]],
+    // body talismans (docs/BODY.md): the collector carries the notes from the guard pack's bank to the BankFerries' bank
+    fal_west_bank_to_fal_east_bank: [0, [2946, 3368], [3013, 3356]],
+    // body runes (docs/BODY.md): ruins 2457 (3052,3444) 3x3, exit portal lands (3050,3442); BankFerries loop Edgeville bank
+    edgeville_bank_to_body_ruins: [0, [3094, 3491], [3050, 3442]],
+    body_exit_to_edgeville_bank: [0, [3050, 3442], [3094, 3491]],
+    varrock_bank_to_edgeville_bank: [0, [3253, 3420], [3094, 3491]],
+    edgeville_bank_to_varrock_bank: [0, [3094, 3491], [3253, 3420]],
+    tower_to_edgeville_bank: [0, [3105, 3162], [3094, 3491]],
+    tower_to_body_ruins: [0, [3105, 3162], [3050, 3442]],
+    body_exit_to_tower_ladder: [0, [3050, 3442], [3105, 3162]],
+    // cutover from air: ferries/couriers at Falador east, the crafter from the air exit portal
+    falador_bank_to_edgeville_bank: [0, [3013, 3356], [3094, 3491]],
+    air_exit_to_body_ruins: [0, [2983, 3288], [3050, 3442]]
 };
 
 const out: Record<string, unknown> = {};
@@ -223,7 +242,11 @@ const APPROACH: [number, number, number, number, P][] = [
     [2492, 0, 2885, 4850, [2912, 4833]], [2492, 0, 2889, 4813, [2912, 4833]], [2492, 0, 2932, 4854, [2912, 4833]], [2492, 0, 2933, 4815, [2912, 4833]],
     [2213, 0, 3091, 3243, [3093, 3243]], // Draynor bank booth (op2 = bank)
     [2213, 0, 3253, 3419, [3253, 3420]], // Varrock east bank booth
-    [2213, 0, 3013, 3354, [3013, 3356]]  // Falador east bank booth
+    [2213, 0, 3013, 3354, [3013, 3356]], // Falador east bank booth
+    [2213, 0, 3095, 3491, [3094, 3491]], // Edgeville bank booth
+    [2457, 0, 3052, 3444, [3050, 3442]], // body ruins
+    [2483, 0, 2524, 4831, [2523, 4838]], // body altar (from the arrival tile)
+    [2470, 0, 2523, 4825, [2523, 4838]]  // body exit portal
 ];
 const approach: Record<string, unknown> = {};
 for (const [id, level, x, z, from] of APPROACH) {
@@ -252,6 +275,169 @@ for (const [id, level, x, z, from] of APPROACH) {
     if (!ok) fails++;
 }
 out['_approach'] = approach;
+
+// ---- random-event teleport recovery (docs/RECOVERY.md). A failed Old Man / Genie event teleports the player to one
+// of macro_event_fail_teleports_{members,free} (content/scripts/macro events/configs/macro_events_teleports.enum);
+// maze/mime returns to the old tile, or Lumbridge (3221,3218) when blocked. For every destination: descend floor by
+// floor (stair/ladder landing tiles parsed from the content scripts), then walk to the Wizards' Tower ladder room
+// (TOWER_OUT, the hub every job's to_tower leads through). Karamja (an island) needs the 30-coin boat.
+{
+    const S2 = 2048; // ±1024 tiles: the Outpost → tower is 671 tiles in x (1024 = ±512 was "no path")
+    Object.assign(pf, {
+        searchMapSize: S2, searchHalfMapSize: S2 / 2, ringBufferSize: S2 * S2,
+        directions: new Int8Array(S2 * S2), distances: new Int32Array(S2 * S2).fill(99_999_999),
+        validLocalX: new Int32Array(S2 * S2), validLocalZ: new Int32Array(S2 * S2)
+    });
+    type L3 = [number, number, number];
+    const coord = (s: string): L3 => { const [l, mx, mz, lx, lz] = s.split('_').map(Number); return [l, mx * 64 + lx, mz * 64 + lz]; };
+    const cheb = (a: P, b: P) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+    const HUB: P = [3105, 3162];
+    const scripts = path.join(root, 'server/content/scripts');
+    const enumTxt = fs.readFileSync(path.join(scripts, 'macro events/configs/macro_events_teleports.enum'), 'utf8');
+    const dests: { name: string; at: L3 }[] = [];
+    for (const block of enumTxt.split(/^\[/m).slice(1)) {
+        const list = block.startsWith('macro_event_fail_teleports_members') ? 'm' : 'f';
+        let label = '';
+        for (const line of block.split('\n')) {
+            const c = line.match(/^\/\/\s*(.*)/); if (c) { label = c[1].replace(/\..*$/, '').slice(0, 40); continue; }
+            const v = line.match(/^val=(\d+),(\d+_\d+_\d+_\d+_\d+)/);
+            if (v) { const at = coord(v[2]); if (!dests.some(d => d.at.join() === at.join())) dests.push({ name: `${list}${v[1]} ${label}`, at }); }
+        }
+    }
+    dests.push({ name: 'lumbridge (return blocked)', at: [0, 3221, 3218] });
+
+    // landing tables: [oplocN,debugname] → per-loc-coord landing (absolute, or relative to the player's tile) + default
+    type Land = { abs?: L3; rel?: L3 };
+    const LAND = new Map<string, { cases: Map<string, Land>; def: Land | null }>();
+    for (const f of ['ladders+stairs/scripts/stairs.rs2', 'ladders+stairs/scripts/ladders.rs2']) {
+        for (const blk of fs.readFileSync(path.join(scripts, f), 'utf8').split(/^(?=\[)/m)) {
+            const h = blk.match(/^\[oploc(\d),(\w+)\]/); if (!h) continue;
+            const e = { cases: new Map<string, Land>(), def: null as Land | null };
+            const C = '(\\d_\\d+_\\d+_\\d+_\\d+)';
+            const MV = 'movecoord\\(coord\\(?\\)?, (-?\\d+), (-?\\d+), (-?\\d+)\\)';
+            for (const line of blk.split('\n')) {
+                let m;
+                if ((m = line.match(new RegExp(`case ${C} : (?:p_telejump|p_teleport|~climb_ladder)\\(${C}`)))) e.cases.set(m[1], { abs: coord(m[2]) });
+                else if ((m = line.match(new RegExp(`case ${C} : (?:p_telejump|p_teleport|~climb_ladder)\\(${MV}`)))) e.cases.set(m[1], { rel: [+m[2], +m[3], +m[4]] }); // [dx, dlevel, dz]
+                else if ((m = line.match(new RegExp(`\\(\\$coord = ${C}\\)`)))) { const n = blk.slice(blk.indexOf(line)).match(new RegExp(`~climb_ladder\\(${C}`)); if (n) e.cases.set(m[1], { abs: coord(n[1]) }); }
+                else if ((m = line.match(new RegExp(`case default : (?:p_telejump|~climb_ladder)\\(${MV}`)))) e.def = { rel: [+m[1], +m[2], +m[3]] };
+            }
+            // the fall-through: an unconditional climb at the start of a line (no switch, after the switch, after an if)
+            if (!e.def) for (const line of blk.split('\n')) { const m = line.match(new RegExp(`^\\s*(?:p_telejump|~climb_ladder)\\(${MV}`)); if (m) e.def = { rel: [+m[1], +m[2], +m[3]] }; }
+            LAND.set(`${h[1]}:${h[2]}`, e);
+        }
+    }
+    const fmt = (c: L3) => `${c[0]}_${c[1] >> 6}_${c[2] >> 6}_${c[1] & 63}_${c[2] & 63}`;
+    type Loc = { id: number; x: number; z: number; level: number; shape: number; angle: number };
+    const allLocs: Loc[] = [];
+    for (const [k, v] of locMap) { const [id, rest] = k.split('@'); const [level, x, z] = rest.split(',').map(Number); allLocs.push({ id: +id, x, z, level, ...v }); }
+    /** the "go down / get out" op of a loc on this floor, with its landing (null: none, or unknown → never used) */
+    function exitOp(c: Loc, ug: boolean, from: P): { op: number; land: L3 } | null {
+        const t = LocType.get(c.id);
+        const ops: (string | null)[] = t.op ?? [];
+        for (let i = 0; i < ops.length; i++) {
+            const o = (ops[i] ?? '').toLowerCase();
+            if (!(ug ? o === 'climb-up' : o === 'climb-down')) continue;
+            const e = LAND.get(`${i + 1}:${t.debugname}`);
+            if (!e) continue;
+            const l = e.cases.get(fmt([c.level, c.x, c.z])) ?? e.def;
+            if (!l) continue;
+            const land: L3 = l.abs ?? [c.level + l.rel![1], from[0] + l.rel![0], from[1] + l.rel![2]];
+            return { op: i + 1, land };
+        }
+        return null;
+    }
+    /** shortest engine-verified tile from which `c` can be operated, reachable from `from` on `level` */
+    function approachTile(level: number, from: P, c: Loc): P | null {
+        const t = LocType.get(c.id);
+        let best: { tile: P; len: number } | null = null;
+        for (let dx = -2; dx <= t.width + 1; dx++) for (let dz = -2; dz <= t.length + 1; dz++) {
+            const tile: P = [c.x + dx, c.z + dz];
+            if (!rsmod.reached(level, tile[0], tile[1], c.x, c.z, t.width, t.length, 1, c.angle, c.shape, t.forceapproach)) continue;
+            let len = 0;
+            if (cheb(tile, from) > 0) { const p = exact(level, from, tile); if (!p.length) continue; const e = unpack(p[p.length - 1]); if (e[0] !== tile[0] || e[1] !== tile[1]) continue; len = p.length; }
+            if (!best || len < best.len) best = { tile, len };
+        }
+        return best?.tile ?? null;
+    }
+    type Hop = { level: number; ug: boolean; from: P; route?: string; loc: { id: number; x: number; z: number }; op: number; land: L3; name: string };
+    function escape(level: number, from: P, depth: number): { hops: Hop[]; land: L3 } | null {
+        const ug = from[1] >= 6400;
+        if (level === 0 && !ug) return { hops: [], land: [0, from[0], from[1]] };
+        if (depth > 4) return null;
+        const cands = allLocs.filter(c => c.level === level && cheb([c.x, c.z], from) <= 40).sort((a, b) => cheb([a.x, a.z], from) - cheb([b.x, b.z], from));
+        for (const c of cands) {
+            const ap = approachTile(level, from, c); if (!ap) continue;
+            const x = exitOp(c, ug, ap); if (!x) continue;
+            if (!(x.land[0] < level || (ug && x.land[2] < 6400))) continue;
+            const sub = escape(x.land[0], [x.land[1], x.land[2]], depth + 1); if (!sub) continue;
+            const hop: Hop = { level, ug, from, loc: { id: c.id, x: c.x, z: c.z }, op: x.op, land: x.land, name: `${LocType.get(c.id).debugname}@${c.x},${c.z}` };
+            // the executor ops this loc from its engine-verified approach tile (server pathing may pick a side the stairs
+            // don't face: rectest f7 Rimmington stood south of an east-facing stairstop forever, 2026-11-16)
+            const key = `${c.id}@${c.x},${c.z}`; if (!(key in approach)) approach[key] = { tile: ap, ok: true };
+            if (cheb(from, ap) > 0) hop.route = JSON.stringify(ap); // filled in below
+            return { hops: [hop, ...sub.hops], land: sub.land };
+        }
+        return null;
+    }
+    // the boat off Karamja: customs officer (30 coins) → Port Sarim deck (Musa Point officer) or Ardougne deck (Brimhaven)
+    const NpcType = (await imp('cache/config/NpcType.ts')).default;
+    const officers: P[] = [];
+    let officerType = -1;
+    for (const n of World.npcs) { if (n && NpcType.get(n.type).debugname === 'customs_officer') { officers.push([n.x, n.z]); officerType = n.type; } }
+    const recovery: unknown[] = [];
+    let rfails = 0;
+    dests.forEach((d, i) => {
+        const [lvl, x, z] = d.at;
+        const tag = `rec_${i}`;
+        const e = escape(lvl, [x, z], 0);
+        const entry: Record<string, unknown> = { name: d.name, at: d.at, ok: false };
+        if (!e) {
+            const ug = z >= 6400;
+            const near = allLocs.filter(c => c.level === lvl && cheb([c.x, c.z], [x, z]) <= 40 && (LocType.get(c.id).op ?? []).some((o: string | null) => /climb|down/i.test(o ?? '')))
+                .map(c => { const ap = approachTile(lvl, [x, z], c); const t = LocType.get(c.id); return `${t.debugname}@${c.x},${c.z}[${(t.op ?? []).filter(Boolean).join('/')}] ${ap ? 'reach' : 'unreachable'} ${ap ? JSON.stringify(exitOp(c, ug, ap)) : ''}`; });
+            console.log(`FAIL recovery ${d.name} ${d.at}: no way down\n     ${near.join('\n     ')}`); rfails++; recovery.push(entry); return;
+        }
+        const hops = e.hops.map((h, k) => {
+            if (h.route) {
+                const ap = JSON.parse(h.route) as P; const r = route(h.level, h.from, ap);
+                const rn = `${tag}_h${k}`; out[rn] = { level: h.level, from: h.from, to: ap, ...r }; h.route = r.ok ? rn : undefined;
+            }
+            return h;
+        });
+        let ground = route(0, [e.land[1], e.land[2]], HUB);
+        let boat: Record<string, unknown> | null = null;
+        if (!ground.ok) {
+            // reachable officers from here; the deck it sails to; then down the gangplank and walk on
+            for (const o of officers.sort((a, b) => cheb(a, [e.land[1], e.land[2]]) - cheb(b, [e.land[1], e.land[2]]))) {
+                const toOff = route(0, [e.land[1], e.land[2]], o);
+                if (!toOff.ok) continue;
+                const deck: L3 = o[0] < 2815 ? coord('1_41_51_59_4') : coord('1_47_50_24_17');
+                // gangplank (Cross) off the deck: category script, landing 2 tiles off the plank on L0 → nearest L0 tile reaching the hub
+                const plank = allLocs.filter(c => c.level === 1 && cheb([c.x, c.z], [deck[1], deck[2]]) <= 12 && (LocType.get(c.id).op ?? []).some((s: string | null) => s === 'Cross'))[0];
+                if (!plank) continue;
+                let after: { r: ReturnType<typeof route>; land: P } | null = null;
+                for (let r = 1; r <= 4 && !after; r++) for (let dx = -r; dx <= r && !after; dx++) for (let dz = -r; dz <= r && !after; dz++) {
+                    const t: P = [plank.x + dx, plank.z + dz]; const g = route(0, t, HUB); if (g.ok) after = { r: g, land: t };
+                }
+                if (!after) continue;
+                out[`${tag}_boat`] = { level: 0, from: [e.land[1], e.land[2]], to: o, ...toOff };
+                boat = { officer: o, npc: officerType, deck, plank: { id: plank.id, x: plank.x, z: plank.z }, land: after.land, route: `${tag}_boat` };
+                ground = after.r;
+                break;
+            }
+        }
+        if (ground.ok) out[tag] = { level: 0, from: boat ? boat.land : [e.land[1], e.land[2]], to: HUB, ...ground };
+        const ok = ground.ok && hops.every(h => !JSON.stringify(h).includes('"route":"[') );
+        Object.assign(entry, { ok, hops: hops.map(({ from: _f, ...h }) => h), land: e.land, ground: ground.ok ? tag : null, boat, tiles: ground.tiles });
+        recovery.push(entry);
+        if (!ok) rfails++;
+        console.log(`${ok ? 'ok  ' : 'FAIL'} recovery ${d.name} ${d.at}: ${hops.map(h => `${h.name} op${h.op}→${h.land}`).join(' · ') || 'ground'}${boat ? ' · boat' : ''} · ${ground.ok ? `${ground.tiles} tiles to hub` : 'no ground path'}`);
+    });
+    out['_recovery'] = recovery;
+    console.log(`recovery: ${dests.length - rfails}/${dests.length} destinations ok`);
+    if (rfails) fails++;
+}
 
 fs.mkdirSync(path.join(root, 'bots/data'), { recursive: true });
 fs.writeFileSync(path.join(root, 'bots/data/routes.json'), JSON.stringify(out, null, 1) + '\n');

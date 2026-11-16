@@ -172,12 +172,12 @@ impl EventCtl {
         let mine = w.pid.map(|p| p + 32768);
         let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
             && w.dist(n.x, n.z) <= 3 && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
-        if hostile.is_some() || (region == Region::AirAltar && w.in_danger() && w.inv.count(crate::ids::AIR_RUNE) >= 1000) {
+        if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
                 self.fled = Some(Instant::now());
                 self.log.push(format!("danger ({}); leaving", hostile.map(|h| format!("npc {} at {},{}", h.2, h.0, h.1)).unwrap_or_else(|| "poisoned".into())));
                 match region {
-                    Region::AirAltar => return Some(vec![Action::OpLoc { op: 1, id: 2465, x: 2841, z: 4828, until: Cond::NotRegion(Region::AirAltar), timeout: 30, resend: 3 }]),
+                    r if crate::site::of_region(r).is_some() => return Some(vec![crate::site::exit_altar(w)]),
                     Region::Mine => { let p = crate::army::nearest_portal(w); return Some(vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 }]); }
                     _ => if let (Some((hx, hz, _)), Some((x, z, _))) = (hostile, w.pos()) {
                         let (dx, dz) = ((x - hx).signum(), (z - hz).signum());
@@ -231,9 +231,9 @@ impl EventCtl {
     pub fn loot_tick(&mut self, w: &World, out: &mut crate::net::Out, coins: bool) -> bool {
         // the crafter drops coins (he needs 27 slots for essence): if he looted them too, he'd loop drop → take forever;
         // and ferries grabbing that pile between the two trade screens walked out of every trade (11 h outage, 2026-11-15)
-        let wanted: &[u16] = if coins { &[crate::ids::AIR_RUNE, crate::ids::COINS] } else { &[crate::ids::AIR_RUNE] };
+        let wanted: &[u16] = if coins { &[crate::ids::AIR_RUNE, crate::ids::BODY_RUNE, crate::ids::COINS] } else { &[crate::ids::AIR_RUNE, crate::ids::BODY_RUNE] };
         // worth a detour only in bulk (4 miners chased a single dropped rune): 100+ runes or 25+ coins
-        let Some((x, z, obj, n)) = w.nearest_obj(wanted).filter(|(x, z, o, n)| w.dist(*x, *z) <= 15 && *n >= if *o == crate::ids::AIR_RUNE { 100 } else { 25 })
+        let Some((x, z, obj, n)) = w.nearest_obj(wanted).filter(|(x, z, o, n)| w.dist(*x, *z) <= 15 && *n >= if crate::site::RUNES.contains(o) { 100 } else { 25 })
             else { self.loot_target = None; return false };
         if w.free_slots() == 0 && !w.has(obj) { return false; } // nowhere to put it (a stackable we already hold always fits)
         if self.loot_target != Some((x, z, obj)) { self.loot_target = Some((x, z, obj)); self.log.push(format!("loot: {n} x obj {obj} at {x},{z}; taking it")); self.loot_last = None; }

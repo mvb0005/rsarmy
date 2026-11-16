@@ -27,6 +27,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEALTH_EVERY_S = 1800
 RUN_TIMEOUT_S = 15 * 60
 MAX_TRIES = 2
+# quota throttle: routine alarms are batched into at most one run per MIN_GAP_S; only these wake it at once
+MIN_GAP_S = 30 * 60
+URGENT = {"crafter_died", "recover_help", "crafter_teleported", "message", "approval"}
 
 ALLOWED_TOOLS = [
     "Read", "Grep", "Glob",
@@ -106,6 +109,9 @@ PATTERNS = [  # (regex on a log line, kind, dedupe key template, bucket seconds)
     (re.compile(r"\] (?P<who>[^:]+): session ended: too many failures (?P<what>.*)"), "relog_loop", "relog:{who}", 900),
     (re.compile(r"\] (?P<who>Runelord)[^:]*: DIED (?P<what>.*)"), "crafter_died", "died:{who}", 600),
     (re.compile(r"\] (?P<who>[^:]+): GUARDS can't reach (?P<what>.*)"), "guards", "guards:{who}", 3600),
+    # random-event teleport recovery (docs/RECOVERY.md): a bot that can't get back alone, or the crafter teleported
+    (re.compile(r"\] (?P<who>[^:]+): RECOVER HELP: (?P<what>.*)"), "recover_help", "rechelp:{who}", 1800),
+    (re.compile(r"\] (?P<who>Runelord): RECOVER start: (?P<what>.*)"), "crafter_teleported", "crafter_tele", 600),
 ]
 
 
@@ -197,6 +203,9 @@ def worker(c):
         resume = next((r for r in rows if r[2] == "approval" and r[5]), None)
         batch = [resume] if resume else [r for r in rows if not (r[2] == "approval" and r[5])]
         if not batch: continue
+        last = c.execute("SELECT max(started) FROM runs").fetchone()[0] or 0
+        if not any(r[2] in URGENT for r in batch) and time.time() - last < MIN_GAP_S:
+            continue  # routine only: wait for the gap; they ride along with the next run
         ids = [r[0] for r in batch]
         run_id = c.execute("INSERT INTO runs(started, events) VALUES(?, ?)", (time.time(), json.dumps(ids))).lastrowid
         lines = "\n".join(f"- #{r[0]} [{r[1]}/{r[2]}] {time.strftime('%H:%M:%S', time.localtime(r[4]))}: {r[3]}" for r in batch)
@@ -227,8 +236,15 @@ def worker(c):
 def main():
     c = init()
     c.execute("UPDATE events SET status='pending' WHERE status='running'")
+    # each thread opens its own connection (sqlite objects are per-thread), and a crash restarts the loop instead of
+    # silently killing it: passing main's connections made all three die on their first query (2026-11-15/16, ~9 h deaf)
+    def supervised(fn):
+        while True:
+            try: fn(db())
+            except Exception as e:
+                log(f"{fn.__name__} crashed: {e!r}; restarting in 10 s"); time.sleep(10)
     for fn in (watch_log, watch_status, scheduler):
-        threading.Thread(target=fn, args=(db(),), daemon=True).start()
+        threading.Thread(target=supervised, args=(fn,), daemon=True, name=fn.__name__).start()
     log("overseer daemon started")
     worker(c)
 

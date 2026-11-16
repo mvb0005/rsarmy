@@ -185,3 +185,9 @@ Append-only. Format: date, decision, why, how to reverse.
   bot; Doric's 1,300 Mining is exactly level 10, the Knight's Sword requirement. But most big quests have a
   combat floor that only the journal states (Waterfall: "fight Level 84 Giants"), so tiers interleave combat and quests.
 - Reverse: free (docs and tools only).
+
+## 2026-11-16: body runes cutover via a runtime site switch
+One `Site` table (site.rs) chosen by control `"rune"`, instead of a separate body pipeline: the bank pipeline's
+geometry (Varrock east miners → couriers → ferry bank → ruins → crafter) is the same; only the ferry bank (Falador
+east → Edgeville), the ruins/altar and the talisman change. Air stays the default, so a reload is a no-op until the
+flag flips. The user chose to cut over live without a local cheat test; the four bugs it hit are in docs/BODY.md.

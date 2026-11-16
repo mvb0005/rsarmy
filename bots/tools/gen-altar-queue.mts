@@ -17,8 +17,10 @@ World.reload();
 World.gameMap.init();
 
 type P = [number, number];
-const CRAFTER: P = [2842, 4833];
-const ALTAR = { x: 2843, z: 4833, w: 3, l: 3 };
+// ALTAR_SITE=body: the Body Altar (docs/BODY.md; crafter on the altar's approach tile 2523,4833) → "_altar_queue_body"
+const BODY = process.env.ALTAR_SITE === 'body';
+const CRAFTER: P = BODY ? [2523, 4833] : [2842, 4833];
+const ALTAR = BODY ? { x: 2524, z: 4831, w: 3, l: 3 } : { x: 2843, z: 4833, w: 3, l: 3 };
 const key = (p: P) => `${p[0]},${p[1]}`;
 function stepOk(a: P, b: P): boolean {
     const r: Uint32Array = rsmod.findPath(0, a[0], a[1], b[0], b[1], 1, 1, 1, 0, -1, false, 0, 4, CollisionType.NORMAL);
@@ -55,19 +57,23 @@ const a0 = Math.atan2(CRAFTER[1] - cz, CRAFTER[0] - cx); // the crafter's side (
 const sweep = (p: P) => { let a = Math.atan2(p[1] - cz, p[0] - cx) - a0; while (a <= 0) a += 2 * Math.PI; while (a > 2 * Math.PI) a -= 2 * Math.PI; return a; };
 // Ring 1 touches the 3x3 collision footprint, but the altar MODEL overhangs it: bots there look like they stand inside
 // the stone. Only tile 0 (beside the crafter, on its own side, toward the portal) is in ring 1; the spiral starts at ring 2.
-const TILE0: P = [CRAFTER[0], CRAFTER[1] - 1];
+// Body: the ferries arrive from the north (2523,4838), so tile 0 is directly north of the crafter and each ring runs
+// clockwise from there (user, 2026-11-16: from the south tile the next trader walked round the crafter, who moved to trade)
+const DIR = BODY ? 1 : -1; // ring start: north (+z) for body, south for air
+const TILE0: P = [CRAFTER[0], CRAFTER[1] + DIR];
 const tiles: P[] = [TILE0];
 // each ring starts straight south of the crafter (in line behind tile 0, toward the portal) and runs east, north, west
 for (const r of [2, 3, 4]) {
-    const start: P = [CRAFTER[0], CRAFTER[1] - r];
+    const start: P = [CRAFTER[0], CRAFTER[1] + DIR * r];
     const s0 = Math.atan2(start[1] - cz, start[0] - cx);
-    const sw = (p: P) => { let a = Math.atan2(p[1] - cz, p[0] - cx) - s0; while (a < -1e-9) a += 2 * Math.PI; return a; };
+    // air: counter-clockwise (south → east → north); body: clockwise (north → east → south)
+    const sw = (p: P) => { let a = BODY ? s0 - Math.atan2(p[1] - cz, p[0] - cx) : Math.atan2(p[1] - cz, p[0] - cx) - s0; while (a < -1e-9) a += 2 * Math.PI; return a; };
     tiles.push(...ring(r).filter(p => dist.has(key(p)) && key(p) !== key(CRAFTER)).sort((a, b) => sw(a) - sw(b)));
 }
 const gaps = tiles.slice(1).filter((p, i) => Math.max(Math.abs(p[0] - tiles[i][0]), Math.abs(p[1] - tiles[i][1])) > 1).length;
 console.log(`spiral: ${tiles.length} tiles, ${gaps} non-adjacent steps (blocked tiles skipped)`);
 const rp = path.join(root, 'bots/data/routes.json');
 const routes = JSON.parse(fs.readFileSync(rp, 'utf8'));
-routes['_altar_queue'] = tiles;
+routes[BODY ? '_altar_queue_body' : '_altar_queue'] = tiles;
 fs.writeFileSync(rp, JSON.stringify(routes, null, 1));
 process.exit(0);
