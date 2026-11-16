@@ -33,6 +33,8 @@ type Door = { id: number; x: number; z: number; level: number; shape: number; an
 
 // ---- doors: wall-shaped locs whose op1 is "Open", from the map files
 const doorIds = new Set<number>(JSON.parse(fs.readFileSync(path.join(root, 'bots/data/door_ids.json'), 'utf8')));
+// the Al Kharid toll gate (border_gate_toll_left/right) opens only through a paid guard dialog: never plan through it
+for (const id of [2882, 2883]) doorIds.delete(id);
 const doors: Door[] = [];
 const mapsDir = path.join(root, 'server/content/maps');
 for (const fn of fs.readdirSync(mapsDir)) {
@@ -61,7 +63,9 @@ setDoors(false);
 // Dark wizard circle south of Varrock: 11 spawns in x 3223-3232, z 3363-3374 (content/maps, npc 172/174); killed Pebble.
 // Highwaymen (npc 180, huntmode ranged, huntrange 5, wanderrange 12) at (3007,3273),(3009,3280): killed Mica on the
 // tower→air-ruins road (2026-11-14). Box = spawn ± wander + hunt, trimmed so the ruins (2984,3291) stay reachable.
-const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297]];
+// Al Kharid mine scorpions (npc 107, lvl 14, hunt "cowardly" = attacks players up to 2x its level, huntrange 2, wander 12):
+// spawns x 3292-3303, z 3278-3315 (2026-11-15).
+const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297], [3279, 3266, 3318, 3327]];
 for (const [x0, z0, x1, z1] of AVOID) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) rsmod.changeFloor(x, z, 0, true);
 console.log(`avoiding ${AVOID.length} danger zone(s)`);
 console.log(`removed ${doors.length} door/gate walls for planning`);
@@ -170,7 +174,10 @@ const ROUTES: Record<string, [number, P, P]> = {
     falador_bank_to_varrock_bank: [0, [3013, 3356], [3253, 3420]],
     falador_bank_to_air_ruins: [0, [3013, 3356], [2985, 3289]],
     air_exit_to_falador_bank: [0, [2983, 3288], [3013, 3356]],
-    tower_to_varrock_bank: [0, [3105, 3162], [3253, 3420]]            // first switch from the Sedridor loop
+    tower_to_varrock_bank: [0, [3105, 3162], [3253, 3420]],           // first switch from the Sedridor loop
+    // combat family (docs/COMBAT.md): Lumbridge spawn → Duel Arena lobby (post-duel teleport zone 3355-3379, 3267-3279)
+    spawn_to_duel_lobby: [0, [3222, 3222], [3365, 3272]],
+    tower_to_duel_lobby: [0, [3105, 3162], [3365, 3272]]               // lost duelist (random-event teleport): to_tower, then here
 };
 
 const out: Record<string, unknown> = {};

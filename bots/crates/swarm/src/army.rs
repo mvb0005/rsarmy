@@ -19,7 +19,8 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** bank pipeline: mines via Aubury, banks at Varrock east; carries notes to the bank desk at Falador east */ Miner,
     /** bank pipeline: talisman holder looping Falador east bank ↔ ruins; takes miners' notes when its bank is empty */ BankFerry,
     /** bank pipeline: note courier. Collects miners' notes at Varrock east, carries them to Falador east when the
-     *  Falador courier runs low; the Falador courier hands them to BankFerries in chunks */ Courier }
+     *  Falador courier runs low; the Falador courier hands them to BankFerries in chunks */ Courier,
+    /** combat family ("<Given> Steel", docs/COMBAT.md): melee training by dueling each other in the Duel Arena */ Duelist }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
 pub const VAR_BANK: (i32, i32) = (3253, 3420);
@@ -224,6 +225,8 @@ pub struct Shared {
     /// fleet-wide random events: event npc nid (server-global) → who it belongs to (events_observe)
     pub rand_events: HashMap<u16, RandEvent>,
     pub renaming: Option<(String, String, Instant)>,
+    /// the combat family's Duel Arena pairing + stats (duel.rs)
+    pub duel: crate::duel::DuelBoard,
     pub events: VecDeque<String>,
     pub roster_path: String,
     /// crafter xp samples, appended every 5 s and reloaded at start: xp/h survives army restarts
@@ -280,6 +283,14 @@ impl Shared {
         self.save_roster();
         fresh
     }
+    /// Add the next unused combat-family account (docs/COMBAT.md); None when all are enlisted.
+    pub fn enlist_duelist(&mut self) -> Option<String> {
+        let fresh = crate::duel::names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n))?;
+        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false });
+        self.spawn_q.push(fresh.clone());
+        self.save_roster();
+        Some(fresh)
+    }
     /// Ferries wanted: one per 3 miners who have finished the quest (miners are the supply; idle ferries only queue)
     pub fn ferry_target(&self) -> usize {
         let miners = self.roster.iter().filter(|m| m.job == Job::Miner && m.stage == stage::DONE && !m.retired).count();
@@ -289,6 +300,8 @@ impl Shared {
     /// Recycle a member that can't work any more: retire it and enlist a fresh account (tutorial → quest → job).
     pub fn retire(&mut self, name: &str, why: &str) {
         let Some(m) = self.roster.iter_mut().find(|m| m.name == name && !m.retired) else { return };
+        // the crafter is never recycled; nor is the fixed combat family (a stuck duelist is a bug to fix, not to replace)
+        if m.job == Job::Duelist { let n = m.name.clone(); self.event(format!("{n}: would retire ({why}); duelists are kept")); return; }
         if m.job == Job::Crafter { return; }
         m.retired = true;
         let fresh = self.enlist();
@@ -416,7 +429,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started, "rand_events": rand_json,
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -530,6 +543,14 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         ]);
         v
     };
+    if m.job == Job::Duelist {
+        if crate::duel::in_duel_area(w) || region != Region::Surface { return vec![]; }
+        if on_route(rt, "spawn_to_duel_lobby", w, 25) { return vec![Action::Route("spawn_to_duel_lobby".into())]; }
+        let mut v = vec![];
+        if !on_route(rt, "tower_to_duel_lobby", w, 25) { v.extend(to_tower(w, rt)); }
+        v.push(Action::Route("tower_to_duel_lobby".into()));
+        return v;
+    }
     if region == Region::CastleUpstairs {
         // only ever up here for the Duke; leave via the stairs once we hold a talisman
         return if w.has(AIR_TALISMAN) { vec![Action::Route("duke_to_castle_l1_stairs".into()), op_loc(3, LOC_CASTLE_STAIRS_MID, Cond::Level(0), 30)] } else { duke(true) };
@@ -602,6 +623,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Miner if m.stage == stage::DONE && w.has_pickaxe() => miner_plan(w, rt),
         Job::BankFerry if m.stage == stage::DONE && w.has(AIR_TALISMAN) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
+        Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
@@ -990,6 +1012,9 @@ fn enter_ruins() -> Action {
 /// Advance the persisted quest stage from what the bot now holds/where it is.
 pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
     let s = m.stage;
+    if m.job == Job::Duelist {
+        return (s == stage::TUTORIAL && w.region() != Region::TutorialIsland && w.region() != Region::Unknown).then_some(stage::DONE);
+    }
     let next = match s {
         stage::TUTORIAL if w.region() != Region::TutorialIsland && w.region() != Region::Unknown => stage::DUKE,
         stage::DUKE if w.has(AIR_TALISMAN) => stage::SEDRIDOR1,
@@ -1442,7 +1467,7 @@ pub fn names() -> Vec<String> {
 }
 
 /// Given names for the founders' children (short: "<Given> <Founder>" must fit RS2's 12-character names)
-const GIVEN: [&str; 50] = ["Ada", "Bo", "Cy", "Eli", "Ivo", "Lux", "Mae", "Ned", "Ora", "Pip", "Rex", "Sol", "Tam", "Ula", "Vic",
+pub const GIVEN: [&str; 50] = ["Ada", "Bo", "Cy", "Eli", "Ivo", "Lux", "Mae", "Ned", "Ora", "Pip", "Rex", "Sol", "Tam", "Ula", "Vic",
     "Wyn", "Zed", "Kit", "Fen", "Gus", "Hal", "Ike", "Jo", "Lia", "Max", "Nia", "Oli", "Ren", "Sam", "Tia", "Bram", "Cora", "Edda",
     "Finn", "Gwen", "Hugo", "Iris", "Juno", "Kai", "Lena", "Mira", "Nils", "Otto", "Pia", "Rhea", "Siv", "Tove", "Una", "Vera", "Wren"];
 
