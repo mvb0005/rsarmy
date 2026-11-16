@@ -456,6 +456,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
     let duelists = v["duelists"].as_u64().unwrap_or(0) as usize;
+    // "duel_mode": "guards" → the combat family fights the Falador guards together (guards.rs); anything else → duels
+    let guards = v["duel_mode"].as_str() == Some("guards");
+    if swarm::guards::GUARDS_MODE.swap(guards, std::sync::atomic::Ordering::Relaxed) != guards { s.event(format!("control: duel_mode → {}", if guards { "guards" } else { "duel" })); }
     if s.roster.iter().filter(|m| m.job == Job::Duelist).count() < duelists.min(swarm::duel::DEFAULT_COUNT) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }

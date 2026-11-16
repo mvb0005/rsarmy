@@ -177,7 +177,11 @@ const ROUTES: Record<string, [number, P, P]> = {
     tower_to_varrock_bank: [0, [3105, 3162], [3253, 3420]],           // first switch from the Sedridor loop
     // combat family (docs/COMBAT.md): Lumbridge spawn → Duel Arena lobby (post-duel teleport zone 3355-3379, 3267-3279)
     spawn_to_duel_lobby: [0, [3222, 3222], [3365, 3272]],
-    tower_to_duel_lobby: [0, [3105, 3162], [3365, 3272]]               // lost duelist (random-event teleport): to_tower, then here
+    tower_to_duel_lobby: [0, [3105, 3162], [3365, 3272]],              // lost duelist (random-event teleport): to_tower, then here
+    // guard pack (docs/COMBAT.md): multi-combat guards in NW Falador, 5 at 2950-2968,3379-3384 (+3 north gate, +3 at 3006,3322)
+    duel_lobby_to_fal_guards: [0, [3365, 3272], [2958, 3383]],
+    spawn_to_fal_guards: [0, [3222, 3222], [2958, 3383]],
+    tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]]
 };
 
 const out: Record<string, unknown> = {};

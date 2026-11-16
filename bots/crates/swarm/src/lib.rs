@@ -2,6 +2,7 @@
 //! Binaries: `rsbot` (single bot / simple swarm, src/main.rs) and `rcarmy` (src/bin/rcarmy.rs).
 pub mod army;
 pub mod duel;
+pub mod guards;
 pub mod events;
 pub mod exec;
 pub mod ids;

@@ -77,6 +77,11 @@ pub struct DuelBoard {
     pub base: HashMap<String, u64>,
     /// (epoch s, combat xp gained by all duelists) every ~10 s
     pub samples: VecDeque<(u64, u64)>,
+    /// guard pack: the guard everyone hits (nid, last seen), and body talismans picked up
+    pub guard_target: Option<(u16, Instant)>,
+    pub talismans: u64,
+    /// guard pack: the shared moment for the first attack on a new target (all on one tick)
+    pub attack_at: Option<Instant>,
 }
 
 impl DuelBoard {
@@ -109,6 +114,7 @@ impl DuelBoard {
         bots.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         serde_json::json!({
             "duels": self.duels, "pairs": self.pairs.len() / 2,
+            "mode": if crate::guards::on() { "guards" } else { "duel" }, "talismans": self.talismans,
             "avg_setup_s": self.done.iter().map(|d| d.2).sum::<f32>() / n, "avg_fight_s": self.done.iter().map(|d| d.3).sum::<f32>() / n,
             "xph_fleet_10m": self.xp_rate(600).round(), "xph_fleet_60m": self.xp_rate(3600).round(),
             "bots": bots,
@@ -123,10 +129,10 @@ const DUEL_NO_MOVEMENT_BIT: u32 = 1;
 /// Per-bot duel state (lives in the session loop)
 #[derive(Default)]
 pub struct DuelCtl {
-    last_op: Option<Instant>,
+    pub last_op: Option<Instant>,
     last_btn: Option<Instant>,
     /// combat xp total when we last saw it change, and when
-    xp_seen: (u64, Option<Instant>),
+    pub xp_seen: (u64, Option<Instant>),
     style: Option<u16>,
     paired_at: Option<Instant>,
     fight_at: Option<Instant>,
@@ -151,6 +157,10 @@ pub struct DuelCtl {
     n_select: u32,
     n_toggle: u32,
     confirm_at: Option<Instant>,
+    // guard pack (guards.rs)
+    pub g_close: Option<Instant>, pub g_eat: Option<Instant>, pub g_loot: Option<Instant>, pub g_walk: Option<Instant>,
+    pub g_tal: u32, pub g_target: Option<u16>,
+    pub g_wait: Option<Instant>, pub g_follow: Option<Instant>,
 }
 
 /// who the duel screen says we're dueling ("Dueling with: Ada Steel")
@@ -169,6 +179,21 @@ fn base_level(xp: u32) -> u8 {
 }
 
 /// Drive a duelist. Returns true while it owns the bot (in the duel area); false = let the planner walk it there.
+/// wield the best sword (the starter kit has it in the inventory); never the shield: no defence trained or worn
+fn wield(w: &World, out: &mut Out, c: &mut DuelCtl) -> Option<u16> {
+    let weapon = w.worn.slots.iter().flatten().map(|(o, _)| *o).find(|o| SCIMITARS.contains(o) || STAB_SWORDS.contains(o));
+    if weapon.is_none() {
+        let best = SCIMITARS.iter().rev().chain(STAB_SWORDS.iter()).find(|o| w.has(**o));
+        if let Some(&o) = best { if c.last_btn.is_none_or(|t| t.elapsed().as_millis() >= 1800) { if let Some(slot) = w.inv.first_slot(o) { out.wield_slot(o, slot); c.last_btn = Some(Instant::now()); } } }
+    }
+    weapon
+}
+/// train the lower of attack/strength (strength on ties: max hit is what speeds kills); never defence
+fn style_for(att: u8, str_: u8, weapon: Option<u16>) -> u16 {
+    let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
+    match (str_ <= att, slash) { (true, false) => COM_STAB_AGGRESSIVE, (false, false) => COM_STAB_ACCURATE, (true, true) => COM_HACK_AGGRESSIVE, (false, true) => COM_HACK_ACCURATE }
+}
+
 pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &mut DuelCtl) -> bool {
     // publish levels (base levels from xp: hitpoints drop during a fight)
     let lv = |s: u8| w.stats.get(&s).map(|x| base_level(x.0)).unwrap_or(1);
@@ -186,15 +211,21 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         }
     }
     if xp != c.xp_seen.0 { c.xp_seen = (xp, Some(Instant::now())); }
+    // guard pack mode (guards.rs): finish a running duel first, then fight guards at the Falador camp
+    if crate::guards::on() && !in_fight_arena(w) {
+        sh.lock().unwrap().duel.unpair(name);
+        let weapon = wield(w, out, c);
+        let want = style_for(att, str_, weapon);
+        if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
+        let hp_now = w.stats.get(&HITPOINTS).map(|x| x.1).unwrap_or(hp);
+        if !crate::guards::in_camp(w) && w.main_if.is_none() { crate::guards::travel_tick(name, w, out, sh, c); }
+        else { crate::guards::hold_off(name); c.g_follow = None; }
+        return crate::guards::tick(name, w, out, sh, c, hp_now, hp);
+    }
     if !in_duel_area(w) { sh.lock().unwrap().duel.unpair(name); return false; }
     let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
 
-    // wield the sword (the starter kit has it in the inventory); never wear the shield: no defence bonus either side
-    let weapon = w.worn.slots.iter().flatten().map(|(o, _)| *o).find(|o| SCIMITARS.contains(o) || STAB_SWORDS.contains(o));
-    if weapon.is_none() {
-        let best = SCIMITARS.iter().rev().chain(STAB_SWORDS.iter()).find(|o| w.has(**o));
-        if let Some(&o) = best { if throttle(&c.last_btn, 1800) { if let Some(slot) = w.inv.first_slot(o) { out.wield_slot(o, slot); c.last_btn = Some(Instant::now()); } } }
-    }
+    let weapon = wield(w, out, c);
 
     // the winner's "You are victorious!" screen
     if w.main_if == Some(IF_DUEL_WIN) { c.won = true; if throttle(&c.last_btn, 600) { out.close_modal(); c.last_btn = Some(Instant::now()); } return true; }
@@ -204,8 +235,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         if !c.was_fighting { c.fight_at = Some(Instant::now()); c.was_fighting = true; c.style = None; }
         if c.opponent.is_none() { c.opponent = window_opponent(w).or_else(|| sh.lock().unwrap().duel.partner(name)); }
         // train the lower of attack/strength (strength on ties: max hit is what speeds kills); never defence
-        let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
-        let want = match (str_ <= att, slash) { (true, false) => COM_STAB_AGGRESSIVE, (false, false) => COM_STAB_ACCURATE, (true, true) => COM_HACK_AGGRESSIVE, (false, true) => COM_HACK_ACCURATE };
+        let want = style_for(att, str_, weapon);
         if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
         // keep attacking: re-send "Fight" when nothing happened for a while (countdown, a dropped op)
         // the opponent from the duel screen, not the board: a stale board entry must never leave a duel unfought
