@@ -51,6 +51,12 @@ the cycle. Crafter cycle (tick 0 = load lands):
 Anything above the ideal is a link to fix. Anything needing a content/engine change (e.g. removing the craft delay)
 is a **cheat: ask the user first**.
 
+Duel Arena cycle (to be measured with frame counts; ideal not yet derived): challenge op → rules screen (leader
+toggles No movement, varp 286 shows it) → both accept → confirm → both accept → `duel_arena_prepare_start` teleport
+→ 4-tick countdown → fight → death → `~duel_reset_all` → lobby. The tick data that matters: ticks from challenge to rules
+screen, rules → confirm, confirm → teleport, the countdown, and lobby → next challenge. Measured in wall time,
+2026-11-15: setup 1–11 s, fight 23–60 s at combat ~10.
+
 ## 3. Measure: per-tick timeline and ratings
 - **Count frames, not milliseconds.** `World.frames` (`bots/crates/swarm/src/world.rs`) increments per
   `PLAYER_INFO` = one per server tick. Wall-clock thresholds slip a tick on frame jitter (a 2100 ms threshold fired a
@@ -83,6 +89,12 @@ is a **cheat: ask the user first**.
   loop alone adds up to half a tick per link.
 
 ## 5. Pitfalls
+- **The window gap.** Between two screens of one interaction (trade main → confirm, duel rules → confirm), the client
+  shows no window for a frame. Code that sends an op when no window is up (re-request, re-challenge) fires in that
+  frame and cancels the interaction. Guard every such op with "a window was up in the last ~1.5–2.5 s". Hit twice on
+  2026-11-15: crafter mule trades all killed (RC stalled), and duels reopened their rules screen up to 131 times
+  (setup 5 min → 1–11 s after the guard). Instrument a new interaction with counts of screen entries per cycle; a
+  count above 1 is this bug.
 - A dropped op is silent: no message, nothing. Only the trace shows it (a `c.req` with no window after it).
 - `p_delay` arithmetic is off by one if you count from the frame where you *sent* the click. Count from the frame
   where its effect (xp) appears.
