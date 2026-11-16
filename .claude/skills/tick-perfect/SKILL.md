@@ -5,9 +5,11 @@ description: Analyze and minimize the server ticks any bot interaction takes (tr
 
 # Tick-perfect bot interactions
 
-**Priority rule (user, 2026-11-15): consistency beats tick-perfectness.** First make the interaction unable to
-cancel or wedge itself: one op per side, guarded retries, watchdogs. Then trim ticks, and drop any trim that adds a
-failure mode. A cycle that is a tick slower but never fails wins.
+**Priority rule (user, 2026-11-15): tick-perfect first try, slow and safe fallback.** Keep the primary path
+tick-exact. Every retry, re-request or recovery must be slower and guarded: it waits until the interaction is clearly
+dead (no window for several ticks, a timeout, an explicit refusal) and never fires on a tick-perfect timer. Today's
+outages were fast fallbacks firing while the first attempt was still alive (the window gap below). If a trim can only
+work by making the fallback fast, consistency wins.
 
 The server runs one tick every 600 ms. Every bot interaction is a chain of packets, and each link can cost a whole
 tick. The method: **derive the minimum from the engine, measure the real timeline per tick, close the gap one link at
