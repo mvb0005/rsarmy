@@ -5,6 +5,10 @@ description: Analyze and minimize the server ticks any bot interaction takes (tr
 
 # Tick-perfect bot interactions
 
+**Priority rule (user, 2026-11-15): consistency beats tick-perfectness.** First make the interaction unable to
+cancel or wedge itself: one op per side, guarded retries, watchdogs. Then trim ticks, and drop any trim that adds a
+failure mode. A cycle that is a tick slower but never fails wins.
+
 The server runs one tick every 600 ms. Every bot interaction is a chain of packets, and each link can cost a whole
 tick. The method: **derive the minimum from the engine, measure the real timeline per tick, close the gap one link at
 a time, and rate every interaction so regressions show up.** Worked example (2026-11-15): crafter trade cycle 13–15 → 8 ticks
