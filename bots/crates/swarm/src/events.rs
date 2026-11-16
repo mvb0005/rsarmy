@@ -63,6 +63,8 @@ pub struct EventCtl {
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
     in_maze: bool,
+    /// the xp lamp refused Runecraft (no Rune Mysteries): pick Mining
+    lamp_no_rc: bool,
     fled: Option<Instant>,
     mime_emote: Option<usize>,
     mime_anim_n: u32,
@@ -106,9 +108,12 @@ impl EventCtl {
         let done = |s: &mut Self| { s.house_last = Some(Instant::now()); 2 };
         // genie lamp: the xplamp interface is open → pick the skill, then confirm
         if w.main_if == Some(IF_XPLAMP) {
-            let skill = if crafter { XPLAMP_RUNECRAFT } else { XPLAMP_MINING };
-            out.if_button(skill); out.if_button(XPLAMP_CONFIRM);
-            self.log.push(format!("genie lamp: xp into {}", if crafter { "Runecraft" } else { "Mining" }));
+            // the lamp refuses Runecraft without Rune Mysteries (xplamp.rs2), and a crafter on a talisman may never
+            // have done it: Runelord looped on the refusal until the session timed out (2026-11-15) → Mining instead
+            if w.recent.iter().any(|(_, m)| m.contains("Rune Mysteries quest to choose")) { self.lamp_no_rc = true; }
+            let rc = crafter && !self.lamp_no_rc;
+            out.if_button(if rc { XPLAMP_RUNECRAFT } else { XPLAMP_MINING }); out.if_button(XPLAMP_CONFIRM);
+            self.log.push(format!("genie lamp: xp into {}", if rc { "Runecraft" } else { "Mining" }));
             return done(self);
         }
         if w.main_if.is_some() { return 0; }
