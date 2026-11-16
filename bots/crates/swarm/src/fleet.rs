@@ -184,12 +184,15 @@ fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
 
 /// Walk to `dest`: on arrival nothing; else the candidate route we're closest to (within 25 tiles of a waypoint), or
 /// a plain walk when close. None = lost (no route near us).
-fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String]) -> Option<Vec<Action>> {
-    if w.dist(dest.0, dest.1) <= 3 { return Some(vec![]); }
+fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String]) -> Option<Vec<Action>> { go_within(rt, w, dest, cands, 3) }
+
+/// `go` with an explicit arrival radius (Doric's house: 3 tiles can still be outside its wall)
+fn go_within(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
+    if w.dist(dest.0, dest.1) <= arrive { return Some(vec![]); }
     let best = cands.iter().filter_map(|c| near_route(rt, c, w).map(|d| (d, c))).filter(|(d, _)| *d <= 25).min_by_key(|(d, _)| *d);
     match best {
-        Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, 2)]),
-        None if w.dist(dest.0, dest.1) <= 40 => Some(vec![Action::WalkNear(dest.0, dest.1, 2)]),
+        Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
+        None if w.dist(dest.0, dest.1) <= 40 => Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
         None => None,
     }
 }
@@ -224,7 +227,7 @@ pub fn plan(m: &FMember, w: &World, rt: &Routes, s: &Sites, rot: &mut Rot, sh: &
         FJob::Quester => {
             let doric = (s.doric[0], s.doric[1]);
             if has_kit_ores(w) {
-                let Some(mut v) = go(rt, w, doric, &["f_qm_to_doric".into()]) else { return lost("Doric") };
+                let Some(mut v) = go_within(rt, w, doric, &["f_qm_to_doric".into()], 1) else { return lost("Doric") };
                 if !v.is_empty() { return v; }
                 // talk 1 starts the quest (or, if it's already started, takes the ores); talk 2 hands them over
                 v.extend([

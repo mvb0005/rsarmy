@@ -253,7 +253,8 @@ async fn main() -> Result<()> {
     let mut handles = vec![];
     let existing: Vec<String> = sh.lock().unwrap().roster.iter().map(|m| m.name.clone()).collect();
     let mut tick = 0u64;
-    let mut pending = existing;
+    // roster order: the Quartermaster, gatherers and questers log in first (pop takes from the back)
+    let mut pending: Vec<String> = existing.into_iter().rev().collect();
     loop {
         // one login per 1.5 s (fresh registrations bcrypt synchronously on the login server)
         if let Some(n) = pending.pop() { handles.push(spawn(n)); }

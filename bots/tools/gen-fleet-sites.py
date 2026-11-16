@@ -19,7 +19,7 @@ C = content()
 SPAWN = (3222, 3222)
 QM_SPOT = (2946, 3370)        # Falador west bank, in front of the booths (2945-2949, 3367)
 FAL_W_BOOTH = (2213, 2947, 3367)
-DORIC = (2951, 3449)          # Doric npc 284 stands at (2952,3451) inside his house north of Falador
+DORIC = (2951, 3450)          # inside Doric's house (doors 1530 at 2949,3450 west and 2952,3453 north); npc 284 at (2952,3451)
 RIM_MINE = (2979, 3240)       # Rimmington: copper x5, iron x6, tin x2, clay x2
 # route planning keeps out of these boxes (copied from gen-routes.mts AVOID; the generator applies them)
 AVOID = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327)]
