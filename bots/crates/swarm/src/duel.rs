@@ -311,7 +311,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     if let Some((pid, (x, z, _))) = target {
         // the engine drops an op on a player our client can't see (OpPlayerHandler: rsbuf.hasPlayer), and the post-duel
         // teleport scatters the lobby over ~25 tiles: walk toward the partner first, challenge once it's close
-        if throttle(&c.last_op, 1800) {
+        // never in the frame between the rule and confirm screens (no window up for a tick): a challenge sent there
+        // cancelled the duel and reopened the rules, up to 131 times per duel (2026-11-15). Same bug as the crafter's trade gap.
+        let window_gap = c.window_at.is_some_and(|t| t.elapsed().as_millis() < 2500);
+        if !window_gap && throttle(&c.last_op, 1800) {
             if w.dist(x, z) > 8 { out.move_click(x, z, false); } else { out.op_player(1, pid); c.msg_seq = w.msg_seq; }
             c.last_op = Some(Instant::now());
         }
