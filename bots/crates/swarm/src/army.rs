@@ -1438,10 +1438,14 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     // (counts every rune kind: after a switch the old site's stack rides out with the first mule)
     let mule = desk == Desk::Crafter && site::RUNES.iter().map(|r| w.inv.count(*r) + w.trade_mine.count(*r)).sum::<u32>() >= MULE_AT && partner_ferry;
     let tal = site().talisman;
+    // the old site's runes go out on the very next ferry, whatever the amount: a second rune stack takes the slot the
+    // 27th essence needs (after the body switch Runelord held 37k air runes + body runes → every load bounced)
+    let old_rune = desk == Desk::Crafter && partner_ferry && site::RUNES.iter().any(|r| *r != site().rune && w.inv.count(*r) + w.trade_mine.count(*r) > 0);
     // a borrowed talisman rides back out with the next ferry, which returns it to the donor at the ruins
     let pass_tal = desk == Desk::Crafter && s.talisman_debt.is_some() && partner_ferry && w.inv.count(tal) + w.trade_mine.count(tal) > 0;
     drop(s);
-    let give: Vec<u16> = [(mule && w.has(AIR_RUNE), AIR_RUNE), (mule && w.has(BODY_RUNE), BODY_RUNE), (pass_tal, tal)].iter().filter(|(on, o)| *on && w.trade_mine.count(*o) == 0).map(|(_, o)| *o).collect();
+    let give: Vec<u16> = site::RUNES.iter().map(|r| ((mule || (old_rune && *r != site().rune)) && w.has(*r), *r)).chain([(pass_tal, tal)])
+        .collect::<Vec<_>>().iter().filter(|(on, o)| *on && w.trade_mine.count(*o) == 0).map(|(_, o)| *o).collect();
     match w.main_if {
         Some(IF_TRADEMAIN) if !give.is_empty() => {
             // hand over first; accept once it shows in our offer (an offer change resets both accepts)
