@@ -32,7 +32,7 @@ pub struct Site {
     pub bank_to_varrock: &'static str,
 }
 
-pub const AIR: Site = Site {
+pub static AIR: Site = Site {
     name: "air", talisman: AIR_TALISMAN, rune: AIR_RUNE, region: Region::AirAltar,
     ruins: LOC_AIR_RUINS, altar: LOC_AIR_ALTAR, portal: LOC_AIR_EXIT_PORTAL,
     crafter_spot: (2842, 4833), outside: (2983, 3288),
@@ -43,7 +43,7 @@ pub const AIR: Site = Site {
 };
 
 /// Body: ruins 2457 south of Edgeville, temple arrival (2523,4838), exit portal lands (3050,3442) (runecraft.dbrow).
-pub const BODY: Site = Site {
+pub static BODY: Site = Site {
     name: "body", talisman: BODY_TALISMAN, rune: BODY_RUNE, region: Region::BodyAltar,
     ruins: (2457, 3052, 3444), altar: (2483, 2524, 4831), portal: (2470, 2523, 4825),
     crafter_spot: (2523, 4833), outside: (3050, 3442),
@@ -53,7 +53,8 @@ pub const BODY: Site = Site {
     varrock_to_bank: "varrock_bank_to_edgeville_bank", bank_to_varrock: "edgeville_bank_to_varrock_bank",
 };
 
-pub const ALL: [&Site; 2] = [&AIR, &BODY];
+// statics, not consts: identity (std::ptr::eq) tells the sites apart, and a const is a fresh copy at every use
+pub static ALL: [&Site; 2] = [&AIR, &BODY];
 /// every rune a crafter may hold: keep-lists never drop either (the crafter carries up to MULE_AT of the old one)
 pub const RUNES: [u16; 2] = [AIR_RUNE, BODY_RUNE];
 pub const TALISMANS: [u16; 2] = [AIR_TALISMAN, BODY_TALISMAN];
