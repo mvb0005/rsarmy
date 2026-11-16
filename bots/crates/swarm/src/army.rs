@@ -547,6 +547,23 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         ]);
         v
     };
+    if m.job == Job::Duelist && crate::guards::on() {
+        // guard pack: walk to the Falador camp (a running duel finishes first; duel::tick drives the camp).
+        // At the camp, bank everything but food, coins, talismans and weapons first (user, 2026-11-15): the Falador
+        // west bank is ~15 tiles south (booths 2945-2949,3367).
+        let junk: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !crate::guards::KEEP.contains(o)).collect(); v.sort(); v.dedup(); v };
+        let near_bank = w.dist(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1) <= 25;
+        // bank on arrival, then whenever loot (bones, drops) fills the inventory
+        if !junk.is_empty() && (w.free_slots() < 3 || !crate::guards::banked(&m.name)) && region == Region::Surface && (crate::guards::in_camp(w) || near_bank) {
+            return vec![Action::WalkNear(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1, 1),
+                Action::BankOps { booth: crate::guards::WEST_BOOTH, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }];
+        }
+        if crate::guards::in_camp(w) || crate::duel::in_fight_arena(w) || region != Region::Surface || crate::guards::holding(&m.name)
+            || (crate::duel::in_duel_area(w) && !crate::guards::released(&m.name)) { return vec![]; }
+        for r in ["duel_lobby_to_fal_guards", "spawn_to_fal_guards", "tower_to_fal_guards"] { if on_route(rt, r, w, 25) { return vec![Action::Route(r.into())]; } }
+        let mut v = to_tower(w, rt); v.push(Action::Route("tower_to_fal_guards".into()));
+        return v;
+    }
     if m.job == Job::Duelist {
         if crate::duel::in_duel_area(w) || region != Region::Surface { return vec![]; }
         if on_route(rt, "spawn_to_duel_lobby", w, 25) { return vec![Action::Route("spawn_to_duel_lobby".into())]; }
