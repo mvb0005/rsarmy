@@ -79,6 +79,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         match keep {
             Some((nid, _)) => { if visible(nid) { s.duel.guard_target = Some((nid, Instant::now())); } Some(nid) }
             None => {
+                // the old target is gone (dead, or out of everyone's sight): count a kill
+                if s.duel.guard_target.is_some() {
+                    s.duel.kills += 1; s.duel.kill_times.push_back(Instant::now());
+                    while s.duel.kill_times.len() > 500 { s.duel.kill_times.pop_front(); }
+                }
                 let pick = w.npcs.list.iter().filter(|n| n.ntype == NPC_GUARD && in_zone(n.x, n.z))
                     .min_by_key(|n| (n.x - CAMP.0).abs().max((n.z - CAMP.1).abs())).map(|n| n.nid);
                 s.duel.guard_target = pick.map(|n| (n, Instant::now()));

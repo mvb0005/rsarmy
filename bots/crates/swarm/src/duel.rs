@@ -82,6 +82,10 @@ pub struct DuelBoard {
     pub talismans: u64,
     /// guard pack: the shared moment for the first attack on a new target (all on one tick)
     pub attack_at: Option<Instant>,
+    /// guard pack: kills (a shared target that vanished), recent kill times, current hitpoints per fighter
+    pub kills: u64,
+    pub kill_times: VecDeque<Instant>,
+    pub hp_now: HashMap<String, u8>,
 }
 
 impl DuelBoard {
@@ -110,13 +114,21 @@ impl DuelBoard {
     }
     pub fn json(&self) -> serde_json::Value {
         let n = self.done.len().max(1) as f32;
-        let mut bots: Vec<_> = self.stats.iter().map(|(k, v)| serde_json::json!({"name": k, "att": v.0, "str": v.1, "def": v.2, "hp": v.3, "xp": v.4})).collect();
+        let mut bots: Vec<_> = self.stats.iter().map(|(k, v)| serde_json::json!({"name": k, "att": v.0, "str": v.1, "def": v.2, "hp": v.3, "xp": v.4,
+            "hp_now": self.hp_now.get(k).copied().unwrap_or(v.3), "gained": v.4.saturating_sub(self.base.get(k).copied().unwrap_or(v.4))})).collect();
         bots.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        // fleet combat xp per minute, last 30 minutes (from the 10 s samples)
+        let at = |t: u64| self.samples.iter().rev().find(|(ts, _)| *ts <= t).map(|s| s.1);
+        let now = self.samples.back().map(|s| s.0).unwrap_or(0);
+        let per_min: Vec<u64> = (0..30u64).rev().map(|i| match (at(now.saturating_sub((i + 1) * 60)), at(now.saturating_sub(i * 60))) { (Some(a), Some(b)) => b.saturating_sub(a), _ => 0 }).collect();
+        let kills_10m = self.kill_times.iter().filter(|t| t.elapsed().as_secs() < 600).count();
         serde_json::json!({
             "duels": self.duels, "pairs": self.pairs.len() / 2,
             "mode": if crate::guards::on() { "guards" } else { "duel" }, "talismans": self.talismans,
             "avg_setup_s": self.done.iter().map(|d| d.2).sum::<f32>() / n, "avg_fight_s": self.done.iter().map(|d| d.3).sum::<f32>() / n,
             "xph_fleet_10m": self.xp_rate(600).round(), "xph_fleet_60m": self.xp_rate(3600).round(),
+            "kills": self.kills, "kills_10m": kills_10m, "target": self.guard_target.map(|t| t.0),
+            "xp_per_min_30": per_min,
             "bots": bots,
         })
     }
@@ -203,6 +215,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         let mut s = sh.lock().unwrap();
         s.duel.stats.insert(name.to_string(), (att, str_, def, hp, xp));
         s.duel.base.entry(name.to_string()).or_insert(xp);
+        if let Some(h) = w.stats.get(&HITPOINTS) { s.duel.hp_now.insert(name.to_string(), h.1); }
         let now = crate::army::epoch();
         if s.duel.samples.back().is_none_or(|b| now >= b.0 + 10) {
             let tot = s.duel.stats.iter().map(|(n, v)| v.4.saturating_sub(s.duel.base.get(n).copied().unwrap_or(v.4))).sum();

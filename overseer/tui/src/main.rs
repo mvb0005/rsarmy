@@ -3,6 +3,7 @@
 //!   rsarmy-tui                 run interactively
 //!   rsarmy-tui --dump [WxH]    render one frame (after ~3s of probing) to stdout, plain text
 
+mod combat;
 mod md;
 mod probes;
 mod rcarmy;
@@ -35,6 +36,8 @@ struct App {
     flash: Option<(Instant, String)>,
     rc: rcarmy::RcView,
     rc_mode: bool,
+    combat: combat::CombatView,
+    combat_mode: bool,
     reloader: reload::Reloader,
     reload_msg: Option<String>,
 }
@@ -72,6 +75,8 @@ fn main() -> std::io::Result<()> {
         flash: None,
         rc: rcarmy::RcView::new(&root),
         rc_mode: args.iter().any(|a| a == "--rc"),
+        combat: combat::CombatView::new(&root),
+        combat_mode: args.iter().any(|a| a == "--combat"),
         reloader: reload::Reloader::new(&root),
         reload_msg: None,
     };
@@ -100,6 +105,7 @@ fn main() -> std::io::Result<()> {
         std::thread::sleep(Duration::from_secs(wait));
         app.tick_showcase();
         app.rc.refresh();
+        app.combat.refresh();
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("test backend");
         term.draw(|f| draw(f, &mut app)).expect("draw");
         let buf = term.backend().buffer().clone();
@@ -127,6 +133,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
         if let Some(exe) = app.reloader.poll() {
             let mut a: Vec<String> = Vec::new();
             if app.rc_mode { a.push("--rc".into()); }
+            if app.combat_mode { a.push("--combat".into()); }
             if let Some(c) = app.show.cards.get(app.sel) { a.extend(["--card".into(), c.slug.clone()]); }
             a.extend(["--rc-sel".into(), app.rc.sel.to_string(), "--scroll".into(), app.scroll.to_string()]);
             if !app.follow { a.push("--no-follow".into()); }
@@ -143,6 +150,7 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
         if last_scan.elapsed() >= Duration::from_millis(500) {
             dirty |= app.tick_showcase();
             dirty |= app.rc.refresh();
+            dirty |= app.combat.refresh();
             last_scan = Instant::now();
         }
         if dirty || last_draw.elapsed() >= Duration::from_secs(1) {
@@ -155,6 +163,15 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
                 Event::Key(k) if k.kind == KeyEventKind::Press => {
                     dirty = true;
                     let n = app.show.cards.len();
+                    if app.combat_mode {
+                        match k.code {
+                            KeyCode::Char('c') if !k.modifiers.contains(KeyModifiers::CONTROL) => { app.combat_mode = false; continue; }
+                            KeyCode::Char(c @ ('j' | 'k' | 'm')) => { app.combat.key(c); continue; }
+                            KeyCode::Down => { app.combat.key('j'); continue; }
+                            KeyCode::Up => { app.combat.key('k'); continue; }
+                            _ => {}
+                        }
+                    }
                     if app.rc_mode {
                         match k.code {
                             KeyCode::Char('r') => { app.rc_mode = false; continue; }
@@ -165,7 +182,8 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
                         }
                     }
                     match k.code {
-                        KeyCode::Char('r') => app.rc_mode = true,
+                        KeyCode::Char('r') => { app.rc_mode = true; app.combat_mode = false; }
+                        KeyCode::Char('c') if !k.modifiers.contains(KeyModifiers::CONTROL) => { app.combat_mode = true; app.rc_mode = false; }
                         KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
                         KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
                         KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab if n > 0 => {
@@ -277,6 +295,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     draw_footer(f, rows[2], app);
 
     let body = rows[1];
+    if app.combat_mode {
+        app.combat.draw(f, body);
+        return;
+    }
     if app.rc_mode {
         app.rc.draw(f, body);
         return;
@@ -583,7 +605,7 @@ fn draw_ticker(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
-    let mut s = vec![dim(if app.rc_mode { " RC ARMY  j/k select  p pause/resume  +/- runners  r back  q quit" } else { " ←/→ card  j/k scroll  f follow  z zoom  r RC army  q quit" })];
+    let mut s = vec![dim(if app.combat_mode { " COMBAT  j/k select  m duel/guards  c back  q quit" } else if app.rc_mode { " RC ARMY  j/k select  p pause/resume  +/- runners  r back  q quit" } else { " ←/→ card  j/k scroll  f follow  z zoom  r RC army  c combat  q quit" })];
     if let Some((t, msg)) = &app.flash {
         if t.elapsed() < Duration::from_secs(4) {
             s.push(Span::raw("   "));
