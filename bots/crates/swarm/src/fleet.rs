@@ -90,6 +90,8 @@ pub struct FleetState {
     pub size: usize, pub gatherers: usize, pub questers: usize,
     /// resource locs a bot got "I can't reach that!" on (behind a fence): skipped fleet-wide
     pub unreachable: std::collections::HashSet<(u16, i32, i32)>,
+    /// deaths since start, keyed "<site or job> / <nearest npc type or ?>"
+    pub deaths: HashMap<String, u64>,
 }
 
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
@@ -188,7 +190,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "target": { "size": f.size, "gatherers": f.gatherers, "questers": f.questers },
         "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
-        "gather_xp_total": xp, "bots": bots })
+        "gather_xp_total": xp, "deaths": f.deaths, "bots": bots })
 }
 
 // ---------------------------------------------------------------- planning
@@ -523,7 +525,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if matches!(m.job, Job::Quester | Job::Gatherer) && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 6 && (msg.contains("busy") || msg.contains("declin") || msg.contains("trade") || msg.contains("reach")) {
             sh.lock().unwrap().event(format!("{name} (at the desk): \"{msg}\" (main {:?} chat {:?} pos {:?})", w.main_if, w.chat, w.pos()));
         }
-        if msg.contains("Oh dear, you are dead") { sh.lock().unwrap().event(format!("{name}: DIED near {:?}", w.pos())); }
+        // the server says "Oh dear you are dead!" (no comma)
+        if msg.contains("you are dead") {
+            let killer = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), w.dist(n.x, n.z))).map(|n| n.ntype);
+            let key = format!("{} / {}", m.site.clone().unwrap_or_else(|| format!("{:?}", m.job)), killer.map(|k| k.to_string()).unwrap_or_else(|| "?".into()));
+            let mut s = sh.lock().unwrap();
+            *s.fleet.deaths.entry(key).or_default() += 1;
+            s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?})", w.pos(), m.job, m.site));
+        }
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
             if let Some(Action::OpLoc { id, x, z, .. }) = exec.current.clone() {

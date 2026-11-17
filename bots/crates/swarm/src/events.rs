@@ -21,8 +21,13 @@ pub const NPC_PLANT: u16 = 407;
 pub const OBJ_TRIFFID_FRUIT: u16 = 464;
 pub const NPC_GOLEMS: [u16; 6] = [413, 414, 415, 416, 417, 418];
 pub const NPC_MIME: u16 = 1056;
+/// skill-event guardians that attack their target, scaled to its combat level (content: macro events/configs/antimacro.npc;
+/// level-1 versions: 20-25 hp, attack/strength 9 — they kill a level-3 bot). Only the target can fight them
+/// ("It's not after you.", player_combat.rs2), so the counter is to walk off: they leash at maxrange 5 and despawn.
+/// 391-396 river troll (fishing), 419-424 zombie, 438-443 tree spirit (woodcutting); golems (mining) above.
+pub const NPC_GUARDIANS: [u16; 18] = [391, 392, 393, 394, 395, 396, 419, 420, 421, 422, 423, 424, 438, 439, 440, 441, 442, 443];
 /// every random-event npc (their owner is tracked fleet-wide: army::events_observe)
-pub fn is_event_npc(t: u16) -> bool { [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF, NPC_SWARM, NPC_MIME].contains(&t) || NPC_TRIFFIDS.contains(&t) || NPC_GOLEMS.contains(&t) }
+pub fn is_event_npc(t: u16) -> bool { [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF, NPC_SWARM, NPC_MIME].contains(&t) || NPC_TRIFFIDS.contains(&t) || NPC_GOLEMS.contains(&t) || NPC_GUARDIANS.contains(&t) }
 pub const IF_MIME_EMOTES: u16 = 6543;
 /// mime npc anims in content order (macro_event_mime.rs2 %npc_int 0..7) → button macro_mime_emotes:com_(2+i)
 pub const MIME_ANIMS: [u16; 8] = [860, 857, 861, 866, 1130, 1129, 1128, 1131];
@@ -170,7 +175,7 @@ impl EventCtl {
         // only when it is after *us* (face-entity = our slot): a random-event npc targets one player, and at a busy bank
         // "anything within 3 tiles" scattered ~60 bots for one triffid. No target known yet: only when adjacent.
         let mine = w.pid.map(|p| p + 32768);
-        let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype))
+        let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype) || NPC_GUARDIANS.contains(&n.ntype))
             && w.dist(n.x, n.z) <= 3 && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
         if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
