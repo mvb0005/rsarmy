@@ -6,6 +6,7 @@ pub mod duel;
 pub mod guards;
 pub mod recovery;
 pub mod events;
+pub mod farm;
 pub mod exec;
 pub mod fleet;
 pub mod ids;

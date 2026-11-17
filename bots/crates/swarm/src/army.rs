@@ -27,7 +27,8 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** mines at Rimmington, notes the ore, trades it to the Quartermaster */ Gatherer,
     /** takes a kit, does Doric's Quest, then gets a site */ Quester,
     /** interim jobs over many small sites (bots/data/fleet-sites.json); Digger = drop-mining, never the RC Miner */
-    Woodcutter, Digger, Fisher }
+    Woodcutter, Digger, Fisher,
+    /** farm mode (farm.rs): holds the hide desk in the Lumbridge cow field, walks full loads to the Draynor bank */ HideRunner }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -80,10 +81,11 @@ pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty
     /** Varrock east bank: the collecting courier takes miners' notes */ Varrock,
     /** Falador east bank: the arriving courier hands its notes to the Falador courier */ Courier,
     /** body runes (docs/BODY.md): Falador west bank, every fighter hands its noted body talismans to the collector */ Collect,
-    /** body runes: Falador east bank, the collector hands one noted body talisman to a BankFerry (who banks it) */ Stage }
+    /** body runes: Falador east bank, the collector hands one noted body talisman to a BankFerry (who banks it) */ Stage,
+    /** farm mode (farm.rs): Lumbridge cow field, cow fighters hand their hides to the hide runner */ Hides }
 
 /// what a desk's partners hand over
-pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => site().talisman, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, _ => ESSENCE } }
+pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => site().talisman, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, Desk::Hides => crate::farm::COW_HIDE, _ => ESSENCE } }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -251,6 +253,8 @@ pub struct Shared {
     /// body talismans (body.rs): fighters → collector at Falador west; collector → BankFerries at Falador east
     pub collect_q: TradeQ,
     pub stage_q: TradeQ,
+    /// farm mode: cow fighters → hide runner (farm.rs)
+    pub hides_q: TradeQ,
     /// account renames still to do (old → new) and the one in progress (logging out since)
     pub rename_q: VecDeque<(String, String)>,
     /// fleet-wide random events: event npc nid (server-global) → who it belongs to (events_observe)
@@ -302,9 +306,9 @@ impl Shared {
     }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
     pub fn ferry(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Ferry) }
-    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q, Desk::Collect => &mut self.collect_q, Desk::Stage => &mut self.stage_q } }
+    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q, Desk::Collect => &mut self.collect_q, Desk::Stage => &mut self.stage_q, Desk::Hides => &mut self.hides_q } }
     pub fn desk_owner(&self, d: Desk) -> Option<String> {
-        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone(), Desk::Collect => crate::body::collector(), Desk::Stage => crate::body::stage_owner() }
+        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone(), Desk::Collect => crate::body::collector(), Desk::Stage => crate::body::stage_owner(), Desk::Hides => crate::farm::desk_owner() }
     }
     pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
@@ -463,7 +467,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -502,7 +506,7 @@ fn chrono_hms() -> String { let s = epoch() % 86400; format!("{:02}:{:02}:{:02}"
 fn nearest(points: &[(i32, i32)], w: &World) -> (i32, i32) { *points.iter().min_by_key(|(x, z)| w.dist(*x, *z)).unwrap() }
 
 const TOWER_OUT: (i32, i32) = (3105, 3162); // ladder-room tile: basement ladder arrival + laddertop approach
-const SPAWN: (i32, i32) = (3222, 3222);
+pub const SPAWN: (i32, i32) = (3222, 3222);
 const RUINS_OUTSIDE: (i32, i32) = (2983, 3288);
 pub const CRAFTER_SPOT: (i32, i32) = (2842, 4833); // engine-verified approach tile of the air altar
 
@@ -592,6 +596,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         ]);
         v
     };
+    // farm mode (farm.rs): fighters walk to their pen (banking the guard loot on the way out); hide runners loop desk ↔ Draynor
+    if m.job == Job::HideRunner { return crate::farm::runner_plan(w, rt); }
+    if m.job == Job::Duelist && crate::farm::on() {
+        if let Some(v) = crate::body::fighter_plan(&m.name, w) { return v; }
+        return crate::farm::fighter_plan(&m.name, w, rt);
+    }
     if m.job == Job::Duelist && crate::guards::on() {
         // body talismans on the move (body.rs): bank → notes → collector, ahead of fighting
         if let Some(v) = crate::body::fighter_plan(&m.name, w) { return v; }
@@ -712,7 +722,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
@@ -1414,6 +1424,7 @@ pub fn ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Ar
 
 /// Receiving side of a trade (crafter in the altar, ferry at the ruins): pick the next queued partner who is here,
 /// answer their request once, accept both screens.
+pub fn desk_tick_pub(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) { desk_tick(w, out, sh, tc, desk) }
 fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
     let mut s = sh.lock().unwrap();
     let here = |l: &Live| match desk {
@@ -1425,6 +1436,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Desk::Courier => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
         Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
         Desk::Collect => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - crate::guards::WEST_BANK.0).abs().max((z - crate::guards::WEST_BANK.1).abs()) <= 4),
+        Desk::Hides => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| crate::farm::COWS.contains(x, z)),
     };
     if s.desk(desk).current.is_none() {
         while let Some(n) = s.desk(desk).queue.pop_front() {
@@ -1574,7 +1586,7 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
         let (tq, to) = { let q = s.desk(desk); (q.t_req.take(), q.t_open.take()) };
         let phases = format!("req {} open {}", tq.map(|t| format!("{t:.1}")).unwrap_or("-".into()), to.map(|t| format!("{t:.1}")).unwrap_or("-".into()));
-        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier", Desk::Collect => "talisman collector", Desk::Stage => "ferry (body talisman)" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", Desk::Collect | Desk::Stage => "body talisman notes", _ => "essence" }));
+        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier", Desk::Collect => "talisman collector", Desk::Stage => "ferry (body talisman)", Desk::Hides => "hide runner" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", Desk::Collect | Desk::Stage => "body talisman notes", Desk::Hides => "cow hides", _ => "essence" }));
     }
 }
 

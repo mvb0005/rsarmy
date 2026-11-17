@@ -200,7 +200,18 @@ const ROUTES: Record<string, [number, P, P]> = {
     body_exit_to_tower_ladder: [0, [3050, 3442], [3105, 3162]],
     // cutover from air: ferries/couriers at Falador east, the crafter from the air exit portal
     falador_bank_to_edgeville_bank: [0, [3013, 3356], [3094, 3491]],
-    air_exit_to_body_ruins: [0, [2983, 3288], [3050, 3442]]
+    air_exit_to_body_ruins: [0, [2983, 3288], [3050, 3442]],
+    // farm (farm.rs, user 2026-11-17): the combat family splits over the Lumbridge east cow field (10 cows, 3242-3264,
+    // 3255-3298) and the Lumbridge farm chickens (9, 3225-3235, 3297-3300); hide runners bank at Draynor (no Lumbridge bank in 274)
+    spawn_to_cows: [0, [3222, 3222], [3253, 3280]],
+    spawn_to_chickens: [0, [3222, 3222], [3230, 3298]],
+    tower_to_cows: [0, [3105, 3162], [3253, 3280]],
+    tower_to_chickens: [0, [3105, 3162], [3230, 3298]],
+    fal_west_bank_to_cows: [0, [2946, 3368], [3253, 3280]],
+    fal_west_bank_to_chickens: [0, [2946, 3368], [3230, 3298]],
+    varrock_bank_to_cows: [0, [3253, 3420], [3253, 3280]],
+    cows_to_draynor_bank: [0, [3253, 3280], [3093, 3243]],
+    draynor_bank_to_cows: [0, [3093, 3243], [3253, 3280]]
 };
 
 // ROUTE_SET=fleet: the fleet's routes (bots/data/fleet-routes-def.json from gen-fleet-sites.py) → fleet-routes.json
