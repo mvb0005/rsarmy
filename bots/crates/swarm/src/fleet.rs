@@ -112,6 +112,8 @@ pub struct FleetState {
     /// cooks scale with demand between `cooks` (control, the floor) and `cooks_max`: cook_target is today's number
     pub cooks_max: usize, pub cook_target: usize, pub loads_turned_away: u64,
     cook_check: Option<(Instant, u64, u32)>,
+    /// cooks holding cooked fish left over from their last trade (the fisher had less room): dropped once, before cooking
+    pub cook_leftover: std::collections::HashSet<String>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
     pub fish_line: VecDeque<String>,
     /// per bot: (woodcutting, fishing, mining, cooking, thieving) levels and xp
@@ -510,8 +512,13 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // stand at our range/fire; cook what we were traded (one fish per use), drop the food, back to the desk
             let Some(st) = cook_station(&sh.lock().unwrap(), &m.name) else { return vec![] };
             let [id, x, z] = st;
-            // cooked fish left over from a trade (the fisher had less room than our whole load): drop them first
-            if RAW_FISH.iter().any(|o| w.has(*o)) && COOKED_FISH.iter().any(|o| w.has(*o)) { return vec![Action::Drop { keep: RAW_FISH.to_vec() }]; }
+            // cooked fish left over from a trade (the fisher had less room than our whole load): drop them once,
+            // before cooking. Flagged when the trade is booked: holding raw + cooked is also every cook mid-load
+            // (the first version dropped after every fish, 2026-11-17)
+            if sh.lock().unwrap().fleet.cook_leftover.contains(&m.name) {
+                if COOKED_FISH.iter().any(|o| w.has(*o)) { return vec![Action::Drop { keep: RAW_FISH.to_vec() }]; }
+                sh.lock().unwrap().fleet.cook_leftover.remove(&m.name);
+            }
             if let Some(raw) = RAW_FISH.into_iter().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
@@ -867,7 +874,9 @@ fn cook_book(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
     let d = s.fleet.cook_desks.entry(name.into()).or_default();
     d.done_at = None; let p = d.current.take().unwrap_or_default();
     s.fleet.fish_in += got as u64;
-    s.event(format!("fish desk: {name} ← {got} raw fish from {p}"));
+    let left: u32 = COOKED_FISH.iter().map(|o| w.inv.count(*o)).sum();
+    if left > 0 { s.fleet.cook_leftover.insert(name.to_string()); }
+    s.event(format!("fish desk: {name} ← {got} raw fish from {p}{}", if left > 0 { format!(" ({left} cooked left over)") } else { String::new() }));
 }
 
 /// A cook at its station with nothing to cook: take the next fisher in its line, answer its request, accept the fish.
