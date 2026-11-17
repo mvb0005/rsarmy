@@ -515,10 +515,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // cooked fish left over from a trade (the fisher had less room than our whole load): drop them once,
             // before cooking. Flagged when the trade is booked: holding raw + cooked is also every cook mid-load
             // (the first version dropped after every fish, 2026-11-17)
-            if sh.lock().unwrap().fleet.cook_leftover.contains(&m.name) {
-                if COOKED_FISH.iter().any(|o| w.has(*o)) { return vec![Action::Drop { keep: RAW_FISH.to_vec() }]; }
-                sh.lock().unwrap().fleet.cook_leftover.remove(&m.name);
-            }
+            // The drops ride along with the cook clicks (think: one drop sent with each use, drop first): the server
+            // ignores both while the cook is mid-cook, so a separate Drop step cost ticks and a same-tick drop is free.
+            if !COOKED_FISH.iter().any(|o| w.has(*o)) { sh.lock().unwrap().fleet.cook_leftover.remove(&m.name); }
             if let Some(raw) = RAW_FISH.into_iter().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
@@ -1097,6 +1096,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         }
         Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; }
         _ => {}
+    }
+    // a cook's leftover cooked fish: one drop per think while it's cooking, in the same flush as exec's use click. The
+    // engine runs a drop as it reads the packet (OpHeldHandler) and the cook later in the tick (player processing), so
+    // both land on one tick; mid-cook the server ignores both (player.delayed) and the drop is resent after 1.2 s
+    // (user, 2026-11-17: "can we drop and cook on the same tick?")
+    if m.job == Job::Cook && !in_trade(w) && exec.label().starts_with("use") && sh.lock().unwrap().fleet.cook_leftover.contains(name) {
+        ss.food_drops.retain(|(_, t)| t.elapsed() < Duration::from_millis(1200));
+        let slot = w.inv.slots.iter().enumerate().find_map(|(i, x)| match x { Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) => Some((i, *o)), _ => None });
+        if let Some((i, o)) = slot { out.drop_slot(o, i); ss.food_drops.push((i, Instant::now())); }
     }
     // a fisher drops the food a cook handed back while it walks back to fishing (user, 2026-11-17): up to 3 drops a
     // tick (the engine reads 5 user packets a tick), alongside the walk, never in a trade or at the desk
