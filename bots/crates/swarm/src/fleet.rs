@@ -53,8 +53,6 @@ pub const STAT_THIEVING: u8 = 17;
 pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
 pub const KEEP: [u16; 5] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS];
-/// Wizards' Tower ladder room: where recovery (swarm::recovery) brings teleported bots
-const TOWER: (i32, i32) = (3105, 3162);
 
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
@@ -301,7 +299,8 @@ fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -
     match best {
         Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
         None if w.dist(dest.0, dest.1) <= 40 => Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
-        None if w.dist(TOWER.0, TOWER.1) > 2 => { let v = crate::army::to_tower(w, rt); if v.is_empty() { None } else { Some(v) } }
+        // nothing within reach: the caller holds position and calls for help (it used to walk to the Wizards' Tower:
+        // Nils Tanner, a full fisher at Rimmington, set off for it when a death block closed the cook routes, 2026-11-17)
         None => None,
     }
 }
@@ -364,7 +363,14 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     }
     if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
     if region != Region::Surface { return vec![]; }
-    let lost = |what: &str| { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = format!("lost: no route toward {what}"); vec![] };
+    // no way on: hold here and call for help (never off to the tower; user 2026-11-17). The plan is empty, so the next
+    // think tries again: a blocked route that clears, or someone fixing it, gets the bot moving
+    let lost = |what: &str| {
+        let mut s = sh.lock().unwrap();
+        s.live.entry(m.name.clone()).or_default().state = format!("HELP: no route toward {what}");
+        if let Some(e) = crate::nav::help(&m.name, w.pos(), &format!("no route toward {what}")) { s.event(e); }
+        vec![]
+    };
     match m.job {
         Job::Quartermaster => to_qm(rt, w).unwrap_or_else(|| lost("the desk")),
         Job::Quester => {
@@ -895,7 +901,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // a thief's death is its heal (Job::Thief): counted apart, no event, never route danger
             if m.job == Job::Thief { *s.fleet.deaths.entry("thieving (death-heal)".into()).or_default() += 1; continue; }
             *s.fleet.deaths.entry(key).or_default() += 1;
-            if let Some(p) = w.pos() { crate::nav::death_at(p.0, p.1); }
+            // deaths at our own work site are random events (sites are kept clear of hostile spawns): they say nothing
+            // about the roads, and blocking routes out of the site stranded its workers (2026-11-17)
+            let at_work = m.site.as_deref().and_then(|n| sites().site(n)).is_some_and(|st| w.dist(st.center[0], st.center[1]) <= 15);
+            if let (Some(p), false) = (w.pos(), at_work) { crate::nav::death_at(p.0, p.1); }
             s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?})", w.pos(), m.job, m.site));
         }
         if msg.contains("can't reach") {

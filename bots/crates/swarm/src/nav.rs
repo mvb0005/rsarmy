@@ -37,6 +37,17 @@ const DEATH_FOR: Duration = Duration::from_secs(3600);
 static DEATHS: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 
 /// A bot died at (x, z): routes through here get avoided for an hour once it happens twice.
+/// A bot with no way on holds its position and calls for help instead of walking off (user, 2026-11-17: never run back
+/// to the Wizards' Tower when stuck). Returns the HELP event line at most once per 5 min per bot (the caller logs it).
+pub fn help(name: &str, pos: Option<(i32, i32, u8)>, why: &str) -> Option<String> {
+    static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let mut g = LAST.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(300)) { return None; }
+    m.insert(name.into(), Instant::now());
+    Some(format!("{name}: HELP stuck at {pos:?}: {why}; holding position"))
+}
+
 pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
 
 /// danger spawns bucketed by 32×32 for the risk sampler: (x, z, reach)
