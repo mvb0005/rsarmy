@@ -130,7 +130,7 @@ impl DuelBoard {
         let kills_10m = self.kill_times.iter().filter(|t| t.elapsed().as_secs() < 600).count();
         serde_json::json!({
             "duels": self.duels, "pairs": self.pairs.len() / 2,
-            "mode": if crate::guards::on() { "guards" } else { "duel" }, "talismans": self.talismans,
+            "mode": if crate::farm::on() { "farm" } else if crate::guards::on() { "guards" } else { "duel" }, "talismans": self.talismans,
             "avg_setup_s": self.done.iter().map(|d| d.2).sum::<f32>() / n, "avg_fight_s": self.done.iter().map(|d| d.3).sum::<f32>() / n,
             "xph_fleet_10m": self.xp_rate(600).round(), "xph_fleet_60m": self.xp_rate(3600).round(),
             "kills": self.kills, "kills_10m": kills_10m, "target": self.guard_target.map(|t| t.0),
@@ -236,6 +236,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         }
     }
     if xp != c.xp_seen.0 { c.xp_seen = (xp, Some(Instant::now())); }
+    // farm mode (farm.rs): finish a running duel first, then each fighter works its own npc in its Lumbridge pen
+    if crate::farm::on() && !in_fight_arena(w) {
+        sh.lock().unwrap().duel.unpair(name);
+        crate::guards::hold_off(name);
+        let weapon = wield(w, out, c);
+        let want = style_for(att, str_, weapon);
+        if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
+        let hp_now = w.stats.get(&HITPOINTS).map(|x| x.1).unwrap_or(hp);
+        return crate::farm::tick(name, w, out, c, hp_now, hp);
+    }
     // guard pack mode (guards.rs): finish a running duel first, then fight guards at the Falador camp
     if crate::guards::on() && !in_fight_arena(w) {
         sh.lock().unwrap().duel.unpair(name);
