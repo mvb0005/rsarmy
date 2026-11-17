@@ -83,6 +83,8 @@ static CLAIMS: LazyLock<Mutex<HashMap<u16, (String, Instant)>>> = LazyLock::new(
 pub static DESK_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 pub fn desk_owner() -> Option<String> { DESK_OWNER.lock().unwrap().clone() }
 /// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
+/// per fighter: the loot tile being tried, since when, and how many of the item we held then
+static LOOT_TRY: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant, u32)>>> = LazyLock::new(Default::default);
 static DBG: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
@@ -149,6 +151,18 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
             .filter(|(_, v)| v.iter().any(|(o, _)| *o == pen.loot)).map(|((x, z), _)| (*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z));
         if let Some((x, z)) = loot {
+            // a pile we keep clicking that never lands (a stale obj, or one we can't path to without a message): skip it.
+            // 2026-11-17: all 10 cow fighters stood still clicking hide tiles for 10+ min.
+            let held = w.inv.count(pen.loot);
+            let mut tries = LOOT_TRY.lock().unwrap();
+            let e = tries.entry(name.to_string()).or_insert(((x, z), Instant::now(), held));
+            if e.0 != (x, z) || held != e.2 { *e = ((x, z), Instant::now(), held); }
+            if e.1.elapsed() > Duration::from_secs(10) { // 8 tiles of walking is ~5 s
+                c.g_bad_tiles.push(((x, z), Instant::now()));
+                tries.remove(name);
+                return true;
+            }
+            drop(tries);
             if throttle(&c.g_loot, 1200) { out.take_obj(x, z, pen.loot); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
             return true;
         }
