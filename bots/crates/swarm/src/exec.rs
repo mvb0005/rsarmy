@@ -122,6 +122,8 @@ struct St {
     /// OpNpc: message seq at our last click, and when the inventory last changed (progress)
     send_seq: u64,
     prog: Option<(usize, Instant)>,
+    /// Drop: slots sent recently (the inventory update lags a tick)
+    dropped: Vec<(usize, Instant)>,
 }
 
 pub struct Exec {
@@ -304,15 +306,20 @@ impl Exec {
                 }
             }
             Action::Drop { keep } => {
-                match w.inv.slots.iter().enumerate().find(|(_, s)| matches!(s, Some((o, _)) if !keep.contains(o))) {
-                    None => Status::Done,
-                    Some((slot, Some((obj, _)))) => {
-                        if since_send >= Duration::from_millis(650) { out.drop_slot(*obj, slot); self.st.last_send = Some(now); }
-                        if elapsed > Duration::from_secs(60) { return self.fail("drop timed out".into()); }
-                        Status::Running
-                    }
-                    _ => Status::Done,
+                // up to 3 drops per tick (the engine reads 5 user packets a tick: ClientGameProtCategory.USER_EVENT):
+                // a full inventory of shrimps took 26 ticks to drop one by one, ~14% of a fisher's hour. The
+                // inventory updates a tick later, so a slot already sent isn't sent again for 1.2 s.
+                let todo: Vec<(usize, u16)> = w.inv.slots.iter().enumerate()
+                    .filter_map(|(i, s)| match s { Some((o, _)) if !keep.contains(o) => Some((i, *o)), _ => None }).collect();
+                if todo.is_empty() { return Status::Done; }
+                self.st.dropped.retain(|(_, t)| now.duration_since(*t) < Duration::from_millis(1200));
+                if since_send >= Duration::from_millis(600) {
+                    let next: Vec<(usize, u16)> = todo.iter().filter(|(i, _)| !self.st.dropped.iter().any(|(d, _)| d == i)).take(3).copied().collect();
+                    for (slot, obj) in next { out.drop_slot(obj, slot); self.st.dropped.push((slot, now)); }
+                    self.st.last_send = Some(now);
                 }
+                if elapsed > Duration::from_secs(60) { return self.fail("drop timed out".into()); }
+                Status::Running
             }
             Action::Wait { until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
