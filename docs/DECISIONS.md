@@ -224,9 +224,25 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   so a world restart can't lock the MBP out.
 - Measured on the cluster (2026-11-16, ~65 players, mid-relog so noisy): mean tick 57.5 ms with the page open (4 panes)
   vs 46.9 ms right after closing it, p95 103 vs 69. Not yet measured with the full army online.
-- Follow-up a1b059ee (committed, **not yet deployed**): never switch a slot onto a player with an interface open.
+- Follow-up a1b059ee (deployed 2026-11-16): never switch a slot onto a player with an interface open.
 - **Incident caused by this deploy:** the world restart started a relog storm. ~470 bots retrying every 6 s
   overload the login server (bcrypt-ts, pure JS, ~10–15 checks/s). The world's 10 s `fetchSync` timeout answers code 8,
   but the login server still marks `logged_in` afterwards, so those bots then get code 5 indefinitely. Any world restart
   with the current fleet triggers it until rcarmy throttles logins (handed to the fleet session). Clearing the stale
   `account_login` rows only helps once the request rate is below the login server's throughput.
+
+## 2026-11-17: Farm mode: the combat family farms cows and chickens; hide runners bank at Draynor (`farm.rs`)
+- User request: "point our guard killers at something else", split between cows and chickens, with runners banking
+  the hides and feathers picked up for fishing later. The guard pack had died ~1,650 times at Defence 1.
+- **Generalized in place, not forked** (one system): a new `duel_mode` beside `guards`. Fighters still run
+  `duel::tick`, hide runners are a new `Job` inside rcarmy, and the hide desk is a new `army::Desk` on the existing
+  trade-desk machinery (`desk_tick` / `runner_trade`).
+- **Per-npc claims instead of the guard pack's shared target**, because both pens are single-way combat.
+- **Draynor bank:** no Lumbridge bank in rev 274; Al Kharid has a toll gate; the Varrock road passes the dark wizards.
+  Routes `cows_to_draynor_bank` and its reverse are 181 tiles each way.
+- **Runners from Miners:** essence supply beat demand by ~150 ess/min (the fleet session agreed).
+- Bugs found live (failure catalog in the rc-army skill): stale loot piles froze every cow fighter; a fight op in the
+  frame between the two trade screens cancelled the trade; `desk_tick` judged success by *essence* arriving, so every
+  hide trade was counted as failed, its partner benched and the desk reset. The fix is scoped to `Desk::Hides`:
+  success = hides arriving, and an empty partner isn't requeued.
+- Numbers: docs/COMBAT.md "Farm mode".
