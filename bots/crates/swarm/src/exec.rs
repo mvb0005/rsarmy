@@ -313,8 +313,9 @@ impl Exec {
                     .filter_map(|(i, s)| match s { Some((o, _)) if !keep.contains(o) => Some((i, *o)), _ => None }).collect();
                 if todo.is_empty() { return Status::Done; }
                 // a message box ("You can't carry any more fish.") blocks inventory ops: dismiss it first
-                if w.chat.is_some() || w.main_if.is_some() {
-                    if since_send >= Duration::from_millis(600) { out.resume(); out.close_modal(); self.st.last_send = Some(now); }
+                // once: World keeps chat/main_if until the caller clears them (the server doesn't confirm a close)
+                if (w.chat.is_some() || w.main_if.is_some()) && self.st.sends == 0 {
+                    out.resume(); out.close_modal(); self.st.sends = 1; self.st.last_send = Some(now);
                     return Status::Running;
                 }
                 self.st.dropped.retain(|(_, t)| now.duration_since(*t) < Duration::from_millis(1200));
