@@ -154,6 +154,9 @@ for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     # engine's approach tile, 2026-11-17), and players don't block each other at a range
     near_cook = sorted((max(abs(x - c[0]), abs(z - c[1])), [i, x, z]) for i, x, z in cook_locs if ok_tile(x, z) and i in ovens)
     site['cook'] = [l for d, l in near_cook if d <= 45][:1]
+    # the fish desk's room: everyone (cooks and the fishers' shared line) waits inside it, not outside the east wall
+    # (walls from m46_50: x 2963-2970, z 3209-3213 around the range at 2970,3209). Hand-placed: one range so far.
+    if site['cook'] == [[2728, 2970, 3209]]: site.update({'cook_room': [2963, 3209, 2970, 3213], 'cook_wait': [2967, 3211]})
     sites.append(site)
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
@@ -201,6 +204,9 @@ for s in sites:
         routes[f"f_{s['name']}_to_dbank"] = [0, s['center'], list(DBANK)]
         routes[f"f_{s['name']}_to_gerrant"] = [0, s['center'], list(GERRANT)]
         routes[f"f_gerrant_to_{s['name']}"] = [0, list(GERRANT), s['center']]
+        if s.get('cook_wait'):
+            routes[f"f_{s['name']}_to_cookq"] = [0, s['center'], s['cook_wait']]
+            routes[f"f_cookq_{s['name']}_back"] = [0, s['cook_wait'], s['center']]
         for i, (_, x, z) in enumerate(s.get('cook', [])):
             routes[f"f_{s['name']}_to_cook{i}"] = [0, s['center'], [x, z]]
             routes[f"f_cook{i}_{s['name']}_back"] = [0, [x, z], s['center']]

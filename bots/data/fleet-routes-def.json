@@ -814,6 +814,28 @@
     3168
    ]
   ],
+  "f_fish_rimmington_to_cookq": [
+   0,
+   [
+    2991,
+    3168
+   ],
+   [
+    2967,
+    3211
+   ]
+  ],
+  "f_cookq_fish_rimmington_back": [
+   0,
+   [
+    2967,
+    3211
+   ],
+   [
+    2991,
+    3168
+   ]
+  ],
   "f_fish_rimmington_to_cook0": [
    0,
    [

@@ -5743,6 +5743,70 @@
    }
   ]
  },
+ "f_fish_rimmington_to_cookq": {
+  "level": 0,
+  "from": [
+   2991,
+   3168
+  ],
+  "to": [
+   2967,
+   3211
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2966,
+   3210
+  ],
+  "tiles": 64,
+  "steps": [
+   {
+    "walk": [
+     2978,
+     3205
+    ]
+   },
+   {
+    "walk": [
+     2966,
+     3210
+    ]
+   }
+  ]
+ },
+ "f_cookq_fish_rimmington_back": {
+  "level": 0,
+  "from": [
+   2967,
+   3211
+  ],
+  "to": [
+   2991,
+   3168
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2991,
+   3168
+  ],
+  "tiles": 62,
+  "steps": [
+   {
+    "walk": [
+     2984,
+     3188
+    ]
+   },
+   {
+    "walk": [
+     2991,
+     3168
+    ]
+   }
+  ]
+ },
  "f_fish_rimmington_to_cook0": {
   "level": 0,
   "from": [

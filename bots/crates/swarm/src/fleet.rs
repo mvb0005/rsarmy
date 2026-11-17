@@ -43,8 +43,8 @@ pub const STAT_FISHING: u8 = 10;
 pub const STAT_COOKING: u8 = 7;
 /// raw shrimps, raw anchovies (small net)
 pub const RAW_FISH: [u16; 2] = [317, 321];
-/// a fisher joins a cook's line only if fewer than this many are ahead (current trade + queue); otherwise it drops the
-/// catch and keeps fishing (fishing xp never waits on the cooks)
+/// a fisher joins the line only if it's shorter than this many per cook at the desk; otherwise it drops the catch and
+/// keeps fishing (fishing xp never waits on the cooks)
 const COOK_LINE: usize = 2;
 /// a fisher that stood at the desk this long without its trade drops the catch
 const COOK_WAIT: Duration = Duration::from_secs(120);
@@ -65,7 +65,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// npc types worked at the site (thieving: men and women)
     #[serde(default)] pub npcs: Vec<u16>,
     /// fishing: ranges/fires [loc, x, z] to cook the catch on (fleet.rs Fisher; gen-fleet-sites.py)
-    #[serde(default)] pub cook: Vec<[i32; 3]> }
+    #[serde(default)] pub cook: Vec<[i32; 3]>,
+    /// the fish desk's room [x0, z0, x1, z1] and the tile to wait on inside it (cooks idle there; the line stands there)
+    #[serde(default)] pub cook_room: Option<[i32; 4]>, #[serde(default)] pub cook_wait: Option<[i32; 2]> }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
@@ -103,6 +105,8 @@ pub struct FleetState {
     pub doric_done: u64,
     /// the fish desk: target number of cooks (control "fleet.cooks"), one trade desk per cook, raw fish taken in
     pub cooks: usize, pub cook_desks: HashMap<String, Desk>, pub fish_in: u64, pub fish_dropped: u64,
+    /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
+    pub fish_line: VecDeque<String>,
     /// per bot: (woodcutting, fishing, mining, cooking, thieving) levels and xp
     pub stats: HashMap<String, ([u8; 5], [u32; 5])>,
     /// control file "fleet": {size, gatherers, questers}
@@ -270,7 +274,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "fish_desk": { "cooks": f.cooks, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped,
-            "lines": f.cook_desks.iter().map(|(k, d)| (k.clone(), d.queue.len() + d.current.is_some() as usize)).collect::<HashMap<_, _>>() } })
+            "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
 
 // ---------------------------------------------------------------- planning
@@ -480,7 +484,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a cook carries nothing: a full fisher holds 27 raw fish (+ its net), and a cook keeping its old net and
             // coins had 26 free, so those loads never fit (540 fish dropped in 13 min, 2026-11-17)
             if w.inv.used() > 0 { return vec![Action::Drop { keep: vec![] }]; }
-            let Some(v) = go(rt, w, (x, z), &[], 2) else { return lost("a range") };
+            let (wx, wz) = wait_tile().unwrap_or((x, z));
+            if in_room(w.pos()) && w.dist(wx, wz) <= 3 { return vec![]; }
+            let Some(v) = go(rt, w, (wx, wz), &[], 1) else { return lost("the fish desk") };
             v
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
@@ -489,7 +495,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if let Some(v) = retool(rt, w, m.job, &site) { return v; }
             // a full fisher takes its raw catch to the fish desk (a cook with a short line), else drops it
             if m.job == Job::Fisher && w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) {
-                if let Some([_, x, z]) = cook_for(&sh.lock().unwrap(), w) {
+                let to = { let s = sh.lock().unwrap(); if s.fleet.fish_line.iter().any(|n| n == &m.name) || serving(&s, &m.name).is_some() { wait_tile() } else { cook_for(&s) } };
+                if let Some((x, z)) = to {
                     let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("the fish desk") };
                     if !v.is_empty() { return v; }
                 }
@@ -748,43 +755,40 @@ fn cook_station(s: &Shared, name: &str) -> Option<[i32; 3]> {
     let i = cooks.iter().position(|n| *n == name)?;
     Some(site.cook[i % site.cook.len()])
 }
-/// near enough to a station to trade there
-fn at_station(p: Option<(i32, i32, u8)>, st: [i32; 3]) -> bool { p.is_some_and(|(x, z, l)| l == 0 && (x - st[1]).abs().max((z - st[2]).abs()) <= 6) }
-/// line length of a cook: the trade in progress plus the queue
-fn line(s: &Shared, cook: &str) -> usize { s.fleet.cook_desks.get(cook).map(|d| d.queue.len() + d.current.is_some() as usize).unwrap_or(0) }
-/// cooks online and at their station, shortest line first
-fn ready_cooks(s: &Shared) -> Vec<(String, [i32; 3], usize)> {
-    let mut v: Vec<(String, [i32; 3], usize)> = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired)
-        .filter_map(|m| { let st = cook_station(s, &m.name)?; let l = s.live.get(&m.name)?; (l.online && at_station(l.pos, st)).then(|| (m.name.clone(), st, line(s, &m.name))) })
-        .collect();
-    v.sort_by_key(|(n, _, l)| (*l, n.clone()));
-    v
+/// inside the fish desk's room (the cook site's cook_room; without one, within 6 of the range)
+fn in_room(p: Option<(i32, i32, u8)>) -> bool {
+    let Some(site) = cook_site() else { return false };
+    p.is_some_and(|(x, z, l)| l == 0 && match site.cook_room {
+        Some([x0, z0, x1, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1,
+        None => site.cook.iter().any(|c| (x - c[1]).abs().max((z - c[2]).abs()) <= 6),
+    })
 }
-/// where a full fisher should take its catch: the station of the cook with the shortest line, if it's short enough
-fn cook_for(s: &Shared, w: &World) -> Option<[i32; 3]> {
-    let c = ready_cooks(s);
-    let (_, st, l) = c.iter().min_by_key(|(_, st, l)| (*l, w.dist(st[1], st[2])))?;
-    (*l < COOK_LINE).then_some(*st)
+/// where the line waits and idle cooks stand
+fn wait_tile() -> Option<(i32, i32)> { let site = cook_site()?; site.cook_wait.map(|w| (w[0], w[1])).or_else(|| site.cook.first().map(|c| (c[1], c[2]))) }
+/// cooks online and in the room
+fn ready_cooks(s: &Shared) -> Vec<(String, u16)> {
+    s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired)
+        .filter_map(|m| { let l = s.live.get(&m.name)?; if l.online && in_room(l.pos) { Some((m.name.clone(), l.pid?)) } else { None } }).collect()
 }
+/// the line has room: shorter than COOK_LINE per cook at the desk
+fn line_open(s: &Shared) -> bool { let n = ready_cooks(s).len(); n > 0 && s.fleet.fish_line.len() < n * COOK_LINE }
+/// where a full fisher should take its catch: the room's waiting tile, if the line has room
+fn cook_for(s: &Shared) -> Option<(i32, i32)> { if line_open(s) { wait_tile() } else { None } }
+/// the cook serving this fisher right now
+fn serving(s: &Shared, name: &str) -> Option<String> { s.fleet.cook_desks.iter().find(|(_, d)| d.current.as_deref() == Some(name)).map(|(c, _)| c.clone()) }
 fn raw_count(inv: &[(u16, u32)]) -> u32 { inv.iter().filter(|(o, _)| RAW_FISH.contains(o)).map(|(_, n)| *n).sum() }
 
-/// A fisher at the desk: join the shortest line among the cooks at this station, then give all raw fish.
+/// A fisher at the desk: join the one line, wait for a cook to call it, then give all raw fish.
 fn fish_give_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let cook_pid = {
         let mut s = sh.lock().unwrap();
-        let mine = s.fleet.cook_desks.iter().find(|(_, d)| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name)).map(|(c, _)| c.clone());
-        let cook = match mine {
-            Some(c) => c,
+        match serving(&s, name) {
+            Some(c) => s.live.get(&c).and_then(|l| l.pid),
             None => {
-                if in_trade(w) { return; }
-                let here = ready_cooks(&s).into_iter().filter(|(_, st, _)| at_station(w.pos(), *st)).min_by_key(|(_, _, l)| *l);
-                let Some((c, _, _)) = here else { return };
-                s.fleet.cook_desks.entry(c.clone()).or_default().queue.push_back(name.into());
-                c
+                if !in_trade(w) && !s.fleet.fish_line.iter().any(|n| n == name) { s.fleet.fish_line.push_back(name.into()); }
+                return;
             }
-        };
-        if s.fleet.cook_desks.get(&cook).and_then(|d| d.current.as_deref()) != Some(name) { return; }
-        s.live.get(&cook).and_then(|l| l.pid)
+        }
     };
     let Some(pid) = cook_pid else { return };
     if in_trade(w) { ft.seen = Some(Instant::now()); }
@@ -820,23 +824,22 @@ fn cook_book(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
 /// A cook at its station with nothing to cook: take the next fisher in its line, answer its request, accept the fish.
 fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let mut s = sh.lock().unwrap();
-    let Some(st) = cook_station(&s, name) else { return };
     let free = w.free_slots() as u32;
-    let near = |l: &crate::army::Live| l.online && at_station(l.pos, st);
     // a finished trade is booked by cook_book (every think: the cook leaves the desk to cook as soon as the fish land)
     if s.fleet.cook_desks.get(name).is_some_and(|d| d.done_at.is_some()) { return; }
     if s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
-        let q: Vec<String> = s.fleet.cook_desks.get(name).map(|d| d.queue.iter().cloned().collect()).unwrap_or_default();
+        // the head of the one line that fits (in the room, holding raw fish, a load we have room for)
+        let line: Vec<String> = s.fleet.fish_line.iter().cloned().collect();
         let mut next = None; let mut keep = VecDeque::new();
-        for c in q {
+        for c in line {
             let Some(l) = s.live.get(&c) else { continue };
-            if !near(l) { continue; } // walked off (dropped its catch): out of the line
+            if !l.online || !in_room(l.pos) { if l.online { keep.push_back(c); } continue; } // still walking in: keeps its place
             let n = raw_count(&l.inv);
-            if n == 0 { continue; }
+            if n == 0 { continue; } // dropped its catch
             if next.is_none() && n <= free { next = Some(c); } else { keep.push_back(c); }
         }
+        s.fleet.fish_line = keep;
         let d = s.fleet.cook_desks.entry(name.into()).or_default();
-        d.queue = keep;
         if let Some(c) = next { d.current = Some(c); d.picked = Some(Instant::now()); *ft = FTrade::default(); }
     }
     let Some(partner) = s.fleet.cook_desks.get(name).and_then(|d| d.current.clone()) else { return };
@@ -963,13 +966,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let fish_desk = match m.job {
-        Job::Cook => w.inv.used() == 0
-            && { let s = sh.lock().unwrap(); cook_station(&s, name).is_some_and(|st| at_station(w.pos(), st)) },
+        Job::Cook => w.inv.used() == 0 && in_room(w.pos()),
         // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
         Job::Fisher => in_trade(w) || (w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) && {
             let s = sh.lock().unwrap();
-            s.fleet.cook_desks.values().any(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name))
-                || ready_cooks(&s).iter().any(|(_, st, l)| at_station(w.pos(), *st) && *l < COOK_LINE) }),
+            in_room(w.pos()) && (s.fleet.fish_line.iter().any(|n| n == name) || serving(&s, name).is_some() || line_open(&s)) }),
         _ => false,
     };
     if m.job == Job::Fisher {
@@ -977,7 +978,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if ss.desk_since.get_or_insert_with(Instant::now).elapsed() > COOK_WAIT {
                 // waited too long: out of every line, drop the catch, back to fishing
                 let mut s = sh.lock().unwrap();
-                for d in s.fleet.cook_desks.values_mut() { d.queue.retain(|n| n != name); if d.current.as_deref() == Some(name) { d.current = None; } }
+                s.fleet.fish_line.retain(|n| n != name);
+                for d in s.fleet.cook_desks.values_mut() { if d.current.as_deref() == Some(name) { d.current = None; } }
                 s.fleet.fish_dropped += raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) as u64;
                 s.event(format!("{name}: fish desk wait over {} s; dropping the catch", COOK_WAIT.as_secs()));
                 drop(s); exec.set(vec![Action::Drop { keep: KEEP.to_vec() }]); ss.desk_since = None;
