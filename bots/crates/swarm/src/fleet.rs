@@ -52,7 +52,9 @@ const TOWER: (i32, i32) = (3105, 3162);
 pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[serde(default)] pub locs: Vec<[i32; 3]>,
     #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize,
     /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
-    #[serde(default)] pub skill: String, #[serde(default)] pub min: u8 }
+    #[serde(default)] pub skill: String, #[serde(default)] pub min: u8,
+    /// a tool shop next to the site [npc, shop slot, x, z] and a bank booth [loc, x, z]: retool there (fleet.rs retool)
+    #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]> }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
@@ -253,6 +255,8 @@ fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
 /// or the way to the Wizards' Tower (recovery hub; every fleet place has an f_tower_to_* route). None = lost.
 fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
     if w.dist(dest.0, dest.1) <= arrive { return Some(vec![]); }
+    // the route graph first (any chain of known routes, blocked ones left out); the hub candidates as the fallback
+    if let Some(v) = crate::nav::plan(rt, w, dest, arrive) { return Some(v); }
     let best = cands.iter().filter_map(|c| near_route(rt, c, w).map(|d| (d, c))).filter(|(d, _)| *d <= 25).min_by_key(|(d, _)| *d);
     match best {
         Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
@@ -358,7 +362,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         Job::Woodcutter | Job::Digger | Job::Fisher => {
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
-            if let Some(v) = retool(rt, w, m.job, &site.name) { return v; }
+            if let Some(v) = retool(rt, w, m.job, &site) { return v; }
             if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
@@ -376,8 +380,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
 /// Lost the job's tool (a death keeps only the 3 most valuable items): coins from the Draynor bank (the tutorial leaves
 /// 25 there), then a net at Gerrant's or an axe/pickaxe at Bob's. 2026-11-16: 13 of 41 fishers had no net and clicked
 /// the spot all day for nothing. None = the tool is there.
-fn retool(rt: &Routes, w: &World, job: Job, site: &str) -> Option<Vec<Action>> {
+fn retool(rt: &Routes, w: &World, job: Job, here: &Site) -> Option<Vec<Action>> {
     let s = sites();
+    let site = here.name.as_str();
     let (tool, npc, slot, price, at, place) = match job {
         Job::Fisher => (NET, NPC_GERRANT, 0, 5, s.gerrant, "gerrant"),
         Job::Woodcutter => (AXE, crate::ids::NPC_BOB, 1, 16, s.bob, "bob"),
@@ -395,6 +400,16 @@ fn retool(rt: &Routes, w: &World, job: Job, site: &str) -> Option<Vec<Action>> {
         let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
         if !v.is_empty() { return Some(v); }
         return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell, buy: None, until: Cond::Has(COINS), timeout: 60 }]);
+    }
+    if let (true, Some([id, bx, bz])) = (short, here.bank) {
+        let v = go(rt, w, (bx, bz - 2), &[], 2)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![Action::Bank { booth: (id as u16, bx, bz), obj: COINS, until: Cond::Has(COINS), timeout: 60 }]);
+    }
+    if let (false, Some([snpc, sslot, sx, sz])) = (short, here.shop) {
+        let v = go(rt, w, (sx, sz), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![Action::Shop { npc: snpc as u16, sell: vec![], buy: Some((tool, sslot as usize)), until: Cond::Has(tool), timeout: 60 }]);
     }
     if short {
         let v = go(rt, w, (s.dbank[0], s.dbank[1]), &cands("dbank", &["spawn", "tower", site]), 3)?;
@@ -676,6 +691,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         Status::Failed(why) => {
             ss.rot.fails += 1;
+            if let Some(r) = crate::nav::failed_route(&why) { crate::nav::route_failed(r); }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by

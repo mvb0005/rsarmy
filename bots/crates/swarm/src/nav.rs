@@ -1,0 +1,137 @@
+//! Route-graph navigation: every surface route we have (RC army + fleet, `bots/data/*routes.json`) is an edge, so a bot
+//! anywhere near any route gets the shortest chain of routes to its destination instead of "a route from a fixed hub,
+//! else walk to the Wizards' Tower first" (2026-11-17: woodcutters rebalanced from Draynor Manor to Catherby went south
+//! to the tower, then 576 tiles back north-west).
+//!
+//! - Joining: a bot may join a route at any waypoint within `JOIN` tiles (exec.rs `Action::Route` resumes from the
+//!   nearest waypoint within 25), and rides it to its end.
+//! - Finishing: from any node within `FINAL` tiles of the destination, a plain walk (`WalkNear`).
+//! - Cost: tiles walked (Chebyshev between waypoints) + `DOOR_COST` per door.
+//! - Blocked routes: a route whose legs time out `BLOCK_FAILS` times within `BLOCK_FOR` (any bot) is left out until
+//!   the failures age off, so bots detour instead of retrying the same blocked path.
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::exec::Action;
+use crate::routes::{Route, Step};
+use crate::world::World;
+
+const JOIN: i32 = 25;
+const FINAL: i32 = 40;
+const DOOR_COST: i32 = 6;
+const BLOCK_FAILS: usize = 3;
+const BLOCK_FOR: Duration = Duration::from_secs(600);
+
+static FAILS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
+
+/// Record a leg timeout on `route` (exec.rs failure "<route>: leg N to x,z timed out").
+pub fn route_failed(route: &str) {
+    let mut g = FAILS.lock().unwrap();
+    let v = g.get_or_insert_with(HashMap::new).entry(route.to_string()).or_default();
+    v.retain(|t| t.elapsed() < BLOCK_FOR);
+    v.push(Instant::now());
+}
+
+/// The route name in an exec failure message, if it was a route leg timing out.
+pub fn failed_route(why: &str) -> Option<&str> { why.split_once(": leg ").map(|(r, _)| r) }
+
+fn blocked() -> std::collections::HashSet<String> {
+    let mut g = FAILS.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, v| { v.retain(|t| t.elapsed() < BLOCK_FOR); !v.is_empty() });
+    m.iter().filter(|(_, v)| v.len() >= BLOCK_FAILS).map(|(k, _)| k.clone()).collect()
+}
+
+fn cheb(a: (i32, i32), b: (i32, i32)) -> i32 { (a.0 - b.0).abs().max((a.1 - b.1).abs()) }
+
+/// A route reduced to what the planner needs: its waypoints and, per waypoint, the cost from there to the end.
+struct Edge { name: String, pts: Vec<(i32, i32)>, rest: Vec<i32> }
+
+struct Graph { edges: Vec<Edge> }
+
+static GRAPH: Mutex<Option<(usize, Arc<Graph>)>> = Mutex::new(None);
+
+fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
+    let key = rt as *const _ as usize ^ rt.len();
+    let mut g = GRAPH.lock().unwrap();
+    if let Some((k, gr)) = g.as_ref() { if *k == key { return gr.clone(); } }
+    let mut edges = vec![];
+    for (name, r) in rt {
+        // surface walking only: no mazes (exact tiles), no upstairs routes, nothing underground / in other planes
+        if r.level != 0 || r.exact || name.starts_with("maze") || r.from.1 > 5000 || r.target.1 > 5000 { continue; }
+        let mut pts = vec![]; let mut doors_after = vec![];
+        for s in &r.steps { match s { Step::Walk(x, z) => { pts.push((*x, *z)); doors_after.push(0); } Step::Door { .. } => { for d in doors_after.iter_mut() { *d += 1; } } } }
+        if pts.len() < 2 { continue; }
+        let mut rest = vec![0; pts.len()];
+        for i in (0..pts.len() - 1).rev() { rest[i] = rest[i + 1] + cheb(pts[i], pts[i + 1]); }
+        for i in 0..pts.len() { rest[i] += doors_after[i] * DOOR_COST; }
+        edges.push(Edge { name: name.clone(), pts, rest });
+    }
+    edges.sort_by(|a, b| a.name.cmp(&b.name));
+    let gr = Arc::new(Graph { edges });
+    *g = Some((key, gr.clone()));
+    gr
+}
+
+/// Shortest chain of routes from where `w` stands to within `arrive` of `dest`. None = no chain (caller falls back).
+pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i32) -> Option<Vec<Action>> {
+    let me = w.pos().map(|p| (p.0, p.1))?;
+    if cheb(me, dest) <= arrive { return Some(vec![]); }
+    if cheb(me, dest) <= FINAL { return Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]); }
+    let g = graph(rt);
+    let bad = blocked();
+    let usable: Vec<usize> = (0..g.edges.len()).filter(|i| !bad.contains(&g.edges[*i].name)).collect();
+    // nodes: 0 = start, 1 + k = the end of edge k; goal reached from any node within FINAL of dest
+    let n = g.edges.len() + 1;
+    let pos = |node: usize| if node == 0 { me } else { *g.edges[node - 1].pts.last().unwrap() };
+    let mut dist = vec![i32::MAX; n];
+    let mut prev: Vec<Option<usize>> = vec![None; n];
+    let mut best_goal: Option<(i32, usize)> = None;
+    let mut heap = BinaryHeap::new();
+    dist[0] = 0; heap.push(Reverse((0, 0usize)));
+    while let Some(Reverse((d, u))) = heap.pop() {
+        if d > dist[u] { continue; }
+        if best_goal.is_some_and(|(bd, _)| d >= bd) { break; }
+        let p = pos(u);
+        let to_goal = cheb(p, dest);
+        if to_goal <= FINAL && best_goal.is_none_or(|(bd, _)| d + to_goal < bd) { best_goal = Some((d + to_goal, u)); }
+        for &k in &usable {
+            if u == k + 1 { continue; }
+            let e = &g.edges[k];
+            // the cheapest waypoint to join at: walk there, then ride to the end
+            let Some(c) = e.pts.iter().zip(&e.rest).filter_map(|(q, r)| { let j = cheb(p, *q); (j <= JOIN).then_some(j + r) }).min() else { continue };
+            let v = k + 1;
+            if d + c < dist[v] { dist[v] = d + c; prev[v] = Some(u); heap.push(Reverse((d + c, v))); }
+        }
+    }
+    let (_, mut at) = best_goal?;
+    let mut chain = vec![];
+    while at != 0 { chain.push(Action::Route(g.edges[at - 1].name.clone())); at = prev[at]?; }
+    chain.reverse();
+    chain.push(Action::WalkNear(dest.0, dest.1, arrive.min(2)));
+    Some(chain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn at(x: i32, z: i32) -> World { let mut w = World::default(); w.me.pos = Some((x, z, 0)); w }
+    fn tiles(rt: &HashMap<String, Route>, v: &[Action]) -> Vec<String> {
+        v.iter().map(|a| match a { Action::Route(r) => format!("{r} ({}→{:?})", rt[r].steps.len(), rt[r].target), a => a.label() }).collect()
+    }
+    #[test]
+    fn plans_on_real_routes() {
+        let d = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/");
+        let Ok(mut rt) = crate::routes::load(&format!("{d}routes.json")) else { return };
+        rt.extend(crate::routes::load(&format!("{d}fleet-routes.json")).unwrap());
+        for (from, to, what) in [((3095, 3336), (2843, 3432), "draynor manor → catherby"), ((3276, 3449), (2991, 3168), "varrock → rimmington fish"),
+                                 ((3222, 3222), (3307, 3432), "spawn → oak dig site"), ((2843, 3432), (3092, 3243), "catherby → draynor bank")] {
+            let t = Instant::now();
+            let p = plan(&rt, &at(from.0, from.1), to, 3);
+            println!("{what}: {:?} in {:?}", p.as_ref().map(|v| tiles(&rt, v)), t.elapsed());
+            assert!(p.is_some(), "{what}: no chain");
+        }
+    }
+}

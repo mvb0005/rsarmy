@@ -131,7 +131,10 @@ rock_sites(('ironrock1', 'ironrock2'), 'iron_', 4, 15)
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168)), (320, (2843, 3432))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
-    sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 80, 'skill': 'fish', 'min': 1})
+    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 80, 'skill': 'fish', 'min': 1}
+    # a local tool shop and bank (retool there instead of Port Sarim: Gerrant stocks 5 nets, ~1 a minute)
+    if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
+    sites.append(site)
 # the Quartermaster's ore site
 rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}
