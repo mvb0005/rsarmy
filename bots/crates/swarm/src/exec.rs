@@ -24,6 +24,8 @@ pub enum Cond {
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
     ChatOpen,
+    /// fewer than n of this obj in the inventory (one cook, one craft: the item was used up)
+    CountBelow(u16, u32),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -42,6 +44,7 @@ impl Cond {
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
             Cond::Msg(m) => w.msg_since(since_msg, m),
             Cond::ChatOpen => w.chat.is_some(),
+            Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }
@@ -265,9 +268,16 @@ impl Exec {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on loc {id}: timed out at {:?}", w.pos())); }
                 else {
-                    if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) {
+                    // standing at the loc already (one cook after another): no need to wait out the 1.2 s stillness
+                    if since_send >= Duration::from_secs(6) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) {
                         match w.inv.first_slot(*obj) {
-                            Some(slot) => { let a = self.appr(*id, *x, *z); out.op_loc_u(*id, *x, *z, a, *obj, slot, run); self.st.last_send = Some(now); }
+                            Some(slot) => {
+                                // a level-up box (cooking from level 1 throws one every few fish) blocks the use: dismiss
+                                // it first, as OpNpc does (the stale-box stall, 2026-11-17)
+                                let box_open = w.chat.is_some() && w.chat != self.st.chat_cleared;
+                                if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
+                                let a = self.appr(*id, *x, *z); out.op_loc_u(*id, *x, *z, a, *obj, slot, run); self.st.last_send = Some(now);
+                            }
                             None => return self.fail(format!("use {obj}: not in inventory")),
                         }
                     }

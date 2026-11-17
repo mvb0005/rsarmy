@@ -131,11 +131,26 @@ rock_sites(('ironrock1', 'ironrock2'), 'iron_', 4, 15)
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 # Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81
 # rebalanced fishers' deaths at 2842-2861,3470-3508 in 15 minutes.
+# cooking locs (category cooking_oven = ranges, cooking_fire = fireplaces/fires; skill_cooking/scripts/cooking.rs2)
+loc_cat, cur = {}, None
+for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
+    for fn in fns:
+        if not fn.endswith('.loc'): continue
+        for line in open(os.path.join(dp, fn), errors='ignore'):
+            m = re.match(r'^\[(\w+)\]', line)
+            if m: cur = m[1]; continue
+            if cur and line.startswith('category='): loc_cat[cur] = line.strip().split('=', 1)[1]
+cook_locs = [(ids['loc'][n], x, z) for n, cat in loc_cat.items() if cat in ('cooking_oven', 'cooking_fire') and n in ids['loc']
+             for x, z in locs.get(ids['loc'][n], [])]
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
     site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1}
     # a local tool shop and bank (retool there instead of Port Sarim: Gerrant stocks 5 nets, ~1 a minute)
     if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
+    # cook the catch (fishing + cooking xp; the food is dropped, banking not needed for shrimp): the 2 nearest ranges /
+    # fires within 45 tiles, one per bot by name hash (fleet.rs Fisher)
+    near_cook = sorted((max(abs(x - c[0]), abs(z - c[1])), [i, x, z]) for i, x, z in cook_locs if ok_tile(x, z))
+    site['cook'] = [l for d, l in near_cook if d <= 45][:2]
     sites.append(site)
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
@@ -183,6 +198,9 @@ for s in sites:
         routes[f"f_{s['name']}_to_dbank"] = [0, s['center'], list(DBANK)]
         routes[f"f_{s['name']}_to_gerrant"] = [0, s['center'], list(GERRANT)]
         routes[f"f_gerrant_to_{s['name']}"] = [0, list(GERRANT), s['center']]
+        for i, (_, x, z) in enumerate(s.get('cook', [])):
+            routes[f"f_{s['name']}_to_cook{i}"] = [0, s['center'], [x, z]]
+            routes[f"f_cook{i}_{s['name']}_back"] = [0, [x, z], s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
 
 out = {'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}

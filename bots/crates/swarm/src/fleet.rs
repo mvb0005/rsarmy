@@ -40,6 +40,12 @@ pub const NPC_DORIC: u16 = 284;
 const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub const STAT_WOODCUTTING: u8 = 8;
 pub const STAT_FISHING: u8 = 10;
+pub const STAT_COOKING: u8 = 7;
+/// raw shrimps, raw anchovies (small net)
+pub const RAW_FISH: [u16; 2] = [317, 321];
+/// 1 in N fishers cook (canary while the cook loop is new; 1 = all)
+const COOK_CANARY: usize = 10;
+pub const STAT_THIEVING: u8 = 17;
 /// Doric wants 6 clay, 4 copper ore, 2 iron ore: the kit, as (note, ore, count)
 pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
@@ -56,7 +62,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// a tool shop next to the site [npc, shop slot, x, z] and a bank booth [loc, x, z]: retool there (fleet.rs retool)
     #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]>,
     /// npc types worked at the site (thieving: men and women)
-    #[serde(default)] pub npcs: Vec<u16> }
+    #[serde(default)] pub npcs: Vec<u16>,
+    /// fishing: ranges/fires [loc, x, z] to cook the catch on (fleet.rs Fisher; gen-fleet-sites.py)
+    #[serde(default)] pub cook: Vec<[i32; 3]> }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
@@ -92,8 +100,8 @@ pub struct FleetState {
     pub kits_given: u64,
     pub ore_in: [u64; 3],
     pub doric_done: u64,
-    /// per bot: (woodcutting, fishing, mining) levels and xp
-    pub stats: HashMap<String, ([u8; 3], [u32; 3])>,
+    /// per bot: (woodcutting, fishing, mining, cooking, thieving) levels and xp
+    pub stats: HashMap<String, ([u8; 5], [u32; 5])>,
     /// control file "fleet": {size, gatherers, questers}
     pub size: usize, pub gatherers: usize, pub questers: usize,
     /// resource locs a bot got "I can't reach that!" on (behind a fence): skipped fleet-wide
@@ -123,8 +131,8 @@ fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.r
 
 /// Deal a woodcut/mine/fish site: least loaded relative to its cap (over cap when every site is full).
 fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
-    let l = s.fleet.stats.get(name).map(|x| x.0).unwrap_or([1, 1, 1]);
-    match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], _ => 1 }
+    let l = s.fleet.stats.get(name).map(|x| x.0).unwrap_or([1; 5]);
+    match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], "cook" => l[3], "thieve" => l[4], _ => 1 }
 }
 /// workers at a site, not counting `except` (the bot being placed)
 fn site_load(s: &Shared, site: &str, except: &str) -> usize {
@@ -435,6 +443,18 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
             if let Some(v) = retool(rt, w, m.job, &site) { return v; }
+            // a fisher cooks a full inventory before dropping it (fishing + cooking xp, user 2026-11-17; the food isn't
+            // kept yet): walk to "its" range/fire (name hash over the site's two), one fish per use, then drop it all
+            if m.job == Job::Fisher && !site.cook.is_empty() && (rot.seed / 2) % COOK_CANARY == 0 {
+                let [id, x, z] = site.cook[rot.seed % site.cook.len()];
+                if let Some(raw) = RAW_FISH.into_iter().find(|o| w.has(*o)) {
+                    if w.free_slots() == 0 || w.dist(x, z) <= 6 {
+                        let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
+                        if !v.is_empty() { return v; }
+                        return vec![Action::UseOnLoc { id: id as u16, x, z, obj: raw, until: Cond::CountBelow(raw, w.inv.count(raw)), timeout: 20 }];
+                    }
+                }
+            }
             if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
@@ -802,8 +822,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         l.state = if exec.busy() { exec.label() } else if at_desk { "at the desk".into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
         l.inv = w.inv.slots.iter().flatten().copied().collect();
         l.worn = w.worn.slots.iter().flatten().copied().collect();
-        let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING)];
-        let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING)];
+        let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING)];
+        let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING)];
         s.fleet.stats.insert(name.to_string(), (lv, xp));
     }
     None
