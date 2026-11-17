@@ -109,6 +109,9 @@ pub struct FleetState {
     pub doric_done: u64,
     /// the fish desk: target number of cooks (control "fleet.cooks"), one trade desk per cook, raw fish taken in
     pub cooks: usize, pub cook_desks: HashMap<String, Desk>, pub fish_in: u64, pub fish_dropped: u64,
+    /// cooks scale with demand between `cooks` (control, the floor) and `cooks_max`: cook_target is today's number
+    pub cooks_max: usize, pub cook_target: usize, pub loads_turned_away: u64,
+    cook_check: Option<(Instant, u64, u32)>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
     pub fish_line: VecDeque<String>,
     /// per bot: (woodcutting, fishing, mining, cooking, thieving) levels and xp
@@ -207,7 +210,8 @@ fn rebalance(s: &mut Shared) {
     }
     // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
     if let Some(site) = cook_site() {
-        while count(s, Job::Cook) < s.fleet.cooks && moves < 4 {
+        scale_cooks(s);
+        while count(s, Job::Cook) < s.fleet.cook_target && moves < 4 {
             let best = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
                 .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
             let Some(n) = best else { break };
@@ -215,10 +219,12 @@ fn rebalance(s: &mut Shared) {
             if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
             s.event(format!("{n}: fisher → Cook (cooking {lvl}) at the {} fish desk", site.name)); s.save_roster(); moves += 1;
         }
-        while count(s, Job::Cook) > s.fleet.cooks && moves < 4 {
-            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired).map(|m| m.name.clone()).min() else { break };
+        while count(s, Job::Cook) > s.fleet.cook_target && moves < 4 {
+            // the lowest cooking level goes back to fishing; never one mid-trade
+            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()))
+                .min_by_key(|m| s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0)).map(|m| m.name.clone()) else { break };
             s.fleet.cook_desks.remove(&n);
-            s.event(format!("{n}: cook over target ({}) → site work", s.fleet.cooks)); assign_job(s, &n); moves += 1;
+            s.event(format!("{n}: cook over target ({}) → site work", s.fleet.cook_target)); assign_job(s, &n); moves += 1;
         }
     }
     let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief))
@@ -234,6 +240,30 @@ fn rebalance(s: &mut Shared) {
         s.event(format!("{name}: rebalance {cur} ({}/{}) → {} ({}/{}){}", site_load(s, &cur, ""), c.cap, b.name, site_load(s, &b.name, ""), b.cap, if promoted { " (level band)" } else { "" }));
         assign_job(s, &name); moves += 1;
     }
+}
+
+/// Once a minute: a full line or loads turned away/dropped since the last check → 2 more cooks (up to cooks_max);
+/// 3 calm minutes in a row (empty line, nothing turned away or dropped) → 1 fewer (down to `cooks`). User,
+/// 2026-11-17: "make sure we have enough cooks, a line out the door seems to indicate we don't".
+fn scale_cooks(s: &mut Shared) {
+    let f = &mut s.fleet;
+    f.cook_target = f.cook_target.clamp(f.cooks, f.cooks_max.max(f.cooks));
+    let lost = f.loads_turned_away + f.fish_dropped;
+    let Some((t, last_lost, calm)) = f.cook_check else { f.cook_check = Some((Instant::now(), lost, 0)); return };
+    if t.elapsed() < Duration::from_secs(60) { return; }
+    let ready = ready_cooks(s).len();
+    let f = &mut s.fleet;
+    let full = ready > 0 && f.fish_line.len() >= ready * COOK_LINE;
+    let (old, why) = (f.cook_target, if full { "line full" } else { "loads lost" });
+    if (full || lost > last_lost) && f.cook_target < f.cooks_max {
+        f.cook_target = (f.cook_target + 2).min(f.cooks_max);
+        f.cook_check = Some((Instant::now(), lost, 0));
+    } else if f.fish_line.is_empty() && lost == last_lost {
+        let calm = calm + 1;
+        if calm >= 3 && f.cook_target > f.cooks { f.cook_target -= 1; f.cook_check = Some((Instant::now(), lost, 0)); } else { f.cook_check = Some((Instant::now(), lost, calm)); }
+    } else { f.cook_check = Some((Instant::now(), lost, 0)); }
+    let new = s.fleet.cook_target;
+    if new != old { s.event(format!("fish desk: cooks {old} → {new} ({})", if new > old { why } else { "calm 3 min" })); }
 }
 
 /// One-time import of the standalone `fleet` binary's roster (2026-11-16): same accounts, jobs, sites, Doric flags.
@@ -277,7 +307,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
-        "fish_desk": { "cooks": f.cooks, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped,
+        "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
 
@@ -502,6 +532,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a full fisher takes its raw catch to the fish desk (a cook with a short line), else drops it
             if m.job == Job::Fisher && w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) {
                 let to = { let s = sh.lock().unwrap(); if s.fleet.fish_line.iter().any(|n| n == &m.name) || serving(&s, &m.name).is_some() { wait_tile() } else { cook_for(&s) } };
+                if to.is_none() && cook_site().is_some() { sh.lock().unwrap().fleet.loads_turned_away += 1; } // line full: dropped below
                 if let Some((x, z)) = to {
                     let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("the fish desk") };
                     if !v.is_empty() { return v; }

@@ -629,8 +629,10 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let (fs, fg, fq) = (f["size"].as_u64().unwrap_or(0) as usize, f["gatherers"].as_u64().unwrap_or(3) as usize, f["questers"].as_u64().unwrap_or(10) as usize);
     if (fs, fg, fq) != (s.fleet.size, s.fleet.gatherers, s.fleet.questers) { s.event(format!("control: fleet size {fs}, gatherers {fg}, questers {fq}")); s.fleet.size = fs; s.fleet.gatherers = fg; s.fleet.questers = fq; }
     // "cooks": the fish desk's cooks (fleet.rs Job::Cook), drawn from the fishers with the best cooking
+    // "cooks" is the floor, "cooks_max" the ceiling: the fish desk scales between them (fleet.rs scale_cooks)
     let fc = f["cooks"].as_u64().unwrap_or(6) as usize;
-    if fc != s.fleet.cooks { s.event(format!("control: fleet cooks {fc}")); s.fleet.cooks = fc; }
+    let fm = f["cooks_max"].as_u64().unwrap_or(30) as usize;
+    if (fc, fm) != (s.fleet.cooks, s.fleet.cooks_max) { s.event(format!("control: fleet cooks {fc}..{fm}")); s.fleet.cooks = fc; s.fleet.cooks_max = fm; }
     swarm::fleet::enlist(&mut s);
     swarm::fleet::draft(&mut s);
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
