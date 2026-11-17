@@ -406,7 +406,8 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
         if let Some(n) = who.and_then(|who| s.roster.iter().find(|m| m.name.eq_ignore_ascii_case(&who)).map(|m| m.name.clone())) {
             if s.fleet.desk.current.as_deref() != Some(n.as_str()) {
                 let before: [u32; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON].map(|c| w.inv.count(c) + w.trade_mine.count(c));
-                s.event(format!("desk: the open window is with {n}, not {:?}; following the window", s.fleet.desk.current));
+                let was = s.fleet.desk.current.clone();
+                s.event(format!("desk: the open window is with {n}, not {was:?}; following the window"));
                 let d = &mut s.fleet.desk;
                 if let Some(old) = d.current.replace(n.clone()) { d.queue.push_front(old); }
                 d.queue.retain(|x| x != &n); d.picked = Some(Instant::now()); d.stock_before = before;
