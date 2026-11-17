@@ -94,6 +94,28 @@ round the altar: position k stands on tile k. To give another desk a line:
 - The Rimmington fireplace never cooked, so it isn't used.
 - Bots idling within 6 tiles of the range stood outside the room's east wall at x=2971. Use the room box.
 
+## Bronze smiths (2026-11-17)
+`fleet.smiths` smiths (default 4) are drafted from online Diggers carrying ≥5 coins. They get the accounts that the
+iron pipeline needs to Smithing 15. Each loop (`smith_plan`):
+1. At the Varrock SE mine, pick up the copper and tin the Diggers drop (`TakeObj`), up to 13 of each. Mine it if
+   there's none on the ground.
+2. At the Lumbridge furnace, smelt one bar per use.
+3. Buy a hammer (Lumbridge general store, stock index 6) if needed.
+4. At a Varrock west anvil, "Make 10" of the item with the most bars per item: dagger, scimitar from level 5,
+   warhammer from level 9.
+5. Drop the products and go back to the mine.
+
+About 250 xp per loop.
+
+**Engine facts that cost a deploy:**
+- Using ore *on* a furnace smelts **one bar, with no menu** (`smelt_ore_single`). The "Smelt 10" menu only opens from
+  the furnace's own op. A "wait for 10 bars" after it timed out at 45 s per bar.
+- The anvil's use opens the main `smithing` interface (994). Make 10 = `inv_button3` on `smithing:columnN` (1119+)
+  with the product's obj and slot.
+- Any client op packet (drop, wield, click, non-op walk) runs `clearPendingAction` → `closeModal` → **clears the weak
+  queue**, which cancels smelting and cooking loops. Send nothing while a loop runs.
+- No town has a furnace, an anvil and a bank close together (Falador furnace 26 from its bank, Varrock west anvils 11).
+
 ## Query history (scripts/q)
 rcarmy appends `.tui/metrics/{events,snap}-YYYYMMDD.jsonl`, and `scripts/q` ingests them into SQLite. Canned queries:
 `sites`, `jobs`, `idle`, `deaths`, `events`, `runelord`, `bot "<name>"`; anything else through `scripts/q sql "..."`
