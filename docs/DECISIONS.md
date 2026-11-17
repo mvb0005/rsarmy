@@ -201,3 +201,32 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   status file (`"fleet"` section), one reload. Drop-mining is `Job::Digger`, never `Miner`, so body-mode ferry
   recruiting can't take fleet bots. The standalone roster was imported once (`fleet::import_legacy`).
 - Rule going forward: extend the one runtime; coordinate with whoever owns the code instead of forking a copy.
+
+## 2026-11-16: `/spectate`: login-free spectator sockets plus an engine-side "most interesting" director (engine `rsarmy` a56b6a81, webclient `rsarmy` aea97cd)
+- The user asked for a native page, "similar to /rs2.cgi but with no login and with 4 windows", that watches the most interesting bots.
+- **A spectator is a bare socket, not a player.** Login opcode 19 does the normal RSA/ISAAC handshake, then sends a
+  spec (`#0`..`#3` auto slot, or a player name) where the username goes. The engine replies `[2, 0, 0]` and attaches
+  the socket to the target's existing `::spectate` mirror (`NetworkPlayer.spectators` is now a `Spectator` interface).
+  There's no account, slot, login server, bcrypt or hidden ghost player. Input is discarded at the transport
+  (`ClientSocket.state = 3`), so the socket is read-only by construction. A socket with no target gets a no-op packet
+  every 8 ticks, which stops the client's 15 s timeout from firing.
+- Rejected: four hidden staff accounts auto-logged in with `::spectate`. That costs player slots, needs passwords in
+  the page, and uses bcrypt on every login. Also rejected: four `Client` instances in one page, because the
+  webclient keeps global state in statics. Each pane is an iframe instead.
+- **Ranking lives in the engine** (it runs in k8s and can't read the host's `.tui/rcarmy.json`). Every 5 ticks it
+  scores players on smoothed xp/h, hp changes (combat), interacting with a player or other entity, an open modal,
+  movement, and crowding. Idle players fill only otherwise-empty panes. Auto slots stay ≥ 24 tiles apart and away
+  from pinned panes. The director does nothing while no socket is watching.
+- **Switching is deliberately slow:** every attach or switch calls `target.resyncClient()`, which also resyncs the
+  *bot's own* client (rebuild, var-cache reset, interface reopen). So: 60 s minimum dwell, then switch only if the
+  target is idle, a candidate scores 2× higher, or after 3 min to one scoring ≥ 0.7×.
+- Production worlds rate-limit logins per IP (30/min, counted at opcode 14). The pane retry therefore backs off from 5 s to 60 s,
+  so a world restart can't lock the MBP out.
+- Measured on the cluster (2026-11-16, ~65 players, mid-relog so noisy): mean tick 57.5 ms with the page open (4 panes)
+  vs 46.9 ms right after closing it, p95 103 vs 69. Not yet measured with the full army online.
+- Follow-up a1b059ee (committed, **not yet deployed**): never switch a slot onto a player with an interface open.
+- **Incident caused by this deploy:** the world restart started a relog storm. ~470 bots retrying every 6 s
+  overload the login server (bcrypt-ts, pure JS, ~10–15 checks/s). The world's 10 s `fetchSync` timeout answers code 8,
+  but the login server still marks `logged_in` afterwards, so those bots then get code 5 indefinitely. Any world restart
+  with the current fleet triggers it until rcarmy throttles logins (handed to the fleet session). Clearing the stale
+  `account_login` rows only helps once the request rate is below the login server's throughput.

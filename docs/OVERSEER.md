@@ -12,6 +12,11 @@
 - Requirements: the engine binds `0.0.0.0` (check web and game listeners), and Windows Firewall allows
   inbound 8888 and 43594 (WebSocket game traffic goes over the web port; check). Verify with
   `scripts/check-access.sh` from the MBP. Don't assume it works.
+- **`http://mvb-desktop:8888/spectate`** (no login): a 2×2 grid, each pane a read-only stock webclient
+  mirroring one player's stream. The engine picks the four most interesting players (engine `src/engine/Spectate.ts`)
+  and keeps the panes ≥ 24 tiles apart. Click a pane or press 1–4 to focus it, Esc to go back.
+  `?watch=Runelord,,Ned Steel` pins panes (empty = auto). `?lowmem=1` is lighter. Labels come from
+  `GET /spectate/state` (JSON: slot → player, score, reason, seconds watched), which Claude can read too.
 
 ### b) Structured control plane (primary for Claude)
 **Overseer bridge** = an engine-side module (TS, in our `rsarmy` engine branch) exposing JSON over
