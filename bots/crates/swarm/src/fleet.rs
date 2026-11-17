@@ -34,6 +34,8 @@ pub const NET: u16 = 303;
 pub const AXE: u16 = 1351;
 pub const TINDERBOX: u16 = 590;
 pub const NPC_DORIC: u16 = 284;
+/// trademain:otherplayer ("Trading With: <name>", interface.pack 3417): who the open trade window is really with
+const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub const STAT_WOODCUTTING: u8 = 8;
 pub const STAT_FISHING: u8 = 10;
 /// Doric wants 6 clay, 4 copper ore, 2 iron ore: the kit, as (note, ore, count)
@@ -395,6 +397,20 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
             d.current = Some(c); d.picked = Some(Instant::now()); d.stock_before = stock; d.done_at = None;
             *ft = FTrade::default();
             break;
+        }
+    }
+    // the window says who we're trading with. After a hot reload (desk state is in memory) the desk had picked a gatherer
+    // while the window was a quester's: it never offered/accepted right and kits stopped (2026-11-16). Believe the window.
+    if in_trade(w) && s.fleet.desk.done_at.is_none() {
+        let who = w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string()));
+        if let Some(n) = who.and_then(|who| s.roster.iter().find(|m| m.name.eq_ignore_ascii_case(&who)).map(|m| m.name.clone())) {
+            if s.fleet.desk.current.as_deref() != Some(n.as_str()) {
+                let before: [u32; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON].map(|c| w.inv.count(c) + w.trade_mine.count(c));
+                s.event(format!("desk: the open window is with {n}, not {:?}; following the window", s.fleet.desk.current));
+                let d = &mut s.fleet.desk;
+                if let Some(old) = d.current.replace(n.clone()) { d.queue.push_front(old); }
+                d.queue.retain(|x| x != &n); d.picked = Some(Instant::now()); d.stock_before = before;
+            }
         }
     }
     let Some(partner) = s.fleet.desk.current.clone() else { return };
