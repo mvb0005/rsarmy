@@ -112,7 +112,12 @@ routes = {
     'f_rim_to_qm': [0, list(RIM_MINE), list(QM_SPOT)],
     'f_qm_to_rim': [0, list(QM_SPOT), list(RIM_MINE)],
 }
+# recovery (swarm::recovery) brings teleported bots to the Wizards' Tower ladder room: a way on from there to everything
+TOWER = (3105, 3162)
+for name, to in (('qm', QM_SPOT), ('rim', RIM_MINE), ('doric', DORIC)):
+    routes[f'f_tower_to_{name}'] = [0, list(TOWER), list(to)]
 for s in sites:
+    routes[f"f_tower_to_{s['name']}"] = [0, list(TOWER), s['center']]
     routes[f"f_doric_to_{s['name']}"] = [0, list(DORIC), s['center']]
     routes[f"f_spawn_to_{s['name']}"] = [0, list(SPAWN), s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]

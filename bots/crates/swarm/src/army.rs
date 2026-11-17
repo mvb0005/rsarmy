@@ -21,7 +21,18 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** bank pipeline: talisman holder looping Falador east bank ↔ ruins; takes miners' notes when its bank is empty */ BankFerry,
     /** bank pipeline: note courier. Collects miners' notes at Varrock east, carries them to Falador east when the
      *  Falador courier runs low; the Falador courier hands them to BankFerries in chunks */ Courier,
-    /** combat family ("<Given> Steel", docs/COMBAT.md): melee training by dueling each other in the Duel Arena */ Duelist }
+    /** combat family ("<Given> Steel", docs/COMBAT.md): melee training by dueling each other in the Duel Arena */ Duelist,
+    // ---- the curriculum fleet (docs/CURRICULUM.md, swarm::fleet): "<Given> <Trade>" accounts, planned by fleet.rs
+    /** stands at the Falador west bank holding clay/copper/iron notes; hands out Doric's Quest kits */ Quartermaster,
+    /** mines at Rimmington, notes the ore, trades it to the Quartermaster */ Gatherer,
+    /** takes a kit, does Doric's Quest, then gets a site */ Quester,
+    /** interim jobs over many small sites (bots/data/fleet-sites.json); Digger = drop-mining, never the RC Miner */
+    Woodcutter, Digger, Fisher }
+
+impl Job {
+    /// planned by swarm::fleet instead of the RC planner and role loops
+    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher) }
+}
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
 pub const VAR_BANK: (i32, i32) = (3253, 3420);
@@ -90,7 +101,10 @@ pub mod stage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Member { pub name: String, pub job: Job, pub stage: u8,
     /// recycled (stranded / broke): logged out for good, replaced by a fresh account
-    #[serde(default)] pub retired: bool }
+    #[serde(default)] pub retired: bool,
+    /// fleet: interim work site (fleet-sites.json) and Doric's Quest done
+    #[serde(default)] pub site: Option<String>,
+    #[serde(default)] pub doric: bool }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
@@ -179,6 +193,8 @@ pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pu
 
 #[derive(Default)]
 pub struct Shared {
+    /// the curriculum fleet's desk and counters (swarm::fleet)
+    pub fleet: crate::fleet::FleetState,
     pub roster: Vec<Member>,
     pub live: HashMap<String, Live>,
     pub main: MainStats,
@@ -293,7 +309,7 @@ impl Shared {
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
     pub fn enlist(&mut self) -> String {
         let fresh = names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n)).unwrap_or_else(|| format!("Geode{}", self.roster.len()));
-        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false });
+        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false, site: None, doric: false });
         self.spawn_q.push(fresh.clone());
         self.save_roster();
         fresh
@@ -301,7 +317,7 @@ impl Shared {
     /// Add the next unused combat-family account (docs/COMBAT.md); None when all are enlisted.
     pub fn enlist_duelist(&mut self) -> Option<String> {
         let fresh = crate::duel::names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n))?;
-        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false });
+        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false, site: None, doric: false });
         self.spawn_q.push(fresh.clone());
         self.save_roster();
         Some(fresh)
@@ -423,7 +439,8 @@ impl Shared {
             }).collect()
         };
         let craft_lat = { let mut v: Vec<u32> = self.main.craft_lat_ms.iter().copied().collect(); v.sort(); v.get(v.len() / 2).copied() };
-        let bots: Vec<serde_json::Value> = self.roster.iter().filter(|m| !m.retired).map(|m| {
+        // the fleet (hundreds of bots) has its own section below, not rows in the RC army table
+        let bots: Vec<serde_json::Value> = self.roster.iter().filter(|m| !m.retired && !m.job.is_fleet()).map(|m| {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
@@ -445,7 +462,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "body": crate::body::json(&self.live),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -517,7 +534,7 @@ fn toward_nearest_waypoint(w: &World, rt: &Routes) -> Action {
 }
 
 /// From a surface position anywhere, how to get to the tower ladder room.
-fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
+pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
     for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "body_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
         if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
@@ -694,6 +711,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
+        // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
+        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic

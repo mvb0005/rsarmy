@@ -66,6 +66,50 @@
     3240
    ]
   ],
+  "f_tower_to_qm": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_tower_to_rim": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2979,
+    3240
+   ]
+  ],
+  "f_tower_to_doric": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2951,
+    3450
+   ]
+  ],
+  "f_tower_to_wc_draynor_manor": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3095,
+    3336
+   ]
+  ],
   "f_doric_to_wc_draynor_manor": [
    0,
    [
@@ -86,6 +130,17 @@
    [
     3095,
     3336
+   ]
+  ],
+  "f_tower_to_wc_draynor_manor_2": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3095,
+    3383
    ]
   ],
   "f_doric_to_wc_draynor_manor_2": [
@@ -110,6 +165,17 @@
     3383
    ]
   ],
+  "f_tower_to_wc_cooks_guild": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3142,
+    3400
+   ]
+  ],
   "f_doric_to_wc_cooks_guild": [
    0,
    [
@@ -130,6 +196,17 @@
    [
     3142,
     3400
+   ]
+  ],
+  "f_tower_to_wc_jail": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3112,
+    3224
    ]
   ],
   "f_doric_to_wc_jail": [
@@ -154,6 +231,17 @@
     3224
    ]
   ],
+  "f_tower_to_wc_varrock": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3276,
+    3449
+   ]
+  ],
   "f_doric_to_wc_varrock": [
    0,
    [
@@ -174,6 +262,17 @@
    [
     3276,
     3449
+   ]
+  ],
+  "f_tower_to_wc_rimmington": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2986,
+    3206
    ]
   ],
   "f_doric_to_wc_rimmington": [
@@ -198,6 +297,17 @@
     3206
    ]
   ],
+  "f_tower_to_wc_draynor_manor_3": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3048,
+    3320
+   ]
+  ],
   "f_doric_to_wc_draynor_manor_3": [
    0,
    [
@@ -218,6 +328,17 @@
    [
     3048,
     3320
+   ]
+  ],
+  "f_tower_to_wc_market": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3044,
+    3273
    ]
   ],
   "f_doric_to_wc_market": [
@@ -242,6 +363,17 @@
     3273
    ]
   ],
+  "f_tower_to_wc_varrock_2": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3212,
+    3448
+   ]
+  ],
   "f_doric_to_wc_varrock_2": [
    0,
    [
@@ -262,6 +394,17 @@
    [
     3212,
     3448
+   ]
+  ],
+  "f_tower_to_wc_lumbridge": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3193,
+    3239
    ]
   ],
   "f_doric_to_wc_lumbridge": [
@@ -286,6 +429,17 @@
     3239
    ]
   ],
+  "f_tower_to_mine_exam_centre": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3286,
+    3364
+   ]
+  ],
   "f_doric_to_mine_exam_centre": [
    0,
    [
@@ -306,6 +460,17 @@
    [
     3286,
     3364
+   ]
+  ],
+  "f_tower_to_mine_river_lum": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3175,
+    3368
    ]
   ],
   "f_doric_to_mine_river_lum": [
@@ -330,6 +495,17 @@
     3368
    ]
   ],
+  "f_tower_to_fish_market": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3086,
+    3229
+   ]
+  ],
   "f_doric_to_fish_market": [
    0,
    [
@@ -350,6 +526,17 @@
    [
     3086,
     3229
+   ]
+  ],
+  "f_tower_to_fish_rimmington": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2991,
+    3168
    ]
   ],
   "f_doric_to_fish_rimmington": [
