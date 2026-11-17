@@ -43,7 +43,7 @@ pub const STAT_FISHING: u8 = 10;
 pub const STAT_COOKING: u8 = 7;
 /// raw shrimps, raw anchovies (small net)
 pub const RAW_FISH: [u16; 2] = [317, 321];
-/// shrimps, anchovies, burnt fish: what a cook hands back in the next trade, and a fisher drops walking back
+/// shrimps, anchovies, burnt fish: a cook drops each one alongside its next cook click (same tick, free)
 pub const COOKED_FISH: [u16; 3] = [315, 319, 323];
 /// a fisher joins the line only if it's shorter than this many per cook at the desk; otherwise it drops the catch and
 /// keeps fishing (fishing xp never waits on the cooks)
@@ -112,8 +112,6 @@ pub struct FleetState {
     /// cooks scale with demand between `cooks` (control, the floor) and `cooks_max`: cook_target is today's number
     pub cooks_max: usize, pub cook_target: usize, pub loads_turned_away: u64,
     cook_check: Option<(Instant, u64, u32)>,
-    /// cooks holding cooked fish left over from their last trade (the fisher had less room): dropped once, before cooking
-    pub cook_leftover: std::collections::HashSet<String>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
     pub fish_line: VecDeque<String>,
     /// per bot: (woodcutting, fishing, mining, cooking, thieving) levels and xp
@@ -248,7 +246,11 @@ fn rebalance(s: &mut Shared) {
 /// 3 calm minutes in a row (empty line, nothing turned away or dropped) → 1 fewer (down to `cooks`). User,
 /// 2026-11-17: "make sure we have enough cooks, a line out the door seems to indicate we don't".
 fn scale_cooks(s: &mut Shared) {
+    // after a hot reload the target is gone (in memory): start from the cooks we have, not the floor (each reload
+    // demoted the extra cooks and drafted them back a minute later)
+    let have = count(s, Job::Cook);
     let f = &mut s.fleet;
+    if f.cook_check.is_none() { f.cook_target = f.cook_target.max(have); }
     f.cook_target = f.cook_target.clamp(f.cooks, f.cooks_max.max(f.cooks));
     let lost = f.loads_turned_away + f.fish_dropped;
     let Some((t, last_lost, calm)) = f.cook_check else { f.cook_check = Some((Instant::now(), lost, 0)); return };
@@ -512,20 +514,13 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // stand at our range/fire; cook what we were traded (one fish per use), drop the food, back to the desk
             let Some(st) = cook_station(&sh.lock().unwrap(), &m.name) else { return vec![] };
             let [id, x, z] = st;
-            // cooked fish left over from a trade (the fisher had less room than our whole load): drop them once,
-            // before cooking. Flagged when the trade is booked: holding raw + cooked is also every cook mid-load
-            // (the first version dropped after every fish, 2026-11-17)
-            // The drops ride along with the cook clicks (think: one drop sent with each use, drop first): the server
-            // ignores both while the cook is mid-cook, so a separate Drop step cost ticks and a same-tick drop is free.
-            if !COOKED_FISH.iter().any(|o| w.has(*o)) { sh.lock().unwrap().fleet.cook_leftover.remove(&m.name); }
             if let Some(raw) = RAW_FISH.into_iter().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
                 return vec![Action::UseOnLoc { id: id as u16, x, z, obj: raw, until: Cond::CountBelow(raw, w.inv.count(raw)), timeout: 20 }];
             }
-            // a cook carries only the food it cooked: that goes back to the next fisher in the same trade (user,
-            // 2026-11-17), so the cook never spends ticks dropping. Anything else is dropped: a net and coins kept
-            // made 27-fish loads not fit (540 fish dropped in 13 min, 2026-11-17)
+            // a cook carries nothing but what it's cooking: the food goes on the floor as it cooks (think), anything
+            // else is dropped here (a net and coins kept made 27-fish loads not fit: 540 fish dropped in 13 min)
             if w.inv.slots.iter().flatten().any(|(o, _)| !COOKED_FISH.contains(o)) { return vec![Action::Drop { keep: COOKED_FISH.to_vec() }]; }
             // idle: on the range's approach tile (the line starts beside it)
             let idle = cook_site().and_then(|st| st.cook_idle).map(|t| (t[0], t[1])).unwrap_or((x, z));
@@ -547,7 +542,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 }
             }
             // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
-            if w.free_slots() == 0 && !(m.job == Job::Fisher && COOKED_FISH.iter().any(|o| w.has(*o))) { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
+            if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
             let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
@@ -824,8 +819,6 @@ fn line_open(s: &Shared) -> bool { let n = ready_cooks(s).len(); n > 0 && s.flee
 fn cook_for(s: &Shared) -> Option<(i32, i32)> { if line_open(s) { wait_tile() } else { None } }
 /// the cook serving this fisher right now
 fn serving(s: &Shared, name: &str) -> Option<String> { s.fleet.cook_desks.iter().find(|(_, d)| d.current.as_deref() == Some(name)).map(|(c, _)| c.clone()) }
-/// how many items a fisher can take back in its trade: its raw fish (they leave) plus its free slots
-fn fisher_room(inv: &[(u16, u32)]) -> u32 { raw_count(inv) + 28u32.saturating_sub(inv.len() as u32) }
 fn raw_count(inv: &[(u16, u32)]) -> u32 { inv.iter().filter(|(o, _)| RAW_FISH.contains(o)).map(|(_, n)| *n).sum() }
 
 /// A fisher at the desk: join the one line, wait for a cook to call it, then give all raw fish.
@@ -873,17 +866,14 @@ fn cook_book(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
     let d = s.fleet.cook_desks.entry(name.into()).or_default();
     d.done_at = None; let p = d.current.take().unwrap_or_default();
     s.fleet.fish_in += got as u64;
-    let left: u32 = COOKED_FISH.iter().map(|o| w.inv.count(*o)).sum();
-    if left > 0 { s.fleet.cook_leftover.insert(name.to_string()); }
-    s.event(format!("fish desk: {name} ← {got} raw fish from {p}{}", if left > 0 { format!(" ({left} cooked left over)") } else { String::new() }));
+    s.event(format!("fish desk: {name} ← {got} raw fish from {p}"));
 }
 
 /// A cook at its station with nothing to cook: take the next fisher in its line, answer its request, accept the fish.
 fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let mut s = sh.lock().unwrap();
-    // room for a load: the cooked fish we hand back leave in the same trade, as many as the fisher has room for
-    let cooked: u32 = COOKED_FISH.iter().map(|o| w.inv.count(*o)).sum();
-    let free = |inv: &[(u16, u32)]| w.free_slots() as u32 + cooked.min(fisher_room(inv));
+    // room for a load (a cooked fish or two still on its way to the floor: the next fisher that fits, or the next think)
+    let free = |_: &[(u16, u32)]| w.free_slots() as u32;
     // a finished trade is booked by cook_book (every think: the cook leaves the desk to cook as soon as the fish land)
     if s.fleet.cook_desks.get(name).is_some_and(|d| d.done_at.is_some()) { return; }
     if s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
@@ -911,26 +901,12 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
     }
     let req = d.req.clone();
     let pid = s.live.get(&partner).and_then(|l| l.pid);
-    // hand back only what the fisher can take (its raw fish leave as ours arrive, plus its free slots): a fisher with
-    // coins or a spare item had 25-26 slots for our 27 and the trade failed for space (user, 2026-11-17)
-    let room = s.live.get(&partner).map(|l| fisher_room(&l.inv)).unwrap_or(0);
     drop(s);
     if in_trade(w) { ft.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
-            let target = COOKED_FISH.iter().map(|o| w.inv.count(*o) + w.trade_mine.count(*o)).sum::<u32>().min(room);
-            let offered: u32 = COOKED_FISH.iter().map(|o| w.trade_mine.count(*o)).sum();
-            let all_in = offered >= target;
-            if !all_in && ft.due(600) {
-                let need = target - offered;
-                if let Some(o) = COOKED_FISH.into_iter().find(|o| w.inv.count(*o) > 0) {
-                    if let Some(slot) = w.inv.first_slot(o) {
-                        // offer-all when the whole stack fits, else offer-5 / offer-1
-                        if w.inv.count(o) <= need { out.trade_offer_all(o, slot); } else { out.inv_button(if need >= 5 { 2 } else { 1 }, o, slot, COM_TRADESIDE_INV); }
-                        ft.last = Some(Instant::now());
-                    }
-                }
-            }
+            // we take, we don't give: the food went on the floor as we cooked (user, 2026-11-17)
+            let all_in = w.trade_mine.used() == 0;
             if all_in && RAW_FISH.iter().any(|o| w.trade_other.count(*o) > 0) && (!ft.acc_main || ft.due(3000)) {
                 out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
             }
@@ -1097,23 +1073,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; }
         _ => {}
     }
-    // a cook's leftover cooked fish: one drop per think while it's cooking, in the same flush as exec's use click. The
-    // engine runs a drop as it reads the packet (OpHeldHandler) and the cook later in the tick (player processing), so
-    // both land on one tick; mid-cook the server ignores both (player.delayed) and the drop is resent after 1.2 s
-    // (user, 2026-11-17: "can we drop and cook on the same tick?")
-    if m.job == Job::Cook && !in_trade(w) && exec.label().starts_with("use") && sh.lock().unwrap().fleet.cook_leftover.contains(name) {
+    // a cook drops its food as it cooks (user, 2026-11-17): one drop per think, in the same flush as exec's next use
+    // click. The engine runs a drop as it reads the packet (OpHeldHandler) and the cook later in the tick (player
+    // processing), so both land on one tick for free; mid-cook the server ignores both (player.delayed) and the drop
+    // is resent after 1.2 s. Cheaper than handing the food back in the trade (offer clicks, room checks) or a Drop step.
+    if m.job == Job::Cook && !in_trade(w) {
         ss.food_drops.retain(|(_, t)| t.elapsed() < Duration::from_millis(1200));
         let slot = w.inv.slots.iter().enumerate().find_map(|(i, x)| match x { Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) => Some((i, *o)), _ => None });
         if let Some((i, o)) = slot { out.drop_slot(o, i); ss.food_drops.push((i, Instant::now())); }
-    }
-    // a fisher drops the food a cook handed back while it walks back to fishing (user, 2026-11-17): up to 3 drops a
-    // tick (the engine reads 5 user packets a tick), alongside the walk, never in a trade or at the desk
-    if m.job == Job::Fisher && !in_trade(w) && !at_desk && w.chat.is_none() {
-        ss.food_drops.retain(|(_, t)| t.elapsed() < Duration::from_millis(1200));
-        let todo: Vec<(usize, u16)> = w.inv.slots.iter().enumerate()
-            .filter_map(|(i, x)| match x { Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) => Some((i, *o)), _ => None })
-            .take(3).collect();
-        for (i, o) in todo { out.drop_slot(o, i); ss.food_drops.push((i, Instant::now())); }
     }
     // stray chat boxes (level-ups) make us "busy" to other players
     if w.chat.is_some() && !on_stage && !exec.busy() && !in_trade(w) && ss.last_dismiss.elapsed() >= Duration::from_millis(1200) {
