@@ -832,7 +832,7 @@ fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
 }
 
 /// Bronze to Smithing 15 (user, 2026-11-17: the accounts the iron pipeline needs). Collect 13 copper + 13 tin (the
-/// Diggers' dropped ore first, else mine it), smelt at the Lumbridge furnace ("Smelt 10" loops 4 ticks a bar), smith
+/// Diggers' dropped ore first, else mine it), smelt at the Lumbridge furnace (one use per bar), smith
 /// the most-bars item at a Varrock west anvil ("Make 10", 5 ticks an item), drop the products. The menu clicks are in
 /// think (smith_ui). A level-up box stops a loop (authentic); the Wait ends on it and the next use carries on.
 fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
@@ -848,10 +848,9 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     if pairs > 0 && ((cu >= 13 && tin >= 13) || w.free_slots() == 0 || w.dist(fx, fz) <= 6) {
         let v = go(rt, w, (fx, fz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        return Some(vec![
-            Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: COPPER, until: Cond::CountBelow(COPPER, cu), timeout: 20 },
-            Action::Wait { until: Cond::Any(vec![Cond::CountBelow(COPPER, cu.saturating_sub(10) + 1), Cond::Lacks(TIN), Cond::Msg("Congratulations")]), timeout: 45 },
-        ]);
+        // ore used on the furnace smelts one bar at once (smelt_ore_single; the menu is only on the furnace's own op):
+        // one use per bar, like cooking. 2026-11-17: a "wait for 10" after it made 1 bar per 45 s timeout.
+        return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: COPPER, until: Cond::CountBelow(COPPER, cu), timeout: 20 }]);
     }
     // smith: no ore left to smelt, enough bars for the item
     if pairs == 0 && bars >= per {
@@ -892,7 +891,7 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     Some(gather_op(w, &locs, rot))
 }
 
-/// The furnace and anvil menus: "Smelt 10" bronze, or "Make 10" of our best item (once per 1.2 s while it's up)
+/// The anvil menu ("Make 10" of our best item) and, if it ever opens, the furnace's ("Smelt 10" bronze); once per 1.2 s
 fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
     if last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return; }
     if w.chat == Some(IF_SMELTING) { out.if_button(COM_SMELT_BRONZE_10); *last = Some(Instant::now()); }
@@ -1056,10 +1055,6 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     let msgs: Vec<String> = w.messages.drain(..).collect();
     for msg in &msgs {
-        // TEMP (smith debug, 2026-11-17): what a smith hears near the furnace/anvil
-        if m.job == Job::Smith && sites().smithy.as_ref().is_some_and(|sm| w.dist(sm.furnace[1], sm.furnace[2]) <= 8 || sm.anvils.iter().any(|a| w.dist(a[1], a[2]) <= 8)) {
-            sh.lock().unwrap().event(format!("{name}: smithdbg msg {msg:?} (exec {} chat {:?} main {:?})", exec.label(), w.chat, w.main_if));
-        }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now())); } }
         if m.job == Job::Cook {
             if let Some(who) = msg.strip_suffix(":tradereq:") { sh.lock().unwrap().fleet.cook_desks.entry(name.into()).or_default().req = Some((who.to_string(), Instant::now())); }
@@ -1165,11 +1160,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let p = plan(&m, w, &routes, &mut ss.rot, sh);
         if !p.is_empty() { exec.set(p); }
     }
-    if m.job == Job::Smith && !on_stage && !in_trade(w) {
-        let before = ss.smith_click;
-        smith_ui(w, out, &mut ss.smith_click);
-        if ss.smith_click != before { sh.lock().unwrap().event(format!("{name}: smithdbg click (chat {:?} main {:?} exec {})", w.chat, w.main_if, exec.label())); }
-    }
+    if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         Status::Failed(why) => {
             ss.rot.fails += 1;
