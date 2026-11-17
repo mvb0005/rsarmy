@@ -130,6 +130,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut tal_prev = w.inv.count(swarm::site::site().talisman);
     let mut body_prev = w.inv.count(swarm::guards::BODY_TALISMAN);
     let mut cert_prev = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
+    let mut hides_prev = w.inv.count(swarm::farm::COW_HIDE);
     let mut consecutive_fails = 0u32;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
@@ -205,6 +206,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if swarm::body::stage_owner().as_deref() == Some(name) { army::desk_trade_done(sh, certs - cert_prev, army::Desk::Stage); swarm::body::mark_staged(name); *swarm::body::STAGE_OWNER.lock().unwrap() = None; } // staged now (not after the deposit: Ned picked Olivine twice)
                 }
                 cert_prev = certs;
+                // farm mode: hides arriving at the hide desk = a completed trade (the desk's success check is per item)
+                let hides = w.inv.count(swarm::farm::COW_HIDE);
+                if job == Job::HideRunner && hides > hides_prev && swarm::farm::desk_owner().as_deref() == Some(name) && sh.lock().unwrap().hides_q.current.is_some() {
+                    army::desk_trade_done(sh, hides - hides_prev, army::Desk::Hides);
+                }
+                hides_prev = hides;
                 if job == Job::BankFerry && w.bank_seen && w.bank.count(swarm::ids::BODY_TALISMAN) > 0 && swarm::body::mark_staged(name) {
                     let n = swarm::body::STAGED.lock().unwrap().len(); sh.lock().unwrap().event(format!("{name}: body talisman banked (staged ferries: {n})"));
                 }

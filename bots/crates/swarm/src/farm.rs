@@ -85,7 +85,6 @@ pub fn desk_owner() -> Option<String> { DESK_OWNER.lock().unwrap().clone() }
 /// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
 /// per fighter: the loot tile being tried, since when, and how many of the item we held then
 static LOOT_TRY: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant, u32)>>> = LazyLock::new(Default::default);
-static DBG: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
 /// counters for the status file
@@ -168,17 +167,6 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         }
     }
 
-    // debug (temporary): what this fighter sees, every 30 s
-    {
-        let mut d = DBG.lock().unwrap();
-        if d.get(name).is_none_or(|t: &Instant| t.elapsed() > Duration::from_secs(30)) {
-            d.insert(name.to_string(), Instant::now());
-            let all: Vec<_> = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype)).map(|n| (n.nid, n.x, n.z, pen.contains(n.x, n.z))).collect();
-            let cl = CLAIMS.lock().unwrap().iter().map(|(k, v)| (*k, v.0.clone())).collect::<Vec<_>>();
-            eprintln!("[rcarmy] {}", format!("{name}: FARMDBG pos {:?} target {:?} last_op {:?} npcs {:?} bars {:?} claims {:?} main_if {:?}",
-                w.pos(), c.g_target, c.last_op.map(|t| t.elapsed().as_secs()), all, c.g_bad_tiles.iter().map(|(b, _)| *b).collect::<Vec<_>>(), cl, w.main_if));
-        }
-    }
     let mut claims = CLAIMS.lock().unwrap();
     if c.g_target.is_none() {
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
@@ -208,21 +196,12 @@ pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != 
 
 /// A cow fighter hands its hides to the runner: enough to be worth a trade, or a trade already under way.
 pub fn giving(name: &str, w: &World, s: &Shared) -> bool {
-    if w.inv.count(COW_HIDE) >= GIVE_AT {
-        let mut d = DBG.lock().unwrap();
-        let k = format!("give:{name}");
-        if d.get(&k).is_none_or(|t: &Instant| t.elapsed() > Duration::from_secs(20)) {
-            d.insert(k, Instant::now());
-            let owner = desk_owner();
-            eprintln!("[rcarmy] {name}: FARMDBG give: on {} pen {:?} here {} owner {:?} owner_live {:?} cur {:?} queued {}", on(), pen_of(name).map(|p| p.name), COWS.here(w),
-                owner, owner.as_ref().and_then(|o| s.live.get(o)).map(|l| (l.online, l.pos)), s.hides_q.current, s.hides_q.queue.iter().any(|n| n == name));
-        }
-    }
     if !on() || !pen_of(name).is_some_and(|p| std::ptr::eq(p, &COWS)) || !COWS.here(w) { return false; }
     let Some(owner) = desk_owner() else { return false };
     if !s.live.get(&owner).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, _)| COWS.contains(x, z))) { return false; }
-    let queued = s.hides_q.current.as_deref() == Some(name) || s.hides_q.queue.iter().any(|n| n == name);
-    crate::army::in_trade(w) || (queued && w.has(COW_HIDE)) || w.inv.count(COW_HIDE) >= GIVE_AT || (w.has(COW_HIDE) && w.free_slots() == 0)
+    // (not merely queued: a fighter that queued with 2 hides stood at the desk instead of fighting, 2026-11-17)
+    let current = s.hides_q.current.as_deref() == Some(name);
+    crate::army::in_trade(w) || (current && w.has(COW_HIDE)) || w.inv.count(COW_HIDE) >= GIVE_AT || (w.has(COW_HIDE) && w.free_slots() == 0)
 }
 
 /// Fighter planner in farm mode (army::plan, Job::Duelist). Before leaving the guard camp the fighter banks its guard
@@ -292,7 +271,10 @@ pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<M
         let hides = w.inv.count(COW_HIDE);
         let mut seen = HIDES_SEEN.lock().unwrap();
         let prev = seen.insert(name.to_string(), hides).unwrap_or(hides);
-        if hides == 0 && prev > 0 && w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) <= 6 { let mut st = STATS.lock().unwrap(); st.hides_banked += prev as u64; st.trips += 1; }
+        if hides == 0 && prev > 0 && w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) <= 6 {
+            { let mut st = STATS.lock().unwrap(); st.hides_banked += prev as u64; st.trips += 1; }
+            sh.lock().unwrap().event(format!("{name}: FARM banked {prev} cow hides at Draynor")); // in the log: survives reloads
+        }
     }
     {
         let s = sh.lock().unwrap();
