@@ -477,7 +477,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 if !v.is_empty() { return v; }
                 return vec![Action::UseOnLoc { id: id as u16, x, z, obj: raw, until: Cond::CountBelow(raw, w.inv.count(raw)), timeout: 20 }];
             }
-            if w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o)) { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
+            // a cook carries nothing: a full fisher holds 27 raw fish (+ its net), and a cook keeping its old net and
+            // coins had 26 free, so those loads never fit (540 fish dropped in 13 min, 2026-11-17)
+            if w.inv.used() > 0 { return vec![Action::Drop { keep: vec![] }]; }
             let Some(v) = go(rt, w, (x, z), &[], 2) else { return lost("a range") };
             v
         }
@@ -961,7 +963,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let fish_desk = match m.job {
-        Job::Cook => !RAW_FISH.iter().any(|o| w.has(*o)) && !w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o))
+        Job::Cook => w.inv.used() == 0
             && { let s = sh.lock().unwrap(); cook_station(&s, name).is_some_and(|st| at_station(w.pos(), st)) },
         // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
         Job::Fisher => in_trade(w) || (w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) && {
