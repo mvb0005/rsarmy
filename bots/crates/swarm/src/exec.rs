@@ -312,6 +312,11 @@ impl Exec {
                 let todo: Vec<(usize, u16)> = w.inv.slots.iter().enumerate()
                     .filter_map(|(i, s)| match s { Some((o, _)) if !keep.contains(o) => Some((i, *o)), _ => None }).collect();
                 if todo.is_empty() { return Status::Done; }
+                // a message box ("You can't carry any more fish.") blocks inventory ops: dismiss it first
+                if w.chat.is_some() || w.main_if.is_some() {
+                    if since_send >= Duration::from_millis(600) { out.resume(); out.close_modal(); self.st.last_send = Some(now); }
+                    return Status::Running;
+                }
                 self.st.dropped.retain(|(_, t)| now.duration_since(*t) < Duration::from_millis(1200));
                 if since_send >= Duration::from_millis(600) {
                     let next: Vec<(usize, u16)> = todo.iter().filter(|(i, _)| !self.st.dropped.iter().any(|(d, _)| d == i)).take(3).copied().collect();
