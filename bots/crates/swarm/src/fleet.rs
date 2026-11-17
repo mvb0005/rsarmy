@@ -416,13 +416,18 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
-            // spread out: each thief keeps to "its" npc among the 4 nearest (by name hash), not all on the closest one
+            // one mark for the whole crew (user, 2026-11-17: preferred): the person nearest the site center, minus any
+            // that walked out of reach (indoors behind a shut door: BAD_NPCS)
             let bad: Vec<u16> = { let b = BAD_NPCS.lock().unwrap(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
-            let mut people: Vec<_> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid)).collect();
-            people.sort_by_key(|n| (w.dist(n.x, n.z), n.nid));
-            match (!people.is_empty()).then(|| people[rot.seed % people.len().min(4)]) {
-                Some(n) => vec![Action::OpNpcId { op: 3, nid: n.nid, timeout: 10,
-                    until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("You fail"), Cond::Msg("stunned"), Cond::Msg("they're dead")]) }],
+            let mark = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid))
+                .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid));
+            // Done only on a pick (or a dead mark). A fail stuns for 8 ticks, during which the server drops op3
+            // without a word (pickpocket.rs2: `%stunned > map_clock` → return); the action re-clicks every 3 s and
+            // gets through once the stun is over. 2026-11-17: ending on "You fail" made the next click land in the
+            // stun and time out (~190 timeouts/min over 60 thieves).
+            match mark {
+                Some(n) => vec![Action::OpNpcId { op: 3, nid: n.nid, timeout: 30,
+                    until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }],
                 None => vec![Action::WalkNear(c.0, c.1, 3)],
             }
         }
