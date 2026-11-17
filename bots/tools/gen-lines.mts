@@ -2,7 +2,10 @@
 // (gen-altar-queue.mts). Each line is an ordered list of walkable tiles: tile 0 is the head (next to whoever serves the
 // line), and every next tile is one step from the one before when the room allows, so moving up the line is one step.
 // Position k in the line stands on tile k (swarm::line). Definitions: bots/data/fleet-routes-def.json "lines":
-//   { "<name>": { "head": [x, z], "box": [x0, z0, x1, z1], "skip": [[x, z], ...] } }   (level 0; skip = keep free)
+//   { "<name>": { "via": [[x, z], ...] } }   a drawn line: straight (orthogonal) runs between the waypoints, every step
+//                                              engine-checked (user, 2026-11-17: straight out of the door, round the building)
+//   { "<name>": { "head": [x, z], "box": [x0, z0, x1, z1], "skip": [[x, z], ...] } }   fill a room from the head
+//   (level 0; skip = keep free)
 // Output: bots/data/fleet-routes.json "_lines": { "<name>": [[x, z], ...] }. Run: scripts/gen-routes.sh fleet (runs this last)
 import fs from 'fs';
 import path from 'path';
@@ -28,11 +31,30 @@ const DIRS: P[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [
 
 const defPath = path.join(root, 'bots/data/fleet-routes-def.json');
 const outPath = path.join(root, 'bots/data/fleet-routes.json');
-const defs: Record<string, { head: P; box: [number, number, number, number]; skip?: P[] }> = JSON.parse(fs.readFileSync(defPath, 'utf8')).lines ?? {};
+const defs: Record<string, { via?: P[]; head: P; box: [number, number, number, number]; skip?: P[] }> = JSON.parse(fs.readFileSync(defPath, 'utf8')).lines ?? {};
 const out = JSON.parse(fs.readFileSync(outPath, 'utf8'));
 const lines: Record<string, P[]> = {};
 let fails = 0;
 for (const [name, d] of Object.entries(defs)) {
+    if (d.via) {
+        const tiles: P[] = [d.via[0]];
+        let bad = '';
+        for (let i = 1; i < d.via.length && !bad; i++) {
+            const [a, b] = [d.via[i - 1], d.via[i]];
+            if (a[0] !== b[0] && a[1] !== b[1]) { bad = `segment ${key(a)} → ${key(b)} isn't straight`; break; }
+            const sx = Math.sign(b[0] - a[0]), sz = Math.sign(b[1] - a[1]);
+            let c: P = a;
+            while (key(c) !== key(b)) {
+                const n: P = [c[0] + sx, c[1] + sz];
+                if (!stepOk(c, n)) { bad = `can't step ${key(c)} → ${key(n)}`; break; }
+                tiles.push(n); c = n;
+            }
+        }
+        if (bad) { console.log(`FAIL line ${name}: ${bad}`); fails++; continue; }
+        lines[name] = tiles;
+        console.log(`ok   line ${name}: ${tiles.length} tiles drawn from ${key(tiles[0])} to ${key(tiles[tiles.length - 1])}`);
+        continue;
+    }
     const [x0, z0, x1, z1] = d.box;
     const skip = new Set((d.skip ?? []).map(key));
     const inBox = (p: P) => p[0] >= x0 && p[0] <= x1 && p[1] >= z0 && p[1] <= z1 && !skip.has(key(p));

@@ -43,6 +43,8 @@ pub const STAT_FISHING: u8 = 10;
 pub const STAT_COOKING: u8 = 7;
 /// raw shrimps, raw anchovies (small net)
 pub const RAW_FISH: [u16; 2] = [317, 321];
+/// shrimps, anchovies, burnt fish: what a cook hands back in the next trade, and a fisher drops walking back
+pub const COOKED_FISH: [u16; 3] = [315, 319, 323];
 /// a fisher joins the line only if it's shorter than this many per cook at the desk; otherwise it drops the catch and
 /// keeps fishing (fishing xp never waits on the cooks)
 const COOK_LINE: usize = 2;
@@ -483,9 +485,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 if !v.is_empty() { return v; }
                 return vec![Action::UseOnLoc { id: id as u16, x, z, obj: raw, until: Cond::CountBelow(raw, w.inv.count(raw)), timeout: 20 }];
             }
-            // a cook carries nothing: a full fisher holds 27 raw fish (+ its net), and a cook keeping its old net and
-            // coins had 26 free, so those loads never fit (540 fish dropped in 13 min, 2026-11-17)
-            if w.inv.used() > 0 { return vec![Action::Drop { keep: vec![] }]; }
+            // a cook carries only the food it cooked: that goes back to the next fisher in the same trade (user,
+            // 2026-11-17), so the cook never spends ticks dropping. Anything else is dropped: a net and coins kept
+            // made 27-fish loads not fit (540 fish dropped in 13 min, 2026-11-17)
+            if w.inv.slots.iter().flatten().any(|(o, _)| !COOKED_FISH.contains(o)) { return vec![Action::Drop { keep: COOKED_FISH.to_vec() }]; }
             // idle: on the range's approach tile (the line starts beside it)
             let idle = cook_site().and_then(|st| st.cook_idle).map(|t| (t[0], t[1])).unwrap_or((x, z));
             if in_room(w.pos()) { return if w.dist(idle.0, idle.1) > 0 { vec![Action::WalkTo(idle.0, idle.1)] } else { vec![] }; }
@@ -504,7 +507,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     if !v.is_empty() { return v; }
                 }
             }
-            if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
+            // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
+            if w.free_slots() == 0 && !(m.job == Job::Fisher && COOKED_FISH.iter().any(|o| w.has(*o))) { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
             let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
@@ -834,7 +838,8 @@ fn cook_book(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
 /// A cook at its station with nothing to cook: take the next fisher in its line, answer its request, accept the fish.
 fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let mut s = sh.lock().unwrap();
-    let free = w.free_slots() as u32;
+    // room for a load: the cooked fish we hand back leave in the same trade
+    let free = w.free_slots() as u32 + COOKED_FISH.iter().map(|o| w.inv.count(*o)).sum::<u32>();
     // a finished trade is booked by cook_book (every think: the cook leaves the desk to cook as soon as the fish land)
     if s.fleet.cook_desks.get(name).is_some_and(|d| d.done_at.is_some()) { return; }
     if s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
@@ -843,7 +848,7 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
         let mut next = None; let mut keep = VecDeque::new();
         for c in line {
             let Some(l) = s.live.get(&c) else { continue };
-            if !l.online || !in_room(l.pos) { if l.online { keep.push_back(c); } continue; } // still walking in: keeps its place
+            if !l.online { continue; }
             let n = raw_count(&l.inv);
             if n == 0 { continue; } // dropped its catch
             if next.is_none() && n <= free { next = Some(c); } else { keep.push_back(c); }
@@ -866,7 +871,11 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
     if in_trade(w) { ft.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
-            if RAW_FISH.iter().any(|o| w.trade_other.count(*o) > 0) && w.trade_mine.used() == 0 && (!ft.acc_main || ft.due(3000)) {
+            let mut all_in = true;
+            for o in COOKED_FISH {
+                if w.inv.count(o) > 0 { all_in = false; if ft.due(900) { if let Some(slot) = w.inv.first_slot(o) { out.trade_offer_all(o, slot); ft.last = Some(Instant::now()); } } }
+            }
+            if all_in && RAW_FISH.iter().any(|o| w.trade_other.count(*o) > 0) && (!ft.acc_main || ft.due(3000)) {
                 out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
             }
         }
@@ -887,10 +896,12 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
 pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_since: Option<Instant>, trade_seen: Option<Instant>,
     ui_seen: (Option<u16>, Option<u16>, Instant), last_dismiss: Instant, last_wield: Instant,
     /// a fisher at the fish desk since (COOK_WAIT)
-    desk_since: Option<Instant> }
+    desk_since: Option<Instant>,
+    /// food drops sent while walking: (slot, when), so a slot isn't sent again before the inventory update lands
+    food_drops: Vec<(usize, Instant)> }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![] } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -976,11 +987,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let fish_desk = match m.job {
-        Job::Cook => w.inv.used() == 0 && in_room(w.pos()),
+        Job::Cook => w.inv.slots.iter().flatten().all(|(o, _)| COOKED_FISH.contains(o)) && in_room(w.pos()),
         // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
         Job::Fisher => in_trade(w) || (w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) && {
             let s = sh.lock().unwrap();
-            in_room(w.pos()) && (s.fleet.fish_line.iter().any(|n| n == name) || serving(&s, name).is_some() || line_open(&s)) }),
+            s.fleet.fish_line.iter().any(|n| n == name) || serving(&s, name).is_some()
+                || ((in_room(w.pos()) || wait_tile().is_some_and(|(x, z)| w.dist(x, z) <= 4)) && line_open(&s)) }),
         _ => false,
     };
     if m.job == Job::Fisher {
@@ -1028,6 +1040,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         }
         Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; }
         _ => {}
+    }
+    // a fisher drops the food a cook handed back while it walks back to fishing (user, 2026-11-17): up to 3 drops a
+    // tick (the engine reads 5 user packets a tick), alongside the walk, never in a trade or at the desk
+    if m.job == Job::Fisher && !in_trade(w) && !at_desk && w.chat.is_none() {
+        ss.food_drops.retain(|(_, t)| t.elapsed() < Duration::from_millis(1200));
+        let todo: Vec<(usize, u16)> = w.inv.slots.iter().enumerate()
+            .filter_map(|(i, x)| match x { Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) => Some((i, *o)), _ => None })
+            .take(3).collect();
+        for (i, o) in todo { out.drop_slot(o, i); ss.food_drops.push((i, Instant::now())); }
     }
     // stray chat boxes (level-ups) make us "busy" to other players
     if w.chat.is_some() && !on_stage && !exec.busy() && !in_trade(w) && ss.last_dismiss.elapsed() >= Duration::from_millis(1200) {

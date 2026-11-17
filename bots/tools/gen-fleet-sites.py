@@ -157,7 +157,12 @@ for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     # the fish desk's room: everyone (cooks and the fishers' shared line) waits inside it, not outside the east wall
     # (walls from m46_50: x 2963-2970, z 3209-3213 around the range at 2970,3209). Hand-placed: one range so far.
     # cooks idle on the range's approach tile; the fishers' line (gen-lines.mts) starts beside it and fills the room
-    if site['cook'] == [[2728, 2970, 3209]]: site.update({'cook_room': [2963, 3209, 2970, 3213], 'cook_wait': [2967, 3211], 'cook_idle': [2969, 3209]})
+    # The line runs straight up the room's east corridor (x 2968), out of its only door (north: 2969,3215→3217), along the
+    # north wall and down the west side (user: "a straight line out of the door and wrapping around the building"; the
+    # room-filling line wove round the furniture). Fishers arrive at cook_wait, just outside the door.
+    if site['cook'] == [[2728, 2970, 3209]]:
+        site.update({'cook_room': [2963, 3209, 2970, 3216], 'cook_wait': [2969, 3218], 'cook_idle': [2969, 3209],
+                     'cook_line': [[2968, 3209], [2968, 3215], [2969, 3215], [2969, 3217], [2961, 3217], [2961, 3200]]})
     sites.append(site)
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
@@ -233,8 +238,7 @@ json.dump(reach, open(os.path.join(ROOT, 'bots/data/danger.json'), 'w'))
 print(f'danger.json: {len(reach)} hostile spawns')
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
 # desk lines (gen-lines.mts): where bots stand waiting their turn, k-th in line on tile k (swarm::line)
-lines = {s['name']: {'head': [s['cook_idle'][0] - 1, s['cook_idle'][1]], 'box': s['cook_room'], 'skip': [s['cook_idle']]}
-         for s in sites if s.get('cook_room') and s.get('cook_idle')}
+lines = {s['name']: {'via': s['cook_line']} for s in sites if s.get('cook_line')}
 json.dump({'routes': routes, 'approach': approach, 'lines': lines}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
 for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")
 print(f"gather rim_mine: {len(gather['locs'])} rocks; {len(routes)} routes")
