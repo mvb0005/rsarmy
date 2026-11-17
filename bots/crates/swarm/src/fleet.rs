@@ -1056,6 +1056,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     let msgs: Vec<String> = w.messages.drain(..).collect();
     for msg in &msgs {
+        // TEMP (smith debug, 2026-11-17): what a smith hears near the furnace/anvil
+        if m.job == Job::Smith && sites().smithy.as_ref().is_some_and(|sm| w.dist(sm.furnace[1], sm.furnace[2]) <= 8 || sm.anvils.iter().any(|a| w.dist(a[1], a[2]) <= 8)) {
+            sh.lock().unwrap().event(format!("{name}: smithdbg msg {msg:?} (exec {} chat {:?} main {:?})", exec.label(), w.chat, w.main_if));
+        }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now())); } }
         if m.job == Job::Cook {
             if let Some(who) = msg.strip_suffix(":tradereq:") { sh.lock().unwrap().fleet.cook_desks.entry(name.into()).or_default().req = Some((who.to_string(), Instant::now())); }
@@ -1161,7 +1165,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let p = plan(&m, w, &routes, &mut ss.rot, sh);
         if !p.is_empty() { exec.set(p); }
     }
-    if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(w, out, &mut ss.smith_click); }
+    if m.job == Job::Smith && !on_stage && !in_trade(w) {
+        let before = ss.smith_click;
+        smith_ui(w, out, &mut ss.smith_click);
+        if ss.smith_click != before { sh.lock().unwrap().event(format!("{name}: smithdbg click (chat {:?} main {:?} exec {})", w.chat, w.main_if, exec.label())); }
+    }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         Status::Failed(why) => {
             ss.rot.fails += 1;
