@@ -142,6 +142,7 @@ for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
             if cur and line.startswith('category='): loc_cat[cur] = line.strip().split('=', 1)[1]
 cook_locs = [(ids['loc'][n], x, z) for n, cat in loc_cat.items() if cat in ('cooking_oven', 'cooking_fire') and n in ids['loc']
              for x, z in locs.get(ids['loc'][n], [])]
+ovens = {ids['loc'][n] for n, cat in loc_cat.items() if cat == 'cooking_oven' and n in ids['loc']}
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
     site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1}
@@ -149,8 +150,10 @@ for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
     # cook the catch (fishing + cooking xp; the food is dropped, banking not needed for shrimp): the 2 nearest ranges /
     # fires within 45 tiles, one per bot by name hash (fleet.rs Fisher)
-    near_cook = sorted((max(abs(x - c[0]), abs(z - c[1])), [i, x, z]) for i, x, z in cook_locs if ok_tile(x, z))
-    site['cook'] = [l for d, l in near_cook if d <= 45][:2]
+    # ranges only: no bot ever cooked on Rimmington's fireplace (2724 at 2967,3203; every use timed out from the
+    # engine's approach tile, 2026-11-17), and players don't block each other at a range
+    near_cook = sorted((max(abs(x - c[0]), abs(z - c[1])), [i, x, z]) for i, x, z in cook_locs if ok_tile(x, z) and i in ovens)
+    site['cook'] = [l for d, l in near_cook if d <= 45][:1]
     sites.append(site)
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.

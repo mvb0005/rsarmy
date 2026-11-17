@@ -950,8 +950,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let fish_desk = match m.job {
         Job::Cook => !RAW_FISH.iter().any(|o| w.has(*o)) && !w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o))
             && { let s = sh.lock().unwrap(); cook_station(&s, name).is_some_and(|st| at_station(w.pos(), st)) },
-        Job::Fisher => (in_trade(w) || (w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o))))
-            && { let s = sh.lock().unwrap(); ready_cooks(&s).iter().any(|(_, st, _)| at_station(w.pos(), *st)) },
+        // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
+        Job::Fisher => in_trade(w) || (w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) && {
+            let s = sh.lock().unwrap();
+            s.fleet.cook_desks.values().any(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name))
+                || ready_cooks(&s).iter().any(|(_, st, l)| at_station(w.pos(), *st) && *l < COOK_LINE) }),
         _ => false,
     };
     if m.job == Job::Fisher {
