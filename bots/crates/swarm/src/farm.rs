@@ -111,16 +111,39 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         }
     }
 
-    // refusals since our last op: "Someone else is fighting that." (single-way combat) or behind a fence
+    // refusals since our last op: "Someone else is fighting that." (single-way combat) or "I can't reach that!" (behind
+    // a fence: the east field has inner fences; ~1,000 refusals in 10 min with a 10 s bar, 2026-11-17)
     let busy = c.last_op.is_some() && w.msg_since(c.g_op_seq, "Someone else is fighting that");
-    let unreachable = c.last_op.is_some() && w.msg_since(c.g_op_seq, "I can't reach that");
-    if let Some(t) = c.g_loot_tile { if unreachable { c.g_bad_tiles.push((t, Instant::now())); c.g_loot_tile = None; c.g_op_seq = w.msg_seq; } }
-    // bad loot tiles for 2 min; npcs barred after a refusal, (-1, nid), for 10 s
-    c.g_bad_tiles.retain(|(b, t)| t.elapsed() < Duration::from_secs(if b.0 == -1 { 10 } else { 120 }));
+    let unreachable = w.msg_since(c.g_op_seq, "I can't reach that");
+    let loot_unreachable = unreachable && c.g_loot_tile.is_some();
+    let npc_unreachable = unreachable && c.g_loot_tile.is_none() && c.last_op.is_some();
+    if loot_unreachable { if let Some(t) = c.g_loot_tile.take() { c.g_bad_tiles.push((t, Instant::now())); } c.g_op_seq = w.msg_seq; }
+    // bad loot tiles for 2 min; npcs barred: (-1, nid) someone else's fight, 10 s; (-2, nid) unreachable, 60 s
+    c.g_bad_tiles.retain(|(b, t)| t.elapsed() < Duration::from_secs(match b.0 { -1 => 10, -2 => 60, _ => 120 }));
+
+    // our current target first (before looting: a cow's hide pickup outlasted the kill check, so no cow kill was counted)
+    let visible = |nid: u16| w.npcs.list.iter().any(|n| n.nid == nid && pen.npcs.contains(&n.ntype));
+    {
+        let mut claims = CLAIMS.lock().unwrap();
+        claims.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(5));
+        if let Some(t) = c.g_target {
+            let gone = !visible(t);
+            if (busy || npc_unreachable) && !gone {
+                c.g_bad_tiles.push(((if busy { -1 } else { -2 }, t as i32), Instant::now()));
+                c.g_op_seq = w.msg_seq;
+                claims.remove(&t); c.g_target = None;
+            } else if gone {
+                if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
+                    let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name));
+                }
+                claims.remove(&t); c.g_target = None;
+            } else { claims.insert(t, (name.to_string(), Instant::now())); }
+        }
+    }
 
     // loot only our pen's item (hides capped so a load always fits a runner; feathers stack)
     let room = if pen.loot == COW_HIDE { w.inv.count(COW_HIDE) < HIDE_CAP && w.free_slots() > 0 } else { w.free_slots() > 0 || w.has(FEATHER) };
-    if room {
+    if room && c.g_target.is_none() {
         let bad = c.g_bad_tiles.clone();
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
             .filter(|(_, v)| v.iter().any(|(o, _)| *o == pen.loot)).map(|((x, z), _)| (*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z));
@@ -130,25 +153,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         }
     }
 
-    let visible = |nid: u16| w.npcs.list.iter().any(|n| n.nid == nid && pen.npcs.contains(&n.ntype));
     let mut claims = CLAIMS.lock().unwrap();
-    claims.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(5));
-    // our current target: drop it when refused or out of reach; count a kill when it vanished next to us
-    if let Some(t) = c.g_target {
-        let gone = !visible(t);
-        if (busy || (unreachable && c.g_loot_tile.is_none())) && !gone {
-            c.g_bad_tiles.push(((-1, t as i32), Instant::now())); // (-1, nid): an npc we may not fight right now
-            c.g_op_seq = w.msg_seq;
-            claims.remove(&t); c.g_target = None;
-        } else if gone {
-            if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(6)) {
-                let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name));
-            }
-            claims.remove(&t); c.g_target = None;
-        } else { claims.insert(t, (name.to_string(), Instant::now())); }
-    }
     if c.g_target.is_none() {
-        let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| *b == (-1, nid as i32));
+        let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
         let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
             .min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
