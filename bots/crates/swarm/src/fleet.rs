@@ -332,7 +332,10 @@ fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
 
 // ---------------------------------------------------------------- the Quartermaster's desk
 #[derive(Default)]
-pub struct FTrade { requested: Option<Instant>, last: Option<Instant>, acc_main: bool, acc_conf: bool, answered: Option<Instant> }
+pub struct FTrade { requested: Option<Instant>, last: Option<Instant>, acc_main: bool, acc_conf: bool, answered: Option<Instant>,
+    /// last think a trade window was up: between the trade and confirm screens main_if is None for a frame, and a
+    /// request/answer sent in that gap closes the trade (seen live: kits never completed, 2026-11-16)
+    seen: Option<Instant> }
 impl FTrade { fn due(&self, ms: u64) -> bool { self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(ms)) } }
 
 fn in_trade(w: &World) -> bool { crate::army::in_trade(w) }
@@ -349,6 +352,7 @@ fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, f
         qm.and_then(|qm| s.live.get(&qm).and_then(|l| l.pid))
     };
     let Some(qm_pid) = qm_pid else { return };
+    if in_trade(w) { ft.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if give {
@@ -364,8 +368,10 @@ fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, f
         Some(IF_TRADECONFIRM) => { if !ft.acc_conf || ft.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); ft.acc_conf = true; ft.last = Some(Instant::now()); } }
         _ => {
             ft.acc_main = false; ft.acc_conf = false;
-            // exactly one pending request: re-ask only after 5 s with nothing open (a second op in flight closes the window)
-            if w.chat.is_none() && ft.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) { out.op_player_trade(qm_pid); ft.requested = Some(Instant::now()); }
+            // exactly one pending request: re-ask only after 5 s with nothing open (a second op in flight closes the window),
+            // and never in the gap between the two trade screens
+            let gap = ft.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+            if w.chat.is_none() && !gap && ft.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) { out.op_player_trade(qm_pid); ft.requested = Some(Instant::now()); }
         }
     }
 }
@@ -409,6 +415,7 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let req = s.fleet.desk.req.clone();
     drop(s);
+    if in_trade(w) { ft.seen = Some(Instant::now()); }
     if in_trade(w) && ft.due(2500) {
         sh.lock().unwrap().event(format!("desk: in {} with {partner} (quester {quester}): offered {:?}, they offer {} items, inv notes {:?}, accepted {}/{}",
             if w.main_if == Some(IF_TRADEMAIN) { "trade" } else { "confirm" }, KIT.map(|(c, _, _)| w.trade_mine.count(c)), w.trade_other.used(),
@@ -439,8 +446,9 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
         Some(IF_TRADECONFIRM) => { if !ft.acc_conf || ft.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); ft.acc_conf = true; ft.last = Some(Instant::now()); } }
         _ => {
             ft.acc_main = false; ft.acc_conf = false;
+            let gap = ft.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
             if let (Some((who, at)), Some(pid)) = (req, pid) {
-                if who == partner && at.elapsed() < Duration::from_secs(4) && ft.answered != Some(at) && w.chat.is_none() {
+                if who == partner && at.elapsed() < Duration::from_secs(4) && ft.answered != Some(at) && w.chat.is_none() && !gap {
                     out.op_player_trade(pid); ft.answered = Some(at); ft.last = Some(Instant::now());
                     sh.lock().unwrap().event(format!("desk: answering {partner}'s trade request"));
                 } else if who != partner && at.elapsed() < Duration::from_millis(400) {
