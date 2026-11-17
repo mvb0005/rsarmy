@@ -86,6 +86,8 @@ pub struct FleetState {
     pub stats: HashMap<String, ([u8; 3], [u32; 3])>,
     /// control file "fleet": {size, gatherers, questers}
     pub size: usize, pub gatherers: usize, pub questers: usize,
+    /// resource locs a bot got "I can't reach that!" on (behind a fence): skipped fleet-wide
+    pub unreachable: std::collections::HashSet<(u16, i32, i32)>,
 }
 
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
@@ -306,8 +308,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
             match m.job {
-                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::InvFull, timeout: 120 }],
-                _ => gather_op(w, &site.locs, rot),
+                // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
+                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(w.free_slots().saturating_sub(1)), timeout: 60 }],
+                _ => { let bad = sh.lock().unwrap().fleet.unreachable.clone(); let locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect(); gather_op(w, &locs, rot) }
             }
         }
         _ => vec![],
@@ -482,7 +485,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now())); } }
         if m.job == Job::Quartermaster && msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); if s.fleet.desk.current.is_some() { s.fleet.desk.done_at = Some(Instant::now()); } }
         if msg.contains("Oh dear, you are dead") { sh.lock().unwrap().event(format!("{name}: DIED near {:?}", w.pos())); }
-        if msg.contains("You need") || msg.contains("can't reach") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
+        if msg.contains("can't reach") {
+            // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
+            if let Some(Action::OpLoc { id, x, z, .. }) = exec.current.clone() {
+                let mut s = sh.lock().unwrap();
+                if s.fleet.unreachable.insert((id, x, z)) { s.event(format!("{name}: loc {id} at {x},{z} unreachable; skipped fleet-wide")); }
+            }
+        } else if msg.contains("You need") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
     }
     // Doric done, by the server's word: its reward is exactly 1,300 Mining xp, and questers mine nothing else
     if m.job == Job::Quester && w.stats.contains_key(&STAT_MINING) && w.xp(STAT_MINING) >= 1300 {
