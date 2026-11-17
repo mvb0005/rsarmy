@@ -63,7 +63,7 @@ async fn main() -> Result<()> {
     let mut ss = Session::new(stream, enc, dec);
     let mut w = World::default();
     let mut exec = Exec::new(routes, appr);
-    let member = Member { name: user.clone(), job: Job::Duelist, stage: army::stage::DONE, retired: false };
+    let member = Member { name: user.clone(), job: Job::Duelist, stage: army::stage::DONE, retired: false, site: None, doric: false };
     let mut ev = swarm::events::EventCtl::default();
     let mut rbuf = vec![0u8; 32768];
     let mut results = vec![];

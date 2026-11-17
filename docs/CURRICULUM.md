@@ -1,6 +1,8 @@
 # Fleet curriculum: 1,000 bots levelling across the board
 
-Status (2026-11-16): **proposal**. The guides are generated; nothing in this doc has been built yet. Per-skill and
+Status (2026-11-16): the guides are generated, and **fleet v1 runs** (skill `fleet`): a Quartermaster desk, ore
+Gatherers, Doric's Quest questers, then interim woodcut/mine/fish jobs spread over 14 sites (user: "split them up
+in a wide fashion and focus on doric"). The rest of this doc is still a proposal. Per-skill and
 per-quest data lives in `docs/guides/`, generated from the content source by `bots/tools/gen-guides.py`. Every
 number here comes from those guides or the engine source, unless it is marked *estimate*.
 

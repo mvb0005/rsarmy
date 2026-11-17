@@ -1,18 +1,21 @@
-//! The fleet (docs/CURRICULUM.md): bots levelling across the board, spread wide over many small work sites.
-//! Separate from the RC army (own accounts, roster, status and control files; binary `fleet`).
+//! The curriculum fleet (docs/CURRICULUM.md): bots levelling across the board, spread wide over many small work sites.
+//! Runs inside rcarmy (one process, roster, control/status file and hot reload): the jobs Quartermaster, Gatherer,
+//! Quester, Woodcutter, Digger and Fisher (`Job::is_fleet`) are planned here instead of by the RC planner.
 //!
 //! Doric's Quest is the first quest. It needs 6 clay, 4 copper ore and 2 iron ore (Mining 15), so a **Quartermaster**
-//! stands at the Falador west bank holding bank notes of all three, fed by **Gatherers** who mine at Rimmington,
-//! note their ore at that bank and trade it over. Each **Quester** takes a kit (notes), un-notes it at the bank, and
-//! talks to Doric twice (start, then hand over). Then it gets an interim job: woodcutting, mining or fishing,
-//! dealt round-robin over the sites in bots/data/fleet-sites.json so no area gets dense.
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+//! stands at the Falador west bank holding bank notes of all three, fed by **Gatherers** who mine at Rimmington, note
+//! their ore at that bank and trade it over. Each **Quester** takes a kit (notes), un-notes it at the bank, and talks to
+//! Doric twice (start, then hand-over). Every other fleet bot works a woodcut/mine/fish site (least loaded first), and is
+//! drafted for Doric while quester slots are free and kits are in stock.
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-use crate::exec::{Action, BankOp, Cond, Exec};
+use crate::army::{Job, Member, Shared};
+use crate::events::EventCtl;
+use crate::exec::{Action, BankOp, Cond, Exec, Status};
 use crate::ids::*;
 use crate::net::Out;
 use crate::routes::{Route, Step};
@@ -27,7 +30,6 @@ pub const CERT_COPPER: u16 = 437;
 pub const TIN: u16 = 438;
 pub const IRON: u16 = 440;
 pub const CERT_IRON: u16 = 441;
-pub const LOGS: u16 = 1511;
 pub const NET: u16 = 303;
 pub const AXE: u16 = 1351;
 pub const TINDERBOX: u16 = 590;
@@ -38,18 +40,10 @@ pub const STAT_FISHING: u8 = 10;
 pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
 pub const KEEP: [u16; 5] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS];
+/// Wizards' Tower ladder room: where recovery (swarm::recovery) brings teleported bots
+const TOWER: (i32, i32) = (3105, 3162);
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum FJob { Quartermaster, Gatherer, Quester, Woodcutter, Miner, Fisher }
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct FMember {
-    pub name: String,
-    pub job: FJob,
-    #[serde(default)] pub site: Option<String>,
-    #[serde(default)] pub doric: bool,
-}
-
+// ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
 pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[serde(default)] pub locs: Vec<[i32; 3]>,
     #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize }
@@ -58,105 +52,41 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
 pub struct Sites { pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
 
 impl Sites {
-    pub fn load(path: &str) -> anyhow::Result<Sites> { Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?) }
     pub fn site(&self, name: &str) -> Option<&Site> { self.sites.iter().find(|s| s.name == name) }
-    fn qm(&self) -> (i32, i32) { (self.qm_spot[0], self.qm_spot[1]) }
+    pub fn qm(&self) -> (i32, i32) { (self.qm_spot[0], self.qm_spot[1]) }
     fn booth(&self) -> (u16, i32, i32) { (self.fal_w_booth[0] as u16, self.fal_w_booth[1], self.fal_w_booth[2]) }
 }
 
-#[derive(Default, Clone, Serialize)]
-pub struct Live {
-    pub online: bool,
-    pub pos: Option<(i32, i32, u8)>,
-    pub region: String,
-    pub pid: Option<u16>,
-    pub state: String,
-    pub last_error: String,
-    pub fails: u32,
-    /// (woodcutting, fishing, mining) levels and xp
-    pub levels: (u8, u8, u8),
-    pub xp: (u32, u32, u32),
-    pub energy: u8,
+static SITES: OnceLock<Sites> = OnceLock::new();
+/// bots/data/fleet-sites.json (from bots/tools/gen-fleet-sites.py); loaded once at startup
+pub fn load_sites(path: &str) -> anyhow::Result<()> {
+    let s: Sites = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let _ = SITES.set(s);
+    Ok(())
 }
+pub fn sites() -> &'static Sites { SITES.get().expect("fleet sites not loaded") }
 
+// ---------------------------------------------------------------- shared state (army::Shared::fleet)
 /// The Quartermaster's trade desk: one partner at a time, picked from the queue of bots standing at the desk.
 #[derive(Default)]
 pub struct Desk { pub queue: VecDeque<String>, pub current: Option<String>, pub picked: Option<Instant>, pub req: Option<(String, Instant)>,
-    pub opened: bool, pub stock_before: [u32; 3],
+    pub stock_before: [u32; 3],
     /// "Accepted trade." seen: book it once the inventory update lands (it can trail the message)
     pub done_at: Option<Instant> }
 
 #[derive(Default)]
-pub struct Shared {
-    pub roster: Vec<FMember>,
-    pub roster_path: String,
-    pub live: HashMap<String, Live>,
+pub struct FleetState {
     pub desk: Desk,
     /// notes the Quartermaster holds: clay, copper, iron
     pub stock: [u32; 3],
     pub kits_given: u64,
     pub ore_in: [u64; 3],
     pub doric_done: u64,
-    pub events: VecDeque<String>,
-    pub paused: HashSet<String>,
-    pub shutdown: bool,
-    pub started: u64,
-    pub spawn_q: Vec<String>,
+    /// per bot: (woodcutting, fishing, mining) levels and xp
+    pub stats: HashMap<String, ([u8; 3], [u32; 3])>,
+    /// control file "fleet": {size, gatherers, questers}
+    pub size: usize, pub gatherers: usize, pub questers: usize,
 }
-
-pub fn epoch() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
-
-impl Shared {
-    pub fn event(&mut self, s: String) {
-        let s = format!("{} {s}", hms());
-        eprintln!("[fleet] {s}");
-        self.events.push_back(s);
-        if self.events.len() > 300 { self.events.pop_front(); }
-    }
-    pub fn save_roster(&self) {
-        if let Ok(j) = serde_json::to_vec_pretty(&self.roster) { let tmp = format!("{}.tmp", self.roster_path); if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); } }
-    }
-    pub fn member(&self, name: &str) -> Option<&FMember> { self.roster.iter().find(|m| m.name == name) }
-    pub fn member_mut(&mut self, name: &str) -> Option<&mut FMember> { self.roster.iter_mut().find(|m| m.name == name) }
-    pub fn count(&self, j: FJob) -> usize { self.roster.iter().filter(|m| m.job == j).count() }
-    fn qm(&self) -> Option<&FMember> { self.roster.iter().find(|m| m.job == FJob::Quartermaster) }
-    /// Quest done: deal an interim job and site. Kinds go round-robin (wc, mine, fish, wc, wc, fish…) by the share
-    /// of free capacity, and within a kind the least-loaded site wins, so the fleet spreads wide.
-    pub fn assign_interim(&mut self, name: &str, sites: &Sites) { self.assign_job(name, sites); }
-    pub fn assign_job(&mut self, name: &str, sites: &Sites) {
-        let load = |s: &Shared, site: &str| s.roster.iter().filter(|m| m.site.as_deref() == Some(site)).count();
-        // least loaded relative to its cap; when every site is full a finished quester still gets one (over cap)
-        let best = sites.sites.iter().min_by_key(|s| (load(self, &s.name) * 1000 / s.cap.max(1), s.name.clone()));
-        let Some(site) = best.cloned() else { return };
-        let job = match site.kind.as_str() { "wc" => FJob::Woodcutter, "mine" => FJob::Miner, _ => FJob::Fisher };
-        if let Some(m) = self.member_mut(name) { m.job = job; m.site = Some(site.name.clone()); }
-        let done = self.member(name).is_some_and(|m| m.doric);
-        self.event(format!("{name}: {} → {job:?} at {}", if done { "Doric's Quest done" } else { "interim job" }, site.name));
-        self.save_roster();
-    }
-    pub fn status_json(&self) -> serde_json::Value {
-        let mut jobs: HashMap<String, usize> = HashMap::new();
-        for m in &self.roster { *jobs.entry(format!("{:?}", m.job)).or_default() += 1; }
-        let mut sites: HashMap<String, usize> = HashMap::new();
-        for m in &self.roster { if let Some(s) = &m.site { *sites.entry(s.clone()).or_default() += 1; } }
-        let bots: Vec<serde_json::Value> = self.roster.iter().map(|m| {
-            let l = self.live.get(&m.name).cloned().unwrap_or_default();
-            serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "doric": m.doric, "online": l.online,
-                "state": l.state, "pos": l.pos, "levels": [l.levels.0, l.levels.1, l.levels.2], "xp": [l.xp.0, l.xp.1, l.xp.2],
-                "energy": l.energy, "fails": l.fails, "last_error": l.last_error })
-        }).collect();
-        let online = self.live.values().filter(|l| l.online).count();
-        let xp: u64 = self.live.values().map(|l| (l.xp.0 + l.xp.1 + l.xp.2) as u64).sum();
-        serde_json::json!({ "at": epoch(), "started": self.started, "online": online, "members": self.roster.len(), "jobs": jobs, "sites": sites,
-            "qm": { "stock": { "clay": self.stock[0], "copper": self.stock[1], "iron": self.stock[2] }, "kits_given": self.kits_given,
-                    "ore_in": { "clay": self.ore_in[0], "copper": self.ore_in[1], "iron": self.ore_in[2] },
-                    "queue": self.desk.queue, "current": self.desk.current },
-            "doric_done": self.doric_done, "gather_xp_total": xp, "bots": bots,
-            "events": self.events.iter().rev().take(40).collect::<Vec<_>>() })
-    }
-}
-
-fn hms() -> String { let s = epoch() % 86400; format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60) }
 
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
 const TRADES: [&str; 24] = ["Smith", "Cooper", "Miller", "Baker", "Mason", "Carter", "Fisher", "Turner", "Tanner", "Potter", "Weaver",
@@ -173,37 +103,119 @@ pub fn names() -> Vec<String> {
     v
 }
 
-// ---------------------------------------------------------------- planning helpers
+fn count(s: &Shared, j: Job) -> usize { s.roster.iter().filter(|m| m.job == j && !m.retired).count() }
+fn fleet_size(s: &Shared) -> usize { s.roster.iter().filter(|m| m.job.is_fleet() && !m.retired).count() }
+fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.roster.iter_mut().find(|m| m.name == name) }
+
+/// Deal a woodcut/mine/fish site: least loaded relative to its cap (over cap when every site is full).
+pub fn assign_job(s: &mut Shared, name: &str) {
+    let load = |s: &Shared, site: &str| s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired).count();
+    let Some(site) = sites().sites.iter().min_by_key(|x| (load(s, &x.name) * 1000 / x.cap.max(1), x.name.clone())).cloned() else { return };
+    let job = match site.kind.as_str() { "wc" => Job::Woodcutter, "mine" => Job::Digger, _ => Job::Fisher };
+    let done = s.roster.iter().any(|m| m.name == name && m.doric);
+    if let Some(m) = member_mut(s, name) { m.job = job; m.site = Some(site.name.clone()); }
+    s.event(format!("{name}: {} → {job:?} at {}", if done { "Doric's Quest done" } else { "fleet job" }, site.name));
+    s.save_roster();
+}
+
+/// Grow the fleet by one toward `size` (one per control poll, like the RC army: first-login bcrypt is slow).
+/// The first member is the Quartermaster, then `gatherers`, then `questers`; the rest go straight to a site.
+pub fn enlist(s: &mut Shared) -> Option<String> {
+    if fleet_size(s) >= s.fleet.size { return None; }
+    let name = names().into_iter().find(|n| !s.roster.iter().any(|m| &m.name == n))?;
+    let job = if count(s, Job::Quartermaster) == 0 { Job::Quartermaster } else if count(s, Job::Gatherer) < s.fleet.gatherers { Job::Gatherer }
+        else if count(s, Job::Quester) < s.fleet.questers { Job::Quester } else { Job::Woodcutter };
+    s.roster.push(Member { name: name.clone(), job, stage: crate::army::stage::TUTORIAL, retired: false, site: None, doric: false });
+    if job == Job::Woodcutter { assign_job(s, &name); }
+    let j = s.roster.iter().find(|m| m.name == name).map(|m| m.job);
+    s.event(format!("fleet: enlisting {name} as {j:?}"));
+    s.save_roster();
+    s.spawn_q.push(name.clone());
+    Some(name)
+}
+
+/// Keep `questers` bots on Doric's Quest while kits are in stock: draft site workers that haven't done it.
+pub fn draft(s: &mut Shared) {
+    if count(s, Job::Quester) >= s.fleet.questers { return; }
+    if !KIT.iter().enumerate().all(|(i, (_, _, n))| s.fleet.stock[i] >= *n) { return; }
+    if let Some(m) = s.roster.iter_mut().find(|m| !m.doric && !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher)) {
+        let n = m.name.clone(); m.job = Job::Quester; m.site = None;
+        s.event(format!("{n}: drafted for Doric's Quest")); s.save_roster();
+    }
+}
+
+/// One-time import of the standalone `fleet` binary's roster (2026-11-16): same accounts, jobs, sites, Doric flags.
+/// Returns the imported names (the caller spawns their bots).
+pub fn import_legacy(s: &mut Shared, path: &str) -> Vec<String> {
+    let Ok(t) = std::fs::read_to_string(path) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(&t) else { return vec![] };
+    let mut out = vec![];
+    for m in v {
+        let Some(name) = m["name"].as_str() else { continue };
+        if s.roster.iter().any(|x| x.name == name) { continue; }
+        let job = match m["job"].as_str() { Some("Quartermaster") => Job::Quartermaster, Some("Gatherer") => Job::Gatherer, Some("Quester") => Job::Quester,
+            Some("Woodcutter") => Job::Woodcutter, Some("Miner") => Job::Digger, Some("Fisher") => Job::Fisher, _ => continue };
+        s.roster.push(Member { name: name.into(), job, stage: crate::army::stage::DONE, retired: false,
+            site: m["site"].as_str().map(String::from), doric: m["doric"].as_bool().unwrap_or(false) });
+        out.push(name.to_string());
+    }
+    s.save_roster();
+    let _ = std::fs::rename(path, format!("{path}.imported"));
+    s.event(format!("fleet: imported {} members from the standalone fleet roster", out.len()));
+    out
+}
+
+pub fn status(s: &Shared) -> serde_json::Value {
+    let f = &s.fleet;
+    let mut jobs: HashMap<String, usize> = HashMap::new();
+    let mut by_site: HashMap<String, usize> = HashMap::new();
+    let members: Vec<&Member> = s.roster.iter().filter(|m| m.job.is_fleet() && !m.retired).collect();
+    for m in &members { *jobs.entry(format!("{:?}", m.job)).or_default() += 1; if let Some(x) = &m.site { *by_site.entry(x.clone()).or_default() += 1; } }
+    let online = members.iter().filter(|m| s.live.get(&m.name).is_some_and(|l| l.online)).count();
+    let xp: u64 = members.iter().filter_map(|m| f.stats.get(&m.name)).map(|(_, x)| x.iter().map(|v| *v as u64).sum::<u64>()).sum();
+    let bots: Vec<serde_json::Value> = members.iter().map(|m| {
+        let l = s.live.get(&m.name);
+        let (lv, x) = f.stats.get(&m.name).copied().unwrap_or_default();
+        serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "doric": m.doric, "online": l.is_some_and(|l| l.online),
+            "state": l.map(|l| l.state.clone()).unwrap_or_default(), "pos": l.and_then(|l| l.pos), "levels": lv, "xp": x,
+            "fails": l.map(|l| l.fails).unwrap_or(0), "last_error": l.map(|l| l.last_error.clone()).unwrap_or_default() })
+    }).collect();
+    serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site, "doric_done": f.doric_done,
+        "target": { "size": f.size, "gatherers": f.gatherers, "questers": f.questers },
+        "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
+                "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
+        "gather_xp_total": xp, "bots": bots })
+}
+
+// ---------------------------------------------------------------- planning
 type Routes = HashMap<String, Route>;
 
+/// distance to a route: its waypoints and its start tile (the first waypoint can be a whole 40-tile leg away)
 fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
     let r = rt.get(name)?;
-    // the start tile counts too: the first waypoint can be a whole leg (40 tiles) away from it
     r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).chain(std::iter::once(w.dist(r.from.0, r.from.1))).min()
 }
 
-/// Walk to `dest`: on arrival nothing; else the candidate route we're closest to (within 25 tiles of a waypoint), or
-/// a plain walk when close. None = lost (no route near us).
-fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String]) -> Option<Vec<Action>> { go_within(rt, w, dest, cands, 3) }
-
-/// `go` with an explicit arrival radius (Doric's house: 3 tiles can still be outside its wall)
-fn go_within(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
+/// Walk to `dest` (arrived within `arrive`): the candidate route we're closest to (≤ 25 tiles), a plain walk when close,
+/// or the way to the Wizards' Tower (recovery hub; every fleet place has an f_tower_to_* route). None = lost.
+fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
     if w.dist(dest.0, dest.1) <= arrive { return Some(vec![]); }
     let best = cands.iter().filter_map(|c| near_route(rt, c, w).map(|d| (d, c))).filter(|(d, _)| *d <= 25).min_by_key(|(d, _)| *d);
     match best {
         Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
         None if w.dist(dest.0, dest.1) <= 40 => Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
+        None if w.dist(TOWER.0, TOWER.1) > 2 => { let v = crate::army::to_tower(w, rt); if v.is_empty() { None } else { Some(v) } }
         None => None,
     }
 }
 
-fn to_qm(rt: &Routes, w: &World, s: &Sites) -> Option<Vec<Action>> {
-    go(rt, w, s.qm(), &["f_spawn_to_qm".into(), "f_doric_to_qm".into(), "f_rim_to_qm".into()])
-}
+fn cands(to: &str, from: &[&str]) -> Vec<String> { from.iter().map(|f| format!("f_{f}_to_{to}")).collect() }
 
-/// deposit everything but the tools/coins (and `also_keep`), one op per item kind
-fn deposit_junk(w: &World, also_keep: &[u16]) -> Vec<BankOp> {
-    let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !KEEP.contains(o) && !also_keep.contains(o)).collect();
+fn to_qm(rt: &Routes, w: &World) -> Option<Vec<Action>> { go(rt, w, sites().qm(), &cands("qm", &["spawn", "doric", "rim", "tower"]), 3) }
+
+/// deposit everything but the tools/coins, one op per item kind
+fn deposit_junk(w: &World) -> Vec<BankOp> {
+    let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !KEEP.contains(o)).collect();
     v.sort(); v.dedup();
     v.into_iter().map(BankOp::DepositAll).collect()
 }
@@ -211,23 +223,32 @@ fn deposit_junk(w: &World, also_keep: &[u16]) -> Vec<BankOp> {
 fn has_kit_ores(w: &World) -> bool { KIT.iter().all(|(_, o, n)| w.inv.count(*o) >= *n) }
 fn has_notes(w: &World) -> bool { KIT.iter().any(|(c, _, _)| w.has(*c)) }
 
-/// Per-session state the planners keep (rock/tree rotation).
+/// Per-session planner state (rock/tree rotation).
 #[derive(Default)]
 pub struct Rot { pub i: usize, pub fails: u32 }
 
-pub fn plan(m: &FMember, w: &World, rt: &Routes, s: &Sites, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let s = sites();
     let region = w.region();
     if region == Region::TutorialIsland {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
     }
+    // teleported (a failed random event, docs/RECOVERY.md): down and back to the mainland first, like the RC army
+    match crate::recovery::plan(&m.name, m.job, w) {
+        Some(Ok(v)) => return v,
+        Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }],
+        None => {}
+    }
+    if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
     if region != Region::Surface { return vec![]; }
     let lost = |what: &str| { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = format!("lost: no route toward {what}"); vec![] };
     match m.job {
-        FJob::Quartermaster => to_qm(rt, w, s).unwrap_or_else(|| lost("the desk")),
-        FJob::Quester => {
+        Job::Quartermaster => to_qm(rt, w).unwrap_or_else(|| lost("the desk")),
+        Job::Quester => {
             let doric = (s.doric[0], s.doric[1]);
             if has_kit_ores(w) {
-                let Some(mut v) = go_within(rt, w, doric, &["f_qm_to_doric".into()], 1) else { return lost("Doric") };
+                // inside his house: 3 tiles can still be outside its wall
+                let Some(mut v) = go(rt, w, doric, &cands("doric", &["qm", "tower"]), 1) else { return lost("Doric") };
                 if !v.is_empty() { return v; }
                 // talk 1 starts the quest (or, if it's already started, takes the ores); talk 2 hands them over
                 v.extend([
@@ -238,94 +259,89 @@ pub fn plan(m: &FMember, w: &World, rt: &Routes, s: &Sites, rot: &mut Rot, sh: &
                 ]);
                 return v;
             }
-            let Some(v) = to_qm(rt, w, s) else { return lost("the Quartermaster") };
+            let Some(v) = to_qm(rt, w) else { return lost("the Quartermaster") };
             if !v.is_empty() { return v; }
             if has_notes(w) {
                 // un-note at the bank: deposit the notes (a deposit un-notes) and the junk, then withdraw the ores
-                let mut ops = deposit_junk(w, &[]);
+                let mut ops = deposit_junk(w);
                 for (_, ore, _) in KIT { ops.push(BankOp::Withdraw { obj: ore, got: ore, noted: false, min: 1 }); }
                 return vec![Action::BankOps { booth: s.booth(), ops, timeout: 60 }];
             }
-            vec![] // at the desk: quester_tick asks for a kit
+            vec![] // at the desk: partner_tick asks for a kit
         }
-        FJob::Gatherer => {
+        Job::Gatherer => {
             let rim = (s.gather.center[0], s.gather.center[1]);
-            let ores = [CLAY, COPPER, IRON, TIN];
-            let held: u32 = ores.iter().map(|o| w.inv.count(*o)).sum();
-            if has_notes(w) { return to_qm(rt, w, s).unwrap_or_else(|| lost("the Quartermaster")); } // then gatherer_tick trades
+            if has_notes(w) { return to_qm(rt, w).unwrap_or_else(|| lost("the Quartermaster")); } // then partner_tick trades
+            let (first, stock) = { let g = sh.lock().unwrap(); (g.roster.iter().find(|x| x.job == Job::Gatherer && !x.retired).is_some_and(|x| x.name == m.name), g.fleet.stock) };
             // iron bootstrap: while the desk has copper to spare, the first gatherer power-mines copper to Mining 15
-            // (dropping, not walking 188 tiles to the bank with every load)
-            let first = sh.lock().unwrap().roster.iter().find(|x| x.job == FJob::Gatherer).is_some_and(|x| x.name == m.name);
-            let stock = sh.lock().unwrap().stock;
             if first && w.level(STAT_MINING) < 15 && stock[1] >= 20 && w.free_slots() == 0 && w.dist(rim.0, rim.1) <= 15 {
                 return vec![Action::Drop { keep: KEEP.to_vec() }];
             }
+            let held: u32 = [CLAY, COPPER, IRON, TIN].iter().map(|o| w.inv.count(*o)).sum();
             if w.free_slots() == 0 || (held > 0 && w.dist(s.qm_spot[0], s.qm_spot[1]) <= 6) {
-                let Some(v) = to_qm(rt, w, s) else { return lost("the bank") };
+                let Some(v) = to_qm(rt, w) else { return lost("the bank") };
                 if !v.is_empty() { return v; }
-                let mut ops = deposit_junk(w, &[]);
-                for (c, o, _) in KIT { if w.has(o) || ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if *x == o)) { ops.push(BankOp::Withdraw { obj: o, got: c, noted: true, min: 1 }); } }
+                let mut ops = deposit_junk(w);
+                for (c, o, _) in KIT { if w.has(o) { ops.push(BankOp::Withdraw { obj: o, got: c, noted: true, min: 1 }); } }
                 return vec![Action::BankOps { booth: s.booth(), ops, timeout: 60 }];
             }
-            let Some(v) = go(rt, w, rim, &["f_spawn_to_rim".into(), "f_qm_to_rim".into()]) else { return lost("Rimmington mine") };
+            let Some(v) = go(rt, w, rim, &cands("rim", &["spawn", "qm", "tower"]), 3) else { return lost("Rimmington mine") };
             if !v.is_empty() { return v; }
             // mine what the desk is shortest of, per kit share (iron needs Mining 15)
             let mut want: Vec<(u32, u16)> = KIT.iter().enumerate()
                 .filter(|(_, (_, o, _))| *o != IRON || w.level(STAT_MINING) >= 15)
                 .map(|(i, (_, o, n))| ((stock[i] + w.inv.count(*o)) * 100 / n, *o)).collect();
             want.sort();
-            // iron bootstrap: the first gatherer trains on copper (17.5 xp vs clay's 5) until Mining 15 unlocks iron
-            if first && w.level(STAT_MINING) < 15 { want = vec![(0, COPPER)]; }
+            if first && w.level(STAT_MINING) < 15 { want = vec![(0, COPPER)]; } // 17.5 xp vs clay's 5
             let rock_of = |o: u16| -> &'static [u16] { match o { CLAY => &[2108, 2109], COPPER => &[2090, 2091], IRON => &[2092, 2093], _ => &[2094, 2095] } };
-            // try the neediest ore's rocks; after repeated misses (all depleted or contested), any rock we can mine
+            // the neediest ore's rocks; after repeated misses (depleted or contested), any rock we can mine
             let pick: Vec<[i32; 3]> = if rot.fails < 4 { s.gather.locs.iter().filter(|l| rock_of(want[0].1).contains(&(l[0] as u16))).cloned().collect() }
                 else { s.gather.locs.iter().filter(|l| want.iter().any(|(_, o)| rock_of(*o).contains(&(l[0] as u16)))).cloned().collect() };
             gather_op(w, &pick, rot)
         }
-        FJob::Woodcutter | FJob::Miner | FJob::Fisher => {
+        Job::Woodcutter | Job::Digger | Job::Fisher => {
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
             if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
-            let Some(v) = go(rt, w, c, &[format!("f_doric_to_{}", site.name), format!("f_spawn_to_{}", site.name)]) else { return lost(&site.name) };
+            let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
             match m.job {
-                FJob::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::InvFull, timeout: 120 }],
+                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::InvFull, timeout: 120 }],
                 _ => gather_op(w, &site.locs, rot),
             }
         }
+        _ => vec![],
     }
 }
 
 /// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
 fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
     if locs.is_empty() { return vec![]; }
-    // closest few first: sort by distance, rotate through the nearest 8
     let mut l: Vec<&[i32; 3]> = locs.iter().collect();
     l.sort_by_key(|p| w.dist(p[1], p[2]));
-    let n = l.len().min(8);
-    let p = l[rot.i % n];
+    let p = l[rot.i % l.len().min(8)];
     rot.i += 1;
     let free = w.free_slots();
     vec![Action::OpLoc { op: 1, id: p[0] as u16, x: p[1], z: p[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
 }
 
-// ---------------------------------------------------------------- trading at the desk
+// ---------------------------------------------------------------- the Quartermaster's desk
 #[derive(Default)]
 pub struct FTrade { requested: Option<Instant>, last: Option<Instant>, acc_main: bool, acc_conf: bool, answered: Option<Instant> }
 impl FTrade { fn due(&self, ms: u64) -> bool { self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(ms)) } }
 
-pub fn in_trade(w: &World) -> bool { matches!(w.main_if, Some(IF_TRADEMAIN) | Some(IF_TRADECONFIRM)) }
+fn in_trade(w: &World) -> bool { crate::army::in_trade(w) }
 
 /// A gatherer (giving notes) or quester (receiving a kit) at the desk.
-pub fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade, give: bool) {
+fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade, give: bool) {
     let qm_pid = {
         let mut s = sh.lock().unwrap();
-        let q = &mut s.desk;
-        let has_business = if give { has_notes(w) } else { !has_notes(w) && !has_kit_ores(w) };
-        if has_business && !in_trade(w) && q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
+        let qm = s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired).map(|m| m.name.clone());
+        let q = &mut s.fleet.desk;
+        let business = if give { has_notes(w) } else { !has_notes(w) && !has_kit_ores(w) };
+        if business && !in_trade(w) && q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
         if q.current.as_deref() != Some(name) { return; }
-        let Some(qm) = s.qm().map(|m| m.name.clone()) else { return };
-        s.live.get(&qm).and_then(|l| l.pid)
+        qm.and_then(|qm| s.live.get(&qm).and_then(|l| l.pid))
     };
     let Some(qm_pid) = qm_pid else { return };
     match w.main_if {
@@ -336,66 +352,61 @@ pub fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                     if w.inv.count(c) > 0 { all_in = false; if ft.due(900) { if let Some(slot) = w.inv.first_slot(c) { out.trade_offer_all(c, slot); ft.last = Some(Instant::now()); } } }
                 }
                 if all_in && w.trade_mine.used() > 0 && (!ft.acc_main || ft.due(3000)) { out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now()); }
-            } else {
-                let full = KIT.iter().all(|(c, _, n)| w.trade_other.count(*c) >= *n);
-                if full && (!ft.acc_main || ft.due(3000)) { out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now()); }
+            } else if KIT.iter().all(|(c, _, n)| w.trade_other.count(*c) >= *n) && (!ft.acc_main || ft.due(3000)) {
+                out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
             }
         }
         Some(IF_TRADECONFIRM) => { if !ft.acc_conf || ft.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); ft.acc_conf = true; ft.last = Some(Instant::now()); } }
         _ => {
             ft.acc_main = false; ft.acc_conf = false;
             // exactly one pending request: re-ask only after 5 s with nothing open (a second op in flight closes the window)
-            if w.chat.is_none() && ft.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
-                out.op_player_trade(qm_pid); ft.requested = Some(Instant::now());
-            }
+            if w.chat.is_none() && ft.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) { out.op_player_trade(qm_pid); ft.requested = Some(Instant::now()); }
         }
     }
 }
 
-/// The Quartermaster: answer the current partner's request once, hand out a kit or take ore notes.
-pub fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade, qm_spot: (i32, i32)) {
+/// The Quartermaster: pick the next partner standing at the desk, answer its request once, hand out a kit or take notes.
+fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
+    let qm_spot = sites().qm();
     let mut s = sh.lock().unwrap();
-    if !in_trade(w) { s.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
-    let near = |l: &Live| l.online && l.pos.is_some_and(|(x, z, _)| (x - qm_spot.0).abs().max((z - qm_spot.1).abs()) <= 6);
-    if s.desk.current.is_none() {
-        let can_kit = KIT.iter().enumerate().all(|(i, (_, _, n))| s.stock[i] >= *n);
-        let n = s.desk.queue.len();
-        for _ in 0..n {
-            let Some(c) = s.desk.queue.pop_front() else { break };
-            let Some(m) = s.member(&c).cloned() else { continue };
-            let here = s.live.get(&c).is_some_and(near);
-            if !here { continue; } // walked off: it re-queues when it's back
-            if m.job == FJob::Quester && !can_kit { s.desk.queue.push_back(c); continue; }
-            s.desk.current = Some(c); s.desk.picked = Some(Instant::now()); s.desk.opened = false; s.desk.stock_before = s.stock; s.desk.done_at = None;
+    if !in_trade(w) && s.fleet.desk.done_at.is_none() { s.fleet.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
+    let near = |l: &crate::army::Live| l.online && l.pos.is_some_and(|(x, z, _)| (x - qm_spot.0).abs().max((z - qm_spot.1).abs()) <= 6);
+    if s.fleet.desk.current.is_none() {
+        let can_kit = KIT.iter().enumerate().all(|(i, (_, _, n))| s.fleet.stock[i] >= *n);
+        for _ in 0..s.fleet.desk.queue.len() {
+            let Some(c) = s.fleet.desk.queue.pop_front() else { break };
+            let Some(job) = s.roster.iter().find(|m| m.name == c).map(|m| m.job) else { continue };
+            if !s.live.get(&c).is_some_and(near) { continue; } // walked off: it re-queues when it's back
+            if job == Job::Quester && !can_kit { s.fleet.desk.queue.push_back(c); continue; }
+            let stock = s.fleet.stock;
+            let d = &mut s.fleet.desk;
+            d.current = Some(c); d.picked = Some(Instant::now()); d.stock_before = stock; d.done_at = None;
             *ft = FTrade::default();
             break;
         }
     }
-    let Some(partner) = s.desk.current.clone() else { return };
+    let Some(partner) = s.fleet.desk.current.clone() else { return };
     // a completed trade: book it when the stock moved (or after 2 s)
-    if let Some(t) = s.desk.done_at {
+    if let Some(t) = s.fleet.desk.done_at {
         let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
-        if !in_trade(w) && (now != s.desk.stock_before || t.elapsed() > Duration::from_secs(2)) { drop(s); book_trade(w, sh); return; }
+        if !in_trade(w) && (now != s.fleet.desk.stock_before || t.elapsed() > Duration::from_secs(2)) { book_trade(&mut s, now); }
         return;
     }
-    // partner walked off (or logged out) without trading: free the desk
-    if !in_trade(w) && !s.live.get(&partner).is_some_and(near) {
-        s.event(format!("desk: {partner} left; next")); s.desk.current = None; return;
-    }
-    let quester = s.member(&partner).is_some_and(|m| m.job == FJob::Quester);
-    if in_trade(w) { s.desk.opened = true; s.desk.picked = Some(Instant::now()); }
-    if s.desk.picked.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
-        let m = format!("desk: {partner} never traded (15 s); back of the queue");
-        s.event(m); s.desk.current = None; s.desk.queue.push_back(partner);
+    if !in_trade(w) && !s.live.get(&partner).is_some_and(near) { s.event(format!("desk: {partner} left; next")); s.fleet.desk.current = None; return; }
+    let quester = s.roster.iter().any(|m| m.name == partner && m.job == Job::Quester);
+    if in_trade(w) { s.fleet.desk.picked = Some(Instant::now()); }
+    if s.fleet.desk.picked.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
+        s.event(format!("desk: {partner} never traded (15 s); back of the queue"));
+        s.fleet.desk.current = None; s.fleet.desk.queue.push_back(partner);
         drop(s); if in_trade(w) { out.close_modal(); } return;
     }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
-    let req = s.desk.req.clone();
+    let req = s.fleet.desk.req.clone();
     drop(s);
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if quester {
-                // offer exactly the kit: offer-5 / offer-1 one op per think, then accept once it's exact
+                // offer exactly the kit: offer-5 / offer-1, one op per think, then accept once it's exact
                 let mut exact = true;
                 for (c, _, n) in KIT {
                     let have = w.trade_mine.count(c);
@@ -428,37 +439,118 @@ pub fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrad
     }
 }
 
-/// Called by the Quartermaster's session on "Accepted trade.": qm_tick books it once the inventory update lands.
-pub fn qm_trade_done(_w: &World, sh: &Arc<Mutex<Shared>>) {
-    let mut s = sh.lock().unwrap();
-    if s.desk.current.is_some() { s.desk.done_at = Some(Instant::now()); }
-}
-
-fn book_trade(w: &World, sh: &Arc<Mutex<Shared>>) {
-    let mut s = sh.lock().unwrap();
-    s.desk.done_at = None;
-    let Some(p) = s.desk.current.take() else { return };
-    let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
-    let before = s.desk.stock_before;
-    s.stock = now;
+fn book_trade(s: &mut Shared, now: [u32; 3]) {
+    s.fleet.desk.done_at = None;
+    let Some(p) = s.fleet.desk.current.take() else { return };
+    let before = s.fleet.desk.stock_before;
+    s.fleet.stock = now;
     if now.iter().zip(before.iter()).all(|(a, b)| a <= b) && now != before {
-        s.kits_given += 1;
+        s.fleet.kits_given += 1;
         s.event(format!("desk: kit → {p} (stock clay {} copper {} iron {})", now[0], now[1], now[2]));
     } else {
         let got: Vec<u32> = now.iter().zip(before.iter()).map(|(a, b)| a.saturating_sub(*b)).collect();
-        for i in 0..3 { s.ore_in[i] += got[i] as u64; }
+        for i in 0..3 { s.fleet.ore_in[i] += got[i] as u64; }
         s.event(format!("desk: {p} → {} clay, {} copper, {} iron (stock {} / {} / {})", got[0], got[1], got[2], now[0], now[1], now[2]));
     }
 }
 
-/// Does this role want the desk right now (standing at it with something to trade)?
-pub fn wants_desk(m: &FMember, w: &World, s: &Sites) -> bool {
+/// standing at the desk with something to trade
+fn wants_desk(m: &Member, w: &World) -> bool {
+    let s = sites();
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
-        FJob::Gatherer => has_notes(w) || in_trade(w),
-        FJob::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w)) || in_trade(w)),
+        Job::Gatherer => has_notes(w) || in_trade(w),
+        Job::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w)) || in_trade(w)),
         _ => false,
     }
 }
 
-pub fn exec_label(e: &Exec) -> String { e.label() }
+// ---------------------------------------------------------------- one think of a fleet bot's session (called by rcarmy)
+pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_since: Option<Instant>, trade_seen: Option<Instant>,
+    ui_seen: (Option<u16>, Option<u16>, Instant), last_dismiss: Instant, last_wield: Instant }
+impl Default for Sess {
+    fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None,
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n } }
+}
+
+/// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
+/// Some(reason) ends the session (it relogs).
+pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ss: &mut Sess, ev: &mut EventCtl) -> Option<String> {
+    let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
+    let msgs: Vec<String> = w.messages.drain(..).collect();
+    for msg in &msgs {
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now())); } }
+        if m.job == Job::Quartermaster && msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); if s.fleet.desk.current.is_some() { s.fleet.desk.done_at = Some(Instant::now()); } }
+        if msg.contains("Oh dear, you are dead") { sh.lock().unwrap().event(format!("{name}: DIED near {:?}", w.pos())); }
+        if msg.contains("You need") || msg.contains("can't reach") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
+    }
+    // Doric done, by the server's word: its reward is exactly 1,300 Mining xp, and questers mine nothing else
+    if m.job == Job::Quester && w.stats.contains_key(&STAT_MINING) && w.xp(STAT_MINING) >= 1300 {
+        let mut s = sh.lock().unwrap();
+        if !m.doric { if let Some(mm) = member_mut(&mut s, name) { mm.doric = true; } s.fleet.doric_done += 1; }
+        assign_job(&mut s, name);
+        exec.set(vec![]);
+    }
+    let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
+    // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
+    if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
+        sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
+    } } else { ss.trade_since = None; }
+    if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
+    else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
+        sh.lock().unwrap().event(format!("{name}: watchdog: interface {:?}/{:?} stuck 30 s; closing", w.main_if, w.chat));
+        out.resume(); out.close_modal(); w.main_if = None; w.chat = None; ss.ui_seen = (None, None, Instant::now());
+    }
+    if in_trade(w) && exec.busy() { exec.set(vec![]); }
+    // wield the tool (frees a slot; woodcutting/mining work with it worn)
+    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface {
+        let tool = match m.job { Job::Gatherer | Job::Digger => Some(BRONZE_PICKAXE), Job::Woodcutter => Some(AXE), _ => None };
+        if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
+    }
+    // random events pre-empt the plan; ownership comes from the army's fleet-wide registry
+    let on_stage = ev.mime_tick(w, out) || (!in_trade(w) && ev.cube_tick(w, out));
+    if !on_stage {
+        let trading = in_trade(w);
+        let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
+        if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) { if trading { out.close_modal(); w.main_if = None; } exec.set(p); }
+        else if !exec.in_dialog() && ev.housekeeping(w, out, false, trading) == 2 && !exec.label().starts_with("wait") {
+            exec.set(vec![Action::Wait { until: Cond::All(vec![Cond::Lacks(crate::events::OBJ_GENIE_LAMP), Cond::Lacks(crate::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
+        }
+    }
+    for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
+    let at_desk = wants_desk(&m, w);
+    let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
+        let routes = exec.routes.clone();
+        let p = plan(&m, w, &routes, &mut ss.rot, sh);
+        if !p.is_empty() { exec.set(p); }
+    }
+    match if on_stage { Status::Running } else { exec.tick(w, out) } {
+        Status::Failed(why) => {
+            ss.fails_row += 1; ss.rot.fails += 1;
+            ss.backoff = Instant::now() + Duration::from_secs(1);
+            let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
+            { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
+            if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
+        }
+        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; }
+        _ => {}
+    }
+    // stray chat boxes (level-ups) make us "busy" to other players
+    if w.chat.is_some() && !on_stage && !exec.busy() && !in_trade(w) && ss.last_dismiss.elapsed() >= Duration::from_millis(1200) {
+        out.resume(); out.close_modal(); w.chat = None; ss.last_dismiss = Instant::now();
+    }
+    if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 { qm_tick(w, out, sh, &mut ss.ft); }
+    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, m.job == Job::Gatherer); }
+    {
+        let mut s = sh.lock().unwrap();
+        let l = s.live.entry(name.into()).or_default();
+        l.online = true; l.pos = w.pos(); l.pid = w.pid; l.region = format!("{:?}", w.region()); l.run_energy = w.run_energy;
+        l.state = if exec.busy() { exec.label() } else if at_desk { "at the desk".into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
+        l.inv = w.inv.slots.iter().flatten().copied().collect();
+        let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING)];
+        let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING)];
+        s.fleet.stats.insert(name.to_string(), (lv, xp));
+    }
+    None
+}

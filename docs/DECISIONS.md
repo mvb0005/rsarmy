@@ -191,3 +191,13 @@ One `Site` table (site.rs) chosen by control `"rune"`, instead of a separate bod
 geometry (Varrock east miners → couriers → ferry bank → ruins → crafter) is the same; only the ferry bank (Falador
 east → Edgeville), the ruins/altar and the talisman change. Air stays the default, so a reload is a no-op until the
 flag flips. The user chose to cut over live without a local cheat test; the four bugs it hit are in docs/BODY.md.
+
+## 2026-11-16: The fleet runs inside rcarmy (one bot runtime)
+- The curriculum fleet started as a separate `fleet` binary, to stay clear of the body-runes work in army.rs. The
+  user: "I really don't like that we have multiple systems for this." It lacked rcarmy's hot reload, the fleet-wide
+  random-event registry and teleport recovery.
+- Now: fleet jobs are `Job` variants (`Job::is_fleet`); rcarmy's session hands them to `fleet::think` after the shared
+  parts (reload snapshot, pause, shutdown). One roster, one control file (`"fleet": {size, gatherers, questers}`), one
+  status file (`"fleet"` section), one reload. Drop-mining is `Job::Digger`, never `Miner`, so body-mode ferry
+  recruiting can't take fleet bots. The standalone roster was imported once (`fleet::import_legacy`).
+- Rule going forward: extend the one runtime; coordinate with whoever owns the code instead of forking a copy.

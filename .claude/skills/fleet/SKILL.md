@@ -1,48 +1,46 @@
 ---
 name: fleet
-description: "Run, monitor, grow and debug the curriculum fleet (binary `fleet`, bots/crates/swarm/src/fleet.rs): the Quartermaster desk at Falador west bank, ore Gatherers at Rimmington, Doric's Quest questers, and the wide interim jobs (woodcut, mine, fish) dealt over many small sites. Use it whenever the user asks about the fleet, the curriculum bots, Doric's Quest bots, the Quartermaster or kits, \"grow the fleet\", \"how many bots are levelling\", or a fleet bot is stuck, lost or failing. Not for the RC army (that's rc-army)."
+description: "Run, monitor, grow and debug the curriculum fleet (inside rcarmy, bots/crates/swarm/src/fleet.rs): the Quartermaster desk at Falador west bank, ore Gatherers at Rimmington, Doric's Quest questers, and the wide interim jobs (woodcut, mine, fish) dealt over many small sites. Use it whenever the user asks about the fleet, the curriculum bots, Doric's Quest bots, the Quartermaster or kits, \"grow the fleet\", \"how many bots are levelling\", or a fleet bot is stuck, lost or failing. Not for the RC army (that's rc-army)."
 ---
 
 # Curriculum fleet
 
-Plan and why: docs/CURRICULUM.md. Code: `bots/crates/swarm/src/fleet.rs` (roles, planners, desk trades),
-`bots/crates/swarm/src/bin/fleet.rs` (sessions, control, status). Separate from rcarmy: own accounts ("<Given> <Trade>",
-password `rsarmy-fleet`), roster `bots/data/fleet-roster.json` (runtime, gitignored), status `.tui/fleet.json`,
-control `.tui/fleet-control.json`, log `.tui/fleet.log`. Never touch the RC army's files or process from here.
+Plan and why: docs/CURRICULUM.md. The fleet runs **inside rcarmy** (one process, roster, control file, status file and
+hot reload; user, 2026-11-16: no parallel systems). Its jobs (`Job::is_fleet`: Quartermaster, Gatherer, Quester,
+Woodcutter, Digger, Fisher) are planned by `bots/crates/swarm/src/fleet.rs`: `fleet::think` is called from rcarmy's
+session before the RC planner. Accounts are "<Given> <Trade>" with password `rsarmy-fleet`. `Digger` (drop-mining) is
+deliberately not `Miner`, so the RC army never recruits it as a ferry.
 
-## Run it
-```bash
-scripts/fleet.sh start          # builds, runs detached; files in the MAIN checkout's .tui even from a worktree
-scripts/fleet.sh status         # desk stock, kits, jobs, sites, per-bot state
-scripts/fleet.sh size 20 3      # grow to 20 members, 3 of them gatherers (one login per 3 s)
-scripts/fleet.sh stop           # SIGTERM: every bot logs out first
-```
-No hot reload yet: a code change means stop/start, and every bot relogs. That's fine for the fleet; it isn't spectated.
-Watch: `tail -n 0 -F .tui/fleet.log | grep --line-buffered -E "FAIL|desk|DIED|PANIC|DESYNC|ended|lost|Doric|watchdog"`.
+## Run it (through rcarmy; see the rc-army skill for start/stop/reload)
+- Size: in `.tui/rcarmy-control.json`, `"fleet": {"size": 343, "gatherers": 6, "questers": 10}`. It grows one bot per 2 s
+  poll, and new logins are capped at 2 per 2 s.
+- Status: `.tui/rcarmy.json` → `"fleet"` (members, jobs, sites, Quartermaster stock, kits, doric_done, per-bot rows).
+  Fleet bots are not rows in the RC army table.
+- Code change: `scripts/rcarmy.sh reload` (every bot stays logged in).
 
 ## Roles
-- **Quartermaster** (first member): stands on (2946,3370) at the Falador west bank. Holds clay, copper and iron
-  *notes*; trades one partner at a time from the desk queue.
-- **Gatherer**: mines at Rimmington (clay ×2, copper ×5, iron ×6 rocks), banks at Falador west, withdraws as notes,
-  trades them to the Quartermaster. The first gatherer mines copper until Mining 15 (iron needs 15); after that it
-  mines whatever the stock is shortest of per kit share.
-- **Quester**: tutorial, then the desk (kit: 6 clay, 4 copper, 2 iron notes), bank un-notes it, then Doric (2952,3451)
-  talked to twice: start, then hand-over. "Doric hands you 180 coins" marks it done (the quest varp isn't sent to
-  the client). Then `assign_interim` deals a Woodcutter/Miner/Fisher site, least loaded first, per-site cap.
-- Sites: `bots/data/fleet-sites.json` from `python3 bots/tools/gen-fleet-sites.py`; routes from
-  `scripts/gen-routes.sh fleet` (→ `bots/data/fleet-routes.json`). Check that every line says `ok`.
+- **Quartermaster**: stands on (2946,3370) at the Falador west bank, holds clay/copper/iron notes, trades one partner
+  at a time (`fleet::Desk`).
+- **Gatherer**: mines at Rimmington, banks at Falador west, withdraws notes, trades them over. The first gatherer
+  power-mines copper to Mining 15 (iron needs 15).
+- **Quester**: kit (6 clay, 4 copper, 2 iron notes) → bank un-notes → Doric inside his house (route opens the west
+  door) → talk twice. Done = 1,300 Mining xp on a quester (the quest varp isn't sent). Then `assign_job`.
+- **Woodcutter / Digger / Fisher**: a site from `bots/data/fleet-sites.json`, least loaded per cap. While kits are in
+  stock, `draft` pulls site workers without Doric back into the quester slots.
+- Sites: `python3 bots/tools/gen-fleet-sites.py`; routes: `scripts/gen-routes.sh fleet` (→ `bots/data/fleet-routes.json`,
+  incl. `f_tower_to_*` for bots recovery brings to the Wizards' Tower). Every line must say `ok`.
 
 ## Pitfalls hit (2026-11-16)
-- **Never** run the route generator through a symlinked `server/` with relative paths: from a worktree,
-  `../../bots/tools/gen-routes.mts` resolved into the main checkout and rewrote its routes.json. `scripts/gen-routes.sh` now uses `$ROOT`.
-- Two `sh.lock()` in one expression deadlocks silently (empty log, process alive).
+- Never run the route generator through a symlinked `server/` with relative paths: from a worktree it rewrote the main
+  checkout's routes.json. `scripts/gen-routes.sh` now uses `$ROOT`.
+- Two `sh.lock()` in one expression deadlocks silently.
 - "Accepted trade." arrives before the inventory update: book the trade when the stock moves (`done_at`).
-- A bot must enqueue at the desk only with business (notes to give / no kit yet). Re-queueing while the window
-  closed made the desk pick a partner that had already left.
-- A route's first waypoint can be a whole 40-tile leg from its start: "on this route?" checks include `route.from`.
-- Clay is the bottleneck: 2 rocks at Rimmington. Expect gatherers to queue on them.
+- Enqueue at the desk only with business; otherwise the desk picks a partner that already left.
+- A route's first waypoint can be a whole 40-tile leg from its start: "on this route?" includes `route.from`.
+- Doric's house: a target 3 tiles away was outside the wall ("I can't reach that!"). Arrival there is within 1 tile.
+- Status levels read 0 until the server sends stats after login: don't judge a bot by them in its first seconds.
+- Clay is the bottleneck: 2 rocks at Rimmington.
 
 ## Verify
-`scripts/fleet.sh status` shows `kits` and `doric_done` rising and bots moving to `sites`. The log has
-`desk: kit → <name>` and `<name>: Doric's Quest done → Woodcutter at wc_…`.
-Report numbers with the tick time (`scripts/ticks.sh 500`) once the fleet is in the hundreds.
+`"fleet"` in `.tui/rcarmy.json` shows `kits_given` and `doric_done` rising; the log has `desk: kit → <name>` and
+`<name>: Doric's Quest done → Woodcutter at wc_…`. Quote tick time with fleet numbers (`scripts/ticks.sh 100`).

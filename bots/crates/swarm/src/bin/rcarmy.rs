@@ -42,10 +42,10 @@ fn args() -> Result<Args> {
 fn load_roster(path: &str, runners: usize) -> Vec<Member> {
     let mut roster: Vec<Member> = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let names = army::names();
-    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false }); }
+    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false, site: None, doric: false }); }
     let mut i = 1;
-    while roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).count() < runners && i < names.len() {
-        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false }); }
+    while roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).count() < runners && i < names.len() {
+        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false, site: None, doric: false }); }
         i += 1;
     }
     roster
@@ -68,7 +68,9 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         if !sh.lock().unwrap().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
-        let (stream, enc, dec) = match net::connect(&ep, &name, PASS).await {
+        // the curriculum fleet's accounts were created with their own password
+        let pass = if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
+        let (stream, enc, dec) = match net::connect(&ep, &name, pass).await {
             Ok(c) => c,
             Err(e) => {
                 let t = net::transient_login_error(&e);
@@ -113,6 +115,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut last_dismiss = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
     let mut duel = swarm::duel::DuelCtl::default();
+    let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
     let mut anchor: Option<(i32, i32, Instant)> = None;
@@ -228,6 +231,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     return if shutdown { "shutdown".into() } else { "paused".into() };
                 }
                 if w.pos().is_none() && t0.elapsed() < Duration::from_secs(20) { continue; }
+                // the curriculum fleet (swarm::fleet) plans its own jobs; none of the RC planner and role loops below apply
+                if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) {
+                    job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(job);
+                    if let Some(end) = swarm::fleet::think(name, &mut w, &mut ss.out, &mut exec, sh, &mut fleet_sess, &mut ev) { let _ = ss.flush().await; return end; }
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                    continue;
+                }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
@@ -529,7 +539,13 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    // the curriculum fleet (docs/CURRICULUM.md): "fleet": {"size": N, "gatherers": G, "questers": Q}; grows one per poll
+    let f = &v["fleet"];
+    let (fs, fg, fq) = (f["size"].as_u64().unwrap_or(0) as usize, f["gatherers"].as_u64().unwrap_or(3) as usize, f["questers"].as_u64().unwrap_or(10) as usize);
+    if (fs, fg, fq) != (s.fleet.size, s.fleet.gatherers, s.fleet.questers) { s.event(format!("control: fleet size {fs}, gatherers {fg}, questers {fq}")); s.fleet.size = fs; s.fleet.gatherers = fg; s.fleet.questers = fq; }
+    swarm::fleet::enlist(&mut s);
+    swarm::fleet::draft(&mut s);
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
     let duelists = v["duelists"].as_u64().unwrap_or(0) as usize;
     // "duel_mode": "guards" → the combat family fights the Falador guards together (guards.rs); anything else → duels
@@ -547,7 +563,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }
     // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
-    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.retired).count() < runners {
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).count() < runners {
         let n = s.enlist();
         s.event(format!("control: runners → {runners}; enlisting {n}"));
     }
@@ -557,8 +573,13 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
     let a = args()?;
-    let routes = Arc::new(routes::load(&a.routes)?);
-    let appr: Appr = Arc::new(routes::load_approach(&a.routes)?);
+    // the RC routes plus the fleet's (bots/data/fleet-routes.json, `scripts/gen-routes.sh fleet`; names start with f_)
+    let fleet_routes = a.routes.replace("routes.json", "fleet-routes.json");
+    let mut rt = routes::load(&a.routes)?; rt.extend(routes::load(&fleet_routes)?);
+    let mut ap = routes::load_approach(&a.routes)?; ap.extend(routes::load_approach(&fleet_routes)?);
+    let routes = Arc::new(rt);
+    let appr: Appr = Arc::new(ap);
+    swarm::fleet::load_sites(&a.routes.replace("routes.json", "fleet-sites.json"))?;
     let _ = army::ALTAR_QUEUE.set(routes::load_altar_queue(&a.routes, "_altar_queue"));
     let _ = army::ALTAR_QUEUE_BODY.set(routes::load_altar_queue(&a.routes, "_altar_queue_body"));
     let spots = swarm::recovery::load(&a.routes);
@@ -570,7 +591,9 @@ async fn main() -> Result<()> {
     sh.lock().unwrap().save_roster();
     { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
       s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining();
-      s.duel.talismans = std::fs::read_to_string(".tui/guards-talismans.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); army::plan_renames(&mut s); }
+      s.duel.talismans = std::fs::read_to_string(".tui/guards-talismans.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); army::plan_renames(&mut s);
+      // one-time: the standalone fleet binary's roster joins this one (2026-11-16)
+      let imported = swarm::fleet::import_legacy(&mut s, &a.roster.replace("rcarmy-roster.json", "fleet-roster.json")); s.spawn_q.extend(imported); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
 
@@ -632,7 +655,8 @@ async fn main() -> Result<()> {
     }
     // replacements for recycled members
     loop {
-        let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); (std::mem::take(&mut s.spawn_q), s.shutdown, s.reload) };
+        // at most 2 new logins per 2 s (an imported fleet is hundreds at once; bcrypt runs on every login)
+        let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); let k = s.spawn_q.len().min(2); (s.spawn_q.drain(..k).collect::<Vec<_>>(), s.shutdown, s.reload) };
         if shutdown { break; }
         if reload { return hot_reload(&sh, &a).await; }
         for n in fresh { handles.push(spawn_bot((n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }
