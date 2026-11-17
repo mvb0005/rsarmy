@@ -182,10 +182,12 @@ mod tests {
         let Ok(mut rt) = crate::routes::load(&format!("{d}routes.json")) else { return };
         rt.extend(crate::routes::load(&format!("{d}fleet-routes.json")).unwrap());
         for (from, to, what) in [((3095, 3336), (2843, 3432), "draynor manor → catherby"), ((3276, 3449), (2991, 3168), "varrock → rimmington fish"),
-                                 ((3222, 3222), (3307, 3432), "spawn → oak dig site"), ((2843, 3432), (3092, 3243), "catherby → draynor bank")] {
+                                 ((3222, 3222), (3307, 3432), "spawn → oak dig site"), ((2843, 3432), (3092, 3243), "catherby → draynor bank"),
+                                 ((3222, 3222), (2991, 3168), "spawn → rimmington fish"), ((3222, 3222), (3095, 3336), "spawn → draynor manor wc"), ((3095, 3336), (3231, 3205), "draynor manor → bob")] {
             let t = Instant::now();
-            let p = plan(&rt, &at(from.0, from.1), to, 3);
-            println!("{what}: {:?} in {:?}", p.as_ref().map(|v| tiles(&rt, v)), t.elapsed());
+            let tr = plan_trip(&rt, &at(from.0, from.1), to, 3);
+            let p = tr.as_ref().map(|t| t.actions.clone());
+            println!("{what}: risk {:?} cost {:?} {:?} in {:?}", tr.as_ref().map(|t| t.risk), tr.as_ref().map(|t| t.cost), p.as_ref().map(|v| tiles(&rt, v)), t.elapsed());
             if what.contains("catherby") { if what.starts_with("draynor") { assert!(p.is_none(), "{what}: crosses White Wolf Mountain"); } continue; }
             assert!(p.is_some(), "{what}: no chain");
         }
