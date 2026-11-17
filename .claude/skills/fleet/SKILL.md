@@ -40,6 +40,13 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - Doric's house: a target 3 tiles away was outside the wall ("I can't reach that!"). Arrival there is within 1 tile.
 - Status levels read 0 until the server sends stats after login: don't judge a bot by them in its first seconds.
 - Clay is the bottleneck: 2 rocks at Rimmington.
+- Deaths: the server says "Oh dear you are dead!" (no comma). `"fleet" → "deaths"` in status counts them by "<site> / <nearest npc>".
+  Most killers are ordinary aggressive monsters near a site (jail guards and young dark wizards in Draynor), not random
+  events: `gen-fleet-sites.py` keeps work tiles 16 tiles from aggressive/ranged spawns (6 for cowardly). Escorts don't
+  fix it, because those monsters respawn. A random-event monster ("It's not after you.") can only be fought by its
+  target, so the counter is walking off (events.rs `NPC_GUARDIANS`: tree spirit, river troll, zombie; plus swarm,
+  triffid, golem).
+- When a site disappears from fleet-sites.json, its workers are reassigned on their next think.
 - Kit trades failed three ways after the merge (all fixed): drafted questers arrived full ("not enough inventory space";
   they bank junk first); a re-request in the one-frame gap between the trade and confirm screens closed the trade
   (no request/answer within 3 s of a window); a hot reload reset the desk's partner while a window was open (the
