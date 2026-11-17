@@ -934,7 +934,13 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
             }
             if w.has(ESSENCE) {
                 let mut v = to_varrock_bank(w, rt);
-                let mut ops = vec![BankOp::DepositAll(ESSENCE), BankOp::DepositAll(AIR_RUNE), BankOp::DepositAll(BODY_RUNE)];
+                // everything but the pickaxe goes in: coins, the air talisman (a ferry withdraws its site's talisman
+                // when it needs one) and random-event junk each took an essence slot (2026-11-17: 34 of 80 miners
+                // carried coins + talisman, 26 essence a trip instead of 28)
+                let mut ops: Vec<BankOp> = vec![];
+                for (o, _) in w.inv.slots.iter().flatten() {
+                    if *o != BRONZE_PICKAXE && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
+                }
                 if courier != 1 { ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE_NOTE, noted: true, min: DELIVER_MIN.load(std::sync::atomic::Ordering::Relaxed) }); }
                 v.push(Action::BankOps { booth: VAR_BOOTH, ops, timeout: 45 });
                 return v;
