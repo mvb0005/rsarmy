@@ -381,7 +381,8 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
             let Some(job) = s.roster.iter().find(|m| m.name == c).map(|m| m.job) else { continue };
             if !s.live.get(&c).is_some_and(near) { continue; } // walked off: it re-queues when it's back
             if job == Job::Quester && !can_kit { s.fleet.desk.queue.push_back(c); continue; }
-            let stock = s.fleet.stock;
+            // read the stock from our own inventory (after a reload s.fleet.stock is still 0: booked a whole stock as a delivery)
+            let stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
             let d = &mut s.fleet.desk;
             d.current = Some(c); d.picked = Some(Instant::now()); d.stock_before = stock; d.done_at = None;
             *ft = FTrade::default();
@@ -434,6 +435,9 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
             if let (Some((who, at)), Some(pid)) = (req, pid) {
                 if who == partner && at.elapsed() < Duration::from_secs(4) && ft.answered != Some(at) && w.chat.is_none() {
                     out.op_player_trade(pid); ft.answered = Some(at); ft.last = Some(Instant::now());
+                    sh.lock().unwrap().event(format!("desk: answering {partner}'s trade request"));
+                } else if who != partner && at.elapsed() < Duration::from_millis(400) {
+                    sh.lock().unwrap().event(format!("desk: request from {who} ignored (current partner {partner})"));
                 }
             }
             // idle: back to the spot (answering a request walks us next to the partner)
