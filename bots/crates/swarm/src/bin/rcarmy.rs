@@ -296,8 +296,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         .iter().any(|p| w.dist(p.0, p.1) <= 20)
                         || (job == Job::Duelist && (swarm::duel::in_duel_area(&w) || swarm::guards::in_camp(&w)
                             || w.dist(swarm::guards::WEST_BANK.0, swarm::guards::WEST_BANK.1) <= 20)); // the guard camp is work too
+                    // the body ferry route (Edgeville bank ↔ ruins via Barbarian Village) is work too
+                    let work = work || [(3086, 3459), (3071, 3423)].iter().any(|p| w.dist(p.0, p.1) <= 20);
                     if job != Job::Crafter && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
-                        sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}"));
+                        // a ferry carries a body talisman the duelists fought for: retiring it threw 12 of 39 away
+                        // (2026-11-17). Re-plan instead.
+                        if job == Job::BankFerry { sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning (ferries aren't retired)")); exec.set(vec![]); }
+                        else { sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}")); }
                         anchor = Some((x, z, Instant::now())); // once per 10 min, not every think (44k "would retire" lines, 2026-11-15)
                     }
                 }
