@@ -340,7 +340,17 @@ fn retool(rt: &Routes, w: &World, job: Job, site: &str) -> Option<Vec<Action>> {
     if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
     // inventories arrive in the login burst with the stats: no stats yet = can't judge the tool yet
     if w.region() != Region::Surface || !w.stats.contains_key(&STAT_FISHING) { return None; }
-    if w.inv.count(COINS) < price {
+    // the bank is known short (we've seen it): sell what we carry at Lumbridge's general store instead of asking the
+    // empty bank again. 2026-11-17: 22 broke fleet bots retried "withdraw 995" at Draynor for hours (bank has 0).
+    let short = w.inv.count(COINS) < price;
+    if short && w.bank_seen && w.inv.count(COINS) + w.bank.count(COINS) < price {
+        let sell: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !KEEP.contains(o)).collect();
+        if sell.is_empty() { return None; } // nothing to sell either: work on without the tool (the site think may reassign)
+        let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell, buy: None, until: Cond::Has(COINS), timeout: 60 }]);
+    }
+    if short {
         let v = go(rt, w, (s.dbank[0], s.dbank[1]), &cands("dbank", &["spawn", "tower", site]), 3)?;
         if !v.is_empty() { return Some(v); }
         return Some(vec![Action::Bank { booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR, obj: COINS, until: Cond::Has(COINS), timeout: 60 }]);

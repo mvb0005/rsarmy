@@ -126,6 +126,8 @@ struct St {
     dropped: Vec<(usize, Instant)>,
     /// OpNpc: the npc we last clicked and where it stood
     clicked: Option<(u16, i32, i32)>,
+    /// OpNpc: the box we dismissed (World keeps `chat` until the caller clears it, so it would look open forever)
+    chat_cleared: Option<u16>,
 }
 
 pub struct Exec {
@@ -272,11 +274,16 @@ impl Exec {
                     // the loop ends on its own when the spot moves (fishing spots relocate), on a level-up box or any
                     // other box: click again at once then; otherwise only after 60 s without a catch
                     let spot_same = self.st.clicked.is_some_and(|(nid, x, z)| w.npcs.list.iter().any(|n| n.nid == nid && n.x == x && n.z == z));
+                    // a box (level-up, random-event chat) ends the loop; it stays in World after we close it, so
+                    // "open" means one we haven't dismissed. 2026-11-17: 13 of 42 fishers stood idle for 10 min
+                    // behind a stale level-up box (the click waited for chat.is_none(), which never came).
+                    let box_open = w.chat.is_some() && w.chat != self.st.chat_cleared;
                     let looping = self.st.last_send.is_some() && w.msg_since(self.st.send_seq, "You cast out") && spot_same
-                        && !w.msg_since(self.st.send_seq, "Congratulations") && w.chat.is_none()
+                        && !w.msg_since(self.st.send_seq, "Congratulations") && !box_open
                         && self.st.prog.is_some_and(|(_, t)| now.duration_since(t) < Duration::from_secs(60));
-                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() && !looping {
+                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && !looping {
                         if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                            if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                             self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
                         }
