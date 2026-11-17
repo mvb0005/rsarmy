@@ -32,6 +32,8 @@ pub const IRON: u16 = 440;
 pub const CERT_IRON: u16 = 441;
 pub const NET: u16 = 303;
 pub const AXE: u16 = 1351;
+/// Gerrant's Fishing Supplies, Port Sarim (3013,3225): stock slot 0 = net (5 gp)
+pub const NPC_GERRANT: u16 = 558;
 pub const TINDERBOX: u16 = 590;
 pub const NPC_DORIC: u16 = 284;
 /// trademain:otherplayer ("Trading With: <name>", interface.pack 3417): who the open trade window is really with
@@ -51,7 +53,7 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Sites { pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
+pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
 
 impl Sites {
     pub fn site(&self, name: &str) -> Option<&Site> { self.sites.iter().find(|s| s.name == name) }
@@ -310,8 +312,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         Job::Woodcutter | Job::Digger | Job::Fisher => {
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
+            if let Some(v) = retool(rt, w, m.job, &site.name) { return v; }
             if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
-            let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower"]), 3) else { return lost(&site.name) };
+            let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
             match m.job {
                 // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
@@ -322,6 +325,29 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         }
         _ => vec![],
     }
+}
+
+/// Lost the job's tool (a death keeps only the 3 most valuable items): coins from the Draynor bank (the tutorial leaves
+/// 25 there), then a net at Gerrant's or an axe/pickaxe at Bob's. 2026-11-16: 13 of 41 fishers had no net and clicked
+/// the spot all day for nothing. None = the tool is there.
+fn retool(rt: &Routes, w: &World, job: Job, site: &str) -> Option<Vec<Action>> {
+    let s = sites();
+    let (tool, npc, slot, price, at, place) = match job {
+        Job::Fisher => (NET, NPC_GERRANT, 0, 5, s.gerrant, "gerrant"),
+        Job::Woodcutter => (AXE, crate::ids::NPC_BOB, 1, 16, s.bob, "bob"),
+        _ => (BRONZE_PICKAXE, crate::ids::NPC_BOB, 0, 1, s.bob, "bob"),
+    };
+    if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
+    // inventories arrive in the login burst with the stats: no stats yet = can't judge the tool yet
+    if w.region() != Region::Surface || !w.stats.contains_key(&STAT_FISHING) { return None; }
+    if w.inv.count(COINS) < price {
+        let v = go(rt, w, (s.dbank[0], s.dbank[1]), &cands("dbank", &["spawn", "tower", site]), 3)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![Action::Bank { booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR, obj: COINS, until: Cond::Has(COINS), timeout: 60 }]);
+    }
+    let v = go(rt, w, (at[0], at[1]), &cands(place, &["spawn", "tower", "dbank", site]), 3)?;
+    if !v.is_empty() { return Some(v); }
+    Some(vec![Action::Shop { npc, sell: vec![], buy: Some((tool, slot)), until: Cond::Has(tool), timeout: 60 }])
 }
 
 /// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)

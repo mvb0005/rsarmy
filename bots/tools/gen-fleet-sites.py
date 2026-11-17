@@ -145,9 +145,22 @@ for s in sites:
     routes[f"f_tower_to_{s['name']}"] = [0, list(TOWER), s['center']]
     routes[f"f_doric_to_{s['name']}"] = [0, list(DORIC), s['center']]
     routes[f"f_spawn_to_{s['name']}"] = [0, list(SPAWN), s['center']]
+# re-tooling (a death keeps only 3 items, so nets/axes/pickaxes get lost): coins from the Draynor bank (the tutorial
+# leaves 25), a net at Gerrant's (Port Sarim), an axe or pickaxe at Bob's (Lumbridge). fleet.rs: retool()
+DBANK, GERRANT, BOB = (3092, 3243), (3014, 3225), (3231, 3205)
+for f, at in (('spawn', SPAWN), ('tower', TOWER)):
+    routes[f'f_{f}_to_dbank'] = [0, list(at), list(DBANK)]
+for f, at in (('spawn', SPAWN), ('tower', TOWER), ('dbank', DBANK)):
+    routes[f'f_{f}_to_gerrant'] = [0, list(at), list(GERRANT)]
+    routes[f'f_{f}_to_bob'] = [0, list(at), list(BOB)]
+for s in sites:
+    if s['kind'] == 'fish':
+        routes[f"f_{s['name']}_to_dbank"] = [0, s['center'], list(DBANK)]
+        routes[f"f_{s['name']}_to_gerrant"] = [0, s['center'], list(GERRANT)]
+        routes[f"f_gerrant_to_{s['name']}"] = [0, list(GERRANT), s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
 
-out = {'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
+out = {'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
 os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
 json.dump({'routes': routes, 'approach': approach}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
