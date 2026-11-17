@@ -396,6 +396,14 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if let Some((x, z, o, _)) = w.nearest_obj(&[COINS]).filter(|(x, z, _, _)| w.dist(*x, *z) <= 30) {
                 return vec![Action::TakeObj { x, z, obj: o, timeout: 20 }];
             }
+            // nothing but coins on a thief (user, 2026-11-17): bank everything else first. Tools stay in the bank for a
+            // later job instead of dropping on the next death-heal.
+            let other: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS).collect(); v.sort(); v.dedup(); v };
+            if !other.is_empty() {
+                let Some((b, t)) = BANKS.iter().filter_map(|b| crate::nav::plan_trip(rt, w, (b.1, b.2), 3).map(|t| (*b, t))).min_by_key(|(_, t)| t.cost) else { return lost("a bank") };
+                if !t.actions.is_empty() { return t.actions; }
+                return vec![Action::BankOps { booth: b, ops: other.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
+            }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
             match w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25).min_by_key(|n| w.dist(n.x, n.z)) {
