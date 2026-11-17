@@ -619,9 +619,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         Status::Failed(why) => {
-            ss.fails_row += 1; ss.rot.fails += 1;
+            ss.rot.fails += 1;
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
+            // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
+            // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
+            if !quiet || ss.rot.fails % 5 == 0 { ss.fails_row += 1; }
             { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
