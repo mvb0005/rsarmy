@@ -510,6 +510,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // stand at our range/fire; cook what we were traded (one fish per use), drop the food, back to the desk
             let Some(st) = cook_station(&sh.lock().unwrap(), &m.name) else { return vec![] };
             let [id, x, z] = st;
+            // cooked fish left over from a trade (the fisher had less room than our whole load): drop them first
+            if RAW_FISH.iter().any(|o| w.has(*o)) && COOKED_FISH.iter().any(|o| w.has(*o)) { return vec![Action::Drop { keep: RAW_FISH.to_vec() }]; }
             if let Some(raw) = RAW_FISH.into_iter().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
@@ -816,6 +818,8 @@ fn line_open(s: &Shared) -> bool { let n = ready_cooks(s).len(); n > 0 && s.flee
 fn cook_for(s: &Shared) -> Option<(i32, i32)> { if line_open(s) { wait_tile() } else { None } }
 /// the cook serving this fisher right now
 fn serving(s: &Shared, name: &str) -> Option<String> { s.fleet.cook_desks.iter().find(|(_, d)| d.current.as_deref() == Some(name)).map(|(c, _)| c.clone()) }
+/// how many items a fisher can take back in its trade: its raw fish (they leave) plus its free slots
+fn fisher_room(inv: &[(u16, u32)]) -> u32 { raw_count(inv) + 28u32.saturating_sub(inv.len() as u32) }
 fn raw_count(inv: &[(u16, u32)]) -> u32 { inv.iter().filter(|(o, _)| RAW_FISH.contains(o)).map(|(_, n)| *n).sum() }
 
 /// A fisher at the desk: join the one line, wait for a cook to call it, then give all raw fish.
@@ -869,8 +873,9 @@ fn cook_book(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
 /// A cook at its station with nothing to cook: take the next fisher in its line, answer its request, accept the fish.
 fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let mut s = sh.lock().unwrap();
-    // room for a load: the cooked fish we hand back leave in the same trade
-    let free = w.free_slots() as u32 + COOKED_FISH.iter().map(|o| w.inv.count(*o)).sum::<u32>();
+    // room for a load: the cooked fish we hand back leave in the same trade, as many as the fisher has room for
+    let cooked: u32 = COOKED_FISH.iter().map(|o| w.inv.count(*o)).sum();
+    let free = |inv: &[(u16, u32)]| w.free_slots() as u32 + cooked.min(fisher_room(inv));
     // a finished trade is booked by cook_book (every think: the cook leaves the desk to cook as soon as the fish land)
     if s.fleet.cook_desks.get(name).is_some_and(|d| d.done_at.is_some()) { return; }
     if s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
@@ -882,7 +887,7 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
             if !l.online { continue; }
             let n = raw_count(&l.inv);
             if n == 0 { continue; } // dropped its catch
-            if next.is_none() && n <= free { next = Some(c); } else { keep.push_back(c); }
+            if next.is_none() && n <= free(&l.inv) { next = Some(c); } else { keep.push_back(c); }
         }
         s.fleet.fish_line = keep;
         let d = s.fleet.cook_desks.entry(name.into()).or_default();
@@ -898,13 +903,25 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
     }
     let req = d.req.clone();
     let pid = s.live.get(&partner).and_then(|l| l.pid);
+    // hand back only what the fisher can take (its raw fish leave as ours arrive, plus its free slots): a fisher with
+    // coins or a spare item had 25-26 slots for our 27 and the trade failed for space (user, 2026-11-17)
+    let room = s.live.get(&partner).map(|l| fisher_room(&l.inv)).unwrap_or(0);
     drop(s);
     if in_trade(w) { ft.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
-            let mut all_in = true;
-            for o in COOKED_FISH {
-                if w.inv.count(o) > 0 { all_in = false; if ft.due(900) { if let Some(slot) = w.inv.first_slot(o) { out.trade_offer_all(o, slot); ft.last = Some(Instant::now()); } } }
+            let target = COOKED_FISH.iter().map(|o| w.inv.count(*o) + w.trade_mine.count(*o)).sum::<u32>().min(room);
+            let offered: u32 = COOKED_FISH.iter().map(|o| w.trade_mine.count(*o)).sum();
+            let all_in = offered >= target;
+            if !all_in && ft.due(600) {
+                let need = target - offered;
+                if let Some(o) = COOKED_FISH.into_iter().find(|o| w.inv.count(*o) > 0) {
+                    if let Some(slot) = w.inv.first_slot(o) {
+                        // offer-all when the whole stack fits, else offer-5 / offer-1
+                        if w.inv.count(o) <= need { out.trade_offer_all(o, slot); } else { out.inv_button(if need >= 5 { 2 } else { 1 }, o, slot, COM_TRADESIDE_INV); }
+                        ft.last = Some(Instant::now());
+                    }
+                }
             }
             if all_in && RAW_FISH.iter().any(|o| w.trade_other.count(*o) > 0) && (!ft.acc_main || ft.due(3000)) {
                 out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
