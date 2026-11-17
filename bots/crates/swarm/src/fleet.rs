@@ -493,6 +493,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now())); } }
         if m.job == Job::Quartermaster && msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); if s.fleet.desk.current.is_some() { s.fleet.desk.done_at = Some(Instant::now()); } }
+        if matches!(m.job, Job::Quester | Job::Gatherer) && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 6 && (msg.contains("busy") || msg.contains("declin") || msg.contains("trade") || msg.contains("reach")) {
+            sh.lock().unwrap().event(format!("{name} (at the desk): \"{msg}\" (main {:?} chat {:?} pos {:?})", w.main_if, w.chat, w.pos()));
+        }
         if msg.contains("Oh dear, you are dead") { sh.lock().unwrap().event(format!("{name}: DIED near {:?}", w.pos())); }
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
