@@ -277,6 +277,10 @@ fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -
 
 /// ground coin stacks a thief failed to take: (x, z, when)
 static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
+/// npcs a thief timed out on (walked into a building with a shut door, out of reach): every thief skips them for
+/// BAD_NPC_FOR, then tries again (they wander back out)
+static BAD_NPCS: Mutex<Vec<(u16, Instant)>> = Mutex::new(Vec::new());
+const BAD_NPC_FOR: Duration = Duration::from_secs(90);
 
 /// Danger exposure (nav.rs risk: tiles in reach × hostile spawns) above which a bot banks what it carries first.
 /// Median route 74; Lumbridge → Draynor bank 300.
@@ -413,7 +417,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
             // spread out: each thief keeps to "its" npc among the 4 nearest (by name hash), not all on the closest one
-            let mut people: Vec<_> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25).collect();
+            let bad: Vec<u16> = { let b = BAD_NPCS.lock().unwrap(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
+            let mut people: Vec<_> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid)).collect();
             people.sort_by_key(|n| (w.dist(n.x, n.z), n.nid));
             match (!people.is_empty()).then(|| people[rot.seed % people.len().min(4)]) {
                 Some(n) => vec![Action::OpNpcId { op: 3, nid: n.nid, timeout: 10,
@@ -761,6 +766,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if let Some((x, z)) = why.strip_prefix("take ").and_then(|r| r.split_once(" at ")).and_then(|(_, r)| r.split_once(':')).and_then(|(xy, _)| xy.split_once(','))
                 .and_then(|(x, z)| Some((x.trim().parse::<i32>().ok()?, z.trim().parse::<i32>().ok()?))) {
                 let mut b = BAD_TAKES.lock().unwrap(); b.retain(|e| e.2.elapsed() < Duration::from_secs(600)); b.push((x, z, Instant::now()));
+            }
+            // "op3 npc #N: gone or timed out": a thief's mark out of reach (indoors behind a door)
+            if m.job == Job::Thief {
+                if let Some(nid) = why.strip_prefix("op3 npc #").and_then(|r| r.split_once(':')).and_then(|(n, _)| n.parse::<u16>().ok()) {
+                    let mut b = BAD_NPCS.lock().unwrap(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now()));
+                }
             }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
