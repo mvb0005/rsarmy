@@ -407,6 +407,11 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let req = s.fleet.desk.req.clone();
     drop(s);
+    if in_trade(w) && ft.due(2500) {
+        sh.lock().unwrap().event(format!("desk: in {} with {partner} (quester {quester}): offered {:?}, they offer {} items, inv notes {:?}, accepted {}/{}",
+            if w.main_if == Some(IF_TRADEMAIN) { "trade" } else { "confirm" }, KIT.map(|(c, _, _)| w.trade_mine.count(c)), w.trade_other.used(),
+            KIT.map(|(c, _, _)| w.inv.count(c)), ft.acc_main, ft.acc_conf));
+    }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if quester {
