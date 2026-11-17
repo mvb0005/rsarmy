@@ -27,6 +27,11 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   door) → talk twice. Done = 1,300 Mining xp on a quester (the quest varp isn't sent). Then `assign_job`.
 - **Woodcutter / Digger / Fisher**: a site from `bots/data/fleet-sites.json`, least loaded per cap. While kits are in
   stock, `draft` pulls site workers without Doric back into the quester slots.
+- Site caps are what the resource can feed, not a flat number (gen-fleet-sites.py header): normal trees fall on every log
+  (≈1 bot per 3 trees), oaks/willows ≈2 per tree, rocks 1 per rock, fishing spots 80 (tick density). `min`/`skill` gate
+  a site by level (oaks 15, willows 30, iron 15). `rebalance()` (in `draft`, every 10 s, ≤4 moves) moves workers off
+  over-cap sites and into better level bands, and gatherers over the control target to site work.
+- A site may carry its own `shop`/`bank` (Catherby: Harry's nets, Catherby booths): retool uses them before Port Sarim.
 - Sites: `python3 bots/tools/gen-fleet-sites.py`; routes: `scripts/gen-routes.sh fleet` (→ `bots/data/fleet-routes.json`,
   incl. `f_tower_to_*` for bots recovery brings to the Wizards' Tower). Every line must say `ok`.
 
@@ -58,6 +63,16 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   they bank junk first); a re-request in the one-frame gap between the trade and confirm screens closed the trade
   (no request/answer within 3 s of a window); a hot reload reset the desk's partner while a window was open (the
   Quartermaster now follows `trademain:otherplayer`, com 3417).
+
+- 2026-11-17 audit (`scripts/q`): 280 woodcutters on 132 normal trees made ~200 xp/h each; `gather_op` rotated over the
+  8 nearest trees only (now the whole site from a per-bot offset). 13/42 fishers idled behind a stale level-up box.
+- Walking: `fleet::go` asks `nav::plan` first, which finds the shortest chain over every surface route, joins mid-route,
+  and skips routes whose legs timed out 3× in 10 min. Add a route anywhere and every bot can use it.
+
+## Query history (scripts/q)
+rcarmy appends `.tui/metrics/{events,snap}-YYYYMMDD.jsonl`, and `scripts/q` ingests them into SQLite. Canned queries:
+`sites`, `jobs`, `idle`, `deaths`, `events`, `runelord`, `bot "<name>"`; anything else through `scripts/q sql "..."`
+(tables snap/main/events/sites, view `rate` for per-bot deltas). Answer "is X working?" with a query, not by eye.
 
 ## Verify
 `"fleet"` in `.tui/rcarmy.json` shows `kits_given` and `doric_done` rising; the log has `desk: kit → <name>` and
