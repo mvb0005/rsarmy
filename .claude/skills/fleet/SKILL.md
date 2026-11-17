@@ -31,6 +31,10 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   (≈1 bot per 3 trees), oaks/willows ≈2 per tree, rocks 1 per rock, fishing spots 80 (tick density). `min`/`skill` gate
   a site by level (oaks 15, willows 30, iron 15). `rebalance()` (in `draft`, every 10 s, ≤4 moves) moves workers off
   over-cap sites and into better level bands, and gatherers over the control target to site work.
+- **Thief** (site `thieve_lumbridge`, cap 60): pickpockets men/women next to the Lumbridge respawn (8 xp, 3 coins, ~70%
+  at level 1). A failure costs 1 HP, and a death is the heal (user's choice): death keeps 1 coin, so the thief takes its
+  dropped coins back (`TakeObj`; unreachable stacks are skipped for 10 min). It carries nothing but coins: anything
+  else is banked first. Thief deaths count as `"thieving (death-heal)"`, emit no event and never mark nav danger.
 - A site may carry its own `shop`/`bank` (Catherby: Harry's nets, Catherby booths): retool uses them before Port Sarim.
 - Sites: `python3 bots/tools/gen-fleet-sites.py`; routes: `scripts/gen-routes.sh fleet` (→ `bots/data/fleet-routes.json`,
   incl. `f_tower_to_*` for bots recovery brings to the Wizards' Tower). Every line must say `ok`.
