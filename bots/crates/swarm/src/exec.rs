@@ -159,7 +159,16 @@ impl Exec {
         self.running
     }
 
+    /// Every finished action clears `current`, including arms that `return Status::Done` early: the Drop arm's early
+    /// return left a finished drop "current" forever (busy, never re-planned); Runelord ignored trades for 10+ min
+    /// after a genie lamp, plus 8 miners and the Falador courier (2026-11-17).
     pub fn tick(&mut self, w: &World, out: &mut Out) -> Status {
+        let r = self.tick_inner(w, out);
+        if matches!(r, Status::Done) { self.current = None; }
+        r
+    }
+
+    fn tick_inner(&mut self, w: &World, out: &mut Out) -> Status {
         if self.current.is_none() {
             match self.queue.pop_front() {
                 Some(a) => { self.current = Some(a); self.st = St { started: Some(Instant::now()), msg0: w.msg_seq, ..St::default() }; }
