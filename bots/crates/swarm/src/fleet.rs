@@ -412,7 +412,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
-            match w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25).min_by_key(|n| w.dist(n.x, n.z)) {
+            // spread out: each thief keeps to "its" npc among the 4 nearest (by name hash), not all on the closest one
+            let mut people: Vec<_> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25).collect();
+            people.sort_by_key(|n| (w.dist(n.x, n.z), n.nid));
+            match (!people.is_empty()).then(|| people[rot.seed % people.len().min(4)]) {
                 Some(n) => vec![Action::OpNpcId { op: 3, nid: n.nid, timeout: 10,
                     until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("You fail"), Cond::Msg("stunned"), Cond::Msg("they're dead")]) }],
                 None => vec![Action::WalkNear(c.0, c.1, 3)],
