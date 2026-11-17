@@ -28,11 +28,12 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** takes a kit, does Doric's Quest, then gets a site */ Quester,
     /** interim jobs over many small sites (bots/data/fleet-sites.json); Digger = drop-mining, never the RC Miner */
     Woodcutter, Digger, Fisher,
+    /** pickpockets men/women next to the Lumbridge respawn; a death is the heal (fleet.rs, user 2026-11-17) */ Thief,
     /** farm mode (farm.rs): holds the hide desk in the Lumbridge cow field, walks full loads to the Draynor bank */ HideRunner }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
-    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher) }
+    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) }
 }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
@@ -724,7 +725,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist | Job::HideRunner => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
-        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher => vec![],
+        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic

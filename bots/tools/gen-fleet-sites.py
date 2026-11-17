@@ -137,6 +137,13 @@ for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     # a local tool shop and bank (retool there instead of Port Sarim: Gerrant stocks 5 nets, ~1 a minute)
     if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
     sites.append(site)
+# thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
+# a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
+people = [ids['npc'][n] for n in ('man', 'man2', 'man3', 'woman', 'woman2', 'woman3')]
+near = [(x, z) for i in people for x, z in npcs.get(i, []) if math.dist((x, z), SPAWN) <= 40]
+if near:
+    sites.append({'name': 'thieve_lumbridge', 'kind': 'thieve', 'center': [round(sum(p[0] for p in near) / len(near)), round(sum(p[1] for p in near) / len(near))],
+                  'npcs': people, 'cap': 60, 'skill': 'thieve', 'min': 1})
 # the Quartermaster's ore site
 rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}

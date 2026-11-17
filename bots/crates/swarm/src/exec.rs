@@ -63,6 +63,8 @@ pub enum Action {
     Dialog { choices: Vec<&'static str>, until: Cond, timeout: u64 },
     Drop { keep: Vec<u16> },
     Wait { until: Cond, timeout: u64 },
+    /// take a ground stack of `obj` at (x, z) (OPOBJ3); done when it's gone from that tile
+    TakeObj { x: i32, z: i32, obj: u16, timeout: u64 },
     AcceptDesign,
     /// open a shop (OPNPC3), sell every item in `sell` one at a time, then buy `buy` (obj, shop slot) until `until`
     Shop { npc: u16, sell: Vec<u16>, buy: Option<(u16, usize)>, until: Cond, timeout: u64 },
@@ -94,6 +96,7 @@ impl Action {
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
             Action::OpNpcId { op, nid, .. } => format!("event: op{op} npc #{nid}"),
+            Action::TakeObj { x, z, obj, .. } => format!("take {obj} at {x},{z}"),
             Action::Dialog { .. } => "dialogue".into(),
             Action::Drop { .. } => "drop junk".into(),
             Action::Wait { .. } => "wait".into(),
@@ -296,6 +299,14 @@ impl Exec {
                 else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.op_npc(*op, *nid); self.st.last_send = Some(now); }
+                    Status::Running
+                }
+            }
+            Action::TakeObj { x, z, obj, timeout } => {
+                if !w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| o == obj)) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("take {obj} at {x},{z}: timed out at {:?}", w.pos())); }
+                else {
+                    if since_send >= Duration::from_secs(3) && still >= Duration::from_millis(1200) { out.take_obj(*x, *z, *obj); self.st.last_send = Some(now); }
                     Status::Running
                 }
             }

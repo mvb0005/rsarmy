@@ -660,37 +660,37 @@
     3168
    ]
   ],
-  "f_tower_to_fish_catherby": [
+  "f_tower_to_thieve_lumbridge": [
    0,
    [
     3105,
     3162
    ],
    [
-    2843,
-    3432
+    3226,
+    3222
    ]
   ],
-  "f_doric_to_fish_catherby": [
+  "f_doric_to_thieve_lumbridge": [
    0,
    [
     2951,
     3450
    ],
    [
-    2843,
-    3432
+    3226,
+    3222
    ]
   ],
-  "f_spawn_to_fish_catherby": [
+  "f_spawn_to_thieve_lumbridge": [
    0,
    [
     3222,
     3222
    ],
    [
-    2843,
-    3432
+    3226,
+    3222
    ]
   ],
   "f_spawn_to_dbank": [
@@ -812,39 +812,6 @@
    [
     2991,
     3168
-   ]
-  ],
-  "f_fish_catherby_to_dbank": [
-   0,
-   [
-    2843,
-    3432
-   ],
-   [
-    3092,
-    3243
-   ]
-  ],
-  "f_fish_catherby_to_gerrant": [
-   0,
-   [
-    2843,
-    3432
-   ],
-   [
-    3014,
-    3225
-   ]
-  ],
-  "f_gerrant_to_fish_catherby": [
-   0,
-   [
-    3014,
-    3225
-   ],
-   [
-    2843,
-    3432
    ]
   ]
  },

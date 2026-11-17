@@ -1238,6 +1238,25 @@
    "cap": 120,
    "skill": "fish",
    "min": 1
+  },
+  {
+   "name": "thieve_lumbridge",
+   "kind": "thieve",
+   "center": [
+    3226,
+    3222
+   ],
+   "npcs": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "cap": 60,
+   "skill": "thieve",
+   "min": 1
   }
  ]
 }

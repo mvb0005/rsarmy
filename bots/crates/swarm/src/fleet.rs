@@ -54,7 +54,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
     #[serde(default)] pub skill: String, #[serde(default)] pub min: u8,
     /// a tool shop next to the site [npc, shop slot, x, z] and a bank booth [loc, x, z]: retool there (fleet.rs retool)
-    #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]> }
+    #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]>,
+    /// npc types worked at the site (thieving: men and women)
+    #[serde(default)] pub npcs: Vec<u16> }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
@@ -126,7 +128,7 @@ fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
 }
 /// workers at a site, not counting `except` (the bot being placed)
 fn site_load(s: &Shared, site: &str, except: &str) -> usize {
-    s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.name != except && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher)).count()
+    s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.name != except && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief)).count()
 }
 /// The site a bot should work: one with room first, then the highest level band it qualifies for (oaks over normal
 /// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
@@ -139,7 +141,7 @@ fn best_site(s: &Shared, name: &str) -> Option<Site> {
 
 pub fn assign_job(s: &mut Shared, name: &str) {
     let Some(site) = best_site(s, name) else { return };
-    let job = match site.kind.as_str() { "wc" => Job::Woodcutter, "mine" => Job::Digger, _ => Job::Fisher };
+    let job = match site.kind.as_str() { "wc" => Job::Woodcutter, "mine" => Job::Digger, "thieve" => Job::Thief, _ => Job::Fisher };
     let done = s.roster.iter().any(|m| m.name == name && m.doric);
     if let Some(m) = member_mut(s, name) { m.job = job; m.site = Some(site.name.clone()); }
     s.event(format!("{name}: {} → {job:?} at {}", if done { "Doric's Quest done" } else { "fleet job" }, site.name));
@@ -184,7 +186,7 @@ fn rebalance(s: &mut Shared) {
         s.event(format!("{n}: gatherer over target ({}) → site work", s.fleet.gatherers));
         assign_job(s, &n); moves += 1;
     }
-    let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher))
+    let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief))
         .filter(|m| s.live.get(&m.name).is_some_and(|l| l.online)).filter_map(|m| Some((m.name.clone(), m.site.clone()?))).collect();
     for (name, cur) in workers {
         if moves >= 4 { break; }
@@ -383,6 +385,24 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let pick: Vec<[i32; 3]> = if rot.fails < 4 { s.gather.locs.iter().filter(|l| rock_of(want[0].1).contains(&(l[0] as u16))).cloned().collect() }
                 else { s.gather.locs.iter().filter(|l| want.iter().any(|(_, o)| rock_of(*o).contains(&(l[0] as u16)))).cloned().collect() };
             gather_op(w, &pick, rot)
+        }
+        Job::Thief => {
+            // Pickpocket men/women by the Lumbridge respawn: 8 xp + 3 coins at ~70% at level 1. A failure costs 1 HP
+            // and an 8-tick stun; at 10 HP a thief dies about once a minute, and the respawn next door is the heal
+            // (user's choice, 2026-11-17). A death keeps 1 coin (death.rs2 keeps 1 unit of the 3 priciest items), the
+            // rest drops where we fell: pick our coins back up first.
+            let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
+            let c = (site.center[0], site.center[1]);
+            if let Some((x, z, o, _)) = w.nearest_obj(&[COINS]).filter(|(x, z, _, _)| w.dist(*x, *z) <= 30) {
+                return vec![Action::TakeObj { x, z, obj: o, timeout: 20 }];
+            }
+            let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
+            if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
+            match w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25).min_by_key(|n| w.dist(n.x, n.z)) {
+                Some(n) => vec![Action::OpNpcId { op: 3, nid: n.nid, timeout: 10,
+                    until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("You fail"), Cond::Msg("stunned"), Cond::Msg("they're dead")]) }],
+                None => vec![Action::WalkNear(c.0, c.1, 3)],
+            }
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
@@ -653,6 +673,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let killer = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), w.dist(n.x, n.z))).map(|n| n.ntype);
             let key = format!("{} / {}", m.site.clone().unwrap_or_else(|| format!("{:?}", m.job)), killer.map(|k| k.to_string()).unwrap_or_else(|| "?".into()));
             let mut s = sh.lock().unwrap();
+            // a thief's death is its heal (Job::Thief): counted apart, no event, never route danger
+            if m.job == Job::Thief { *s.fleet.deaths.entry("thieving (death-heal)".into()).or_default() += 1; continue; }
             *s.fleet.deaths.entry(key).or_default() += 1;
             if let Some(p) = w.pos() { crate::nav::death_at(p.0, p.1); }
             s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?})", w.pos(), m.job, m.site));
@@ -673,7 +695,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         exec.set(vec![]);
     }
     // a site worker whose site is gone (fleet-sites.json regenerated, e.g. a site moved away from aggressive monsters): deal a new one
-    if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) && m.site.as_deref().and_then(|n| sites().site(n)).is_none() {
+    if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref().and_then(|n| sites().site(n)).is_none() {
         let mut s = sh.lock().unwrap();
         s.event(format!("{name}: site {:?} no longer exists; reassigning", m.site));
         if let Some(mm) = member_mut(&mut s, name) { mm.site = None; }
