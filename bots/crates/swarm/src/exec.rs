@@ -124,6 +124,8 @@ struct St {
     prog: Option<(usize, Instant)>,
     /// Drop: slots sent recently (the inventory update lags a tick)
     dropped: Vec<(usize, Instant)>,
+    /// OpNpc: the npc we last clicked and where it stood
+    clicked: Option<(u16, i32, i32)>,
 }
 
 pub struct Exec {
@@ -267,11 +269,15 @@ impl Exec {
                     // fleet's fishing to ~1k xp/h. Re-click only if it never started or nothing was caught for 30 s.
                     let free = w.free_slots();
                     if self.st.prog.is_none_or(|(f, _)| f != free) { self.st.prog = Some((free, now)); }
-                    let looping = self.st.last_send.is_some() && w.msg_since(self.st.send_seq, "You cast out")
-                        && self.st.prog.is_some_and(|(_, t)| now.duration_since(t) < Duration::from_secs(30));
+                    // the loop ends on its own when the spot moves (fishing spots relocate), on a level-up box or any
+                    // other box: click again at once then; otherwise only after 60 s without a catch
+                    let spot_same = self.st.clicked.is_some_and(|(nid, x, z)| w.npcs.list.iter().any(|n| n.nid == nid && n.x == x && n.z == z));
+                    let looping = self.st.last_send.is_some() && w.msg_since(self.st.send_seq, "You cast out") && spot_same
+                        && !w.msg_since(self.st.send_seq, "Congratulations") && w.chat.is_none()
+                        && self.st.prog.is_some_and(|(_, t)| now.duration_since(t) < Duration::from_secs(60));
                     if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() && !looping {
                         if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
-                            self.st.send_seq = w.msg_seq;
+                            self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
                         }
                     }
