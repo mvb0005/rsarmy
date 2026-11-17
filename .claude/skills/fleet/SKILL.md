@@ -73,6 +73,27 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - Walking: `fleet::go` asks `nav::plan` first, which finds the shortest chain over every surface route, joins mid-route,
   and skips routes whose legs timed out 3× in 10 min. Add a route anywhere and every bot can use it.
 
+## Fish desk and lines (2026-11-17)
+**Fish desk:** `fleet.cooks` cooks (control file; default 6) are drafted from the fishers with the best cooking. They stand
+on the Rimmington range's approach tile (2969,3209), inside the range room (x 2963–2970, z 3209–3213).
+- A full fisher joins the one shared `fish_line` only while it's shorter than 2 per cook in the room; otherwise it drops
+  its catch. The next idle cook takes the head, and the fisher trades over all its raw shrimp and anchovies.
+- The cook cooks one fish per `UseOnLoc` and drops the food. Cooks carry **nothing**, so a 27-fish load always fits.
+- A fisher gives up after 120 s and drops its catch.
+- Status lives at `fleet.fish_desk`; events look like "fish desk: <cook> ← N raw fish from <fisher>".
+
+**Lines** (`swarm::line`, `bots/tools/gen-lines.mts`) put waiting bots on precomputed tiles, the way the RC runners wait
+round the altar: position k stands on tile k. To give another desk a line:
+1. Add `{"head": [x, z], "box": [x0, z0, x1, z1], "skip": [[x, z]]}` under `lines` in `gen-fleet-sites.py`. Head is the
+   tile beside whoever serves the line; skip the server's own tile.
+2. Run `python3 bots/tools/gen-fleet-sites.py && scripts/gen-routes.sh fleet`. It must print `ok line <name>: N tiles`.
+3. In the waiting loop, call `crate::line::stand(name, k, w, out, &mut moved)`, with k = the bot's index in the queue.
+
+**Rimmington range room pitfalls:**
+- The range is `forceapproach`: it can only be used from the west, at (2969,3209).
+- The Rimmington fireplace never cooked, so it isn't used.
+- Bots idling within 6 tiles of the range stood outside the room's east wall at x=2971. Use the room box.
+
 ## Query history (scripts/q)
 rcarmy appends `.tui/metrics/{events,snap}-YYYYMMDD.jsonl`, and `scripts/q` ingests them into SQLite. Canned queries:
 `sites`, `jobs`, `idle`, `deaths`, `events`, `runelord`, `bot "<name>"`; anything else through `scripts/q sql "..."`
