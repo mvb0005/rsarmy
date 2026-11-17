@@ -67,7 +67,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// fishing: ranges/fires [loc, x, z] to cook the catch on (fleet.rs Fisher; gen-fleet-sites.py)
     #[serde(default)] pub cook: Vec<[i32; 3]>,
     /// the fish desk's room [x0, z0, x1, z1] and the tile to wait on inside it (cooks idle there; the line stands there)
-    #[serde(default)] pub cook_room: Option<[i32; 4]>, #[serde(default)] pub cook_wait: Option<[i32; 2]> }
+    #[serde(default)] pub cook_room: Option<[i32; 4]>, #[serde(default)] pub cook_wait: Option<[i32; 2]>,
+    /// where idle cooks stand (the range's approach tile); the fishers' line (swarm::line, named after the site) starts beside it
+    #[serde(default)] pub cook_idle: Option<[i32; 2]> }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
@@ -484,9 +486,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a cook carries nothing: a full fisher holds 27 raw fish (+ its net), and a cook keeping its old net and
             // coins had 26 free, so those loads never fit (540 fish dropped in 13 min, 2026-11-17)
             if w.inv.used() > 0 { return vec![Action::Drop { keep: vec![] }]; }
-            let (wx, wz) = wait_tile().unwrap_or((x, z));
-            if in_room(w.pos()) && w.dist(wx, wz) <= 3 { return vec![]; }
-            let Some(v) = go(rt, w, (wx, wz), &[], 1) else { return lost("the fish desk") };
+            // idle: on the range's approach tile (the line starts beside it)
+            let idle = cook_site().and_then(|st| st.cook_idle).map(|t| (t[0], t[1])).unwrap_or((x, z));
+            if in_room(w.pos()) { return if w.dist(idle.0, idle.1) > 0 { vec![Action::WalkTo(idle.0, idle.1)] } else { vec![] }; }
+            let Some(v) = go(rt, w, wait_tile().unwrap_or(idle), &[], 1) else { return lost("the fish desk") };
             v
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
@@ -577,7 +580,9 @@ fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
 pub struct FTrade { requested: Option<Instant>, last: Option<Instant>, acc_main: bool, acc_conf: bool, answered: Option<Instant>,
     /// last think a trade window was up: between the trade and confirm screens main_if is None for a frame, and a
     /// request/answer sent in that gap closes the trade (seen live: kits never completed, 2026-11-16)
-    seen: Option<Instant> }
+    seen: Option<Instant>,
+    /// last move click toward our place in a line (swarm::line)
+    moved: Option<Instant> }
 impl FTrade { fn due(&self, ms: u64) -> bool { self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(ms)) } }
 
 fn in_trade(w: &World) -> bool { crate::army::in_trade(w) }
@@ -785,7 +790,12 @@ fn fish_give_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
         match serving(&s, name) {
             Some(c) => s.live.get(&c).and_then(|l| l.pid),
             None => {
-                if !in_trade(w) && !s.fleet.fish_line.iter().any(|n| n == name) { s.fleet.fish_line.push_back(name.into()); }
+                if in_trade(w) { return; }
+                if !s.fleet.fish_line.iter().any(|n| n == name) { s.fleet.fish_line.push_back(name.into()); }
+                // wait in line like the RC runners: k-th in line on tile k of the room's line
+                let k = s.fleet.fish_line.iter().position(|n| n == name).unwrap_or(0);
+                drop(s);
+                if let Some(site) = cook_site() { crate::line::stand(&site.name, k, w, out, &mut ft.moved); }
                 return;
             }
         }

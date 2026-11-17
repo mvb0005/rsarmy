@@ -156,7 +156,8 @@ for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     site['cook'] = [l for d, l in near_cook if d <= 45][:1]
     # the fish desk's room: everyone (cooks and the fishers' shared line) waits inside it, not outside the east wall
     # (walls from m46_50: x 2963-2970, z 3209-3213 around the range at 2970,3209). Hand-placed: one range so far.
-    if site['cook'] == [[2728, 2970, 3209]]: site.update({'cook_room': [2963, 3209, 2970, 3213], 'cook_wait': [2967, 3211]})
+    # cooks idle on the range's approach tile; the fishers' line (gen-lines.mts) starts beside it and fills the room
+    if site['cook'] == [[2728, 2970, 3209]]: site.update({'cook_room': [2963, 3209, 2970, 3213], 'cook_wait': [2967, 3211], 'cook_idle': [2969, 3209]})
     sites.append(site)
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
@@ -231,6 +232,9 @@ for i, pts in npcs.items():
 json.dump(reach, open(os.path.join(ROOT, 'bots/data/danger.json'), 'w'))
 print(f'danger.json: {len(reach)} hostile spawns')
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
-json.dump({'routes': routes, 'approach': approach}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
+# desk lines (gen-lines.mts): where bots stand waiting their turn, k-th in line on tile k (swarm::line)
+lines = {s['name']: {'head': [s['cook_idle'][0] - 1, s['cook_idle'][1]], 'box': s['cook_room'], 'skip': [s['cook_idle']]}
+         for s in sites if s.get('cook_room') and s.get('cook_idle')}
+json.dump({'routes': routes, 'approach': approach, 'lines': lines}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
 for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")
 print(f"gather rim_mine: {len(gather['locs'])} rocks; {len(routes)} routes")
