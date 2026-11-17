@@ -50,7 +50,9 @@ const TOWER: (i32, i32) = (3105, 3162);
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
 pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[serde(default)] pub locs: Vec<[i32; 3]>,
-    #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize }
+    #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize,
+    /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
+    #[serde(default)] pub skill: String, #[serde(default)] pub min: u8 }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
@@ -116,9 +118,25 @@ fn fleet_size(s: &Shared) -> usize { s.roster.iter().filter(|m| m.job.is_fleet()
 fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.roster.iter_mut().find(|m| m.name == name) }
 
 /// Deal a woodcut/mine/fish site: least loaded relative to its cap (over cap when every site is full).
+fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
+    let l = s.fleet.stats.get(name).map(|x| x.0).unwrap_or([1, 1, 1]);
+    match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], _ => 1 }
+}
+/// workers at a site, not counting `except` (the bot being placed)
+fn site_load(s: &Shared, site: &str, except: &str) -> usize {
+    s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.name != except && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher)).count()
+}
+/// The site a bot should work: one with room first, then the highest level band it qualifies for (oaks over normal
+/// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
+/// evenly instead of 35 bots queueing on 8 trees (2026-11-17 audit).
+fn best_site(s: &Shared, name: &str) -> Option<Site> {
+    sites().sites.iter().filter(|x| skill_level(s, name, &x.skill) >= x.min)
+        .min_by_key(|x| { let l = site_load(s, &x.name, name); (l >= x.cap, std::cmp::Reverse(x.min), l * 1000 / x.cap.max(1), x.name.clone()) })
+        .cloned()
+}
+
 pub fn assign_job(s: &mut Shared, name: &str) {
-    let load = |s: &Shared, site: &str| s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired).count();
-    let Some(site) = sites().sites.iter().min_by_key(|x| (load(s, &x.name) * 1000 / x.cap.max(1), x.name.clone())).cloned() else { return };
+    let Some(site) = best_site(s, name) else { return };
     let job = match site.kind.as_str() { "wc" => Job::Woodcutter, "mine" => Job::Digger, _ => Job::Fisher };
     let done = s.roster.iter().any(|m| m.name == name && m.doric);
     if let Some(m) = member_mut(s, name) { m.job = job; m.site = Some(site.name.clone()); }
@@ -144,11 +162,38 @@ pub fn enlist(s: &mut Shared) -> Option<String> {
 
 /// Keep `questers` bots on Doric's Quest while kits are in stock: draft site workers that haven't done it.
 pub fn draft(s: &mut Shared) {
+    rebalance(s);
     if count(s, Job::Quester) >= s.fleet.questers { return; }
     if !KIT.iter().enumerate().all(|(i, (_, _, n))| s.fleet.stock[i] >= *n) { return; }
     if let Some(m) = s.roster.iter_mut().find(|m| !m.doric && !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher)) {
         let n = m.name.clone(); m.job = Job::Quester; m.site = None;
         s.event(format!("{n}: drafted for Doric's Quest")); s.save_roster();
+    }
+}
+
+/// Every 10 s, up to 4 moves: workers off over-cap sites onto sites with room, workers who levelled into a better band
+/// (oaks, willows, iron), and gatherers over the control target (Doric's Quest is done: their ore isn't needed).
+fn rebalance(s: &mut Shared) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    { let mut l = LAST.lock().unwrap(); if l.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) { return; } *l = Some(Instant::now()); }
+    let mut moves = 0;
+    while count(s, Job::Gatherer) > s.fleet.gatherers && moves < 4 {
+        let Some(n) = s.roster.iter().find(|m| m.job == Job::Gatherer && !m.retired).map(|m| m.name.clone()) else { break };
+        s.event(format!("{n}: gatherer over target ({}) → site work", s.fleet.gatherers));
+        assign_job(s, &n); moves += 1;
+    }
+    let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher))
+        .filter(|m| s.live.get(&m.name).is_some_and(|l| l.online)).filter_map(|m| Some((m.name.clone(), m.site.clone()?))).collect();
+    for (name, cur) in workers {
+        if moves >= 4 { break; }
+        let Some(c) = sites().site(&cur) else { continue };
+        let Some(b) = best_site(s, &name) else { continue };
+        if b.name == cur || site_load(s, &b.name, &name) >= b.cap { continue; }
+        let over = site_load(s, &cur, "") > c.cap;
+        let promoted = b.min > c.min && b.skill == c.skill;
+        if !(over || promoted) { continue; }
+        s.event(format!("{name}: rebalance {cur} ({}/{}) → {} ({}/{}){}", site_load(s, &cur, ""), c.cap, b.name, site_load(s, &b.name, ""), b.cap, if promoted { " (level band)" } else { "" }));
+        assign_job(s, &name); moves += 1;
     }
 }
 
@@ -233,9 +278,10 @@ fn has_notes(w: &World) -> bool { KIT.iter().any(|(c, _, _)| w.has(*c)) }
 
 /// Per-session planner state (rock/tree rotation).
 #[derive(Default)]
-pub struct Rot { pub i: usize, pub fails: u32 }
+pub struct Rot { pub i: usize, pub fails: u32, pub seed: usize }
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    if rot.seed == 0 { rot.seed = m.name.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) | 1; }
     let s = sites();
     let region = w.region();
     if region == Region::TutorialIsland {
@@ -363,9 +409,9 @@ fn retool(rt: &Routes, w: &World, job: Job, site: &str) -> Option<Vec<Action>> {
 /// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
 fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
     if locs.is_empty() { return vec![]; }
-    let mut l: Vec<&[i32; 3]> = locs.iter().collect();
-    l.sort_by_key(|p| w.dist(p[1], p[2]));
-    let p = l[rot.i % l.len().min(8)];
+    // every bot walks the whole site from its own start (seed = name hash): with "the 8 nearest" all of a site's bots
+    // fought over the same 8 trees by the center while the other 22 stood (2026-11-17 audit)
+    let p = &locs[(rot.i + rot.seed) % locs.len()];
     rot.i += 1;
     let free = w.free_slots();
     vec![Action::OpLoc { op: 1, id: p[0] as u16, x: p[1], z: p[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]

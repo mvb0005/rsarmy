@@ -363,6 +363,204 @@
     3448
    ]
   ],
+  "f_tower_to_oak_dig_site": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3307,
+    3432
+   ]
+  ],
+  "f_doric_to_oak_dig_site": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3307,
+    3432
+   ]
+  ],
+  "f_spawn_to_oak_dig_site": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3307,
+    3432
+   ]
+  ],
+  "f_tower_to_oak_rimmington": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2982,
+    3204
+   ]
+  ],
+  "f_doric_to_oak_rimmington": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2982,
+    3204
+   ]
+  ],
+  "f_spawn_to_oak_rimmington": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2982,
+    3204
+   ]
+  ],
+  "f_tower_to_oak_varrock": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3176,
+    3467
+   ]
+  ],
+  "f_doric_to_oak_varrock": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3176,
+    3467
+   ]
+  ],
+  "f_spawn_to_oak_varrock": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3176,
+    3467
+   ]
+  ],
+  "f_tower_to_willow_rimmington": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2966,
+    3192
+   ]
+  ],
+  "f_doric_to_willow_rimmington": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2966,
+    3192
+   ]
+  ],
+  "f_spawn_to_willow_rimmington": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2966,
+    3192
+   ]
+  ],
+  "f_tower_to_willow_market": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3060,
+    3252
+   ]
+  ],
+  "f_doric_to_willow_market": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3060,
+    3252
+   ]
+  ],
+  "f_spawn_to_willow_market": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3060,
+    3252
+   ]
+  ],
+  "f_tower_to_willow_draynor_village": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3165,
+    3270
+   ]
+  ],
+  "f_doric_to_willow_draynor_village": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3165,
+    3270
+   ]
+  ],
+  "f_spawn_to_willow_draynor_village": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3165,
+    3270
+   ]
+  ],
   "f_tower_to_mine_exam_centre": [
    0,
    [
@@ -396,6 +594,39 @@
     3364
    ]
   ],
+  "f_tower_to_iron_exam_centre": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3286,
+    3369
+   ]
+  ],
+  "f_doric_to_iron_exam_centre": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3286,
+    3369
+   ]
+  ],
+  "f_spawn_to_iron_exam_centre": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3286,
+    3369
+   ]
+  ],
   "f_tower_to_fish_rimmington": [
    0,
    [
@@ -427,6 +658,39 @@
    [
     2991,
     3168
+   ]
+  ],
+  "f_tower_to_fish_catherby": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_doric_to_fish_catherby": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_spawn_to_fish_catherby": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2843,
+    3432
    ]
   ],
   "f_spawn_to_dbank": [
@@ -548,6 +812,39 @@
    [
     2991,
     3168
+   ]
+  ],
+  "f_fish_catherby_to_dbank": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3092,
+    3243
+   ]
+  ],
+  "f_fish_catherby_to_gerrant": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3014,
+    3225
+   ]
+  ],
+  "f_gerrant_to_fish_catherby": [
+   0,
+   [
+    3014,
+    3225
+   ],
+   [
+    2843,
+    3432
    ]
   ]
  },

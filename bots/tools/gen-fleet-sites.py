@@ -69,7 +69,8 @@ def danger_r(name):  # aggressive/ranged hunters wander far (jail guard: wanderr
 DANGER = [(x, z, danger_r(id_name[i])) for i, pts in npcs.items() if hostile(id_name.get(i, '')) for x, z in pts]
 
 def ok_tile(x, z):
-    return ((x // 64, z // 64) in f2p and z < 3520 and not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
+    # members areas are fine (user, 2026-11-17: "you don't need to worry about f2p spots"); never the Wilderness
+    return (z < 3520 and not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
             and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER))
 
 def labels():
@@ -100,25 +101,37 @@ def clusters(points, cell=16, min_n=8, apart=45, top=8, near=None):
     return picked
 
 sites = []
-# woodcutting (normal trees: level 1, 25 xp): spread over the F2P mainland within reach of Lumbridge
-trees = [p for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])]
-for cl in clusters(trees, top=14, near=SPAWN):
-    tid_at = {p: t for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])}
-    sites.append({'name': 'wc_' + slug(place(*cl['center'])), 'kind': 'wc', 'center': cl['center'],
-                  'locs': [[ids['loc'][tid_at[p]], p[0], p[1]] for p in cl['pts']], 'cap': 25})
-# mining (drop): copper + tin, level 1, 17.5 xp. Rimmington is the Quartermaster's ore site, not a drop site.
-ores = {ids['loc'][n]: n for n in ('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2')}
-rock_pts = [p for i in ores for p in locs.get(i, [])]
-rock_at = {p: i for i in ores for p in locs.get(i, [])}
-for cl in clusters(rock_pts, min_n=4, top=4, near=SPAWN, apart=30):
-    if math.dist(cl['center'], RIM_MINE) < 20: continue
-    sites.append({'name': 'mine_' + slug(place(*cl['center'])), 'kind': 'mine', 'center': cl['center'],
-                  'locs': [[rock_at[p], p[0], p[1]] for p in cl['pts'] if p in rock_at], 'cap': 8})
-# fishing (net, shrimp 10 xp): spots never deplete; Draynor and the Rimmington coast are the toll-free ones
-# (Draynor's 327 spot at 3086,3229 is next to the young dark wizards: dropped by the danger filter)
-for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
+# Caps come from what the resource can feed (2026-11-17 audit: 280 woodcutters on 132 normal trees made ~60k xp/h, ~200
+# each; 35 bots per site, most clicking stumps). `min` = the level a bot needs for the site (fleet.rs assign_job).
+# - normal tree: falls on *every* log (woodcut.rs2: respawnrate 0 → deplete_chance 0), back in 120-199 ticks scaled by
+#   player count; one level-12 bot with a bronze axe cuts a log every ~13 ticks, so it alone keeps ~5-10 trees busy.
+# - oak / willow: fall 1 in 8 logs, back in 30 ticks: about 2 bots per tree.
+# - copper / tin / iron: one ore then gone, back in a few ticks: about 1 bot per rock.
+# - fishing spots never deplete and take any number of players; the limit is player density (tick cost).
+def tree_sites(names, prefix, cap_of, top, min_n, lvl):
+    pts_at = {p: ids['loc'][t] for t in names for p in locs.get(ids['loc'][t], [])}
+    for cl in clusters(list(pts_at), top=top, near=SPAWN, min_n=min_n):
+        sites.append({'name': prefix + slug(place(*cl['center'])), 'kind': 'wc', 'center': cl['center'],
+                      'locs': [[pts_at[p], p[0], p[1]] for p in cl['pts']], 'cap': cap_of(len(cl['pts'])), 'skill': 'wc', 'min': lvl})
+tree_sites(('tree', 'deadtree1', 'evergreen'), 'wc_', lambda n: max(3, n // 3), 14, 8, 1)
+tree_sites(('oaktree',), 'oak_', lambda n: 2 * n, 10, 4, 15)
+tree_sites(('willowtree',), 'willow_', lambda n: 2 * n, 6, 4, 30)
+# mining (drop). Rimmington is the Quartermaster's ore site, not a drop site.
+def rock_sites(names, prefix, top, lvl):
+    rock_at = {p: ids['loc'][n] for n in names for p in locs.get(ids['loc'][n], [])}
+    for cl in clusters(list(rock_at), min_n=4, top=top, near=SPAWN, apart=30):
+        if math.dist(cl['center'], RIM_MINE) < 20: continue
+        if cl['center'][1] < 3100: continue  # the desert (Shantay Pass): no route (gen-routes: nothing reachable)
+        rocks = [[rock_at[p], p[0], p[1]] for p in cl['pts'] if p in rock_at]
+        sites.append({'name': prefix + slug(place(*cl['center'])), 'kind': 'mine', 'center': cl['center'],
+                      'locs': rocks, 'cap': len(rocks), 'skill': 'mine', 'min': lvl})
+rock_sites(('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2'), 'mine_', 6, 1)
+rock_sites(('ironrock1', 'ironrock2'), 'iron_', 4, 15)
+# fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
+# wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
+for nid, c in ((327, (3086, 3229)), (325, (2991, 3168)), (320, (2843, 3432))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
-    sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 30})
+    sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 80, 'skill': 'fish', 'min': 1})
 # the Quartermaster's ore site
 rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}

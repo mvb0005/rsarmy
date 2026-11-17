@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS sites(name TEXT PRIMARY KEY, kind TEXT, nodes INT, ca
 CREATE VIEW IF NOT EXISTS rate AS
   SELECT t, src, name, job, site, t - LAG(t) OVER w AS dt,
     (xp_wc + xp_fish + xp_mine) - LAG(xp_wc + xp_fish + xp_mine) OVER w AS dxp,
-    fails - LAG(fails) OVER w AS dfails, ess_delivered - LAG(ess_delivered) OVER w AS dess
+    CASE WHEN fails < LAG(fails) OVER w THEN fails ELSE fails - LAG(fails) OVER w END AS dfails  -- fails reset on relog/reload, ess_delivered - LAG(ess_delivered) OVER w AS dess
   FROM snap WINDOW w AS (PARTITION BY name ORDER BY t);
 """
 
