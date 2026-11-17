@@ -923,6 +923,17 @@ pub static COLLECTOR_NOTES: std::sync::atomic::AtomicU32 = std::sync::atomic::At
 pub fn runes_held(w: &World) -> u32 { site::RUNES.iter().map(|r| w.inv.count(*r)).sum() }
 
 /// Miner: mine via Aubury → deposit at Varrock east → at MINER_DELIVER, carry the stack as notes to the Falador desk.
+/// Off the surface where a non-RC job can end up (a miner recruited mid-teleport into the essence mine, the tower
+/// basement, an altar): the way out. None = on the surface (or somewhere else entirely).
+pub fn leave_underground(w: &World) -> Option<Vec<Action>> {
+    match w.region() {
+        Region::Mine => Some(mine_plan(w, 28, Cond::NotRegion(Region::Mine))), // 28: portal out now, mine nothing
+        Region::Basement => Some(up_ladder()),
+        r if site::of_region(r).is_some() => Some(vec![site::exit_altar(w)]),
+        _ => None,
+    }
+}
+
 fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
     match w.region() {
         Region::Mine => mine_plan(w, 0, Cond::NotRegion(Region::Mine)),
