@@ -40,6 +40,10 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - Doric's house: a target 3 tiles away was outside the wall ("I can't reach that!"). Arrival there is within 1 tile.
 - Status levels read 0 until the server sends stats after login: don't judge a bot by them in its first seconds.
 - Clay is the bottleneck: 2 rocks at Rimmington.
+- Kit trades failed three ways after the merge (all fixed): drafted questers arrived full ("not enough inventory space";
+  they bank junk first); a re-request in the one-frame gap between the trade and confirm screens closed the trade
+  (no request/answer within 3 s of a window); a hot reload reset the desk's partner while a window was open (the
+  Quartermaster now follows `trademain:otherplayer`, com 3417).
 
 ## Verify
 `"fleet"` in `.tui/rcarmy.json` shows `kits_given` and `doric_done` rising; the log has `desk: kit → <name>` and
