@@ -7,6 +7,12 @@
 //!   nearest waypoint within 25), and rides it to its end.
 //! - Finishing: from any node within `FINAL` tiles of the destination, a plain walk (`WalkNear`).
 //! - Cost: tiles walked (Chebyshev between waypoints) + `DOOR_COST` per door.
+//! - Danger (`bots/data/danger.json`, gen-fleet-sites.py: every monster that attacks a level-3 bot, reach = huntrange
+//!   + wanderrange): each route costs its exposure on top of its length (tiles sampled every 2, × spawns in reach), and a
+//!   route over `MAX_RISK` isn't used at all (every route over White Wolf Mountain is 360-780; the busiest safe ones:
+//!   Lumbridge → Draynor bank 300, Rimmington fishing 230).
+//! - Deaths: a route passing within `DEATH_R` of `DEATHS_BLOCK` fleet deaths in the last hour is left out (learned
+//!   danger: whatever the config misses).
 //! - Blocked routes: a route whose legs time out `BLOCK_FAILS` times within `BLOCK_FOR` (any bot) is left out until
 //!   the failures age off, so bots detour instead of retrying the same blocked path.
 use std::cmp::Reverse;
@@ -23,6 +29,33 @@ const FINAL: i32 = 40;
 const DOOR_COST: i32 = 6;
 const BLOCK_FAILS: usize = 3;
 const BLOCK_FOR: Duration = Duration::from_secs(600);
+const MAX_RISK: i32 = 330;
+const DEATH_R: i32 = 4;
+const DEATHS_BLOCK: usize = 2;
+const DEATH_FOR: Duration = Duration::from_secs(3600);
+
+static DEATHS: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
+
+/// A bot died at (x, z): routes through here get avoided for an hour once it happens twice.
+pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
+
+/// danger spawns bucketed by 32×32 for the risk sampler: (x, z, reach)
+fn danger() -> &'static HashMap<(i32, i32), Vec<(i32, i32, i32)>> {
+    static D: std::sync::OnceLock<HashMap<(i32, i32), Vec<(i32, i32, i32)>>> = std::sync::OnceLock::new();
+    D.get_or_init(|| {
+        let mut m: HashMap<(i32, i32), Vec<(i32, i32, i32)>> = HashMap::new();
+        let t = ["bots/data/danger.json", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/danger.json")].iter().find_map(|p| std::fs::read_to_string(p).ok());
+        let v: Vec<[i32; 4]> = t.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for [x, z, r, _] in v { m.entry((x.div_euclid(32), z.div_euclid(32))).or_default().push((x, z, r)); }
+        m
+    })
+}
+fn spawns_in_reach(p: (i32, i32)) -> i32 {
+    let d = danger(); let (gx, gz) = (p.0.div_euclid(32), p.1.div_euclid(32));
+    let mut k = 0;
+    for x in gx - 1..=gx + 1 { for z in gz - 1..=gz + 1 { if let Some(v) = d.get(&(x, z)) { k += v.iter().filter(|(dx, dz, r)| cheb(p, (*dx, *dz)) <= *r).count() as i32; } } }
+    k
+}
 
 static FAILS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
 
@@ -47,7 +80,8 @@ fn blocked() -> std::collections::HashSet<String> {
 fn cheb(a: (i32, i32), b: (i32, i32)) -> i32 { (a.0 - b.0).abs().max((a.1 - b.1).abs()) }
 
 /// A route reduced to what the planner needs: its waypoints and, per waypoint, the cost from there to the end.
-struct Edge { name: String, pts: Vec<(i32, i32)>, rest: Vec<i32> }
+/// `rest`: cost from each waypoint to the end (tiles + doors + danger exposure); `samples`: the path every 2 tiles
+struct Edge { name: String, pts: Vec<(i32, i32)>, rest: Vec<i32>, samples: Vec<(i32, i32)>, risk: i32 }
 
 struct Graph { edges: Vec<Edge> }
 
@@ -65,9 +99,20 @@ fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
         for s in &r.steps { match s { Step::Walk(x, z) => { pts.push((*x, *z)); doors_after.push(0); } Step::Door { .. } => { for d in doors_after.iter_mut() { *d += 1; } } } }
         if pts.len() < 2 { continue; }
         let mut rest = vec![0; pts.len()];
-        for i in (0..pts.len() - 1).rev() { rest[i] = rest[i + 1] + cheb(pts[i], pts[i + 1]); }
+        let mut samples = vec![]; let mut seg_risk = vec![0; pts.len()];
+        let all: Vec<(i32, i32)> = std::iter::once(r.from).chain(pts.iter().copied()).collect();
+        for (k, w) in all.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]); let m = cheb(a, b).max(1);
+            for t in (0..m).step_by(2) {
+                let q = (a.0 + (b.0 - a.0) * t / m, a.1 + (b.1 - a.1) * t / m);
+                samples.push(q);
+                if k > 0 { seg_risk[k - 1] += 2 * spawns_in_reach(q); } // risk of the leg from pts[k-1] to pts[k]
+            }
+        }
+        let risk: i32 = seg_risk.iter().sum();
+        for i in (0..pts.len() - 1).rev() { rest[i] = rest[i + 1] + cheb(pts[i], pts[i + 1]) + seg_risk[i]; }
         for i in 0..pts.len() { rest[i] += doors_after[i] * DOOR_COST; }
-        edges.push(Edge { name: name.clone(), pts, rest });
+        edges.push(Edge { name: name.clone(), pts, rest, samples, risk });
     }
     edges.sort_by(|a, b| a.name.cmp(&b.name));
     let gr = Arc::new(Graph { edges });
@@ -82,7 +127,9 @@ pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i3
     if cheb(me, dest) <= FINAL { return Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]); }
     let g = graph(rt);
     let bad = blocked();
-    let usable: Vec<usize> = (0..g.edges.len()).filter(|i| !bad.contains(&g.edges[*i].name)).collect();
+    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
+    let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
+    let usable: Vec<usize> = (0..g.edges.len()).filter(|i| { let e = &g.edges[*i]; !bad.contains(&e.name) && e.risk <= MAX_RISK && !deadly(e) }).collect();
     // nodes: 0 = start, 1 + k = the end of edge k; goal reached from any node within FINAL of dest
     let n = g.edges.len() + 1;
     let pos = |node: usize| if node == 0 { me } else { *g.edges[node - 1].pts.last().unwrap() };
@@ -131,6 +178,7 @@ mod tests {
             let t = Instant::now();
             let p = plan(&rt, &at(from.0, from.1), to, 3);
             println!("{what}: {:?} in {:?}", p.as_ref().map(|v| tiles(&rt, v)), t.elapsed());
+            if what.contains("catherby") { if what.starts_with("draynor") { assert!(p.is_none(), "{what}: crosses White Wolf Mountain"); } continue; }
             assert!(p.is_some(), "{what}: no chain");
         }
     }

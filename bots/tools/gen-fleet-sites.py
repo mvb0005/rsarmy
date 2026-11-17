@@ -129,9 +129,11 @@ rock_sites(('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2'), 'mine_', 6, 1
 rock_sites(('ironrock1', 'ironrock2'), 'iron_', 4, 15)
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
-for nid, c in ((327, (3086, 3229)), (325, (2991, 3168)), (320, (2843, 3432))):
+# Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81
+# rebalanced fishers' deaths at 2842-2861,3470-3508 in 15 minutes.
+for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
-    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 80, 'skill': 'fish', 'min': 1}
+    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1}
     # a local tool shop and bank (retool there instead of Port Sarim: Gerrant stocks 5 nets, ~1 a minute)
     if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
     sites.append(site)
@@ -178,6 +180,18 @@ approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1],
 
 out = {'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
 os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
+# walking safety (nav.rs): every monster that attacks a level-3 bot on sight ('cowardly' too: white wolves and pack
+# wolves are cowardly and killed ~100 bots on White Wolf Mountain, 2026-11-17), reach = huntrange + wanderrange
+def num(v, d): return int(v) if str(v).lstrip('-').isdigit() else d
+reach = []
+for i, pts in npcs.items():
+    nm = id_name.get(i, '')
+    if not hostile(nm): continue
+    c = npc_cfg[nm]
+    r = min(24, num(c.get('huntrange'), 5) + num(c.get('wanderrange'), 5))
+    reach += [[x, z, r, i] for x, z in pts]
+json.dump(reach, open(os.path.join(ROOT, 'bots/data/danger.json'), 'w'))
+print(f'danger.json: {len(reach)} hostile spawns')
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
 json.dump({'routes': routes, 'approach': approach}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
 for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")

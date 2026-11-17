@@ -1235,32 +1235,9 @@
     3168
    ],
    "npc": 325,
-   "cap": 80,
+   "cap": 120,
    "skill": "fish",
    "min": 1
-  },
-  {
-   "name": "fish_catherby",
-   "kind": "fish",
-   "center": [
-    2843,
-    3432
-   ],
-   "npc": 320,
-   "cap": 80,
-   "skill": "fish",
-   "min": 1,
-   "shop": [
-    576,
-    0,
-    2834,
-    3445
-   ],
-   "bank": [
-    2213,
-    2809,
-    3442
-   ]
   }
  ]
 }

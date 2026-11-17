@@ -629,6 +629,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let key = format!("{} / {}", m.site.clone().unwrap_or_else(|| format!("{:?}", m.job)), killer.map(|k| k.to_string()).unwrap_or_else(|| "?".into()));
             let mut s = sh.lock().unwrap();
             *s.fleet.deaths.entry(key).or_default() += 1;
+            if let Some(p) = w.pos() { crate::nav::death_at(p.0, p.1); }
             s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?})", w.pos(), m.job, m.site));
         }
         if msg.contains("can't reach") {
