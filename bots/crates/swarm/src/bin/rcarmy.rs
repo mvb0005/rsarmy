@@ -568,6 +568,17 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
     for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    // "unretire": [names]: bring retired members back (e.g. ferries wrongly retired as stranded with a body talisman in
+    // their bank, 2026-11-17). They return as miners; a miner with a talisman in its bank is promoted to ferry.
+    if let Some(list) = v["unretire"].as_array() {
+        let mut back = vec![];
+        for n in list.iter().filter_map(|x| x.as_str()) {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == n && m.retired) {
+                m.retired = false; if !m.job.is_fleet() && m.job != Job::Duelist && m.job != Job::Crafter { m.job = Job::Miner; } back.push(n.to_string());
+            }
+        }
+        if !back.is_empty() { s.event(format!("control: unretired {}: {}", back.len(), back.join(", "))); s.spawn_q.extend(back); s.save_roster(); }
+    }
     // the curriculum fleet (docs/CURRICULUM.md): "fleet": {"size": N, "gatherers": G, "questers": Q}; grows one per poll
     let f = &v["fleet"];
     let (fs, fg, fq) = (f["size"].as_u64().unwrap_or(0) as usize, f["gatherers"].as_u64().unwrap_or(3) as usize, f["questers"].as_u64().unwrap_or(10) as usize);
