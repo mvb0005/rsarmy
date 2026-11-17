@@ -256,7 +256,14 @@ fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
 fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
     if w.dist(dest.0, dest.1) <= arrive { return Some(vec![]); }
     // the route graph first (any chain of known routes, blocked ones left out); the hub candidates as the fallback
-    if let Some(v) = crate::nav::plan(rt, w, dest, arrive) { return Some(v); }
+    if let Some(t) = crate::nav::plan_trip(rt, w, dest, arrive) {
+        // a dangerous trip with something to lose: bank it first (a death keeps only the 3 most valuable items; the
+        // tools are ≤3 and stay with us)
+        if t.risk >= RISKY_TRIP && has_bankables(w) {
+            if let Some(b) = bank_first(rt, w) { return Some(b); }
+        }
+        return Some(t.actions);
+    }
     let best = cands.iter().filter_map(|c| near_route(rt, c, w).map(|d| (d, c))).filter(|(d, _)| *d <= 25).min_by_key(|(d, _)| *d);
     match best {
         Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
@@ -264,6 +271,24 @@ fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -
         None if w.dist(TOWER.0, TOWER.1) > 2 => { let v = crate::army::to_tower(w, rt); if v.is_empty() { None } else { Some(v) } }
         None => None,
     }
+}
+
+/// Danger exposure (nav.rs risk: tiles in reach × hostile spawns) above which a bot banks what it carries first.
+/// Median route 74; Lumbridge → Draynor bank 300.
+const RISKY_TRIP: i32 = 120;
+/// F2P-side banks the fleet can reach (booths from the maps; Al Kharid is behind the toll gate)
+const BANKS: [(u16, i32, i32); 6] = [(2213, 2947, 3367), (2213, 3011, 3354), (2213, 3091, 3243), (2213, 3095, 3489), (2213, 3186, 3436), (2213, 3252, 3419)];
+
+fn has_bankables(w: &World) -> bool { w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o) || *o == COINS) }
+
+/// The cheapest bank to reach (by nav cost), then deposit everything but the tools (coins too: they'd drop on a death
+/// next to valuable tools)
+fn bank_first(rt: &Routes, w: &World) -> Option<Vec<Action>> {
+    let (b, t) = BANKS.iter().filter_map(|b| crate::nav::plan_trip(rt, w, (b.1, b.2), 3).map(|t| (*b, t))).min_by_key(|(_, t)| t.cost)?;
+    if !t.actions.is_empty() { return Some(t.actions); }
+    let mut ops = deposit_junk(w);
+    if w.inv.count(COINS) > 0 { ops.push(BankOp::DepositAll(COINS)); }
+    Some(vec![Action::BankOps { booth: b, ops, timeout: 60 }])
 }
 
 fn cands(to: &str, from: &[&str]) -> Vec<String> { from.iter().map(|f| format!("f_{f}_to_{to}")).collect() }

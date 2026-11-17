@@ -81,7 +81,7 @@ fn cheb(a: (i32, i32), b: (i32, i32)) -> i32 { (a.0 - b.0).abs().max((a.1 - b.1)
 
 /// A route reduced to what the planner needs: its waypoints and, per waypoint, the cost from there to the end.
 /// `rest`: cost from each waypoint to the end (tiles + doors + danger exposure); `samples`: the path every 2 tiles
-struct Edge { name: String, pts: Vec<(i32, i32)>, rest: Vec<i32>, samples: Vec<(i32, i32)>, risk: i32 }
+struct Edge { name: String, pts: Vec<(i32, i32)>, rest: Vec<i32>, rest_risk: Vec<i32>, samples: Vec<(i32, i32)>, risk: i32 }
 
 struct Graph { edges: Vec<Edge> }
 
@@ -110,9 +110,10 @@ fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
             }
         }
         let risk: i32 = seg_risk.iter().sum();
-        for i in (0..pts.len() - 1).rev() { rest[i] = rest[i + 1] + cheb(pts[i], pts[i + 1]) + seg_risk[i]; }
+        let mut rest_risk = vec![0; pts.len()];
+        for i in (0..pts.len() - 1).rev() { rest[i] = rest[i + 1] + cheb(pts[i], pts[i + 1]) + seg_risk[i]; rest_risk[i] = rest_risk[i + 1] + seg_risk[i]; }
         for i in 0..pts.len() { rest[i] += doors_after[i] * DOOR_COST; }
-        edges.push(Edge { name: name.clone(), pts, rest, samples, risk });
+        edges.push(Edge { name: name.clone(), pts, rest, rest_risk, samples, risk });
     }
     edges.sort_by(|a, b| a.name.cmp(&b.name));
     let gr = Arc::new(Graph { edges });
@@ -121,10 +122,15 @@ fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
 }
 
 /// Shortest chain of routes from where `w` stands to within `arrive` of `dest`. None = no chain (caller falls back).
-pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i32) -> Option<Vec<Action>> {
+pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i32) -> Option<Vec<Action>> { plan_trip(rt, w, dest, arrive).map(|t| t.actions) }
+
+/// A planned trip: the actions, its cost (tiles + doors + exposure) and its danger exposure alone.
+pub struct Trip { pub actions: Vec<Action>, pub cost: i32, pub risk: i32 }
+
+pub fn plan_trip(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i32) -> Option<Trip> {
     let me = w.pos().map(|p| (p.0, p.1))?;
-    if cheb(me, dest) <= arrive { return Some(vec![]); }
-    if cheb(me, dest) <= FINAL { return Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]); }
+    if cheb(me, dest) <= arrive { return Some(Trip { actions: vec![], cost: 0, risk: 0 }); }
+    if cheb(me, dest) <= FINAL { return Some(Trip { actions: vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))], cost: cheb(me, dest), risk: 0 }); }
     let g = graph(rt);
     let bad = blocked();
     let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
@@ -135,6 +141,7 @@ pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i3
     let pos = |node: usize| if node == 0 { me } else { *g.edges[node - 1].pts.last().unwrap() };
     let mut dist = vec![i32::MAX; n];
     let mut prev: Vec<Option<usize>> = vec![None; n];
+    let mut riskacc = vec![0; n];
     let mut best_goal: Option<(i32, usize)> = None;
     let mut heap = BinaryHeap::new();
     dist[0] = 0; heap.push(Reverse((0, 0usize)));
@@ -148,17 +155,18 @@ pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i3
             if u == k + 1 { continue; }
             let e = &g.edges[k];
             // the cheapest waypoint to join at: walk there, then ride to the end
-            let Some(c) = e.pts.iter().zip(&e.rest).filter_map(|(q, r)| { let j = cheb(p, *q); (j <= JOIN).then_some(j + r) }).min() else { continue };
+            let Some((c, rr)) = e.pts.iter().zip(e.rest.iter().zip(&e.rest_risk)).filter_map(|(q, (r, rr))| { let j = cheb(p, *q); (j <= JOIN).then_some((j + r, *rr)) }).min() else { continue };
             let v = k + 1;
-            if d + c < dist[v] { dist[v] = d + c; prev[v] = Some(u); heap.push(Reverse((d + c, v))); }
+            if d + c < dist[v] { dist[v] = d + c; prev[v] = Some(u); riskacc[v] = riskacc[u] + rr; heap.push(Reverse((d + c, v))); }
         }
     }
-    let (_, mut at) = best_goal?;
+    let (cost, mut at) = best_goal?;
+    let risk = riskacc[at];
     let mut chain = vec![];
     while at != 0 { chain.push(Action::Route(g.edges[at - 1].name.clone())); at = prev[at]?; }
     chain.reverse();
     chain.push(Action::WalkNear(dest.0, dest.1, arrive.min(2)));
-    Some(chain)
+    Some(Trip { actions: chain, cost, risk })
 }
 
 #[cfg(test)]
