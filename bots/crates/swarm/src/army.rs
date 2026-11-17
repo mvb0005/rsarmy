@@ -1484,7 +1484,9 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; let q = s.desk(desk); if q.t_open.is_none() { q.t_open = q.picked.map(|t| t.elapsed().as_secs_f32()); } } // progress: the timeout only covers "partner never showed"
     if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
         s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing"));
-        let q = s.desk(desk); q.current = None; q.queue.push_back(partner);
+        // (the hide desk only requeues a partner still holding hides: an empty one blocked it ~40 times, 2026-11-17)
+        let still = desk != Desk::Hides || s.live.get(&partner).is_some_and(|l| l.inv.iter().any(|(o, _)| *o == desk_item(desk)));
+        let q = s.desk(desk); q.current = None; if still { q.queue.push_back(partner); }
         drop(s);
         out.close_modal();
         return;
