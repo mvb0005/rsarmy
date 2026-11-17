@@ -208,6 +208,16 @@ pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != 
 
 /// A cow fighter hands its hides to the runner: enough to be worth a trade, or a trade already under way.
 pub fn giving(name: &str, w: &World, s: &Shared) -> bool {
+    if w.inv.count(COW_HIDE) >= GIVE_AT {
+        let mut d = DBG.lock().unwrap();
+        let k = format!("give:{name}");
+        if d.get(&k).is_none_or(|t: &Instant| t.elapsed() > Duration::from_secs(20)) {
+            d.insert(k, Instant::now());
+            let owner = desk_owner();
+            eprintln!("[rcarmy] {name}: FARMDBG give: on {} pen {:?} here {} owner {:?} owner_live {:?} cur {:?} queued {}", on(), pen_of(name).map(|p| p.name), COWS.here(w),
+                owner, owner.as_ref().and_then(|o| s.live.get(o)).map(|l| (l.online, l.pos)), s.hides_q.current, s.hides_q.queue.iter().any(|n| n == name));
+        }
+    }
     if !on() || !pen_of(name).is_some_and(|p| std::ptr::eq(p, &COWS)) || !COWS.here(w) { return false; }
     let Some(owner) = desk_owner() else { return false };
     if !s.live.get(&owner).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, _)| COWS.contains(x, z))) { return false; }
