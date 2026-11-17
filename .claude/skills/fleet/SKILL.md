@@ -47,6 +47,13 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   target, so the counter is walking off (events.rs `NPC_GUARDIANS`: tree spirit, river troll, zombie; plus swarm,
   triffid, golem).
 - When a site disappears from fleet-sites.json, its workers are reassigned on their next think.
+- Fishing: one OpNpc per inventory, and no re-clicks while the server loop runs. A re-click mid-loop *ends* it
+  (saltfish.rs2: op1 with `%action_delay` not now/now+3 falls through), so click again only when the spot moved, after
+  a level-up or box, or after 60 s with no catch. Ceiling: shrimp 48/256 a roll every 5 ticks, about 2.2k xp/h at
+  level 1 and about 4.4k at 23.
+- Lost tools (a death keeps 3 items): `retool()` takes coins from the Draynor bank (the tutorial leaves 25) and buys a
+  net at Gerrant's or an axe/pickaxe at Bob's. Bob stocks 10 axes and restocks slowly, so a big queue takes ~1 h.
+- A message box blocks drops; World keeps `chat`/`main_if` until the caller clears them, so check once, not in a loop.
 - Kit trades failed three ways after the merge (all fixed): drafted questers arrived full ("not enough inventory space";
   they bank junk first); a re-request in the one-frame gap between the trade and confirm screens closed the trade
   (no request/answer within 3 s of a window); a hot reload reset the desk's partner while a window was open (the
