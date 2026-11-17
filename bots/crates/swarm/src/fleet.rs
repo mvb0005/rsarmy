@@ -269,6 +269,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 for (_, ore, _) in KIT { ops.push(BankOp::Withdraw { obj: ore, got: ore, noted: false, min: 1 }); }
                 return vec![Action::BankOps { booth: s.booth(), ops, timeout: 60 }];
             }
+            // the kit is 3 note stacks: a drafted site worker arrives full of logs/fish ("not enough inventory space")
+            if w.free_slots() < KIT.len() { return vec![Action::BankOps { booth: s.booth(), ops: deposit_junk(w), timeout: 60 }]; }
             vec![] // at the desk: partner_tick asks for a kit
         }
         Job::Gatherer => {
@@ -341,7 +343,7 @@ fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, f
         let mut s = sh.lock().unwrap();
         let qm = s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired).map(|m| m.name.clone());
         let q = &mut s.fleet.desk;
-        let business = if give { has_notes(w) } else { !has_notes(w) && !has_kit_ores(w) };
+        let business = if give { has_notes(w) } else { !has_notes(w) && !has_kit_ores(w) && w.free_slots() >= KIT.len() };
         if business && !in_trade(w) && q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
         if q.current.as_deref() != Some(name) { return; }
         qm.and_then(|qm| s.live.get(&qm).and_then(|l| l.pid))
@@ -472,7 +474,7 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
         Job::Gatherer => has_notes(w) || in_trade(w),
-        Job::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w)) || in_trade(w)),
+        Job::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w) && w.free_slots() >= KIT.len()) || in_trade(w)),
         _ => false,
     }
 }
