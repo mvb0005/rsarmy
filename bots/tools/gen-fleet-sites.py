@@ -202,6 +202,10 @@ for s in sites:
             routes[f"f_{s['name']}_to_cook{i}"] = [0, s['center'], [x, z]]
             routes[f"f_cook{i}_{s['name']}_back"] = [0, [x, z], s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
+# cooking locs: ranges have forceapproach (Rimmington's is usable from the west only; bots stood east of it and every
+# use timed out, 2026-11-17): the engine-checked tile, walked from the site
+for s in sites:
+    for i, x, z in s.get('cook', []): approach.append([i, 0, x, z, s['center']])
 
 out = {'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
 os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
