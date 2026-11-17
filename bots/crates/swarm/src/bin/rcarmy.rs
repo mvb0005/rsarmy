@@ -463,7 +463,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // farm mode: a cow fighter with a load hands it to the hide runner instead of fighting
                 let hide_job = job == Job::Duelist && !talisman_job && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
                 if hide_job && !on_stage && !exec.busy() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Hides); }
-                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every
+                // hide trade, "I can't reach that!", 2026-11-17)
+                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 // the staging ferry: no withdrawal now (a full inventory can't take the note), then receive it like a desk
