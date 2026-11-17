@@ -104,6 +104,25 @@ respawn at full hp for free, but a sparring partner's hp has to be refilled with
 trips (walking + dialog downtime, roughly halving xp/h). PvP pays where NPCs are scarce, e.g. 20 fighters at 9
 Varrock guards, or as a sink for fished food. The partner's defence is set by us, so accuracy can be high.
 
+## Farm mode (live 2026-11-17, `bots/crates/swarm/src/farm.rs`)
+The user moved the guard pack (~1,650 deaths at Falador with Defence 1) to cows and chickens. Control file:
+`"duel_mode": "farm"`, `"hide_runners": 2`.
+- **Split:** duelist names sorted, alternating: 10 fighters at the Lumbridge east cow field (10 cows, 3242-3264,
+  3255-3298), 10 at the Lumbridge farm chickens (9, 3225-3235, 3297-3300). Leaving the guard camp, a fighter first
+  banks its guard loot at Falador west (iron daggers, bones: up to 23 slots).
+- **One npc per fighter.** Both pens are single-way combat (`player_combat.rs2`: "Someone else is fighting that." for 8
+  ticks after another player's hit), so there's no pack stacking. A shared claim map (npc → fighter, 5 s expiry) gives each its own.
+  An npc that's being fought by someone else is skipped for 10 s; one we can't reach (the field has trees and rocks inside) for 60 s.
+- **Loot:** cow fighters pick up cow hides only (capped at 13), chicken fighters only feathers (they stack; kept for fishing).
+  A loot tile clicked for 10 s without the item landing is skipped. Stale piles had all 10 cow fighters standing still.
+- **Hide runners** (`Job::HideRunner`, recruited from surplus RC Miners): one holds `Desk::Hides` at (3253,3280).
+  A cow fighter with 10+ hides trades them over. The runner leaves for the Draynor bank with fewer than 13 free slots
+  (rev 274 has no Lumbridge bank; Al Kharid has a toll gate; Varrock east is past the dark wizards).
+- **Measured** (2026-11-17, 10-minute windows, 20 fighters at Attack ~23, Strength ~24, Defence 1): 177 chickens and
+  85 cows killed per 10 min. Combat xp ~38k/h for the family (~1.9k/h per fighter, respawn-limited: cows respawn
+  after 90 ticks, chickens after 50). Hides banked: 60 in the first 20 min after the desk fix (3 trips of 20). About 6 in
+  10 cow kills end up as a carried hide. Feathers held after ~50 min: 6,963. **Deaths since the switch: 0.**
+
 ## Measurement
 Per bot: xp/h per skill, kills/h, deaths/h, food used per kill, talismans per hour. Status json gets a `combat`
 section (like `mining`), and the TUI gets a family view.
