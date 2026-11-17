@@ -66,7 +66,7 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | login code 5 / 8 loops | old session still timing out / world reconnecting to login | transient: retry; avoid hard kills |
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
 | ~460 bots stuck on code 5 after a world restart (8 → 16 → 5) | every bot relogged at once; the login server's bcrypt (~10–15/s) fell behind, the world gave up after 10 s (code 8), then the late success marked `logged_in` for a dropped socket | `LOGIN_GATE` in rcarmy.rs (2 in flight, 500 ms apart, 30 s timeout, jitter, 2026-11-17); then clear stale rows for *offline* roster bots only (`/rsarmy-db`) |
-| Runelord sees every `:tradereq:` but never answers; "trade with X timed out; requeueing" loop, no xp after a world restart | `main.f_xp` (frame of the last craft) survives the relog, but frames restart at 0 per session, so the "craft delay over" check (`frames >= f_xp + 4`) stays false | `delay_over` treats `frames < f_xp` as stale (2026-11-16). A hot reload does **not** clear it, since the shared state carries over |
+| Runelord sees every `:tradereq:` but never answers; "trade with X timed out; requeueing" loop, no xp after a world restart | `main.f_xp` (frame of the last craft) survives the relog, but frames restart at 0 per session, so the "craft delay over" check (`frames >= f_xp + 4`) stays false | `delay_over` treats `frames < f_xp` as stale (2026-11-16). |
 
 ## Random events (all of rev 274's that can reach us; content dir "macro events" under server/content/scripts)
 | Event | Handling |
