@@ -275,6 +275,9 @@ fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -
     }
 }
 
+/// ground coin stacks a thief failed to take: (x, z, when)
+static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
+
 /// Danger exposure (nav.rs risk: tiles in reach × hostile spawns) above which a bot banks what it carries first.
 /// Median route 74; Lumbridge → Draynor bank 300.
 const RISKY_TRIP: i32 = 120;
@@ -393,7 +396,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // rest drops where we fell: pick our coins back up first.
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
-            if let Some((x, z, o, _)) = w.nearest_obj(&[COINS]).filter(|(x, z, _, _)| w.dist(*x, *z) <= 30) {
+            // a stack we failed to take (behind a wall, someone else's) is skipped for 10 minutes
+            let skip = |x: i32, z: i32| BAD_TAKES.lock().unwrap().iter().any(|(bx, bz, t)| *bx == x && *bz == z && t.elapsed() < Duration::from_secs(600));
+            if let Some((x, z, o, _)) = w.objs.iter().flat_map(|((x, z), v)| v.iter().filter(|(o, _)| *o == COINS).map(move |(o, n)| (*x, *z, *o, *n)))
+                .filter(|(x, z, _, _)| w.dist(*x, *z) <= 30 && !skip(*x, *z)).min_by_key(|(x, z, _, _)| w.dist(*x, *z)) {
                 return vec![Action::TakeObj { x, z, obj: o, timeout: 20 }];
             }
             // nothing but coins on a thief (user, 2026-11-17): bank everything else first. Tools stay in the bank for a
@@ -748,6 +754,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         Status::Failed(why) => {
             ss.rot.fails += 1;
             if let Some(r) = crate::nav::failed_route(&why) { crate::nav::route_failed(r); }
+            // "take 995 at x,z: timed out" (exec clears the action before reporting)
+            if let Some((x, z)) = why.strip_prefix("take ").and_then(|r| r.split_once(" at ")).and_then(|(_, r)| r.split_once(':')).and_then(|(xy, _)| xy.split_once(','))
+                .and_then(|(x, z)| Some((x.trim().parse::<i32>().ok()?, z.trim().parse::<i32>().ok()?))) {
+                let mut b = BAD_TAKES.lock().unwrap(); b.retain(|e| e.2.elapsed() < Duration::from_secs(600)); b.push((x, z, Instant::now()));
+            }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
