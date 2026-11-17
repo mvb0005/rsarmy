@@ -134,6 +134,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut consecutive_fails = 0u32;
     // livelock ladder stage (exec.livelock()): 0 none, 1 plan dropped, 2 relogged or alerted
     let mut ll_stage = 0u8;
+    // the planner chose to hold position and call for help (army::hold): why
+    let mut help_hold: Option<String> = None;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     let t0 = Instant::now();
@@ -332,7 +334,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         || swarm::farm::in_pen(&w); // farm mode: the Lumbridge pens (the Draynor bank is in the list above)
                     // the body ferry route (Edgeville bank ↔ ruins via Barbarian Village) is work too
                     let work = work || [(3086, 3459), (3071, 3423)].iter().any(|p| w.dist(p.0, p.1) <= 20);
-                    if job != Job::Crafter && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
+                    if job != Job::Crafter && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         // a ferry carries a body talisman the duelists fought for: retiring it threw 12 of 39 away
                         // (2026-11-17). Re-plan instead.
                         if job == Job::BankFerry { sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning (ferries aren't retired)")); exec.set(vec![]); }
@@ -451,8 +453,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
                     || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || w.inv.count(swarm::site::site().talisman) >= 2)) };
                 if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing {
+                    army::PLANNING.with(|c| *c.borrow_mut() = Some(army::PlanCtx { recovering: rec.is_some(), hold: None }));
                     let p = army::plan(&member, &w, &exec.routes);
-                    if !p.is_empty() { exec.set(p); }
+                    help_hold = army::PLANNING.with(|c| c.borrow_mut().take()).and_then(|c| c.hold);
+                    if let Some(why) = &help_hold {
+                        // stuck: hold position (drop the whole plan) and call for help, rate-limited per bot
+                        if let Some(l) = swarm::nav::help(name, w.pos(), why) { sh.lock().unwrap().event(l.clone()); army::show_say(&l, "warn"); }
+                    } else if !p.is_empty() { exec.set(p); }
                 }
                 match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     Status::Failed(why) => {
@@ -528,7 +535,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let mut s = sh.lock().unwrap();
                     let l = s.live.entry(name.into()).or_default();
                     l.online = true;
-                    l.state = if exec.busy() { exec.label() } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
+                    l.state = if exec.busy() { exec.label() } else if let Some(why) = &help_hold { format!("HELP: {why}") } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
                     l.region = format!("{:?}", w.region());
                     l.pos = w.pos(); l.pid = w.pid; l.run_energy = w.run_energy; l.mining_lvl = w.level(STAT_MINING);
                     l.ess_held = w.inv.count(ESSENCE);

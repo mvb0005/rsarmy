@@ -528,18 +528,16 @@ fn on_route(rt: &Routes, name: &str, w: &World, d: i32) -> bool {
 }
 
 /// Lost (off every route): walk ≤ 50 tiles toward the nearest waypoint of any surface route, then re-plan.
-fn toward_nearest_waypoint(w: &World, rt: &Routes) -> Action {
-    let Some((px, pz, _)) = w.pos() else { return Action::Wait { until: Cond::Msg("never"), timeout: 3 } };
-    let best = rt.values().filter(|r| r.level == 0).flat_map(|r| r.steps.iter())
-        .filter_map(|s| if let Step::Walk(x, z) = s { (*z < 6400).then_some((*x, *z)) } else { None })
-        .min_by_key(|(x, z)| (x - px).abs().max((z - pz).abs()));
-    match best {
-        Some((x, z)) => {
-            let d = (x - px).abs().max((z - pz).abs());
-            if d <= 50 { Action::WalkTo(x, z) } else { let f = 50.0 / d as f64; Action::WalkTo(px + ((x - px) as f64 * f) as i32, pz + ((z - pz) as f64 * f) as i32) }
-        }
-        None => Action::WalkTo(TOWER_OUT.0, TOWER_OUT.1),
-    }
+/// Context of the plan being built (set by the session loop around `plan`, same thread, no await in between):
+/// whether the bot is in teleport recovery, and why the planner decided to hold position (if it did).
+pub struct PlanCtx { pub recovering: bool, pub hold: Option<String> }
+thread_local! { pub static PLANNING: std::cell::RefCell<Option<PlanCtx>> = const { std::cell::RefCell::new(None) }; }
+fn recovering() -> bool { PLANNING.with(|p| p.borrow().as_ref().is_some_and(|c| c.recovering)) }
+/// Hold position and call for help (user, 2026-11-17: a stuck bot never runs back to the tower). The whole plan is
+/// dropped by the caller (callers append more legs after `to_tower`), so the bot stands still and re-plans each think.
+fn hold(why: &str) -> Vec<Action> {
+    PLANNING.with(|p| if let Some(c) = p.borrow_mut().as_mut() { if c.hold.is_none() { c.hold = Some(why.to_string()); } });
+    vec![]
 }
 
 /// From a surface position anywhere, how to get to the tower ladder room.
@@ -551,9 +549,10 @@ pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(RUINS_OUTSIDE.0, RUINS_OUTSIDE.1) <= 25 { vec![Action::Route("air_exit_to_tower_ladder".into())] }
     else if w.dist(site::BODY.outside.0, site::BODY.outside.1) <= 25 { vec![Action::Route(site::BODY.exit_to_tower.into())] }
     else if w.dist(3253, 3400) <= 30 { vec![Action::Route("aubury_to_tower_ladder".into())] }
-    // far from every work route (a random-event teleport): the recovery route passing closest, it ends at the tower
-    else if let Some(r) = crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
-        .min_by_key(|r| rt.get(*r).map(|r| r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).min().unwrap_or(9999)).unwrap_or(9999)) {
+    // far from every work route after a random-event teleport: the recovery route passing closest, it ends at the
+    // tower. Only in recovery (or standing on a teleport spot): a bot that merely wandered off holds and calls for help.
+    else if let Some(r) = (recovering() || crate::recovery::at_spot(w)).then(|| crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
+        .min_by_key(|r| rt.get(*r).map(|r| r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).min().unwrap_or(9999)).unwrap_or(9999))).flatten() {
         vec![Action::Route(r.into())]
     }
     else if w.dist(SPAWN.0, SPAWN.1) <= 30 || w.dist(3205, 3209) <= 10 {
@@ -561,7 +560,7 @@ pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
         if w.dist(3205, 3209) > 3 { v.push(Action::Route("spawn_to_castle_stairs".into())); }
         v.push(Action::Route("castle_to_tower_ladder".into()));
         v
-    } else { vec![toward_nearest_waypoint(w, rt)] }
+    } else { hold("off every known route") }
 }
 
 fn down_ladder() -> Action { op_loc(1, LOC_TOWER_LADDERTOP, Cond::Region(Region::Basement), 40) }
