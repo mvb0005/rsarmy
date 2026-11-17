@@ -315,7 +315,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
             match m.job {
                 // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
-                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(w.free_slots().saturating_sub(1)), timeout: 60 }],
+                // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
+                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(0), timeout: 600 }],
                 _ => { let bad = sh.lock().unwrap().fleet.unreachable.clone(); let locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect(); gather_op(w, &locs, rot) }
             }
         }

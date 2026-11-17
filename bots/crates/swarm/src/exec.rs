@@ -119,6 +119,9 @@ struct St {
     stalls: u32,
     sends: u32,
     chose: Vec<String>,
+    /// OpNpc: message seq at our last click, and when the inventory last changed (progress)
+    send_seq: u64,
+    prog: Option<(usize, Instant)>,
 }
 
 pub struct Exec {
@@ -257,8 +260,16 @@ impl Exec {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op{op} npc {ntype}: timed out (visible npcs {})", w.npcs.list.len())); }
                 else {
-                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() {
+                    // a fishing loop the server is running: don't click again. A re-click mid-loop *ends* it (saltfish.rs2:
+                    // op1 with %action_delay neither now nor now+3 falls through without p_opnpc(4)), which cut the
+                    // fleet's fishing to ~1k xp/h. Re-click only if it never started or nothing was caught for 30 s.
+                    let free = w.free_slots();
+                    if self.st.prog.is_none_or(|(f, _)| f != free) { self.st.prog = Some((free, now)); }
+                    let looping = self.st.last_send.is_some() && w.msg_since(self.st.send_seq, "You cast out")
+                        && self.st.prog.is_some_and(|(_, t)| now.duration_since(t) < Duration::from_secs(30));
+                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() && !looping {
                         if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                            self.st.send_seq = w.msg_seq;
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
                         }
                     }
