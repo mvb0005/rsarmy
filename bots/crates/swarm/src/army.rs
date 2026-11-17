@@ -275,6 +275,7 @@ pub fn epoch() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as
 impl Shared {
     pub fn event(&mut self, s: String) {
         eprintln!("[rcarmy] {s}");
+        crate::metrics::event(epoch(), &s);
         self.events.push_back(format!("{} {s}", chrono_hms()));
         if self.events.len() > 60 { self.events.pop_front(); }
     }

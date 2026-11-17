@@ -9,6 +9,7 @@ pub mod events;
 pub mod exec;
 pub mod fleet;
 pub mod ids;
+pub mod metrics;
 pub mod net;
 pub mod routes;
 pub mod site;

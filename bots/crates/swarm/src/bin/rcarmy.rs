@@ -633,6 +633,7 @@ async fn main() -> Result<()> {
       s.duel.talismans = std::fs::read_to_string(".tui/guards-talismans.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); army::plan_renames(&mut s);
       // one-time: the standalone fleet binary's roster joins this one (2026-11-16)
       let imported = swarm::fleet::import_legacy(&mut s, &a.roster.replace("rcarmy-roster.json", "fleet-roster.json")); s.spawn_q.extend(imported); }
+    swarm::metrics::init(&a.status);
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
 
@@ -649,6 +650,7 @@ async fn main() -> Result<()> {
                 let j = sh.lock().unwrap().status_json();
                 let tmp = format!("{status}.tmp");
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &status); }
+                if n % swarm::metrics::SNAP_EVERY == 0 { swarm::metrics::snapshot(swarm::army::epoch(), &j); }
                 if n % 60 == 0 {
                     let m = &j["main"];
                     let online = j["bots"].as_array().map(|b| b.iter().filter(|x| x["online"] == true).count()).unwrap_or(0);

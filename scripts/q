@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Query rcarmy history (events + per-bot snapshots) with SQL. See bots/tools/q.py.
+exec python3 "$(dirname "$0")/../bots/tools/q.py" "$@"
