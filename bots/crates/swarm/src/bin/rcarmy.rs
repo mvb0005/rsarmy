@@ -53,6 +53,26 @@ fn load_roster(path: &str, runners: usize) -> Vec<Member> {
 
 type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 
+/// Every login (first or relog) of every bot goes through this gate: at most 2 in flight and at least 500 ms between
+/// starts. After a world restart ~470 bots retried at once; the login server's bcrypt queue fell behind, duplicates got
+/// code 8 → 16, and the originals then succeeded for sockets already dropped: ~460 accounts stuck on code 5
+/// "already logged in" (2026-11-17, cleared by hand).
+static LOGIN_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static LOGIN_LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+async fn gated_connect(ep: &Endpoint, name: &str, pass: &str) -> Result<(tokio::net::TcpStream, rs_proto::isaac::Isaac, rs_proto::isaac::Isaac)> {
+    let _permit = LOGIN_GATE.acquire().await.expect("login gate closed");
+    loop {
+        let wait = { let mut l = LOGIN_LAST.lock().unwrap(); match *l { Some(t) if t.elapsed() < Duration::from_millis(500) => Some(Duration::from_millis(500) - t.elapsed()), _ => { *l = Some(Instant::now()); None } } };
+        match wait { Some(d) => tokio::time::sleep(d).await, None => break }
+    }
+    // a login that hangs must not hold the gate (and must not be retried while the first may still land: wait it out)
+    match tokio::time::timeout(Duration::from_secs(30), net::connect(ep, name, pass)).await {
+        Ok(r) => r,
+        Err(_) => anyhow::bail!("login timed out after 30 s"),
+    }
+}
+
 async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr, mut resume: Option<(Session, World)>) {
     loop {
         if let Some((ss, w)) = resume.take() {
@@ -70,12 +90,14 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the curriculum fleet's accounts were created with their own password
         let pass = if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
-        let (stream, enc, dec) = match net::connect(&ep, &name, pass).await {
+        let (stream, enc, dec) = match gated_connect(&ep, &name, pass).await {
             Ok(c) => c,
             Err(e) => {
                 let t = net::transient_login_error(&e);
                 { sh.lock().unwrap().event(format!("{name}: {e:#}{}", if t { "; retrying" } else { "" })); }
-                tokio::time::sleep(Duration::from_secs(if t { 6 } else { 30 })).await;
+                // jitter, so a fleet that failed together doesn't come back together
+                let jitter = Duration::from_millis((name.bytes().map(|b| b as u64).sum::<u64>() * 37) % 4000);
+                tokio::time::sleep(Duration::from_secs(if t { 6 } else { 30 }) + jitter).await;
                 continue;
             }
         };
