@@ -16,12 +16,12 @@ lines incrementally into `.tui/metrics/metrics.db` (SQLite) and runs a canned qu
 
 Tables
   snap(t, src, name, job, site, region, state, online, x, y, wc, fish, mine, xp_wc, xp_fish, xp_mine, fails, err,
-       ess_delivered, trips, inv, raw, cook, thieve, xp_cook, xp_thieve)        src = 'army' | 'fleet'; one row per bot per minute
+       ess_delivered, trips, inv, raw, cook, thieve, xp_cook, xp_thieve, smith, xp_smith)        src = 'army' | 'fleet'; one row per bot per minute
   main(t, xp, runes, crafts, mined_total, used_total, queue, raw)    one row per minute
   events(t, bot, kind, msg)                    every rcarmy event line; kind is derived (see KINDS)
   sites(name, kind, nodes, cap)                from bots/data/fleet-sites.json
 Views
-  rate(t, src, name, job, site, dt, dxp, dxp_cook, dxp_thieve, dxp_fish, dfails, dess)   per-bot deltas between consecutive snapshots
+  rate(t, src, name, job, site, dt, dxp, dxp_cook, dxp_thieve, dxp_smith, dxp_fish, dfails, dess)   per-bot deltas between consecutive snapshots
 """
 import glob, json, os, re, sqlite3, sys, time
 
@@ -42,7 +42,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS ingest(file TEXT PRIMARY KEY, pos INTEGER);
 CREATE TABLE IF NOT EXISTS snap(t INT, src TEXT, name TEXT, job TEXT, site TEXT, region TEXT, state TEXT, online INT,
   x INT, y INT, wc INT, fish INT, mine INT, xp_wc INT, xp_fish INT, xp_mine INT, fails INT, err TEXT,
-  ess_delivered INT, trips INT, inv TEXT, raw TEXT, cook INT, thieve INT, xp_cook INT, xp_thieve INT);
+  ess_delivered INT, trips INT, inv TEXT, raw TEXT, cook INT, thieve INT, xp_cook INT, xp_thieve INT, smith INT, xp_smith INT);
 CREATE INDEX IF NOT EXISTS snap_t ON snap(t); CREATE INDEX IF NOT EXISTS snap_n ON snap(name, t);
 CREATE TABLE IF NOT EXISTS main(t INT, xp INT, runes INT, crafts INT, mined_total INT, used_total INT, queue INT, raw TEXT);
 CREATE TABLE IF NOT EXISTS events(t INT, bot TEXT, kind TEXT, msg TEXT);
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS sites(name TEXT PRIMARY KEY, kind TEXT, nodes INT, ca
 CREATE VIEW IF NOT EXISTS rate AS
   SELECT t, src, name, job, site, t - LAG(t) OVER w AS dt,
     (xp_wc + xp_fish + xp_mine + COALESCE(xp_cook, 0) + COALESCE(xp_thieve, 0)) - LAG(xp_wc + xp_fish + xp_mine + COALESCE(xp_cook, 0) + COALESCE(xp_thieve, 0)) OVER w AS dxp,
-    xp_cook - LAG(xp_cook) OVER w AS dxp_cook, xp_thieve - LAG(xp_thieve) OVER w AS dxp_thieve, xp_fish - LAG(xp_fish) OVER w AS dxp_fish,
+    xp_cook - LAG(xp_cook) OVER w AS dxp_cook, xp_thieve - LAG(xp_thieve) OVER w AS dxp_thieve, xp_smith - LAG(xp_smith) OVER w AS dxp_smith, xp_fish - LAG(xp_fish) OVER w AS dxp_fish,
     CASE WHEN fails < LAG(fails) OVER w THEN fails ELSE fails - LAG(fails) OVER w END AS dfails, CASE WHEN ess_delivered < LAG(ess_delivered) OVER w THEN ess_delivered ELSE ess_delivered - LAG(ess_delivered) OVER w END AS dess
   FROM snap WINDOW w AS (PARTITION BY name ORDER BY t);
 """
@@ -89,16 +89,16 @@ def ingest(db):
                 cur.execute("INSERT INTO main VALUES(?,?,?,?,?,?,?,?)", (r["t"], r.get("xp"), r.get("runes"), r.get("crafts"),
                             r.get("mined_total"), r.get("used_total"), r.get("queue"), line))
             else:
-                lv = (r.get("levels") or []) + [None] * 5
-                xp = (r.get("xp") if isinstance(r.get("xp"), list) else []) + [None] * 5
+                lv = (r.get("levels") or []) + [None] * 6
+                xp = (r.get("xp") if isinstance(r.get("xp"), list) else []) + [None] * 6
                 pos_ = r.get("pos") or [None, None]
                 if r.get("src") == "army":
                     lv = [None, None, r.get("mining")] + [None] * 5
-                cur.execute("INSERT INTO snap VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                cur.execute("INSERT INTO snap VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
                     r["t"], r.get("src"), r.get("name"), r.get("job"), r.get("site"), r.get("region"), r.get("state"),
                     1 if r.get("online") else 0, pos_[0], pos_[1], lv[0], lv[1], lv[2], xp[0], xp[1], xp[2],
                     r.get("fails"), r.get("last_error"), r.get("ess_delivered"), r.get("trips"),
-                    json.dumps(r.get("inv")), line, lv[3], lv[4], xp[3], xp[4]))
+                    json.dumps(r.get("inv")), line, lv[3], lv[4], xp[3], xp[4], lv[5], xp[5]))
         cur.execute("INSERT OR REPLACE INTO ingest VALUES(?,?)", (f, pos + end))
     sp = os.path.join(ROOT, "bots", "data", "fleet-sites.json")
     if os.path.exists(sp):

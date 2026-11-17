@@ -217,12 +217,28 @@ for s in sites:
             routes[f"f_{s['name']}_to_cook{i}"] = [0, s['center'], [x, z]]
             routes[f"f_cook{i}_{s['name']}_back"] = [0, [x, z], s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
+# the bronze smithy (fleet.rs Job::Smith, user 2026-11-17): smiths pick up the copper and tin the Diggers drop at the
+# Varrock SE mine, smelt at the Lumbridge furnace, smith at the Varrock west anvils (no town has furnace + anvil + bank)
+smine = next((s for s in sites if s['kind'] == 'mine' and s['name'].startswith('mine_')), None)
+smithy = None
+if smine:
+    smithy = {'mine': smine['name'], 'furnace': [ids['loc']['furnace1'], 3226, 3255],
+              'anvils': [[ids['loc']['anvil'], 3188, z] for z in (3421, 3424, 3426)], 'store': [3210, 3246]}
+    fx, fz = smithy['furnace'][1:]
+    ax, az = 3188, 3424
+    for a, b, pa, pb in (('mine', 'furnace', smine['center'], [fx, fz]), ('furnace', 'anvil', [fx, fz], [ax, az]), ('anvil', 'mine', [ax, az], smine['center'])):
+        routes[f'f_smith_{a}_to_{b}'] = [0, pa, pb]
+        routes[f'f_smith_{b}_to_{a}'] = [0, pb, pa]
+    routes['f_smith_furnace_to_store'] = [0, [fx, fz], smithy['store']]
+    routes['f_smith_store_to_furnace'] = [0, smithy['store'], [fx, fz]]
+    approach.append([smithy['furnace'][0], 0, fx, fz, smine['center']])
+    for i, x, z in smithy['anvils']: approach.append([i, 0, x, z, [fx, fz]])
 # cooking locs: ranges have forceapproach (Rimmington's is usable from the west only; bots stood east of it and every
 # use timed out, 2026-11-17): the engine-checked tile, walked from the site
 for s in sites:
     for i, x, z in s.get('cook', []): approach.append([i, 0, x, z, s['center']])
 
-out = {'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
+out = {'smithy': smithy, 'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
 os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
 # walking safety (nav.rs): every monster that attacks a level-3 bot on sight ('cowardly' too: white wolves and pack
 # wolves are cowardly and killed ~100 bots on White Wolf Mountain, 2026-11-17), reach = huntrange + wanderrange

@@ -639,6 +639,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "cooks" is the floor, "cooks_max" the ceiling: the fish desk scales between them (fleet.rs scale_cooks)
     let fc = f["cooks"].as_u64().unwrap_or(6) as usize;
     let fm = f["cooks_max"].as_u64().unwrap_or(30) as usize;
+    // "smiths": bronze smiths (fleet.rs Job::Smith), drafted from the Diggers
+    let fsm = f["smiths"].as_u64().unwrap_or(4) as usize;
+    if fsm != s.fleet.smiths { s.event(format!("control: fleet smiths {fsm}")); s.fleet.smiths = fsm; }
     if (fc, fm) != (s.fleet.cooks, s.fleet.cooks_max) { s.event(format!("control: fleet cooks {fc}..{fm}")); s.fleet.cooks = fc; s.fleet.cooks_max = fm; }
     swarm::fleet::enlist(&mut s);
     swarm::fleet::draft(&mut s);

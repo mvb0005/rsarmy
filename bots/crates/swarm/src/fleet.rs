@@ -51,6 +51,16 @@ const COOK_LINE: usize = 2;
 /// a fisher that stood at the desk this long without its trade drops the catch
 const COOK_WAIT: Duration = Duration::from_secs(120);
 pub const STAT_THIEVING: u8 = 17;
+pub const STAT_SMITHING: u8 = 13;
+pub const HAMMER: u16 = 2347;
+pub const BRONZE_BAR: u16 = 2349;
+/// the furnace's bar menu (smelting.if, a chat interface) and its "Smelt 10" bronze button (smelting:com_13)
+const IF_SMELTING: u16 = 2400;
+const COM_SMELT_BRONZE_10: u16 = 2807;
+/// the anvil menu (smithing.if, main) and its item columns (smithing:column1..5; inv_button3 = Make 10)
+const IF_SMITHING: u16 = 994;
+const COM_SMITH_COL1: u16 = 1119;
+const COM_SMITH_COL2: u16 = 1120;
 /// Doric wants 6 clay, 4 copper ore, 2 iron ore: the kit, as (note, ore, count)
 pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
@@ -74,7 +84,10 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub cook_idle: Option<[i32; 2]> }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Sites { pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
+pub struct Smithy { pub mine: String, pub furnace: [i32; 3], pub anvils: Vec<[i32; 3]>, pub store: [i32; 2] }
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sites { #[serde(default)] pub smithy: Option<Smithy>, pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
 
 impl Sites {
     pub fn site(&self, name: &str) -> Option<&Site> { self.sites.iter().find(|s| s.name == name) }
@@ -111,11 +124,13 @@ pub struct FleetState {
     pub cooks: usize, pub cook_desks: HashMap<String, Desk>, pub fish_in: u64, pub fish_dropped: u64,
     /// cooks scale with demand between `cooks` (control, the floor) and `cooks_max`: cook_target is today's number
     pub cooks_max: usize, pub cook_target: usize, pub loads_turned_away: u64,
+    /// bronze smiths to keep (control "fleet.smiths")
+    pub smiths: usize,
     cook_check: Option<(Instant, u64, u32)>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
     pub fish_line: VecDeque<String>,
-    /// per bot: (woodcutting, fishing, mining, cooking, thieving) levels and xp
-    pub stats: HashMap<String, ([u8; 5], [u32; 5])>,
+    /// per bot: (woodcutting, fishing, mining, cooking, thieving, smithing) levels and xp
+    pub stats: HashMap<String, ([u8; 6], [u32; 6])>,
     /// control file "fleet": {size, gatherers, questers}
     pub size: usize, pub gatherers: usize, pub questers: usize,
     /// resource locs a bot got "I can't reach that!" on (behind a fence): skipped fleet-wide
@@ -145,8 +160,8 @@ fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.r
 
 /// Deal a woodcut/mine/fish site: least loaded relative to its cap (over cap when every site is full).
 fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
-    let l = s.fleet.stats.get(name).map(|x| x.0).unwrap_or([1; 5]);
-    match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], "cook" => l[3], "thieve" => l[4], _ => 1 }
+    let l = s.fleet.stats.get(name).map(|x| x.0).unwrap_or([1; 6]);
+    match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], "cook" => l[3], "thieve" => l[4], "smith" => l[5], _ => 1 }
 }
 /// workers at a site, not counting `except` (the bot being placed)
 fn site_load(s: &Shared, site: &str, except: &str) -> usize {
@@ -207,6 +222,20 @@ fn rebalance(s: &mut Shared) {
         let Some(n) = s.roster.iter().find(|m| m.job == Job::Gatherer && !m.retired).map(|m| m.name.clone()) else { break };
         s.event(format!("{n}: gatherer over target ({}) → site work", s.fleet.gatherers));
         assign_job(s, &n); moves += 1;
+    }
+    // bronze smiths (user, 2026-11-17): online Diggers with coins (a hammer costs a few) and the best smithing
+    if let Some(sm) = sites().smithy.as_ref() {
+        while count(s, Job::Smith) < s.fleet.smiths && moves < 4 {
+            let best = s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online && l.inv.iter().any(|(o, n)| *o == COINS && *n >= 5)))
+                .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[5]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
+            let Some(n) = best else { break };
+            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Smith; mm.site = Some(sm.mine.clone()); }
+            s.event(format!("{n}: digger → Smith (bronze: {} ore, Lumbridge furnace, Varrock west anvils)", sm.mine)); s.save_roster(); moves += 1;
+        }
+        while count(s, Job::Smith) > s.fleet.smiths && moves < 4 {
+            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.clone()).min() else { break };
+            s.event(format!("{n}: smith over target ({}) → site work", s.fleet.smiths)); assign_job(s, &n); moves += 1;
+        }
     }
     // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
     if let Some(site) = cook_site() {
@@ -510,6 +539,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 None => vec![Action::WalkNear(c.0, c.1, 3)],
             }
         }
+        Job::Smith => smith_plan(m, w, rt, rot, sh).unwrap_or_else(|| lost("the smithy")),
         Job::Cook => {
             // stand at our range/fire; cook what we were traded (one fish per use), drop the food, back to the desk
             let Some(st) = cook_station(&sh.lock().unwrap(), &m.name) else { return vec![] };
@@ -787,6 +817,88 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     }
 }
 
+// ---------------------------------------------------------------- bronze smithing (Job::Smith)
+/// What to make at the anvil for the most xp per click: xp is per bar, time per item (5 ticks), so the most bars per
+/// item the level allows. (obj, menu column, slot in it, bars) from smithing.inv: dagger 1 bar (lvl 1), scimitar 2 (5),
+/// warhammer 3 (9).
+fn smith_product(lvl: u8) -> (u16, u16, usize, u32) {
+    if lvl >= 9 { (1337, COM_SMITH_COL2, 2, 3) } else if lvl >= 5 { (1321, COM_SMITH_COL1, 2, 2) } else { (1205, COM_SMITH_COL1, 0, 1) }
+}
+/// a smith's anvil: smiths in name order, dealt round the Varrock west anvils
+fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
+    let mut v: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.as_str()).collect();
+    v.sort();
+    sm.anvils[v.iter().position(|n| *n == name).unwrap_or(0) % sm.anvils.len().max(1)]
+}
+
+/// Bronze to Smithing 15 (user, 2026-11-17: the accounts the iron pipeline needs). Collect 13 copper + 13 tin (the
+/// Diggers' dropped ore first, else mine it), smelt at the Lumbridge furnace ("Smelt 10" loops 4 ticks a bar), smith
+/// the most-bars item at a Varrock west anvil ("Make 10", 5 ticks an item), drop the products. The menu clicks are in
+/// think (smith_ui). A level-up box stops a loop (authentic); the Wait ends on it and the next use carries on.
+fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let sm = sites().smithy.as_ref()?;
+    let mine = sites().site(&sm.mine)?;
+    let (_, _, _, per) = smith_product(w.level(STAT_SMITHING));
+    const SMITH_KEEP: [u16; 6] = [HAMMER, COINS, BRONZE_PICKAXE, COPPER, TIN, BRONZE_BAR];
+    if w.inv.slots.iter().flatten().any(|(o, _)| !SMITH_KEEP.contains(o)) { return Some(vec![Action::Drop { keep: SMITH_KEEP.to_vec() }]); }
+    let (cu, tin, bars) = (w.inv.count(COPPER), w.inv.count(TIN), w.inv.count(BRONZE_BAR));
+    let pairs = cu.min(tin);
+    let [fid, fx, fz] = sm.furnace;
+    // smelt: a full load, or carrying on at the furnace
+    if pairs > 0 && ((cu >= 13 && tin >= 13) || w.free_slots() == 0 || w.dist(fx, fz) <= 6) {
+        let v = go(rt, w, (fx, fz), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![
+            Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: COPPER, until: Cond::CountBelow(COPPER, cu), timeout: 20 },
+            Action::Wait { until: Cond::Any(vec![Cond::CountBelow(COPPER, cu.saturating_sub(10) + 1), Cond::Lacks(TIN), Cond::Msg("Congratulations")]), timeout: 45 },
+        ]);
+    }
+    // smith: no ore left to smelt, enough bars for the item
+    if pairs == 0 && bars >= per {
+        if !w.has(HAMMER) {
+            // Lumbridge general store, stock slot 7 (index 6): hammer
+            let v = go(rt, w, (sm.store[0], sm.store[1]), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
+            if !v.is_empty() { return Some(v); }
+            return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell: vec![], buy: Some((HAMMER, 6)), until: Cond::Has(HAMMER), timeout: 60 }]);
+        }
+        let [aid, ax, az] = smith_anvil(&sh.lock().unwrap(), sm, &m.name);
+        let v = go(rt, w, (ax, az), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        let left = (bars as i64 - (per * 10) as i64 + 1).max(1) as u32;
+        return Some(vec![
+            Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: BRONZE_BAR, until: Cond::CountBelow(BRONZE_BAR, bars), timeout: 20 },
+            Action::Wait { until: Cond::Any(vec![Cond::CountBelow(BRONZE_BAR, left), Cond::CountBelow(BRONZE_BAR, per), Cond::Msg("Congratulations")]), timeout: 60 },
+        ]);
+    }
+    // collect: the scarcer of copper/tin, up to 13 each
+    let c = (mine.center[0], mine.center[1]);
+    let v = go(rt, w, c, &cands(&mine.name, &["spawn", "tower"]), 10)?;
+    if !v.is_empty() && w.dist(c.0, c.1) > 12 { return Some(v); }
+    let want: Vec<u16> = { let mut v = vec![]; if cu < 13 { v.push(COPPER); } if tin < 13 { v.push(TIN); } v.sort_by_key(|o| w.inv.count(*o)); v };
+    if want.is_empty() || w.free_slots() == 0 { return Some(vec![Action::Drop { keep: vec![HAMMER, COINS, BRONZE_PICKAXE, BRONZE_BAR] }]); } // unbalanced, no room: start over
+    // the Diggers' dropped ore first (working together: no rock taken from them)
+    let skip = |x: i32, z: i32| BAD_TAKES.lock().unwrap().iter().any(|(bx, bz, t)| *bx == x && *bz == z && t.elapsed() < Duration::from_secs(600));
+    for o in &want {
+        if let Some((x, z)) = w.objs.iter().filter(|(_, v)| v.iter().any(|(oo, _)| oo == o)).map(|(p, _)| *p)
+            .filter(|(x, z)| w.dist(*x, *z) <= 15 && !skip(*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z)) {
+            return Some(vec![Action::TakeObj { x, z, obj: *o, timeout: 20 }]);
+        }
+    }
+    // none on the ground: mine it (we keep the Digger's pickaxe)
+    let rocks: &[u16] = if want[0] == COPPER { &[2090, 2091] } else { &[2094, 2095] };
+    let bad = sh.lock().unwrap().fleet.unreachable.clone();
+    let locs: Vec<[i32; 3]> = mine.locs.iter().filter(|l| rocks.contains(&(l[0] as u16)) && !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
+    if locs.is_empty() { return Some(vec![Action::WalkNear(c.0, c.1, 3)]); }
+    Some(gather_op(w, &locs, rot))
+}
+
+/// The furnace and anvil menus: "Smelt 10" bronze, or "Make 10" of our best item (once per 1.2 s while it's up)
+fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
+    if last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return; }
+    if w.chat == Some(IF_SMELTING) { out.if_button(COM_SMELT_BRONZE_10); *last = Some(Instant::now()); }
+    else if w.main_if == Some(IF_SMITHING) { let (o, col, slot, _) = smith_product(w.level(STAT_SMITHING)); out.inv_button(3, o, slot, col); *last = Some(Instant::now()); }
+}
+
 // ---------------------------------------------------------------- the fish desk (cooks at the Rimmington range/fire)
 /// the site whose cooking locs the cooks use: the first fishing site that has any
 fn cook_site() -> Option<&'static Site> { sites().sites.iter().find(|x| x.kind == "fish" && !x.cook.is_empty()) }
@@ -930,10 +1042,12 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     /// a fisher at the fish desk since (COOK_WAIT)
     desk_since: Option<Instant>,
     /// food drops sent while walking: (slot, when), so a slot isn't sent again before the inventory update lands
-    food_drops: Vec<(usize, Instant)> }
+    food_drops: Vec<(usize, Instant)>,
+    /// last furnace/anvil menu click (smith_ui)
+    smith_click: Option<Instant> }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![] } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -1001,7 +1115,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if in_trade(w) && exec.busy() { exec.set(vec![]); }
     // wield the tool (frees a slot; woodcutting/mining work with it worn)
     if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface {
-        let tool = match m.job { Job::Gatherer | Job::Digger => Some(BRONZE_PICKAXE), Job::Woodcutter => Some(AXE), _ => None };
+        let tool = match m.job { Job::Gatherer | Job::Digger | Job::Smith => Some(BRONZE_PICKAXE), Job::Woodcutter => Some(AXE), _ => None };
         if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
     }
     // random events pre-empt the plan; ownership comes from the army's fleet-wide registry
@@ -1047,6 +1161,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let p = plan(&m, w, &routes, &mut ss.rot, sh);
         if !p.is_empty() { exec.set(p); }
     }
+    if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         Status::Failed(why) => {
             ss.rot.fails += 1;
@@ -1097,8 +1212,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         l.state = if exec.busy() { exec.label() } else if at_desk { "at the desk".into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
         l.inv = w.inv.slots.iter().flatten().copied().collect();
         l.worn = w.worn.slots.iter().flatten().copied().collect();
-        let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING)];
-        let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING)];
+        let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING), w.level(STAT_SMITHING)];
+        let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING), w.xp(STAT_SMITHING)];
         s.fleet.stats.insert(name.to_string(), (lv, xp));
     }
     None
