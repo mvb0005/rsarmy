@@ -214,6 +214,8 @@ fn on_route(rt: &Routes, name: &str, w: &World, d: i32) -> bool {
 /// Hide runner planner: in the cow field with room → stand at the desk (hide_runner_tick trades); short of room → bank
 /// everything but the pickaxe at Draynor; anywhere else → walk to the cow field.
 pub fn runner_plan(w: &World, rt: &Routes) -> Vec<Action> {
+    // recruited miners can be in the essence mine (Aubury's teleport): portal out first (2026-11-17: both were)
+    if let Some(v) = crate::army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
     let keep = |o: u16| o == crate::ids::BRONZE_PICKAXE;
     let mut dep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep(*o)).collect();
