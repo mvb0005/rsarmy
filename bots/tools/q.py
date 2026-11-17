@@ -136,9 +136,10 @@ CANNED = {
       GROUP BY r.name HAVING (r.src = 'fleet' AND SUM(r.dxp) = 0) OR (r.src = 'army' AND r.job != 'Crafter' AND COALESCE(SUM(r.dess), 0) = 0 AND SUM(r.dxp) = 0)
       ORDER BY r.src, r.job, r.site""", 30),
     "deaths": ("""
-      SELECT substr(msg, instr(msg, '(') + 1, instr(msg, ')') - instr(msg, '(') - 1) site_npc, COUNT(*) n,
-        group_concat(bot, ', ') bots
-      FROM events WHERE kind = 'death' AND t >= :since GROUP BY site_npc ORDER BY n DESC""", 60),
+      SELECT replace(replace(substr(msg, instr(msg, ')) (') + 4), 'Some(', ''), ')', '') job_site_npc, COUNT(*) n,
+        group_concat(DISTINCT CAST(json_extract('[' || replace(replace(substr(msg, instr(msg, 'Some((') + 6, 11), ')', ''), ' ', '') || ']', '$[0]') / 16 * 16 AS TEXT)
+          || ',' || CAST(json_extract('[' || replace(replace(substr(msg, instr(msg, 'Some((') + 6, 11), ')', ''), ' ', '') || ']', '$[1]') / 16 * 16 AS TEXT)) areas
+      FROM events WHERE kind = 'death' AND t >= :since GROUP BY job_site_npc ORDER BY n DESC""", 60),
     "events": ("SELECT kind, COUNT(*) n, MAX(msg) example FROM events WHERE t >= :since GROUP BY kind ORDER BY n DESC", 60),
     "runelord": ("""
       SELECT datetime(t, 'unixepoch') at, xp, runes, queue,
