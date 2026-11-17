@@ -83,6 +83,7 @@ static CLAIMS: LazyLock<Mutex<HashMap<u16, (String, Instant)>>> = LazyLock::new(
 pub static DESK_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 pub fn desk_owner() -> Option<String> { DESK_OWNER.lock().unwrap().clone() }
 /// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
+static DBG: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
 /// counters for the status file
@@ -153,6 +154,17 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         }
     }
 
+    // debug (temporary): what this fighter sees, every 30 s
+    {
+        let mut d = DBG.lock().unwrap();
+        if d.get(name).is_none_or(|t: &Instant| t.elapsed() > Duration::from_secs(30)) {
+            d.insert(name.to_string(), Instant::now());
+            let all: Vec<_> = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype)).map(|n| (n.nid, n.x, n.z, pen.contains(n.x, n.z))).collect();
+            let cl = CLAIMS.lock().unwrap().iter().map(|(k, v)| (*k, v.0.clone())).collect::<Vec<_>>();
+            eprintln!("[rcarmy] {}", format!("{name}: FARMDBG pos {:?} target {:?} last_op {:?} npcs {:?} bars {:?} claims {:?} main_if {:?}",
+                w.pos(), c.g_target, c.last_op.map(|t| t.elapsed().as_secs()), all, c.g_bad_tiles.iter().map(|(b, _)| *b).collect::<Vec<_>>(), cl, w.main_if));
+        }
+    }
     let mut claims = CLAIMS.lock().unwrap();
     if c.g_target.is_none() {
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
