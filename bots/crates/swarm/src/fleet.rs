@@ -797,23 +797,26 @@ fn fish_give_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
     }
 }
 
+/// A cook's finished trade: book the raw fish that arrived (called every think, at the desk or not)
+fn cook_book(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
+    let mut s = sh.lock().unwrap();
+    let Some(t) = s.fleet.cook_desks.get(name).and_then(|d| d.done_at) else { return };
+    let got = raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>());
+    if in_trade(w) || (got == 0 && t.elapsed() < Duration::from_secs(2)) { return; }
+    let d = s.fleet.cook_desks.entry(name.into()).or_default();
+    d.done_at = None; let p = d.current.take().unwrap_or_default();
+    s.fleet.fish_in += got as u64;
+    s.event(format!("fish desk: {name} ← {got} raw fish from {p}"));
+}
+
 /// A cook at its station with nothing to cook: take the next fisher in its line, answer its request, accept the fish.
 fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let mut s = sh.lock().unwrap();
     let Some(st) = cook_station(&s, name) else { return };
     let free = w.free_slots() as u32;
     let near = |l: &crate::army::Live| l.online && at_station(l.pos, st);
-    // a finished trade: book what arrived
-    if let Some(t) = s.fleet.cook_desks.get(name).and_then(|d| d.done_at) {
-        let got = raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>());
-        if !in_trade(w) && (got > 0 || t.elapsed() > Duration::from_secs(2)) {
-            let d = s.fleet.cook_desks.entry(name.into()).or_default();
-            d.done_at = None; let p = d.current.take().unwrap_or_default();
-            s.fleet.fish_in += got as u64;
-            s.event(format!("fish desk: {name} ← {got} raw fish from {p}"));
-        }
-        return;
-    }
+    // a finished trade is booked by cook_book (every think: the cook leaves the desk to cook as soon as the fish land)
+    if s.fleet.cook_desks.get(name).is_some_and(|d| d.done_at.is_some()) { return; }
     if s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
         let q: Vec<String> = s.fleet.cook_desks.get(name).map(|d| d.queue.iter().cloned().collect()).unwrap_or_default();
         let mut next = None; let mut keep = VecDeque::new();
@@ -945,6 +948,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         }
     }
     for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
+    if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let fish_desk = match m.job {
