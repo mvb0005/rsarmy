@@ -708,7 +708,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Miner if m.stage == stage::DONE && w.has_pickaxe() => miner_plan(w, rt),
         Job::BankFerry if crate::body::stage_owner().as_deref() == Some(m.name.as_str()) && w.dist(site().bank.0, site().bank.1) <= 4 => vec![], // the collector is handing us a talisman
         // any talisman: a ferry holding the other site's (after a switch) swaps it at the bank (bank_ferry_plan)
-        Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()) => bank_ferry_plan(w, rt),
+        Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()
+            || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
