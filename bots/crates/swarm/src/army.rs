@@ -271,6 +271,8 @@ pub struct Shared {
     pub paused: std::collections::HashSet<String>,
     /// stuck for good this run (broke: no pickaxe/coins/sellables/bank): logged out, not polled from the control file
     pub parked: std::collections::HashSet<String>,
+    /// livelock relogs per bot (exec::Exec::livelock): a second one within an hour alerts instead of relogging again
+    pub livelock_relogs: HashMap<String, Instant>,
     pub started: u64,
     /// graceful stop requested (SIGTERM / control file): every bot logs out, then the process exits
     pub shutdown: bool,
@@ -1355,7 +1357,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             if quiet >= Duration::from_secs(60) && s.help_since.is_none() {
                 s.help_since = Some(Instant::now());
                 let need = if w.region() != site().region && !w.has(site().talisman) { "needs a talisman at the ruins" } else if w.region() == site().region { "no essence arriving" } else { "stuck" };
-                let m = format!("{name}: HELP: no xp for 60 s ({need}; {:?} at {:?}, queue {})", w.region(), w.pos(), s.trade.queue.len());
+                let m = format!("{name}: HELP: no xp for 60 s ({need}; {:?} at {:?}, queue {}, exec {})", w.region(), w.pos(), s.trade.queue.len(), exec.describe());
                 s.event(m.clone()); show_say(&m, "warn");
                 // a stalled desk (current partner gone or wedged) is the commonest in-altar cause: reset it
                 if w.region() == site().region { s.trade.current = None; }
@@ -1365,8 +1367,8 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             // freed it. Log the state for the root cause, then do the same reset: couriers and ferries re-claim.
             if quiet >= Duration::from_secs(180) && w.region() == site().region && s.supply_reset_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
                 s.supply_reset_at = Some(Instant::now());
-                let m = format!("{name}: supply watchdog: no xp for {} s; resetting desks (bank_owner {:?}, bank_q cur {:?} q {}, courier_q cur {:?} q {}, ferry_q cur {:?}, fal_courier {:?}, var_owner {:?}, transit {:?})",
-                    quiet.as_secs(), s.bank_owner, s.bank_q.current, s.bank_q.queue.len(), s.courier_q.current, s.courier_q.queue.len(), s.ferry_q.current, s.fal_courier, s.var_owner, s.courier_transit);
+                let m = format!("{name}: supply watchdog: no xp for {} s (exec {}); resetting desks (bank_owner {:?}, bank_q cur {:?} q {}, courier_q cur {:?} q {}, ferry_q cur {:?}, fal_courier {:?}, var_owner {:?}, transit {:?})",
+                    quiet.as_secs(), exec.describe(), s.bank_owner, s.bank_q.current, s.bank_q.queue.len(), s.courier_q.current, s.courier_q.queue.len(), s.ferry_q.current, s.fal_courier, s.var_owner, s.courier_transit);
                 s.event(m.clone()); show_say(&m, "warn");
                 s.bank_owner = None; s.fal_courier = None; s.var_owner = None; s.courier_transit = None;
                 for d in [Desk::Bank, Desk::Courier, Desk::Ferry, Desk::Varrock] { let q = s.desk(d); q.current = None; q.queue.clear(); q.benched.clear(); q.fails_row = 0; }

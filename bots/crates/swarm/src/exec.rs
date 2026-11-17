@@ -90,6 +90,15 @@ pub enum BankOp {
 }
 
 impl Action {
+    /// short kind name for metrics
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Action::Route(_) => "route", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
+            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::TakeObj { .. } => "take_obj",
+            Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops",
+        }
+    }
     pub fn label(&self) -> String {
         match self {
             Action::Route(r) => format!("walk {r}"),
@@ -134,6 +143,10 @@ struct St {
     clicked: Option<(u16, i32, i32)>,
     /// OpNpc: the box we dismissed (World keeps `chat` until the caller clears it, so it would look open forever)
     chat_cleared: Option<u16>,
+    /// link metrics: our frame clock when this action started, and whether its first packet was recorded
+    start_f: u64,
+    handoff_f: Option<u64>,
+    first_sent: bool,
 }
 
 pub struct Exec {
@@ -143,19 +156,106 @@ pub struct Exec {
     pub running: bool, // run toggle with hysteresis on run energy
     pub routes: std::sync::Arc<std::collections::HashMap<String, Route>>,
     pub approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>,
+    /// frame of the last Done (link metrics: the handoff gap to the next action's start)
+    done_f: Option<u64>,
+    /// livelock tracking: fingerprint of (position, inventory, xp), when it last changed, and how many actions finished
+    /// *after sending packets* since then
+    prog_fp: u64,
+    prog_at: Option<Instant>,
+    dones_np: u32,
 }
 
 const MOVE_RESEND: Duration = Duration::from_secs(4);
+/// slack past an action's own timeout before the wrapper calls it wedged
+const DEADLINE_MARGIN_S: u64 = 30;
+/// finished actions without progress before `livelock()` reports
+pub const LIVELOCK_DONES: u32 = 20;
+
+/// Link metrics (audit step 1): the tick cost of chaining one action into the next, fleet-wide. For each action kind:
+/// `handoff` = frames from the previous action's Done to this one's start (planner latency), `gate` = frames from its
+/// start to its first packet (the executor's own wait). The server reads a packet sent on frame F in tick F+1, so the
+/// ideal link (resource gone → next op read) is handoff 0 + gate 0 + 1. One `LINK` log line per minute.
+pub mod links {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    /// a previous Done older than this many frames isn't a chain (the bot idled in between)
+    pub const CONTIGUOUS_F: u64 = 10;
+    #[derive(Default, Clone)]
+    pub struct Agg { pub n: u64, pub handoff: u64, pub gate: u64, /** total = handoff + gate, buckets 0..=15 (15 = 15+) */ pub hist: [u64; 16] }
+    static AGG: Mutex<BTreeMap<&'static str, Agg>> = Mutex::new(BTreeMap::new());
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    pub fn record(kind: &'static str, handoff: u64, gate: u64) {
+        let mut m = AGG.lock().unwrap();
+        let a = m.entry(kind).or_default();
+        a.n += 1; a.handoff += handoff; a.gate += gate; a.hist[((handoff + gate) as usize).min(15)] += 1;
+    }
+    fn pct(a: &Agg, p: f64) -> usize {
+        let want = (a.n as f64 * p).ceil() as u64; let mut c = 0;
+        for (i, k) in a.hist.iter().enumerate() { c += k; if c >= want { return i; } }
+        15
+    }
+    /// one line per action kind, e.g. `LINK op_loc: n 812 · handoff 1.02f · gate 2.31f · total p50 3f p90 4f`
+    pub fn lines(m: &BTreeMap<&'static str, Agg>) -> Vec<String> {
+        m.iter().filter(|(_, a)| a.n > 0).map(|(k, a)| format!("LINK {k}: n {} · handoff {:.2}f · gate {:.2}f · total p50 {}f p90 {}f",
+            a.n, a.handoff as f64 / a.n as f64, a.gate as f64 / a.n as f64, pct(a, 0.5), pct(a, 0.9))).collect()
+    }
+    pub fn snapshot() -> BTreeMap<&'static str, Agg> { AGG.lock().unwrap().clone() }
+    /// every 60 s: log the last minute's links and start a new window
+    pub fn maybe_report() {
+        let mut last = LAST.lock().unwrap();
+        let due = last.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60);
+        if !due { return; }
+        *last = Some(Instant::now());
+        drop(last);
+        let m = std::mem::take(&mut *AGG.lock().unwrap());
+        for l in lines(&m) { eprintln!("[rcarmy] {l}"); }
+    }
+}
 
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0 }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
     pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() }
     pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
+    /// how long the current action has run (None when idle): for watchdog lines
+    pub fn age(&self) -> Option<Duration> { self.current.as_ref().and(self.st.started).map(|t| t.elapsed()) }
+    /// "walk to 1,2 (12 s)" / "idle": what every watchdog line should name
+    pub fn describe(&self) -> String { match self.age() { Some(a) => format!("{} ({} s)", self.label(), a.as_secs()), None => "idle".into() } }
+    /// Livelock: at least LIVELOCK_DONES actions finished (each after sending packets) with no change in position,
+    /// inventory or xp. Returns how long nothing has changed. The supervisor escalates slowly on it (replan, relog,
+    /// alert); a bot that is merely idle (a desk waiting for partners) finishes nothing and never trips it.
+    pub fn livelock(&self) -> Option<Duration> { (self.dones_np >= LIVELOCK_DONES).then(|| self.prog_at.map(|t| t.elapsed()).unwrap_or_default()) }
+
+    /// The longest an action may stay current, whatever its arm does: its own timeout plus a margin. Past it the
+    /// wrapper force-fails it ("wedged"), so no arm bug can leave a bot busy forever.
+    fn deadline(&self, a: &Action) -> Duration {
+        let s = match a {
+            Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. }
+            | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
+            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } => *timeout,
+            Action::WalkTo(..) => 60,
+            Action::WalkNear(..) => 30,
+            Action::Drop { .. } => 60,
+            Action::AcceptDesign => 10,
+            // each leg has its own 120 s limit
+            Action::Route(r) => 120 * self.routes.get(r).map(|r| r.steps.len() as u64).unwrap_or(1),
+        };
+        Duration::from_secs(s + DEADLINE_MARGIN_S)
+    }
+
+    fn fingerprint(w: &World) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        w.pos().hash(&mut h);
+        w.inv.slots.hash(&mut h);
+        w.stats.values().map(|(xp, _)| *xp as u64).sum::<u64>().hash(&mut h);
+        h.finish()
+    }
 
     fn run(&mut self, w: &World) -> bool {
         if w.run_energy < 10 { self.running = false; } else if w.run_energy >= 40 { self.running = true; }
@@ -165,9 +265,36 @@ impl Exec {
     /// Every finished action clears `current`, including arms that `return Status::Done` early: the Drop arm's early
     /// return left a finished drop "current" forever (busy, never re-planned); Runelord ignored trades for 10+ min
     /// after a genie lamp, plus 8 miners and the Falador courier (2026-11-17).
+    ///
+    /// The wrapper also (audit 2026-11-17, docs/AUDIT-2026-11-17.md): force-fails an action past its deadline, records
+    /// link metrics (frames from the previous Done to this action's start, and from its start to its first packet),
+    /// and tracks progress for `livelock()`.
     pub fn tick(&mut self, w: &World, out: &mut Out) -> Status {
+        let fp = Self::fingerprint(w);
+        if fp != self.prog_fp || self.prog_at.is_none() { self.prog_fp = fp; self.prog_at = Some(Instant::now()); self.dones_np = 0; }
+        // the executor watchdog: an action current past its deadline is wedged
+        if let (Some(a), Some(t)) = (self.current.as_ref(), self.st.started) {
+            let (age, dl) = (t.elapsed(), self.deadline(a));
+            if age > dl { let l = a.label(); return self.fail(format!("wedged: '{l}' still current after {} s (deadline {} s)", age.as_secs(), dl.as_secs())); }
+        }
+        let was_idle = self.current.is_none();
+        let sent0 = out.buf.len();
         let r = self.tick_inner(w, out);
-        if matches!(r, Status::Done) { self.current = None; }
+        if was_idle && self.current.is_some() {
+            // an action started: how long after the previous one finished (only contiguous chains count)
+            self.st.start_f = w.frames;
+            self.st.handoff_f = self.done_f.filter(|d| w.frames >= *d && w.frames - d <= links::CONTIGUOUS_F).map(|d| w.frames - d);
+        }
+        if out.buf.len() > sent0 && !self.st.first_sent {
+            self.st.first_sent = true;
+            if let (Some(a), Some(h)) = (self.current.as_ref(), self.st.handoff_f) { links::record(a.kind(), h, w.frames.saturating_sub(self.st.start_f)); }
+        }
+        if matches!(r, Status::Done) {
+            if self.st.first_sent { self.dones_np = self.dones_np.saturating_add(1); }
+            self.current = None;
+            self.done_f = Some(w.frames);
+        }
+        links::maybe_report();
         r
     }
 
@@ -460,5 +587,134 @@ impl Exec {
         self.current = None;
         self.queue.clear();
         Status::Failed(why)
+    }
+}
+
+/// Executor harness (audit step 2): a fake World and a real Out, no server. Each test pins one invariant the
+/// session loop relies on.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn exec() -> Exec { Exec::new(Arc::new(Default::default()), Arc::new(Default::default())) }
+    fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
+    fn world() -> World { let mut w = World::default(); w.me.pos = Some((3200, 3200, 0)); w.inv.slots = vec![None; 28]; w }
+    fn backdate(e: &mut Exec, secs: u64) { e.st.started = Some(Instant::now() - Duration::from_secs(secs)); }
+
+    /// The 2026-11-17 outage: Drop with nothing left to drop returned Done early and stayed current forever.
+    #[test]
+    fn drop_with_nothing_to_drop_finishes_idle() {
+        let (mut e, mut o, w) = (exec(), out(), world());
+        e.set(vec![Action::Drop { keep: vec![] }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        assert!(!e.busy(), "a finished action must leave the executor idle");
+    }
+
+    #[test]
+    fn bank_ops_closed_after_last_op_finishes_idle() {
+        let (mut e, mut o, w) = (exec(), out(), world());
+        e.set(vec![Action::BankOps { booth: (2213, 3200, 3201), ops: vec![BankOp::DepositAll(1436)], timeout: 30 }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Running));
+        e.st.idx = 1; // the ops ran and the bank closed
+        assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        assert!(!e.busy());
+    }
+
+    #[test]
+    fn done_arms_leave_idle() {
+        let (mut o, w) = (out(), world());
+        for a in [Action::WalkTo(3200, 3200), Action::WalkNear(3201, 3201, 1), Action::Wait { until: Cond::All(vec![]), timeout: 5 },
+                  Action::OpLoc { op: 1, id: 1, x: 3201, z: 3200, until: Cond::Near(3200, 3200, 0), timeout: 5, resend: 3 }] {
+            let mut e = exec();
+            let k = a.kind();
+            e.set(vec![a]);
+            assert!(matches!(e.tick(&w, &mut o), Status::Done), "{k}");
+            assert!(!e.busy(), "{k}");
+        }
+    }
+
+    /// A queue runs in order: the second action starts after the first finishes.
+    #[test]
+    fn queue_advances() {
+        let (mut e, mut o, w) = (exec(), out(), world());
+        e.set(vec![Action::WalkTo(3200, 3200), Action::Wait { until: Cond::Has(995), timeout: 5 }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        assert!(e.busy());
+        assert!(matches!(e.tick(&w, &mut o), Status::Running));
+        assert_eq!(e.label(), "wait");
+    }
+
+    /// Every arm's own timeout fails it, clears the queue and leaves the executor idle.
+    #[test]
+    fn own_timeouts_fail_and_clear() {
+        let (mut o, mut w) = (out(), world());
+        w.inv.slots[0] = Some((995, 1));
+        let never = || Cond::Has(1);
+        for a in [Action::Wait { until: never(), timeout: 1 }, Action::OpLoc { op: 1, id: 1, x: 3210, z: 3210, until: never(), timeout: 1, resend: 3 },
+                  Action::Dialog { choices: vec![], until: never(), timeout: 1 }, Action::WalkTo(3300, 3300), Action::WalkNear(3300, 3300, 1),
+                  Action::TakeObj { x: 3201, z: 3200, obj: 1, timeout: 1 }] {
+            let mut e = exec();
+            let k = a.kind();
+            e.set(vec![a, Action::Wait { until: never(), timeout: 5 }]);
+            let first = e.tick(&w, &mut o);
+            if matches!(first, Status::Done) { continue; } // (TakeObj with nothing on the tile is done at once)
+            backdate(&mut e, 61);
+            assert!(matches!(e.tick(&w, &mut o), Status::Failed(_)), "{k} must time out");
+            assert!(!e.busy(), "{k}: a failure clears the queue");
+        }
+    }
+
+    /// The wrapper's deadline catches an action whose arm never ends (whatever bug keeps it running).
+    #[test]
+    fn wrapper_fails_wedged_action() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        w.inv.slots[0] = Some((995, 1));
+        e.set(vec![Action::Drop { keep: vec![] }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Running));
+        backdate(&mut e, 60 + DEADLINE_MARGIN_S + 1);
+        match e.tick(&w, &mut o) { Status::Failed(why) => assert!(why.starts_with("wedged"), "{why}"), _ => panic!("not failed") }
+        assert!(!e.busy());
+    }
+
+    /// Livelock: LIVELOCK_DONES actions that sent packets with nothing changing; any change clears it.
+    #[test]
+    fn livelock_counts_effective_dones_only() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        // actions that finish without sending anything (a desk waiting) never count
+        for _ in 0..50 { e.set(vec![Action::WalkTo(3200, 3200)]); e.tick(&w, &mut o); }
+        assert!(e.livelock().is_none());
+        for _ in 0..LIVELOCK_DONES {
+            e.set(vec![Action::AcceptDesign]);
+            assert!(matches!(e.tick(&w, &mut o), Status::Running)); // sends the button
+            e.st.last_send = Some(Instant::now() - Duration::from_secs(2));
+            assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        }
+        assert!(e.livelock().is_some());
+        w.me.pos = Some((3201, 3200, 0));
+        e.tick(&w, &mut o);
+        assert!(e.livelock().is_none(), "progress resets it");
+    }
+
+    /// Link metrics: handoff = frames from the previous Done to the next start; gate = start to first packet.
+    #[test]
+    fn link_metrics_record_handoff_and_gate() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        w.frames = 10;
+        e.set(vec![Action::Wait { until: Cond::All(vec![]), timeout: 5 }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        w.frames = 12;
+        let before = links::snapshot().get("walk_near").cloned().unwrap_or_default();
+        e.set(vec![Action::WalkNear(3300, 3300, 1)]); // far away: sends a move at once
+        e.tick(&w, &mut o);
+        let after = links::snapshot().get("walk_near").cloned().unwrap_or_default();
+        assert_eq!(after.n, before.n + 1);
+        assert_eq!(after.handoff - before.handoff, 2);
+        assert_eq!(after.gate - before.gate, 0);
+        // a chain broken by idling (previous Done long ago) isn't a link
+        w.frames = 100;
+        e.set(vec![Action::WalkNear(3300, 3300, 1)]);
+        e.tick(&w, &mut o);
+        assert_eq!(links::snapshot().get("walk_near").map(|a| a.n), Some(after.n));
     }
 }

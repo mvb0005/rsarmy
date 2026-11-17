@@ -132,6 +132,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut cert_prev = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
     let mut hides_prev = w.inv.count(swarm::farm::COW_HIDE);
     let mut consecutive_fails = 0u32;
+    // livelock ladder stage (exec.livelock()): 0 none, 1 plan dropped, 2 relogged or alerted
+    let mut ll_stage = 0u8;
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     let t0 = Instant::now();
@@ -260,6 +262,30 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     return if shutdown { "shutdown".into() } else { "paused".into() };
                 }
                 if w.pos().is_none() && t0.elapsed() < Duration::from_secs(20) { continue; }
+                // the generic fallback ladder (docs/AUDIT-2026-11-17.md, finding 3), for every job incl. the fleet: actions
+                // keep finishing but nothing changes (position, inventory, xp). Slow on purpose: 5 min → drop the plan;
+                // 10 min → relog; a second livelock within an hour → alert a human instead of relogging in a loop.
+                match exec.livelock() {
+                    None => ll_stage = 0,
+                    Some(d) if d >= Duration::from_secs(600) && ll_stage < 2 => {
+                        ll_stage = 2;
+                        let again = { let mut s = sh.lock().unwrap(); let again = s.livelock_relogs.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)); if !again { s.livelock_relogs.insert(name.to_string(), Instant::now()); } again };
+                        if again {
+                            let m = format!("{name}: LIVELOCK HELP: no progress for {} s again within an hour (exec {}, {:?} at {:?}); not relogging", d.as_secs(), exec.describe(), w.region(), w.pos());
+                            sh.lock().unwrap().event(m.clone()); army::show_say(&m, "error");
+                        } else {
+                            sh.lock().unwrap().event(format!("{name}: LIVELOCK: no progress for {} s (exec {}, {:?} at {:?}); relogging", d.as_secs(), exec.describe(), w.region(), w.pos()));
+                            ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
+                            return "livelock; relogging".into();
+                        }
+                    }
+                    Some(d) if d >= Duration::from_secs(300) && ll_stage < 1 => {
+                        ll_stage = 1;
+                        sh.lock().unwrap().event(format!("{name}: LIVELOCK: {} actions finished in {} s with no change in position/inventory/xp (exec {}); dropping the plan", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe()));
+                        if !army::in_trade(&w) { exec.set(vec![]); }
+                    }
+                    _ => {}
+                }
                 // the curriculum fleet (swarm::fleet) plans its own jobs; none of the RC planner and role loops below apply
                 if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) {
                     job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(job);
@@ -356,7 +382,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 // watchdog 1: a trade window open for 20 s is dead (partner gone, frozen, or never offering): decline it
                 if army::in_trade(&w) { let t = *trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
-                    sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing it"));
+                    sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s (exec {}); closing it", exec.describe()));
                     ss.out.close_modal(); w.main_if = None; w.side_if = None; trade_since = None;
                 } } else { trade_since = None; }
                 // watchdog 2: any interface / chat unchanged for 30 s outside a dialogue or bank action is stuck (it makes
@@ -364,7 +390,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if (w.main_if, w.chat) != (ui_seen.0, ui_seen.1) { ui_seen = (w.main_if, w.chat, Instant::now()); }
                 else if (w.main_if.is_some() || w.chat.is_some()) && !army::in_trade(&w) && !exec.in_dialog() && !exec.label().starts_with("bank")
                     && ui_seen.2.elapsed() > Duration::from_secs(30) {
-                    sh.lock().unwrap().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s; closing", w.main_if, w.chat));
+                    sh.lock().unwrap().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s (exec {}); closing", w.main_if, w.chat, exec.describe()));
                     ss.out.resume(); ss.out.close_modal(); w.main_if = None; w.chat = None; w.side_if = None;
                     ui_seen = (None, None, Instant::now());
                 }
