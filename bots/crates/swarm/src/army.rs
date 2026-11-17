@@ -1498,7 +1498,9 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
             // craft in tick C (xp in frame C): p_delay(3) ends in C+4's player loop and the server drops ops sent while
             // delayed, so send on frame C+4 (read at C+5). Counted in our own frames: wall time jitters by a tick.
-            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.f_xp.is_none_or(|f| w.frames >= f + 4);
+            // (frames restart at 0 with every session: an f_xp from before a relog is stale, never wait on it. After a world
+            // restart on 2026-11-16 it held Runelord's frame count from the old session and he ignored every trade for 6+ min)
+            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
             // never between the two trade screens (main_if is None for a frame): a mule trade (runes offered, accepts
             // reset) outlasts the 4 s re-request, and that second op closed it ("Other player declined trade"), 2026-11-15
             let window_gap = tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
