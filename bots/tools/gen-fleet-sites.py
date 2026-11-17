@@ -46,8 +46,31 @@ for fn in os.listdir(os.path.join(C, 'maps')):
         if lvl: continue
         (locs if sec == 'LOC' else npcs).setdefault(int(b.split()[0]), []).append((bx + lx, bz + lz))
 
+# aggressive monsters (any huntmode, visible) kill level-3 bots: no work tile within DANGER_R of a spawn.
+# 2026-11-16: a jail guard (lv 26) at the Draynor jail trees and young dark wizards (lv 7) at the Draynor shrimps killed
+# ~10 fleet bots in 5 minutes. They respawn, so the site moves rather than an escort camping them.
+DANGER_R = 16
+npc_cfg, cur = {}, None
+for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
+    for fn in fns:
+        if not fn.endswith('.npc'): continue
+        for line in open(os.path.join(dp, fn), errors='ignore'):
+            m = re.match(r'^\[(\w+)\]', line)
+            if m: cur = m[1]; npc_cfg.setdefault(cur, {}); continue
+            if cur and '=' in line: k, v = line.strip().split('=', 1); npc_cfg[cur].setdefault(k, v)
+def hostile(name):
+    c = npc_cfg.get(name, {})
+    # any hunt mode: 'cowardly' only skips players too strong for it (check_nottoostrong), never a level-3 bot
+    return c.get('vislevel', 'hide').isdigit() and c.get('huntmode', 'none') not in ('none', 'null', '')
+id_name = {v: k for k, v in ids['npc'].items()}
+def danger_r(name):  # aggressive/ranged hunters wander far (jail guard: wanderrange 11 + huntrange 5); cowardly ones less so
+    h = npc_cfg[name].get('huntmode', '')
+    return DANGER_R if h.startswith('aggressive') or h == 'ranged' else 6
+DANGER = [(x, z, danger_r(id_name[i])) for i, pts in npcs.items() if hostile(id_name.get(i, '')) for x, z in pts]
+
 def ok_tile(x, z):
-    return (x // 64, z // 64) in f2p and z < 3520 and not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
+    return ((x // 64, z // 64) in f2p and z < 3520 and not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
+            and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER))
 
 def labels():
     out = []
@@ -79,7 +102,7 @@ def clusters(points, cell=16, min_n=8, apart=45, top=8, near=None):
 sites = []
 # woodcutting (normal trees: level 1, 25 xp): spread over the F2P mainland within reach of Lumbridge
 trees = [p for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])]
-for cl in clusters(trees, top=10, near=SPAWN):
+for cl in clusters(trees, top=14, near=SPAWN):
     tid_at = {p: t for t in ('tree', 'deadtree1', 'evergreen') for p in locs.get(ids['loc'][t], [])}
     sites.append({'name': 'wc_' + slug(place(*cl['center'])), 'kind': 'wc', 'center': cl['center'],
                   'locs': [[ids['loc'][tid_at[p]], p[0], p[1]] for p in cl['pts']], 'cap': 25})
@@ -92,7 +115,9 @@ for cl in clusters(rock_pts, min_n=4, top=4, near=SPAWN, apart=30):
     sites.append({'name': 'mine_' + slug(place(*cl['center'])), 'kind': 'mine', 'center': cl['center'],
                   'locs': [[rock_at[p], p[0], p[1]] for p in cl['pts'] if p in rock_at], 'cap': 8})
 # fishing (net, shrimp 10 xp): spots never deplete; Draynor and the Rimmington coast are the toll-free ones
+# (Draynor's 327 spot at 3086,3229 is next to the young dark wizards: dropped by the danger filter)
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
+    if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
     sites.append({'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 30})
 # the Quartermaster's ore site
 rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]

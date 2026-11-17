@@ -548,6 +548,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         assign_job(&mut s, name);
         exec.set(vec![]);
     }
+    // a site worker whose site is gone (fleet-sites.json regenerated, e.g. a site moved away from aggressive monsters): deal a new one
+    if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) && m.site.as_deref().and_then(|n| sites().site(n)).is_none() {
+        let mut s = sh.lock().unwrap();
+        s.event(format!("{name}: site {:?} no longer exists; reassigning", m.site));
+        if let Some(mm) = member_mut(&mut s, name) { mm.site = None; }
+        assign_job(&mut s, name);
+        exec.set(vec![]);
+    }
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
