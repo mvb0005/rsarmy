@@ -32,8 +32,10 @@ fn idle_cook_walks_into_the_range_room() {
     // in the room off the idle tile: to it; on it: nothing (the fish desk takes over)
     assert_eq!(plan(2968, 3212), ["walk to 2969,3209"]);
     assert!(plan(2969, 3209).is_empty());
-    // outside the east wall (x 2971): round to the door first, then in
-    assert_eq!(plan(2971, 3209), ["walk near 2969,3218 (≤1)"]);
+    // outside the east wall (x 2971): round to the door first, then in (a web-walk Travel to the door tile since the
+    // fleet cutover, 2026-11-17; the old route graph's "walk near" only without map data)
+    let round = plan(2971, 3209);
+    assert!(round == ["travel to 0,2969,3218~1"] || round == ["walk near 2969,3218 (≤1)"], "{round:?}");
     // at the fishing spot: on the way to the door, not a click across the map
     let far = plan(2991, 3168);
     assert!(!far.is_empty() && far[0] != "walk to 2969,3209", "from the fishing spot: {far:?}");

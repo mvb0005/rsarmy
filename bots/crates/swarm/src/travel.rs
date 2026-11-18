@@ -19,8 +19,9 @@ use crate::world::World;
 
 /// re-plans after a stuck timeline before the action fails
 const MAX_REPLANS: u32 = 2;
-/// waiting for a render longer than this fails the action (renders take milliseconds; the queue is short)
-const RENDER_WAIT: Duration = Duration::from_secs(30);
+/// waiting for a render longer than this fails the action (renders take 0-300 ms, but a hot reload sends the whole
+/// fleet at once: ~100 renders queue on the worker)
+const RENDER_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub struct State {

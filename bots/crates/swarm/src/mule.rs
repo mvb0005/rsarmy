@@ -41,6 +41,8 @@ fn at_bank(w: &World) -> bool { let b = site().bank; w.region() == Region::Surfa
 pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     let b = site().bank;
     if at_bank(w) { return vec![]; }
+    // web walking from anywhere (stairs, boats); the old route graph only without map data
+    if crate::webwalk::service::Service::get().is_some() { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, b.0, b.1, 2))]; }
     if w.region() != Region::Surface { return vec![Action::Wait { until: Cond::Region(Region::Surface), timeout: 30 }]; }
     match crate::nav::plan(rt, w, b, 2) {
         Some(v) => v,

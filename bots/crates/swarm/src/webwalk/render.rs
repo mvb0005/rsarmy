@@ -35,21 +35,30 @@ pub enum Goal {
     Near { level: u8, x: i32, z: i32, r: i32 },
     /// a tile from which a loc of this shape can be operated (the engine's reached(): forceapproach-aware)
     Loc { level: u8, x: i32, z: i32, w: i32, h: i32, angle: i32, shape: i32, block_access: i32 },
+    /// whichever of these is nearest by path (one search: the nearest bank, the nearest range)
+    Any(Vec<Goal>),
 }
 impl Goal {
     pub fn near(level: u8, x: i32, z: i32, r: i32) -> Self { Goal::Near { level, x, z, r } }
-    pub fn center(&self) -> (u8, i32, i32) { match *self { Goal::Near { level, x, z, .. } | Goal::Loc { level, x, z, .. } => (level, x, z) } }
+    pub fn center(&self) -> (u8, i32, i32) {
+        match self { Goal::Near { level, x, z, .. } | Goal::Loc { level, x, z, .. } => (*level, *x, *z), Goal::Any(v) => v.first().map(|g| g.center()).unwrap_or((0, 0, 0)) }
+    }
+    /// Within `r` WALKING steps of the centre (doors closed), not Chebyshev: a tile 3 away behind a shut door isn't
+    /// there. The centre may be a loc (a bank booth): the walk starts from the standable tiles next to it.
     #[inline]
     pub fn reached(&self, g: &Graph, level: u8, x: i32, z: i32) -> bool {
+        if let Goal::Any(v) = self { return v.iter().any(|goal| goal.reached(g, level, x, z)); }
         match *self {
-            Goal::Near { level: l, x: gx, z: gz, r } => level == l && (x - gx).abs().max((z - gz).abs()) <= r,
+            Goal::Near { level: l, x: gx, z: gz, r } => level == l && (x - gx).abs().max((z - gz).abs()) <= r && within_walk(g, l, (gx, gz), (x, z), r),
             Goal::Loc { level: l, x: gx, z: gz, w, h, angle, shape, block_access } => level == l && reached(&g.map, level, x, z, gx, gz, w, h, angle, shape, block_access),
+            Goal::Any(_) => false,
         }
     }
     pub fn key(&self) -> String {
-        match *self {
+        match self {
             Goal::Near { level, x, z, r } => format!("{level},{x},{z}~{r}"),
             Goal::Loc { level, x, z, w, h, angle, shape, block_access } => format!("loc{level},{x},{z},{w}x{h},a{angle},s{shape},b{block_access}"),
+            Goal::Any(v) => format!("any[{}]", v.iter().map(|g| g.key()).collect::<Vec<_>>().join(";")),
         }
     }
 }
@@ -319,6 +328,33 @@ impl Search {
         }
         Ok(())
     }
+}
+
+/// Is `p` within `r` walking steps of `c` (doors closed)? A BFS from the centre, or from its standable neighbours when
+/// the centre is a loc, over the engine's step rules. r ≤ 16 in practice (a few hundred tiles).
+pub fn within_walk(g: &Graph, level: u8, c: (i32, i32), p: (i32, i32), r: i32) -> bool {
+    if c == p { return true; }
+    let mut seen = std::collections::HashSet::new();
+    let mut q = std::collections::VecDeque::new();
+    // seed: the centre, or the nearest ring of standable tiles round it (a site centre inside a 3x3 tree)
+    for d in 0..=r {
+        for dx in -d..=d { for dz in -d..=d {
+            if dx.abs().max(dz.abs()) != d { continue; }
+            let t = (c.0 + dx, c.1 + dz);
+            if g.map.standable(t.0, t.1, level) && seen.insert(t) { q.push_back((t, d)); }
+        } }
+        if !q.is_empty() { break; }
+    }
+    while let Some((t, d)) = q.pop_front() {
+        if t == p { return true; }
+        if d >= r { continue; }
+        for (dx, dz) in DIRS {
+            let n = (t.0 + dx, t.1 + dz);
+            if (n.0 - c.0).abs().max((n.1 - c.1).abs()) > r || seen.contains(&n) { continue; }
+            if can_travel(&g.map, level, t.0, t.1, dx, dz, 0) { seen.insert(n); q.push_back((n, d + 1)); }
+        }
+    }
+    false
 }
 
 /// `to` if a player can stand there, else the nearest standable tile within `r` (teleports land via map_findsquare)

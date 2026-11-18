@@ -266,7 +266,7 @@ impl Exec {
             Action::Route(r) => 120 * self.routes.get(r).map(|r| r.steps.len() as u64).unwrap_or(1),
             // twice the trip's predicted time (0.6 s a tick) plus two minutes; travel itself fails a render wait at
             // 30 s and a dead step after slow retries, so this only catches a bug
-            Action::Travel(_) => 120 + self.st.travel.predicted() as u64 * 6 / 5,
+            Action::Travel(_) => 180 + self.st.travel.predicted() as u64 * 6 / 5,
         };
         Duration::from_secs(s + DEADLINE_MARGIN_S)
     }

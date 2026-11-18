@@ -15,6 +15,8 @@ use serde::Deserialize;
 
 use crate::army::{Job, Member, Shared};
 use crate::events::EventCtl;
+use crate::webwalk::render::Goal;
+use crate::webwalk::service::Lookup;
 use crate::exec::{Action, BankOp, Cond, Exec, Status};
 use crate::ids::*;
 use crate::net::Out;
@@ -407,10 +409,47 @@ fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
     r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).chain(std::iter::once(w.dist(r.from.0, r.from.1))).min()
 }
 
-/// Walk to `dest` (arrived within `arrive`): the candidate route we're closest to (≤ 25 tiles), a plain walk when close,
-/// or the way to the Wizards' Tower (recovery hub; every fleet place has an f_tower_to_* route). None = lost.
+/// A web-walk lookup for this bot (webwalk::service: cached, or rendering in the background). None: no map data.
+fn ww(w: &World, goal: &Goal) -> Option<Lookup> {
+    let svc = crate::webwalk::service::Service::get()?;
+    let p = w.pos()?;
+    Some(svc.lookup((p.2, p.0, p.1), goal, &crate::webwalk::graph::Caps::of(w), &crate::travel::avoid()))
+}
+
+/// Is `dest` reachable for this bot (a cached render, or one still rendering: assume yes)?
+fn reachable(w: &World, dest: (i32, i32), arrive: i32) -> bool {
+    !matches!(ww(w, &Goal::near(0, dest.0, dest.1, arrive)), Some(Lookup::Failed(_)))
+}
+
+/// within `arrive` WALKING steps of `dest` on the surface (Goal::near's meaning: a tile 3 away behind a shut door is not
+/// there; the quester stood outside Juliet's door, 2026-11-17). Without map data: Chebyshev distance.
+fn at(w: &World, dest: (i32, i32), arrive: i32) -> bool {
+    let Some(p) = w.pos() else { return false };
+    if p.2 != 0 || p.1 >= 6400 || w.dist(dest.0, dest.1) > arrive { return false; }
+    match crate::webwalk::service::Service::get() {
+        Some(svc) => Goal::near(0, dest.0, dest.1, arrive).reached_pos((0, p.0, p.1)) || svc.graph().map.packed(p.0, p.1, 0) == crate::webwalk::map::UNALLOCATED,
+        None => true,
+    }
+}
+
+/// Go to `dest` (arrived within `arrive`): one Action::Travel for the whole trip (web walking: doors, stairs, boats,
+/// teleports; user 2026-11-17: the whole fleet at once, trial and error at scale). None = no safe way (the render
+/// failed: no path under MAX_RISK, or fares it can't pay): the caller holds and calls for help.
 fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
-    if w.dist(dest.0, dest.1) <= arrive { return Some(vec![]); }
+    if at(w, dest, arrive) { return Some(vec![]); }
+    let goal = Goal::near(0, dest.0, dest.1, arrive);
+    match ww(w, &goal) {
+        Some(Lookup::Failed(_)) => return None,
+        // a dangerous trip with something to lose: bank it first (a death keeps only the 3 most valuable items; the
+        // tools are ≤3 and stay with us)
+        Some(Lookup::Ready(r)) => {
+            if r.risk >= RISKY_TRIP && has_bankables(w) { if let Some(b) = bank_first(rt, w) { return Some(b); } }
+            return Some(vec![Action::Travel(goal)]);
+        }
+        Some(Lookup::Pending) => return Some(vec![Action::Travel(goal)]),
+        None => {}
+    }
+    // no webwalk data (scripts/gen-webwalk.sh not run): the old named-route graph
     // the route graph first (any chain of known routes, blocked ones left out); the hub candidates as the fallback
     if let Some(t) = crate::nav::plan_trip(rt, w, dest, arrive) {
         // a dangerous trip with something to lose: bank it first (a death keeps only the 3 most valuable items; the
@@ -448,11 +487,25 @@ fn has_bankables(w: &World) -> bool { w.inv.slots.iter().flatten().any(|(o, _)| 
 /// The cheapest bank to reach (by nav cost), then deposit everything but the tools (coins too: they'd drop on a death
 /// next to valuable tools)
 fn bank_first(rt: &Routes, w: &World) -> Option<Vec<Action>> {
-    let (b, t) = BANKS.iter().filter_map(|b| crate::nav::plan_trip(rt, w, (b.1, b.2), 3).map(|t| (*b, t))).min_by_key(|(_, t)| t.cost)?;
-    if !t.actions.is_empty() { return Some(t.actions); }
+    let b = match nearest_bank(rt, w)? { Ok(b) => b, Err(trip) => return Some(trip) };
     let mut ops = deposit_junk(w);
     if w.inv.count(COINS) > 0 { ops.push(BankOp::DepositAll(COINS)); }
     Some(vec![Action::BankOps { booth: b, ops, timeout: 60 }])
+}
+
+/// Ok(booth): standing at a bank. Err(trip): the way to the nearest bank by path (one Travel to any of them). None: no
+/// bank is reachable.
+fn nearest_bank(rt: &Routes, w: &World) -> Option<Result<(u16, i32, i32), Vec<Action>>> {
+    if let Some(b) = BANKS.iter().find(|b| at(w, (b.1, b.2), 3)) { return Some(Ok(*b)); }
+    let goal = Goal::Any(BANKS.iter().map(|b| Goal::near(0, b.1, b.2, 3)).collect());
+    match ww(w, &goal) {
+        Some(Lookup::Failed(_)) => None,
+        Some(_) => Some(Err(vec![Action::Travel(goal)])),
+        None => {
+            let (b, t) = BANKS.iter().filter_map(|b| crate::nav::plan_trip(rt, w, (b.1, b.2), 3).map(|t| (*b, t))).min_by_key(|(_, t)| t.cost)?;
+            Some(if t.actions.is_empty() { Ok(b) } else { Err(t.actions) })
+        }
+    }
 }
 
 fn cands(to: &str, from: &[&str]) -> Vec<String> { from.iter().map(|f| format!("f_{f}_to_{to}")).collect() }
@@ -483,14 +536,18 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     if region == Region::TutorialIsland {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
     }
-    // teleported (a failed random event, docs/RECOVERY.md): down and back to the mainland first, like the RC army
-    match crate::recovery::plan(&m.name, m.job, w) {
-        Some(Ok(v)) => return v,
-        Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }],
-        None => {}
-    }
-    if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
-    if region != Region::Surface { return vec![]; }
+    // teleported (a failed random event, docs/RECOVERY.md): upstairs, a cellar, Karamja. Web walking plans from
+    // anywhere (stairs, ladders, boats), so the job's own trip brings it back; only the random-event stages (maze,
+    // mime) are left to events.rs. Without webwalk data: the old recovery hops.
+    if crate::webwalk::service::Service::get().is_none() {
+        match crate::recovery::plan(&m.name, m.job, w) {
+            Some(Ok(v)) => return v,
+            Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }],
+            None => {}
+        }
+        if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
+        if region != Region::Surface { return vec![]; }
+    } else if matches!(region, Region::Maze | Region::MimeStage | Region::Unknown) { return vec![]; }
     // no way on: hold here and call for help (never off to the tower; user 2026-11-17). The plan is empty, so the next
     // think tries again: a blocked route that clears, or someone fixing it, gets the bot moving
     let lost = |what: &str| {
@@ -503,7 +560,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         let from_spawn = || {
             let Some(st) = m.site.as_deref().and_then(|n| sites().site(n)) else { return true };
             let mut probe = World::default(); probe.me.pos = Some((sites().spawn[0], sites().spawn[1], 0)); probe.inv.slots = vec![Some((COINS, 1000))];
-            crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some()
+            match ww(&probe, &Goal::near(0, st.center[0], st.center[1], 10)) {
+                Some(l) => !matches!(l, Lookup::Failed(_)),
+                None => crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some(),
+            }
         };
         let worker = hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what));
         if worker && !from_spawn() {
@@ -594,8 +654,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // later job instead of dropping on the next death-heal.
             let other: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS).collect(); v.sort(); v.dedup(); v };
             if !other.is_empty() {
-                let Some((b, t)) = BANKS.iter().filter_map(|b| crate::nav::plan_trip(rt, w, (b.1, b.2), 3).map(|t| (*b, t))).min_by_key(|(_, t)| t.cost) else { return lost("a bank") };
-                if !t.actions.is_empty() { return t.actions; }
+                let b = match nearest_bank(rt, w) { Some(Ok(b)) => b, Some(Err(trip)) => return trip, None => return lost("a bank") };
                 return vec![Action::BankOps { booth: b, ops: other.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
             }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
@@ -963,12 +1022,12 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
     let (notes, ore) = (w.inv.count(CERT_IRON), w.inv.count(IRON));
     if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
-        if let Some(t) = crate::nav::plan_trip(rt, w, qm, 3) { return Some(t.actions); } // at the desk: partner_tick
+        if let Some(v) = go(rt, w, qm, &[], 3) { return Some(v); } // at the desk: partner_tick
     }
     if w.free_slots() == 0 || (ore > 0 && w.dist(bx, bz) <= 6) {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let road = site.hub.is_none() && crate::nav::plan_trip(rt, w, qm, 3).is_some();
+        let road = site.hub.is_none() && reachable(w, qm, 3);
         // everything but our pickaxes: ore, gems, notes (un-noted on deposit), coins (a miner needs none at the rocks;
         // boat fares and pickaxe money come from the treasury or a pickpocketed fare), other jobs' tools (a net or axe
         // from an old job took an ore slot every trip: user, 2026-11-17), then the iron back as notes to deliver
@@ -998,7 +1057,7 @@ fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let ore = w.inv.count(IRON);
     // deliver: a batch (or every load, when this is the Quartermaster's own bank); a hub's iron stays in its bank
     if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
-        if let Some(t) = crate::nav::plan_trip(rt, w, qm, 3) { return Some(t.actions); } // empty at the desk: partner_tick trades
+        if let Some(v) = go(rt, w, qm, &[], 3) { return Some(v); } // empty at the desk: partner_tick trades
     }
     let mut keep = KEEP.to_vec(); keep.extend([IRON, CERT_IRON]);
     if w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) { return Some(vec![Action::Drop { keep }]); }
@@ -1006,7 +1065,7 @@ fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         // notes are un-noted on deposit; withdraw them all back as notes when we can deliver, else leave them banked
-        let road = site.hub.is_none() && crate::nav::plan_trip(rt, w, qm, 3).is_some();
+        let road = site.hub.is_none() && reachable(w, qm, 3);
         let mut ops = vec![BankOp::DepositAll(IRON), BankOp::DepositAll(CERT_IRON)];
         if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
         return Some(vec![Action::BankOps { booth, ops, timeout: 60 }]);
