@@ -46,6 +46,8 @@ fn bot(at: (i32, i32), inv: &[(u16, u32)]) -> World {
     for (i, it) in inv.iter().enumerate() { w.inv.slots[i] = Some(*it); }
     // the login burst's stats (retool judges nothing before them); 10 hitpoints, not "in danger"
     for st in 0..21u8 { w.stats.insert(st, (0, 1)); }
+    // woodcutting, fishing, mining at the sites' levels (oaks, iron: 15): fleet.rs under_level reassigns a worker under them
+    for st in [8u8, 10, 14] { w.stats.insert(st, (0, 40)); }
     w.stats.insert(3, (1154, 10));
     w
 }

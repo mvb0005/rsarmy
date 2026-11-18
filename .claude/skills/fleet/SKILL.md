@@ -80,6 +80,19 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   8 nearest trees only (now the whole site from a per-bot offset). 13/42 fishers idled behind a stale level-up box.
 - Walking: `fleet::go` asks `nav::plan` first, which finds the shortest chain over every surface route, joins mid-route,
   and skips routes whose legs timed out 3× in 10 min. Add a route anywhere and every bot can use it.
+- Dead nodes (2026-11-17, `tests/fleet_dead_nodes.rs`): workers clicked one tree or rock for 30+ min at 0 xp. A felled
+  tree or empty rock is silent (the op on its old loc id is dropped with UnsetMapFlag), so only timeouts reveal it.
+  - No tool and broke: `retool` (treasury, bank, then `earn_fare`, which waits at the spot when no mark is in sight).
+  - Level under the site's `min` (the 18:23 world restart rolled ~290 bots' xp back): `under_level` reassigns. Mining's
+    refusal is a mesbox (chat 356), not a message; rebalance only promotes.
+  - A Digger's home rock is the n-th of `site.locs`. 3 timeouts in a row or its own "can't reach": skipped 10 min for
+    that bot, which works rocks no Digger owns meanwhile.
+  - "I can't reach that!" ends the op at once, but marks a loc fleet-wide only from 2 bots within 20 min
+    (`FleetState::mark_unreachable`). One transient reply had marked all 9 willow_rimmington willows for good. A site
+    with every loc marked tries them all.
+  - Site data: a loc click walks to the tile nearest the loc's SW corner, so a tree fenced on that side says "can't
+    reach" though it's reachable from the other (wc_varrock_2's x 3214 trees). It needs an `_approach` entry. Draynor
+    Manor's dead forest walls in trees (wc_draynor_manor 11/30, wc_draynor_manor_2 17/30 from its arrival side).
 
 ## Fish desk and lines (2026-11-17)
 **Fish desk:** `fleet.cooks` cooks (control file; default 6) are drafted from the fishers with the best cooking. They stand

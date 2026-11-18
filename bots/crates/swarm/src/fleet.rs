@@ -155,10 +155,31 @@ pub struct FleetState {
     pub stats: HashMap<String, ([u8; 6], [u32; 6])>,
     /// control file "fleet": {size, gatherers, questers}
     pub size: usize, pub gatherers: usize, pub questers: usize,
-    /// resource locs a bot got "I can't reach that!" on (behind a fence): skipped fleet-wide
-    pub unreachable: std::collections::HashSet<(u16, i32, i32)>,
+    /// "I can't reach that!" on resource locs: loc → (bot, when). A loc is skipped fleet-wide only on evidence from
+    /// UNREACH_BOTS bots within UNREACH_FOR (unreachable()): one transient reply (a click mid-walk, the far side of a
+    /// fence) marked all 9 willow_rimmington willows for good after the cutover restart (2026-11-17)
+    pub unreachable: HashMap<(u16, i32, i32), Vec<(String, Instant)>>,
     /// deaths since start, keyed "<site or job> / <nearest npc type or ?>"
     pub deaths: HashMap<String, u64>,
+}
+const UNREACH_BOTS: usize = 2;
+const UNREACH_FOR: Duration = Duration::from_secs(1200);
+impl FleetState {
+    /// record a "can't reach" from `who`; true when this makes the loc unreachable fleet-wide
+    pub fn mark_unreachable(&mut self, loc: (u16, i32, i32), who: &str) -> bool {
+        let was = self.is_unreachable(loc);
+        let v = self.unreachable.entry(loc).or_default();
+        v.retain(|(n, t)| n != who && t.elapsed() < UNREACH_FOR);
+        v.push((who.to_string(), Instant::now()));
+        !was && self.is_unreachable(loc)
+    }
+    fn is_unreachable(&self, loc: (u16, i32, i32)) -> bool {
+        self.unreachable.get(&loc).is_some_and(|v| v.iter().filter(|(_, t)| t.elapsed() < UNREACH_FOR).count() >= UNREACH_BOTS)
+    }
+    /// the locs skipped fleet-wide now
+    pub fn unreachable(&self) -> std::collections::HashSet<(u16, i32, i32)> {
+        self.unreachable.keys().copied().filter(|l| self.is_unreachable(*l)).collect()
+    }
 }
 
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
@@ -524,7 +545,14 @@ fn has_notes(w: &World) -> bool { KIT.iter().any(|(c, _, _)| w.has(*c)) }
 
 /// Per-session planner state (rock/tree rotation).
 #[derive(Default)]
-pub struct Rot { pub i: usize, pub fails: u32, pub seed: usize }
+pub struct Rot { pub i: usize, pub fails: u32, pub seed: usize,
+    /// a Digger's home rock while it works it (home_rank), its timeouts in a row, and the home rock given up on and when
+    /// (plan works other rocks for HOME_SKIP; ranks shift as Diggers come and go, so the mark names its rock)
+    pub home: Option<(u16, i32, i32)>, pub home_fails: u32, pub home_dead: Option<((u16, i32, i32), Instant)> }
+/// A home rock (iron is back in ~12 s; the action resends every 3 s) that times out this many times in a row (30 s each)
+/// is unusable for now: gone, contested, or refused without a word
+const HOME_FAILS: u32 = 3;
+const HOME_SKIP: Duration = Duration::from_secs(600);
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     if rot.seed == 0 { rot.seed = m.name.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) | 1; }
@@ -709,6 +737,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         Job::Woodcutter | Job::Digger | Job::Fisher => {
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
+            if under_level(m, w, site, sh) { return vec![]; }
             // the great migration (user, 2026-11-17): a western (hub) site is two boats away; short of the fares on
             // the mainland, earn them first by pickpocketing at Lumbridge (~25 picks)
             if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
@@ -743,14 +772,29 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
                 Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(0), timeout: 600 }],
                 _ => {
-                    let (bad, home) = { let s = sh.lock().unwrap(); (s.fleet.unreachable.clone(), if m.job == Job::Digger { home_rank(&s, &site.name, &m.name) } else { None }) };
-                    let locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
+                    let (bad, home) = { let s = sh.lock().unwrap(); (s.fleet.unreachable(), if m.job == Job::Digger { home_rank(&s, &site.name, &m.name) } else { None }) };
+                    let mut locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
+                    // every loc marked: try them all rather than plan nothing (~20 willow_rimmington workers stood
+                    // "thinking" on an empty list after false marks, 2026-11-17)
+                    if locs.is_empty() { locs = site.locs.clone(); }
                     // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around"):
-                    // the n-th Digger of the site (by name) works the n-th rock and waits beside it for the respawn
-                    // (the resend clicks it again the moment it's back) instead of walking the site
-                    match (home, locs.is_empty()) {
-                        (Some(i), false) => { let r = locs[i % locs.len()]; let free = w.free_slots();
-                            vec![Action::OpLoc { op: 1, id: r[0] as u16, x: r[1], z: r[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }] }
+                    // the n-th Digger of the site (by name) works the n-th rock of the site's list (not of the reachable
+                    // ones: one mark would shift every Digger's rock) and waits beside it for the respawn (the resend
+                    // clicks it again the moment it's back) instead of walking the site. A home rock out of reach, or
+                    // one that timed out HOME_FAILS times in a row (think), is skipped for HOME_SKIP: the Digger works
+                    // the rocks no Digger owns meanwhile, else rotates over the others (2026-11-17: Diggers clicked a
+                    // home rock they couldn't mine for 30+ minutes)
+                    let dead = rot.home_dead.filter(|(_, t)| t.elapsed() < HOME_SKIP).map(|(r, _)| r);
+                    let home = home.map(|(i, n)| (site.locs[i % site.locs.len()], n));
+                    rot.home = home.map(|(r, _)| (r[0] as u16, r[1], r[2])).filter(|r| dead != Some(*r) && locs.contains(&[r.0 as i32, r.1, r.2]));
+                    match (rot.home, home) {
+                        (Some((id, x, z)), _) => { let free = w.free_slots();
+                            vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }] }
+                        (None, Some((r, n))) => {
+                            let others: Vec<[i32; 3]> = locs.iter().filter(|l| **l != r).cloned().collect();
+                            let spare: Vec<[i32; 3]> = others.iter().filter(|l| site.locs.iter().position(|x| x == *l).is_some_and(|j| j >= n)).cloned().collect();
+                            gather_op(w, if !spare.is_empty() { &spare } else if !others.is_empty() { &others } else { &locs }, rot)
+                        }
                         _ => gather_op(w, &locs, rot),
                     }
                 }
@@ -836,14 +880,46 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     Some(vec![Action::Shop { npc, sell: vec![], buy: Some((tool, slot)), until: Cond::Has(tool), timeout: 60 }])
 }
 
-/// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
-/// a Digger's place among its site's Diggers (by name): its rock is the site's rock at that index
-fn home_rank(s: &Shared, site: &str, name: &str) -> Option<usize> {
+/// A Digger's place among its site's Diggers (by name), and how many there are: its rock is the site's rock at that
+/// index, and rocks from the count on belong to nobody
+fn home_rank(s: &Shared, site: &str, name: &str) -> Option<(usize, usize)> {
     let mut v: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && m.site.as_deref() == Some(site)).map(|m| m.name.as_str()).collect();
     v.sort();
-    v.iter().position(|n| *n == name)
+    v.iter().position(|n| *n == name).map(|i| (i, v.len()))
 }
 
+/// A site worker under its site's level gets every click refused ("You need a Woodcutting level of 30 to chop down
+/// this tree.", or the mining mesbox "You need a Mining level of 15…"), and rebalance only ever promotes. 2026-11-17:
+/// the world restart at 18:23 rolled ~290 bots' xp back (Mining 16 → 14 on the iron rocks, Woodcutting 31 → 29 on the
+/// willows) and they clicked for 30+ minutes. Deal a site it can work; true = reassigned (the next think plans it).
+fn under_level(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> bool {
+    let (stat, k) = match site.skill.as_str() { "wc" => (STAT_WOODCUTTING, 0), "fish" => (STAT_FISHING, 1), "mine" => (STAT_MINING, 2), _ => return false };
+    // (no stats yet right after login: can't judge)
+    if !w.stats.contains_key(&stat) || w.level(stat) >= site.min { return false; }
+    let mut s = sh.lock().unwrap();
+    // best_site reads the fleet's stats, written at the end of think: today's level first, or it may deal this site again
+    if let Some(e) = s.fleet.stats.get_mut(&m.name) { e.0[k] = w.level(stat); }
+    assign_job(&mut s, &m.name);
+    let moved = s.roster.iter().any(|x| x.name == m.name && x.site.as_deref() != Some(site.name.as_str()));
+    if moved { s.event(format!("{}: {} level {} is under {}'s {}; reassigned", m.name, site.skill, w.level(stat), site.name, site.min)); }
+    moved
+}
+
+/// The loc of a failed OpLoc ("op1 loc 2092 at 2634,3136: timed out at …")
+fn failed_loc(why: &str) -> Option<(u16, i32, i32)> {
+    let (_, r) = why.strip_prefix("op")?.split_once(" loc ")?;
+    let (id, r) = r.split_once(" at ")?;
+    let (x, z) = r.split_once(':')?.0.split_once(',')?;
+    Some((id.parse().ok()?, x.trim().parse().ok()?, z.trim().parse().ok()?))
+}
+
+/// A tree or rock of a work site (or of the Quartermaster's ore site)
+fn resource_loc(id: u16, x: i32, z: i32) -> bool {
+    let l = [id as i32, x, z];
+    sites().sites.iter().any(|s| s.locs.contains(&l)) || sites().gather.locs.contains(&l)
+}
+
+/// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
 fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
     if locs.is_empty() { return vec![]; }
     // every bot walks the whole site from its own start (seed = name hash): with "the 8 nearest" all of a site's bots
@@ -1040,7 +1116,9 @@ fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
     let bad: Vec<u16> = { let b = BAD_NPCS.lock().unwrap(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
     let mark = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid))
-        .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid))?;
+        .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid));
+    // no mark in sight: wait here for one (the rest of the plan would walk us off to where we can't pay or work)
+    let Some(mark) = mark else { return Some(vec![Action::WalkNear(c.0, c.1, 3)]) };
     Some(vec![Action::OpNpcId { op: 3, nid: mark.nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }])
 }
 
@@ -1189,7 +1267,7 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     }
     // none on the ground: mine it (we keep the Digger's pickaxe)
     let rocks: &[u16] = if want[0] == COPPER { &[2090, 2091] } else { &[2094, 2095] };
-    let bad = sh.lock().unwrap().fleet.unreachable.clone();
+    let bad = sh.lock().unwrap().fleet.unreachable();
     let locs: Vec<[i32; 3]> = mine.locs.iter().filter(|l| rocks.contains(&(l[0] as u16)) && !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
     if locs.is_empty() { return Some(vec![Action::WalkNear(c.0, c.1, 3)]); }
     Some(gather_op(w, &locs, rot))
@@ -1624,8 +1702,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
             if let Some(Action::OpLoc { id, x, z, .. }) = exec.current.clone() {
-                let mut s = sh.lock().unwrap();
-                if s.fleet.unreachable.insert((id, x, z)) { s.event(format!("{name}: loc {id} at {x},{z} unreachable; skipped fleet-wide")); }
+                { let mut s = sh.lock().unwrap(); if s.fleet.mark_unreachable((id, x, z), name) { s.event(format!("{name}: loc {id} at {x},{z} unreachable for {UNREACH_BOTS} bots; skipped fleet-wide for {} min", UNREACH_FOR.as_secs() / 60)); } }
+                // and drop the click now (the server ended the interaction): the next plan takes another loc instead
+                // of resending this one until the timeout. Our own home rock: given up on now, for this bot
+                if resource_loc(id, x, z) { exec.set(vec![]); }
+                if ss.rot.home == Some((id, x, z)) { ss.rot.home_dead = Some(((id, x, z), Instant::now())); ss.rot.home_fails = 0; }
             }
         } else if msg.contains("You need") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
         // a retool buy at a sold-out shop (shop.rs2): stop asking now, not at the 60 s timeout; retool pickpockets
@@ -1781,6 +1862,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if why.contains(&format!("shop at npc {}", NURMOF.0)) {
                 if let Some((o, _, _)) = want_pickaxe(w) { NURMOF_OUT.lock().unwrap().push((o, Instant::now())); sh.lock().unwrap().event(format!("{name}: Nurmof has no {o} in stock; trying a lower tier for 15 min")); }
             }
+            // a Digger's home rock timing out again and again is unusable for now: plan works other rocks for HOME_SKIP
+            if let Some(h) = ss.rot.home.filter(|h| failed_loc(&why) == Some(*h)) {
+                ss.rot.home_fails += 1;
+                if ss.rot.home_fails >= HOME_FAILS {
+                    ss.rot.home_fails = 0; ss.rot.home_dead = Some((h, Instant::now()));
+                    sh.lock().unwrap().event(format!("{name}: home rock {h:?} timed out {HOME_FAILS}× in a row; working other rocks for {} min", HOME_SKIP.as_secs() / 60));
+                }
+            }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
@@ -1789,7 +1878,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
-        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; }
+        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; ss.rot.home_fails = 0; }
         _ => {}
     }
     // a cook drops its food as it cooks (user, 2026-11-17): one drop per think, in the same flush as exec's next use
@@ -1842,4 +1931,24 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         s.fleet.stats.insert(name.to_string(), (lv, xp));
     }
     None
+}
+
+#[cfg(test)]
+mod dead_node_tests {
+    use super::*;
+
+    /// think counts a Digger's home-rock timeouts by reading exec's own failure text: a change there must break this
+    #[test]
+    fn failed_loc_reads_exec_timeouts() {
+        let mut e = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
+        let mut o = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        let mut w = World::default();
+        w.me.pos = Some((2634, 3137, 0));
+        w.inv.slots = vec![None; 28];
+        e.set(vec![Action::OpLoc { op: 1, id: 2092, x: 2634, z: 3136, until: Cond::FreeAtMost(0), timeout: 0, resend: 3 }]);
+        let why = (0..1000).find_map(|_| { std::thread::sleep(Duration::from_millis(1)); match e.tick(&w, &mut o) { Status::Failed(why) => Some(why), _ => None } }).expect("timed out");
+        assert_eq!(failed_loc(&why), Some((2092, 2634, 3136)), "{why}");
+        assert_eq!(failed_loc("walk to 3200,3200 timed out at None"), None);
+        assert_eq!(failed_loc("wedged: 'op1 loc 2092' still current after 40 s (deadline 35 s)"), None);
+    }
 }
