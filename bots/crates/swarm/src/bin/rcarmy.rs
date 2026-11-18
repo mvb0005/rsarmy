@@ -519,6 +519,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if let Some(l) = swarm::nav::help(name, w.pos(), why) { sh.lock().unwrap().event(l.clone()); army::show_say(&l, "warn"); }
                     } else if !p.is_empty() { exec.set(p); }
                 }
+                // tick eating on quest stages that tank monsters (quest::survive)
+                if questing && !on_stage { swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec); }
                 match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     // a questing Steel waiting at a spawn for its respawn (quest::plan Take/TakeAt: a 5 s Wait, re-planned):
                     // not a failure. Pip Steel gave up Sheep Shearer after 6 such waits while 3 other Steels took the one

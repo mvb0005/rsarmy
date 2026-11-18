@@ -234,6 +234,7 @@ pub mod haunted;
 pub mod romeojuliet;
 pub mod role;
 pub mod waterfall;
+pub mod survive;
 pub mod cook;
 pub mod hetty;
 pub mod runemysteries;
@@ -309,10 +310,13 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
     };
     run.stage = Some(stage);
-    let d = (run.quest.step)(stage, w);
+    // survival (quest::survive): a stage that tanks monsters gets its food first
+    let surv = survive::need(run.quest.id, stage);
+    let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
     run.last = Some(d.clone());
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
-    let keep = if run.quest.id == "waterfall" { waterfall::keep(stage) } else { keep_items(run.quest.id) };
+    let base = if run.quest.id == "waterfall" { waterfall::keep(stage) } else { keep_items(run.quest.id) };
+    let keep: Vec<u16> = base.iter().copied().chain(surv.iter().flat_map(|_| survive::keep())).collect();
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
         // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left

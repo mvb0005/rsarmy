@@ -57,6 +57,7 @@ async fn main() -> Result<()> {
     let (mut ci, mut next_cheat) = (0usize, Instant::now() + Duration::from_secs(3));
     let mut settle: Option<Instant> = None;
     let mut run = quest::Run::new(q);
+    let mut eater = swarm::quest::survive::Eater::default();
     // random events, as rcarmy runs them: a strange box replicates until solved and fills the inventory (a Pirate's
     // Treasure test run couldn't buy its rum, 2026-11-18)
     let mut ev = swarm::events::EventCtl::default();
@@ -87,6 +88,13 @@ async fn main() -> Result<()> {
                 db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), inv, w.recent.back().map(|m| &m.1));
         }
         let before = ss.out.buf.len();
+        // tick eating on quest stages that tank monsters (quest::survive), before the executor's send
+        if let Some(n) = run.stage.and_then(|st| swarm::quest::survive::need(q.id, st)) {
+            if let swarm::quest::survive::Tick::Flee(why) = eater.tick(&w, &mut ss.out) {
+                println!("{user}: SURVIVAL flee: {why}");
+                exec.set(vec![if run.teleport { swarm::quest::tele(n.safe, 3) } else { swarm::exec::Action::Travel(swarm::webwalk::render::Goal::near(n.safe.0, n.safe.1, n.safe.2, 3)) }]);
+            }
+        }
         if ev.mime_tick(&w, &mut ss.out) || ev.cube_tick(&w, &mut ss.out) {
             // an event pre-empts the quest (the session is rcarmy's order too)
         } else if exec.busy() {

@@ -225,6 +225,27 @@ pub fn keeps(name: &str) -> &'static [u16] {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| super::keep_items(r.quest.id)).unwrap_or(&[])
 }
 
+/// The survival need (quest::survive) of the stage this Steel is on, if it tanks monsters.
+pub fn survival(name: &str) -> Option<super::survive::Need> {
+    let bots = BOTS.lock().unwrap();
+    let r = bots.get(name)?.run.as_ref()?;
+    super::survive::need(r.quest.id, r.stage?)
+}
+
+static EATERS: LazyLock<Mutex<HashMap<String, super::survive::Eater>>> = LazyLock::new(Default::default);
+
+/// Every frame for a questing Steel: tick-eat on a stage that tanks monsters. Out of food under attack → the current
+/// action is dropped, the bot travels to the stage's safe spot, and it counts as a failed action (not a death).
+pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut crate::exec::Exec) {
+    let Some(n) = survival(name) else { return };
+    let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
+    if let super::survive::Tick::Flee(why) = r {
+        log(format!("{name}: QUEST SURVIVAL flee: {why}"));
+        exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(n.safe.0, n.safe.1, n.safe.2, 3))]);
+        failed(name, &format!("survival: {why}"));
+    }
+}
+
 /// what a questing Steel is on, for the status line
 pub fn label(name: &str) -> Option<String> {
     let bots = BOTS.lock().unwrap();

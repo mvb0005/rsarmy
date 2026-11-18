@@ -1,0 +1,240 @@
+//! Survival layer for quest steps that tank monsters (user 2026-11-18: "learn how to tick eat so lower level accounts can
+//! live in the sections where we have to tank the monsters"). Generic: any quest stage opts in with one arm in `need`.
+//!
+//! **Engine facts** (engine World.ts tick order, content skill_combat / player/scripts/consumption):
+//! - within a tick our packets are read first (processClientsIn: an eat heals right there), then npcs act
+//!   (processNpcs: a melee hit queues `combat_damage_player`), then players' queues run (the damage lands that tick).
+//!   So an eat *read* on tick T heals before a hit dealt on tick T. A packet sent on frame F is read on tick F+1.
+//! - after each attack an npc's next is `attackrate` ticks later (`%npc_action_delay = map_clock + attackrate`). Seeing
+//!   our hp drop on frame T means that attacker's next hit is on tick T + attackrate.
+//! - npc melee max hit = ((strength + 9) × (strengthbonus + 64) + 320) / 640 (npc_combat_melee.rs2), exported per npc
+//!   with its attackrate by bots/tools/gen-npc-combat.py → bots/data/npc_combat.json.
+//! - normal food: `%eat_delay = map_clock + 2` (the next eat goes through from 3 ticks later) and +3 to our own
+//!   %action_delay (eating delays our attack, so we eat only when a hit could kill or nearly kill us).
+//!
+//! **Rule**: per attacker (an npc facing us), predict its next hit tick H. When our hp ≤ the max hits that can land on
+//! H, send the eat on frame H − 1 (read on H, healed before the hit), and while hp stays ≤ the attackers' max hits eat
+//! on every frame the 3-tick cooldown allows (one piece of food can heal less than a max hit: trout 7 vs a fire giant's
+//! 11). Above the threshold we don't eat at all (eating delays our attack by 3 ticks). No food left and hp ≤ the threshold with an
+//! attacker on us: `Tick::Flee` (the caller drops the step, travels to the stage's safe spot, counts a failure).
+//!
+//! **Supply**: `supply` gets the food before the step: bank food → raw meat (bank or carried) cooked on the Lumbridge
+//! castle range → cows killed for raw beef. No food shop is reachable for our accounts (West Ardougne's is behind
+//! Plague City's wall).
+//!
+//! **Opting in** (any quest): add an arm to `need` for the stages that fight or get hit, with how many pieces of food
+//! to carry, where to flee to, and the quest's pockets (no supply trip from inside one). The planner then keeps the
+//! food (bank-first rule), fetches it before the step, and the session runs `tick` every frame for that stage.
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use super::Do;
+use crate::net::Out;
+use crate::world::World;
+
+/// food, best heal first (pack/obj.pack); heals from the obj configs' consume effects
+pub const FOOD: &[(u16, u8)] = &[(379, 12) /* lobster */, (373, 14) /* swordfish */, (361, 10) /* tuna */, (329, 9) /* salmon */,
+    (333, 7) /* trout */, (1891, 4) /* cake */, (2309, 5) /* bread */, (2142, 3) /* cooked meat */, (2140, 3) /* cooked chicken */, (315, 3) /* shrimps */];
+/// raw meat we can cook on a range → its cooked obj
+pub const RAW: &[(u16, u16)] = &[(2132, 2142) /* raw beef */, (2138, 2140) /* raw chicken */];
+const RAW_BEEF: u16 = 2132;
+/// the Lumbridge castle kitchen range (cooksquestrange: less burning)
+const RANGE: u16 = 114;
+const AT_RANGE: (u8, i32, i32) = (0, 3212, 3215);
+const STAND_RANGE: (u8, i32, i32) = (0, 3211, 3214);
+const COW: u16 = 81;
+const AT_COWS: (u8, i32, i32) = (0, 3243, 3295);
+const BOOTH: (u16, i32, i32) = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+pub const FACE_PLAYER: u16 = 32768;
+/// next normal eat accepted this many ticks after one (eat_delay = clock + 2, refused while ≥ clock)
+const EAT_COOLDOWN: u64 = 3;
+
+/// npc type → (max hit, attack rate in ticks)
+pub fn combat() -> &'static HashMap<u16, (u32, u32)> {
+    static C: OnceLock<HashMap<u16, (u32, u32)>> = OnceLock::new();
+    C.get_or_init(|| {
+        let here = std::path::PathBuf::from("bots/data/npc_combat.json");
+        let p = if here.exists() { here } else { std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/npc_combat.json")) };
+        let raw: HashMap<String, (u32, u32)> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        raw.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect()
+    })
+}
+
+/// A quest stage that tanks monsters: food to carry, where to flee, and the quest's pockets (no supply trip from inside).
+#[derive(Clone, Copy)]
+pub struct Need { pub food: u32, pub safe: (u8, i32, i32), pub pocket: fn(&World) -> bool }
+
+/// The opt-in table: (quest, stage) → Need.
+pub fn need(quest: &str, stage: usize) -> Option<Need> {
+    match (quest, stage) {
+        // Waterfall: Glarial's tomb is entered without weapons or armour (skeletons), the dungeon has fire giants (11 max,
+        // every 5 ticks). Stage 3 = before the tomb, 4 = in it / on the way, 5-7 = the dungeon.
+        ("waterfall", 3..=7) => Some(Need { food: 10, safe: (0, super::waterfall::FAIL.0, super::waterfall::FAIL.1), pocket: super::waterfall::in_pocket }),
+        _ => None,
+    }
+}
+
+/// food carried (pieces)
+pub fn food_count(w: &World) -> u32 { FOOD.iter().map(|(o, _)| w.inv.count(*o)).sum() }
+/// the objs the bank-first rule must keep for a stage that needs food
+pub fn keep() -> impl Iterator<Item = u16> { FOOD.iter().map(|(o, _)| *o).chain(RAW.iter().map(|(r, _)| *r)) }
+
+/// Get the food before the step (None = carrying enough, or inside a pocket where no supply trip is possible).
+pub fn supply(w: &World, n: &Need) -> Option<Do> {
+    if food_count(w) >= n.food || (n.pocket)(w) { return None; }
+    // cook what we carry first
+    if let Some((raw, _)) = RAW.iter().find(|(r, _)| w.has(*r)) {
+        return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: *raw });
+    }
+    if !w.bank_seen { return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH }); }
+    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
+    if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::Withdraw { obj: *r, booth: BOOTH }); }
+    // nothing in the bank: beef from the Lumbridge cows (cooked on the next think)
+    if food_count(w) == 0 || w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF }); }
+    None
+}
+
+/// Per-bot eating state (frames are ticks: w.frames counts PLAYER_INFO).
+#[derive(Default, Debug)]
+pub struct Eater {
+    last_hp: Option<u8>,
+    /// attacker nid → predicted tick of its next hit
+    next_hit: HashMap<u16, u64>,
+    ate: Option<u64>,
+    pub eaten: u32,
+    pub flee_reason: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Tick { Idle, Ate, Flee(String) }
+
+/// npcs attacking us (facing us, within reach of a size-2 npc) with their (max hit, rate)
+fn attackers(w: &World) -> Vec<(u16, u32, u32)> {
+    let Some(pid) = w.pid else { return vec![] };
+    let mine = pid.wrapping_add(FACE_PLAYER);
+    let (px, pz) = w.pos().map(|(x, z, _)| (x, z)).unwrap_or((0, 0));
+    w.npcs.list.iter().filter(|n| n.face == mine && (n.x - px).abs().max((n.z - pz).abs()) <= 3)
+        .filter_map(|n| combat().get(&n.ntype).map(|(m, r)| (n.nid, *m, *r))).collect()
+}
+
+impl Eater {
+    /// One frame. Eats when a predicted hit could kill (or, unpredicted, when hp ≤ the attackers' max hits).
+    pub fn tick(&mut self, w: &World, out: &mut Out) -> Tick {
+        let hp = w.level(3);
+        if hp == 0 { self.last_hp = None; return Tick::Idle; }
+        let now = w.frames;
+        let atk = attackers(w);
+        self.next_hit.retain(|nid, _| atk.iter().any(|(a, _, _)| a == nid));
+        // a hit landed this tick: those attackers' next hits are `rate` ticks on
+        let hit = self.last_hp.is_some_and(|l| hp < l);
+        self.last_hp = Some(hp);
+        if hit {
+            for (nid, _, rate) in &atk {
+                let due = self.next_hit.get(nid).copied();
+                if due.is_none_or(|d| d <= now + 1) { self.next_hit.insert(*nid, now + *rate as u64); }
+            }
+        }
+        // the hits that can land on the soonest predicted tick, and the worst case if we can't eat before then
+        let soonest = self.next_hit.values().copied().min();
+        let on_soonest: u32 = atk.iter().filter(|(nid, _, _)| self.next_hit.get(nid).copied() == soonest).map(|(_, m, _)| *m).sum();
+        let all_max: u32 = atk.iter().map(|(_, m, _)| *m).sum();
+        let ready = self.ate.is_none_or(|a| now >= a + EAT_COOLDOWN - 1); // sent on now, read on now+1 ≥ a+1+3-1
+        let food = FOOD.iter().find_map(|(o, h)| w.inv.first_slot(*o).map(|s| (*o, s, *h)));
+        let danger = |dmg: u32| dmg > 0 && hp as u32 <= dmg;
+        // predicted: send on H-1 so the read lands on H, before the hit
+        let timed = soonest.is_some_and(|h| now + 1 == h) && danger(on_soonest);
+        // low enough that the next hits could kill: eat on every frame the cooldown allows, not just H-1. One trout (7)
+        // doesn't cover a fire giant's 11, and a 3-tick eat cooldown fits two eats into its 5-tick swing (measured:
+        // eating only on H-1 left fed bots at 2-3 hp; survivebot, 2026-11-18). The H-1 slot still lands before the hit.
+        let fallback = danger(all_max) || danger(on_soonest);
+        // no food and a max hit could kill: leave now (not on the hit tick: walking away takes ticks)
+        if food.is_none() && danger(all_max) && !atk.is_empty() {
+            let why = format!("out of food at hp {hp} with {} attacker(s), max {all_max}", atk.len());
+            self.flee_reason = Some(why.clone());
+            return Tick::Flee(why);
+        }
+        if !(timed || fallback) { return Tick::Idle; }
+        match food {
+            Some((o, slot, _)) if ready => {
+                out.op_held1(o, slot);
+                self.ate = Some(now + 1);
+                self.eaten += 1;
+                Tick::Ate
+            }
+            Some(_) => Tick::Idle,
+            None if !atk.is_empty() => {
+                let why = format!("out of food at hp {hp} with {} attacker(s), max {all_max}", atk.len());
+                self.flee_reason = Some(why.clone());
+                Tick::Flee(why)
+            }
+            None => Tick::Idle,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fire_giant_is_eleven_every_five() {
+        let pk = std::fs::read_to_string("/home/mvb/rsarmy/server/content/pack/npc.pack").ok();
+        let id = pk.as_deref().and_then(|s| s.lines().find_map(|l| l.strip_suffix("=firegiant").and_then(|k| k.parse::<u16>().ok())));
+        if let Some(id) = id { assert_eq!(combat().get(&id), Some(&(11, 5))); }
+        assert!(combat().len() > 400);
+    }
+
+    #[test]
+    fn opt_in_and_supply_order() {
+        let n = need("waterfall", 5).unwrap();
+        assert!(need("cook", 1).is_none());
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((3222, 3218, 0));
+        assert!(matches!(supply(&w, &n), Some(Do::Withdraw { .. })), "look in the bank first");
+        w.bank_seen = true;
+        assert!(matches!(supply(&w, &n), Some(Do::Kill { npc: COW, .. })), "empty bank: beef from the cows");
+        w.inv.slots[0] = Some((RAW_BEEF, 1));
+        assert!(matches!(supply(&w, &n), Some(Do::UseOnLocAll { loc: RANGE, .. })), "cook it");
+        for i in 0..10 { w.inv.slots[i] = Some((2142, 1)); }
+        assert!(supply(&w, &n).is_none(), "carrying enough");
+    }
+
+    fn giant_world(hp: u8, frames: u64, food: bool) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        if food { w.inv.slots[0] = Some((333, 1)); }
+        w.me.pos = Some((2580, 9870, 0));
+        w.pid = Some(7);
+        w.stats.insert(3, (0, hp));
+        w.frames = frames;
+        let fg = combat().iter().find(|(_, v)| **v == (11, 5)).map(|(k, _)| *k).unwrap_or(1);
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 40, ntype: fg, x: 2581, z: 9870, anim: 0, anim_n: 0, face: 7 + FACE_PLAYER });
+        w
+    }
+
+    #[test]
+    fn low_hp_eats_every_cooldown_and_lands_before_the_hit() {
+        let mut e = Eater::default();
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        // a hit on frame 10 takes us to 9 (≤ the giant's 11): eat at once (read on 11), the next hit is predicted on 15
+        assert_eq!(e.tick(&giant_world(30, 9, true), &mut out), Tick::Idle);
+        assert_eq!(e.tick(&giant_world(9, 10, true), &mut out), Tick::Ate);
+        // eat_delay: the next eat is accepted 3 ticks after the last (read on 11 → 14): sent on 13, read on 14, before 15
+        assert_eq!(e.tick(&giant_world(9, 11, true), &mut out), Tick::Idle);
+        assert_eq!(e.tick(&giant_world(9, 12, true), &mut out), Tick::Idle);
+        assert_eq!(e.tick(&giant_world(9, 13, true), &mut out), Tick::Ate);
+        assert_eq!(e.eaten, 2);
+    }
+
+    #[test]
+    fn healthy_bots_dont_eat_and_starving_bots_flee() {
+        let mut e = Eater::default();
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        e.tick(&giant_world(38, 9, true), &mut out);
+        assert_eq!(e.tick(&giant_world(30, 10, true), &mut out), Tick::Idle, "30 > 11: no eat (it would delay our attack)");
+        let mut e = Eater::default();
+        e.tick(&giant_world(20, 9, false), &mut out);
+        assert!(matches!(e.tick(&giant_world(8, 10, false), &mut out), Tick::Flee(_)), "no food, 8 ≤ 11: leave");
+    }
+}
