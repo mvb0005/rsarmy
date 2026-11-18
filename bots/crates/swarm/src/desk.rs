@@ -73,6 +73,10 @@ pub struct DeskState {
     trace: Vec<(u64, Option<u16>)>,
     /// bumped at every pick: a partner re-picked before it saw the last turn end starts its turn afresh
     pub pick_id: u64,
+    /// the owner's message seq at the pick: "Accepted trade." after it is the server's word that the trade completed
+    msg_pick: u64,
+    /// TEMP debug (2026-11-17): the owner's view each think of the current trade, logged on done/fail
+    dbg: Vec<String>, dbg_seq: u64,
     /// trades done, and items moved
     pub done: u64, pub moved: u64,
     /// per-trade ticks, newest last: (partner, items, total ticks)
@@ -173,7 +177,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 d.current = Some(n); d.load = load; d.before = before; d.picked = Some(Instant::now()); d.progress = d.picked;
                 d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None;
                 // a request heard before this pick is not this turn's (answering it would be a second op)
-                d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)];
+                d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq; d.dbg.clear(); d.dbg_seq = w.msg_seq;
                 *ctl = DeskCtl::default();
                 active = Some(*spec);
                 break 'pick;
@@ -187,7 +191,20 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     // success: the load moved
     let now_c = counts(w, &d.load);
     let moved: u32 = d.load.iter().zip(now_c.iter().zip(&d.before)).map(|((_, _), (n, b))| n.abs_diff(*b)).sum();
-    let done = !open && d.load.iter().zip(now_c.iter().zip(&d.before)).all(|((_, want), (n, b))| match spec.flow {
+    // TEMP debug: what the owner sees each think (interfaces, the load's counts, new messages)
+    {
+        let msgs: Vec<String> = w.recent.iter().filter(|(q, _)| *q > d.dbg_seq).map(|(_, m)| m.clone()).collect();
+        d.dbg_seq = w.msg_seq;
+        let line = format!("f{} main {:?} side {:?} chat {:?} inv {:?} mine {:?} other {:?}{}", w.frames.saturating_sub(d.f_pick), w.main_if, w.side_if, w.chat, now_c,
+            d.load.iter().map(|(o, _)| w.trade_mine.count(*o)).collect::<Vec<_>>(), d.load.iter().map(|(o, _)| w.trade_other.count(*o)).collect::<Vec<_>>(),
+            if msgs.is_empty() { String::new() } else { format!(" msgs {msgs:?}") });
+        if d.dbg.last().is_none_or(|l| l.split_once(' ').map(|x| x.1) != line.split_once(' ').map(|x| x.1)) && d.dbg.len() < 30 { d.dbg.push(line); }
+    }
+    // done = the load moved AND the server said "Accepted trade." since the pick: a declined trade's window closes a
+    // tick before the offered items come back, and the delta alone read that gap as a success (2026-11-17: a buyer
+    // "paid" 8 times, and the returned coins then booked as a deposit on the next pick)
+    let accepted = w.msg_since(d.msg_pick, "Accepted trade");
+    let done = !open && accepted && d.load.iter().zip(now_c.iter().zip(&d.before)).all(|((_, want), (n, b))| match spec.flow {
         Flow::ToOwner => if *want == 0 { n > b } else { *n >= b + want },
         Flow::ToPartner => if *want == 0 { *n == 0 && *b > 0 } else { n + want <= *b },
     });
@@ -201,8 +218,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         d.done += 1; d.moved += moved as u64; d.fails_row = 0; d.partner_fails.remove(&partner);
         d.rates.push_back((partner.clone(), moved, f.saturating_sub(d.f_pick))); if d.rates.len() > 100 { d.rates.pop_front(); }
         d.current = None; d.load.clear();
+        let dbg = std::mem::take(&mut d.dbg);
         *ctl = DeskCtl::default();
         s.event(line);
+        if spec.name != "qm_iron" || d_dbg_all() { for l in dbg { s.event(format!("desk {} dbg {partner}: {l}", spec.name)); } }
         return false;
     }
     // a window with this partner closed without the load: give the inventory 2 s to catch up, then it failed
@@ -218,8 +237,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
             else { d.queue.push_back(partner.clone()); }
             if desk_fails >= 5 { d.fails_row = 0; d.queue.clear(); }
+            let dbg = std::mem::take(&mut state(&mut s, spec).dbg);
             s.event(format!("desk {}: trade with {partner} closed without the load ({pf} in a row{}{})", spec.name,
                 if pf >= 3 { "; benched 60 s" } else { "" }, if desk_fails >= 5 { "; 5 desk-wide: desk reset" } else { "" }));
+            for l in dbg { s.event(format!("desk {} dbg {partner}: {l}", spec.name)); }
             *ctl = DeskCtl::default();
             return false;
         }
@@ -273,6 +294,9 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     }
     true
 }
+
+/// TEMP debug: log every desk's per-think trace (not just the coin desks)
+fn d_dbg_all() -> bool { true }
 
 fn d_holds(l: &Live, load: &Load) -> bool { load.iter().any(|(o, _)| l.inv.iter().any(|(x, n)| x == o && *n > 0)) }
 
@@ -334,6 +358,8 @@ mod tests {
         Arc::new(Mutex::new(s))
     }
     fn owner_world(n: u32) -> World { let mut w = World::default(); w.me.pos = Some((3200, 3200, 0)); w.inv.slots = vec![Some((441, n))]; w }
+    /// the owner after the server's "Accepted trade." (the only proof a trade completed)
+    fn accepted(n: u32) -> World { let mut w = owner_world(n); w.msg_seq = 1; w.recent.push_back((1, "Accepted trade.".into())); w }
     fn give300(_: &Shared, _: &DeskSpec, _: &str) -> Option<Load> { Some(vec![(441, 300)]) }
 
     /// the owner picks a queued partner standing at the desk, and the trade is done only when the load left it
@@ -346,8 +372,10 @@ mod tests {
         assert_eq!(current(&sh, &sp).as_deref(), Some("P"));
         // the window closed but nothing moved: not done (a failure once 2 s pass)
         assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
-        // 300 notes left us: done
-        assert!(!owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
+        // 300 notes gone but no "Accepted trade." (a declined trade's items come back a tick late): not done
+        assert!(owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
+        // 300 notes left us and the server accepted the trade: done
+        assert!(!owner_tick("Q", &[&sp], &accepted(200), &mut out, &sh, &mut ctl, &give300));
         let s = sh.lock().unwrap(); let d = &s.desks["test"];
         assert!(d.current.is_none()); assert_eq!((d.done, d.moved), (1, 300));
     }
@@ -361,7 +389,7 @@ mod tests {
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
         assert!(owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
         assert_eq!(sh.lock().unwrap().desks["test"].load, vec![(441, 200)]);
-        assert!(!owner_tick("Q", &[&sp], &owner_world(0), &mut out, &sh, &mut ctl, &give300));
+        assert!(!owner_tick("Q", &[&sp], &accepted(0), &mut out, &sh, &mut ctl, &give300));
         assert_eq!(sh.lock().unwrap().desks["test"].done, 1);
     }
 
@@ -398,7 +426,8 @@ mod tests {
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
         let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(441, 0)]) };
         assert!(owner_tick("Q", &[&sp], &owner_world(10), &mut out, &sh, &mut ctl, &any));
-        assert!(!owner_tick("Q", &[&sp], &owner_world(60), &mut out, &sh, &mut ctl, &any));
+        assert!(owner_tick("Q", &[&sp], &owner_world(60), &mut out, &sh, &mut ctl, &any), "coins came back from a declined trade: not a deposit");
+        assert!(!owner_tick("Q", &[&sp], &accepted(60), &mut out, &sh, &mut ctl, &any));
         assert_eq!(sh.lock().unwrap().desks["test"].moved, 50);
     }
 }
