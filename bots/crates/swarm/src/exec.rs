@@ -143,6 +143,8 @@ struct St {
     clicked: Option<(u16, i32, i32)>,
     /// OpNpc: the box we dismissed (World keeps `chat` until the caller clears it, so it would look open forever)
     chat_cleared: Option<u16>,
+    /// TakeObj: how many of the obj we held when it started (one pickup ends the action)
+    inv0: Option<u32>,
     /// link metrics: our frame clock when this action started, and whether its first packet was recorded
     start_f: u64,
     handoff_f: Option<u64>,
@@ -449,10 +451,16 @@ impl Exec {
                 }
             }
             Action::TakeObj { x, z, obj, timeout } => {
-                if !w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| o == obj)) { Status::Done }
+                // done when the tile has none left, or when one landed in our inventory: a take picks up one item, and a
+                // Digger's dropped ore is a pile of them on one tile. Waiting for the tile to empty re-clicked every 3 s
+                // and timed out after a few (smiths: 455 take failures in 20 min, 2026-11-17)
+                let have = w.inv.count(*obj);
+                let had = *self.st.inv0.get_or_insert(have);
+                if have > had || !w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| o == obj)) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("take {obj} at {x},{z}: timed out at {:?}", w.pos())); }
                 else {
-                    if since_send >= Duration::from_secs(3) && still >= Duration::from_millis(1200) { out.take_obj(*x, *z, *obj); self.st.last_send = Some(now); }
+                    // on or next to the pile already (picking it up one by one): no stillness wait
+                    if since_send >= Duration::from_secs(3) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) { out.take_obj(*x, *z, *obj); self.st.last_send = Some(now); }
                     Status::Running
                 }
             }
