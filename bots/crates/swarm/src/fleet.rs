@@ -1570,7 +1570,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     };
     if m.job == Job::Treasurer && at_treasury && !exec.busy() { at_desk = true; }
     else if coin_role.is_some() && !exec.busy() { at_desk = true; }
-    else if !in_trade(w) { for d in [&cin, &cout] { if crate::desk::in_line(sh, d, name) { crate::desk::leave(sh, d, name); } } }
+    else if !in_trade(w) { for d in [&cin, &cout] { if crate::desk::in_line(sh, d, name) {
+        // TEMP live: who leaves a coin line, and why
+        sh.lock().unwrap().event(format!("desk {} live LEAVE {name}: coins {} at_treasury {at_treasury} main {:?} busy {} label {}", d.name, w.inv.count(COINS), w.main_if, exec.busy(), exec.label()));
+        crate::desk::leave(sh, d, name);
+    } } }
     // a smelter with nothing to smelt, at the Quartermaster while it has notes to give: the iron desk (swarm::desk)
     if m.job == Job::Smith {
         let spec = qm_iron_desk();

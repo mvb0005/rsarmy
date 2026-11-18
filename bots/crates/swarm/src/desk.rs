@@ -338,9 +338,11 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 Flow::ToOwner => other_has(w, &load) && w.trade_mine.used() == 0,
             };
             // (any offer change resets both accepts: re-accept every 3 s while the window is up)
-            if ready && ctl.acc_main.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADEMAIN_ACCEPT); ctl.acc_main = Some(Instant::now()); }
+            if ready && ctl.acc_main.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADEMAIN_ACCEPT); ctl.acc_main = Some(Instant::now());
+                sh.lock().unwrap().event(format!("desk {} live {owner} ACCEPT main (partner {partner})", spec.name)); }
         }
-        Some(IF_TRADECONFIRM) => { if ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now()); } }
+        Some(IF_TRADECONFIRM) => { if ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now());
+            sh.lock().unwrap().event(format!("desk {} live {owner} ACCEPT confirm (partner {partner})", spec.name)); } }
         _ => {
             ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None;
             let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
