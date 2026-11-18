@@ -172,6 +172,12 @@ pub enum Do {
     // added for demon: attack `npc` near `at` until the fight opens a chat (Delrith at 0 hp: the incantation menu), then
     // click through picking `choices`
     Fight { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
+    // added for waterfall
+    /// take a worn item off (the bank rule then banks it if the quest doesn't keep it)
+    Unwield { obj: u16 },
+    // added for waterfall
+    /// buy from `npc`'s shop (op3 Trade, shop `slot`) until we carry at least `n` of `obj`
+    BuyN { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize, n: u32 },
     Done,
 }
 
@@ -227,6 +233,7 @@ pub struct Quest {
 pub mod haunted;
 pub mod romeojuliet;
 pub mod role;
+pub mod waterfall;
 pub mod cook;
 pub mod hetty;
 pub mod runemysteries;
@@ -256,6 +263,7 @@ pub const QUESTS: &[Quest] = &[
     prince::QUEST,
     gobdip::QUEST,
     demon::QUEST,
+    waterfall::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -303,7 +311,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     run.stage = Some(stage);
     let d = (run.quest.step)(stage, w);
     run.last = Some(d.clone());
-    let keep = keep_items(run.quest.id);
+    // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
+    let keep = if run.quest.id == "waterfall" { waterfall::keep(stage) } else { keep_items(run.quest.id) };
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
         // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left
@@ -509,6 +518,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        // added for waterfall
+        Do::Unwield { obj } => Plan::Act(vec![Action::Unwield { obj, until: Cond::Has(obj), timeout: 15 }]),
+        // added for waterfall
+        Do::BuyN { npc, at, obj, slot, n } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", q.title)) };
+            v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::AtLeast(obj, n), timeout: 90 });
+            Plan::Act(v)
+        }
         // added for hunt
         Do::OpHeld { obj, at, r, done } => {
             let mut v = match at { Some(a) => { let Some(v) = go(run, w, rt, a, r) else { return Plan::Stuck(format!("{}: no way to {a:?}", q.title)) }; v } None => vec![] };
@@ -552,6 +569,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         ],
         "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, hunt::WHITE_APRON, crate::ids::COINS],
         "demon" => demon::KEEP,
+        "waterfall" => waterfall::keep(4),
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],

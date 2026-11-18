@@ -12,6 +12,8 @@ use crate::world::{Region, World};
 pub enum Cond {
     Has(u16),
     Worn(u16),
+    /// at least n of this obj in the inventory (a shop run for several runes; added for waterfall)
+    AtLeast(u16, u32),
     Lacks(u16),
     InvFull,
     /// at most n free inventory slots
@@ -46,6 +48,7 @@ impl Cond {
         match self {
             Cond::Has(o) => w.has(*o),
             Cond::Worn(o) => w.worn.count(*o) > 0,
+            Cond::AtLeast(o, n) => w.inv.count(*o) >= *n,
             Cond::Lacks(o) => !w.has(*o),
             Cond::InvFull => w.free_slots() == 0,
             Cond::FreeAtMost(n) => w.free_slots() <= *n,
@@ -110,6 +113,9 @@ pub enum Action {
     OpHeld { obj: u16, until: Cond, timeout: u64 },
     /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
     Wield { obj: u16, until: Cond, timeout: u64 },
+    /// take a worn item off (op1 on wornitems:wear, its wear slot); resent every 3 s until `until` (added for waterfall:
+    /// Glarial's tomb refuses anyone carrying or wearing weapons or armour)
+    Unwield { obj: u16, until: Cond, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +138,7 @@ impl Action {
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::OpHeld { .. } => "op_held",
-            Action::Wield { .. } => "wield",
+            Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
         }
     }
     pub fn label(&self) -> String {
@@ -160,6 +166,7 @@ impl Action {
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
             Action::OpHeld { obj, .. } => format!("op1 held {obj}"),
             Action::Wield { obj, .. } => format!("wield {obj}"),
+            Action::Unwield { obj, .. } => format!("unwield {obj}"),
         }
     }
 }
@@ -331,7 +338,7 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } => *timeout,
+            | Action::UseOnHeld { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -564,6 +571,20 @@ impl Exec {
                         match w.inv.first_slot(*obj) {
                             Some(slot) => { out.wield_slot(*obj, slot); self.st.last_send = Some(now); }
                             None => return self.fail(format!("wield {obj}: not in inventory")),
+                        }
+                    }
+                    Status::Running
+                }
+            }
+            Action::Unwield { obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("unwield {obj}: timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) {
+                        match w.worn.slots.iter().position(|s| matches!(s, Some((o, _)) if o == obj)) {
+                            Some(slot) if w.free_slots() > 0 => { out.inv_button(1, *obj, slot, crate::ids::COM_WORN); self.st.last_send = Some(now); }
+                            Some(_) => return self.fail(format!("unwield {obj}: inventory full")),
+                            None => return Status::Done,
                         }
                     }
                     Status::Running

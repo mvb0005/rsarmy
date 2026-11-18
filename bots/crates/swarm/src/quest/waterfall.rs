@@ -1,0 +1,343 @@
+//! Waterfall Quest (questlist:waterfall). Content: scripts/quests/quest_waterfall/scripts/*.rs2 (quest_waterfall,
+//! almera, hudon, hadley, golrie, baxtorian_book, waterfall_pillars). Reward: 13,750 Attack and Strength xp each.
+//!
+//! Flow: Almera → the raft to Hudon's island (Hudon talks on landing) → swim off the island (washed downstream) → the
+//! Book on Baxtorian upstairs in Hadley's tourist centre, read it → Golrie's key (a crate in the Tree Gnome Village
+//! dungeon) → the key on Golrie's gate, talk to him for Glarial's pebble → out of the gate → the pebble on Glarial's
+//! tombstone with no weapons, armour or runes carried or worn → in the tomb: the chest (Glarial's amulet) and the coffin
+//! (the urn) → 6 air, 6 earth and 6 water runes (Betty, Port Sarim) and a rope (Ned, Draynor) → raft, rope on the
+//! rock, rope on the tree, the ledge door (needs the amulet) → the waterfall dungeon: Baxtorian's key (crate), the key on
+//! the two doors → the puzzle room: one of each rune on each of the six pillars, the amulet on the statue (the floor
+//! rises) → the urn on the chalice.
+//!
+//! Pockets and their exits (anything we enter must have a way out; web walking models none of these):
+//! - Hudon's island (reached by raft): swim at the rock, washed downstream to `FAIL` (2527,3413).
+//! - the rock and the ledge: the overhanging tree's op1 ("You slip") also washes us to `FAIL` (8 damage).
+//! - the waterfall dungeon: Baxtorian's door (2575,9861) back to the ledge.
+//! - Golrie's room: the gate's op1 from inside lets us out.
+//! - Glarial's tomb: web walking knows its ladder.
+use super::{Do, Done, Link, LocOp, Quest, Until};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "waterfall", step };
+
+// npcs (pack/npc.pack) and their map spawns
+pub const ALMERA: u16 = 304;
+pub const HUDON: u16 = 305;
+pub const GOLRIE: u16 = 306;
+pub const AT_ALMERA: (u8, i32, i32) = (0, 2522, 3498);
+pub const AT_HUDON: (u8, i32, i32) = (0, 2511, 3484);
+pub const AT_GOLRIE: (u8, i32, i32) = (0, 2515, 9581);
+// objs (pack/obj.pack)
+pub const BOOK: u16 = 292;
+pub const GOLRIE_KEY: u16 = 293;
+pub const PEBBLE: u16 = 294;
+pub const AMULET: u16 = 295;
+pub const URN: u16 = 296;
+pub const BAX_KEY: u16 = 298;
+pub const ROPE: u16 = 954;
+pub const AIR: u16 = 556;
+pub const EARTH: u16 = 557;
+pub const WATER: u16 = 555;
+pub const COINS: u16 = crate::ids::COINS;
+// locs (pack/loc.pack) at their map tiles
+const RAFT: u16 = 1987;
+const AT_RAFT: (i32, i32) = (2509, 3493);
+const ROCK: u16 = 1996;
+const AT_ROCK: (i32, i32) = (2512, 3468);
+const TREE: u16 = 2020;
+const AT_TREE: (i32, i32) = (2512, 3465);
+const LEDGE_DOOR: u16 = 2010;
+const AT_LEDGE_DOOR: (i32, i32) = (2511, 3464);
+const BAX_DOOR: u16 = 2000; // dungeon → ledge
+const AT_BAX_DOOR: (i32, i32) = (2575, 9861);
+const BOOKCASE: u16 = 1989;
+const AT_BOOKCASE: (u8, i32, i32) = (1, 2520, 3426);
+const GOLRIE_CRATE: u16 = 1990;
+const AT_GOLRIE_CRATE: (u8, i32, i32) = (0, 2548, 9565);
+const GOLRIE_GATE: u16 = 1991;
+const AT_GOLRIE_GATE: (i32, i32) = (2515, 9575); // wall on the tile's north edge: Golrie's room is north of it
+const TOMBSTONE: u16 = 1992;
+const AT_TOMBSTONE: (u8, i32, i32) = (0, 2558, 3444);
+const COFFIN: u16 = 1993;
+const AT_COFFIN: (u8, i32, i32) = (0, 2542, 9811);
+const CHEST_SHUT: u16 = 1994;
+const CHEST_OPEN: u16 = 1995;
+const AT_CHEST: (u8, i32, i32) = (0, 2530, 9844);
+const BAX_CRATE: u16 = 1999;
+const AT_BAX_CRATE: (u8, i32, i32) = (0, 2589, 9888);
+const KEY_DOOR: u16 = 2002;
+const AT_SOUTH_DOOR: (i32, i32) = (2568, 9893);
+const AT_PUZZLE_DOOR: (i32, i32) = (2566, 9901);
+const PILLAR: u16 = 2004;
+const STATUE: u16 = 2006;
+const AT_STATUE: (i32, i32) = (2565, 9916);
+const CHALICE: u16 = 2014;
+const AT_CHALICE: (i32, i32) = (2603, 9910);
+/// where the river washes us (^waterfall_fail_coord 0_39_53_31_21)
+pub const FAIL: (i32, i32) = (2527, 3413);
+/// Ned (Draynor): a rope for 15 coins (prince.rs)
+const NED: u16 = super::prince::NED;
+const AT_NED: (u8, i32, i32) = super::prince::AT_NED;
+/// Betty's magic shop (Port Sarim, port_sarim.inv magicshop): water stock2, air stock3, earth stock4 → shop slots 1-3
+const BETTY: u16 = super::hetty::BETTY;
+const AT_BETTY: (u8, i32, i32) = super::hetty::AT_BETTY;
+const SLOT_WATER: usize = 1;
+const SLOT_AIR: usize = 2;
+const SLOT_EARTH: usize = 3;
+/// coins for the boat fares west (≈60 each way), 18 runes and a rope
+const COINS_NEEDED: u32 = 400;
+
+fn pos(w: &World) -> (u8, i32, i32) { w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 0, 0)) }
+fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
+    let (l, x, z) = pos(w);
+    l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z)
+}
+/// Hudon's island (the raft lands at 2512,3481; the rope can only be thrown from 2510-2514,3476-3481)
+pub fn on_island(w: &World) -> bool { within(w, 0, 2506, 2518, 3474, 3490) }
+/// the rock in the river after the rope crossing (2513,3468), short of the tree
+pub fn at_rock(w: &World) -> bool { within(w, 0, 2510, 2516, 3466, 3471) }
+/// the ledge under the overhanging tree (the tree's rope drops us at 2511,3463)
+pub fn on_ledge(w: &World) -> bool { within(w, 0, 2508, 2514, 3460, 3464) }
+/// the waterfall dungeon (Baxtorian's home), puzzle and raised rooms included
+pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9850, 9925) }
+pub fn in_puzzle_room(w: &World) -> bool { within(w, 0, 2558, 2573, 9902, 9918) }
+pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9902, 9918) }
+/// between the two key doors (north of the south door, south of the puzzle door)
+fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
+/// Golrie's locked room (north of his gate)
+pub fn in_golrie_room(w: &World) -> bool { within(w, 0, 2508, 2522, 9576, 9590) }
+/// Glarial's tomb (the tombstone's ladder lands at 2554,9844; the coffin is at 2542,9811)
+pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2566, 9800, 9852) }
+
+/// The way out of a waterfall pocket, for a Steel on any other quest (quest::role) or this quest's own steps.
+pub fn escape(w: &World) -> Option<Do> {
+    if on_island(w) { return Some(swim_off()); }
+    if at_rock(w) || on_ledge(w) { return Some(slip_off()); }
+    if in_golrie_room(w) { return Some(golrie_out()); }
+    if in_dungeon(w) && !in_puzzle_room(w) && !in_raised_room(w) && !between_doors(w) {
+        return Some(Do::Locs { at: (0, AT_BAX_DOOR.0, AT_BAX_DOOR.1 + 1), r: 3, steps: &[LocOp { loc: BAX_DOOR, x: AT_BAX_DOOR.0, z: AT_BAX_DOOR.1, op: 1, done: Done::Near(2511, 3463, 2) }] });
+    }
+    None
+}
+
+/// `escape` as executor actions (quest::role runs it whatever quest the bot is on)
+pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    use crate::exec::Action;
+    Some(match escape(w)? {
+        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
+        _ => return None,
+    })
+}
+
+fn swim_off() -> Do {
+    // op1 on the rock from the island: "the current is too strong" → washed to FAIL (aploc1 crossing_rock)
+    Do::Locs { at: (0, 2512, 3479), r: 2, steps: &[LocOp { loc: ROCK, x: AT_ROCK.0, z: AT_ROCK.1, op: 1, done: Done::Near(FAIL.0, FAIL.1, 3) }] }
+}
+fn slip_off() -> Do {
+    // op1 on the overhanging tree: "You slip and tumble over the water fall." → FAIL, 8 damage
+    Do::Locs { at: (0, 2512, 3466), r: 3, steps: &[LocOp { loc: TREE, x: AT_TREE.0, z: AT_TREE.1, op: 1, done: Done::Near(FAIL.0, FAIL.1, 3) }] }
+}
+fn golrie_out() -> Do {
+    // from inside the gate's op1 just opens it and walks us out (waterfall_golrie_door, not outside)
+    Do::Locs { at: (0, AT_GOLRIE_GATE.0, AT_GOLRIE_GATE.1 + 1), r: 3, steps: &[LocOp { loc: GOLRIE_GATE, x: AT_GOLRIE_GATE.0, z: AT_GOLRIE_GATE.1, op: 1, done: Done::Near(AT_GOLRIE_GATE.0, AT_GOLRIE_GATE.1, 0) }] }
+}
+fn raft() -> Do {
+    Do::Locs { at: (0, AT_RAFT.0 + 1, AT_RAFT.1), r: 2, steps: &[LocOp { loc: RAFT, x: AT_RAFT.0, z: AT_RAFT.1, op: 1, done: Done::Near(2512, 3481, 3) }] }
+}
+
+/// What the bank-first rule may keep at each stage: the tomb refuses runes (and weapons, armour), so runes only after it.
+pub fn keep(stage: usize) -> &'static [u16] {
+    match stage {
+        0..=2 => &[COINS, BOOK],
+        3 => &[COINS, BOOK, GOLRIE_KEY, PEBBLE],
+        _ => &[COINS, PEBBLE, AMULET, URN, ROPE, AIR, EARTH, WATER, BAX_KEY],
+    }
+}
+
+/// coins for the trip west and the shopping, from the bank (while not in a pocket)
+fn coins(w: &World) -> Option<Do> {
+    if in_dungeon(w) || in_golrie_room(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) { return None; }
+    let bank_empty = w.bank_seen && w.bank.count(COINS) == 0;
+    (w.inv.count(COINS) < COINS_NEEDED && !bank_empty).then_some(Do::Withdraw { obj: COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR })
+}
+
+/// Stages (quests.json index = the varp's order): 0 not started, 1 started, 2 spoken to Hudon, 3 read the book,
+/// 4 entered the tomb, 5 entered the waterfall, 6 entered the puzzle room (its journal line repeats 5's, so 5 and 6
+/// are told apart by where we stand), 7 placed the amulet, 8 complete.
+fn step(stage: usize, w: &World) -> Do {
+    let has = |o| w.has(o);
+    if stage < 8 { if let Some(d) = coins(w) { return d; } }
+    match stage {
+        0 => Do::Talk { npc: ALMERA, at: AT_ALMERA, choices: &["How can I help?"] },
+        // the raft lands us by Hudon, who talks at once (or talk to him from the island)
+        1 if on_island(w) => Do::Talk { npc: HUDON, at: AT_HUDON, choices: &[] },
+        1 => raft(),
+        2 if on_island(w) => swim_off(),
+        2 if !has(BOOK) => Do::OpLoc { loc: BOOKCASE, op: 1, at: AT_BOOKCASE, gets: Some(BOOK) },
+        2 => Do::OpHeld { obj: BOOK, at: None, r: 0, done: Done::Msg("The book is old") },
+        3 => pebble_and_tomb(w),
+        4 => tomb(w),
+        5 | 6 => dungeon(w),
+        7 if in_raised_room(w) => Do::UseOnLocAt { obj: URN, loc: CHALICE, x: AT_CHALICE.0, z: AT_CHALICE.1, at: (0, AT_CHALICE.0, AT_CHALICE.1 + 1), r: 1, done: Done::Msg("Treasure of Baxtorian") },
+        // washed out after the floor rose: back in; the key on the puzzle door now lifts us to the raised room
+        7 => dungeon(w),
+        _ => Do::Done,
+    }
+}
+
+fn pebble_and_tomb(w: &World) -> Do {
+    let has = |o| w.has(o);
+    if on_island(w) { return swim_off(); }
+    if !has(PEBBLE) {
+        if in_golrie_room(w) { return Do::Talk { npc: GOLRIE, at: AT_GOLRIE, choices: &[] }; }
+        if !has(GOLRIE_KEY) { return Do::OpLoc { loc: GOLRIE_CRATE, op: 1, at: AT_GOLRIE_CRATE, gets: Some(GOLRIE_KEY) }; }
+        return Do::UseOnLocAt { obj: GOLRIE_KEY, loc: GOLRIE_GATE, x: AT_GOLRIE_GATE.0, z: AT_GOLRIE_GATE.1, at: (0, AT_GOLRIE_GATE.0, AT_GOLRIE_GATE.1), r: 0, done: Done::Msg("walk through") };
+    }
+    if in_golrie_room(w) { return golrie_out(); }
+    // the tomb refuses anyone wearing weapons or armour (waterfall_can_enter_glarials_tomb); the bank rule takes them
+    // (and any runes) out of the inventory once they're off
+    if let Some((o, _)) = w.worn.slots.iter().flatten().next() { return Do::Unwield { obj: *o }; }
+    Do::UseOnLocAt { obj: PEBBLE, loc: TOMBSTONE, x: AT_TOMBSTONE.1, z: AT_TOMBSTONE.2, at: AT_TOMBSTONE, r: 1, done: Done::Msg("You climb down") }
+}
+
+fn tomb(w: &World) -> Do {
+    let has = |o| w.has(o);
+    if !has(AMULET) {
+        // the chest opens silently: alternate opening the shut one and searching the open one (another bot may have
+        // left it open), like the garlic cupboard
+        if (w.frames / 40) % 2 == 0 { return Do::OpLocOnce { loc: CHEST_SHUT, op: 1, at: AT_CHEST, timeout: 4 }; }
+        return Do::OpLoc { loc: CHEST_OPEN, op: 1, at: AT_CHEST, gets: Some(AMULET) };
+    }
+    if !has(URN) { return Do::OpLoc { loc: COFFIN, op: 1, at: AT_COFFIN, gets: Some(URN) }; }
+    into_waterfall(w)
+}
+
+/// From anywhere outside the dungeon with the amulet and the urn: rope and runes, then raft → rock → tree → ledge door.
+fn into_waterfall(w: &World) -> Do {
+    let has = |o| w.has(o);
+    if on_ledge(w) {
+        return Do::Locs { at: (0, 2511, 3463), r: 1, steps: &[LocOp { loc: LEDGE_DOOR, x: AT_LEDGE_DOOR.0, z: AT_LEDGE_DOOR.1, op: 1, done: Done::Near(2575, 9861, 3) }] };
+    }
+    if at_rock(w) {
+        return Do::UseOnLocAt { obj: ROPE, loc: TREE, x: AT_TREE.0, z: AT_TREE.1, at: (0, 2513, 3468), r: 1, done: Done::Near(2511, 3463, 1) };
+    }
+    if on_island(w) {
+        if !has(ROPE) { return swim_off(); }
+        return Do::UseOnLocAt { obj: ROPE, loc: ROCK, x: AT_ROCK.0, z: AT_ROCK.1, at: (0, 2512, 3479), r: 1, done: Done::Near(2513, 3468, 1) };
+    }
+    if !has(ROPE) { return Do::Talk { npc: NED, at: AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] }; }
+    for (rune, slot) in [(AIR, SLOT_AIR), (EARTH, SLOT_EARTH), (WATER, SLOT_WATER)] {
+        if w.inv.count(rune) < 6 { return Do::BuyN { npc: BETTY, at: AT_BETTY, obj: rune, slot, n: 6 }; }
+    }
+    raft()
+}
+
+const PILLARS: [(i32, i32); 6] = [(2562, 9910), (2562, 9912), (2562, 9914), (2569, 9910), (2569, 9912), (2569, 9914)];
+/// one of each rune on each pillar (18 uses; "You remember putting that type of rune there." for one already placed,
+/// so both answers end a link: both mention a rune)
+const RUNE_LINKS: [Link; 18] = {
+    let mut l = [Link::UseOnLoc { obj: AIR, loc: PILLAR, at: (0, 2562, 9910), until: Until::Msg("rune") }; 18];
+    let runes = [AIR, EARTH, WATER];
+    let mut i = 0;
+    while i < 18 {
+        let (x, z) = PILLARS[i / 3];
+        l[i] = Link::UseOnLoc { obj: runes[i % 3], loc: PILLAR, at: (0, x, z), until: Until::Msg("rune") };
+        i += 1;
+    }
+    l
+};
+
+fn dungeon(w: &World) -> Do {
+    let has = |o| w.has(o);
+    if !in_dungeon(w) {
+        if !(has(AMULET) || w.worn.count(AMULET) > 0) || !has(URN) {
+            // lost the amulet or the urn (a death): back to the tomb for them (the tombstone needs the pebble again)
+            if !has(PEBBLE) { return Do::Done; }
+            return pebble_and_tomb(w);
+        }
+        return into_waterfall(w);
+    }
+    if in_raised_room(w) { return Do::UseOnLocAt { obj: URN, loc: CHALICE, x: AT_CHALICE.0, z: AT_CHALICE.1, at: (0, AT_CHALICE.0, AT_CHALICE.1 + 1), r: 1, done: Done::Msg("Treasure of Baxtorian") }; }
+    if in_puzzle_room(w) {
+        if !placed(w) { return Do::Chain(&RUNE_LINKS); }
+        return Do::UseOnLocAt { obj: AMULET, loc: STATUE, x: AT_STATUE.0, z: AT_STATUE.1, at: (0, AT_STATUE.0, AT_STATUE.1 - 1), r: 1, done: Done::Msg("ground raises") };
+    }
+    if !has(BAX_KEY) { return Do::OpLoc { loc: BAX_CRATE, op: 1, at: AT_BAX_CRATE, gets: Some(BAX_KEY) }; }
+    if between_doors(w) {
+        return Do::UseOnLocAt { obj: BAX_KEY, loc: KEY_DOOR, x: AT_PUZZLE_DOOR.0, z: AT_PUZZLE_DOOR.1, at: (0, AT_PUZZLE_DOOR.0, AT_PUZZLE_DOOR.1 - 1), r: 0, done: Done::Msg("walk through") };
+    }
+    Do::UseOnLocAt { obj: BAX_KEY, loc: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, at: (0, AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 - 1), r: 0, done: Done::Msg("walk through") }
+}
+
+/// All 18 runes placed: the pillar bits are server-side (%waterfall_golrie_and_puzzle), so we go by what we spent: none
+/// of the three runes left means all placed (a link for an already-placed pair spends nothing and ends on its message).
+fn placed(w: &World) -> bool { w.inv.count(AIR) == 0 && w.inv.count(EARTH) == 0 && w.inv.count(WATER) == 0 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: i32, z: i32, level: u8, items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
+        w.me.pos = Some((x, z, level));
+        w
+    }
+
+    #[test]
+    fn rune_links_cover_every_pillar_and_rune() {
+        let mut seen = std::collections::HashSet::new();
+        for l in RUNE_LINKS.iter() {
+            if let Link::UseOnLoc { obj, at, .. } = l { seen.insert((*obj, at.1, at.2)); }
+        }
+        assert_eq!(seen.len(), 18);
+    }
+
+    #[test]
+    fn waterfall_steps() {
+        let rich = [(COINS, 500)];
+        assert!(matches!(step(0, &at(2522, 3496, 0, &rich)), Do::Talk { npc: ALMERA, .. }));
+        assert!(matches!(step(0, &at(2522, 3496, 0, &[])), Do::Withdraw { obj: COINS, .. }), "coins for the trip first");
+        assert!(matches!(step(1, &at(2515, 3495, 0, &rich)), Do::Locs { .. }), "the raft");
+        assert!(matches!(step(1, &at(2512, 3481, 0, &[])), Do::Talk { npc: HUDON, .. }), "on the island: no coin trip");
+        assert!(matches!(step(2, &at(2512, 3481, 0, &[])), Do::Locs { .. }), "swim off the island");
+        assert!(matches!(step(2, &at(2525, 3420, 0, &rich)), Do::OpLoc { loc: BOOKCASE, .. }));
+        assert!(matches!(step(2, &at(2525, 3420, 0, &[(COINS, 500), (BOOK, 1)])), Do::OpHeld { obj: BOOK, .. }));
+        assert!(matches!(step(3, &at(2540, 9560, 0, &rich)), Do::OpLoc { loc: GOLRIE_CRATE, .. }));
+        assert!(matches!(step(3, &at(2540, 9560, 0, &[(COINS, 500), (GOLRIE_KEY, 1)])), Do::UseOnLocAt { loc: GOLRIE_GATE, .. }));
+        assert!(matches!(step(3, &at(2515, 9580, 0, &[(GOLRIE_KEY, 1)])), Do::Talk { npc: GOLRIE, .. }));
+        assert!(matches!(step(3, &at(2515, 9580, 0, &[(PEBBLE, 1)])), Do::Locs { .. }), "out of Golrie's room");
+        let mut armed = at(2555, 3440, 0, &[(COINS, 500), (PEBBLE, 1)]);
+        armed.worn.slots = vec![None; 14]; armed.worn.slots[3] = Some((1277, 1));
+        assert!(matches!(step(3, &armed), Do::Unwield { obj: 1277 }), "weapons off before the tomb");
+        assert!(matches!(step(3, &at(2555, 3440, 0, &[(COINS, 500), (PEBBLE, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, .. }));
+        assert!(matches!(step(4, &at(2540, 9811, 0, &[(AMULET, 1)])), Do::OpLoc { loc: COFFIN, .. }));
+        let full = [(COINS, 500), (AMULET, 1), (URN, 1)];
+        assert!(matches!(step(4, &at(2530, 3420, 0, &full)), Do::Talk { npc: NED, .. }), "a rope");
+        let roped = [(COINS, 500), (AMULET, 1), (URN, 1), (ROPE, 1)];
+        assert!(matches!(step(4, &at(2530, 3420, 0, &roped)), Do::BuyN { obj: AIR, .. }));
+        let ready = [(COINS, 500), (AMULET, 1), (URN, 1), (ROPE, 1), (AIR, 6), (EARTH, 6), (WATER, 6)];
+        assert!(matches!(step(4, &at(2530, 3420, 0, &ready)), Do::Locs { .. }), "the raft");
+        assert!(matches!(step(4, &at(2512, 3479, 0, &ready)), Do::UseOnLocAt { loc: ROCK, .. }));
+        assert!(matches!(step(4, &at(2513, 3468, 0, &ready)), Do::UseOnLocAt { loc: TREE, .. }));
+        assert!(matches!(step(4, &at(2511, 3463, 0, &ready)), Do::Locs { .. }), "the ledge door");
+        assert!(matches!(step(5, &at(2575, 9862, 0, &ready)), Do::OpLoc { loc: BAX_CRATE, .. }));
+        let keyed = [(AMULET, 1), (URN, 1), (ROPE, 1), (AIR, 6), (EARTH, 6), (WATER, 6), (BAX_KEY, 1)];
+        assert!(matches!(step(5, &at(2585, 9885, 0, &keyed)), Do::UseOnLocAt { loc: KEY_DOOR, x: 2568, .. }));
+        assert!(matches!(step(5, &at(2568, 9896, 0, &keyed)), Do::UseOnLocAt { loc: KEY_DOOR, x: 2566, .. }));
+        assert!(matches!(step(6, &at(2566, 9905, 0, &keyed)), Do::Chain(_)), "the pillars");
+        assert!(matches!(step(6, &at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: STATUE, .. }));
+        assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
+        assert_eq!(step(8, &World::default()), Do::Done);
+    }
+
+    #[test]
+    fn every_pocket_has_an_exit() {
+        for (x, z) in [(2512, 3481), (2513, 3468), (2511, 3463), (2515, 9580), (2580, 9870)] {
+            assert!(escape(&at(x, z, 0, &[])).is_some(), "{x},{z}");
+        }
+        assert!(escape(&at(3222, 3218, 0, &[])).is_none());
+    }
+}
