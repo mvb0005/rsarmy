@@ -62,6 +62,29 @@ pub fn cube_answer(w: &World) -> Option<usize> {
 }
 pub const LOC_MAZE_SHRINE: (u16, i32, i32) = (3634, 2911, 4575);
 pub const MAZE_STARTS: [(i32, i32); 4] = [(2891, 4597), (2933, 4597), (2933, 4555), (2891, 4555)];
+/// routes.json "_maze" (tools/gen-maze.mts): each maze tile's room (tiles joined by plain walking: rows[z - z0][x - x0],
+/// a char of MAZE_ROOM_CHARS), and per room the maze route and its waypoint in that room to resume from
+struct MazeMap { x0: i32, z0: i32, rows: Vec<Vec<u8>>, resume: Vec<(String, i32, i32)> }
+const MAZE_ROOM_CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+fn maze_map() -> Option<&'static MazeMap> {
+    static M: std::sync::OnceLock<Option<MazeMap>> = std::sync::OnceLock::new();
+    M.get_or_init(|| {
+        let t = ["bots/data/routes.json", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/routes.json")].iter().find_map(|p| std::fs::read_to_string(p).ok())?;
+        let v: serde_json::Value = serde_json::from_str(&t).ok()?;
+        let m = &v["_maze"];
+        Some(MazeMap { x0: m["x0"].as_i64()? as i32, z0: m["z0"].as_i64()? as i32,
+            rows: m["rows"].as_array()?.iter().map(|r| r.as_str().map(|s| s.as_bytes().to_vec())).collect::<Option<_>>()?,
+            resume: m["resume"].as_array()?.iter().map(|e| Some((e[0].as_str()?.to_string(), e[1].as_i64()? as i32, e[2].as_i64()? as i32))).collect::<Option<_>>()? })
+    }).as_ref()
+}
+/// Where to go on from (x, z) in the maze: the route, and its waypoint in our room to walk to first (a plain walk; the
+/// exact route then resumes on that tile). None off the table (or a routes.json without "_maze").
+pub fn maze_resume(x: i32, z: i32) -> Option<(&'static str, i32, i32)> {
+    let m = maze_map()?;
+    let c = *m.rows.get(usize::try_from(z - m.z0).ok()?)?.get(usize::try_from(x - m.x0).ok()?)?;
+    let (route, rx, rz) = m.resume.get(MAZE_ROOM_CHARS.iter().position(|a| *a == c)?)?;
+    Some((route.as_str(), *rx, *rz))
+}
 
 #[derive(Default)]
 pub struct EventCtl {
@@ -215,17 +238,24 @@ impl EventCtl {
                 return Some(vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 }]);
             }
         }
-        // the maze: solve it (pre-empt the action that was running when we were teleported)
+        // the maze: solve it (pre-empt the action that was running when we were teleported), from the room we stand in.
+        // A re-plan mid-maze (a hot reload drops every plan; a leg timed out) took the start nearest to us, and an exact
+        // route resumes only from a waypoint we stand on: 10 bots walked at a first waypoint behind one-way doors for
+        // 30+ min (2026-11-17). So: walk to our room's waypoint ("_maze"), and the route resumes on it.
         if region == Region::Maze && (!self.in_maze || !busy) {
             self.in_maze = true;
             let pos = w.pos().map(|(x, z, _)| (x, z)).unwrap_or((0, 0));
-            let n = (0..4).min_by_key(|i| (MAZE_STARTS[*i].0 - pos.0).abs() + (MAZE_STARTS[*i].1 - pos.1).abs()).unwrap();
-            self.log.push(format!("random event: maze (start {n}); solving"));
-            return Some(vec![
-                Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 10 }, // the Old Man's instructions
-                Action::Route(format!("maze_{n}")),
-                Action::OpLoc { op: 1, id: LOC_MAZE_SHRINE.0, x: LOC_MAZE_SHRINE.1, z: LOC_MAZE_SHRINE.2, until: Cond::NotRegion(Region::Maze), timeout: 30, resend: 5 },
-            ]);
+            let (walk, how) = match maze_resume(pos.0, pos.1) {
+                Some((route, x, z)) => (vec![Action::WalkTo(x, z), Action::Route(route.into())], format!("{route} from {x},{z}")),
+                // no "_maze" table: the start nearest to us
+                None => { let n = (0..4).min_by_key(|i| (MAZE_STARTS[*i].0 - pos.0).abs() + (MAZE_STARTS[*i].1 - pos.1).abs()).unwrap(); (vec![Action::Route(format!("maze_{n}"))], format!("start {n}")) }
+            };
+            self.log.push(format!("random event: maze at {},{} ({how}); solving", pos.0, pos.1));
+            return Some([
+                vec![Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 10 }], // the Old Man's instructions
+                walk,
+                vec![Action::OpLoc { op: 1, id: LOC_MAZE_SHRINE.0, x: LOC_MAZE_SHRINE.1, z: LOC_MAZE_SHRINE.2, until: Cond::NotRegion(Region::Maze), timeout: 30, resend: 5 }],
+            ].concat());
         }
         None
     }
@@ -311,5 +341,39 @@ mod tests {
         w.texts.insert(COM_CUBE_QUESTION, "Which shape is Yellow?".into());
         for (i, t) in ["Star", "Triangle", "Circle"].iter().enumerate() { w.texts.insert(COM_CUBE_ANSWER_TEXT1 + i as u16, t.to_string()); }
         assert_eq!(cube_answer(&w), Some(2));
+    }
+
+    /// A re-plan mid-maze goes on from the room we stand in. The tiles the bots were stuck on (2026-11-17, each was
+    /// re-planned from the start nearest it and walked at a first waypoint behind one-way doors) and the four starts:
+    /// the plan walks to a waypoint of an exact maze route in our room, and the executor resumes the route there.
+    #[test]
+    fn maze_replans_from_our_room() {
+        use crate::routes::Step;
+        let routes = std::sync::Arc::new(crate::routes::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/routes.json")).unwrap());
+        let stuck = [(2920, 4576), (2916, 4568), (2903, 4565), (2899, 4589), (2895, 4593), (2923, 4565), (2910, 4597), (2924, 4559), (2929, 4581)];
+        for (x, z) in stuck.into_iter().chain(MAZE_STARTS) {
+            let (name, rx, rz) = maze_resume(x, z).unwrap_or_else(|| panic!("{x},{z}: not in routes.json _maze"));
+            let r = &routes[name];
+            assert!(name.starts_with("maze_") && r.exact, "{name}");
+            let i = r.steps.iter().rposition(|s| *s == Step::Walk(rx, rz)).unwrap_or_else(|| panic!("{rx},{rz}: no waypoint of {name}"));
+            let mut w = World::default();
+            w.me.pos = Some((x, z, 0));
+            let p = EventCtl::default().interrupt("Tam Slater", &mut w, false, false, &Default::default(), &[]).expect("a maze plan");
+            assert!(matches!(p.as_slice(), [Action::Dialog { .. }, Action::WalkTo(a, b), Action::Route(n), Action::OpLoc { id: 3634, .. }] if (*a, *b) == (rx, rz) && n == name), "{x},{z}: {p:?}");
+            // on the waypoint the exact route goes on from step i: nothing sent (a resume from step 0 walks at once)
+            let mut e = crate::exec::Exec::new(routes.clone(), Default::default());
+            let mut o = crate::net::Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+            w.me.pos = Some((rx, rz, 0));
+            e.set(vec![Action::Route(name.into())]);
+            assert!(matches!(e.tick(&w, &mut o), crate::exec::Status::Running) && o.buf.is_empty(), "{x},{z}: {name} must resume on its step {i}");
+            assert!(r.steps.get(i + 1).is_none_or(|s| matches!(s, Step::Door { .. })), "{name} step {}: a door next (or the end)", i + 1);
+        }
+        // the old plan from Tam Slater's tile: maze_0 (nearest start) from step 0, a walk sent at once, for 30+ min
+        let (mut e, mut o, mut w) = (crate::exec::Exec::new(routes.clone(), Default::default()), crate::net::Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), World::default());
+        w.me.pos = Some((2895, 4593, 0));
+        e.set(vec![Action::Route("maze_0".into())]);
+        e.tick(&w, &mut o);
+        assert!(!o.buf.is_empty(), "the old resume walks back toward step 0");
+        assert!(maze_resume(2880, 4544).is_none() && maze_resume(3200, 3200).is_none(), "off the maze: no room");
     }
 }
