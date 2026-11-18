@@ -178,7 +178,8 @@ fn step(stage: usize, w: &World) -> Do {
         // the raft lands us by Hudon, who talks at once (or talk to him from the island)
         // from the throw zone (apnpc1 fires at a distance): from beside him at 2511,3484 he can't hear us
         1 if on_island(w) && !in_throw_zone(w) => Do::Locs { at: (0, 2512, 3479), r: 0, steps: &[] },
-        1 if on_island(w) => Do::Talk { npc: HUDON, at: AT_HUDON, choices: &[] },
+        // TalkHere: Do::Talk would walk us to him (out of the zone) when he's not reachable from the zone tile
+        1 if on_island(w) => Do::TalkHere { npc: HUDON, choices: &[] },
         1 => raft(),
         2 if on_island(w) => swim_off(),
         2 if !has(BOOK) => Do::OpLoc { loc: BOOKCASE, op: 1, at: AT_BOOKCASE, gets: Some(BOOK) },
@@ -308,7 +309,8 @@ mod tests {
         assert!(matches!(step(0, &at(2522, 3496, 0, &rich)), Do::Talk { npc: ALMERA, .. }));
         assert!(matches!(step(0, &at(2522, 3496, 0, &[])), Do::Withdraw { obj: COINS, .. }), "coins for the trip first");
         assert!(matches!(step(1, &at(2515, 3495, 0, &rich)), Do::Locs { .. }), "the raft");
-        assert!(matches!(step(1, &at(2512, 3481, 0, &[])), Do::Talk { npc: HUDON, .. }), "on the island: no coin trip");
+        assert!(matches!(step(1, &at(2512, 3481, 0, &[])), Do::TalkHere { npc: HUDON, .. }), "in the throw zone: talk from here");
+        assert!(matches!(step(1, &at(2511, 3484, 0, &[])), Do::Locs { .. }), "beside Hudon: into the zone first");
         assert!(matches!(step(2, &at(2512, 3481, 0, &[])), Do::Locs { .. }), "swim off the island");
         assert!(matches!(step(2, &at(2525, 3420, 0, &rich)), Do::OpLoc { loc: BOOKCASE, .. }));
         assert!(matches!(step(2, &at(2525, 3420, 0, &[(COINS, 500), (BOOK, 1)])), Do::OpHeld { obj: BOOK, .. }));

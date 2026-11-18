@@ -173,6 +173,10 @@ pub enum Do {
     // click through picking `choices`
     Fight { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
     // added for waterfall
+    /// talk to the nearest `npc` from where we stand, without walking to it: an approach trigger (apnpc) fires at
+    /// range, and a script may check our tile (Hudon only hears us from the island's throw zone)
+    TalkHere { npc: u16, choices: &'static [&'static str] },
+    // added for waterfall
     /// take a worn item off (the bank rule then banks it if the quest doesn't keep it)
     Unwield { obj: u16 },
     // added for waterfall
@@ -546,6 +550,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        // added for waterfall
+        Do::TalkHere { npc, choices } => Plan::Act(vec![
+            Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 20 },
+            Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 },
+        ]),
         // added for waterfall
         Do::Unwield { obj } => Plan::Act(vec![Action::Unwield { obj, until: Cond::Has(obj), timeout: 15 }]),
         // added for waterfall
