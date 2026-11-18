@@ -214,6 +214,7 @@ pub mod priest;
 pub mod druid;
 pub mod vampire;
 pub mod imp;
+pub mod prince;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -226,6 +227,7 @@ pub const QUESTS: &[Quest] = &[
     druid::QUEST,
     vampire::QUEST,
     imp::QUEST,
+    prince::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -425,6 +427,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
+        "prince" => prince::KEEP,
         "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
         "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN],
