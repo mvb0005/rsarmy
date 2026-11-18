@@ -44,6 +44,8 @@ async fn main() -> Result<()> {
     let mut st: Option<swarm::travel::State> = None;
     let mut running = true;
     let mut settle: Option<Instant> = None;
+    // a fresh account starts on Tutorial Island: accept the design, talk to the guide (the army's own first steps)
+    let mut tut = swarm::exec::Exec::new(Default::default(), Default::default());
     loop {
         tokio::select! {
             _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
@@ -55,7 +57,17 @@ async fn main() -> Result<()> {
         }
         anyhow::ensure!(t0.elapsed() < Duration::from_secs(1800), "timed out");
         if w.pos().is_none() { continue; }
-        if w.main_if == Some(swarm::ids::COM_PLAYER_KIT_ACCEPT) || w.tutorial { ss.out.if_button(swarm::ids::COM_PLAYER_KIT_ACCEPT); }
+        if w.region() == swarm::world::Region::TutorialIsland {
+            if !tut.busy() {
+                use swarm::exec::{Action, Cond};
+                tut.set(vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: swarm::ids::NPC_GUIDE, until: Cond::NotRegion(swarm::world::Region::TutorialIsland), timeout: 30 },
+                             Action::Dialog { choices: vec![], until: Cond::NotRegion(swarm::world::Region::TutorialIsland), timeout: 60 }]);
+            }
+            let before = ss.out.buf.len();
+            let _ = tut.tick(&w, &mut ss.out);
+            if ss.out.buf.len() > before { ss.flush().await?; }
+            continue;
+        }
         // setup cheats, one per 700 ms, then wait 2 s for the teleport to settle
         if ci < cheats.len() {
             if Instant::now() >= next_cheat { println!("{user}: ::{}", cheats[ci]); ss.out.cheat(&cheats[ci]); ci += 1; next_cheat = Instant::now() + Duration::from_millis(700); ss.flush().await?; }
