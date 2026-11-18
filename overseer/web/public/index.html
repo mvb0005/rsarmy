@@ -179,8 +179,16 @@
 
         .pane iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
-        /* captures every click so the read-only client never sees input */
+        /* grid panes: a click selects / zooms. The watched pane (single view, or a zoomed grid pane) is "live": no
+           shield, so the client gets mouse and keys (camera, tabs, menus). Safe: the engine discards a spectate
+           socket's input (Spectate.ts, SPECTATOR_STATE), so nothing the client sends acts on the game. */
         .shield { position: absolute; inset: 0; cursor: pointer; }
+        .pane.live .shield { display: none; }
+        .pane .back {
+            display: none; position: absolute; right: 1%; top: 1%; z-index: 2; padding: 3px 9px; cursor: pointer;
+            background: var(--chip); color: inherit; font: inherit; border: 1px solid var(--edge); border-radius: 4px;
+        }
+        #grid.focus .pane.live .back { display: block; }
 
         .chip {
             position: absolute;
@@ -358,6 +366,7 @@
         return `<div class="pane" data-i="${i}">
             <iframe src="${ENGINE}/rs2.cgi?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}" title="pane ${i + 1}" tabindex="-1"></iframe>
             <div class="shield"></div>
+            <button class="back" title="back to the 4-pane grid (Esc works when the page, not the game, has focus)">grid</button>
             <div class="chip"><span class="key">${label}</span><span class="name">${esc(spec.startsWith('#') ? 'choosing…' : spec)}</span> <span class="meta"></span></div>
         </div>`;
     }
@@ -378,7 +387,11 @@
             grid.className = '';
             grid.innerHTML = AUTO.map((s, i) => paneHtml(s, i, String(i + 1))).join('');
         }
-        grid.querySelectorAll('.pane').forEach((el, i) => el.querySelector('.shield')?.addEventListener('click', () => paneClicked(i)));
+        grid.querySelectorAll('.pane').forEach((el, i) => {
+            el.querySelector('.shield')?.addEventListener('click', () => paneClicked(i));
+            el.querySelector('.back')?.addEventListener('click', () => toggleFocus(i));
+        });
+        setLive();
         $('autoBtn').classList.toggle('on', mode === 'auto');
         $('mapBtn').classList.toggle('on', mode === 'map');
         saveUrl();
@@ -409,6 +422,19 @@
         focusIdx = on ? i : null;
         grid.classList.toggle('focus', on);
         els.forEach((el, j) => el.classList.toggle('on', on && j === i));
+        setLive();
+        renderChips();
+    }
+
+    // the watched pane takes input (see .shield); not focused automatically, so ↑/↓ keep browsing the account list
+    // until you click into the game
+    function setLive() {
+        grid.querySelectorAll('.pane:not(.mappane)').forEach((el, i) => {
+            const live = mode === 'single' || (mode === 'auto' && focusIdx === i);
+            el.classList.toggle('live', live);
+            const f = el.querySelector('iframe');
+            if (f) f.tabIndex = live ? 0 : -1;
+        });
     }
 
     let watchTimer = 0;
@@ -555,7 +581,9 @@
             chip.querySelector('.meta').textContent = meta;
             el.classList.toggle('picked', !!name && norm(name) === norm(selected));
         });
-        $('viewinfo').textContent = mode === 'single' ? `watching ${watching}` : 'engine picks the 4 most interesting players';
+        $('viewinfo').textContent = mode === 'single' ? `watching ${watching} · click into the game: arrow keys turn the camera, tabs and menus work`
+            : focusIdx !== null ? 'zoomed: click into the game to look around (arrow keys = camera, tabs work) · "grid" to go back'
+            : 'engine picks the 4 most interesting players · click a pane to select, again to zoom and look around';
     }
 
     // ---------- account list ----------
