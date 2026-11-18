@@ -641,6 +641,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let idle = cook_site().and_then(|st| st.cook_idle).map(|t| (t[0], t[1])).unwrap_or((x, z));
             if in_room(w.pos()) { return if w.dist(idle.0, idle.1) > 0 { vec![Action::WalkTo(idle.0, idle.1)] } else { vec![] }; }
             let Some(v) = go(rt, w, wait_tile().unwrap_or(idle), &[], 1) else { return lost("the fish desk") };
+            // at the door (cook_wait is the fishers' arrival tile, outside the room): in to the idle tile. The server paths
+            // the click through the north door and down the x 2968 corridor. An empty plan here left 3 cooks "thinking"
+            // at 2968,3218 for 30+ min, never in the room and so never at the desk (2026-11-17)
+            if v.is_empty() { return vec![Action::WalkTo(idle.0, idle.1)]; }
             v
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
