@@ -11,6 +11,7 @@ resources:
   - migrate-job.yaml
   - services-core.yaml
   - world.yaml
+  - spectate-web.yaml
 configMapGenerator:
   - name: engine-env
     envs: [engine.env]
@@ -23,4 +24,6 @@ secretGenerator:
       - MARIADB_ROOT_PASSWORD=rsarmy-dev
 images:
   - name: rsarmy/engine
+    newTag: dev
+  - name: rsarmy/spectate-web
     newTag: dev

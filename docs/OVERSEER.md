@@ -12,6 +12,11 @@
 - Requirements: the engine binds `0.0.0.0` (check web and game listeners), and Windows Firewall allows
   inbound 8888 and 43594 (WebSocket game traffic goes over the web port; check). Verify with
   `scripts/check-access.sh` from the MBP. Don't assume it works.
+- **`http://mvb-desktop:8899/`** (no login, `overseer/web`, its own pod): the spectate dashboard, plus a **map view**
+  (`?view=map`, `m`) that shows every online bot on the game's world map, coloured by job. The dots follow the
+  list's search and filter. Click a dot for that bot's stats, or pick one in the list to centre on it. Deploy it with
+  `scripts/spectate-web.sh`, which never restarts the world (see `overseer/web/README.md`). The same dashboard
+  without the map is still baked into the engine at `:8888/spectate`; retire it at the next engine deploy.
 - **`http://mvb-desktop:8888/spectate`** (no login): a dashboard around read-only stock webclient panes that
   mirror one player's stream.
   - **Viewer.** "auto 4" is a 2×2 grid of the four most interesting players (engine `src/engine/Spectate.ts`, panes

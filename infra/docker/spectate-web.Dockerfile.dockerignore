@@ -1,0 +1,7 @@
+# Only the dashboard's own files go into the build context.
+*
+!overseer/web/server.mjs
+!overseer/web/public/index.html
+!overseer/web/public/map.html
+!server/webclient/out/mapview.js
+!server/engine/data/pack/mapview/worldmap.jag

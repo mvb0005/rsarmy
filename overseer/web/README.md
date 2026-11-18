@@ -1,0 +1,21 @@
+# overseer/web: the spectate dashboard (its own pod)
+
+`http://mvb-desktop:8899/` (map: `?view=map`). It's served by a small Node server in Deployment `spectate-web`
+(NodePort 30899 → host 8899), **not** by the engine. Dashboard and map changes therefore ship with
+`scripts/spectate-web.sh`, which builds this image, applies only `infra/k8s/base/spectate-web.yaml`, and never
+restarts world-0, login, friend, logger or the DB. The script checks that world-0's pod uid is unchanged.
+
+- `server.mjs`: static files from `public/`, plus `/spectate/*` proxied to `world-0.world:8888` (JSON + the army feed). No deps.
+- `public/index.html`: the dashboard. Game panes are iframes of the engine's `:8888/rs2.cgi?spectate=…`
+  (cross-origin; `?engine=` overrides). Views: auto 4 / map / one selected account.
+- `public/map.html`: hosts the game's world map (webclient `src/mapview/MapView.ts`, rsarmy bot overlay). The dashboard
+  posts the dots as plain arrays (`['bots', names, xs, zs, rgbs, flags, selected]`, `['center', name]`) and gets
+  `['pick', name]` back. The dots follow the account list's search and filter. Rune altars and other instances are
+  outside the map's extent, so the legend counts them as off-map.
+- Build artifacts copied in at image build (gitignored here): `server/webclient/out/mapview.js` (`bun run build`) and
+  `server/engine/data/pack/mapview/worldmap.jag` (packed by any engine boot).
+
+Local dev: `PORT=28899 WORLD_URL=http://127.0.0.1:8888 node overseer/web/server.mjs` (after copying the two
+artifacts into `public/`).
+
+Changing the JSON itself (`engine/src/engine/Spectate.ts`) is still an engine change: `/rsarmy-deploy`, which restarts the world.

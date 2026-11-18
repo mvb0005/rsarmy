@@ -268,3 +268,21 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   is capped at 512 KB.
 - Selecting an account opens one pane (one spectate login). That's human-rate on purpose: production world-0
   rate-limits logins per IP at 30/min, and `MAX_WATCHERS` = 32 is shared by every viewer.
+
+## 2026-11-17: The spectate dashboard moves to its own pod (`spectate-web`, :8899) and gains a map view (webclient `rsarmy` a3a7282)
+- User requests: "a map pane where we show the location of every bot", and "make sure to be able to deploy this
+  without impacting the live game server". The page was baked into the engine image, so every dashboard tweak
+  restarted world-0 (and that restart had just stuck all 487 bots on code 5).
+- **Separate Deployment, same origin for the JSON:** `overseer/web/server.mjs` (node:http, no deps; base image
+  `node:24-slim` already in the node, so no pull) serves the page and the map and proxies `/spectate/*` to `world-0.world:8888`.
+  Host port 8899 → NodePort 30899 was already in minikube `--ports` and unused, so no cluster recreate was needed.
+  Game panes stay iframes of the engine's 8888 (cross-origin is fine: the shield and labels live in the parent).
+  `scripts/spectate-web.sh` applies only `spectate-web.yaml` and refuses if that manifest names anything else.
+  It reports world-0's pod uid before and after (first run: unchanged, cf850685…).
+- **Map = the game's own world map** (webclient MapView + `worldmap.jag`) with a dot overlay, not a hand-made image.
+  The parent posts plain arrays because the terser bundle mangles property names. Bots at rune altars and instances
+  fall outside MapView's extent (x 2048–3648, z 2624–4032; underground z−6400), so they're counted as off-map instead
+  of being centred into the void. Many bots share a tile, so a cluster draws as one dot; the legend has the counts.
+- Gotcha: a brand-new NodePort answers "connection reset" for a few seconds after rollout; the script retries.
+- Still open: the engine's `/spectate` page duplicates the old dashboard. Make it redirect to :8899 at the next
+  engine deploy (one system, not two).

@@ -1,0 +1,41 @@
+# Spectate dashboard (overseer/web): page + world map served here, /spectate/* JSON proxied to world-0.
+# Separate from the engine so `scripts/spectate-web.sh` can ship dashboard changes without restarting the world.
+# Host port 8899 -> NodePort 30899 is in minikube --ports (127.0.0.1 and the Tailscale IP).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app: spectate-web, app.kubernetes.io/part-of: rsarmy}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: spectate-web}}
+  template:
+    metadata:
+      labels: {app: spectate-web}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: web
+          image: rsarmy/spectate-web:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: PORT, value: "8899"}
+            - {name: WORLD_URL, value: "http://world-0.world.rsarmy.svc.cluster.local:8888"}
+          ports: [{containerPort: 8899, name: http}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+spec:
+  type: NodePort
+  selector: {app: spectate-web}
+  ports: [{name: http, port: 8899, targetPort: http, nodePort: 30899}]

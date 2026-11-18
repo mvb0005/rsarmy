@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>rsarmy map</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+        canvas { display: block; outline: none; touch-action: none; }
+    </style>
+</head>
+
+<body>
+    <!-- the game's world map (webclient src/mapview/MapView.ts, rsarmy bot overlay); the dashboard posts the dots -->
+    <canvas id="canvas"></canvas>
+    <script>
+        const c = document.getElementById('canvas');
+        c.width = Math.max(320, innerWidth);
+        c.height = Math.max(240, innerHeight);
+        // MapView lays out its panels once at init, so a real resize reloads the pane (the map loads in ~1 s)
+        let w = innerWidth, h = innerHeight, t = 0;
+        addEventListener('resize', () => {
+            clearTimeout(t);
+            t = setTimeout(() => { if (Math.abs(innerWidth - w) > 40 || Math.abs(innerHeight - h) > 40) location.reload(); }, 400);
+        });
+    </script>
+    <script type="module">
+        import { MapView } from './mapview.js';
+        new MapView();
+    </script>
+</body>
+
+</html>

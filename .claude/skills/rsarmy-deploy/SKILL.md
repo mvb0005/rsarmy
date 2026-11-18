@@ -15,6 +15,7 @@ Prefer it over hand-rolled kubectl so every deploy goes through the same checks.
 | What changed | Run | Why |
 |---|---|---|
 | `server/engine/**`, `server/content/**`, `infra/docker/**` | `scripts/up.sh` | The image bakes in the code **and the packed cache** (content is compiled at build time), so a rebuild is required. up.sh restarts workloads only when the image ID changed. |
+| Only the spectate dashboard / map (`overseer/web/**`, `server/webclient/src/mapview/**`) | `scripts/spectate-web.sh` | Its own pod (8899). Builds and rolls **only** `spectate-web`; world-0 keeps running (the script checks its pod uid). No peer coordination needed. |
 | Only `infra/k8s/**` (manifests, `engine.env`) | `SKIP_BUILD=1 scripts/up.sh` | Skips the ~65 s build. configMapGenerator hashes the name, so env changes roll pods automatically. |
 | `--ports`, CPU/memory/disk of the cluster | Not this skill: use `/rsarmy-recreate` | Those flags only apply at cluster creation. |
 
