@@ -243,15 +243,17 @@ fn into_waterfall(w: &World) -> Do {
 }
 
 const PILLARS: [(i32, i32); 6] = [(2562, 9910), (2562, 9912), (2562, 9914), (2569, 9910), (2569, 9912), (2569, 9914)];
-/// one of each rune on each pillar (18 uses; "You remember putting that type of rune there." for one already placed,
-/// so both answers end a link: both mention a rune)
-const RUNE_LINKS: [Link; 18] = {
-    let mut l = [Link::UseOnLoc { obj: AIR, loc: PILLAR, at: (0, 2562, 9910), until: Until::Msg("rune") }; 18];
-    let runes = [AIR, EARTH, WATER];
+const RUNES: [u16; 3] = [AIR, EARTH, WATER];
+/// one chain per rune type: that rune on each of the six pillars ("You remember putting that type of rune there." for
+/// one already placed, which spends nothing, so both answers end a link: both mention a rune). Per type, because the
+/// pillar bits aren't transmitted (%waterfall_golrie_and_puzzle): a re-planned 18-link chain restarted at an air link
+/// with every air already spent and failed "use 556: not in inventory" (live qwater2); held runes = links left to do.
+const RUNE_LINKS: [[Link; 6]; 3] = {
+    let mut l = [[Link::UseOnLoc { obj: AIR, loc: PILLAR, at: (0, 2562, 9910), until: Until::Msg("rune") }; 6]; 3];
     let mut i = 0;
     while i < 18 {
-        let (x, z) = PILLARS[i / 3];
-        l[i] = Link::UseOnLoc { obj: runes[i % 3], loc: PILLAR, at: (0, x, z), until: Until::Msg("rune") };
+        let (x, z) = PILLARS[i % 6];
+        l[i / 6][i % 6] = Link::UseOnLoc { obj: RUNES[i / 6], loc: PILLAR, at: (0, x, z), until: Until::Msg("rune") };
         i += 1;
     }
     l
@@ -269,7 +271,7 @@ fn dungeon(w: &World) -> Do {
     }
     if in_raised_room(w) { return Do::UseOnLocAt { obj: URN, loc: CHALICE, x: AT_CHALICE.0, z: AT_CHALICE.1, at: (0, AT_CHALICE.0, AT_CHALICE.1 + 1), r: 1, done: Done::Msg("Treasure of Baxtorian") }; }
     if in_puzzle_room(w) {
-        if !placed(w) { return Do::Chain(&RUNE_LINKS); }
+        if let Some(i) = RUNES.iter().position(|r| has(*r)) { return Do::Chain(&RUNE_LINKS[i]); }
         return Do::UseOnLocAt { obj: AMULET, loc: STATUE, x: AT_STATUE.0, z: AT_STATUE.1, at: (0, AT_STATUE.0, AT_STATUE.1 - 1), r: 1, done: Done::Msg("ground raises") };
     }
     if !has(BAX_KEY) { return Do::OpLoc { loc: BAX_CRATE, op: 1, at: AT_BAX_CRATE, gets: Some(BAX_KEY) }; }
@@ -279,9 +281,6 @@ fn dungeon(w: &World) -> Do {
     Do::UseOnLocAt { obj: BAX_KEY, loc: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, at: (0, AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 - 1), r: 0, done: Done::Msg("walk through") }
 }
 
-/// All 18 runes placed: the pillar bits are server-side (%waterfall_golrie_and_puzzle), so we go by what we spent: none
-/// of the three runes left means all placed (a link for an already-placed pair spends nothing and ends on its message).
-fn placed(w: &World) -> bool { w.inv.count(AIR) == 0 && w.inv.count(EARTH) == 0 && w.inv.count(WATER) == 0 }
 
 #[cfg(test)]
 mod tests {
@@ -309,7 +308,7 @@ mod tests {
     #[test]
     fn rune_links_cover_every_pillar_and_rune() {
         let mut seen = std::collections::HashSet::new();
-        for l in RUNE_LINKS.iter() {
+        for l in RUNE_LINKS.iter().flatten() {
             if let Link::UseOnLoc { obj, at, .. } = l { seen.insert((*obj, at.1, at.2)); }
         }
         assert_eq!(seen.len(), 18);
@@ -349,6 +348,11 @@ mod tests {
         assert!(matches!(step(5, &at(2585, 9885, 0, &keyed)), Do::UseOnLocAt { loc: KEY_DOOR, x: 2568, .. }));
         assert!(matches!(step(5, &at(2568, 9896, 0, &keyed)), Do::UseOnLocAt { loc: KEY_DOOR, x: 2566, .. }));
         assert!(matches!(step(6, &at(2566, 9905, 0, &keyed)), Do::Chain(_)), "the pillars");
+        let no_air = [(AMULET, 1), (URN, 1), (BAX_KEY, 1), (EARTH, 3), (WATER, 6)];
+        match step(6, &at(2566, 9905, 0, &no_air)) {
+            Do::Chain(l) => assert!(l.iter().all(|k| matches!(k, Link::UseOnLoc { obj: EARTH, .. }))),
+            d => panic!("airs spent: the earth chain, got {d:?}"),
+        }
         assert!(matches!(step(6, &at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: STATUE, .. }));
         assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
         assert_eq!(step(8, &World::default()), Do::Done);
