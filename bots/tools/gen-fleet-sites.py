@@ -211,13 +211,14 @@ for s in sites:
     seen[s['name']] = seen.get(s['name'], 0) + 1
     if seen[s['name']] > 1: s['name'] += f"_{seen[s['name']]}"
 # Centres the engine shows are sealed off. A cluster centroid can land on a tree whose standable neighbours form a
-# pocket nobody can walk into. webwalk's Goal::Near seeds its walking radius from the centre's nearest standable ring
-# (render.rs within_walk), so every trip to such a site fails from everywhere. willow_market's centroid (3060,3252) is a
-# willow beside a sealed 4-tile pocket (3059-3061, 3251-3252). Right after the Travel cutover (2026-11-17) its workers
-# logged 36 "webwalk: no path ... 0,3060,3252~3", and the site was then skipped fleet-wide. Pin such a centre to an
-# engine-checked standable tile on the workable side, and drop the locs that only the pocket reaches; the cap keeps its
-# per-loc rate. Before adding a pin, check it with the engine: the centre is standable and reachable, and every loc
-# left is workable from it with the doors shut.
+# pocket nobody can walk into. willow_market's centroid (3060,3252) is a willow beside a sealed 4-tile pocket
+# (3059-3061, 3251-3252). Right after the Travel cutover (2026-11-17) its workers logged 36 "webwalk: no path ...
+# 0,3060,3252~3", and the site was skipped fleet-wide. webwalk now arrives in the largest walkable area within r
+# (render.rs arrival_area), so trips there work again. The pin still matters: it keeps the centre a real standable tile
+# for exact or small-radius goals and for the fallback route graph (whose exit route from a blocked centre fails to
+# generate), and it drops the locs that only the pocket reaches; the cap keeps its per-loc rate. Before adding a pin,
+# check it with the engine: the centre is standable and reachable, and every loc left is workable from it with the
+# doors shut.
 PINNED = {
     # (3060,3254): the tile a server move click on the old centre ends on; 5 willows workable from it. The willow at
     # (3062,3251) is approachable only from inside the pocket.
