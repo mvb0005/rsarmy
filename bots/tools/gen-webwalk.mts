@@ -140,7 +140,7 @@ function opTicks(text: string): number {
 }
 
 // ---------------------------------------------------------------- doors
-type Door = { id: number; level: number; x: number; z: number; shape: number; angle: number; kind: string; script: string; bits: [number, number, number][] };
+type Door = { id: number; level: number; x: number; z: number; shape: number; angle: number; kind: string; script: string; bits: [number, number, number][]; added: [number, number, number][] };
 const mapsDir = path.join(root, 'server/content/maps');
 const locs: { id: number; level: number; x: number; z: number; shape: number; angle: number }[] = [];
 for (const fn of fs.readdirSync(mapsDir)) {
@@ -190,10 +190,27 @@ function classifySpecial(script: string): string {
     return kind;
 }
 const flags = rsmod.collisionFlags;
-function setDoor(d: { id: number; level: number; x: number; z: number; shape: number; angle: number }, add: boolean) {
-    const t = LocType.get(d.id);
-    if (d.shape === 9) rsmod.changeLoc(d.x, d.z, d.level, t.width, t.length, t.blockrange, add);
-    else rsmod.changeWall(d.x, d.z, d.level, d.angle, d.shape, t.blockrange, add);
+const { changeLocCollision } = await imp('engine/GameMap.ts');
+const ParamType = (await imp('cache/config/ParamType.ts')).default;
+const NEXT_STAGE = ParamType.getByName('next_loc_stage')?.id ?? -1;
+function locCollision(id: number, level: number, x: number, z: number, shape: number, angle: number, add: boolean) {
+    const t = LocType.get(id);
+    if (t.blockwalk) changeLocCollision(shape, angle, t.blockrange, t.length, t.width, t.active, x, z, level, add);
+}
+function setDoor(d: { id: number; level: number; x: number; z: number; shape: number; angle: number }, add: boolean) { locCollision(d.id, d.level, d.x, d.z, d.shape, d.angle, add); }
+/** where a door's open variant goes (doors.rs2 _door_closed: loc_coord + ~door_open(angle, shape), angle + 1;
+ *  _reverse_door_closed: in place, angle + 3; door_procs.rs2). null: a handler we don't simulate (gates, double doors:
+ *  only the closed collision is removed) */
+function openVariant(script: string, d: { id: number; x: number; z: number; shape: number; angle: number }): { id: number; x: number; z: number; angle: number } | null {
+    const id = NEXT_STAGE >= 0 ? (LocType.get(d.id).params?.get(NEXT_STAGE) as number | undefined) : undefined;
+    if (id === undefined || id < 0) return null;
+    if (script === '_reverse_door_closed') return { id, x: d.x, z: d.z, angle: (d.angle + 3) % 4 };
+    if (script !== '_door_closed') return null;
+    const straight: Record<number, [number, number]> = { 0: [-1, 0], 1: [0, 1], 2: [1, 0], 3: [0, -1] };
+    const diagonal: Record<number, [number, number]> = { 0: [0, 1], 1: [1, 0], 2: [0, -1], 3: [-1, 0] };
+    const o = d.shape === 9 ? diagonal[d.angle] : d.shape === 0 ? straight[d.angle] : null;
+    if (!o) return null;
+    return { id, x: d.x + o[0], z: d.z + o[1], angle: (d.angle + 1) % 4 };
 }
 const doors: Door[] = [];
 const kinds: Record<string, number> = {};
@@ -204,16 +221,20 @@ for (const l of locs) {
     const script = handlerOf(l.id, 1) ?? '';
     let kind = OPEN_IN_PLACE.has(script) ? 'door' : WALK_THROUGH.has(script) ? 'walkthrough' : script ? 'special' : 'noscript';
     if (kind === 'special') kind = classifySpecial(script);
-    // this door's own collision bits: the tiles it touches, before and after removing it (then put it back)
+    // the door's open state, exactly as its script makes it: the closed loc's collision removed and (for the handlers
+    // we simulate) the open variant's added where it goes. Diff the tiles around, then put the closed door back.
     const near: [number, number][] = [];
-    for (let dx = -1; dx <= Math.max(1, t.width); dx++) for (let dz = -1; dz <= Math.max(1, t.length); dz++) near.push([l.x + dx, l.z + dz]);
+    for (let dx = -2; dx <= Math.max(2, t.width + 1); dx++) for (let dz = -2; dz <= Math.max(2, t.length + 1); dz++) near.push([l.x + dx, l.z + dz]);
     const before = near.map(([x, z]) => flags.get(x, z, l.level) >>> 0);
+    const ov = kind === 'door' ? openVariant(script, l) : null;
     setDoor(l, false);
+    if (ov) locCollision(ov.id, l.level, ov.x, ov.z, l.shape, ov.angle, true);
     const after = near.map(([x, z]) => flags.get(x, z, l.level) >>> 0);
+    if (ov) locCollision(ov.id, l.level, ov.x, ov.z, l.shape, ov.angle, false);
     setDoor(l, true);
-    const bits: [number, number, number][] = [];
-    near.forEach(([x, z], i) => { const d = (before[i] & ~after[i]) >>> 0; if (d) bits.push([x, z, d]); });
-    doors.push({ ...l, kind, script, bits });
+    const bits: [number, number, number][] = [], added: [number, number, number][] = [];
+    near.forEach(([x, z], i) => { const r = (before[i] & ~after[i]) >>> 0, a = (after[i] & ~before[i]) >>> 0; if (r) bits.push([x, z, r]); if (a) added.push([x, z, a]); });
+    doors.push({ ...l, kind, script, bits, added });
     kinds[kind] = (kinds[kind] ?? 0) + 1;
 }
 console.log(`doors: ${doors.length} wall locs with op1=Open: ${JSON.stringify(kinds)}`);
@@ -250,7 +271,8 @@ for (const k of keys) {
 const bin = Buffer.concat(chunks);
 fs.writeFileSync(path.join(outDir, 'collision.bin'), bin);
 console.log(`collision.bin: ${keys.length} zones (${uniform} uniform), ${(bin.length / 1e6).toFixed(1)} MB`);
-fs.writeFileSync(path.join(outDir, 'doors.json'), JSON.stringify(doors.map(d => [d.id, d.level, d.x, d.z, d.shape, d.angle, d.kind, d.script, d.bits])) + '\n');
+fs.writeFileSync(path.join(outDir, 'doors.json'), JSON.stringify(doors.map(d => [d.id, d.level, d.x, d.z, d.shape, d.angle, d.kind, d.script, d.bits, d.added])) + '\n');
+console.log(`doors: ${doors.filter(d => d.added.length).length} open states simulated (the open variant's collision added)`);
 
 // ---------------------------------------------------------------- transports
 // Every way to change place other than walking, from the content scripts (parse broadly, enable narrowly):
@@ -385,7 +407,10 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
+// bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
+const GEN_VERSION = 2;
 const meta = {
+    gen: GEN_VERSION,
     generated: new Date().toISOString(),
     engine: git(path.join(root, 'server/engine')),
     content: git(path.join(root, 'server/content')),
@@ -420,7 +445,7 @@ while (paths.length < 600 && tries++ < 200000) {
     const wp: Uint32Array = rsmod.findPath(y, x, z, tx, tz, 1, 1, 1, 0, -1, true, 0, 25, CollisionType.NORMAL);
     paths.push([y, x, z, tx, tz, Array.from(wp, c => [(c >> 14) & 0x3fff, c & 0x3fff])]);
 }
-const golden = { meta, travel, paths };
+const golden = { meta: { engine: meta.engine, content: meta.content, gen: meta.gen }, travel, paths }; // no timestamp: regenerating the same commits rewrites the same file
 const gdir = path.join(root, 'bots/crates/swarm/tests/data');
 fs.mkdirSync(gdir, { recursive: true });
 fs.writeFileSync(path.join(gdir, 'webwalk-golden.json'), JSON.stringify(golden) + '\n');

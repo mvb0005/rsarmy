@@ -212,6 +212,9 @@ impl Search {
                     if dx != 0 && dz != 0 { continue; }
                     // the door whose own bits block this step
                     let Some(door) = g.doors_near(l, &[(nx, nz), (x, z)]).into_iter().find(|d| can_travel(&Open { g, doors: &[*d] }, l, x, z, dx, dz, 0)) else { continue };
+                    // never wait for a door on the tile its open variant takes (another bot may have opened it: a
+                    // diagonal door then blocks that tile, the Wizards' Tower ladder room, 2026-11-17)
+                    if g.blocked_when_open(door, l, x, z) { continue; }
                     c += DOOR_MT;
                     via = VIA_DOOR | door;
                 }
@@ -298,16 +301,20 @@ impl Search {
         let mut i = 0;
         while i + 1 < run.len() {
             let mut j = (i + MAX_LEG).min(run.len() - 1);
+            // just past a door, its open variant can block a step the search took (it plans with doors closed): the
+            // server goes round, so legs there may run up to 2 steps longer; the ETA counts the server's steps
+            let slack = if open.is_empty() { 0 } else { 2 };
+            let tiles;
             loop {
                 let want = j - i;
                 let wps = if open.is_empty() { self.pf.find_path(&g.map, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) }
                     else { self.pf.find_path(&Open { g, doors: open }, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) };
-                let walked = walk_tiles(run[i], &wps);
-                if wps.last() == Some(&run[j]) && walked.len() == want { break; }
+                let walked = walk_tiles(run[i], &wps).len();
+                if wps.last() == Some(&run[j]) && walked >= want && walked <= want + slack { tiles = walked; break; }
                 if j == i + 1 { return Err(format!("leg {:?} → {:?} on level {level}: the server can't take that step", run[i], run[j])); }
                 j -= 1;
             }
-            steps.push(Step::Walk { level, to: run[j], tiles: (j - i) as u16 });
+            steps.push(Step::Walk { level, to: run[j], tiles: tiles as u16 });
             i = j;
         }
         Ok(())

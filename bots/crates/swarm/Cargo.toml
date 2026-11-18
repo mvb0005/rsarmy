@@ -27,3 +27,7 @@ serde = { version = "1", features = ["derive"] }
 [[bin]]
 name = "webwalk"
 path = "src/bin/webwalk.rs"
+
+[[bin]]
+name = "travelbot"
+path = "src/bin/travelbot.rs"

@@ -17,6 +17,8 @@ pub mod line;
 pub mod desk;
 pub mod net;
 pub mod routes;
+pub mod sched;
 pub mod site;
+pub mod travel;
 pub mod webwalk;
 pub mod world;

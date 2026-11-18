@@ -83,6 +83,9 @@ pub fn help(name: &str, pos: Option<(i32, i32, u8)>, why: &str) -> Option<String
     Some(format!("{name}: HELP stuck at {pos:?}: {why}; holding position"))
 }
 
+/// deaths in the last hour (webwalk's avoid layer: tiles near `DEATHS_BLOCK` of them are no-go)
+pub fn recent_deaths() -> Vec<(i32, i32)> { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() }
+
 pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
 
 /// danger spawns bucketed by 32×32 for the risk sampler: (x, z, reach)

@@ -1,0 +1,86 @@
+//! Web walking test bot: one account travels to a goal with `Action::Travel`'s runtime (swarm::travel: cached render
+//! → tick timeline), logging the schedule against what the server did. With setup cheats (`--tele`, `--cheats`) it is
+//! LOCAL ENGINE ONLY (staff cheats a production=false world grants); it refuses the cluster's world port then.
+//!   travelbot --port 53594 --web-port 18888 --user wwtest1 [--tele L,X,Z] [--cheats "give coins 100|setstat magic 50"] --to L,X,Z[,R] [--to …]
+use anyhow::{Context, Result};
+use std::time::{Duration, Instant};
+use swarm::exec::Status;
+use swarm::net::{self, Endpoint, Session};
+use swarm::webwalk::render::Goal;
+use swarm::world::World;
+use tokio::io::AsyncReadExt;
+
+fn p(s: &str) -> Result<Vec<i32>> { s.split(',').map(|x| x.trim().parse::<i32>().map_err(Into::into)).collect() }
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53594u16, 18888u16, format!("{root}/keys/login-rsa.json"));
+    let (mut user, mut tele, mut cheats, mut goals) = ("wwtest1".to_string(), None::<Vec<i32>>, vec![], vec![]);
+    let mut it = std::env::args().skip(1);
+    while let Some(k) = it.next() {
+        let mut v = || it.next().with_context(|| format!("{k} needs a value"));
+        match k.as_str() {
+            "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
+            "--tele" => tele = Some(p(&v()?)?),
+            "--cheats" => cheats = v()?.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
+            "--to" => { let g = p(&v()?)?; anyhow::ensure!(g.len() >= 3, "--to L,X,Z[,R]"); goals.push(Goal::near(g[0] as u8, g[1], g[2], *g.get(3).unwrap_or(&1))); }
+            _ => anyhow::bail!("unknown arg {k}"),
+        }
+    }
+    anyhow::ensure!(!goals.is_empty(), "--to L,X,Z[,R]");
+    anyhow::ensure!(port != 43594 || (tele.is_none() && cheats.is_empty()), "refusing setup cheats against the cluster's world port (43594)");
+    if let Some(t) = &tele { cheats.insert(0, format!("tele {},{},{},{},{}", t[0], t[1] >> 6, t[2] >> 6, t[1] & 63, t[2] & 63)); }
+    swarm::webwalk::service::Service::get().context("no webwalk data (scripts/gen-webwalk.sh)")?;
+    let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    let (stream, enc, dec) = net::connect(&ep, &user, "rsarmy-rc").await?;
+    let mut ss = Session::new(stream, enc, dec);
+    let mut w = World::default();
+    let mut rbuf = vec![0u8; 32768];
+    let mut keepalive = tokio::time::interval(Duration::from_secs(2));
+    let t0 = Instant::now();
+    let (mut ci, mut next_cheat) = (0usize, Instant::now() + Duration::from_secs(3));
+    let mut gi = 0usize;
+    let mut st: Option<swarm::travel::State> = None;
+    let mut running = true;
+    let mut settle: Option<Instant> = None;
+    loop {
+        tokio::select! {
+            _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
+            r = ss.stream.read(&mut rbuf) => {
+                let n = r?; anyhow::ensure!(n > 0, "server closed the connection");
+                ss.frames.push(&rbuf[..n]);
+                while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); }
+            }
+        }
+        anyhow::ensure!(t0.elapsed() < Duration::from_secs(1800), "timed out");
+        if w.pos().is_none() { continue; }
+        if w.main_if == Some(swarm::ids::COM_PLAYER_KIT_ACCEPT) || w.tutorial { ss.out.if_button(swarm::ids::COM_PLAYER_KIT_ACCEPT); }
+        // setup cheats, one per 700 ms, then wait 2 s for the teleport to settle
+        if ci < cheats.len() {
+            if Instant::now() >= next_cheat { println!("{user}: ::{}", cheats[ci]); ss.out.cheat(&cheats[ci]); ci += 1; next_cheat = Instant::now() + Duration::from_millis(700); ss.flush().await?; }
+            continue;
+        }
+        if *settle.get_or_insert_with(|| Instant::now() + Duration::from_secs(2)) > Instant::now() { continue; }
+        // stray boxes (level-ups, the welcome) only before a trip: during one the timeline reads its own dialogs
+        if st.is_none() && w.chat.is_some() { ss.out.resume(); w.chat = None; ss.flush().await?; continue; }
+        if w.run_energy < 10 { running = false; } else if w.run_energy >= 40 { running = true; }
+        let goal = &goals[gi];
+        let s = st.get_or_insert_with(|| { println!("{user}: at {:?} energy {}% coins {} → {} (frame {})", w.pos(), w.run_energy, swarm::webwalk::graph::Caps::of(&w).coins, goal.key(), w.frames); Default::default() });
+        let before = ss.out.buf.len();
+        match swarm::travel::tick(s, &user, goal, &w, &mut ss.out, running) {
+            Status::Running | Status::Idle => {}
+            Status::Done => {
+                println!("{}", s.last_line.clone().unwrap_or_else(|| "arrived (no trip needed)".into()));
+                st = None; settle = None; gi += 1;
+                if gi >= goals.len() { break; }
+            }
+            Status::Failed(e) => { println!("{user}: FAILED {e} at {:?}", w.pos()); break; }
+        }
+        if ss.out.buf.len() > before { ss.flush().await?; }
+    }
+    if let Some(svc) = swarm::webwalk::service::Service::get() { let (r, h, j, n) = svc.counters(); println!("cache: {r} renders, {h} hits, {j} joins, {n} cached"); }
+    ss.out.logout(); ss.flush().await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    Ok(())
+}

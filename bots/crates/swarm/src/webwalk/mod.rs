@@ -10,6 +10,7 @@ pub mod graph;
 pub mod map;
 pub mod pathfinder;
 pub mod render;
+pub mod service;
 
 use std::path::PathBuf;
 

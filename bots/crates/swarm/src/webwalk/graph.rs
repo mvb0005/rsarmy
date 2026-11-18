@@ -147,8 +147,10 @@ pub struct Graph {
     door_mask: HashMap<(u8, i32, i32), u16>,
     /// per tile: the in-place doors with bits there
     door_at: HashMap<(u8, i32, i32), Vec<u32>>,
-    /// (door, tile) → that door's own packed bits there
+    /// (door, tile) → that door's own packed bits there (removed when it opens)
     bits_of: HashMap<(u32, u8, i32, i32), u16>,
+    /// (door, tile) → bits its open variant adds (gen-webwalk.mts simulates the door script)
+    added_of: HashMap<(u32, u8, i32, i32), u16>,
     pub transports: Vec<Transport>,
     /// approach tile → (transport, edge)
     from_index: HashMap<(u8, i32, i32), Vec<(u32, u32)>>,
@@ -167,7 +169,7 @@ impl Flags for Open<'_> {
         let p = self.g.map.packed(x, z, level);
         let mut f = expand(p);
         if let Some(ds) = self.g.door_at.get(&(level, x, z)) {
-            for d in ds { if self.doors.contains(d) { f = expand(pack(f) & !self.g.door_bits(*d, level, x, z)); } }
+            for d in ds { if self.doors.contains(d) { f = expand((pack(f) & !self.g.door_bits(*d, level, x, z)) | self.g.door_added(*d, level, x, z)); } }
         }
         f
     }
@@ -187,13 +189,16 @@ impl Graph {
         let t0 = std::time::Instant::now();
         let map = Map::load(&dir.join("collision.bin"))?;
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json"))?)?;
-        let version = format!("{}/{}", meta["content"].as_str().unwrap_or("?").get(..10).unwrap_or("?"), meta["generated"].as_str().unwrap_or("?"));
+        // the render cache keys on this: same engine + content + generator → same graph
+        let short = |k: &str| meta[k].as_str().unwrap_or("?").get(..10).unwrap_or("?").to_string();
+        let version = format!("{}/{}/g{}", short("content"), short("engine"), meta["gen"].as_u64().unwrap_or(0));
         let dj: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(dir.join("doors.json"))?)?;
         let i = |v: &serde_json::Value| v.as_i64().unwrap_or(0) as i32;
         let mut doors = vec![];
         let mut door_mask: HashMap<(u8, i32, i32), u16> = HashMap::new();
         let mut door_at: HashMap<(u8, i32, i32), Vec<u32>> = HashMap::new();
         let mut bits_of: HashMap<(u32, u8, i32, i32), u16> = HashMap::new();
+        let mut added_of: HashMap<(u32, u8, i32, i32), u16> = HashMap::new();
         for d in &dj {
             let kind = if d[6].as_str() == Some("door") { DoorKind::Door } else { DoorKind::Special };
             let k = doors.len() as u32;
@@ -206,6 +211,14 @@ impl Graph {
                 *door_mask.entry((level, x, z)).or_default() |= pb;
                 door_at.entry((level, x, z)).or_default().push(k);
                 bits_of.insert((k, level, x, z), pb);
+            }
+            for b in d[9].as_array().into_iter().flatten() {
+                let (x, z, bits) = (i(&b[0]), i(&b[1]), b[2].as_u64().unwrap_or(0) as u32);
+                let pb = pack(bits) & 0x7ff;
+                if pb == 0 { continue; }
+                added_of.insert((k, level, x, z), pb);
+                let v = door_at.entry((level, x, z)).or_default();
+                if !v.contains(&k) { v.push(k); }
             }
         }
         let tj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("transports.json"))?)?;
@@ -249,13 +262,17 @@ impl Graph {
         let prices = tj["prices"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_u64()? as u32))).collect()).unwrap_or_default();
         let danger_path = dir.join("../danger.json");
         let danger = Danger::load(&danger_path);
-        let g = Graph { map, doors, door_mask, door_at, bits_of, transports, from_index, anywhere, prices, danger, version };
+        let g = Graph { map, doors, door_mask, door_at, bits_of, added_of, transports, from_index, anywhere, prices, danger, version };
         eprintln!("[webwalk] graph {} loaded in {:.2} s: {} zones, {} doors, {} transports", g.version, t0.elapsed().as_secs_f32(), g.map.zones, g.doors.len(), g.transports.len());
         Ok(g)
     }
 
     /// the packed bits door `d` sets on (level, x, z)
     pub fn door_bits(&self, d: u32, level: u8, x: i32, z: i32) -> u16 { self.bits_of.get(&(d, level, x, z)).copied().unwrap_or(0) }
+    /// the packed bits door `d`'s open variant adds on (level, x, z)
+    pub fn door_added(&self, d: u32, level: u8, x: i32, z: i32) -> u16 { self.added_of.get(&(d, level, x, z)).copied().unwrap_or(0) }
+    /// would door `d`, once open, stand on this tile (so a bot can't wait there for it)?
+    pub fn blocked_when_open(&self, d: u32, level: u8, x: i32, z: i32) -> bool { self.door_added(d, level, x, z) & 0x700 != 0 }
     /// in-place doors whose bits touch any of these tiles
     pub fn doors_near(&self, level: u8, tiles: &[(i32, i32)]) -> Vec<u32> {
         let mut v: Vec<u32> = tiles.iter().filter_map(|(x, z)| self.door_at.get(&(level, *x, *z))).flatten().copied().collect();
