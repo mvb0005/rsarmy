@@ -194,7 +194,10 @@ mod tests {
         rt.extend(crate::routes::load(&format!("{d}fleet-routes.json")).unwrap());
         for (from, to, what) in [((3095, 3336), (2843, 3432), "draynor manor → catherby"), ((3276, 3449), (2991, 3168), "varrock → rimmington fish"),
                                  ((3222, 3222), (3307, 3432), "spawn → oak dig site"), ((2843, 3432), (3092, 3243), "catherby → draynor bank"),
-                                 ((3222, 3222), (2991, 3168), "spawn → rimmington fish"), ((3222, 3222), (3095, 3336), "spawn → draynor manor wc"), ((3095, 3336), (3231, 3205), "draynor manor → bob")] {
+                                 ((3222, 3222), (2991, 3168), "spawn → rimmington fish"), ((3222, 3222), (3095, 3336), "spawn → draynor manor wc"), ((3095, 3336), (3231, 3205), "draynor manor → bob"),
+                                 ((2655, 3284), (2946, 3370), "ardougne bank → qm (catherby-hauler)"), ((2613, 3098), (2946, 3370), "yanille bank → qm (catherby-hauler)"),
+                                 ((2946, 3370), (2595, 3234), "qm → iron zoo (catherby-digger)"), ((3252, 3420), (2946, 3370), "varrock e bank → qm"),
+                                 ((3011, 3355), (2946, 3370), "falador e bank → qm")] {
             let t = Instant::now();
             let tr = plan_trip(&rt, &at(from.0, from.1), to, 3);
             let p = tr.as_ref().map(|t| t.actions.clone());

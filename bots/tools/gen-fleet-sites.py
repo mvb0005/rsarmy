@@ -126,7 +126,27 @@ def rock_sites(names, prefix, top, lvl):
         sites.append({'name': prefix + slug(place(*cl['center'])), 'kind': 'mine', 'center': cl['center'],
                       'locs': rocks, 'cap': len(rocks), 'skill': 'mine', 'min': lvl})
 rock_sites(('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2'), 'mine_', 6, 1)
-rock_sites(('ironrock1', 'ironrock2'), 'iron_', 4, 15)
+# iron (user, 2026-11-17: "map all the iron close-ish to a bank and make sure it's staffed, with a courier"). Every
+# iron cluster (rocks chained within 10 tiles), members areas included (user: no F2P restriction), with all rocks
+# clear of hostile spawns and a bank booth within 120 tiles. The Diggers drop the ore; a Hauler per site picks it up,
+# notes it at haul_bank and brings the notes to the Quartermaster when nav finds a safe road there; otherwise it
+# stockpiles them in that bank for a regional smelter (fleet.rs Job::Hauler).
+IRON_BOOTHS = sorted({(i, x, z) for n, i in ids['loc'].items() if 'bank' in n and 'booth' in n for x, z in locs.get(i, []) if z < 4000})
+def iron_sites():
+    at = {p: ids['loc'][n] for n in ('ironrock1', 'ironrock2') for p in locs.get(ids['loc'][n], [])}
+    left = set(at)
+    while left:
+        grp = [left.pop()]; q = list(grp)
+        while q:
+            c = q.pop()
+            for p in [p for p in left if max(abs(p[0] - c[0]), abs(p[1] - c[1])) <= 10]: left.discard(p); grp.append(p); q.append(p)
+        if not all(ok_tile(x, z) for x, z in grp): continue
+        c = [round(sum(p[0] for p in grp) / len(grp)), round(sum(p[1] for p in grp) / len(grp))]
+        b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - c[0]), abs(b[2] - c[1])))
+        if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
+        sites.append({'name': 'iron_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
+                      'cap': max(2, round(1.5 * len(grp))), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)})
+iron_sites()
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 # Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81
@@ -217,9 +237,19 @@ for s in sites:
             routes[f"f_{s['name']}_to_cook{i}"] = [0, s['center'], [x, z]]
             routes[f"f_cook{i}_{s['name']}_back"] = [0, [x, z], s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
+# haulers: the mine ↔ its bank, and the bank ↔ the Quartermaster
+for s in sites:
+    if s.get('haul_bank'):
+        bt = [s['haul_bank'][1], s['haul_bank'][2] + 1]
+        routes[f"f_{s['name']}_to_hbank"] = [0, s['center'], bt]
+        routes[f"f_hbank_{s['name']}_back"] = [0, bt, s['center']]
+        if max(abs(bt[0] - QM_SPOT[0]), abs(bt[1] - QM_SPOT[1])) > 10:
+            routes[f"f_hbank_{s['name']}_to_qm"] = [0, bt, list(QM_SPOT)]
+            routes[f"f_qm_to_{s['name']}"] = [0, list(QM_SPOT), s['center']]
+        approach.append([s['haul_bank'][0], 0, s['haul_bank'][1], s['haul_bank'][2], s['center']])
 # the bronze smithy (fleet.rs Job::Smith, user 2026-11-17): smiths pick up the copper and tin the Diggers drop at the
 # Varrock SE mine, smelt at the Lumbridge furnace, smith at the Varrock west anvils (no town has furnace + anvil + bank)
-smine = next((s for s in sites if s['kind'] == 'mine' and s['name'].startswith('mine_')), None)
+smine = next((s for s in sites if s['name'] == 'mine_exam_centre'), None)  # pinned: new mine sites mustn't move the smiths
 smithy = None
 if smine:
     smithy = {'mine': smine['name'], 'furnace': [ids['loc']['furnace1'], 3226, 3255],

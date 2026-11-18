@@ -642,6 +642,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "smiths": bronze smiths (fleet.rs Job::Smith), drafted from the Diggers
     let fsm = f["smiths"].as_u64().unwrap_or(4) as usize;
     if fsm != s.fleet.smiths { s.event(format!("control: fleet smiths {fsm}")); s.fleet.smiths = fsm; }
+    // "haulers": per iron site (fleet.rs Job::Hauler)
+    let fh = f["haulers"].as_u64().unwrap_or(1) as usize;
+    if fh != s.fleet.haulers { s.event(format!("control: fleet haulers {fh} per iron site")); s.fleet.haulers = fh; }
     if (fc, fm) != (s.fleet.cooks, s.fleet.cooks_max) { s.event(format!("control: fleet cooks {fc}..{fm}")); s.fleet.cooks = fc; s.fleet.cooks_max = fm; }
     swarm::fleet::enlist(&mut s);
     swarm::fleet::draft(&mut s);
