@@ -73,7 +73,33 @@ async fn gated_connect(ep: &Endpoint, name: &str, pass: &str) -> Result<(tokio::
     }
 }
 
+const CRAFTER_WAIT_MIN: usize = 10;
+/// The crafter's login gate: true while it should keep waiting for the other members to log in first. `wait` holds
+/// (first wait, last pending count logged).
+fn crafter_wait_pending(sh: &Arc<Mutex<Shared>>, name: &str, wait: &mut Option<(Instant, usize)>) -> bool {
+    let mut s = sh.lock().unwrap();
+    if !s.roster.iter().any(|m| m.name == name && m.job == Job::Crafter) { return false; }
+    let pending = s.roster.iter().filter(|m| m.name != name && !m.retired && !s.paused.contains(&m.name) && !s.parked.contains(&m.name)
+        && !s.in_session.contains(&m.name)).count() + s.spawn_q.len();
+    let (since, logged) = *wait.get_or_insert((Instant::now(), usize::MAX));
+    // (the quiet fallback only after a minute of waiting: at a fresh start no login has happened yet)
+    let quiet = since.elapsed() > Duration::from_secs(60) && LOGIN_LAST.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+    // a handful offline (fleet bots relogging now and then) must not hold a crafter reconnect: only a login wave waits
+    if pending <= CRAFTER_WAIT_MIN || quiet || since.elapsed() > Duration::from_secs(1200) {
+        if wait.is_some_and(|(_, l)| l != usize::MAX) || pending > 0 {
+            s.event(format!("{name}: crafter logs in last: {pending} still offline after {} s{}", since.elapsed().as_secs(),
+                if pending <= CRAFTER_WAIT_MIN { "" } else if quiet { " (no login for 60 s)" } else { " (20 min cap)" }));
+        }
+        *wait = None;
+        return false;
+    }
+    // log the count now and then (every 50 fewer)
+    if logged == usize::MAX || logged >= pending + 50 { s.event(format!("{name}: crafter logs in last: waiting for {pending} members")); *wait = Some((since, pending)); }
+    true
+}
+
 async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr, mut resume: Option<(Session, World)>) {
+    let mut crafter_wait: Option<(Instant, usize)> = None;
     loop {
         if let Some((ss, w)) = resume.take() {
             sh.lock().unwrap().in_session.insert(name.clone());
@@ -88,6 +114,10 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         if !sh.lock().unwrap().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
+        // the crafter logs in last (user, 2026-11-17): the engine hands out pids round-robin after the last one used, and
+        // the trade cycle is tuned for a crafter whose pid is after every giver's. Wait until every other active member (all
+        // but 10) is in a session; fallback when logins stall: 60 s with no login started (a straggler failing), or 20 min in all.
+        if crafter_wait_pending(&sh, &name, &mut crafter_wait) { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the curriculum fleet's accounts were created with their own password
         let pass = if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
         let (stream, enc, dec) = match gated_connect(&ep, &name, pass).await {
