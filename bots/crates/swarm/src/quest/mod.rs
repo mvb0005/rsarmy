@@ -289,7 +289,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let keep = keep_items(run.quest.id);
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
-        if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
+        // the random event strange box can't be banked (or dropped): depositing it looped forever (qernest1, 2026-11-18)
+        if !keep.contains(obj) && !extra.contains(obj) && *obj != crate::events::OBJ_STRANGE_BOX { extra.push(*obj); }
     }
     if !extra.is_empty() {
         let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
