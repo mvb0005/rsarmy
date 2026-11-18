@@ -271,6 +271,20 @@ for (const k of keys) {
 const bin = Buffer.concat(chunks);
 fs.writeFileSync(path.join(outDir, 'collision.bin'), bin);
 console.log(`collision.bin: ${keys.length} zones (${uniform} uniform), ${(bin.length / 1e6).toFixed(1)} MB`);
+// every interactive loc (LocType.active: what GameMap adds as a Loc entity) with what the engine's reachedLoc needs:
+// [id, level, x, z, width, length, angle, shape, forceapproach] (raw width/length; reached() rotates). The bots travel
+// to a tile from which the loc is reached (webwalk Goal::Loc), not "near" it: a tile beside a chest or crate can be on
+// the wrong side or across a wall ("I can't reach that!": Kit, Vic at the banana crate, Mae at the Blue Moon chest).
+{
+    const out: number[][] = [];
+    for (const l of locs) {
+        const t = LocType.get(l.id);
+        if (!t || !t.active) continue;
+        out.push([l.id, l.level, l.x, l.z, t.width, t.length, l.angle, l.shape, t.forceapproach ?? 0]);
+    }
+    fs.writeFileSync(path.join(outDir, 'locs.json'), JSON.stringify(out) + '\n');
+    console.log(`locs: ${out.length} interactive`);
+}
 fs.writeFileSync(path.join(outDir, 'doors.json'), JSON.stringify(doors.map(d => [d.id, d.level, d.x, d.z, d.shape, d.angle, d.kind, d.script, d.bits, d.added])) + '\n');
 console.log(`doors: ${doors.filter(d => d.added.length).length} open states simulated (the open variant's collision added)`);
 
@@ -461,7 +475,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 4; // 4: one-way Draynor Manor doors (ONE_WAY)
+const GEN_VERSION = 5; // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)
 const meta = {
     gen: GEN_VERSION,
     generated: new Date().toISOString(),
