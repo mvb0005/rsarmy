@@ -187,9 +187,11 @@ pub enum Link {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Until { Has(u16), Lacks(u16), Msg(&'static str),
     /// fewer than n of obj held (added for hunt: pack bananas into the crate until one is left)
-    CountBelow(u16, u32) }
+    CountBelow(u16, u32),
+    /// standing within r of (x, z) (added for hunt: through Wydin's storeroom door)
+    Near(i32, i32, i32) }
 impl Until {
-    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m), Until::CountBelow(o, n) => Cond::CountBelow(o, n) } }
+    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m), Until::CountBelow(o, n) => Cond::CountBelow(o, n), Until::Near(x, z, r) => Cond::Near(x, z, r) } }
 }
 
 // added for haunted
@@ -512,7 +514,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
             druid::ENCHANTED_BEAR_MEAT,
             druid::ENCHANTED_CHICKEN,
         ],
-        "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, crate::ids::COINS],
+        "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, hunt::WHITE_APRON, crate::ids::COINS],
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
