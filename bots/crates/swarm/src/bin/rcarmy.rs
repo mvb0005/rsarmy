@@ -131,6 +131,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut body_prev = w.inv.count(swarm::guards::BODY_TALISMAN);
     let mut cert_prev = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
     let mut hides_prev = w.inv.count(swarm::farm::COW_HIDE);
+    let mut mule_prev: u64 = 0; // the mule's runes + coins: a rise at the desk is a completed trade
     let mut consecutive_fails = 0u32;
     // livelock ladder stage (exec.livelock()): 0 none, 1 plan dropped, 2 relogged or alerted
     let mut ll_stage = 0u8;
@@ -216,6 +217,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     army::desk_trade_done(sh, hides - hides_prev, army::Desk::Hides);
                 }
                 hides_prev = hides;
+                let mule_have = swarm::mule::offered(&w.inv);
+                if job == Job::Mule && mule_have > mule_prev && sh.lock().unwrap().mule_q.current.is_some() {
+                    army::desk_trade_done(sh, (mule_have - mule_prev).min(u32::MAX as u64) as u32, army::Desk::Mule);
+                }
+                mule_prev = mule_have;
                 if job == Job::BankFerry && w.bank_seen && w.bank.count(swarm::ids::BODY_TALISMAN) > 0 && swarm::body::mark_staged(name) {
                     let n = swarm::body::STAGED.lock().unwrap().len(); sh.lock().unwrap().event(format!("{name}: body talisman banked (staged ferries: {n})"));
                 }
@@ -402,6 +408,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
                         if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::HideRunner && swarm::farm::desk_owner().as_deref() == Some(name) { sh.lock().unwrap().hides_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::Mule { sh.lock().unwrap().mule_q.req = Some((who.to_string(), Instant::now())); }
                         if swarm::body::is_collector(name) { sh.lock().unwrap().collect_q.req = Some((who.to_string(), Instant::now())); }
                         if swarm::body::stage_owner().as_deref() == Some(name) { sh.lock().unwrap().stage_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
@@ -516,6 +523,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if (job == Job::BankFerry || (job == Job::Miner && sh.lock().unwrap().help_since.is_some())) && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
+                else if job == Job::Mule { swarm::mule::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Courier { army::courier_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 4
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) && sh.lock().unwrap().var_owner.is_some() {
@@ -619,7 +627,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     // "unretire": [names]: bring retired members back (e.g. ferries wrongly retired as stranded with a body talisman in
     // their bank, 2026-11-17). They return as miners; a miner with a talisman in its bank is promoted to ferry.
     if let Some(list) = v["unretire"].as_array() {
@@ -630,6 +638,21 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             }
         }
         if !back.is_empty() { s.event(format!("control: unretired {}: {}", back.len(), back.join(", "))); s.spawn_q.extend(back); s.save_roster(); }
+    }
+    // "mule": name → that account becomes the mule (mule.rs), back from retirement if need be; the previous mule (if
+    // another) goes back to mining
+    if let Some(n) = v["mule"].as_str() {
+        if s.roster.iter().any(|m| m.name == n && (m.job != Job::Mule || m.retired)) {
+            let n = n.to_string();
+            let mut back = false;
+            for m in s.roster.iter_mut() {
+                if m.name == n { back = m.retired; m.retired = false; m.job = Job::Mule; }
+                else if m.job == Job::Mule { m.job = Job::Miner; }
+            }
+            if back { s.spawn_q.push(n.clone()); }
+            s.save_roster();
+            s.event(format!("control: mule → {n}{}", if back { " (unretired)" } else { "" }));
+        }
     }
     // the curriculum fleet (docs/CURRICULUM.md): "fleet": {"size": N, "gatherers": G, "questers": Q}; grows one per poll
     let f = &v["fleet"];
@@ -671,7 +694,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }
     // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
-    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).count() < runners {
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && !m.job.is_fleet() && !m.retired).count() < runners {
         let n = s.enlist();
         s.event(format!("control: runners → {runners}; enlisting {n}"));
     }

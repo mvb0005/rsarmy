@@ -11,6 +11,7 @@ pub mod exec;
 pub mod fleet;
 pub mod ids;
 pub mod metrics;
+pub mod mule;
 pub mod nav;
 pub mod line;
 pub mod net;
