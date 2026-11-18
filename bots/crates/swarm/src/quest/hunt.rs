@@ -72,6 +72,20 @@ pub fn in_storeroom(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 
 
 pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x < 2990 && z > 2880 && z < 3200) }
 
+/// Get the rum out of Wydin's storeroom: the crate from inside; outside, in through his door (an apron, bought: the one
+/// spawn is inside; worn; hired: "Can I get a job here?" needs one held or worn, hired already = his employee menu)
+fn wydin(w: &World) -> Do {
+    if in_storeroom(w) { return Do::OpLoc { loc: GROCERY_CRATE, op: 1, at: AT_GROCERY_CRATE, gets: Some(RUM) }; }
+    if w.worn.count(WHITE_APRON) == 0 {
+        if w.has(WHITE_APRON) { return Do::Wear { obj: WHITE_APRON }; }
+        return Do::Buy { npc: THESSALIA, at: AT_THESSALIA, obj: WHITE_APRON, slot: APRON_SLOT };
+    }
+    Do::Chain(&[
+        Link::Talk { npc: WYDIN, at: AT_WYDIN, choices: &["Can I get a job here", "No, it's a complete mess"] },
+        Link::OpLoc { loc: WYDIN_DOOR, op: 1, at: AT_WYDIN_DOOR, until: Until::Near(3011, 3204, 0) },
+    ])
+}
+
 fn step(stage: usize, w: &World) -> Do {
     let coins = w.inv.count(crate::ids::COINS);
     let bananas = w.inv.count(BANANA);
@@ -85,30 +99,32 @@ fn step(stage: usize, w: &World) -> Do {
             }
             // rum on the mainland came out of Wydin's crate: hand it to Frank
             if rum && !on_karamja(w) { return Do::Talk { npc: FRANK, at: AT_FRANK, choices: &["Ok thanks"] }; }
+            // a second rum (bought again after a reload) once the crate is done: Luthas has paid, the rum is on its way
+            // to Wydin's. Go there (customs may take this bottle; Frank takes either)
+            if rum && on_karamja(w) && bananas == 1 && w.msg_since(0, "Luthas hands you") { return wydin(w); }
             if rum && bananas < 11 { return Do::OpLocAny { loc: BANANA_TREE_FULL, op: 1, at: BANANA_TREES, gives: BANANA }; }
             if rum {
-                // employed, rum in, bananas in until one is left, paid (the crate sails to Wydin's)
+                // employed, rum in, bananas in until one is left, paid (the crate sails to Wydin's). A crate that has our
+                // rum already says so ("There's already some rum in here...", Kit and Vic Steel used a second bottle on it
+                // forever after a reload, 2026-11-18): on to the bananas
                 return Do::Chain(&[
                     Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["Could you offer me employment", "the crate isn't full yet"] },
-                    Link::UseOnLoc { obj: RUM, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::Lacks(RUM) },
+                    Link::UseOnLoc { obj: RUM, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::LacksOrMsg(RUM, "already some rum") },
+                    Link::UseOnLoc { obj: BANANA, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::CountBelow(BANANA, 2) },
+                    Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["I'll be on my way"] },
+                ]);
+            }
+            // no rum but bananas on Karamja: the rum is stashed (we only pick while holding it); finish the crate rather
+            // than buying another bottle (a reload mid-crate did that)
+            if on_karamja(w) && bananas >= 2 {
+                return Do::Chain(&[
+                    Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["Could you offer me employment", "the crate isn't full yet"] },
                     Link::UseOnLoc { obj: BANANA, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::CountBelow(BANANA, 2) },
                     Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["I'll be on my way"] },
                 ]);
             }
             // one banana, no rum: the rum is in Wydin's storeroom
-            if bananas == 1 {
-                if in_storeroom(w) { return Do::OpLoc { loc: GROCERY_CRATE, op: 1, at: AT_GROCERY_CRATE, gets: Some(RUM) }; }
-                // in through Wydin's door: an apron (bought: the spawn is inside), worn, hired ("Can I get a job
-                // here?" needs one held or worn; hired already = his employee menu, "No, it's a complete mess")
-                if w.worn.count(WHITE_APRON) == 0 {
-                    if w.has(WHITE_APRON) { return Do::Wear { obj: WHITE_APRON }; }
-                    return Do::Buy { npc: THESSALIA, at: AT_THESSALIA, obj: WHITE_APRON, slot: APRON_SLOT };
-                }
-                return Do::Chain(&[
-                    Link::Talk { npc: WYDIN, at: AT_WYDIN, choices: &["Can I get a job here", "No, it's a complete mess"] },
-                    Link::OpLoc { loc: WYDIN_DOOR, op: 1, at: AT_WYDIN_DOOR, until: Until::Near(3011, 3204, 0) },
-                ]);
-            }
+            if bananas == 1 { return wydin(w); }
             // start (or start over): money for the rum and both fares, then Zambo
             // coins from the bank only when holding none: Withdraw is done on holding any, so "fewer than 100" re-planned
             // it forever without opening the bank (qsheep2, 85 coins); the bank hands over all of them
@@ -187,5 +203,46 @@ mod tests {
         let q = &super::super::db().unwrap().quests["hunt"];
         assert_eq!(q.stages.len(), 5);
         assert!(super::super::is_complete(q, 4));
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    /// webwalk Graph::loc_goal (locs.json): the tiles Mae, Kit and Vic stood on are not ones the engine reaches from
+    #[test]
+    fn chest_and_crate_reach() {
+        let Some(g) = crate::webwalk::graph() else { return }; // no map data in this checkout
+        let Some(chest) = g.loc_goal(CHEST, AT_CHEST.0, AT_CHEST.1, AT_CHEST.2) else { return };
+        assert!(!chest.reached(g, 1, 3218, 3395), "south of the chest: forceapproach north");
+        let crate_ = g.loc_goal(BANANA_CRATE, 0, AT_BANANA_CRATE.1, AT_BANANA_CRATE.2).expect("crate in locs.json");
+        // the crate IS reached from where Kit and Vic stood: their failure was a second rum (see step), not reach
+        assert!(crate_.reached(g, 0, 2942, 3151));
+        let ok: Vec<(i32, i32)> = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))).map(|(dx, dz)| (2943 + dx, 3151 + dz)).filter(|(x, z)| crate_.reached(g, 0, *x, *z)).collect();
+        assert!(!ok.is_empty(), "some tile reaches the crate");
+        println!("crate reached from {ok:?}");
+    }
+}
+
+#[cfg(test)]
+mod crate_tests {
+    use super::*;
+
+    fn at(items: &[(u16, u32)], pos: (i32, i32)) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        let mut i = 0usize;
+        for (obj, n) in items { for _ in 0..*n { w.inv.slots[i] = Some((*obj, 1)); i += 1; } }
+        w.me.pos = Some((pos.0, pos.1, 0));
+        w
+    }
+
+    #[test]
+    fn no_second_rum() {
+        // no rum, 11 bananas on Karamja (a reload after the rum went in): finish the crate, don't buy another bottle
+        assert!(matches!(step(1, &at(&[(BANANA, 11)], (2925, 3150))), Do::Chain(_)));
+        // a part-packed crate too
+        assert!(matches!(step(1, &at(&[(BANANA, 5)], (2925, 3150))), Do::Chain(_)));
     }
 }
