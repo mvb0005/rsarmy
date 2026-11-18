@@ -75,7 +75,7 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 
 ## Fish desk and lines (2026-11-17)
 **Fish desk:** `fleet.cooks` cooks (control file; default 6) are drafted from the fishers with the best cooking. They stand
-on the Rimmington range's approach tile (2969,3209), inside the range room (x 2963–2970, z 3209–3213).
+on the Rimmington range's approach tile (2969,3209), inside the range room (x 2963–2970, z 3209–3216; `cook_wait` 2969,3218 is outside its north door, so a cook arriving there must walk in).
 - A full fisher joins the one shared `fish_line` only while it's shorter than 2 per cook in the room; otherwise it drops
   its catch. The next idle cook takes the head, and the fisher trades over all its raw shrimp and anchovies.
 - The cook cooks one fish per `UseOnLoc` and drops the food. Cooks carry **nothing**, so a 27-fish load always fits.
