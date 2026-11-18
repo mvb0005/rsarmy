@@ -22,8 +22,8 @@ use crate::world::{Region, World};
 
 /// what the mule takes: the crafted runes and coins
 pub const ITEMS: [u16; 3] = [AIR_RUNE, BODY_RUNE, COINS];
-/// a ferry withdraws its banked stock for the mule only when it adds up to this much (most hold a few coins)
-pub const MIN_LOAD: u32 = 1000;
+/// a ferry withdraws its banked stock for the mule only when it adds up to this much (many hold 25 starter coins)
+pub const MIN_LOAD: u32 = 100;
 /// the mule's stand tile distance from the bank tile
 const AT_BANK: i32 = 3;
 
