@@ -119,6 +119,9 @@ pub enum Do {
     // added for cook: op `op` on loc `loc` (pick wheat) until we hold `gives`; locs we can't see may be picked
     // (gone for a while), so each think tries the next of `at`
     OpLocAny { loc: u16, op: u8, at: &'static [(u8, i32, i32)], gives: u16 },
+    // added for gobdip: op `op` on a loc at one of `at` (each think the next tile: a picked one is gone a while) until
+    // the game says `msg` (one more of a thing we may already hold: the second onion)
+    Pick { loc: u16, op: u8, at: &'static [(u8, i32, i32)], msg: &'static str },
     // added for cook: a fixed chain of loc interactions, each at its own place (grain in the hopper, the lever,
     // the flour bin). Every link's travel is planned up front: fine for --teleport and webwalk Travel, which plan at
     // run time; `go()` on the route graph plans from where we stand now.
@@ -214,6 +217,7 @@ pub mod priest;
 pub mod druid;
 pub mod vampire;
 pub mod imp;
+pub mod gobdip;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -226,6 +230,7 @@ pub const QUESTS: &[Quest] = &[
     druid::QUEST,
     vampire::QUEST,
     imp::QUEST,
+    gobdip::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -319,6 +324,13 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             Plan::Act(v)
         }
         // added for cook
+        // added for gobdip
+        Do::Pick { loc, op, at, msg } => {
+            let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
+            let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Msg(msg), timeout: 15, resend: 4 });
+            Plan::Act(v)
+        }
         Do::OpLocAny { loc, op, at, gives } => {
             let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
             let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
@@ -444,6 +456,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
             druid::ENCHANTED_CHICKEN,
         ],
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
+        "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
         _ => &[],
     }
