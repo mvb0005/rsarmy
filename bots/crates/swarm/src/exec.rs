@@ -33,6 +33,8 @@ pub enum Cond {
     TextAfter(u16, u64),
     /// a ground stack of this obj is visible within r tiles (a kill's drop: quest Do::Kill)
     ObjNear(u16, i32),
+    /// no npc of this type within r of (x, z) (killed, or wandered off)
+    NpcGone(u16, i32, i32, i32),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -56,6 +58,7 @@ impl Cond {
             Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
             Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
             Cond::ObjNear(o, r) => w.nearest_obj(&[*o]).is_some_and(|(x, z, _, _)| w.dist(x, z) <= *r),
+            Cond::NpcGone(t, x, z, r) => !w.npcs.list.iter().any(|n| n.ntype == *t && (n.x - x).abs().max((n.z - z).abs()) <= *r),
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }
@@ -100,6 +103,8 @@ pub enum Action {
     UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
     /// use held `obj` on held `onto` (OPHELDU: poison on fish food); resent every 3 s until `until`
     UseOnHeld { obj: u16, onto: u16, until: Cond, timeout: u64 },
+    /// op1 a held item (OPHELD1: read, dig); resent every 3 s until `until`
+    OpHeld { obj: u16, until: Cond, timeout: u64 },
     /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
     Wield { obj: u16, until: Cond, timeout: u64 },
 }
@@ -123,7 +128,7 @@ impl Action {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield",
         }
     }
@@ -150,6 +155,7 @@ impl Action {
             Action::Button { com, .. } => format!("button {com}"),
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
+            Action::OpHeld { obj, .. } => format!("op1 held {obj}"),
             Action::Wield { obj, .. } => format!("wield {obj}"),
         }
     }
@@ -295,7 +301,7 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::Wield { timeout, .. } => *timeout,
+            | Action::UseOnHeld { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -502,6 +508,19 @@ impl Exec {
                         match (w.inv.first_slot(*obj), w.inv.first_slot(*onto)) {
                             (Some(a), Some(b)) => { out.op_held_u(*obj, a, *onto, b); self.st.last_send = Some(now); }
                             _ => return self.fail(format!("use {obj} on {onto}: not both held")),
+                        }
+                    }
+                    Status::Running
+                }
+            }
+            Action::OpHeld { obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op1 held {obj}: timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) {
+                        match w.inv.first_slot(*obj) {
+                            Some(slot) => { out.op_held1(*obj, slot); self.st.last_send = Some(now); }
+                            None => return self.fail(format!("op1 held {obj}: not held")),
                         }
                     }
                     Status::Running
