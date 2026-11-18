@@ -136,6 +136,9 @@ pub enum Do {
     Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
     /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
     Kill { npc: u16, at: (u8, i32, i32), drop: u16 },
+    // added for imp: like Kill, but any of `drops` ends the hunt and is looted (imps drop one random bead: a hunter
+    // after the black one used to walk past a red one)
+    KillAny { npc: u16, at: (u8, i32, i32), drops: &'static [u16] },
     // added for hunt: attack `npc` until none is within `r` of `at` (no drop to wait for: the Falador gardener who
     // stops the Pirate's Treasure dig)
     Clear { npc: u16, at: (u8, i32, i32), r: i32 },
@@ -402,6 +405,16 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             }
             let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
             v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
+            Plan::Act(v)
+        }
+        // added for imp
+        Do::KillAny { npc, at, drops } => {
+            if let Some((x, z, o, _)) = w.nearest_obj(drops).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
+                return Plan::Act(take(run, w, (w.pos().map(|p| p.2).unwrap_or(0), x, z), o));
+            }
+            let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            let until = Cond::Any(drops.iter().map(|d| Cond::ObjNear(*d, KILL_LOOT_R)).collect());
+            v.push(Action::OpNpc { op: 2, ntype: npc, until, timeout: 90 });
             Plan::Act(v)
         }
         // added for sheep

@@ -279,6 +279,12 @@ const FACE_PLAYER: u16 = 32768;
 /// Which npc of `ntype` to attack: one already fighting us (it faces our slot), else the nearest that isn't shunned and
 /// doesn't face another player, else the nearest that isn't shunned. None when only shunned ones are left (the caller
 /// waits for the shun to lapse or a new npc to spawn).
+/// the nearest npc of any type that is fighting us (its face is our player slot), for fighting back
+pub fn attacker_of(list: &[rs_proto::npc::Npc], me: (i32, i32), pid: Option<u16>) -> Option<&rs_proto::npc::Npc> {
+    let mine = pid.map(|p| p.wrapping_add(FACE_PLAYER))?;
+    list.iter().filter(|n| n.face == mine).min_by_key(|n| (n.x - me.0).abs().max((n.z - me.1).abs()))
+}
+
 pub fn attack_target<'a>(list: &'a [rs_proto::npc::Npc], ntype: u16, me: (i32, i32), pid: Option<u16>, shunned: &[u16]) -> Option<&'a rs_proto::npc::Npc> {
     let d = |n: &rs_proto::npc::Npc| (n.x - me.0).abs().max((n.z - me.1).abs());
     let mine = pid.map(|p| p.wrapping_add(FACE_PLAYER));
@@ -607,19 +613,24 @@ impl Exec {
                     // while and re-targets at once; "I'm already under attack!" re-picks at once (attack_target prefers the npc
                     // fighting us). Every hunter used to pick the same nearest rat: Rex and Pip Steel, Witch's Potion, 2026-11-18.
                     let mut resend_now = false;
+                    // "I'm already under attack!": something else (any npc type) is fighting us in a single-combat area, so
+                    // no hunted npc can be attacked until it's dead. Fight it back first (qimp1, a level-3 hunter at the
+                    // imps east of Lumbridge, re-picked imps for 60 s, 2026-11-18)
+                    let mut fight_back = false;
                     if *op == 2 && self.st.last_send.is_some() {
-                        if w.msg_since(self.st.send_seq, "Someone else is fighting that") {
+                        if w.msg_since(self.st.send_seq, "Someone else is fighting that") || w.msg_since(self.st.send_seq, "I can't reach that") {
                             if let Some((nid, _, _)) = self.st.clicked { self.shunned.push((nid, now)); }
                             self.st.send_seq = w.msg_seq; resend_now = true;
                         } else if w.msg_since(self.st.send_seq, "already under attack") {
-                            self.st.send_seq = w.msg_seq; resend_now = true;
+                            self.st.send_seq = w.msg_seq; resend_now = true; fight_back = true;
                         }
                     }
                     self.shunned.retain(|(_, t)| now.duration_since(*t) < SHUN_FOR);
                     if (resend_now || (since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200))) && !looping {
                         let shunned: Vec<u16> = self.shunned.iter().map(|(n, _)| *n).collect();
                         let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
-                        let pick = if *op == 2 { attack_target(&w.npcs.list, *ntype, me, w.pid, &shunned) }
+                        let attacker = if fight_back { attacker_of(&w.npcs.list, me, w.pid) } else { None };
+                        let pick = if *op == 2 { attacker.or_else(|| attack_target(&w.npcs.list, *ntype, me, w.pid, &shunned)) }
                             else { w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) };
                         if let Some(n) = pick {
                             if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
@@ -808,7 +819,7 @@ impl Exec {
 /// session loop relies on.
 #[cfg(test)]
 mod attack_tests {
-    use super::attack_target;
+    use super::{attack_target, attacker_of};
     use rs_proto::npc::Npc;
     fn npc(nid: u16, x: i32, face: u16) -> Npc { Npc { nid, ntype: 47, x, z: 0, anim: 0, anim_n: 0, face } }
 
@@ -828,6 +839,15 @@ mod attack_tests {
         assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[2, 3]).map(|n| n.nid), Some(1));
         // all shunned: none
         assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[1, 2, 3]).map(|n| n.nid), None);
+    }
+    #[test]
+    fn fights_back_any_type() {
+        // a goblin (type 48) fights us while we hunt imps: it's the one to attack back; none fighting us: nothing
+        let mut l = [npc(1, 1, 0xffff), npc(2, 4, 32768 + 7), npc(3, 2, 32768 + 9)];
+        l[1].ntype = 48;
+        assert_eq!(attacker_of(&l, (0, 0), Some(7)).map(|n| n.nid), Some(2));
+        assert!(attacker_of(&l, (0, 0), Some(5)).is_none());
+        assert!(attacker_of(&l, (0, 0), None).is_none());
     }
     #[test]
     fn other_types_ignored() {
