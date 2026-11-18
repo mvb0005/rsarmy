@@ -110,6 +110,11 @@ pub enum Do {
     Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
     /// pick up a ground spawn of `obj` at one of `spots` (level 0); the bot waits at the first for a respawn
     Take { obj: u16, spots: &'static [(i32, i32)] },
+    // added for sheep: use a held item on the nearest npc of a type found near `at` (shears on a sheep), one use
+    UseOnNpc { npc: u16, obj: u16, at: (u8, i32, i32), r: i32 },
+    // added for sheep: use a held item on a loc at `loc` (level, x, z), standing within 1 of `stand` (wool on a
+    // spinning wheel), repeated until none of `obj` is left
+    UseOnLoc { loc: u16, at: (u8, i32, i32), stand: (u8, i32, i32), obj: u16 },
     Done,
 }
 
@@ -122,7 +127,8 @@ pub struct Quest {
 
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
 pub mod romeojuliet;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST];
+pub mod sheep;
+pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, sheep::QUEST];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
@@ -187,7 +193,31 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             if v.is_empty() { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
             Plan::Act(v)
         }
+        // added for sheep
+        Do::UseOnNpc { npc, obj, at, r } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            let have = w.inv.count(obj);
+            // one use: done when anything in the inventory changed (shearing adds wool; an escape changes nothing
+            // and the arm re-sends to the nearest npc)
+            let used = w.inv.used();
+            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Any(vec![Cond::FreeAtMost(28usize.saturating_sub(used + 1)), Cond::CountBelow(obj, have)]), timeout: 30 });
+            Plan::Act(v)
+        }
+        // added for sheep
+        Do::UseOnLoc { loc, at, stand, obj } => {
+            let Some(mut v) = go(run, w, rt, stand, 1) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: Cond::Lacks(obj), timeout: 30 + 6 * w.inv.count(obj) as u64 });
+            Plan::Act(v)
+        }
     }
+}
+
+// added for sheep: the number right after `before` in the (normalised) journal, e.g. "i need to collect" → 17. Valid
+// in a quest's step fn: the planner re-reads the journal just before every step.
+pub fn journal_number(w: &World, before: &str) -> Option<u32> {
+    let t = journal_text(w, db()?);
+    let i = t.find(before)? + before.len();
+    t[i..].trim_start().split(' ').next()?.parse().ok()
 }
 
 /// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.

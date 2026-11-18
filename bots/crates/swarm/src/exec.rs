@@ -85,6 +85,8 @@ pub enum Action {
     Button { com: u16, until: Cond, timeout: u64 },
     /// a staff cheat (`::tele …`): TEST WORLDS ONLY (questbot --teleport); resent every 3 s until `until`
     Cheat { cmd: String, until: Cond, timeout: u64 },
+    /// use a held `obj` on the nearest npc of `ntype` (OPNPCU: shears on a sheep); resent every 3 s until `until`
+    UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -106,7 +108,7 @@ impl Action {
             Action::Route(_) => "route", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnNpc { .. } => "use_on_npc",
         }
     }
     pub fn label(&self) -> String {
@@ -128,6 +130,7 @@ impl Action {
             Action::BankOps { ops, .. } => format!("bank: {ops:?}"),
             Action::Button { com, .. } => format!("button {com}"),
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
+            Action::UseOnNpc { ntype, obj, .. } => format!("use {obj} on npc {ntype}"),
         }
     }
 }
@@ -251,7 +254,7 @@ impl Exec {
         let s = match a {
             Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
-            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. } => *timeout,
+            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. } | Action::UseOnNpc { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -438,6 +441,22 @@ impl Exec {
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("::{cmd}: timed out at {:?}", w.pos())); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.cheat(cmd); self.st.last_send = Some(now); }
+                    Status::Running
+                }
+            }
+            Action::UseOnNpc { ntype, obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on npc {ntype}: timed out (visible npcs {})", w.npcs.list.len())); }
+                else {
+                    if since_send >= Duration::from_secs(3) && still >= Duration::from_millis(600) {
+                        let Some(slot) = w.inv.first_slot(*obj) else { return self.fail(format!("use {obj} on npc {ntype}: not in inventory")); };
+                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                            // an objbox ("You get some wool.") blocks the next use: dismiss it first
+                            let box_open = w.chat.is_some() && w.chat != self.st.chat_cleared;
+                            if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
+                            out.op_npc_u(n.nid, *obj, slot); self.st.last_send = Some(now);
+                        }
+                    }
                     Status::Running
                 }
             }
