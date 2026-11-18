@@ -421,7 +421,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     }
 }
 
-fn keep_items(quest_id: &str) -> &'static [u16] {
+pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
         "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
@@ -452,9 +452,15 @@ const TALK_R: i32 = 1;
 /// Pick up a ground stack: walk onto its tile first. A bare OPOBJ from off the tile is answered "I can't reach that!"
 /// (Player.ts: an obj is reached only on its tile, and the server paths only for a MOVE_* click): the hetty cow's beef
 /// two tiles away was never picked up (qmerge2, qhetty2, qhetty3, 2026-11-17).
+/// A stack on a tile nobody can stand on (shears on Fred's table, the egg in the coop) is reached from next to it
+/// (Player.inOperableDistance: reachedEntity || reachedObj); walking onto that tile timed out every time (Steels on
+/// sheep and cook, 2026-11-18). So: onto a walkable tile, else beside it.
 fn take(w: &World, x: i32, z: i32, obj: u16) -> Vec<Action> {
+    let level = w.pos().map(|p| p.2).unwrap_or(0);
+    let standable = crate::webwalk::graph().is_none_or(|g| g.map.standable(x, z, level));
     let mut v = vec![];
-    if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); }
+    if standable { if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); } }
+    else if w.dist(x, z) > 1 { v.push(Action::WalkNear(x, z, 1)); }
     v.push(Action::TakeObj { x, z, obj, timeout: 30 });
     v
 }

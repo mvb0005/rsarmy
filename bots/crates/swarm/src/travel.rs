@@ -138,7 +138,14 @@ pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
             Step::Door { id, x, z, .. } => ev.push(Event::new(Act::OpLoc { op: 1, id: *id, x: *x, z: *z }, Until::Blind(1), 1, s.label())),
             Step::Loc { id, x, z, op, land, ticks, use_obj, .. } => {
                 let act = match use_obj { Some(o) => Act::UseOnLoc { id: *id, x: *x, z: *z, obj: *o }, None => Act::OpLoc { op: *op, id: *id, x: *x, z: *z } };
-                ev.push(Event::new(act, within(land, 2), *ticks as u32, s.label()))
+                // where we stand when the op goes out: a walk-through door's approach tile is next to its landing, so
+                // "within 2 of the landing" held before the op did anything, the next move click went out at once and
+                // cut the door script (teleport, p_delay, teleport) short: Draynor Manor's back door, every Steel on
+                // Ernest stuck outside at 3121,3352 (2026-11-18). Then only the landing tile itself counts.
+                let from = r.steps[..i].iter().rev().find_map(|p| p.end()).unwrap_or(r.from);
+                let near = from.0 == land.0 && (from.1 - land.1).abs().max((from.2 - land.2).abs()) <= 2;
+                let until = if near { Until::At { level: land.0, x: land.1, z: land.2 } } else { within(land, 2) };
+                ev.push(Event::new(act, until, *ticks as u32, s.label()))
             }
             Step::Boat { npc, choices, deck, plank, land, ticks, .. } => {
                 let t = *ticks as u32;

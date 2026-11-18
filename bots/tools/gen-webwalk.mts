@@ -331,16 +331,30 @@ for (const l of locs) {
             loc: [l.id, l.x, l.z, i + 1], req, src: b.file });
     }
 }
+// One-way walk-through doors, as (approach a → landing b) filters. Draynor Manor (quest_haunted.rs2):
+// - the front doors' script refuses from the north ("The doors won't open.", coordz(coord) > coordz(loc_coord)) and
+//   slams shut behind you: an entrance, north only. Their handler is quest-specific ("special"), so without this the
+//   graph had no way in at all...
+// - ...and used the back door inwards, which the server ignores (no message, no move; measured 2026-11-18 on the local
+//   world: inside → out 3t as predicted, outside → in nothing). An exit, inside (z 3360) → outside (z 3361) only.
+const ONE_WAY: Record<string, (a: [number, number], b: [number, number]) => boolean> = {
+    haunteddoorl: (a, b) => b[1] > a[1],
+    haunteddoorr: (a, b) => b[1] > a[1],
+    hauntedbackdoor: (a, b) => b[1] > a[1],
+};
+const oneWayOf = (d: Door) => ONE_WAY[d.script] ?? ONE_WAY[LocType.get(d.id).debugname ?? ''];
 // walk-through doors (open_and_close): the op itself puts the player on the far side of the door
-for (const d of doors.filter(d => d.kind === 'walkthrough')) {
+for (const d of doors.filter(d => d.kind === 'walkthrough' || (d.kind === 'special' && oneWayOf(d)))) {
     const t = LocType.get(d.id);
+    const oneWay = oneWayOf(d);
     const edges: Edge[] = [];
     const sides: [number, number][] = [];
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
         const [ax, az] = [d.x + dx, d.z + dz];
         if (walkable(ax, az, d.level) && rsmod.reached(d.level, ax, az, d.x, d.z, t.width, t.length, 1, d.angle, d.shape, t.forceapproach)) sides.push([ax, az]);
     }
-    for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1) edges.push([a[0], a[1], d.level, b[0], b[1]]);
+    for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1
+        && (!oneWay || oneWay(a, b))) edges.push([a[0], a[1], d.level, b[0], b[1]]);
     if (edges.length) transports.push({ id: `walkthrough@${d.x},${d.z},${d.level}`, kind: 'loc', name: `${t.debugname} (walk through)`, level: d.level, edges, ticks: 3, radius: 1, loc: [d.id, d.x, d.z, 1], req: {}, src: d.script });
 }
 // rune altars (skill_runecraft: [oplocu,_rc_ruins] → @teleport_to_ruins: the site's talisman on its ruins, p_delay(1),
@@ -447,7 +461,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 3;
+const GEN_VERSION = 4; // 4: one-way Draynor Manor doors (ONE_WAY)
 const meta = {
     gen: GEN_VERSION,
     generated: new Date().toISOString(),

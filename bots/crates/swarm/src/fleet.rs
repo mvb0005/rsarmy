@@ -1771,7 +1771,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
         if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) { if trading { out.close_modal(); w.main_if = None; } exec.set(p); }
-        else if !exec.in_dialog() && ev.housekeeping(w, out, false, trading) == 2 && !exec.label().starts_with("wait") {
+        else if !exec.in_dialog() && ev.housekeeping(w, out, false, trading, &[]) == 2 && !exec.label().starts_with("wait") {
             exec.set(vec![Action::Wait { until: Cond::All(vec![Cond::Lacks(crate::events::OBJ_GENIE_LAMP), Cond::Lacks(crate::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
         }
     }

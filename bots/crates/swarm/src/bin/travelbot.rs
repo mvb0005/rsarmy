@@ -106,7 +106,10 @@ async fn main() -> Result<()> {
                 st = None; settle = None; gi += 1;
                 if gi >= goals.len() { break; }
             }
-            Status::Failed(e) => { println!("{user}: FAILED {e} at {:?}", w.pos()); break; }
+            Status::Failed(e) => {
+                let msgs: Vec<&str> = w.recent.iter().rev().take(5).map(|(_, m)| m.as_str()).collect();
+                println!("{user}: FAILED {e} at {:?}; last game messages {msgs:?}", w.pos()); break;
+            }
         }
         if ss.out.buf.len() > before { ss.flush().await?; }
     }

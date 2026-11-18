@@ -19,7 +19,10 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 4;
+pub const RENDER_VERSION: u32 = 5; // 5: legs round a just-opened door (round_door)
+/// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
+const ROUND_AHEAD: usize = 8;
+const ROUND_EXTRA: usize = 6;
 pub const STEP_MT: u32 = 750;
 pub const DOOR_MT: u32 = 1000;
 pub const COIN_MT: u32 = 1000;
@@ -307,6 +310,17 @@ impl Search {
         Ok(Render { from, goal: goal.clone(), steps, tiles, doors, cost: 0, risk, coins, ms: 0, version: g.version.clone() })
     }
 
+    /// After a door: the first planned tile past `run[i]` (up to `ROUND_AHEAD` tiles on) that the server reaches with the
+    /// door open in at most `ROUND_EXTRA` steps more than planned → (its index, the server's steps).
+    fn round_door(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], i: usize, open: &[u32]) -> Option<(usize, usize)> {
+        for k in (i + 2)..=(i + ROUND_AHEAD).min(run.len() - 1) {
+            let wps = self.pf.find_path(&Open { g, doors: open }, level, run[i], Target::tile(run[k].0, run[k].1), false, 25);
+            let walked = walk_tiles(run[i], &wps).len();
+            if wps.last() == Some(&run[k]) && walked <= (k - i) + ROUND_EXTRA { return Some((k, walked)); }
+        }
+        None
+    }
+
     /// Cut a walking run into move clicks the server walks exactly (its own BFS from each leg start reaches the leg
     /// end in the same number of steps, ≤ 25 turn points), with `open` doors open.
     fn flush(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], open: &[u32], steps: &mut Vec<Step>) -> Result<(), String> {
@@ -323,7 +337,13 @@ impl Search {
                     else { self.pf.find_path(&Open { g, doors: open }, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) };
                 let walked = walk_tiles(run[i], &wps).len();
                 if wps.last() == Some(&run[j]) && walked >= want && walked <= want + slack { tiles = walked; break; }
-                if j == i + 1 { return Err(format!("leg {:?} → {:?} on level {level}: the server can't take that step", run[i], run[j])); }
+                if j == i + 1 {
+                    // just through a door whose open variant blocks the very next planned step (Hetty's house: door
+                    // 1530 at 2965,3206 swings onto 2964,3206's north edge, 2026-11-18): the search planned it closed.
+                    // A later tile the server reaches round the door, within a few extra steps, is the leg instead.
+                    if let Some((k, t)) = (!open.is_empty()).then(|| self.round_door(g, level, run, i, open)).flatten() { j = k; tiles = t; break; }
+                    return Err(format!("leg {:?} → {:?} on level {level}: the server can't take that step", run[i], run[j]));
+                }
                 j -= 1;
             }
             steps.push(Step::Walk { level, to: run[j], tiles: tiles as u16 });

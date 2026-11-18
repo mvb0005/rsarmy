@@ -16,7 +16,8 @@ pub const OPEN_GHOST_COFFIN: u16 = 2146;
 /// Quest-relevant points: church, Urhney's shack in Lumbridge swamp, graveyard coffin, and the skull in the Wizards'
 /// Tower basement. `0_48_149_48_29` in quest_priest.rs2 decodes to x=3120,z=9565.
 pub const AT_AERECK: (u8, i32, i32) = (0, 3243, 3207);
-pub const AT_URHNEY: (u8, i32, i32) = (0, 3147, 3176);
+/// his map spawn (maps/m50_49.jm2 NPC 35,17): the old (3147,3176) was open swamp water, no arrival tile (rsarmy-4c, 2026-11-18)
+pub const AT_URHNEY: (u8, i32, i32) = (0, 3235, 3153);
 pub const AT_GHOST: (u8, i32, i32) = (0, 3249, 3192);
 pub const AT_SKULL: (u8, i32, i32) = (0, 3120, 9565);
 

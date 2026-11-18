@@ -158,6 +158,11 @@ pub fn failed(name: &str, why: &str) {
     if b.fails >= MAX_FAILS { give_up(name, b, id, &format!("{MAX_FAILS} failed actions in a row, last: {why}")); }
 }
 
+/// the items this Steel's current quest needs (never dropped as junk, never banked)
+pub fn keeps(name: &str) -> &'static [u16] {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| super::keep_items(r.quest.id)).unwrap_or(&[])
+}
+
 /// what a questing Steel is on, for the status line
 pub fn label(name: &str) -> Option<String> {
     let bots = BOTS.lock().unwrap();

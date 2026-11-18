@@ -131,7 +131,9 @@ impl EventCtl {
     /// rub the genie lamp (Runecraft for the crafter, Mining for everyone else), put a lost pickaxe head back on its
     /// handle, drop junk rewards. Returns 0 = nothing, 1 = sent, 2 = sent and the bot must stand still (walking would
     /// close the lamp window or cancel the pickup).
-    pub fn housekeeping(&mut self, w: &World, out: &mut crate::net::Out, crafter: bool, trading: bool) -> u8 {
+    /// `keep`: objs the bot needs right now (a questing Steel's quest items: Vampire Slayer's beer is on JUNK, Wyn Steel bought
+    /// one and dropped it the next frame, in a loop, 2026-11-18)
+    pub fn housekeeping(&mut self, w: &World, out: &mut crate::net::Out, crafter: bool, trading: bool, keep: &[u16]) -> u8 {
         if trading || w.chat.is_some() || self.house_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return 0; }
         let done = |s: &mut Self| { s.house_last = Some(Instant::now()); 2 };
         // genie lamp: the xplamp interface is open → pick the skill, then confirm
@@ -165,7 +167,7 @@ impl EventCtl {
                 _ => {}
             }
         }
-        if let Some((o, slot)) = JUNK.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.drop_slot(o, slot); self.house_last = Some(Instant::now()); return 1; }
+        if let Some((o, slot)) = JUNK.iter().filter(|o| !keep.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.drop_slot(o, slot); self.house_last = Some(Instant::now()); return 1; }
         0
     }
 
