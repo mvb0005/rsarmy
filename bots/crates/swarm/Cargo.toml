@@ -23,3 +23,7 @@ anyhow = "1"
 serde_json = "1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
+
+[[bin]]
+name = "webwalk"
+path = "src/bin/webwalk.rs"

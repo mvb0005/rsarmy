@@ -6,6 +6,10 @@
 //! accepts is a leg the server walks the same way, in the same number of steps.
 use super::map::{flag::*, Map};
 
+/// Anything that answers the engine's `CollisionEngine.get(x, z, y)`: the loaded map, or the map with some doors open.
+pub trait Flags { fn get(&self, x: i32, z: i32, level: u8) -> u32; }
+impl Flags for Map { #[inline] fn get(&self, x: i32, z: i32, level: u8) -> u32 { Map::get(self, x, z, level) } }
+
 const SEARCH: i32 = 128;
 const HALF: i32 = SEARCH / 2;
 const RING: usize = 4096;
@@ -43,7 +47,7 @@ const ANGLE_EAST: i32 = 2;
 fn can_move(tile: u32, block: u32) -> bool { tile & block == OPEN } // CollisionType.NORMAL
 
 /// `StepValidator.canTravel` for size 1, extra flag `extra`, CollisionType.NORMAL
-pub fn can_travel(m: &Map, y: u8, x: i32, z: i32, dx: i32, dz: i32, extra: u32) -> bool {
+pub fn can_travel<M: Flags + ?Sized>(m: &M, y: u8, x: i32, z: i32, dx: i32, dz: i32, extra: u32) -> bool {
     let f = |x: i32, z: i32| m.get(x, z, y);
     match (dx, dz) {
         (0, -1) => can_move(f(x, z - 1), BLOCK_SOUTH | extra),
@@ -74,7 +78,7 @@ const BA_EAST: i32 = 0x2;
 const BA_SOUTH: i32 = 0x4;
 const BA_WEST: i32 = 0x8;
 
-fn reach_rectangle1(m: &Map, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, w: i32, h: i32, ba: i32) -> bool {
+fn reach_rectangle1<M: Flags + ?Sized>(m: &M, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, w: i32, h: i32, ba: i32) -> bool {
     let east = dx + w - 1;
     let north = dz + h - 1;
     let f = m.get(sx, sz, y);
@@ -96,7 +100,7 @@ fn exit_strategy(shape: i32) -> Exit {
 }
 
 /// `ReachStrategy.reached` for a size-1 source
-pub fn reached(m: &Map, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, dw: i32, dh: i32, angle: i32, shape: i32, ba: i32) -> bool {
+pub fn reached<M: Flags + ?Sized>(m: &M, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, dw: i32, dh: i32, angle: i32, shape: i32, ba: i32) -> bool {
     let ex = exit_strategy(shape);
     if ex != Exit::RectangleExclusive && sx == dx && sz == dz { return true; }
     match ex {
@@ -111,7 +115,7 @@ pub fn reached(m: &Map, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, dw: i32, dh: 
     }
 }
 
-fn reach_wall1(m: &Map, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, shape: i32, angle: i32) -> bool {
+fn reach_wall1<M: Flags + ?Sized>(m: &M, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, shape: i32, angle: i32) -> bool {
     if sx == dx && sz == dz { return true; }
     let f = m.get(sx, sz, y);
     let o = |b: u32| f & b == OPEN;
@@ -137,7 +141,7 @@ fn reach_wall1(m: &Map, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, shape: i32, a
     false
 }
 
-fn reach_wall_decor1(m: &Map, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, shape: i32, angle: i32) -> bool {
+fn reach_wall_decor1<M: Flags + ?Sized>(m: &M, y: u8, sx: i32, sz: i32, dx: i32, dz: i32, shape: i32, angle: i32) -> bool {
     if sx == dx && sz == dz { return true; }
     let f = m.get(sx, sz, y);
     let o = |b: u32| f & b == OPEN;
@@ -187,12 +191,12 @@ impl PathFinder {
 
     /// The server's move-click path: `GameMap.findPath` = findPath(level, src, dest, 1, 1, 1, 0, -1, moveNear true,
     /// 0, 25, NORMAL). Waypoints (turn points) in walking order; empty = no path.
-    pub fn move_click(&mut self, m: &Map, y: u8, src: (i32, i32), dest: (i32, i32)) -> Vec<(i32, i32)> {
+    pub fn move_click<M: Flags + ?Sized>(&mut self, m: &M, y: u8, src: (i32, i32), dest: (i32, i32)) -> Vec<(i32, i32)> {
         self.find_path(m, y, src, Target::tile(dest.0, dest.1), true, 25)
     }
 
     /// `PathFinder.findPath` for srcSize 1, CollisionType.NORMAL.
-    pub fn find_path(&mut self, m: &Map, y: u8, src: (i32, i32), t: Target, move_near: bool, max_waypoints: usize) -> Vec<(i32, i32)> {
+    pub fn find_path<M: Flags + ?Sized>(&mut self, m: &M, y: u8, src: (i32, i32), t: Target, move_near: bool, max_waypoints: usize) -> Vec<(i32, i32)> {
         self.dirs.fill(0);
         self.dist.fill(DEFAULT_DISTANCE);
         self.r = 0;
@@ -223,7 +227,7 @@ impl PathFinder {
         wps.into_iter().collect()
     }
 
-    fn bfs1(&mut self, m: &Map, bx: i32, bz: i32, y: u8, t: Target) -> bool {
+    fn bfs1<M: Flags + ?Sized>(&mut self, m: &M, bx: i32, bz: i32, y: u8, t: Target) -> bool {
         let rel = SEARCH - 1;
         let f = |x: i32, z: i32| m.get(bx + x, bz + z, y);
         while self.wr != self.r {
@@ -276,7 +280,7 @@ impl PathFinder {
     }
 
     /// BFS steps from `src` to exactly `dest` inside the server's search box (None: unreachable or outside the box)
-    pub fn steps_to(&mut self, m: &Map, y: u8, src: (i32, i32), dest: (i32, i32)) -> Option<i32> {
+    pub fn steps_to<M: Flags + ?Sized>(&mut self, m: &M, y: u8, src: (i32, i32), dest: (i32, i32)) -> Option<i32> {
         if src == dest { return Some(0); }
         let (bx, bz) = (src.0 - HALF, src.1 - HALF);
         let (lx, lz) = (dest.0 - bx, dest.1 - bz);

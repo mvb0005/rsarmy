@@ -37,6 +37,108 @@ console.log(`engine map loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 const outDir = path.join(root, 'bots/data/webwalk');
 fs.mkdirSync(outDir, { recursive: true });
 
+// ---------------------------------------------------------------- script parsing (doors and transports)
+const ObjType = (await imp('cache/config/ObjType.ts')).default;
+const VarPlayerType = (await imp('cache/config/VarPlayerType.ts')).default;
+const NpcType = (await imp('cache/config/NpcType.ts')).default;
+type L3 = [number, number, number];
+const coordOf = (s: string): L3 => { const [l, mx, mz, lx, lz] = s.split('_').map(Number); return [l, mx * 64 + lx, mz * 64 + lz]; };
+const fmt = (c: L3) => `${c[0]}_${c[1] >> 6}_${c[2] >> 6}_${c[1] & 63}_${c[2] & 63}`;
+const scriptsDir = path.join(root, 'server/content/scripts');
+const constants = new Map<string, number>();
+(function readConstants(dir: string) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) readConstants(p);
+        else if (e.name.endsWith('.constant')) for (const line of fs.readFileSync(p, 'utf8').split('\n')) { const m = line.match(/^\^(\w+)\s*=\s*(-?\d+)/); if (m) constants.set(m[1], +m[2]); }
+    }
+})(scriptsDir);
+const srcCache = new Map<string, string>();
+function blockOf(scriptName: string): { text: string; file: string } | null {
+    const s = ScriptProvider.getByName(scriptName);
+    if (!s) return null;
+    let p: string = s.info.sourceFilePath;
+    if (!fs.existsSync(p)) { const i = p.indexOf('/scripts/'); if (i >= 0) p = path.join(scriptsDir, p.slice(i + 9)); }
+    if (!fs.existsSync(p)) return null;
+    let t = srcCache.get(p);
+    if (t === undefined) { t = fs.readFileSync(p, 'utf8'); srcCache.set(p, t); }
+    const esc = scriptName.replace(/[[\]]/g, '\\$&');
+    const m = new RegExp(`^${esc}.*$`, 'm').exec(t);
+    if (!m) return null;
+    const rest = t.slice(m.index + m[0].length);
+    const end = rest.search(/^\[/m);
+    return { text: m[0] + (end < 0 ? rest : rest.slice(0, end)), file: path.relative(scriptsDir, p) };
+}
+type Land = { abs?: L3; rel?: L3 /* dx, dlevel, dz */ };
+const C = '(\\d_\\d+_\\d+_\\d+_\\d+)';
+const JUMP = '(?:p_telejump|p_teleport|~climb_ladder|~p_telejump_safe)';
+const MV = 'movecoord\\(coord\\(?\\)?, (-?\\d+), (-?\\d+), (-?\\d+)\\)';
+/** where this block puts a player who ops `loc` (null: no fixed landing we can read) */
+function parseLanding(text: string, loc: { level: number; x: number; z: number; angle: number }): Land | null {
+    const cases = new Map<string, Land>();
+    const angles = new Map<number, Land>();
+    let def: Land | null = null, uncondAbs: L3[] = [];
+    const lines = text.split('\n');
+    let inAngle = false;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        let m;
+        if (/switch_int\s*\(\s*loc_angle\s*\)/.test(line)) { inAngle = true; continue; }
+        if (inAngle && (m = line.match(new RegExp(`case (\\d) : ${JUMP}\\(${MV}`)))) { angles.set(+m[1], { rel: [+m[2], +m[3], +m[4]] }); continue; }
+        if ((m = line.match(new RegExp(`case ${C} : ${JUMP}\\(${C}`)))) { cases.set(m[1], { abs: coordOf(m[2]) }); continue; }
+        if ((m = line.match(new RegExp(`case ${C} : ${JUMP}\\(${MV}`)))) { cases.set(m[1], { rel: [+m[2], +m[3], +m[4]] }); continue; }
+        if ((m = line.match(new RegExp(`\\(\\$coord = ${C}\\)`)))) {
+            const n = lines.slice(i, i + 4).join('\n').match(new RegExp(`${JUMP}\\(${C}`));
+            if (n) cases.set(m[1], { abs: coordOf(n[1]) });
+            continue;
+        }
+        if ((m = line.match(new RegExp(`case default : ${JUMP}\\(${MV}`)))) { def = { rel: [+m[1], +m[2], +m[3]] }; continue; }
+        if ((m = line.match(new RegExp(`^\\s*${JUMP}\\(${MV}`))) && !def) { def = { rel: [+m[1], +m[2], +m[3]] }; continue; }
+        if ((m = line.match(new RegExp(`^\\s*${JUMP}\\(${C}`)))) uncondAbs.push(coordOf(m[1]));
+    }
+    const here = fmt([loc.level, loc.x, loc.z]);
+    if (cases.has(here)) return cases.get(here)!;
+    if (angles.size) return angles.get(loc.angle) ?? null;
+    if (def) return def;
+    if (!cases.size && uncondAbs.length === 1) return { abs: uncondAbs[0] };
+    return null;
+}
+type Req = { stat?: [string, number][]; varp?: [string, number, number, boolean][] /* name, id, min, transmitted */; items?: [number, number][] };
+/** the block's failure conditions as requirements; null = a condition we can't read (skip the transport) */
+function parseReqs(text: string): { req: Req; unread: string[] } {
+    const req: Req = {};
+    const unread: string[] = [];
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/^\s*(?:\}\s*else\s+)?if\s*\((.*)\)\s*\{?\s*$/);
+        if (!m) continue;
+        const cond = m[1].trim();
+        if (/^(\$coord|coord|loc_coord|loc_angle|\$\w+)\s*[=!<>]/.test(cond) || /^map_members = \^true$/.test(cond)) continue; // routing on where, not a gate
+        if (/^map_members = \^false$/.test(cond)) continue; // members world
+        // a failure branch: returns (or only messages) before any jump within the next few lines
+        const body = lines.slice(i + 1, i + 6).join('\n');
+        const fails = /return;|~mesbox|mes\(/.test(body) && !new RegExp(JUMP).test(body.split('return;')[0]);
+        let r;
+        if (fails && (r = cond.match(/^stat(?:_base)?\((\w+)\) < (\d+)$/))) { (req.stat ??= []).push([r[1], +r[2]]); continue; }
+        if (fails && (r = cond.match(/^%(\w+) < (\^?\w+)$/))) {
+            const v = r[2].startsWith('^') ? constants.get(r[2].slice(1)) : +r[2];
+            const vt = VarPlayerType.getByName(r[1]);
+            if (v !== undefined && !Number.isNaN(v) && vt) { (req.varp ??= []).push([r[1], VarPlayerType.getId(r[1]), v, vt.transmit]); continue; }
+        }
+        if (fails && (r = cond.match(/^inv_total\(inv, (\w+)\) (?:< 1|= 0)$/))) { const o = ObjType.getId(r[1]); if (o >= 0) { (req.items ??= []).push([o, 1]); continue; } }
+        unread.push(cond);
+    }
+    return { req, unread };
+}
+/** delays after the op script starts: p_arrivedelay, p_delay(n), the ladder proc's p_delay(0) → ticks to the landing */
+function opTicks(text: string): number {
+    let t = 1;
+    if (/p_arrivedelay/.test(text)) t += 1;
+    for (const m of text.matchAll(/p_delay\((\d+)\)/g)) t += +m[1] + 1;
+    if (/~climb_ladder/.test(text)) t += 1;
+    return t;
+}
+
 // ---------------------------------------------------------------- doors
 type Door = { id: number; level: number; x: number; z: number; shape: number; angle: number; kind: string; script: string; bits: [number, number, number][] };
 const mapsDir = path.join(root, 'server/content/maps');
@@ -57,7 +159,10 @@ for (const fn of fs.readdirSync(mapsDir)) {
 }
 // generic door handlers (content/scripts/doors): the op opens the door in place (loc_del + loc_add for 500 ticks), or
 // walks the player through it (open_and_close: p_teleport to the far side, 3-tick inviswall)
-const OPEN_IN_PLACE = new Set(['_door_closed', '_reverse_door_closed', '_door_left_closed', '_door_right_closed', '_reverse_door_left_closed', '_reverse_door_right_closed']);
+// gates (general_use/gates.rs2) open both halves in place the same way; the members gates (doubledoors.rs2) refuse only
+// on a free world; Al Kharid's curtains (loc_1528/1529, misc_locs.rs2) loc_change for 200 ticks
+const OPEN_IN_PLACE = new Set(['_door_closed', '_reverse_door_closed', '_door_left_closed', '_door_right_closed', '_reverse_door_left_closed', '_reverse_door_right_closed',
+    '_gate_main_closed', '_gate_outer_closed', 'loc_1528', ...(Environment.node?.members ?? true ? ['membergatel', 'membergater'] : [])]);
 const WALK_THROUGH = new Set(['_door_open_and_close', '_double_door_open_and_close_left', '_double_door_open_and_close_right']);
 const handlerOf = (id: number, op: number): string | null => {
     const t = LocType.get(id);
@@ -67,6 +172,23 @@ const handlerOf = (id: number, op: number): string | null => {
     return n.slice(n.indexOf(',') + 1, -1);
 };
 const isWall = (shape: number) => (shape >= 0 && shape <= 3) || shape === 9;
+// a door-specific handler that only guards a generic open (members gates, the Duel Arena gates: `if (map_members =
+// ^false) { mes; return; }` then ~open_gate): a plain door. Anything with other conditions stays special (locked,
+// keys, quests): the renderer treats it as a wall unless a transport covers it.
+const OPEN_PROCS = /~(open_gate|open_outer_gate|open_double_doors_left|open_double_doors_right|open_and_close_door|open_and_close_double_door\w*)\(?/;
+const specialKinds = new Map<string, string>();
+function classifySpecial(script: string): string {
+    if (specialKinds.has(script)) return specialKinds.get(script)!;
+    let kind = 'special';
+    const b = blockOf(`[oploc1,${script}]`);
+    if (b && OPEN_PROCS.test(b.text)) {
+        const { unread } = parseReqs(b.text);
+        const loose = unread.filter(c => !/^(distance\(|loc_findnext|loc_category)/.test(c)); // the gate-pair search loop
+        if (!loose.length && !/inv_total|stat\(|%\w+ [<>=]/.test(b.text)) kind = /open_and_close/.test(b.text) ? 'walkthrough' : 'door';
+    }
+    specialKinds.set(script, kind);
+    return kind;
+}
 const flags = rsmod.collisionFlags;
 function setDoor(d: { id: number; level: number; x: number; z: number; shape: number; angle: number }, add: boolean) {
     const t = LocType.get(d.id);
@@ -80,7 +202,8 @@ for (const l of locs) {
     const t = LocType.get(l.id);
     if ((t.op?.[0] ?? '').toLowerCase() !== 'open') continue;
     const script = handlerOf(l.id, 1) ?? '';
-    const kind = OPEN_IN_PLACE.has(script) ? 'door' : WALK_THROUGH.has(script) ? 'walkthrough' : script ? 'special' : 'noscript';
+    let kind = OPEN_IN_PLACE.has(script) ? 'door' : WALK_THROUGH.has(script) ? 'walkthrough' : script ? 'special' : 'noscript';
+    if (kind === 'special') kind = classifySpecial(script);
     // this door's own collision bits: the tiles it touches, before and after removing it (then put it back)
     const near: [number, number][] = [];
     for (let dx = -1; dx <= Math.max(1, t.width); dx++) for (let dz = -1; dz <= Math.max(1, t.length); dz++) near.push([l.x + dx, l.z + dz]);
@@ -106,6 +229,8 @@ function pack(f: number): number {
     if (f & CollisionFlag.ROOF) p |= 1 << 11;
     return p;
 }
+/** a tile a player can stand on: allocated, no LOC / FLOOR / FLOOR_DECORATION (walls only block edges) */
+const walkable = (x: number, z: number, y: number) => { const p = pack(flags.get(x, z, y)); return p !== 0xffff && (p & 0x700) === 0; };
 const zones: Map<number, Uint32Array> = flags.zones;
 const keys = [...zones.keys()].sort((a, b) => a - b);
 const chunks: Buffer[] = [];
@@ -127,6 +252,137 @@ fs.writeFileSync(path.join(outDir, 'collision.bin'), bin);
 console.log(`collision.bin: ${keys.length} zones (${uniform} uniform), ${(bin.length / 1e6).toFixed(1)} MB`);
 fs.writeFileSync(path.join(outDir, 'doors.json'), JSON.stringify(doors.map(d => [d.id, d.level, d.x, d.z, d.shape, d.angle, d.kind, d.script, d.bits])) + '\n');
 
+// ---------------------------------------------------------------- transports
+// Every way to change place other than walking, from the content scripts (parse broadly, enable narrowly):
+// - loc ops (stairs, ladders, trapdoors, shortcuts, …): for every loc op, the engine's own handler lookup
+//   (ScriptProvider.getByTrigger: type script, else category, else global), then a landing parse of that block
+//   (generalized from gen-routes' LAND parser: per-coord cases, if-chains, loc_angle switches, relative movecoords,
+//   unconditional jumps). Blocks with conditions we can't read are skipped and listed in transports-skipped.json.
+//   Simple conditions become requirements: `if (<fail>) { … return; }` with <fail> = stat(x) < N, %varp < ^c,
+//   inv_total(inv, obj) < N / = 0, map_members = ^false.
+// - curated: the boats (talk → choices → deck → plank), the teleport spells (magic_spells.dbrow), the amulet of
+//   glory and games necklace (enchanted_jewellry). Spells/jewelry work from anywhere: the renderer only uses them at
+//   the start of a trip.
+type Edge = [number, number, number, number, number]; // from x, z → landing level, x, z
+type Transport = {
+    id: string; kind: string; name: string; level: number; edges: Edge[]; ticks: number; radius: number; anywhere?: boolean;
+    loc?: [number, number, number, number]; npc?: [number, number, number, number]; button?: number; opheld?: [number[], number];
+    choices?: string[]; plank?: [number, number, number]; deck?: L3; req: Req & { coins?: number; anyOf?: number[]; magic?: number; runes?: [number, number][] };
+    consume?: [number, number][]; coins?: number; src: string
+};
+const transports: Transport[] = [];
+const skipped: unknown[] = [];
+const MOVE_OPS = /^(climb|climb-up|climb-down|walk-up|walk-down|go-up|go-down|enter|exit|leave|cross|squeeze-through|crawl-through|jump|jump-over|jump-across|climb-over|climb-through|walk-across|walk-through|pass|go-through|board|descend|ascend|swing-on|balance|use|open)$/;
+const parsed = new Map<string, { text: string; file: string } | null>();
+for (const l of locs) {
+    const t = LocType.get(l.id);
+    const ops: (string | null)[] = t.op ?? [];
+    for (let i = 0; i < 5; i++) {
+        const o = (ops[i] ?? '').toLowerCase();
+        if (!o || !MOVE_OPS.test(o)) continue;
+        if (i === 0 && o === 'open' && isWall(l.shape)) continue; // doors: the door layer
+        const name = handlerOf(l.id, i + 1);
+        if (!name) continue;
+        const key = `[oploc${i + 1},${name}]`;
+        if (!parsed.has(key)) parsed.set(key, blockOf(key));
+        const b = parsed.get(key);
+        if (!b) continue;
+        const land = parseLanding(b.text, l);
+        if (!land) continue;
+        const { req, unread } = parseReqs(b.text);
+        const id = `${key}@${l.x},${l.z},${l.level}`;
+        if (unread.length) { skipped.push({ id, why: 'conditions', unread, file: b.file }); continue; }
+        // approach tiles: where the engine's reached() holds for this loc (forceapproach-aware) and a player can stand
+        const edges: Edge[] = [];
+        for (let dx = -2; dx <= t.width + 1; dx++) for (let dz = -2; dz <= t.length + 1; dz++) {
+            const [ax, az] = [l.x + dx, l.z + dz];
+            if (!walkable(ax, az, l.level)) continue;
+            if (!rsmod.reached(l.level, ax, az, l.x, l.z, t.width, t.length, 1, l.angle, l.shape, t.forceapproach)) continue;
+            const to: L3 = land.abs ?? [l.level + land.rel![1], ax + land.rel![0], az + land.rel![2]];
+            if (to[0] < 0 || to[0] > 3) continue;
+            edges.push([ax, az, to[0], to[1], to[2]]);
+        }
+        if (!edges.length) { skipped.push({ id, why: 'no approach tile', file: b.file }); continue; }
+        const bad = edges.filter(e => !walkable(e[3], e[4], e[2]));
+        if (bad.length === edges.length) { skipped.push({ id, why: `landing not standable ${bad[0].slice(2)}`, file: b.file }); continue; }
+        transports.push({ id, kind: 'loc', name: `${t.debugname} ${ops[i]}`, level: l.level, edges: edges.filter(e => walkable(e[3], e[4], e[2])), ticks: opTicks(b.text), radius: 0,
+            loc: [l.id, l.x, l.z, i + 1], req, src: b.file });
+    }
+}
+// walk-through doors (open_and_close): the op itself puts the player on the far side of the door
+for (const d of doors.filter(d => d.kind === 'walkthrough')) {
+    const t = LocType.get(d.id);
+    const edges: Edge[] = [];
+    const sides: [number, number][] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        const [ax, az] = [d.x + dx, d.z + dz];
+        if (walkable(ax, az, d.level) && rsmod.reached(d.level, ax, az, d.x, d.z, t.width, t.length, 1, d.angle, d.shape, t.forceapproach)) sides.push([ax, az]);
+    }
+    for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1) edges.push([a[0], a[1], d.level, b[0], b[1]]);
+    if (edges.length) transports.push({ id: `walkthrough@${d.x},${d.z},${d.level}`, kind: 'loc', name: `${t.debugname} (walk through)`, level: d.level, edges, ticks: 3, radius: 1, loc: [d.id, d.x, d.z, 1], req: {}, src: d.script });
+}
+// boats (nav.rs boats, user 2026-11-17): talk to the sailor near `stand`, the choices pay the fare (30 coins) and sail,
+// the voyage drops us on the deck (level 1), then the plank. Positions from sailors.rs2 / customs_officer.rs2 / gangplank.rs2.
+const BOATS: { name: string; stand: [number, number]; npc: number; choices: string[]; deck: L3; plank: [number, number, number]; land: [number, number] }[] = [
+    { name: 'Port Sarim → Karamja', stand: [3029, 3217], npc: 376, choices: ['Yes please.'], deck: [1, 2956, 3143], plank: [2082, 2956, 3144], land: [2956, 3145] },
+    { name: 'Karamja → Port Sarim', stand: [2956, 3145], npc: 380, choices: ['journey on this ship', 'Search away', 'Ok.'], deck: [1, 3032, 3217], plank: [2084, 3031, 3217], land: [3029, 3217] },
+    { name: 'Brimhaven → Ardougne', stand: [2772, 3233], npc: 380, choices: ['journey on this ship', 'Search away', 'Ok.'], deck: [1, 2683, 3268], plank: [2086, 2683, 3269], land: [2683, 3271] },
+    { name: 'Ardougne → Brimhaven', stand: [2683, 3271], npc: 381, choices: ['Yes please.'], deck: [1, 2775, 3234], plank: [2088, 2774, 3234], land: [2772, 3233] }
+];
+for (const b of BOATS) {
+    // from any tile within 2 of the sailor's spot (nav.rs walked near, then OPNPC paths to the npc): Musa Point's
+    // stand tile has a one-sided wall, so it can be left by walking but not entered
+    const near: Edge[] = [];
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (walkable(b.stand[0] + dx, b.stand[1] + dz, 0)) near.push([b.stand[0] + dx, b.stand[1] + dz, 0, b.land[0], b.land[1]]);
+    transports.push({ id: `boat:${b.name}`, kind: 'boat', name: b.name, level: 0, edges: near, ticks: 16, radius: 2,
+        npc: [b.npc, b.stand[0], b.stand[1], 1], choices: b.choices, deck: b.deck, plank: b.plank, req: { coins: 30 }, coins: 30, src: 'gen-fleet-sites.py BOATS (sailors.rs2, customs_officer.rs2)' });
+}
+// teleport spells (skill_magic/configs/magic_spells.dbrow; teleport.rs2: the button runs in the read step, p_delay(2),
+// then the jump: the first click at the landing counts 4 ticks after the button). Landing: map_findsquare radius 2.
+const ifIds = new Map<string, number>();
+for (const line of fs.readFileSync(path.join(root, 'server/content/pack/interface.pack'), 'utf8').split('\n')) { const m = line.match(/^(\d+)=(.+)$/); if (m) ifIds.set(m[2], +m[1]); }
+const QUEST_SPELL: Record<string, [string, string]> = { ardougne_teleport: ['elenaquest', 'elena_complete'], watchtower_teleport: ['itwatchtower', 'itwatchtower_complete'], trollheim_teleport: ['eadgar_quest', 'eadgar_complete'] };
+for (const blk of fs.readFileSync(path.join(scriptsDir, 'skill_magic/configs/magic_spells.dbrow'), 'utf8').split(/^(?=\[)/m)) {
+    if (!blk.startsWith('[magic_spell_teleport_')) continue;
+    const f = (k: string) => blk.match(new RegExp(`^data=${k},(.*)$`, 'm'))?.[1];
+    const spell = f('spell')!.replace('^', '');
+    const to = coordOf(f('tele_coord')!);
+    const runes: [number, number][] = [];
+    const rr = f('runesrequired')!.split(',');
+    for (let i = 0; i + 1 < rr.length; i += 2) if (rr[i] !== 'null') runes.push([ObjType.getId(rr[i]), +rr[i + 1]]);
+    const button = ifIds.get(`magic:${spell}`);
+    const req: Transport['req'] = { magic: +f('levelrequired')!, runes };
+    const q = QUEST_SPELL[spell];
+    if (q) { const vt = VarPlayerType.getByName(q[0]); if (!vt) continue; req.varp = [[q[0], VarPlayerType.getId(q[0]), constants.get(q[1]) ?? 999, vt.transmit]]; }
+    if (button === undefined) { skipped.push({ id: spell, why: 'no magic button' }); continue; }
+    transports.push({ id: `spell:${spell}`, kind: 'spell', name: spell.replace(/_/g, ' '), level: -1, edges: [[0, 0, to[0], to[1], to[2]]], ticks: 4, radius: 2, anywhere: true,
+        button, req, consume: runes, src: 'skill_magic/configs/magic_spells.dbrow' });
+}
+// jewelry (general/scripts/enchanted_jewellry): rub (opheld4), pick the place; glory lands exactly, the games necklace
+// via map_findsquare radius 2 and waits p_delay(1) before its choice box
+const glory = [1706, 1708, 1710, 1712].filter(o => ObjType.get(o));
+for (const [choice, c] of [['Edgeville.', '0_48_54_15_40'], ['Karamja.', '0_45_49_38_40'], ['Draynor Village.', '0_48_50_33_51'], ['Al Kharid.', '0_51_49_29_27']] as const) {
+    const to = coordOf(c);
+    transports.push({ id: `glory:${choice}`, kind: 'item', name: `amulet of glory → ${choice.replace('.', '')}`, level: -1, edges: [[0, 0, to[0], to[1], to[2]]], ticks: 5, radius: 0, anywhere: true,
+        opheld: [glory, 4], choices: [choice], req: { anyOf: glory }, consume: [[1704, 0]], src: 'general/scripts/enchanted_jewellry/amulet_of_glory.rs2' });
+}
+const games = [3853, 3855, 3857, 3859, 3861, 3863, 3865, 3867];
+{
+    const to = coordOf('0_34_77_31_12');
+    transports.push({ id: 'games:Burthorpe', kind: 'item', name: 'games necklace → Burthorpe', level: -1, edges: [[0, 0, to[0], to[1], to[2]]], ticks: 6, radius: 2, anywhere: true,
+        opheld: [games, 4], choices: ['Burthorpe Games Rooms.'], req: { anyOf: games }, src: 'general/scripts/enchanted_jewellry/necklace_of_minigames.rs2' });
+}
+const byKind: Record<string, number> = {};
+for (const t of transports) byKind[t.kind] = (byKind[t.kind] ?? 0) + 1;
+const gated = transports.filter(t => t.req.stat?.length || t.req.varp?.length || t.req.items?.length).length;
+console.log(`transports: ${transports.length} ${JSON.stringify(byKind)} (${gated} loc transports with requirements); ${skipped.length} skipped (transports-skipped.json)`);
+// obj store values: the renderer prices what a transport consumes (coins, runes, charges)
+const prices: Record<number, number> = {};
+for (const t of transports) for (const [o] of [...(t.consume ?? []), ...(t.req.runes ?? [])]) prices[o] = ObjType.get(o).cost;
+for (const o of glory) prices[o] = ObjType.get(o).cost;
+fs.writeFileSync(path.join(outDir, 'transports.json'), JSON.stringify({ transports, prices }) + '\n');
+fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(skipped, null, 1) + '\n');
+
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 const meta = {
@@ -146,8 +402,6 @@ fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify(meta, null, 1) +
 let seed = 0x2f6e2b1;
 const rnd = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
 const allocated = keys;
-/** a tile a player can stand on: allocated, no LOC / FLOOR / FLOOR_DECORATION (walls only block edges) */
-const walkable = (x: number, z: number, y: number) => { const p = pack(flags.get(x, z, y)); return p !== 0xffff && (p & 0x700) === 0; };
 const tileIn = (k: number): [number, number, number] => [((k & 0x7ff) << 3) + rnd(8), (((k >> 11) & 0x7ff) << 3) + rnd(8), (k >> 22) & 3];
 const DIRS: [number, number][] = [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]];
 const travel: number[][] = [];

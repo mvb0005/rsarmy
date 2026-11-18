@@ -1,0 +1,93 @@
+//! Regression: the web walker against every named route the bots use today (bots/data/routes.json and
+//! fleet-routes.json, precomputed by gen-routes.mts with the same engine collision). Each route's (from, target) must
+//! render for a fragile bot without fares, and the nav.rs boat rules must hold: with no fare there is no way west
+//! (White Wolf Mountain is over MAX_RISK), with the fares the trip takes the boats.
+use swarm::webwalk::{graph::Caps, render::{Avoid, Goal, Search, Step}};
+
+fn routes() -> Vec<(String, (i32, i32), (i32, i32), usize)> {
+    let d = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/");
+    let mut v = vec![];
+    for f in ["routes.json", "fleet-routes.json"] {
+        let Ok(t) = std::fs::read_to_string(format!("{d}{f}")) else { continue };
+        let j: serde_json::Value = serde_json::from_str(&t).unwrap();
+        for (name, r) in j.as_object().unwrap() {
+            if name.starts_with('_') || name.starts_with("maze") || !r["ok"].as_bool().unwrap_or(false) || r["level"].as_u64() != Some(0) { continue; }
+            let p = |k: &str| (r[k][0].as_i64().unwrap() as i32, r[k][1].as_i64().unwrap() as i32);
+            v.push((name.clone(), p("from"), p("target"), r["tiles"].as_u64().unwrap_or(0) as usize));
+        }
+    }
+    v.sort();
+    v
+}
+
+#[test]
+fn every_named_route_renders() {
+    let Some(g) = swarm::webwalk::graph() else { eprintln!("SKIPPED: no webwalk data (scripts/gen-webwalk.sh)"); return };
+    let mut s = Search::new(g);
+    let caps = Caps { fragile: true, ..Default::default() };
+    let (mut n, mut longer, mut ms) = (0, vec![], 0u64);
+    let mut fails = vec![];
+    let mut unsafe_n = 0;
+    for (name, from, to, old) in routes() {
+        match s.render(g, (0, from.0, from.1), &Goal::near(0, to.0, to.1, 0), &caps, &Avoid::default()) {
+            Ok(r) => {
+                n += 1;
+                ms += r.ms as u64;
+                // old `tiles` counts the start tile too
+                let old = old.saturating_sub(1);
+                if r.tiles as usize > old + old / 10 + 3 { longer.push(format!("{name}: {} tiles vs {old} (risk {})", r.tiles, r.risk)); }
+            }
+            // over White Wolf Mountain without a fare: nav.rs refused these too (route_safe: risk > MAX_RISK)
+            Err(e) if e.starts_with("no safe path") => unsafe_n += 1,
+            Err(e) => fails.push(format!("{name}: {e}")),
+        }
+    }
+    eprintln!("{n} routes rendered ({} ms total), {unsafe_n} refused as unsafe; {} longer than the old route by > 10% (danger detours):", ms, longer.len());
+    for l in &longer { eprintln!("  {l}"); }
+    for f in &fails { eprintln!("  FAIL {f}"); }
+    assert!(fails.is_empty(), "{} named routes don't render", fails.len());
+}
+
+fn trip(s: &mut Search, from: (i32, i32), to: (i32, i32), coins: u32) -> Result<swarm::webwalk::render::Render, String> {
+    let g = swarm::webwalk::graph().unwrap();
+    let mut caps = Caps { fragile: true, coins, ..Default::default() };
+    caps.items.insert(995, coins);
+    s.render(g, (0, from.0, from.1), &Goal::near(0, to.0, to.1, 3), &caps, &Avoid::default())
+}
+
+/// nav.rs boats_reach_ardougne: with the fare, Falador ↔ Ardougne goes by boat, never over the mountain; without it
+/// there is no trip at all
+#[test]
+fn boats_reach_ardougne() {
+    let Some(g) = swarm::webwalk::graph() else { return };
+    let mut s = Search::new(g);
+    for (from, to, what) in [((2946, 3370), (2595, 3234), "qm → iron zoo"), ((2655, 3284), (2946, 3370), "ardougne bank → qm"), ((3222, 3222), (2629, 3144), "spawn → fight arena iron")] {
+        let r = trip(&mut s, from, to, 100).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let boats = r.steps.iter().filter(|s| matches!(s, Step::Boat { .. })).count();
+        assert_eq!(boats, 2, "{what}: {boats} boats");
+        assert!(r.risk <= 330, "{what}: risk {}", r.risk);
+        assert!(trip(&mut s, from, to, 0).is_err(), "{what}: a trip without the fare (over the mountain?)");
+    }
+    // one fare is not enough from Ardougne: it would strand the bot on Karamja (Jo Miller held at Brimhaven with 41)
+    assert!(trip(&mut s, (2655, 3284), (2946, 3370), 41).is_err(), "ardougne with 41 coins: planned a trip it can't pay for");
+}
+
+/// nav.rs plans_on_real_routes: places the fleet travels between
+#[test]
+fn plans_fleet_trips() {
+    let Some(g) = swarm::webwalk::graph() else { return };
+    let mut s = Search::new(g);
+    for (from, to, what) in [((3095, 3336), (3092, 3243), "draynor manor → draynor bank"), ((3276, 3449), (2991, 3168), "varrock → rimmington fish"),
+                             ((3222, 3222), (3307, 3432), "spawn → oak dig site"), ((2843, 3432), (3092, 3243), "catherby → draynor bank"),
+                             ((3222, 3222), (2991, 3168), "spawn → rimmington fish"), ((3222, 3222), (3095, 3336), "spawn → draynor manor wc"),
+                             ((3095, 3336), (3231, 3205), "draynor manor → bob"), ((3252, 3420), (2946, 3370), "varrock e bank → qm"),
+                             ((3011, 3355), (2946, 3370), "falador e bank → qm")] {
+        let r = trip(&mut s, from, to, 0);
+        let r = match (what, r) {
+            // Catherby is behind White Wolf Mountain: no safe trip without the boats
+            (w, Err(_)) if w.starts_with("catherby") => continue,
+            (_, r) => r.unwrap_or_else(|e| panic!("{what}: {e}")),
+        };
+        eprintln!("{what}: {} tiles, {} doors, risk {}, {} ms", r.tiles, r.doors, r.risk, r.ms);
+    }
+}

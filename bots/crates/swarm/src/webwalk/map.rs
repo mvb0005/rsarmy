@@ -40,6 +40,9 @@ pub const UNALLOCATED: u16 = 0xffff;
 pub struct Map {
     squares: Vec<Option<Box<[u16; 4096]>>>,
     pub zones: usize,
+    /// dense node ids for searches: square index → slot (u32::MAX: none), and slot → square index
+    slot_of: Vec<u32>,
+    square_of: Vec<u32>,
 }
 
 impl Map {
@@ -69,7 +72,31 @@ impl Map {
             }
             o += if uniform { 2 } else { 128 };
         }
-        Ok(Map { squares, zones: n })
+        let mut slot_of = vec![u32::MAX; squares.len()];
+        let mut square_of = vec![];
+        for (i, s) in squares.iter().enumerate() { if s.is_some() { slot_of[i] = square_of.len() as u32; square_of.push(i as u32); } }
+        Ok(Map { squares, zones: n, slot_of, square_of })
+    }
+
+    /// number of dense node ids (allocated squares × 4096)
+    pub fn nodes(&self) -> usize { self.square_of.len() * 4096 }
+    /// dense node id of a tile (None: no allocated square there)
+    #[inline]
+    pub fn node(&self, x: i32, z: i32, level: u8) -> Option<u32> {
+        let si = Self::square_index(x, z, level)?;
+        let slot = self.slot_of[si];
+        if slot == u32::MAX { return None; }
+        Some(slot * 4096 + (((x & 63) << 6) | (z & 63)) as u32)
+    }
+    /// (level, x, z) of a dense node id
+    #[inline]
+    pub fn node_pos(&self, n: u32) -> (u8, i32, i32) {
+        let si = self.square_of[(n / 4096) as usize] as usize;
+        let level = (si / (SQ_X * SQ_Z)) as u8;
+        let r = si % (SQ_X * SQ_Z);
+        let (sx, sz) = ((r / SQ_Z) as i32, (r % SQ_Z) as i32);
+        let t = (n % 4096) as i32;
+        (level, (sx << 6) | (t >> 6), (sz << 6) | (t & 63))
     }
 
     #[inline]
@@ -96,6 +123,7 @@ impl Map {
     /// Set a tile's packed flags (tests and dynamic layers; the loaded map is otherwise immutable)
     pub fn set_packed(&mut self, x: i32, z: i32, level: u8, v: u16) {
         if let Some(i) = Self::square_index(x, z, level) {
+            if self.squares[i].is_none() { self.slot_of[i] = self.square_of.len() as u32; self.square_of.push(i as u32); }
             let sq = self.squares[i].get_or_insert_with(|| Box::new([UNALLOCATED; 4096]));
             sq[(((x & 63) << 6) | (z & 63)) as usize] = v;
         }
