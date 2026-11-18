@@ -84,5 +84,7 @@ mod tests {
         a.frames = 300;
         assert_ne!(imp_spot(&a), first);
         assert!(IMP_SPOTS.iter().all(|s| s.0 == 0));
+        // all on the mainland, none needs a boat: Karamja's north shore (Musa Point) is south of z 3190 west of x 3000
+        assert!(IMP_SPOTS.iter().all(|s| s.2 >= 3200 || s.1 >= 3000), "an imp spot on Karamja");
     }
 }

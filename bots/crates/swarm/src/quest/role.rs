@@ -60,6 +60,28 @@ struct Bot {
     rest_until: Option<Instant>,
     /// what the bot was last seen doing on this quest (refreshed every think): the STUCK report (user, 2026-11-18)
     seen: String,
+    /// a trip failed "no path": maybe the fare (web walking plans a boat only when we can pay it). The next plan, short of
+    /// FARE_COINS, gets coins first and retries; with the coins the failure counts as usual.
+    no_path: bool,
+}
+
+/// coins a questing Steel carries before a trip that failed "no path" is tried again (boat fares are 30 each way)
+pub const FARE_COINS: u32 = 60;
+
+/// Karamja (recovery.rs: within 40 of the island's customs officer, level 0)
+fn on_karamja(w: &World) -> bool { crate::recovery::on_karamja(w).is_some() }
+
+/// Stranded on Karamja without the 30-coin fare (Vic Steel, 2026-11-18): Luthas pays exactly 30 for a crate of 10
+/// bananas (scripts/areas/area_karamja luthas.rs2). Pick 10, take the job, fill the crate, collect.
+fn earn_karamja_fare(w: &World) -> super::Do {
+    use super::hunt::*;
+    use super::{Do, Link, Until};
+    if w.inv.count(BANANA) < 10 { return Do::OpLocAny { loc: BANANA_TREE_FULL, op: 1, at: BANANA_TREES, gives: BANANA }; }
+    Do::Chain(&[
+        Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["Could you offer me employment", "Will you pay me for another"] },
+        Link::UseOnLoc { obj: BANANA, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::Lacks(BANANA) },
+        Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["I'll be on my way"] },
+    ])
 }
 
 /// The observed state for a STUCK report: stage, step, where we stand, what's open, the last game messages.
@@ -189,6 +211,40 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
         }
         let run = b.run.as_mut().unwrap();
         let id = run.quest.id;
+        // stranded on Karamja without the fare: earn it (web walking then plans the boat home itself)
+        if on_karamja(w) && w.inv.count(crate::ids::COINS) < crate::recovery::FARE {
+            let d = earn_karamja_fare(w);
+            if !b.seen.starts_with("earning the Karamja fare") { log(format!("{name}: QUEST {id} on Karamja with {} coins: earning the fare at Luthas", w.inv.count(crate::ids::COINS))); }
+            b.seen = format!("earning the Karamja fare: {d:?} at {:?}", w.pos());
+            match super::act(run, w, rt, "the Karamja fare", d) {
+                Plan::Act(v) => return Some(v),
+                Plan::Stuck(why) => { give_up(name, b, id, &format!("stranded on Karamja: {why}")); continue; }
+                _ => return Some(vec![]),
+            }
+        }
+        // a trip failed "no path" and we're short of a fare: coins first (bank, else the treasury), then the trip again
+        if b.no_path {
+            let have = w.inv.count(crate::ids::COINS);
+            if have >= FARE_COINS {
+                b.no_path = false;
+                b.fails += 1; // not the fare: an ordinary failure
+                if b.fails >= MAX_FAILS { give_up(name, b, id, "trips with no path though we carry the fare"); continue; }
+            } else if w.bank_seen && w.bank.count(crate::ids::COINS) >= FARE_COINS - have {
+                log(format!("{name}: QUEST {id} no path with {have} coins: fare money from the bank"));
+                b.no_path = false;
+                match super::act(run, w, rt, "fare money", super::Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }) {
+                    Plan::Act(v) => return Some(v),
+                    _ => {}
+                }
+            } else {
+                if let Some(why) = refused(name) { give_up(name, b, id, &format!("no path with {have} coins and none from the treasury ({why})")); continue; }
+                if coin_ask(name).is_none() { log(format!("{name}: QUEST {id} no path with {have} coins: fare money from the treasury")); }
+                match coin_trip(name, w) {
+                    Some(v) => { if coin_ask(name).is_some() && w.inv.count(crate::ids::COINS) >= FARE_COINS { b.no_path = false; } return Some(v); }
+                    None => { b.no_path = false; }
+                }
+            }
+        }
         let p = super::plan(run, w, rt);
         b.seen = observe(b.run.as_ref().unwrap(), w);
         let run = b.run.as_ref().unwrap();
@@ -249,6 +305,7 @@ pub fn failed(name: &str, why: &str) {
     let mut bots = BOTS.lock().unwrap();
     let Some(b) = bots.get_mut(name) else { return };
     let Some(id) = b.run.as_ref().map(|r| r.quest.id) else { return };
+    if why.contains("no path") && !b.no_path { b.no_path = true; return; }
     b.fails += 1;
     if b.fails >= MAX_FAILS { give_up(name, b, id, &format!("{MAX_FAILS} failed actions in a row, last: {why}")); }
 }
