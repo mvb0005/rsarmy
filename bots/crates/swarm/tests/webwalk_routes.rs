@@ -21,6 +21,7 @@ fn routes() -> Vec<(String, (i32, i32), (i32, i32), usize)> {
 }
 
 #[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
 fn every_named_route_renders() {
     let Some(g) = swarm::webwalk::graph() else { eprintln!("SKIPPED: no webwalk data (scripts/gen-webwalk.sh)"); return };
     let mut s = Search::new(g);
@@ -58,6 +59,7 @@ fn trip(s: &mut Search, from: (i32, i32), to: (i32, i32), coins: u32) -> Result<
 /// nav.rs boats_reach_ardougne: with the fare, Falador ↔ Ardougne goes by boat, never over the mountain; without it
 /// there is no trip at all
 #[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
 fn boats_reach_ardougne() {
     let Some(g) = swarm::webwalk::graph() else { return };
     let mut s = Search::new(g);
@@ -74,6 +76,7 @@ fn boats_reach_ardougne() {
 
 /// nav.rs plans_on_real_routes: places the fleet travels between
 #[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
 fn plans_fleet_trips() {
     let Some(g) = swarm::webwalk::graph() else { return };
     let mut s = Search::new(g);

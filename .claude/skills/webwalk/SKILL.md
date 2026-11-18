@@ -15,7 +15,7 @@ scripts/gen-webwalk.sh        # 5 s: bots/data/webwalk/{collision.bin,doors.json
 ```
 It's gitignored and stamped with the engine and content SHAs. It also rewrites the committed golden fixtures
 (`bots/crates/swarm/tests/data/webwalk-golden.json`). The file is unchanged unless the commits changed; commit it if they did.
-Check with `cd bots && cargo test --release -p swarm --test webwalk_golden --test webwalk_routes`.
+Check with `cd bots && cargo test --release -p swarm --test webwalk_golden --test webwalk_routes -- --include-ignored` (the route tests are ignored by default: slow in debug).
 Both must pass. "SKIPPED: no … collision.bin" means you didn't generate the data.
 
 ## 2. Render a trip (no bot, no server)
