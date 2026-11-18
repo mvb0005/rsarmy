@@ -40,7 +40,18 @@ pub fn batch(need: u32, w: &World) -> Do {
     let enough = balls + wool >= need;
     if balls >= need || (balls > 0 && wool == 0 && free == 0) { return Do::Talk { npc: FRED, at: AT_FRED, choices: &[] }; }
     if wool > 0 && (enough || free == 0) { return Do::UseOnLocAll { loc: SPINNING_WHEEL, at: AT_WHEEL, stand: STAND_WHEEL, obj: WOOL }; }
-    if !w.has(SHEARS) { return Do::Take { obj: SHEARS, spots: SHEARS_SPOTS }; }
+    if !w.has(SHEARS) {
+        // the one spawn is shared: four Steels queued for it while the Lumbridge General Store sells them (stock3 →
+        // slot 2) for a few coins (2026-11-18). A visible spawn first, else buy if we can, else wait at the spawn.
+        let spawned = SHEARS_SPOTS.iter().any(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == SHEARS)));
+        if !spawned && w.inv.count(crate::ids::COINS) < 5 && w.bank_seen && w.bank.count(crate::ids::COINS) >= 5 {
+            return Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR };
+        }
+        if !spawned && w.inv.count(crate::ids::COINS) >= 5 {
+            return Do::Buy { npc: super::vampire::LUMBRIDGE_SHOPKEEPER, at: super::vampire::AT_LUMBRIDGE_SHOP, obj: SHEARS, slot: 2 };
+        }
+        return Do::Take { obj: SHEARS, spots: SHEARS_SPOTS };
+    }
     Do::UseOnNpcOnce { npc: SHEEP, obj: SHEARS, at: AT_SHEEP, r: 10 }
 }
 

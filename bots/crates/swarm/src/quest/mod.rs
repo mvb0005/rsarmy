@@ -429,7 +429,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
         "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN],
         "hetty" => &[hetty::RATS_TAIL, hetty::ONION, hetty::RAW_BEEF, hetty::COOKED_MEAT, hetty::BURNT_MEAT, hetty::EYE_OF_NEWT, hetty::COINS],
-        "sheep" => &[sheep::SHEARS, sheep::WOOL, sheep::BALL],
+        "sheep" => &[sheep::SHEARS, sheep::WOOL, sheep::BALL, crate::ids::COINS], // coins: shears from the general store
         "haunted" => &[haunted::GAUGE, haunted::FOOD, haunted::POISON, haunted::POISONED, haunted::KEY, haunted::TUBE, haunted::OIL, haunted::SPADE],
         "doric" => &[doric::CLAY, doric::COPPER_ORE, doric::IRON_ORE],
         "priest" => &[priest::AMULET_OF_GHOSTSPEAK, priest::GHOST_SKULL],

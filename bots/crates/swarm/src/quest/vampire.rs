@@ -16,6 +16,10 @@ pub const STAKE: u16 = 1549;
 pub const GARLIC: u16 = 1550;
 pub const BEER: u16 = 1917;
 pub const HAMMER: u16 = 2347;
+/// Lumbridge General Store (lumbridge.inv generalshop1: stock7=hammer → shop slot 6), its shop keeper (op3 Trade)
+pub const LUMBRIDGE_SHOPKEEPER: u16 = 520;
+pub const AT_LUMBRIDGE_SHOP: (u8, i32, i32) = (0, 3209, 3247);
+pub const LUMBRIDGE_HAMMER_SLOT: usize = 6;
 pub const DRAYNOR_BOOTH: (u16, i32, i32) = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
 /// Morgan's spawn (gen-guides Content.spawns).
 pub const AT_MORGAN: (u8, i32, i32) = (0, 3098, 3268);
@@ -51,7 +55,13 @@ fn step(stage: usize, w: &World) -> Do {
                 }
                 return Do::OpLoc { loc: GARLIC_CUPBOARD_OPEN, op: 1, at: AT_GARLIC_CUPBOARD, gets: Some(GARLIC) };
             }
-            if !w.has(HAMMER) { return Do::Withdraw { obj: HAMMER, booth: DRAYNOR_BOOTH }; }
+            // a hammer: from the bank if it has one, else bought (Steels' banks had none: Wyn and Lux gave up on
+            // "the bank has no 2347", 2026-11-18)
+            if !w.has(HAMMER) {
+                if w.bank_seen && w.bank.count(HAMMER) > 0 { return Do::Withdraw { obj: HAMMER, booth: DRAYNOR_BOOTH }; }
+                if w.inv.count(crate::ids::COINS) < 20 { return Do::Withdraw { obj: crate::ids::COINS, booth: DRAYNOR_BOOTH }; }
+                return Do::Buy { npc: LUMBRIDGE_SHOPKEEPER, at: AT_LUMBRIDGE_SHOP, obj: HAMMER, slot: LUMBRIDGE_HAMMER_SLOT };
+            }
             // Open the coffin once to spawn Count Draynor, then wait for the stake to be consumed by the fight script.
             let fighting = w.npcs.list.iter().any(|n| n.ntype == COUNT_DRAYNOR && w.dist(n.x, n.z) <= 12);
             if !fighting { return Do::OpLocOnce { loc: COFFIN_CLOSED, op: 1, at: AT_COFFIN, timeout: 30 }; }
@@ -71,6 +81,8 @@ mod tests {
         w.inv.slots = vec![None; 28];
         let mut i = 0usize;
         for (obj, n) in items {
+            // coins stack in one slot; everything else one per slot
+            if *obj == crate::ids::COINS { w.inv.slots[i] = Some((*obj, *n)); i += 1; continue; }
             for _ in 0..*n {
                 w.inv.slots[i] = Some((*obj, 1));
                 i += 1;
@@ -90,7 +102,9 @@ mod tests {
         assert!(matches!(step(2, &inv(&[(STAKE, 1)])), Do::Chain(_)));
         let mut w = inv(&[(STAKE, 1)]); w.frames = 40;
         assert!(matches!(step(2, &w), Do::OpLoc { loc: GARLIC_CUPBOARD_OPEN, gets: Some(GARLIC), .. }));
-        assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1)])), Do::Withdraw { obj: HAMMER, .. }));
+        // no hammer, bank unknown or empty of hammers: buy one (coins first)
+        assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1)])), Do::Withdraw { obj: crate::ids::COINS, .. }));
+        assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1), (crate::ids::COINS, 100)])), Do::Buy { obj: HAMMER, slot: LUMBRIDGE_HAMMER_SLOT, .. }));
         assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1), (HAMMER, 1)])), Do::OpLocOnce { loc: COFFIN_CLOSED, .. }));
     }
 
