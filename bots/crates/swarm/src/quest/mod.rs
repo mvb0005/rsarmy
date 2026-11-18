@@ -388,7 +388,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
                 return Plan::Act(take(w, x, z, drop));
             }
             let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
-            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
+            // one target for the whole fight (by index): OpNpc re-clicked the *nearest* of the type every 5 s while we
+            // stood still in melee, switching to another chicken and getting "I'm already under attack" (a Demon Slayer
+            // bone run picked up 2 bones in 31 tries, 2026-11-18). Done when the drop shows up or that npc is gone.
+            if !v.is_empty() { return Plan::Act(v); }
+            let Some(t) = w.npcs.list.iter().filter(|n| n.ntype == npc).min_by_key(|n| w.dist(n.x, n.z)) else {
+                return Plan::Act(vec![Action::Wait { until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R)]), timeout: 5 }]);
+            };
+            v.push(Action::OpNpcId { op: 2, nid: t.nid, until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R), Cond::NpcGone(t.nid)]), timeout: 90 });
             Plan::Act(v)
         }
         // added for sheep
