@@ -20,7 +20,7 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 7; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view)
+pub const RENDER_VERSION: u32 = 8; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door)
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
 const ROUND_EXTRA: usize = 6;
@@ -315,7 +315,7 @@ impl Search {
                 risk += dv.spawns(l, x, z) as i32;
             }
         }
-        self.flush(g, level, &run, &open, &mut steps)?;
+        self.flush_to(g, level, &run, &open, &mut steps, Some(goal))?;
         Ok(Render { from, goal: goal.clone(), steps, tiles, doors, cost: 0, risk, coins, ms: 0, version: g.version.clone() })
     }
 
@@ -333,6 +333,28 @@ impl Search {
     /// Cut a walking run into move clicks the server walks exactly (its own BFS from each leg start reaches the leg
     /// end in the same number of steps, ≤ 25 turn points), with `open` doors open.
     fn flush(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], open: &[u32], steps: &mut Vec<Step>) -> Result<(), String> {
+        self.flush_to(g, level, run, open, steps, None)
+    }
+
+    /// The trip's last run just past a door ends on a goal tile the door's open variant cuts off (Pirate's Treasure's
+    /// spade, Falador park shed, 2026-11-18: door 1530 at 2982,3371 swings onto 2982,3370's west edge, and the search
+    /// picked 2981,3370 north of the table). Another goal tile the server reaches from `run[i]` with the door open, in
+    /// at most `ROUND_EXTRA` + 1 steps (here 2982,3369, one south) → (that tile, the server's steps).
+    fn end_round_door(&mut self, g: &Graph, level: u8, at: (i32, i32), open: &[u32], goal: &Goal) -> Option<((i32, i32), usize)> {
+        let r = ROUND_EXTRA as i32 + 1;
+        let mut best: Option<((i32, i32), usize)> = None;
+        for x in at.0 - r..=at.0 + r {
+            for z in at.1 - r..=at.1 + r {
+                if (x, z) == at || !goal.reached(g, level, x, z) { continue; }
+                let wps = self.pf.find_path(&Open { g, doors: open }, level, at, Target::tile(x, z), false, 25);
+                let walked = walk_tiles(at, &wps).len();
+                if wps.last() == Some(&(x, z)) && walked <= r as usize && best.is_none_or(|(_, b)| walked < b) { best = Some(((x, z), walked)); }
+            }
+        }
+        best
+    }
+
+    fn flush_to(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], open: &[u32], steps: &mut Vec<Step>, goal: Option<&Goal>) -> Result<(), String> {
         let mut i = 0;
         while i + 1 < run.len() {
             let mut j = (i + MAX_LEG).min(run.len() - 1);
@@ -351,6 +373,12 @@ impl Search {
                     // 1530 at 2965,3206 swings onto 2964,3206's north edge, 2026-11-18): the search planned it closed.
                     // A later tile the server reaches round the door, within a few extra steps, is the leg instead.
                     if let Some((k, t)) = (!open.is_empty()).then(|| self.round_door(g, level, run, i, open)).flatten() { j = k; tiles = t; break; }
+                    if let (Some(goal), false, true) = (goal, open.is_empty(), j == run.len() - 1) {
+                        if let Some((end, t)) = self.end_round_door(g, level, run[i], open, goal) {
+                            steps.push(Step::Walk { level, to: end, tiles: t as u16 });
+                            return Ok(());
+                        }
+                    }
                     return Err(format!("leg {:?} → {:?} on level {level}: the server can't take that step", run[i], run[j]));
                 }
                 j -= 1;

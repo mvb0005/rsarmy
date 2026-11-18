@@ -245,4 +245,16 @@ mod crate_tests {
         // a part-packed crate too
         assert!(matches!(step(1, &at(&[(BANANA, 5)], (2925, 3150))), Do::Chain(_)));
     }
+
+    #[test]
+    fn spade_trip_renders() {
+        // Lux Steel, 2026-11-18: "leg (2982, 3370) → (2981, 3370): the server can't take that step". The spade lies on
+        // the shed's table; the door's open variant cuts 2981,3370 off, so the trip ends on 2982,3369 (also in reach).
+        let Some(g) = crate::webwalk::graph() else { return }; // no map data (scripts/gen-webwalk.sh)
+        let caps = crate::webwalk::graph::Caps { hp: 38, combat: 34, ..Default::default() };
+        let goal = crate::quest::obj_reach(0, SPADE_SPOTS[0].0, SPADE_SPOTS[0].1);
+        let r = crate::webwalk::render::Search::new(g).render(g, (0, 2986, 3363), &goal, &caps, &Default::default()).expect("renders");
+        let end = r.steps.iter().rev().find_map(|s| match s { crate::webwalk::render::Step::Walk { to, .. } => Some(*to), _ => None }).unwrap();
+        assert!(goal.reached(g, 0, end.0, end.1), "ends in reach: {end:?}");
+    }
 }
