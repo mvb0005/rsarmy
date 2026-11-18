@@ -422,7 +422,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             // stood still in melee, switching to another chicken and getting "I'm already under attack" (a Demon Slayer
             // bone run picked up 2 bones in 31 tries, 2026-11-18). Done when the drop shows up or that npc is gone.
             if !v.is_empty() { return Plan::Act(v); }
-            let Some(t) = w.npcs.list.iter().filter(|n| n.ntype == npc).min_by_key(|n| w.dist(n.x, n.z)) else {
+            // nearest the hunting spot, not us: a chicken that wandered across the pen fence was "I can't reach that!" for
+            // its whole 90 s timeout (Demon Slayer bones run, 2026-11-18)
+            let Some(t) = w.npcs.list.iter().filter(|n| n.ntype == npc).min_by_key(|n| (n.x - at.1).abs().max((n.z - at.2).abs())) else {
                 return Plan::Act(vec![Action::Wait { until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R)]), timeout: 5 }]);
             };
             v.push(Action::OpNpcId { op: 2, nid: t.nid, until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R), Cond::NpcIdGone(t.nid)]), timeout: 90 });
