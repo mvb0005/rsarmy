@@ -33,6 +33,11 @@ reload code already running). A hard kill leaves every account "already logged i
   terminal, keeping its view (a TUI started before 2026-11-14 16:40 needs one manual restart to get this). **j/k** select a bot, **p** pause/resume it, **+/-** change active runners. These
   write `.tui/rcarmy-control.json`, which the swarm polls every 2 s.
 - Raw: `.tui/rcarmy.json` (status, rewritten every second), with per-bot `inv` (obj ids), `pid`, `stage`, `last_error`.
+- **Mule** (`swarm/src/mule.rs`): control `"mule": "<name>"` makes that roster member the mule (it's unretired if needed). It
+  holds `Desk::Mule` at the site bank. A BankFerry there with no essence hands over its runes and coins, and empties banked
+  stock of ≥ 1000 once. Trades log `<ferry> → mule: N runes/coins`. The first drain costs Runelord ~10% xp/h for ~10 min
+  (measured 2026-11-17: 134.5k, then 145.5k). Inventory of every account: `python3 bots/tools/inventory.py <saves dir>`
+  (copy `data/players/main` out of the login pod first).
 - Monitor (wakes you on what matters):
   `tail -n 0 -F .tui/rcarmy.log | grep --line-buffered -E "DESYNC|panicked|restarting|DIED|XPH"`
 - Server cost: `scripts/ticks.sh 500` (46 active bots ≈ 31 ms mean tick).
