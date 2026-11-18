@@ -65,8 +65,6 @@ pub const AT_DIG: (u8, i32, i32) = (0, 2999, 3383);
 pub const RUM_SLOT: usize = 1;
 /// the pirate message scroll (pack/interface.pack scroll)
 const IF_SCROLL: u16 = 1136;
-/// rum 30 + the Port Sarim ↔ Karamja fares (30 each way) + spare
-const COINS_NEEDED: u32 = 100;
 
 /// Wydin's storeroom: a closed room of 14 tiles (x 3009-3011, z 3204-3209) behind his door. The crate is against its west
 /// wall: from outside (3008,3207) it's "I can't reach that!" (Ned Steel on foot, 2026-11-18; a teleport landed inside).
@@ -112,7 +110,9 @@ fn step(stage: usize, w: &World) -> Do {
                 ]);
             }
             // start (or start over): money for the rum and both fares, then Zambo
-            if coins < COINS_NEEDED && !on_karamja(w) { return Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+            // coins from the bank only when holding none: Withdraw is done on holding any, so "fewer than 100" re-planned
+            // it forever without opening the bank (qsheep2, 85 coins); the bank hands over all of them
+            if coins == 0 && !on_karamja(w) { return Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
             Do::Buy { npc: ZAMBO, at: AT_ZAMBO, obj: RUM, slot: RUM_SLOT }
         }
         2 => {
@@ -156,7 +156,7 @@ mod tests {
         assert!(matches!(step(0, &at(&[], MAINLAND)), Do::Talk { npc: FRANK, .. }));
         // no money: bank first; money: buy the rum (the boat out is web walking's)
         assert!(matches!(step(1, &at(&[], MAINLAND)), Do::Withdraw { obj: crate::ids::COINS, .. }));
-        assert!(matches!(step(1, &at(&[(crate::ids::COINS, 200)], MAINLAND)), Do::Buy { obj: RUM, .. }));
+        assert!(matches!(step(1, &at(&[(crate::ids::COINS, 85)], MAINLAND)), Do::Buy { obj: RUM, .. }));
         // rum on Karamja: bananas to 11, then the crate chain
         assert!(matches!(step(1, &at(&[(RUM, 1), (BANANA, 3)], KARAMJA)), Do::OpLocAny { gives: BANANA, .. }));
         assert!(matches!(step(1, &at(&[(RUM, 1), (BANANA, 11)], KARAMJA)), Do::Chain(_)));
