@@ -475,3 +475,16 @@ wilderness and back, 2 damage.
 **Consequence.** Sturdy bots now use low wilderness where nothing there threatens them (Monastery → 3165,3500 via z 3537).
 The thresholds (16, BOX_WEIGHT 2) are first guesses: watch the Steels' deaths per hour.
 
+## 2026-11-18: A sturdy bot's risk budget grows with the food it carries
+**Context.** Waterfall Quest's dungeon legs (Golrie's crate → gate 375, gate → Glarial's tomb 364-421) were refused for an
+hp-38 Steel by MAX_RISK 330: nine hobgoblins (max 3, weight 1 each) over a long walk. The weights are honest (13 max hits to
+kill, but many of them for long); the quester's survival layer (food, eat on the hit tick) is what makes such a walk safe
+(fire giants: no eating died 2/2, tick eating 0/2).
+**Decision.** For sturdy bots the cap is `MAX_RISK × (hp + total heal of carried food) / hp`, read from the inventory
+(`quest::survive::FOOD`), not an exec flag: no caller plumbing, and a bot that ate its food sees the smaller budget on its
+next plan. Fragile bots keep the fixed cap (renders identical). The budget is in the cache key in steps of 50.
+Also fixed in gen-danger-npcs.py: the custom-attack floor fired for any npc with a handler (shadow spider 14 → 5, its
+melee formula); handlers' `@label` jumps are followed (god mages 14 → 20, their god spells); zaps use their own max hit
+(chaos monks 8-13); the resolver no longer reads spells out of the shared combat library procs (chaos druid 4 → 2).
+**Evidence.** hp 38/cb 36: crate → gate and gate → tomb refused without food, routed with 14 heal or more (budget 451).
+

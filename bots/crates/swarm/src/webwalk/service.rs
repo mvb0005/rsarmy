@@ -59,6 +59,8 @@ pub fn caps_key(g: &Graph, c: &Caps) -> u64 {
     c.fragile.hash(&mut h);
     // which monsters count for this bot (fragile: all; sturdy: by its hitpoints and combat level)
     g.danger.key(c).hash(&mut h);
+    // how much danger a trip may carry (sturdy: grows with the food carried), in steps of 50
+    (c.risk_budget() / 50).hash(&mut h);
     c.fast.hash(&mut h);
     (c.coins / 30).min(8).hash(&mut h);
     for (i, t) in g.transports.iter().enumerate() {

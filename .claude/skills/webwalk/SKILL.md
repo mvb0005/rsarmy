@@ -33,7 +33,9 @@ risk is capped at `MAX_RISK`. At 25+ hp it's level-relative: a spawn weighs ⌊1
 attack (outside the wilderness the engine skips players over 2× the npc's level for most hunt modes), weights add up,
 and a box holds only while a spawn in it weighs `BOX_WEIGHT` (2) and attacks. No wilderness box for sturdy bots.
 Npc threats come from `bots/tools/gen-danger-npcs.py` → `bots/data/danger-npcs.json` (run by `scripts/gen-webwalk.sh`);
-an npc missing there counts as deadly. Render a profile matrix with `--hp/--combat` after changing any of it.
+an npc missing there counts as deadly. A sturdy bot's risk cap is `MAX_RISK × (hp + food heal) / hp` (`Caps::risk_budget`,
+food from its inventory via `quest::survive::FOOD`): supply food *before* the trip is planned. Render a profile matrix
+with `--hp/--combat [--food HEAL]` after changing any of it.
 `WEBWALK_NOCAP=1` shows the over-risk path instead of refusing it (debug only).
 
 ## 3. Test live, LOCAL WORLD ONLY (it uses cheats)

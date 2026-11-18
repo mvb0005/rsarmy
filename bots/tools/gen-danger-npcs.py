@@ -62,27 +62,40 @@ for p in rs2:
         bodies.setdefault(parts[i][1:-1], parts[i + 1])
 
 def spells_in(text):
-    hits = [SPELL[s] for s in re.findall(r'\^(\w+)', text) if s in SPELL]
+    # npc variants of player spells (flames_of_zamorak_npc) hit like the spell
+    hits = [SPELL[s.removesuffix('_npc')] for s in re.findall(r'\^(\w+)', text) if s.removesuffix('_npc') in SPELL]
     hits += [int(n) for n in re.findall(r'forced_max_hit\([^,]+,\s*\d+,\s*(\d+)\)', text)]
+    # a zap passes its own max hit (chaos monks: ~npc_zap_attack(8, ...))
+    hits += [int(n) for n in re.findall(r'~npc_zap_attack\((\d+)', text)]
     return hits
 
+def handler_text(name):
+    """the npc's attack handlers plus what they call or jump to (~proc, @label), two levels deep; None: no handler"""
+    seen, texts = set(), []
+    todo = [b for b in (bodies.get(f'{t},{name}') for t in ('ai_applayer2', 'ai_opplayer2')) if b is not None]
+    if not todo: return None
+    for _ in range(3):
+        nxt = []
+        for b in todo:
+            texts.append(b)
+            for kind, ref in re.findall(r'([~@])(\w+)', b):
+                # not into the shared combat library (npc_spell_cast, get_spell_data, ...): it names every spell
+                if kind == '~' and re.match(r'(npc_|get_|combat_|check_|player_)', ref): continue
+                key = ('proc,' if kind == '~' else 'label,') + ref
+                if key not in seen and key in bodies: seen.add(key); nxt.append(bodies[key])
+        todo = nxt
+    return '\n'.join(texts)
+
 def magic_max(name):
-    hits = []
-    for trig in ('ai_applayer2', 'ai_opplayer2'):
-        b = bodies.get(f'{trig},{name}')
-        if b is None: continue
-        hits += spells_in(b)
-        for proc in re.findall(r'~(\w+)', b):
-            hits += spells_in(bodies.get(f'proc,{proc}', ''))
-    return max(hits, default=0)
+    return max(spells_in(handler_text(name) or ''), default=0)
 
 def custom(name):
-    """the npc's attack handlers do more than the default melee (spells, breath, zaps): procs we can't fully price"""
-    procs = set()
-    for trig in ('ai_applayer2', 'ai_opplayer2'):
-        b = bodies.get(f'{trig},{name}')
-        if b is not None: procs |= set(re.findall(r'~(\w+)', b)) | {'(inline)'}
-    return bool(procs - {'npc_default_attack', 'npc_meleeattack', 'npc_check_notcombat', 'npc_check_notcombat_self', 'npc_retal_ready', 'obj_gettotal'})
+    """the npc attacks through a handler whose damage we can't price: no standard melee/ranged attack and no spell we
+    know (a shadow spider's handler drains prayer but hits with ~npc_meleeattack: the melee formula holds)"""
+    t = handler_text(name)
+    if t is None: return False
+    if spells_in(t): return False
+    return not re.search(r'~npc_(meleeattack|default_attack|rangeattack)\b|~npc_(melee|ranged)_maxhit\b', t)
 
 def maxhit(name, c):
     melee = ((num(c.get('strength'), 1) + 9) * (num(c['param'].get('strengthbonus')) + 64) + 320) // 640

@@ -82,6 +82,8 @@ pub struct Caps {
     /// hp 0 on a sturdy bot = no danger layer at all (WEBWALK_STURDY, `webwalk --sturdy`)
     pub hp: u8,
     pub combat: u8,
+    /// hitpoints the carried food heals in all (quest::survive::FOOD): a sturdy bot's risk budget grows with it
+    pub food: u16,
     /// minimum travel (the RC army, user 2026-11-17): no soft danger cost and no risk cap; the no-go boxes stay
     pub fast: bool,
 }
@@ -97,6 +99,13 @@ impl Caps {
             && (r.any_of.is_empty() || r.any_of.iter().any(|o| self.has(*o, 1)))
             && self.level(MAGIC) >= r.magic
             && r.runes.iter().all(|(o, n)| self.has(*o, *n))
+    }
+    /// The most danger (render `risk`) a trip may carry. Fragile: MAX_RISK. Sturdy: MAX_RISK scaled by the hitpoints it
+    /// can spend, its own plus what its food heals (Waterfall's dungeon legs were refused at 375 and 421 for an hp-38 Steel
+    /// that carries food and eats on the hit tick, quest::survive, 2026-11-18).
+    pub fn risk_budget(&self) -> i32 {
+        let max = super::render::MAX_RISK;
+        if self.fragile || self.hp == 0 { max } else { max * (self.hp as i32 + self.food as i32) / self.hp as i32 }
     }
     /// From the bot's world model: inventory (coins, runes, jewelry, keys), levels, transmitted varps.
     pub fn of(w: &crate::world::World) -> Caps {
@@ -114,11 +123,17 @@ impl Caps {
         let sturdy_env = std::env::var("WEBWALK_STURDY").is_ok();
         let hp = w.base_level(3);
         let fragile = hp < FRAGILE_HP && !sturdy_env;
-        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), fast: false }
+        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), food: food_heal(&w.inv.slots), fast: false }
     }
 }
 
 pub const MAGIC: u8 = 6;
+
+/// total hitpoints the food in these inventory slots heals
+pub fn food_heal(slots: &[Option<(u16, u32)>]) -> u16 {
+    let heal = |o: u16| crate::quest::survive::FOOD.iter().find(|(f, _)| *f == o).map_or(0, |(_, h)| *h as u32);
+    slots.iter().flatten().map(|(o, n)| heal(*o) * n).sum::<u32>().min(u16::MAX as u32) as u16
+}
 
 /// One hostile npc type (bots/data/danger-npcs.json from gen-danger-npcs.py: [name, vislevel, maxhit, nottoostrong, huntmode])
 #[derive(Clone, Copy, Debug)]
@@ -509,6 +524,18 @@ mod danger_tests {
         assert_ne!(d.key(&caps(30, 33)), d.key(&caps(40, 33)));
         assert_eq!(d.key(&Caps { fragile: false, hp: 0, ..Default::default() }), 0, "hp 0 = no danger layer");
         assert!(d.view(&Caps::default()).empty);
+    }
+
+    #[test]
+    fn food_raises_a_sturdy_risk_budget_only() {
+        let max = crate::webwalk::render::MAX_RISK;
+        assert_eq!(caps(10, 3).risk_budget(), max, "fragile: fixed");
+        assert_eq!(caps(38, 36).risk_budget(), max, "sturdy, no food");
+        // 10 lobsters (12 each): (38 + 120) / 38
+        let c = Caps { food: food_heal(&[Some((379, 10))]), ..caps(38, 36) };
+        assert_eq!(c.food, 120);
+        assert_eq!(c.risk_budget(), max * 158 / 38);
+        assert_eq!(Caps { food: 120, ..caps(10, 3) }.risk_budget(), max, "fragile bots get no food credit");
     }
 
     #[test]

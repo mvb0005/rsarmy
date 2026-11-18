@@ -174,8 +174,8 @@ impl Search {
         let dv = g.danger.view(caps);
         for mult in [1, 4, 16] {
             match self.render_once(g, from, goal, caps, avoid, mult) {
-                Ok(r) if dv.empty || caps.fast || r.risk <= MAX_RISK || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
-                Ok(r) => unsafe_path = Some(format!("no safe path to {}: the shortest is exposed {} > {MAX_RISK} (danger weight {mult}x)", goal.key(), r.risk)),
+                Ok(r) if dv.empty || caps.fast || r.risk <= caps.risk_budget() || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
+                Ok(r) => unsafe_path = Some(format!("no safe path to {}: the shortest is exposed {} > {} (danger weight {mult}x)", goal.key(), r.risk, caps.risk_budget())),
                 // a heavier danger weight can push the only path past MAX_COST: the unsafe one is the real answer
                 Err(e) => return Err(unsafe_path.unwrap_or(e)),
             }
