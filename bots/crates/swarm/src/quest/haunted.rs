@@ -87,17 +87,74 @@ fn inside(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
     w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
 }
 pub fn in_closet(w: &World) -> bool { inside(w, 0, 3108, 3112, 3366, 3368) }
+/// The closet's only way out is the key on its door again (`[oplocu,closet_door]` → open_and_close_door2 walks us
+/// through either way; op1 is "locked"), which web walking doesn't model: a bot left in there sees a 10-tile pocket,
+/// every trip fails, and the closet skeleton wears it down (Lux Steel: hp 33 → 1, 2026-11-18). Done once outside.
+pub fn exit_closet() -> Do {
+    let (id, x, z) = CLOSET_DOOR;
+    Do::UseOnLocAt { obj: KEY, loc: id, x, z, at: (0, x + 1, z), r: 0, done: Done::Near(x - 1, z, 1) }
+}
 pub fn in_oil_room(w: &World) -> bool { inside(w, 0, 3090, 3099, 9753, 9757) }
+/// behind the library bookcases: the basement ladder top (3092,3362) and the exit lever (flood fill of the web walking
+/// collision, tests/manor_pockets.rs: 36 tiles)
+pub fn in_secret_room(w: &World) -> bool { inside(w, 0, 3091, 3096, 3354, 3363) }
+/// the lever-puzzle basement (R7 with the ladder, and the other rooms)
+pub fn in_basement(w: &World) -> bool { inside(w, 0, 3090, 3118, 9745, 9770) }
+
+/// Into the hidden room on foot: Search the library bookcase from its east side (`[oploc1,_manor_bookcase]`: from the
+/// west it does nothing; the secret door walks us to end_coord 3096,3358). Web walking has no transport for it, and
+/// the ladder down (puzzle_ladder_top) starts in that room: on foot the basement was unreachable (Lux Steel, 2026-11-18).
+pub const BOOKCASE: LocOp = LocOp { loc: 155, x: 3097, z: 3358, op: 1, done: Done::Near(3096, 3358, 0) };
+/// Out of the hidden room: the lever (`[oploc1,hauntedleverup]`) opens the secret door and walks us 2 east.
+pub const LEVER_OUT: LocOp = LocOp { loc: 160, x: 3096, z: 3357, op: 1, done: Done::Near(3098, 3359, 1) };
+/// Out of the oil room with the can: back through the 8to9 door (the puzzle's last lever state still opens it), up the
+/// ladder (levers reset), out by the lever.
+pub const OIL_ROOM_OUT: &[LocOp] = &[
+    door(141, 3100, 9755, R7),
+    LocOp { loc: 132, x: 3117, z: 9754, op: 1, done: Done::Near(3092, 3361, 1) },
+    LEVER_OUT,
+];
+
+/// A bot in one of the manor's closed pockets that its next step doesn't need: the way out. Web walking sees each as a
+/// handful of tiles with no exit, so every trip from there fails (Lux Steel sat in the closet skipping quest after
+/// quest while the closet skeleton took him to 1 hp). `doing_oil`: the haunted step is still after the oil can (the
+/// hidden room and the basement are its way there).
+pub fn escape(w: &World, doing_oil: bool) -> Option<Do> {
+    if in_closet(w) && w.has(KEY) { return Some(exit_closet()); }
+    if doing_oil { return None; }
+    if in_secret_room(w) { return Some(Do::Locs { at: (0, 3094, 3358), r: 5, steps: &[LEVER_OUT] }); }
+    if in_oil_room(w) { return Some(Do::Locs { at: AT_OIL, r: 5, steps: OIL_ROOM_OUT }); }
+    None
+}
+
+/// `escape` as executor actions (for quest::role, whatever quest the bot is on): the ops walk within the pocket by
+/// themselves (MOVE_OPCLICK), no travel needed.
+pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    use crate::exec::Action;
+    Some(match escape(w, false)? {
+        Do::UseOnLocAt { obj, loc, x, z, done, .. } => vec![Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 20 }],
+        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
+        _ => return None,
+    })
+}
 
 fn step(stage: usize, w: &World) -> Do {
     let talk = |npc, at, choices| Do::Talk { npc, at, choices };
     match stage {
         0 => talk(VERONICA, AT_VERONICA, &["Aha, sounds like a quest"]),
         1 => talk(ODDENSTEIN, AT_ODDENSTEIN, &["looking for a guy called Ernest", "Change him back"]),
+        // the tube is taken: out of the closet before anything else (nothing else is reachable from in there)
+        _ if in_closet(w) && (w.has(TUBE) || stage != 2) && w.has(KEY) => exit_closet(),
+        // the hidden room / oil room when the oil can isn't what we're after
+        _ if !(stage == 2 && w.has(GAUGE) && w.has(TUBE) && !w.has(OIL)) && escape(w, false).is_some() && !in_closet(w) => escape(w, false).unwrap(),
         2 if !w.has(GAUGE) => gauge(w),
         2 if !w.has(TUBE) => tube(w),
         2 if !w.has(OIL) => {
-            if in_oil_room(w) { Do::TakeAt { obj: OIL, at: AT_OIL } } else { Do::Locs { at: (0, 3116, 9754), r: 2, steps: OIL_PUZZLE } }
+            if in_oil_room(w) { Do::TakeAt { obj: OIL, at: AT_OIL } }
+            // in the hidden room or the basement: web walking takes the ladder down (puzzle_ladder_top), then the puzzle
+            else if in_secret_room(w) || in_basement(w) { Do::Locs { at: (0, 3116, 9754), r: 2, steps: OIL_PUZZLE } }
+            // outside: into the hidden room by the library bookcase first
+            else { Do::Locs { at: (0, 3098, 3358), r: 0, steps: &[BOOKCASE] } }
         }
         2 => talk(ODDENSTEIN, AT_ODDENSTEIN, &[]),
         _ => Do::Done,
@@ -162,10 +219,28 @@ mod tests {
         assert!(matches!(step(2, &with(&[GAUGE, SPADE], (3100, 3340, 0))), Do::UseOnLocAt { obj: SPADE, loc: 152, .. }));
         assert!(matches!(step(2, &with(&[GAUGE, KEY], (3100, 3340, 0))), Do::UseOnLocAt { obj: KEY, loc: 131, .. }));
         assert!(matches!(step(2, &with(&[GAUGE, KEY], (3110, 3367, 0))), Do::TakeAt { obj: TUBE, .. }));
-        assert!(matches!(step(2, &with(&[GAUGE, TUBE], (3100, 3340, 0))), Do::Locs { .. }));
+        // the tube taken in the closet: out with the key first
+        assert!(matches!(step(2, &with(&[GAUGE, KEY, TUBE], (3110, 3367, 0))), Do::UseOnLocAt { obj: KEY, loc: 131, r: 0, .. }));
+        // outside, after the oil: into the hidden room by the bookcase
+        assert!(matches!(step(2, &with(&[GAUGE, TUBE], (3100, 3340, 0))), Do::Locs { steps, .. } if steps[0] == BOOKCASE));
+        // in the hidden room or the basement: the puzzle (web walking takes the ladder down)
+        assert!(matches!(step(2, &with(&[GAUGE, TUBE], (3093, 3360, 0))), Do::Locs { steps, .. } if steps.len() == OIL_PUZZLE.len()));
+        assert!(matches!(step(2, &with(&[GAUGE, TUBE], (3115, 9754, 0))), Do::Locs { steps, .. } if steps.len() == OIL_PUZZLE.len()));
         assert!(matches!(step(2, &with(&[GAUGE, TUBE], (3093, 9755, 0))), Do::TakeAt { obj: OIL, .. }));
-        assert!(matches!(step(2, &with(&[GAUGE, TUBE, OIL], (3093, 9755, 0))), Do::Talk { npc: ODDENSTEIN, .. }));
+        // the can taken: out of the oil room (door, ladder up, lever), then Oddenstein
+        assert!(matches!(step(2, &with(&[GAUGE, TUBE, OIL], (3093, 9755, 0))), Do::Locs { steps, .. } if steps == OIL_ROOM_OUT));
+        assert!(matches!(step(2, &with(&[GAUGE, TUBE, OIL], (3093, 3360, 0))), Do::Locs { steps, .. } if steps == [LEVER_OUT]));
+        assert!(matches!(step(2, &with(&[GAUGE, TUBE, OIL], (3100, 3340, 0))), Do::Talk { npc: ODDENSTEIN, .. }));
         assert_eq!(step(3, &with(&[], (0, 0, 0))), Do::Done);
+    }
+
+    #[test]
+    fn escape_from_pockets_on_other_quests() {
+        // whatever the bot is doing now: the closet (with the key), the hidden room, the oil room all lead out
+        assert!(escape_actions(&with(&[KEY], (3111, 3367, 0))).is_some_and(|v| v.len() == 1));
+        assert!(escape_actions(&with(&[], (3092, 3361, 0))).is_some_and(|v| v.len() == 1));
+        assert!(escape_actions(&with(&[], (3093, 9755, 0))).is_some_and(|v| v.len() == 3));
+        assert!(escape_actions(&with(&[], (3100, 3340, 0))).is_none());
     }
 
     /// replay the puzzle against the door conditions of `[oploc1,_haunted_door]`: every door opens when we use it

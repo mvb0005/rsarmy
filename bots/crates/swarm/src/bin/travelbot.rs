@@ -20,6 +20,10 @@ async fn main() -> Result<()> {
     let mut route: Option<String> = None;
     // --take L,X,Z,OBJ: travel to where the server lets us take that stack (quest::obj_reach), then take it
     let mut take: Option<(u8, i32, i32, u16)> = None;
+    // --op ID,X,Z,OP,MSG (repeatable): after the trips, op these locs in order through the executor, each done on a game
+    // message containing MSG (manor secret door / lever / ladders: quest/haunted.rs), then print where we stand
+    let mut ops: Vec<swarm::exec::Action> = vec![];
+    let mut ops_end: Option<u64> = None;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
@@ -29,6 +33,12 @@ async fn main() -> Result<()> {
             // A/B: walk this named route with the old executor (Action::Route) instead of Travel
             "--route" => route = Some(v()?),
             "--cheats" => cheats = v()?.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
+            "--op" => {
+                let a = v()?; let f: Vec<&str> = a.splitn(5, ',').collect();
+                anyhow::ensure!(f.len() == 5, "--op ID,X,Z,OP,MSG");
+                let msg: &'static str = Box::leak(f[4].to_string().into_boxed_str());
+                ops.push(swarm::exec::Action::OpLoc { op: f[3].parse()?, id: f[0].parse()?, x: f[1].parse()?, z: f[2].parse()?, until: swarm::exec::Cond::Msg(msg), timeout: 30, resend: 10 });
+            }
             "--take" => { let g = p(&v()?)?; anyhow::ensure!(g.len() == 4, "--take L,X,Z,OBJ"); take = Some((g[0] as u8, g[1], g[2], g[3] as u16)); goals.push(swarm::quest::obj_reach(g[0] as u8, g[1], g[2])); }
             "--to" => { let g = p(&v()?)?; anyhow::ensure!(g.len() >= 3, "--to L,X,Z[,R]"); goals.push(Goal::near(g[0] as u8, g[1], g[2], *g.get(3).unwrap_or(&1))); }
             _ => anyhow::bail!("unknown arg {k}"),
@@ -104,12 +114,21 @@ async fn main() -> Result<()> {
             let (_, x, z, obj) = take.unwrap();
             let before = ss.out.buf.len();
             match ex.tick(&w, &mut ss.out) {
+                // --op list: Done is per action; report once the whole list ran and the last walk-through landed
+                Status::Done | Status::Idle if obj == 0 => {
+                    if ex.busy() { continue; }
+                    let end = *ops_end.get_or_insert(w.frames + 4);
+                    if w.frames < end { continue; }
+                    let msgs: Vec<&str> = w.recent.iter().rev().take(4).map(|(_, m)| m.as_str()).collect();
+                    println!("OPS {user}: done at {:?} (last msgs {msgs:?})", w.pos());
+                    break;
+                }
                 Status::Done | Status::Idle => {
                     let msgs: Vec<&str> = w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect();
                     println!("TAKE {user}: {obj} at {x},{z} from {:?}: {} (last msgs {msgs:?})", w.pos(), if w.has(obj) { "TAKEN" } else { "not in the inventory" });
                     break;
                 }
-                Status::Failed(e) => { println!("TAKE {user}: FAILED {e}"); break; }
+                Status::Failed(e) => { println!("{} {user}: FAILED {e} at {:?}", if obj == 0 { "OPS" } else { "TAKE" }, w.pos()); break; }
                 Status::Running => {}
             }
             if ss.out.buf.len() > before { ss.flush().await?; }
@@ -124,6 +143,13 @@ async fn main() -> Result<()> {
                 println!("{}", s.last_line.clone().unwrap_or_else(|| "arrived (no trip needed)".into()));
                 st = None; settle = None; gi += 1;
                 if gi >= goals.len() {
+                    if !ops.is_empty() {
+                        let mut ex = swarm::exec::Exec::new(rt.clone(), Default::default());
+                        ex.set(std::mem::take(&mut ops));
+                        taker = Some(ex);
+                        take = Some((0, 0, 0, 0)); // the ops run in the taker loop below
+                        continue;
+                    }
                     let Some((_, x, z, obj)) = take else { break };
                     println!("TAKE {user}: stack visible at {x},{z}: {}", w.objs.get(&(x, z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj)));
                     let mut ex = swarm::exec::Exec::new(rt.clone(), Default::default());
