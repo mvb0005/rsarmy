@@ -66,6 +66,9 @@ pub struct Transport {
 
 /// What a bot can use (from its World): checked against transport requirements, and hashed into the cache key.
 #[derive(Clone, Debug, Default)]
+/// Hitpoints level below which a bot is fragile (danger cost, no-go boxes, risk cap)
+pub const FRAGILE_HP: u8 = 25;
+
 pub struct Caps {
     pub coins: u32,
     pub items: HashMap<u16, u32>,
@@ -95,9 +98,11 @@ impl Caps {
         for (o, n) in w.inv.slots.iter().flatten() { *items.entry(*o).or_default() += *n; }
         let levels = w.stats.iter().map(|(s, (_, l))| (*s, *l)).collect();
         let varps = w.varps.clone();
-        let combat = w.level(0).max(w.level(2)).max(w.level(1));
+        // fragile = few hitpoints (user, 2026-11-18): a bot with FRAGILE_HP or more survives running past hostiles (dark
+        // wizards, palace guards), whatever its attack level. The old rule (combat < 40) kept the combat family (hp 29-38,
+        // combat ~30-37) out of the Varrock palace and away from Captain Rovin: Demon Slayer couldn't be walked.
         // WEBWALK_STURDY=1 (tests: A/B against the old routes on the same paths) ignores the danger layer
-        let fragile = combat < 40 && std::env::var("WEBWALK_STURDY").is_err();
+        let fragile = w.level(3) < FRAGILE_HP && std::env::var("WEBWALK_STURDY").is_err();
         Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, fast: false }
     }
 }
