@@ -136,6 +136,9 @@ pub enum Do {
     Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
     /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
     Kill { npc: u16, at: (u8, i32, i32), drop: u16 },
+    // added for hunt: attack `npc` until none is within `r` of `at` (no drop to wait for: the Falador gardener who
+    // stops the Pirate's Treasure dig)
+    Clear { npc: u16, at: (u8, i32, i32), r: i32 },
     // added for sheep: use a held item on the nearest npc of a type found near `at` (shears on a sheep), one use
     UseOnNpcOnce { npc: u16, obj: u16, at: (u8, i32, i32), r: i32 },
     // added for sheep: use a held item on a loc at `loc` (level, x, z), standing within 1 of `stand` (wool on a
@@ -153,6 +156,8 @@ pub enum Do {
     UseOnHeld { obj: u16, onto: u16, done: Done },
     /// wear/wield an inventory item (e.g. ghostspeak amulet) before a dialogue step
     Wear { obj: u16 },
+    // added for hunt: op1 a held item (read a message, dig with a spade), standing within `r` of `at` first if given
+    OpHeld { obj: u16, at: Option<(u8, i32, i32)>, r: i32, done: Done },
     /// wait until `done` (or timeout)
     Wait { done: Done, timeout: u64 },
     // added for haunted
@@ -168,13 +173,17 @@ pub enum Link {
     UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32), until: Until },
     /// op `op` on the loc at `at`
     OpLoc { loc: u16, op: u8, at: (u8, i32, i32), until: Until },
+    /// talk to the npc near `at` and click through (added for hunt: Luthas before and after the crate)
+    Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
 }
 
 // added for cook: what completes a link
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Until { Has(u16), Lacks(u16), Msg(&'static str) }
+pub enum Until { Has(u16), Lacks(u16), Msg(&'static str),
+    /// fewer than n of obj held (added for hunt: pack bananas into the crate until one is left)
+    CountBelow(u16, u32) }
 impl Until {
-    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m) } }
+    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m), Until::CountBelow(o, n) => Cond::CountBelow(o, n) } }
 }
 
 // added for haunted
@@ -182,10 +191,12 @@ impl Until {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// a chat opens (a search that talks: `~chatplayer`): `Do::Locs` then clicks it through
-    Chat }
+    Chat,
+    /// this main interface opens (added for hunt: the pirate message scroll, 1136)
+    MainIf(u16) }
 impl Done {
     pub fn cond(self) -> Cond {
-        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen }
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i) }
     }
 }
 
@@ -214,6 +225,7 @@ pub mod priest;
 pub mod druid;
 pub mod vampire;
 pub mod imp;
+pub mod hunt;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -226,6 +238,7 @@ pub const QUESTS: &[Quest] = &[
     druid::QUEST,
     vampire::QUEST,
     imp::QUEST,
+    hunt::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -276,7 +289,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let keep = keep_items(run.quest.id);
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
-        if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
+        // the random event strange box can't be banked (or dropped): depositing it looped forever (qernest1, 2026-11-18)
+        if !keep.contains(obj) && !extra.contains(obj) && *obj != crate::events::OBJ_STRANGE_BOX { extra.push(*obj); }
     }
     if !extra.is_empty() {
         let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
@@ -320,21 +334,28 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::OpLocAny { loc, op, at, gives } => {
             let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
             let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
-            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Has(gives), timeout: 15, resend: 4 });
+            // one more (a slot fills), not "holds one": picking banana after banana (added for hunt)
+            let free = w.free_slots();
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::All(vec![Cond::Has(gives), Cond::FreeAtMost(free.saturating_sub(1))]), timeout: 15, resend: 4 });
             Plan::Act(v)
         }
         // added for cook
         Do::Chain(links) => {
             let mut v = vec![];
             for l in links {
-                let (at, a) = match *l {
-                    Link::UseOnLoc { obj, loc, at, until } => (at, Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 }),
-                    Link::OpLoc { loc, op, at, until } => (at, Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }),
+                let (at, r, acts) = match *l {
+                    // one use per resend (6 s): packing ten bananas needs more than 20 s
+                    Link::UseOnLoc { obj, loc, at, until } => (at, 3, vec![Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 + 8 * w.inv.count(obj) as u64 }]),
+                    Link::OpLoc { loc, op, at, until } => (at, 3, vec![Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }]),
+                    Link::Talk { npc, at, choices } => (at, TALK_R, vec![
+                        Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
+                        Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
+                    ]),
                 };
-                let Some(g) = go(run, w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
+                let Some(g) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
                 // later links: `go` saw where we stand now, not where the previous link leaves us
-                if v.is_empty() || !g.is_empty() { v.extend(g); } else if run.teleport { v.push(tele(at, 3)); }
-                v.push(a);
+                if v.is_empty() || !g.is_empty() { v.extend(g); } else if run.teleport { v.push(tele(at, r)); }
+                v.extend(acts);
             }
             Plan::Act(v)
         }
@@ -365,6 +386,12 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::Buy { npc, at, obj, slot } => {
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", q.title)) };
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
+            Plan::Act(v)
+        }
+        // added for hunt
+        Do::Clear { npc, at, r } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::NpcGone(npc, at.1, at.2, r), timeout: 120 });
             Plan::Act(v)
         }
         Do::Kill { npc, at, drop } => {
@@ -409,6 +436,12 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        // added for hunt
+        Do::OpHeld { obj, at, r, done } => {
+            let mut v = match at { Some(a) => { let Some(v) = go(run, w, rt, a, r) else { return Plan::Stuck(format!("{}: no way to {a:?}", q.title)) }; v } None => vec![] };
+            v.push(Action::OpHeld { obj, until: done.cond(), timeout: 20 });
+            Plan::Act(v)
+        }
         Do::Wait { done, timeout } => Plan::Act(vec![Action::Wait { until: done.cond(), timeout }]),
         Do::Locs { at, r, steps } => {
             let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
@@ -443,6 +476,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
             druid::ENCHANTED_BEAR_MEAT,
             druid::ENCHANTED_CHICKEN,
         ],
+        "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, crate::ids::COINS],
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
         _ => &[],
