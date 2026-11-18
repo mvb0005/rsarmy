@@ -118,10 +118,10 @@ fn keys(w: &World) -> Do {
     }
     // Traiborn: the first talk (key hunt) asks for the bones, the next ones hand them over one by one
     // Traiborn counts on the server and takes what we carry one by one: 25 bones + coins, bucket and two keys is 29 slots,
-    // so a full inventory hands over what it has, and after the first hand-in every bone goes straight to him
+    // so a full inventory hands over what it has, then the next load (at most two trips; one at a time took ~25 round
+    // trips after a lost key reset his count to 25 again)
     let bones = w.inv.count(BONES);
-    let started = w.recent.iter().any(|(_, m)| m.contains("You give Traiborn a set of bones"));
-    let hand_in = bones >= BONES_NEEDED || (bones > 0 && (w.free_slots() == 0 || started));
+    let hand_in = bones >= BONES_NEEDED || (bones > 0 && w.free_slots() == 0);
     if !hand_in {
         if bones == 0 && w.bank_seen && w.bank.count(BONES) >= BONES_NEEDED { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
         return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
