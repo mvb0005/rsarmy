@@ -1,0 +1,182 @@
+//! Demon Slayer (questlist:demon). Content: scripts/quests/quest_demon (demon_slayer.rs2, delrith.rs2, demon_journal.rs2)
+//! and areas/area_varrock/scripts/{gypsy,sir_prysin,captain_rovin}.rs2, area_draynor/scripts/traiborn.rs2.
+//!
+//! Gypsy Aris (1 coin) → Sir Prysin → three keys: Captain Rovin's (palace, 2nd floor), Wizard Traiborn's (25 bones, Wizards'
+//! Tower 1st floor) and the one stuck in the palace kitchen drain (a bucket of water down the drain drops it in the Varrock
+//! sewer for ~450 ticks) → Sir Prysin gives Silverlight → wield it, fight Delrith at the stone circle south of Varrock; at
+//! 0 hp the incantation menu opens: "Carlem Aber Camerinthum Purchai Gabindo" (delrith.rs2, option 4). Delrith: 7 hp,
+//! attack 32 (demon.npc): no match for a combat-30 Steel.
+//!
+//! The manhole east of the palace isn't a webwalk transport (its landing is wherever you stand + 6400), so going down is a
+//! `Do::Locs` here; the sewer ladder back up is.
+use super::{Do, Done, LocOp, Quest};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "demon", step };
+
+// pack/npc.pack
+pub const ARIS: u16 = 882;
+pub const PRYSIN: u16 = 883;
+pub const ROVIN: u16 = 884;
+pub const TRAIBORN: u16 = 881;
+pub const DELRITH: u16 = 879;
+pub const CHICKEN: u16 = 41;
+// pack/obj.pack
+pub const COINS: u16 = 995;
+pub const BONES: u16 = 526;
+pub const BUCKET: u16 = 1925;
+pub const BUCKET_WATER: u16 = 1929;
+/// Traiborn's (the journal's "3rd key")
+pub const KEY_TRAIBORN: u16 = 2399;
+/// Captain Rovin's
+pub const KEY_ROVIN: u16 = 2400;
+/// the kitchen drain's (the journal's "1st key")
+pub const KEY_DRAIN: u16 = 2401;
+pub const SILVERLIGHT: u16 = 2402;
+// pack/loc.pack
+const SINK: u16 = 874;
+const DRAIN: u16 = 2843;
+const MANHOLE_SHUT: u16 = 881;
+const MANHOLE_OPEN: u16 = 882;
+/// map spawns (maps/*.jm2 NPC / LOC sections)
+pub const AT_ARIS: (u8, i32, i32) = (0, 3203, 3424);
+pub const AT_PRYSIN: (u8, i32, i32) = (0, 3204, 3473);
+pub const AT_ROVIN: (u8, i32, i32) = (2, 3204, 3496);
+pub const AT_TRAIBORN: (u8, i32, i32) = (1, 3112, 3162);
+pub const AT_DELRITH: (u8, i32, i32) = (0, 3229, 3369);
+/// the palace kitchen: sink2 at 3224,3494, the drain (wall decoration) at 3225,3495
+pub const AT_KITCHEN: (u8, i32, i32) = (0, 3224, 3494);
+/// where the washed-down key lands (demon_slayer.rs2: obj_add 0_50_154_25_41)
+pub const KEY_SPOT: (i32, i32) = (3225, 9897);
+/// the manhole east of the palace (3237,3458) and the tile north of it
+const MANHOLE: (i32, i32) = (3237, 3458);
+const AT_MANHOLE: (u8, i32, i32) = (0, 3237, 3459);
+/// Lumbridge's chickens always drop bones (farm.rs CHICKENS)
+const AT_CHICKENS: (u8, i32, i32) = (0, 3230, 3298);
+/// Lumbridge General Store: stock4 = bucket_empty → shop slot 3 (lumbridge.inv generalshop1)
+const BUCKET_SLOT: usize = 3;
+const BONES_NEEDED: u32 = 25;
+
+/// open the manhole, then climb down (landing: where we stand + 6400 z)
+const DOWN_SHUT: &[LocOp] = &[
+    LocOp { loc: MANHOLE_SHUT, x: MANHOLE.0, z: MANHOLE.1, op: 1, done: Done::Msg("You pull back the cover") },
+    LocOp { loc: MANHOLE_OPEN, x: MANHOLE.0, z: MANHOLE.1, op: 1, done: Done::Near(3237, 9859, 3) },
+];
+/// another bot left it open (400 ticks): climb straight down
+const DOWN_OPEN: &[LocOp] = &[LocOp { loc: MANHOLE_OPEN, x: MANHOLE.0, z: MANHOLE.1, op: 1, done: Done::Near(3237, 9859, 3) }];
+
+pub const KEEP: &[u16] = &[COINS, BONES, BUCKET, BUCKET_WATER, KEY_TRAIBORN, KEY_ROVIN, KEY_DRAIN, SILVERLIGHT];
+
+fn underground(w: &World) -> bool { w.pos().is_some_and(|p| p.1 >= 6400) }
+/// we poured the water and haven't been down since: the key is waiting in the sewer. (Just "the pour message is among the
+/// last 64" sent a bot that died and lost its key back down to a spot whose key had long despawned, waiting forever.)
+fn poured(w: &World) -> bool {
+    w.recent.iter().rev().find_map(|(_, m)| if m.contains("washed the key down") { Some(true) } else if m.contains("climb down through the manhole") { Some(false) } else { None }).unwrap_or(false)
+}
+
+/// Stages (quests.json): 0 not started, 1 talked to Aris, 2 key hunt / bones (2..28), 3 Silverlight, 4 complete.
+fn step(stage: usize, w: &World) -> Do {
+    match stage {
+        0 => {
+            if w.inv.count(COINS) < 1 { return Do::Withdraw { obj: COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+            Do::Talk { npc: ARIS, at: AT_ARIS, choices: &["Ok, here you go", "Very interesting", "Who's Delrith", "Okay, where is he", "What is the magical incantation", "do my best to stop the demon"] }
+        }
+        1 => Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &["Gypsy Aris said", "I need to find Silverlight", "He's back and unfortunately", "So give me the keys", "Where can I find Captain Rovin", "better go key hunting"] },
+        2 => keys(w),
+        3 => {
+            let worn = w.worn.count(SILVERLIGHT) > 0;
+            if !worn && w.has(SILVERLIGHT) { return Do::Wear { obj: SILVERLIGHT }; }
+            if !worn { return Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &[] }; } // lost it: Prysin's "need to kill" talk
+            Do::Fight { npc: DELRITH, at: AT_DELRITH, choices: &["Carlem Aber Camerinthum Purchai Gabindo"] }
+        }
+        _ => Do::Done,
+    }
+}
+
+/// Stage 2: the three keys, then Sir Prysin.
+fn keys(w: &World) -> Do {
+    // down here only for the drain key: take it if it's there, else back up (it lasts ~450 ticks; pour again)
+    if underground(w) {
+        let there = w.objs.get(&KEY_SPOT).is_some_and(|v| v.iter().any(|(o, _)| *o == KEY_DRAIN));
+        // walk to the spot (its zone shows the key on the way); standing there without it, it's gone: back up, pour again
+        if !w.has(KEY_DRAIN) && (there || w.dist(KEY_SPOT.0, KEY_SPOT.1) > 1) { return Do::Take { obj: KEY_DRAIN, spots: &[KEY_SPOT] }; }
+        // up the sewer ladder to the manhole: a trip, no talk (Prysin's key-progress menu dragged a bot back into his key
+        // menus); on the surface the next think pours again
+        return Do::Locs { at: AT_MANHOLE, r: 3, steps: &[] };
+    }
+    if w.has(KEY_TRAIBORN) && w.has(KEY_ROVIN) && w.has(KEY_DRAIN) { return Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &[] }; }
+    if !w.has(KEY_ROVIN) { return Do::Talk { npc: ROVIN, at: AT_ROVIN, choices: &["this is important", "There's a demon who wants"] }; }
+    if !w.has(KEY_DRAIN) {
+        if poured(w) { return Do::Locs { at: AT_MANHOLE, r: 1, steps: if (w.frames / 40) % 2 == 0 { DOWN_SHUT } else { DOWN_OPEN } }; }
+        if w.has(BUCKET_WATER) {
+            return Do::UseOnLocAt { obj: BUCKET_WATER, loc: DRAIN, x: 3225, z: 3495, at: AT_KITCHEN, r: 2, done: Done::Msg("You pour the liquid") };
+        }
+        if w.has(BUCKET) { return Do::UseOnLocAt { obj: BUCKET, loc: SINK, x: 3224, z: 3494, at: AT_KITCHEN, r: 2, done: Done::Has(BUCKET_WATER) }; }
+        if w.bank_seen && w.bank.count(BUCKET) > 0 { return Do::Withdraw { obj: BUCKET, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+        if w.inv.count(COINS) < 5 { return Do::Withdraw { obj: COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+        return Do::Buy { npc: super::vampire::LUMBRIDGE_SHOPKEEPER, at: super::vampire::AT_LUMBRIDGE_SHOP, obj: BUCKET, slot: BUCKET_SLOT };
+    }
+    // Traiborn: the first talk (key hunt) asks for the bones, the next ones hand them over one by one
+    if w.inv.count(BONES) < BONES_NEEDED {
+        if w.bank_seen && w.bank.count(BONES) >= BONES_NEEDED { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+        return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
+    }
+    Do::Talk { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inv(items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        let mut i = 0;
+        for (o, n) in items {
+            if *o == COINS || *o == BONES && *n > 1 && i + *n as usize > 28 { w.inv.slots[i] = Some((*o, *n)); i += 1; continue; }
+            for _ in 0..*n { w.inv.slots[i] = Some((*o, 1)); i += 1; }
+        }
+        w
+    }
+
+    #[test]
+    fn demon_steps() {
+        assert!(matches!(step(0, &inv(&[])), Do::Withdraw { obj: COINS, .. }));
+        assert!(matches!(step(0, &inv(&[(COINS, 10)])), Do::Talk { npc: ARIS, .. }));
+        assert!(matches!(step(1, &inv(&[])), Do::Talk { npc: PRYSIN, .. }));
+        assert!(matches!(step(2, &inv(&[])), Do::Talk { npc: ROVIN, .. }));
+        // the drain key: bucket → water → pour
+        let k2 = inv(&[(KEY_ROVIN, 1), (COINS, 10)]);
+        assert!(matches!(step(2, &k2), Do::Buy { obj: BUCKET, .. }));
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (BUCKET, 1)])), Do::UseOnLocAt { obj: BUCKET, loc: SINK, .. }));
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (BUCKET_WATER, 1)])), Do::UseOnLocAt { obj: BUCKET_WATER, loc: DRAIN, .. }));
+        // bones for Traiborn, then Traiborn
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1)])), Do::Kill { npc: CHICKEN, drop: BONES, .. }));
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (BONES, 25)])), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (KEY_TRAIBORN, 1)])), Do::Talk { npc: PRYSIN, .. }));
+        // Silverlight: wield, then Delrith
+        assert!(matches!(step(3, &inv(&[(SILVERLIGHT, 1)])), Do::Wear { obj: SILVERLIGHT }));
+        let mut w = World::default();
+        w.worn.slots = vec![None; 14];
+        w.worn.slots[3] = Some((SILVERLIGHT, 1));
+        assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }));
+        assert_eq!(step(4, &World::default()), Do::Done);
+    }
+
+    #[test]
+    fn poured_is_newer_than_the_last_trip_down() {
+        let mut w = World::default();
+        assert!(!poured(&w));
+        w.recent.push_back((1, "Ok, I think I've washed the key down to the sewer.".into()));
+        assert!(poured(&w));
+        w.recent.push_back((2, "You climb down through the manhole.".into()));
+        assert!(!poured(&w), "been down since: pour again");
+    }
+
+    #[test]
+    fn demon_journal_stages() {
+        let q = &super::super::db().unwrap().quests["demon"];
+        assert_eq!(q.stages.len(), 5);
+        assert!(super::super::is_complete(q, 4));
+    }
+}
