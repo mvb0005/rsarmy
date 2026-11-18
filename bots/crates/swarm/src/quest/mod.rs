@@ -303,9 +303,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::Take { obj, spots } => {
             // a visible stack at a known spot first, else wait at the first spot for the respawn
             if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
-                let Some(mut v) = go(run, w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
-                v.extend(take(w, x, z, obj));
-                return Plan::Act(v);
+                return Plan::Act(take(run, w, (0, x, z), obj));
             }
             let (x, z) = spots[0];
             let Some(mut v) = go(run, w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
@@ -371,7 +369,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         Do::Kill { npc, at, drop } => {
             if let Some((x, z, _, _)) = w.nearest_obj(&[drop]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
-                return Plan::Act(take(w, x, z, drop));
+                return Plan::Act(take(run, w, (w.pos().map(|p| p.2).unwrap_or(0), x, z), drop));
             }
             let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
             v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
@@ -395,12 +393,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         // added for haunted
         Do::TakeAt { obj, at } => {
-            // onto the item (≤ 1): a spawn behind an npc in a 1-tile corridor (the closet skeleton) is "I can't reach that!"
-            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to {obj} at {at:?}", q.title)) };
-            if !v.is_empty() { return Plan::Act(v); }
-            if w.objs.get(&(at.1, at.2)).is_some_and(|s| s.iter().any(|(o, _)| *o == obj)) { v.push(Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 }); }
-            else { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
-            Plan::Act(v)
+            // to where the server lets us take it (`obj_reach`: its tile or a wall-free side), then take it or wait
+            // there for the respawn. Within 1 isn't enough: a spawn behind an npc in a 1-tile corridor (the closet
+            // skeleton), or behind a wall (Ernest's poison)
+            if !reaches_obj(w, at) {
+                return Plan::Act(vec![if run.teleport { tele(at, 1) } else { Action::Travel(obj_reach(at.0, at.1, at.2)) }]);
+            }
+            if w.objs.get(&(at.1, at.2)).is_some_and(|s| s.iter().any(|(o, _)| *o == obj)) { Plan::Act(vec![Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 }]) }
+            else { Plan::Act(vec![Action::Wait { until: Cond::Has(obj), timeout: 5 }]) }
         }
         Do::UseOnLocAt { obj, loc, x, z, at, r, done } => {
             let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
@@ -427,7 +427,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
         "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
-        "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN],
+        "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN, crate::ids::COINS], // coins: the store bucket
         "hetty" => &[hetty::RATS_TAIL, hetty::ONION, hetty::RAW_BEEF, hetty::COOKED_MEAT, hetty::BURNT_MEAT, hetty::EYE_OF_NEWT, hetty::COINS],
         "sheep" => &[sheep::SHEARS, sheep::WOOL, sheep::BALL, crate::ids::COINS], // coins: shears from the general store
         "haunted" => &[haunted::GAUGE, haunted::FOOD, haunted::POISON, haunted::POISONED, haunted::KEY, haunted::TUBE, haunted::OIL, haunted::SPADE],
@@ -457,13 +457,33 @@ const TALK_R: i32 = 1;
 /// A stack on a tile nobody can stand on (shears on Fred's table, the egg in the coop) is reached from next to it
 /// (Player.inOperableDistance: reachedEntity || reachedObj); walking onto that tile timed out every time (Steels on
 /// sheep and cook, 2026-11-18). So: onto a walkable tile, else beside it.
-fn take(w: &World, x: i32, z: i32, obj: u16) -> Vec<Action> {
-    let level = w.pos().map(|p| p.2).unwrap_or(0);
-    let standable = crate::webwalk::graph().is_none_or(|g| g.map.standable(x, z, level));
+///
+/// The exact rule (engine Player.inOperableDistance for an obj: reachedEntity || reachedObj): its own tile, or a tile
+/// N/E/S/W of it with no wall between (rectangle-exclusive reach, shape -2). Travel goes to that, not to "near": Ernest's
+/// poison (3097,3366) sits in a walled corner whose room has one door, and `Goal::near(r=1)` accepted 3098,3367 across
+/// the wall; the server can't path a move click through a closed door, so it was "I can't reach that!" forever (Mae,
+/// Zed, 2026-11-18).
+pub fn obj_reach(level: u8, x: i32, z: i32) -> crate::webwalk::render::Goal {
+    crate::webwalk::render::Goal::Loc { level, x, z, w: 1, h: 1, angle: 0, shape: -2, block_access: 0 }
+}
+
+/// Can we take the stack at `at` from where we stand (see `obj_reach`)? No map data: within 1.
+pub fn reaches_obj(w: &World, at: (u8, i32, i32)) -> bool {
+    let Some((px, pz, pl)) = w.pos() else { return false };
+    if pl != at.0 { return false; }
+    if (px, pz) == (at.1, at.2) { return true; }
+    match crate::webwalk::graph() {
+        Some(g) => obj_reach(at.0, at.1, at.2).reached(g, pl, px, pz),
+        None => w.dist(at.1, at.2) <= 1,
+    }
+}
+
+fn take(run: &Run, w: &World, at: (u8, i32, i32), obj: u16) -> Vec<Action> {
     let mut v = vec![];
-    if standable { if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); } }
-    else if w.dist(x, z) > 1 { v.push(Action::WalkNear(x, z, 1)); }
-    v.push(Action::TakeObj { x, z, obj, timeout: 30 });
+    if !reaches_obj(w, at) {
+        v.push(if run.teleport { tele(at, 1) } else { Action::Travel(obj_reach(at.0, at.1, at.2)) });
+    }
+    v.push(Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 });
     v
 }
 
@@ -534,13 +554,14 @@ mod tests {
     }
 
     #[test]
-    fn take_walks_onto_the_tile_first() {
+    fn take_travels_to_reach_first() {
+        let run = Run::new(quest("cook").unwrap());
         let mut w = World::default();
         w.me.pos = Some((3253, 3280, 0));
-        let v = take(&w, 3252, 3278, 2132);
-        assert!(matches!(v.as_slice(), [Action::WalkTo(3252, 3278), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
+        let v = take(&run, &w, (0, 3252, 3278), 2132);
+        assert!(matches!(v.as_slice(), [Action::Travel(_), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
-        assert!(matches!(take(&w, 3252, 3278, 2132).as_slice(), [Action::TakeObj { .. }]));
+        assert!(matches!(take(&run, &w, (0, 3252, 3278), 2132).as_slice(), [Action::TakeObj { .. }]));
     }
 
     #[test]
@@ -554,6 +575,23 @@ mod tests {
         }
         let q = &db().unwrap().quests["cook"];
         assert!(is_complete(q, q.stages.len() - 1) && !is_complete(q, 0));
+    }
+
+    #[test]
+    fn obj_reach_is_the_engines() {
+        // Ernest's poison (3097,3366) in Draynor Manor: an L wall corner on its west and north edges, a wall north of
+        // 3098,3366. 3098,3367 is within 1 (what the old "near" goal accepted) but across the wall.
+        let Some(g) = crate::webwalk::graph() else { return }; // no map data (scripts/gen-webwalk.sh)
+        let goal = obj_reach(0, 3097, 3366);
+        assert!(!goal.reached(g, 0, 3098, 3367), "across the wall");
+        assert!(goal.reached(g, 0, 3098, 3366), "east side, no wall between");
+        assert!(!goal.reached(g, 0, 3098, 3365), "diagonal never reaches");
+        // Cook's Assistant's bucket (3225,3294): Ada, Bo, Ned stood at 3224,3294 with "I can't reach that!"
+        let bucket = obj_reach(0, 3225, 3294);
+        println!("bucket from 3224,3294: {}", bucket.reached(g, 0, 3224, 3294));
+        for (x, z) in [(3225, 3294), (3226, 3294), (3225, 3295), (3225, 3293)] { println!("  from {x},{z}: {}  flags {:#x}", bucket.reached(g, 0, x, z), g.map.get(x, z, 0)); }
+        println!("  3224,3294 flags {:#x}", g.map.get(3224, 3294, 0));
+        assert!(!bucket.reached(g, 0, 3224, 3294), "the Steels' tile is across a wall");
     }
 
     #[test]
