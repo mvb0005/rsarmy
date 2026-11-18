@@ -17,6 +17,7 @@ pub mod line;
 pub mod desk;
 pub mod dispatch;
 pub mod net;
+pub mod prof;
 pub mod routes;
 pub mod sched;
 pub mod site;

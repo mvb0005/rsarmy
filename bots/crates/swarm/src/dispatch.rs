@@ -13,7 +13,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// loads to keep waiting at the crafter
-pub const N: f32 = 2.0;
+/// (2 left the crafter waiting for its next partner: xph10 145k → 131k, open 5.3 → 6.5 t; 3 measured next, 2026-11-17)
+pub const N: f32 = 3.0;
 const SEED_C: f32 = 4.8;
 const SEED_T: f32 = 60.0;
 
@@ -87,14 +88,13 @@ mod tests {
     use super::*;
     #[test]
     fn releases_up_to_the_limit_then_holds() {
-        // seeds: T 60 s, C 4.8 s → limit 12.5 + 2 = 14.5: 15 go, the 16th holds
+        // seeds: T 60 s, C 4.8 s → limit 12.5 + N 3 = 15.5: f0..f15 go, f16 holds
         let goes = (0..20).filter(|i| may_go(&format!("f{i}"))).count();
-        assert_eq!(goes, 15);
+        assert_eq!(goes, 16);
         assert!(may_go("f3"), "a released ferry stays released");
         traded("f0");
-        assert!(may_go("f15"), "a trade frees a slot");
+        assert!(may_go("f16"), "a trade frees a slot");
         arrived("f1"); // instant: not a T sample
         assert!(!may_go("f17"));
-        assert!(!may_go("f16"));
     }
 }
