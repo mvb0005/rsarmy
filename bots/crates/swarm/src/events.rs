@@ -218,7 +218,9 @@ impl EventCtl {
 
         // someone is calling our name
         for (nid, ntype, text) in &said {
-            if ![NPC_OLD_MAN, NPC_GENIE, NPC_DWARF].contains(ntype) || !text.to_lowercase().contains(&me) { continue; }
+            // (not when the registry says it's someone else's: "Pebble" is a substring of "Bo Pebble", and Pebble walked off to
+            // answer Bo Pebble's Old Man, 2026-11-17; events_observe picks the longest name)
+            if ![NPC_OLD_MAN, NPC_GENIE, NPC_DWARF].contains(ntype) || !text.to_lowercase().contains(&me) || others(*nid) { continue; }
             if self.talked.iter().any(|(n, _)| n == nid) { continue; }
             self.talked.push((*nid, Instant::now()));
             self.claims.push((*nid, "called us"));
