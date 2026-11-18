@@ -60,8 +60,16 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   (saltfish.rs2: op1 with `%action_delay` not now/now+3 falls through), so click again only when the spot moved, after
   a level-up or box, or after 60 s with no catch. Ceiling: shrimp 48/256 a roll every 5 ticks, about 2.2k xp/h at
   level 1 and about 4.4k at 23.
-- Lost tools (a death keeps 3 items): `retool()` takes coins from the Draynor bank (the tutorial leaves 25) and buys a
-  net at Gerrant's or an axe/pickaxe at Bob's. Bob stocks 10 axes and restocks slowly, so a big queue takes ~1 h.
+- Lost tools (a death keeps 3 items; the lost-axe random event leaves a handle): `retool()` gets the price from the
+  treasury (`want_coins`), else the bank (Draynor), else by pickpocketing at Lumbridge. It then buys a net at Gerrant's
+  or an axe/pickaxe at Bob's. The price is the shop's top (Bob's axe: 16 at full stock, 18 for the last one). A full
+  pack banks its junk first, never drops it. Bob stocks 10 axes and gets one back a minute; on "run out of stock" the
+  buyer pickpockets for 5 min (`TOOL_OUT`). 2026-11-17: `Action::Bank { until: Has(COINS) }` ended at once for a bot
+  holding a coin or two, so 14 broke bots stood at the Draynor booth "thinking". Never pass an `until` the bot may
+  already meet.
+- A worker unpaid at the coin desk never re-plans (`at_desk`). `think` drops its need when the treasury can't pay it
+  (no Treasurer online, too few coins, no slot: a full pack holding no coins can't take a trade), and after 10 min
+  unpaid. Juno Baker (28 iron ore, 0 coins) failed 60 coin_out trades in a row and reset the desk for everyone.
 - A message box blocks drops; World keeps `chat`/`main_if` until the caller clears them, so check once, not in a loop.
 - Kit trades failed three ways after the merge (all fixed): drafted questers arrived full ("not enough inventory space";
   they bank junk first); a re-request in the one-frame gap between the trade and confirm screens closed the trade

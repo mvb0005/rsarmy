@@ -714,7 +714,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
-            if let Some(v) = retool(rt, w, m.job, &site) { return v; }
+            if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
             // a better pickaxe (user, 2026-11-17): mainland Diggers whose level allows one buy it from Nurmof
             if m.job == Job::Digger && w.pos().is_some_and(|p| p.0 >= 2970) {
                 if let Some(v) = pickaxe_trip(m, w, rt, rot, sh) { return v; }
@@ -760,47 +760,78 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     }
 }
 
-/// Lost the job's tool (a death keeps only the 3 most valuable items): coins from the Draynor bank (the tutorial leaves
-/// 25 there), then a net at Gerrant's or an axe/pickaxe at Bob's. 2026-11-16: 13 of 41 fishers had no net and clicked
-/// the spot all day for nothing. None = the tool is there.
-fn retool(rt: &Routes, w: &World, job: Job, here: &Site) -> Option<Vec<Action>> {
+/// go() without its bank stop, for a trip that carries money to spend at the end. go() banks what we hold before a
+/// risky road, coins included (has_bankables): a fisher paid at Lumbridge for a net banked the 5 coins on its way to
+/// Port Sarim, past Draynor, and was short again (2026-11-17).
+fn go_spend(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
+    if at(w, dest, arrive) { return Some(vec![]); }
+    let goal = Goal::near(0, dest.0, dest.1, arrive);
+    match ww(w, &goal) {
+        Some(Lookup::Failed(_)) => None,
+        Some(_) => Some(vec![Action::Travel(goal)]),
+        // no webwalk data: the old route graph, still without the bank stop
+        None => crate::nav::plan_trip(rt, w, dest, arrive).map(|t| t.actions).or_else(|| go(rt, w, dest, cands, arrive)),
+    }
+}
+
+/// Lost the job's tool (a death keeps only the 3 most valuable items; the lost-axe random event leaves a handle): the
+/// price from the treasury (want_coins), then a net at Gerrant's or an axe/pickaxe at Bob's. 2026-11-16: 13 of 41 fishers
+/// had no net and clicked the spot all day for nothing. None = the tool is there, or no way to it now (work on; the next
+/// think asks again).
+fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Site) -> Option<Vec<Action>> {
     let s = sites();
     let site = here.name.as_str();
-    let (tool, npc, slot, price, at, place) = match job {
+    // price = the most the shop asks: the price rises as its stock falls (shop.rs2). Bob's axe is 16 at full stock and 18
+    // for his last one (shop_delta 20); a net is 5 and a bronze pickaxe 1 at any stock
+    let (tool, npc, slot, price, at, place) = match m.job {
         Job::Fisher => (NET, NPC_GERRANT, 0, 5, s.gerrant, "gerrant"),
-        Job::Woodcutter => (AXE, crate::ids::NPC_BOB, 1, 16, s.bob, "bob"),
+        Job::Woodcutter => (AXE, crate::ids::NPC_BOB, 1, 18, s.bob, "bob"),
         _ => (BRONZE_PICKAXE, crate::ids::NPC_BOB, 0, 1, s.bob, "bob"),
     };
     if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
     if tool == BRONZE_PICKAXE && PICKAXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
     // inventories arrive in the login burst with the stats: no stats yet = can't judge the tool yet
     if w.region() != Region::Surface || !w.stats.contains_key(&STAT_FISHING) { return None; }
-    // the bank is known short (we've seen it): sell what we carry at Lumbridge's general store instead of asking the
-    // empty bank again. 2026-11-17: 22 broke fleet bots retried "withdraw 995" at Draynor for hours (bank has 0).
-    let short = w.inv.count(COINS) < price;
-    if short && w.bank_seen && w.inv.count(COINS) + w.bank.count(COINS) < price {
-        let sell: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !KEEP.contains(o)).collect();
-        if sell.is_empty() { return None; } // nothing to sell either: work on without the tool (the site think may reassign)
-        let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
-        if !v.is_empty() { return Some(v); }
-        return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell, buy: None, until: Cond::Has(COINS), timeout: 60 }]);
+    // a full pack takes neither coins (a trade or withdrawal into a full inventory that holds none fails) nor the tool
+    // (Bob: "You don't have enough inventory space."). 2026-11-17: Eli Potter, a fisher made a Digger, timed out at Bob's
+    // counter for an hour holding 421 coins and 25 raw fish. Bank the junk first, never drop it; tools and coins stay
+    let junk = deposit_junk(w);
+    if w.free_slots() == 0 && !junk.is_empty() {
+        return match nearest_bank(rt, w)? { Ok(booth) => Some(vec![Action::BankOps { booth, ops: junk, timeout: 60 }]), Err(trip) => Some(trip) };
     }
-    if let (true, Some([id, bx, bz])) = (short, here.bank) {
-        let v = go(rt, w, (bx, bz - 2), &[], 2)?;
-        if !v.is_empty() { return Some(v); }
-        return Some(vec![Action::Bank { booth: (id as u16, bx, bz), obj: COINS, until: Cond::Has(COINS), timeout: 60 }]);
+    if w.inv.count(COINS) < price {
+        // known (one bank per account, any booth): it can't make up the price
+        let bank_short = w.bank_seen && w.inv.count(COINS) + w.bank.count(COINS) < price;
+        // all the bank's coins. (Action::Bank's `until: Has(COINS)` held with the coin or two we carried: it ended on its
+        // first tick without opening the bank, and the sale at the general store the same way. 2026-11-17: 14
+        // woodcutters and fishers stood "thinking" at the Draynor booth for 30+ min, 2 at the store.)
+        let withdraw = |booth: (u16, i32, i32)| Some(vec![Action::BankOps { booth, ops: vec![BankOp::Withdraw { obj: COINS, got: COINS, noted: false, min: 1 }], timeout: 60 }]);
+        // the site's own bank (the western hub: the treasury is two boats away)
+        if let (false, Some([id, bx, bz])) = (bank_short, here.bank) {
+            let v = go(rt, w, (bx, bz - 2), &[], 2)?;
+            return if v.is_empty() { withdraw((id as u16, bx, bz)) } else { Some(v) };
+        }
+        // the treasury (user, 2026-11-17): register the price; the Treasurer at the Lumbridge thieving spot tops us up
+        if let Some(v) = want_coins(m, w, rt, sh, price) { return Some(v); }
+        // it can't pay now: our bank, at Draynor (the tutorial leaves 25 there; go() banks coins before risky roads)
+        if !bank_short {
+            let v = go(rt, w, (s.dbank[0], s.dbank[1]), &cands("dbank", &["spawn", "tower", site]), 3)?;
+            return if v.is_empty() { withdraw(crate::ids::LOC_BANK_BOOTH_DRAYNOR) } else { Some(v) };
+        }
+        // nothing there either: pickpocket it at Lumbridge (3 coins a pick). None = work on; the treasury is asked again
+        return earn_fare(w, rt);
     }
-    if let (false, Some([snpc, sslot, sx, sz])) = (short, here.shop) {
-        let v = go(rt, w, (sx, sz), &[], 3)?;
-        if !v.is_empty() { return Some(v); }
-        return Some(vec![Action::Shop { npc: snpc as u16, sell: vec![], buy: Some((tool, sslot as usize)), until: Cond::Has(tool), timeout: 60 }]);
-    }
-    if short {
-        let v = go(rt, w, (s.dbank[0], s.dbank[1]), &cands("dbank", &["spawn", "tower", site]), 3)?;
-        if !v.is_empty() { return Some(v); }
-        return Some(vec![Action::Bank { booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR, obj: COINS, until: Cond::Has(COINS), timeout: 60 }]);
-    }
-    let v = go(rt, w, (at[0], at[1]), &cands(place, &["spawn", "tower", "dbank", site]), 3)?;
+    // the price in hand (paid, withdrawn or picked): off the treasury's book
+    sh.lock().unwrap().fleet.coin_need.remove(&m.name);
+    // the site's own shop, else Gerrant's or Bob's
+    let (npc, slot, (x, z), c) = match here.shop {
+        Some([n, sl, x, z]) => (n as u16, sl as usize, (x, z), vec![]),
+        None => (npc, slot, (at[0], at[1]), cands(place, &["spawn", "tower", "dbank", site])),
+    };
+    // sold out a moment ago (think, TOOL_OUT): pickpocket at Lumbridge meanwhile instead of waiting at the counter
+    if tool_out(npc, tool) { if let Some(v) = earn_fare(w, rt) { return Some(v); } }
+    // straight there with the money (go_spend: no bank stop on the way)
+    let v = go_spend(rt, w, (x, z), &c, 3)?;
     if !v.is_empty() { return Some(v); }
     Some(vec![Action::Shop { npc, sell: vec![], buy: Some((tool, slot)), until: Cond::Has(tool), timeout: 60 }])
 }
@@ -1220,14 +1251,64 @@ fn want_pickaxe(w: &World) -> Option<(u16, usize, u32)> {
 }
 fn in_dwarf_mine(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2960..=3080).contains(&x) && (9780..=9900).contains(&z)) }
 
+/// Why the treasury can't top a worker up to `target` coins now (None = it can): no Treasurer online, too few coins, or
+/// no slot for them. A trade can't put coins in a full inventory that holds none: Juno Baker (28 iron ore, 0 coins)
+/// failed 60 coin_out trades in a row and never left the desk (2026-11-17).
+fn coins_unpayable(s: &Shared, w: &World, target: u32) -> Option<String> {
+    let have = w.inv.count(COINS);
+    if have == 0 && w.free_slots() == 0 { return Some("no free slot for coins".into()); }
+    let Some(t) = treasurer(s) else { return Some("no Treasurer".into()) };
+    if !s.live.get(&t).is_some_and(|l| l.online) { return Some(format!("{t} is offline")); }
+    let c = coins_of(s, &t);
+    (c < target.saturating_sub(have)).then(|| format!("{t} holds {c}"))
+}
+
+/// Workers unpaid at the treasury although it could pay them (a desk that stopped serving: the Treasurer lost or
+/// wedged): (name, waiting since, gave up at). Past COIN_WAIT_MAX the wait ends, and want_coins skips the worker for
+/// COIN_RETRY, so it gets its coins some other way (retool: the bank, pickpocketing) instead of standing there for good.
+static COIN_WAITS: Mutex<Vec<(String, Option<Instant>, Option<Instant>)>> = Mutex::new(Vec::new());
+const COIN_WAIT_MAX: Duration = Duration::from_secs(600);
+const COIN_RETRY: Duration = Duration::from_secs(600);
+/// one more think unpaid at the treasury: true when the wait is over (the worker gives up now)
+fn coin_wait_over(name: &str) -> bool {
+    let mut v = COIN_WAITS.lock().unwrap();
+    let i = match v.iter().position(|e| e.0 == name) { Some(i) => i, None => { v.push((name.to_string(), None, None)); v.len() - 1 } };
+    let since = *v[i].1.get_or_insert_with(Instant::now);
+    if since.elapsed() < COIN_WAIT_MAX { return false; }
+    v[i] = (name.to_string(), None, Some(Instant::now()));
+    true
+}
+/// not waiting unpaid this think (paid, walked off, no need): the clock stops
+fn coin_wait_end(name: &str) {
+    let mut v = COIN_WAITS.lock().unwrap();
+    let Some(e) = v.iter_mut().find(|e| e.0 == name) else { return };
+    e.1 = None;
+    v.retain(|e| e.1.is_some() || e.2.is_some_and(|t| t.elapsed() < COIN_RETRY));
+}
+fn coin_refused(name: &str) -> bool { COIN_WAITS.lock().unwrap().iter().any(|e| e.0 == name && e.2.is_some_and(|t| t.elapsed() < COIN_RETRY)) }
+
+/// (shop npc, tool) a retool buy found sold out ("The shop has run out of stock."): Bob stocks 10 bronze axes and gets
+/// one back a minute (stockrate 100). Meanwhile retool pickpockets at Lumbridge instead of waiting at the counter.
+static TOOL_OUT: Mutex<Vec<(u16, u16, Instant)>> = Mutex::new(Vec::new());
+const TOOL_OUT_FOR: Duration = Duration::from_secs(300);
+fn tool_out(npc: u16, tool: u16) -> bool { TOOL_OUT.lock().unwrap().iter().any(|(n, t, at)| *n == npc && *t == tool && at.elapsed() < TOOL_OUT_FOR) }
+/// true when it wasn't marked yet (log it once)
+fn mark_tool_out(npc: u16, tool: u16) -> bool {
+    let mut v = TOOL_OUT.lock().unwrap();
+    v.retain(|e| e.2.elapsed() < TOOL_OUT_FOR);
+    let new = !v.iter().any(|e| e.0 == npc && e.1 == tool);
+    if new { v.push((npc, tool, Instant::now())); }
+    new
+}
+
 /// Short of `target` coins: register it with the treasury and go there (think's coin desk tops us up to `target`).
-/// None = we have enough (the need is cleared), or the treasury can't fund it yet.
+/// None = we have enough (the need is cleared), or the treasury can't pay it now (coins_unpayable), or we gave up
+/// waiting there lately (COIN_RETRY).
 fn want_coins(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, target: u32) -> Option<Vec<Action>> {
     let have = w.inv.count(COINS);
     let mut s = sh.lock().unwrap();
     if have >= target { s.fleet.coin_need.remove(&m.name); return None; }
-    let t = treasurer(&s)?;
-    if coins_of(&s, &t) < target - have { s.fleet.coin_need.remove(&m.name); return None; }
+    if coins_unpayable(&s, w, target).is_some() || coin_refused(&m.name) { s.fleet.coin_need.remove(&m.name); return None; }
     s.fleet.coin_need.insert(m.name.clone(), target);
     drop(s);
     let c = treasury_spot()?;
@@ -1547,6 +1628,16 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 if s.fleet.unreachable.insert((id, x, z)) { s.event(format!("{name}: loc {id} at {x},{z} unreachable; skipped fleet-wide")); }
             }
         } else if msg.contains("You need") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
+        // a retool buy at a sold-out shop (shop.rs2): stop asking now, not at the 60 s timeout; retool pickpockets
+        // meanwhile (TOOL_OUT). Nurmof's pickaxe tiers have their own skip (NURMOF_OUT).
+        if msg.contains("run out of stock") && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) {
+            if let Some(Action::Shop { npc, buy: Some((tool, _)), .. }) = exec.current.clone() {
+                if npc != NURMOF.0 {
+                    if mark_tool_out(npc, tool) { sh.lock().unwrap().event(format!("{name}: shop npc {npc} is out of {tool}; retool pickpockets for {} min, then tries again", TOOL_OUT_FOR.as_secs() / 60)); }
+                    out.close_modal(); w.main_if = None; exec.set(vec![]);
+                }
+            }
+        }
     }
     // Doric done, by the server's word: its reward is exactly 1,300 Mining xp, and questers mine nothing else
     if m.job == Job::Quester && w.stats.contains_key(&STAT_MINING) && w.xp(STAT_MINING) >= 1300 {
@@ -1629,6 +1720,22 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // giver's offered coins are out of its inventory then. Without this a thief read "0 coins, no window", left the
     // line mid-trade, and the confirm screen sat unowned until a watchdog closed it (every coin_in trade, 2026-11-17)
     let window_recent = in_trade(w) || ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
+    // unpaid at the treasury, plan() never runs (at_desk), so nothing else re-checks the need: drop one the treasury
+    // can't pay now (want_coins registers it again once it can), or after COIN_WAIT_MAX unpaid (then want_coins skips us
+    // for COIN_RETRY). Either way plan() runs again, and retool gets the coins elsewhere (the bank, pickpocketing).
+    let coin_target = match coin_target {
+        Some(t) if at_treasury && m.job != Job::Treasurer && w.inv.count(COINS) < t => {
+            if window_recent { Some(t) } else {
+                let mut s = sh.lock().unwrap();
+                let why = coins_unpayable(&s, w, t).or_else(|| coin_wait_over(name).then(|| format!("unpaid for {} min", COIN_WAIT_MAX.as_secs() / 60)));
+                match why {
+                    None => Some(t),
+                    Some(why) => { s.fleet.coin_need.remove(name); s.event(format!("{name}: no coins from the treasury ({why}); its need of {t} is dropped, retool gets them another way")); None }
+                }
+            }
+        }
+        _ => { coin_wait_end(name); coin_target }
+    };
     let coin_role: Option<(&crate::desk::DeskSpec, crate::desk::Load)> = match m.job {
         // (in a trade with the Treasurer we see it through, wherever we stand)
         Job::Thief if (at_treasury && w.inv.count(COINS) >= THEFT_BATCH) || (window_recent && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
