@@ -831,6 +831,21 @@ mod tests {
         assert!(e.deadline(&a) >= Duration::from_secs(120));
     }
 
+    /// A status parked by the session's travel fast path is returned by the next tick exactly once, then cleared
+    /// (a held Failed must count once toward the role's failures).
+    #[test]
+    fn held_status_returned_once() {
+        let (mut o, w) = (out(), world());
+        let mut e = exec();
+        e.held = Some(Status::Failed("webwalk: test".into()));
+        assert!(matches!(e.tick(&w, &mut o), Status::Failed(_)));
+        assert!(e.held.is_none());
+        assert!(matches!(e.tick(&w, &mut o), Status::Idle), "returned once");
+        e.held = Some(Status::Done);
+        assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        assert!(matches!(e.tick(&w, &mut o), Status::Idle));
+    }
+
     /// A queue runs in order: the second action starts after the first finishes.
     #[test]
     fn queue_advances() {
