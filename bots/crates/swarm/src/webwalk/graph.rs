@@ -114,8 +114,11 @@ pub struct Danger {
 /// No-go boxes for low-level bots (copied from gen-routes.mts AVOID, with its sources): dark wizards south of Varrock,
 /// highwaymen on the tower → air ruins road, Al Kharid mine scorpions, giant spiders, dark/brown bears, the aggressive
 /// black knights, and the whole wilderness (z ≥ 3520 on the surface: no route crosses the ditch).
+/// The brown bear (3230,3500) is penned in a pit (x 3225-3234, z 3498-3505; every other tile of its old 29×29 box is
+/// reachable from it only by a ladder), so its box is the pit ±1. The old box covered the Varrock palace kitchen and
+/// made Demon Slayer unwalkable for fragile bots (2026-11-18).
 pub const AVOID: [(i32, i32, i32, i32); 8] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
-    (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3216, 3486, 3244, 3514), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967)];
+    (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3224, 3497, 3235, 3506), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967)];
 
 impl Danger {
     pub fn load(path: &Path) -> Danger {
