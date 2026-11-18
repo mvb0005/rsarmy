@@ -196,8 +196,10 @@ pub fn plan_trip(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arriv
     let bad = blocked();
     let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
     let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
-    // both legs' fares (every trip west takes two boats): 30-59 coins would strand a bot on Karamja
-    let fare = w.inv.count(crate::ids::COINS) >= 2 * FARE;
+    // both legs' fares from the mainland east (every trip west takes two boats: 30-59 coins would strand a bot on
+    // Karamja); past Port Sarim (Karamja, Ardougne) one fare is the next boat (Jo Miller held at Brimhaven with 41)
+    let need = if me.0 < 2970 { FARE } else { 2 * FARE };
+    let fare = w.inv.count(crate::ids::COINS) >= need;
     let usable: Vec<usize> = (0..g.edges.len()).filter(|i| { let e = &g.edges[*i]; !bad.contains(&e.name) && e.risk <= MAX_RISK && !deadly(e) && (e.boat.is_none() || fare) }).collect();
     // nodes: 0 = start, 1 + k = the end of edge k; goal reached from any node within FINAL of dest
     let n = g.edges.len() + 1;
