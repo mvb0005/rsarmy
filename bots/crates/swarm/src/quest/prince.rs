@@ -251,7 +251,8 @@ fn gather(w: &World, has: &dyn Fn(u16) -> bool, n: &dyn Fn(u16) -> u32) -> Do {
     if !has(SKINPASTE) {
         if !has(REDBERRIES) { return Do::Buy { npc: WYDIN, at: AT_WYDIN, obj: REDBERRIES, slot: WYDIN_REDBERRIES_SLOT }; }
         if !has(POT_FLOUR) { return Do::Buy { npc: WYDIN, at: AT_WYDIN, obj: POT_FLOUR, slot: WYDIN_FLOUR_SLOT }; }
-        if !has(ASHES) { return Do::Kill { npc: super::imp::IMP, at: super::imp::AT_IMPS, drop: ASHES }; }
+        // ash from imps: the same spread spots as Imp Catcher (imp::imp_spot), not all on the one 3-imp spot
+        if !has(ASHES) { return Do::Kill { npc: super::imp::IMP, at: super::imp::imp_spot(w), drop: ASHES }; }
         if !has(JUG_WATER) { return water(w); }
         return talk(AGGIE, AT_AGGIE, &["Could you think of a way to make skin paste?", "Yes please. Mix me some skin paste."]);
     }
