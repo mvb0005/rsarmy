@@ -210,6 +210,25 @@ seen = {}
 for s in sites:
     seen[s['name']] = seen.get(s['name'], 0) + 1
     if seen[s['name']] > 1: s['name'] += f"_{seen[s['name']]}"
+# Centres the engine shows are sealed off. A cluster centroid can land on a tree whose standable neighbours form a
+# pocket nobody can walk into. webwalk's Goal::Near seeds its walking radius from the centre's nearest standable ring
+# (render.rs within_walk), so every trip to such a site fails from everywhere. willow_market's centroid (3060,3252) is a
+# willow beside a sealed 4-tile pocket (3059-3061, 3251-3252). Right after the Travel cutover (2026-11-17) its workers
+# logged 36 "webwalk: no path ... 0,3060,3252~3", and the site was then skipped fleet-wide. Pin such a centre to an
+# engine-checked standable tile on the workable side, and drop the locs that only the pocket reaches; the cap keeps its
+# per-loc rate. Before adding a pin, check it with the engine: the centre is standable and reachable, and every loc
+# left is workable from it with the doors shut.
+PINNED = {
+    # (3060,3254): the tile a server move click on the old centre ends on; 5 willows workable from it. The willow at
+    # (3062,3251) is approachable only from inside the pocket.
+    'willow_market': {'center': [3060, 3254], 'drop': [[3062, 3251]]},
+}
+for s in sites:
+    pin = PINNED.get(s['name'])
+    if not pin: continue
+    keep = [l for l in s['locs'] if [l[1], l[2]] not in pin['drop']]
+    s.update(center=pin['center'], cap=s['cap'] * len(keep) // len(s['locs']), locs=keep)
+for n in sorted(set(PINNED) - {s['name'] for s in sites}): print(f'WARN: pinned site {n} was not generated; re-check PINNED')
 routes = {
     'f_spawn_to_qm': [0, list(SPAWN), list(QM_SPOT)],
     'f_qm_to_doric': [0, list(QM_SPOT), list(DORIC)],
