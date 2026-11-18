@@ -151,6 +151,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     exec.name = name.to_string();
     let mut tc = TradeCtl::default();
     let mut tr = TradeCtl::default(); // the ferry's own turn at the crafter's desk (tc is its desk at the ruins)
+    let mut hide = swarm::farm::HideCtl::default(); // farm mode: the hide desk (swarm::desk), runner or fighter side
     let mut trade_open_seq: Option<u64> = None; // msg_seq when a trade window opened (to tell completed from declined)
     let mut last_wield = Instant::now();
     let mut trade_closed_at: Option<Instant> = None;
@@ -162,7 +163,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut tal_prev = w.inv.count(swarm::site::site().talisman);
     let mut body_prev = w.inv.count(swarm::guards::BODY_TALISMAN);
     let mut cert_prev = w.inv.count(swarm::ids::CERT_BODY_TALISMAN);
-    let mut hides_prev = w.inv.count(swarm::farm::COW_HIDE);
     let mut mule_prev: u64 = 0; // the mule's runes + coins: a rise at the desk is a completed trade
     let mut consecutive_fails = 0u32;
     // livelock ladder stage (exec.livelock()): 0 none, 1 plan dropped, 2 relogged or alerted
@@ -247,12 +247,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if swarm::body::stage_owner().as_deref() == Some(name) { army::desk_trade_done(sh, certs - cert_prev, army::Desk::Stage); swarm::body::mark_staged(name); *swarm::body::STAGE_OWNER.lock().unwrap() = None; } // staged now (not after the deposit: Ned picked Olivine twice)
                 }
                 cert_prev = certs;
-                // farm mode: hides arriving at the hide desk = a completed trade (the desk's success check is per item)
-                let hides = w.inv.count(swarm::farm::COW_HIDE);
-                if job == Job::HideRunner && hides > hides_prev && swarm::farm::desk_owner().as_deref() == Some(name) && sh.lock().unwrap().hides_q.current.is_some() {
-                    army::desk_trade_done(sh, hides - hides_prev, army::Desk::Hides);
-                }
-                hides_prev = hides;
                 let mule_have = swarm::mule::offered(&w.inv);
                 if job == Job::Mule && mule_have > mule_prev && sh.lock().unwrap().mule_q.current.is_some() {
                     army::desk_trade_done(sh, (mule_have - mule_prev).min(u32::MAX as u64) as u32, army::Desk::Mule);
@@ -458,7 +452,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Some(who) = m.strip_suffix(":tradereq:") {
                         if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
                         if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
-                        if job == Job::HideRunner && swarm::farm::desk_owner().as_deref() == Some(name) { sh.lock().unwrap().hides_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::HideRunner { let owner = swarm::farm::hide_owner(&sh.lock().unwrap()); if owner.as_deref() == Some(name) { swarm::desk::heard_request(sh, &[&swarm::farm::HIDE_DESK], who, w.frames); } }
                         if job == Job::Mule { sh.lock().unwrap().mule_q.req = Some((who.to_string(), Instant::now())); }
                         if swarm::body::is_collector(name) { sh.lock().unwrap().collect_q.req = Some((who.to_string(), Instant::now())); }
                         if swarm::body::stage_owner().as_deref() == Some(name) { sh.lock().unwrap().stage_q.req = Some((who.to_string(), Instant::now())); }
@@ -510,7 +504,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
-                let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w);
+                let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w)
+                    || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
                 let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
                     || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || w.inv.count(swarm::site::site().talisman) >= 2)) };
                 if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing {
@@ -563,11 +558,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if talisman_job && !on_stage && !exec.busy() { army::body_tick(name, &w, &mut ss.out, sh, &mut tc); }
                 // farm mode: a cow fighter with a load hands it to the hide runner instead of fighting
                 let hide_job = job == Job::Duelist && !talisman_job && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
-                if hide_job && !on_stage && !exec.busy() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Hides); }
+                if job == Job::Duelist && !talisman_job && !on_stage && !exec.busy() { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
                 // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every
                 // hide trade, "I can't reach that!", 2026-11-17)
                 if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
-                if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut tc); }
+                if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 // the staging ferry: no withdrawal now (a full inventory can't take the note), then receive it like a desk
                 if job == Job::BankFerry && swarm::body::stage_owner().as_deref() == Some(name) && exec.busy() && exec.label().starts_with("bank") && !army::in_trade(&w) { exec.set(vec![]); ss.out.close_modal(); }

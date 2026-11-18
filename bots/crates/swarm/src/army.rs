@@ -88,11 +88,10 @@ pub enum Desk { Crafter, Ferry, /** Falador east bank: a BankFerry with an empty
     /** Falador east bank: the arriving courier hands its notes to the Falador courier */ Courier,
     /** body runes (docs/BODY.md): Falador west bank, every fighter hands its noted body talismans to the collector */ Collect,
     /** body runes: Falador east bank, the collector hands one noted body talisman to a BankFerry (who banks it) */ Stage,
-    /** farm mode (farm.rs): Lumbridge cow field, cow fighters hand their hides to the hide runner */ Hides,
     /** the mule (mule.rs): BankFerries at the site bank hand it their runes and coins */ Mule }
 
 /// what a desk's partners hand over
-pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => site().talisman, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, Desk::Hides => crate::farm::COW_HIDE, Desk::Mule => site().rune, _ => ESSENCE } }
+pub fn desk_item(d: Desk) -> u16 { match d { Desk::Bank | Desk::Varrock | Desk::Courier => ESSENCE_NOTE, Desk::Rescue | Desk::Return => site().talisman, Desk::Collect | Desk::Stage => CERT_BODY_TALISMAN, Desk::Mule => site().rune, _ => ESSENCE } }
 
 /// Rune Mysteries progress (the varp isn't transmitted to clients, so we persist it in the roster).
 pub mod stage {
@@ -262,8 +261,6 @@ pub struct Shared {
     /// body talismans (body.rs): fighters → collector at Falador west; collector → BankFerries at Falador east
     pub collect_q: TradeQ,
     pub stage_q: TradeQ,
-    /// farm mode: cow fighters → hide runner (farm.rs)
-    pub hides_q: TradeQ,
     /// BankFerries → the mule (mule.rs)
     pub mule_q: TradeQ,
     /// account renames still to do (old → new) and the one in progress (logging out since)
@@ -319,9 +316,9 @@ impl Shared {
     }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
     pub fn ferry(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Ferry) }
-    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q, Desk::Collect => &mut self.collect_q, Desk::Stage => &mut self.stage_q, Desk::Hides => &mut self.hides_q, Desk::Mule => &mut self.mule_q } }
+    pub fn desk(&mut self, d: Desk) -> &mut TradeQ { match d { Desk::Crafter => &mut self.trade, Desk::Ferry => &mut self.ferry_q, Desk::Bank => &mut self.bank_q, Desk::Rescue => &mut self.rescue_q, Desk::Return => &mut self.return_q, Desk::Varrock => &mut self.var_q, Desk::Courier => &mut self.courier_q, Desk::Collect => &mut self.collect_q, Desk::Stage => &mut self.stage_q, Desk::Mule => &mut self.mule_q } }
     pub fn desk_owner(&self, d: Desk) -> Option<String> {
-        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone(), Desk::Collect => crate::body::collector(), Desk::Stage => crate::body::stage_owner(), Desk::Hides => crate::farm::desk_owner(), Desk::Mule => self.roster.iter().find(|m| m.job == Job::Mule && !m.retired).map(|m| m.name.clone()) }
+        match d { Desk::Crafter => self.crafter().map(|m| m.name.clone()), Desk::Ferry => self.ferry().map(|m| m.name.clone()), Desk::Bank => self.bank_owner.clone(), Desk::Rescue => self.crafter().map(|m| m.name.clone()), Desk::Return => self.talisman_debt.as_ref().map(|d| d.0.clone()), Desk::Varrock => self.var_owner.clone(), Desk::Courier => self.fal_courier.clone(), Desk::Collect => crate::body::collector(), Desk::Stage => crate::body::stage_owner(), Desk::Mule => self.roster.iter().find(|m| m.job == Job::Mule && !m.retired).map(|m| m.name.clone()) }
     }
     pub fn job_count(&self, j: Job) -> usize { self.roster.iter().filter(|m| m.job == j && !m.retired).count() }
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
@@ -480,7 +477,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -1529,7 +1526,6 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         Desk::Courier => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
         Desk::Stage => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
         Desk::Collect => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - crate::guards::WEST_BANK.0).abs().max((z - crate::guards::WEST_BANK.1).abs()) <= 4),
-        Desk::Hides => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| crate::farm::COWS.contains(x, z)),
         Desk::Mule => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
     };
     if s.desk(desk).current.is_none() {
@@ -1566,9 +1562,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; let q = s.desk(desk); if q.t_open.is_none() { q.t_open = q.picked.map(|t| t.elapsed().as_secs_f32()); } } // progress: the timeout only covers "partner never showed"
     if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
         s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing"));
-        // (the hide desk only requeues a partner still holding hides: an empty one blocked it ~40 times, 2026-11-17)
         let still = match desk {
-            Desk::Hides => s.live.get(&partner).is_some_and(|l| l.inv.iter().any(|(o, _)| *o == desk_item(desk))),
             Desk::Mule => s.live.get(&partner).is_some_and(|l| l.inv.iter().any(|(o, _)| crate::mule::ITEMS.contains(o))),
             _ => true };
         let q = s.desk(desk); q.current = None; if still { q.queue.push_back(partner); }
@@ -1698,7 +1692,7 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
         let (tq, to) = { let q = s.desk(desk); (q.t_req.take(), q.t_open.take()) };
         let phases = format!("req {} open {}", tq.map(|t| format!("{t:.1}")).unwrap_or("-".into()), to.map(|t| format!("{t:.1}")).unwrap_or("-".into()));
-        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier", Desk::Collect => "talisman collector", Desk::Stage => "ferry (body talisman)", Desk::Hides => "hide runner", Desk::Mule => "mule" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", Desk::Collect | Desk::Stage => "body talisman notes", Desk::Hides => "cow hides", Desk::Mule => "runes/coins", _ => "essence" }));
+        s.event(format!("{p} → {}: {got} {} ({secs:.1} s from pick; {phases})", match desk { Desk::Crafter => "crafter", Desk::Ferry => "ferry", Desk::Bank => "bank desk", Desk::Rescue => "crafter (talisman)", Desk::Return => "donor (talisman back)", Desk::Varrock => "Varrock courier", Desk::Courier => "Falador courier", Desk::Collect => "talisman collector", Desk::Stage => "ferry (body talisman)", Desk::Mule => "mule" }, match desk { Desk::Bank | Desk::Varrock | Desk::Courier => "notes", Desk::Rescue | Desk::Return => "talisman", Desk::Collect | Desk::Stage => "body talisman notes", Desk::Mule => "runes/coins", _ => "essence" }));
     }
 }
 

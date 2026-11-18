@@ -390,3 +390,25 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   Verified by `cargo test -p swarm quest::` (25 passing tests in this worktree).
 - Reverse: low cost. Remove the `--pass` arg path from `questbot`, delete the batch script, and drop the pre-step bank
   rule in `quest::plan` to return to prior behavior.
+
+## 2026-11-17: The hide desk moves onto the shared trade engine (`swarm::desk`); the army's `Desk::Hides` is gone
+- **Symptom:** 2,930 "Hides desk: trade with X timed out; requeueing" against 91 completed hide trades over the whole
+  farm run. hides_banked stayed at 0 after the last restart, and fighters at the give threshold stood still.
+- **Root cause:** the trade request never reached the runner. Over the farm period, the runners logged about 90
+  `"<fighter>:tradereq:"` lines and 91 trades completed, so almost every request that arrived became a trade. The
+  timeouts were turns with no request at all: Ada Steel had 358 timeouts and 0 requests heard. The legacy desk picked
+  any fighter in the cow field (z 3254–3300, 47 tiles long), and `runner_trade` asked from wherever the fighter stood.
+  The server drops an OPPLAYER on a player outside the requester's 15-tile view (`OpPlayerHandler`: `rsbuf.hasPlayer`,
+  `BuildArea.PREFERRED_VIEW_DISTANCE = 15`) and sends no message. Ada and Pip stood at (3259,3260)/(3260,3259), 20
+  tiles from the desk, and took turns timing out every 12 s while everyone else queued behind them. It was not the
+  `DESK_OWNER` static: the timeouts dominate inside single reload segments too.
+- **Fix:**
+  - The hide desk is `farm::HIDE_DESK`, a `desk.rs` desk with flow ToOwner, load all hides, radius 26 (the whole
+    field), a 12 s timeout and IfHolding requeue.
+  - The runner runs `owner_tick`. The fighter runs `partner_tick`, which on its turn walks to the owner when it is
+    more than 4 tiles away, and the fighter waits in line next to the desk.
+  - The holder is resolved from the roster each think and stored in `Shared.desks["hides"].owner`, not a static. It is
+    the first runner at the desk with room, kept mid-turn.
+  - Everything else in `desk.rs` applies: one op per side, the screen-gap guard, success = item delta + "Accepted
+    trade.", benching, believe-the-window, RATE lines.
+  - `army::Desk::Hides` and `hides_q` were removed, so two engines can't run one desk.

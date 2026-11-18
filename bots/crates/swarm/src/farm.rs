@@ -1,8 +1,8 @@
 //! Farm mode (user 2026-11-17): the combat family ("<Given> Steel", Job::Duelist) stops fighting the Falador guards
 //! and splits over two Lumbridge pens: half kill cows (loot: cow hides), half kill chickens (loot: feathers, kept for
 //! fishing later; they stack, so they never fill an inventory). Two **hide runners** (Job::HideRunner, taken from the
-//! surplus RC Miners) hold a trade desk in the cow field (Desk::Hides) and walk full loads to the Draynor bank
-//! (rev 274 has no Lumbridge bank).
+//! surplus RC Miners) hold a trade desk in the cow field (HIDE_DESK, on the shared trade engine swarm::desk) and walk
+//! full loads to the Draynor bank (rev 274 has no Lumbridge bank).
 //!
 //! Switched on with `"duel_mode": "farm"` in the control file; `"hide_runners": N` (default 2) sets the runner count.
 //!
@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::army::{Job, Shared};
+use crate::army::{in_trade, Job, Shared};
+use crate::desk::{DeskCtl, DeskSpec, Flow, Load, Requeue};
 use crate::duel::DuelCtl;
 use crate::exec::{Action, BankOp, Exec};
 use crate::net::Out;
@@ -53,6 +54,12 @@ pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);
 pub const DRAYNOR_BOOTH: (u16, i32, i32) = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
 /// where the desk-holding runner stands in the cow field
 pub const DESK: (i32, i32) = COWS.camp;
+/// The hide desk on the shared trade engine (swarm::desk): a cow fighter hands the runner every hide it holds.
+/// Radius 26 from the desk covers the whole field (z 3254-3300): a queued fighter anywhere in it stays in line, and on
+/// its turn desk::partner_tick walks it to the runner before it asks. (The legacy army desk let a fighter ask from
+/// where it stood: the server drops an op on a player outside the 15-tile view (OpPlayerHandler, rsbuf.hasPlayer), so
+/// a fighter at the field's south end asked forever and was never heard; 2,930 timeouts to 91 trades, 2026-11-17.)
+pub const HIDE_DESK: DeskSpec = DeskSpec { name: "hides", flow: Flow::ToOwner, at: DESK, radius: 26, timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
 
 /// a cow fighter carries at most this many hides (it stops looting them), and hands them over from GIVE_AT. A runner
 /// heads to the bank once it has fewer free slots than HIDE_CAP, so any fighter's load always fits.
@@ -79,25 +86,22 @@ pub fn in_pen(w: &World) -> bool { COWS.here(w) || CHICKENS.here(w) }
 
 /// npc nid → (fighter, last confirmed): one fighter per npc. A claim nobody refreshed for 5 s is free.
 static CLAIMS: LazyLock<Mutex<HashMap<u16, (String, Instant)>>> = LazyLock::new(Default::default);
-/// the hide runner holding the desk right now
-pub static DESK_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
-pub fn desk_owner() -> Option<String> { DESK_OWNER.lock().unwrap().clone() }
-/// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
 /// per fighter: the loot tile being tried, since when, and how many of the item we held then
 static LOOT_TRY: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant, u32)>>> = LazyLock::new(Default::default);
+/// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
 static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
 /// counters for the status file
 #[derive(Default)]
 pub struct FarmStats { pub kills: HashMap<&'static str, u64>, pub kill_times: Vec<(Instant, &'static str)>, pub hides_banked: u64, pub trips: u64 }
 pub static STATS: LazyLock<Mutex<FarmStats>> = LazyLock::new(Default::default);
-pub fn json() -> serde_json::Value {
+pub fn json(s: &Shared) -> serde_json::Value {
     let mut st = STATS.lock().unwrap();
     st.kill_times.retain(|(t, _)| t.elapsed() < Duration::from_secs(3600));
     let per = |p: &str, secs: u64| st.kill_times.iter().filter(|(t, n)| *n == p && t.elapsed().as_secs() < secs).count();
     serde_json::json!({ "on": on(), "kills": st.kills, "cows_10m": per("cows", 600), "chickens_10m": per("chickens", 600),
         "cows_60m": per("cows", 3600), "chickens_60m": per("chickens", 3600), "hides_banked": st.hides_banked, "runner_trips": st.trips,
-        "desk": desk_owner() })
+        "desk": hide_owner(s), "hide_desk": crate::desk::status(s, &HIDE_DESK) })
 }
 
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
@@ -195,13 +199,69 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
 pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != name); }
 
 /// A cow fighter hands its hides to the runner: enough to be worth a trade, or a trade already under way.
+/// (`s` is the caller's Shared guard: nothing here locks it again)
 pub fn giving(name: &str, w: &World, s: &Shared) -> bool {
     if !on() || !pen_of(name).is_some_and(|p| std::ptr::eq(p, &COWS)) || !COWS.here(w) { return false; }
-    let Some(owner) = desk_owner() else { return false };
-    if !s.live.get(&owner).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, _)| COWS.contains(x, z))) { return false; }
-    // (not merely queued: a fighter that queued with 2 hides stood at the desk instead of fighting, 2026-11-17)
-    let current = s.hides_q.current.as_deref() == Some(name);
-    crate::army::in_trade(w) || (current && w.has(COW_HIDE)) || w.inv.count(COW_HIDE) >= GIVE_AT || (w.has(COW_HIDE) && w.free_slots() == 0)
+    let Some(owner) = hide_owner(s) else { return false };
+    if !can_hold(s, &owner, false) { return false; }
+    // (not merely queued: a fighter that queued with 2 hides stood at the desk instead of fighting, 2026-11-17. The
+    // current partner gives with or without hides in view: offered hides leave the inventory, and a fight op in the
+    // gap between the two trade screens closes the trade)
+    let current = s.desks.get(HIDE_DESK.name).is_some_and(|d| d.current.as_deref() == Some(name));
+    in_trade(w) || current || w.inv.count(COW_HIDE) >= GIVE_AT || (w.has(COW_HIDE) && w.free_slots() == 0)
+}
+
+/// per-session control for the hide desk: the engine's DeskCtl (runner or fighter) and the fighter's walk to the line
+#[derive(Default)]
+pub struct HideCtl { pub desk: DeskCtl, walked: Option<Instant> }
+
+/// a hide runner that can hold the desk: online, standing at it, and (`room`) space for a full load
+fn can_hold(s: &Shared, n: &str, room: bool) -> bool {
+    s.roster.iter().any(|m| m.name == n && m.job == Job::HideRunner && !m.retired)
+        && s.live.get(n).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - DESK.0).abs().max((z - DESK.1).abs()) <= 3)
+            && (!room || 28u32.saturating_sub(l.inv.len() as u32) >= HIDE_CAP))
+}
+/// the hide runner holding the desk (kept in Shared.desks, not a module static: a hot reload re-resolves it)
+pub fn hide_owner(s: &Shared) -> Option<String> { s.desks.get(HIDE_DESK.name).and_then(|d| d.owner.clone()) }
+/// A runner's think: the holder keeps the desk while it can hold it; mid-turn it keeps it even without room (the load
+/// it is taking fills it, and handing the turn to the other runner would judge that trade by the wrong inventory).
+/// Otherwise the first runner in roster order that can hold it takes it.
+fn resolve_owner(s: &mut Shared) -> Option<String> {
+    let busy = s.desks.get(HIDE_DESK.name).is_some_and(|d| d.current.is_some());
+    let prev = hide_owner(s);
+    let keep = prev.clone().filter(|o| can_hold(s, o, !busy));
+    let owner = keep.or_else(|| s.roster.iter().filter(|m| m.job == Job::HideRunner && !m.retired).map(|m| m.name.clone()).find(|n| can_hold(s, n, true)));
+    let d = s.desks.entry(HIDE_DESK.name).or_default();
+    // the holder left mid-turn (a random event's "danger", offline): the turn goes back to the front of the line, so the
+    // next holder picks it afresh with its own counts (the old turn's counts and message seq are the old holder's)
+    if prev.is_some() && owner != prev { if let Some(c) = d.current.take() { d.queue.push_front(c); } }
+    d.owner = owner.clone();
+    owner
+}
+/// what a fighter's turn moves: every hide it holds (none left: skip it)
+fn hide_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
+    s.live.get(partner).is_some_and(|l| l.inv.iter().any(|(o, _)| *o == COW_HIDE)).then(|| vec![(COW_HIDE, 0)])
+}
+
+/// Fighter side of the hide desk (rcarmy, a cow fighter's think): while `giving`, wait in line next to the desk, and on
+/// its turn desk::partner_tick walks to the runner, asks once, offers every hide and accepts both screens. Not giving:
+/// out of the line.
+pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, hc: &mut HideCtl, giving: bool) {
+    if !giving {
+        if !in_trade(w) && crate::desk::in_line(sh, &HIDE_DESK, name) { crate::desk::leave(sh, &HIDE_DESK, name); }
+        return;
+    }
+    // (bind first: partner_tick locks Shared)
+    let owner = hide_owner(&sh.lock().unwrap());
+    let Some(owner) = owner else { return };
+    crate::desk::partner_tick(name, &owner, &HIDE_DESK, &vec![(COW_HIDE, 0)], w, out, sh, &mut hc.desk);
+    // in line: stand at the desk, so the turn starts next to the runner (a fighter at the far end of the field walks
+    // ~20 tiles, more than the 12 s turn when out of run energy)
+    let current = crate::desk::current(sh, &HIDE_DESK).as_deref() == Some(name);
+    let gap = hc.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+    if !current && !in_trade(w) && !gap && w.dist(DESK.0, DESK.1) > 3 && hc.walked.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) {
+        out.move_click(DESK.0, DESK.1, true); hc.walked = Some(Instant::now());
+    }
 }
 
 /// Fighter planner in farm mode (army::plan, Job::Duelist). Before leaving the guard camp the fighter banks its guard
@@ -263,9 +323,8 @@ pub fn runner_plan(w: &World, rt: &Routes) -> Vec<Action> {
     v
 }
 
-/// Hide runner role loop: hold the desk while standing in the cow field with room; let go when leaving.
-pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<Mutex<Shared>>, tc: &mut crate::army::TradeCtl) {
-    let at_desk = COWS.here(w) && w.dist(DESK.0, DESK.1) <= 3 && (w.free_slots() as u32) >= HIDE_CAP;
+/// Hide runner role loop: the runner holding the desk (resolve_owner) runs its owner side, desk::owner_tick.
+pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
     // banked: the hides we carried vanished at the Draynor bank
     {
         let hides = w.inv.count(COW_HIDE);
@@ -276,14 +335,110 @@ pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<M
             sh.lock().unwrap().event(format!("{name}: FARM banked {prev} cow hides at Draynor")); // in the log: survives reloads
         }
     }
-    {
-        let s = sh.lock().unwrap();
-        let mut o = DESK_OWNER.lock().unwrap();
-        let mine = o.as_deref() == Some(name);
-        if mine && !at_desk && !crate::army::in_trade(w) { *o = None; }
-        // claim a free desk, or one whose holder left the field / went offline
-        let stale = o.as_ref().is_some_and(|n| n != name && !s.live.get(n).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, _)| COWS.contains(x, z))));
-        if at_desk && !exec.busy() && (o.is_none() || stale) { *o = Some(name.to_string()); }
+    // (bind first: owner_tick locks Shared)
+    let owner = resolve_owner(&mut sh.lock().unwrap());
+    if owner.as_deref() == Some(name) && !exec.busy() { crate::desk::owner_tick(name, &[&HIDE_DESK], w, out, sh, ctl, &hide_load); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::army::{Live, Member};
+    fn member(name: &str, job: Job) -> Member { Member { name: name.into(), job, stage: 0, retired: false, site: None, doric: false } }
+    fn live(pos: (i32, i32), pid: u16, inv: Vec<(u16, u32)>) -> Live { Live { online: true, pos: Some((pos.0, pos.1, 0)), pid: Some(pid), inv, ..Default::default() } }
+    fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
+    fn hides(n: u32) -> Vec<(u16, u32)> { vec![(COW_HIDE, 1); n as usize] }
+    /// a fighter's World: at `pos` holding `n` hides
+    fn fighter_world(pos: (i32, i32), n: u32) -> World { let mut w = World::default(); w.me.pos = Some((pos.0, pos.1, 0)); w.inv.slots = hides(n).into_iter().map(Some).collect(); w }
+    /// the field's south end: 20 tiles from the desk, outside the server's 15-tile player view
+    const SOUTH: (i32, i32) = (3259, 3260);
+
+    /// The root cause (2026-11-17): a fighter at the south end of the field asked the runner from where it stood, the
+    /// server dropped the op (the runner isn't in its 15-tile view) and the desk timed out on it forever. Now the desk
+    /// still picks it (the radius covers the field), and its turn starts with a walk to the runner, never a request.
+    #[test]
+    fn far_fighter_walks_to_the_runner_before_asking() {
+        let mut s = Shared::default();
+        s.roster = vec![member("R", Job::HideRunner), member("F", Job::Duelist)];
+        s.live.insert("R".into(), live(DESK, 5, vec![(crate::ids::BRONZE_PICKAXE, 1)]));
+        s.live.insert("F".into(), live(SOUTH, 7, hides(11)));
+        let sh = Arc::new(Mutex::new(s));
+        let wf = fighter_world(SOUTH, 11);
+        let mut hc = HideCtl::default();
+
+        // the runner holds the desk
+        assert_eq!(resolve_owner(&mut sh.lock().unwrap()).as_deref(), Some("R"));
+        // the fighter joins the line and walks to the desk while it waits
+        let mut o = out();
+        giver_tick("F", &wf, &mut o, &sh, &mut hc, true);
+        assert!(crate::desk::in_line(&sh, &HIDE_DESK, "F"));
+        let mut walk = out(); walk.move_click(DESK.0, DESK.1, true);
+        assert_eq!(o.buf, walk.buf, "a queued fighter walks to the desk");
+
+        // the runner picks it from 20 tiles away (the old desk did too, and then waited on a request that never came)
+        let mut wr = World::default(); wr.me.pos = Some((DESK.0, DESK.1, 0)); wr.inv.slots = vec![Some((crate::ids::BRONZE_PICKAXE, 1))];
+        let mut rc = DeskCtl::default();
+        assert!(crate::desk::owner_tick("R", &[&HIDE_DESK], &wr, &mut out(), &sh, &mut rc, &hide_load));
+        assert_eq!(crate::desk::current(&sh, &HIDE_DESK).as_deref(), Some("F"));
+
+        // its turn: the first packet is a walk to the runner, not OPPLAYER4
+        let mut o = out();
+        giver_tick("F", &wf, &mut o, &sh, &mut hc, true);
+        let mut ask = out(); ask.op_player_trade(5);
+        assert_eq!(o.buf, walk.buf, "a far fighter walks to the runner first");
+        assert_ne!(o.buf, ask.buf);
+        // next to the runner it asks
+        let mut o = out();
+        giver_tick("F", &fighter_world((DESK.0, DESK.1 - 1), 11), &mut o, &sh, &mut hc, true);
+        assert_eq!(o.buf, ask.buf, "next to the runner the fighter asks once");
     }
-    if desk_owner().as_deref() == Some(name) && !exec.busy() { crate::army::desk_tick_pub(w, out, sh, tc, crate::army::Desk::Hides); }
+
+    /// a fighter that stops giving (its turn ended, it left the pen) leaves the line
+    #[test]
+    fn not_giving_leaves_the_line() {
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        sh.lock().unwrap().desks.entry(HIDE_DESK.name).or_default().queue.push_back("F".into());
+        giver_tick("F", &fighter_world(SOUTH, 3), &mut out(), &sh, &mut HideCtl::default(), false);
+        assert!(!crate::desk::in_line(&sh, &HIDE_DESK, "F"));
+    }
+
+    /// the desk holder: the first runner in roster order at the desk with room; kept mid-turn even once full (the
+    /// turn's counts are its own), and handed over only after the turn
+    #[test]
+    fn owner_is_sticky_mid_turn() {
+        let mut s = Shared::default();
+        s.roster = vec![member("A", Job::HideRunner), member("B", Job::HideRunner)];
+        s.live.insert("A".into(), live((3100, 3240), 4, vec![]));   // at the bank
+        s.live.insert("B".into(), live(DESK, 5, hides(10)));         // at the desk, 18 free slots
+        assert_eq!(resolve_owner(&mut s).as_deref(), Some("B"));
+        // A comes back while B is mid-turn and B's inventory fills: B keeps the desk
+        s.desks.get_mut(HIDE_DESK.name).unwrap().current = Some("F".into());
+        s.live.insert("A".into(), live(DESK, 4, vec![]));
+        s.live.insert("B".into(), live(DESK, 5, hides(20)));
+        assert_eq!(resolve_owner(&mut s).as_deref(), Some("B"));
+        // the turn ends: B (8 free slots) can't take another load, A takes the desk
+        s.desks.get_mut(HIDE_DESK.name).unwrap().current = None;
+        assert_eq!(resolve_owner(&mut s).as_deref(), Some("A"));
+        // the holder walks off mid-turn: B takes the desk, and the turn goes back to the front of the line for B to
+        // pick with its own counts
+        s.desks.get_mut(HIDE_DESK.name).unwrap().current = Some("F".into());
+        s.live.insert("B".into(), live(DESK, 5, vec![]));
+        s.live.insert("A".into(), live((3100, 3240), 4, vec![]));
+        assert_eq!(resolve_owner(&mut s).as_deref(), Some("B"));
+        let d = &s.desks[HIDE_DESK.name];
+        assert!(d.current.is_none()); assert_eq!(d.queue.front().map(|n| n.as_str()), Some("F"));
+        // nobody at the desk: nobody holds it
+        s.live.insert("B".into(), live((3100, 3240), 5, vec![]));
+        assert_eq!(resolve_owner(&mut s), None);
+    }
+
+    /// the runner only takes a fighter that still holds hides
+    #[test]
+    fn load_is_every_hide_or_none() {
+        let mut s = Shared::default();
+        s.live.insert("F".into(), live(SOUTH, 7, hides(10)));
+        s.live.insert("E".into(), live(SOUTH, 8, vec![]));
+        assert_eq!(hide_load(&s, &HIDE_DESK, "F"), Some(vec![(COW_HIDE, 0)]));
+        assert_eq!(hide_load(&s, &HIDE_DESK, "E"), None);
+    }
 }
