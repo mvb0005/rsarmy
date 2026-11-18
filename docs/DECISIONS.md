@@ -412,3 +412,45 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   - Everything else in `desk.rs` applies: one op per side, the screen-gap guard, success = item delta + "Accepted
     trade.", benching, believe-the-window, RATE lines.
   - `army::Desk::Hides` and `hides_q` were removed, so two engines can't run one desk.
+
+## 2026-11-18: The RC army on a schedule: beat dispatch, walking ferries, talisman transports, event-driven fast path
+- User, in steps:
+  - "switch the RC army… optimize for minimum travel… fully cut over to a fully scheduled machine… keep a queue on N,
+    dispatch a runner that arrives just in time";
+  - "an agent leaves the bank every 8 ticks on the dot";
+  - "we should always walk to stay on beat" / "the ferries can run back";
+  - "add talisman usage to the web walking";
+  - "keep the longest tick perfect streak as a metric".
+- **Army travel:** `travel_to()` replaces the named-route helpers when map data exists. The `fast` profile (minimum
+  travel) drops the soft danger cost and the risk cap but keeps the AVOID boxes. No way means `hold()`.
+- **Dispatch** (`swarm::dispatch`, live 2026-11-17/18):
+  - A loaded BankFerry at the bank leaves on the crafter's beat (one per C).
+  - The rule L < T/C + N is the guard rail: catch up when behind, paced at C/2 (instant catch-up arrived in batches);
+    skip beats when ahead.
+  - T is measured release → arrival in the altar, not → trade, which fed the queue wait back into the limit.
+    Registrations made mid-trip after a reload aren't samples (they read 30 s and starved the crafter: xph10 116k).
+  - N = 3 (N = 2 left the crafter waiting: xph10 131k).
+  - Ferries walk while loaded, so trip time is constant, and run back empty.
+- **Talismans:** rune ruins (use talisman → altar, from runecraft.dbrow) and exit portals are transports. A ferry's
+  loaded trip bank → altar is one timeline: Edgeville → body altar predicted 62t, actual 62t.
+- **Results:**
+
+  | | Before | After |
+  |---|---|---|
+  | crafter queue | 14 | ~3 |
+  | ferries standing in the altar | 11+ | ~5 |
+  | arrival gaps at the altar (mean, last minute) | batches | 4.3–5.4 s (4.7) against C 4.95 s, none under 2 s |
+  | xph10 | 134.6k | 138–141k |
+  | trade cycle (avg) | 8.8 t | 8.0 t |
+  | world-0 tick mean / p95 | 351 / 635 ms | 339 / 408 ms |
+  | over-budget ticks per 100 | 8 | 0 |
+
+  Tick-perfect streak 40+ after the last reload (every cycle 8 t).
+- **Bot-process efficiency** (`swarm::prof`, PROF line): 487 bots ≈ 0.5–0.7 of one core, 124 MB. Thinks dominate:
+  ~2,000/s at ~280–480 µs, mostly the shared-lock and roster scans, every bot 3–4×/s. The event-driven travel fast
+  path (only the timeline per frame, a full think every 3 s or when the trip ends; a terminal status parks in
+  `exec.held`) cut a traveling think from ~450 µs to 8–24 µs. Next: the same for every passive action (mining,
+  holding, waiting) and a name-indexed roster.
+- **Server side:** client_out is ~64% of world-0's tick. A bulk bot gateway (zone state once per tick, per-bot
+  private deltas, batched inputs) would remove the N² per-viewer encoding outright; worth measuring before a Rust port
+  of the encoder.
