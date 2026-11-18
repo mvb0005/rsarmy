@@ -49,7 +49,7 @@ pub fn load(path: &str) -> Vec<Spot> {
 }
 
 /// Karamja: north-west of the volcano down to Brimhaven; the only spot here (Brimhaven dock) is 4 tiles from the officer
-fn on_karamja(w: &World) -> Option<&'static Boat> {
+pub fn on_karamja(w: &World) -> Option<&'static Boat> {
     spots().iter().filter_map(|s| s.boat.as_ref()).find(|b| w.pos().is_some_and(|p| p.2 == 0 && p.1 < 6400) && w.dist(b.officer.0, b.officer.1) <= 40)
 }
 fn on_deck(w: &World) -> Option<&'static Boat> {

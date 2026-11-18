@@ -178,6 +178,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut last_full = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
     let mut duel = swarm::duel::DuelCtl::default();
+    let mut qcoin = swarm::desk::DeskCtl::default(); // a questing Steel collecting coins at the treasury (quest::role)
     let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
@@ -568,6 +569,42 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // farm mode: a cow fighter with a load hands it to the hide runner instead of fighting
                 let hide_job = job == Job::Duelist && !talisman_job && !questing && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
                 if job == Job::Duelist && !talisman_job && !questing && !on_stage && !exec.busy() { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
+                // a questing Steel out of coins (quest::role::coin_ask): the fleet's treasury pays it like any worker. Its need goes
+                // on the Treasurer's book (fleet.coin_need, what the coin_out desk pays), and at the spot we are the desk's partner.
+                if questing && !on_stage {
+                    if let Some(target) = swarm::quest::role::coin_ask(name) {
+                        let cout = swarm::fleet::coin_out_desk();
+                        let have = w.inv.count(swarm::ids::COINS);
+                        let trading = army::in_trade(&w);
+                        if have >= target && !trading {
+                            swarm::quest::role::coins_done(name);
+                            let mut s = sh.lock().unwrap();
+                            s.fleet.coin_need.remove(name);
+                            s.event(format!("{name}: QUEST coins from the treasury: holding {have}"));
+                            drop(s);
+                            swarm::desk::leave(sh, &cout, name);
+                        } else {
+                            // (bind first: no Shared guard may be held while a desk function locks again)
+                            let (why, owner) = { let s = sh.lock().unwrap(); (swarm::fleet::coins_unpayable(&s, &w, target), swarm::fleet::treasurer(&s)) };
+                            match (why, owner) {
+                                (Some(why), _) if !trading => {
+                                    swarm::quest::role::coins_refused(name, &why);
+                                    let mut s = sh.lock().unwrap();
+                                    s.fleet.coin_need.remove(name);
+                                    s.event(format!("{name}: QUEST no coins from the treasury ({why})"));
+                                    drop(s);
+                                    swarm::desk::leave(sh, &cout, name);
+                                }
+                                (_, Some(owner)) => {
+                                    sh.lock().unwrap().fleet.coin_need.insert(name.to_string(), target);
+                                    let at_spot = w.region() == swarm::world::Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius;
+                                    if at_spot && (!exec.busy() || trading) { swarm::desk::partner_tick(name, &owner, &cout, &vec![(swarm::ids::COINS, 0)], &w, &mut ss.out, sh, &mut qcoin); }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every
                 // hide trade, "I can't reach that!", 2026-11-17)
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
