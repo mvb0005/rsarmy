@@ -326,8 +326,13 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   | Wizards' Tower basement ladder | 2 | 2 |
   | Tower ladder-room door | 8 | 8 |
   | Port Sarim → Karamja boat | 16 | 18 |
+  | Karamja → Varrock (Varrock Teleport, no fare) | 4 | 4 |
+  | world-0, fresh account: Lumbridge → Falador west bank | 250 | 283 |
 
-  Every event fired on its scheduled frame on the exact trips.
+  Every event fired on its scheduled frame on the exact trips. On world-0 the bot ran out of run energy one leg early
+  (it carried items; the model assumes weight 0).
+- **The ETA is an estimate, not a promise (user, 2026-11-17: "no need to be tick perfect").** Measured trips go into
+  `cache.jsonl` and can calibrate it. Don't tune the energy model for exactness.
 - **Gotchas:**
   - A door another bot opened stays open for 500 ticks. A diagonal door's open variant then blocks the tile we planned
     to stand on (the tower ladder room).
