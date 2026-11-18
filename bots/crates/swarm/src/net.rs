@@ -27,7 +27,12 @@ impl Endpoint {
     }
 }
 
+/// Bounded: a connect or read that never answers must fail (and be retried), not hang startup forever.
 async fn fetch_crcs(host: &str, port: u16) -> Result<[u8; 36]> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), fetch_crcs_once(host, port)).await.context("/crc fetch timed out after 5 s")?
+}
+
+async fn fetch_crcs_once(host: &str, port: u16) -> Result<[u8; 36]> {
     let mut s = TcpStream::connect((host, port)).await.context("connect web port for /crc")?;
     s.write_all(format!("GET /crc0 HTTP/1.0\r\nHost: {host}\r\n\r\n").as_bytes()).await?;
     let mut resp = Vec::new();
