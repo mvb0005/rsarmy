@@ -286,3 +286,56 @@ flag flips. The user chose to cut over live without a local cheat test; the four
 - Gotcha: a brand-new NodePort answers "connection reset" for a few seconds after rollout; the script retries.
 - Still open: the engine's `/spectate` page duplicates the old dashboard. Make it redirect to :8899 at the next
   engine deploy (one system, not two).
+
+## 2026-11-17: Web walking (`swarm::webwalk`) and the first tick-scheduled action (`Action::Travel`, `swarm::sched`)
+- User request: "No more routes. We simply specify two points and it finds the most efficient path", including transit,
+  teleports and quest shortcuts. Render the path off-tick and store it; bots use cached routes; quote a tick ETA. Web
+  walking is the first **event-based** piece: the whole trip, transports included, is encoded as actions on future
+  ticks and the runtime fires them on their tick. Paths will also be painted on the spectate map.
+- **Data from the engine (the oracle):** `scripts/gen-webwalk.sh` (bots/tools/gen-webwalk.mts, 5 s) exports the
+  engine's collision after `gameMap.init()` (123,676 zones, 4.3 MB, doors closed, entity bits masked) and 2,675 doors.
+  Each door is classified by the handler the engine itself would run (`ScriptProvider.getByTrigger`): 822 open in
+  place, including members gates and the Duel Arena gates, which only guard `~open_gate`. The open state is simulated:
+  the open variant's collision is added, and a diagonal door blocks the tile beside it. It also exports 1,036
+  transports: 1,020 loc ops with landings parsed from their handler blocks, 4 boats, 7 teleport spells, and the glory
+  and games-necklace destinations. Output is gitignored and stamped with the engine/content SHAs.
+- **Rust port, golden-tested:** `webwalk::pathfinder` is the server's own move-click BFS (128×128 box, 25 turn points,
+  moveNear). It matches the engine on 6,000 `canTravel` and 600 `findPath` samples. The renderer runs Dijkstra over every
+  tile with door steps and transport edges, then cuts legs the server walks exactly, certified with that BFS. 0–300 ms
+  per render, on a background thread.
+- **Costs:** a step is 0.75 tick-equivalent, and exposure costs nav.rs's price (one step per hostile spawn in reach).
+  `MAX_RISK` 330 is a hard cap: retries at 4× and 16× the danger weight find the safer way (the boats) before refusing.
+  Fares are checked cumulatively along the path, so one fare from Ardougne is refused (Jo Miller's 41-coin strand), and
+  consumables cost 1 tick per coin of store value.
+  Teleports are used only at the start of a trip.
+- **Trade-off:** fragile bots now take longer, unexposed routes. Lumbridge → Draynor bank is 258 tiles at risk 0
+  instead of the old 167-tile route at risk ≈300; the old route was under the cap, so nav took it. Lower `DANGER_MT` in
+  render.rs to trade safety for speed. All 238 named routes render; the 26 that cross White Wolf Mountain are refused
+  without a fare, as nav did.
+- **Scheduler:** `sched::Timeline` events have a predicted duration, so every event has a scheduled frame. An event
+  fires on the frame its predecessor completes, which is its scheduled frame when the prediction holds. A door completes
+  blind one frame after its op, because bots don't model locs. Retries come only when an event is clearly dead
+  (tick-perfect first, slow fallback).
+- **Measured live** (local world, `travelbot`), predicted vs actual ticks:
+
+  | Trip | Predicted | Actual |
+  |---|---|---|
+  | Lumbridge → Draynor bank | 90 | 90 |
+  | Lumbridge → Draynor bank (low energy) | 150 | 150 |
+  | Duke's floor → spawn (3 doors, stairs) | 22 | 22 |
+  | Wizards' Tower basement ladder | 2 | 2 |
+  | Tower ladder-room door | 8 | 8 |
+  | Port Sarim → Karamja boat | 16 | 18 |
+
+  Every event fired on its scheduled frame on the exact trips.
+- **Gotchas:**
+  - A door another bot opened stays open for 500 ticks. A diagonal door's open variant then blocks the tile we planned
+    to stand on (the tower ladder room).
+  - The Musa Point sailor tile can be left but not entered: boats board from any tile within 2.
+  - A harness that dismisses chat boxes kills the boat dialog.
+- **Not yet:**
+  - The army and fleet still use named routes (`nav.rs`, `routes.json`). Migrating callers and deleting the named routes
+    is next, coordinated with their owners.
+  - Paint on the spectate map.
+  - Quest shortcuts behind untransmitted quest varps can't be seen in `w.varps`, so they stay off.
+  - Npc-tracking goals.

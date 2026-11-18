@@ -123,6 +123,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
 | `rc-army` | run / monitor / tune / debug the runecrafting bot army (`scripts/rcarmy.sh`, TUI `r` view, failure catalog) |
 | `fleet` | run / grow / debug the curriculum fleet inside rcarmy: Quartermaster desk, gatherers, Doric questers, wide interim jobs |
+| `webwalk` | go anywhere: regenerate the map data, render/inspect a trip and its ETA, test one on the local world, use `Action::Travel`, debug TRAVEL lines |
 | `tick-perfect` | minimize the server ticks of any bot interaction: engine tick order, delays, dropped ops, login order, frame-counted timing, TT traces + RATE lines |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl

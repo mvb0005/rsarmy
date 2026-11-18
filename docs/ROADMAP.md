@@ -50,6 +50,7 @@ before containerizing.
 ## Phase 3: swarm
 - [ ] N bots per process, staggered logins, reconnects, per-bot metrics.
 - [ ] Task library: woodcut/mine/fish + bank, plus a generic "walk to" over a waypoint graph.
+      "Walk to" done 2026-11-17: `Action::Travel(Goal)` (webwalk: whole-map renders incl. doors, stairs, boats, teleports; tick timeline; DECISIONS 2026-11-17).
 - [ ] Multi-world layout: scale the world StatefulSet to N replicas (ordinal → NODE_ID/port). Swarm runs as a Deployment in-cluster.
 - **Exit:** 1,000 Rust bots on one world. Report the bot-process RSS and CPU and the server tick time.
 
