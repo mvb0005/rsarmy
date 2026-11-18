@@ -8,6 +8,10 @@
 //! - T: the mean release → arrival-in-the-altar time (travel + the ruins), NOT → trade: the wait in the queue grows
 //!   with the commitment, so counting it fed back into a higher limit (T 88 s, queue 4 instead of 2, 2026-11-17). Seed 60 s.
 //! - A release older than max(3T, 180 s) without a trade (death, relog, a failed trade) lapses.
+//! - The beat (user, 2026-11-17: "an agent leaves the bank every 8 ticks on the dot"): demand is a metronome, one load
+//!   every C, and trips are deterministic, so ferries leave one per C and arrive one per C, each as the last trade
+//!   ends. The count rule is the guard rail: behind (L < limit - 1: a death, a failed trade) release at once to catch
+//!   up; ahead (L ≥ limit + 1) skip beats; otherwise only on the beat.
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -18,12 +22,12 @@ pub const N: f32 = 3.0;
 const SEED_C: f32 = 4.8;
 const SEED_T: f32 = 60.0;
 
-struct D { released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
+struct D { next_beat: Option<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
 static S: Mutex<Option<D>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
     let mut g = S.lock().unwrap();
-    f(g.get_or_insert_with(|| D { released: HashMap::new(), arrived: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
+    f(g.get_or_insert_with(|| D { next_beat: None, released: HashMap::new(), arrived: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
 }
 fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }
 
@@ -43,8 +47,15 @@ pub fn may_go(name: &str) -> bool {
     with(|d| {
         d.prune();
         if d.released.contains_key(name) { return true; }
-        let go = (d.released.len() as f32) < d.limit();
-        if go { d.released.insert(name.to_string(), Instant::now()); }
+        let (l, limit, c) = (d.released.len() as f32, d.limit(), Duration::from_secs_f32(d.c()));
+        let now = Instant::now();
+        let beat = d.next_beat.is_none_or(|b| now >= b);
+        let go = if l < limit - 1.0 { true } else if l >= limit + 1.0 { false } else { beat };
+        if go {
+            d.released.insert(name.to_string(), now);
+            // the next beat one C after the last (a missed beat doesn't bank releases: a catch-up restarts the beat)
+            d.next_beat = Some(match d.next_beat { Some(b) if b + c > now => b + c, _ => now + c });
+        }
         if d.last_log.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
             d.last_log = Some(Instant::now());
             eprintln!("[rcarmy] DISPATCH committed {} · limit {:.1} (T {:.1} s / C {:.2} s + N {N}) · trips {} gaps {}", d.released.len(), d.limit(), d.t(), d.c(), d.trips.len(), d.gaps.len());
@@ -88,13 +99,13 @@ mod tests {
     use super::*;
     #[test]
     fn releases_up_to_the_limit_then_holds() {
-        // seeds: T 60 s, C 4.8 s → limit 12.5 + N 3 = 15.5: f0..f15 go, f16 holds
+        // seeds: T 60 s, C 4.8 s → limit 12.5 + N 3 = 15.5: catch-up while L < 14.5 (f0..f14), then the beat: f15
+        // waits for it (not due yet)
         let goes = (0..20).filter(|i| may_go(&format!("f{i}"))).count();
-        assert_eq!(goes, 16);
+        assert_eq!(goes, 15);
         assert!(may_go("f3"), "a released ferry stays released");
         traded("f0");
-        assert!(may_go("f16"), "a trade frees a slot");
-        arrived("f1"); // instant: not a T sample
-        assert!(!may_go("f17"));
+        assert!(may_go("f16"), "behind after a trade: catch up at once");
+        assert!(!may_go("f17"), "on pace: wait for the beat");
     }
 }
