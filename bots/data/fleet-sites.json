@@ -1297,7 +1297,7 @@
      3237
     ]
    ],
-   "cap": 20,
+   "cap": 13,
    "skill": "mine",
    "min": 15,
    "haul_bank": [
@@ -1372,7 +1372,7 @@
      3138
     ]
    ],
-   "cap": 14,
+   "cap": 9,
    "skill": "mine",
    "min": 15,
    "haul_bank": [
@@ -1422,7 +1422,7 @@
      3370
     ]
    ],
-   "cap": 6,
+   "cap": 4,
    "skill": "mine",
    "min": 15,
    "haul_bank": [
@@ -1470,7 +1470,7 @@
      3234
     ]
    ],
-   "cap": 9,
+   "cap": 6,
    "skill": "mine",
    "min": 15,
    "haul_bank": [

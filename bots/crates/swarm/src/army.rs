@@ -32,12 +32,13 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** the fish desk at a range: takes fishers' raw fish by trade, cooks, drops (fleet.rs, user 2026-11-17) */ Cook,
     /** bronze smithing to 15: picks up the Diggers' dropped copper/tin, smelts at Lumbridge, smiths at Varrock west (fleet.rs) */ Smith,
     /** an iron site's courier: picks up the Diggers' dropped iron ore, notes it at the site's bank, brings the notes to the Quartermaster (fleet.rs) */ Hauler,
+    /** the treasury at the Lumbridge thieving spot: thieves hand in coins, workers collect what a purchase needs (fleet.rs, swarm::desk) */ Treasurer,
     /** farm mode (farm.rs): holds the hide desk in the Lumbridge cow field, walks full loads to the Draynor bank */ HideRunner,
     /** one account (mule.rs, user 2026-11-17): stands at the BankFerries' bank and takes their runes and coins */ Mule }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
-    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler) }
+    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer) }
 }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
@@ -736,7 +737,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist | Job::HideRunner | Job::Mule => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
-        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler => vec![],
+        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
@@ -1226,6 +1227,9 @@ fn enter_ruins() -> Action {
     Action::UseOnLoc { id: LOC_AIR_RUINS.0, x: LOC_AIR_RUINS.1, z: LOC_AIR_RUINS.2, obj: AIR_TALISMAN, until: Cond::Region(Region::AirAltar), timeout: 40 }
 }
 
+/// some interface text the server set (mesbox, chatnpc, options) contains `needle`
+fn text_has(w: &World, needle: &str) -> bool { w.texts.values().any(|t| t.contains(needle)) }
+
 /// Advance the persisted quest stage from what the bot now holds/where it is.
 pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
     let s = m.stage;
@@ -1237,9 +1241,16 @@ pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
         stage::DUKE if w.has(AIR_TALISMAN) => stage::SEDRIDOR1,
         stage::SEDRIDOR1 if w.has(RESEARCH_PACKAGE) => stage::AUBURY,
         stage::AUBURY if w.has(RESEARCH_NOTES) => stage::SEDRIDOR2,
-        // Aubury takes the package in one conversation and hands over the notes on the *next* one
-        stage::AUBURY if !w.has(RESEARCH_PACKAGE) && w.dist(3253, 3402) <= 12 => stage::SEDRIDOR2,
-        stage::SEDRIDOR2 if !w.has(RESEARCH_NOTES) && w.has(AIR_TALISMAN) => stage::DONE,
+        // Aubury takes the package in one conversation and hands over the notes on the *next* one. Advance on his own
+        // mesbox (aubury.rs2 @aubury_package, varp 3 → 4), never on position: a bot that lost the package and walked to
+        // Aubury was promoted, then looped on his rune shop (Shale, 2026-11-17). The varp itself isn't transmitted.
+        stage::AUBURY if !w.has(RESEARCH_PACKAGE) && w.chat.is_some() && w.dist(3253, 3402) <= 12 && text_has(w, "You hand Aubury the research package") => stage::SEDRIDOR2,
+        // done on Sedridor's mesbox (sedridor.rs2 @head_wizard_notes), not on "holds an air talisman": a rescue desk's
+        // talisman marked Edda Opalis done at varp 4
+        stage::SEDRIDOR2 if !w.has(RESEARCH_NOTES) && text_has(w, "You hand the head wizard the research notes") => stage::DONE,
+        // self-heal: at SEDRIDOR2 without notes, Aubury only opens his rune shop at varp 3 (package lost, never given):
+        // back a step, and sedridor.rs2 re-gives the package
+        stage::SEDRIDOR2 if !w.has(RESEARCH_NOTES) && w.main_if == Some(IF_SHOP) && w.dist(3253, 3402) <= 12 => stage::AUBURY,
         _ => s,
     };
     (next != s).then_some(next)
@@ -1913,5 +1924,46 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             else if (notes > 0 || in_trade(w)) && sh.lock().unwrap().bank_owner.is_some() { runner_trade(name, w, out, sh, tr, Desk::Bank); }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+    fn runner(stage: u8) -> Member { Member { name: "R".into(), job: Job::Runner, stage, retired: false, site: None, doric: false } }
+    fn at_aubury(inv: Vec<(u16, u32)>) -> World {
+        let mut w = World::default(); w.me.pos = Some((3253, 3401, 0)); w.inv.slots = inv.into_iter().map(Some).collect(); w
+    }
+
+    /// Shale: no package, standing at Aubury, talking (his rune-shop chat): not promoted
+    #[test]
+    fn aubury_not_promoted_on_position() {
+        let mut w = at_aubury(vec![]); w.chat = Some(1);
+        w.texts.insert(1, "Do you want to buy some runes?".into());
+        assert_eq!(update_stage(&runner(stage::AUBURY), &w), None);
+    }
+
+    /// promoted on Aubury's own mesbox
+    #[test]
+    fn aubury_promoted_on_mesbox() {
+        let mut w = at_aubury(vec![]); w.chat = Some(1);
+        w.texts.insert(2, "You hand Aubury the research package.".into());
+        assert_eq!(update_stage(&runner(stage::AUBURY), &w), Some(stage::SEDRIDOR2));
+    }
+
+    /// Edda: an air talisman from a desk, no notes ever handed in: not done
+    #[test]
+    fn talisman_alone_is_not_done() {
+        let w = at_aubury(vec![(AIR_TALISMAN, 1)]);
+        assert_eq!(update_stage(&runner(stage::SEDRIDOR2), &w), None);
+        let mut w = w; w.texts.insert(3, "You hand the head wizard the research notes.|He hands you back the Air Talisman.".into());
+        assert_eq!(update_stage(&runner(stage::SEDRIDOR2), &w), Some(stage::DONE));
+    }
+
+    /// at SEDRIDOR2 with no notes, Aubury's rune shop means varp 3 (package lost): back a step
+    #[test]
+    fn rune_shop_at_sedridor2_heals_to_aubury() {
+        let mut w = at_aubury(vec![]); w.main_if = Some(IF_SHOP);
+        assert_eq!(update_stage(&runner(stage::SEDRIDOR2), &w), Some(stage::AUBURY));
     }
 }

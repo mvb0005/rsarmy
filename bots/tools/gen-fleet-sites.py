@@ -145,7 +145,7 @@ def iron_sites():
         b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - c[0]), abs(b[2] - c[1])))
         if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
         site = {'name': 'iron_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                'cap': max(2, round(1.5 * len(grp))), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}
+                'cap': len(grp), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}  # one Digger per rock (fleet.rs home_rank)
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
@@ -292,6 +292,9 @@ if smine:
     routes['f_falbank_to_furnace'] = [0, list(QM_SPOT), [2975, 3368]]; routes['f_furnace_to_falbank'] = [0, [2975, 3368], list(QM_SPOT)]
     routes['f_varbank_to_anvil'] = [0, [3186, 3437], [3188, 3424]]; routes['f_anvil_to_varbank'] = [0, [3188, 3424], [3186, 3437]]
     approach.append([ids['loc']['furnace1'], 0, 2975, 3368, list(QM_SPOT)])
+# better pickaxes (fleet.rs pickaxe_trip): Nurmof is under the Dwarven Mine trapdoor north of Falador (3019,3450)
+for a, pa in (('qm', list(QM_SPOT)), ('spawn', list(SPAWN))):
+    routes[f'f_{a}_to_trapdoor'] = [0, pa, [3019, 3451]]; routes[f'f_trapdoor_to_{a}'] = [0, [3019, 3451], pa]
     for i, x, z in smithy['anvils']: approach.append([i, 0, x, z, [fx, fz]])
 # cooking locs: ranges have forceapproach (Rimmington's is usable from the west only; bots stood east of it and every
 # use timed out, 2026-11-17): the engine-checked tile, walked from the site

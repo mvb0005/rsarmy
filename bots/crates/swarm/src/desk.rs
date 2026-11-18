@@ -69,6 +69,14 @@ pub struct DeskState {
     req: Option<(String, Instant, u64)>,
     // the owner's frames at each step of the current trade (RATE line)
     f_pick: u64, f_req: Option<u64>, f_open: Option<u64>, f_confirm: Option<u64>,
+    /// every main_if change the owner saw during the trade: (frames since the pick, main_if), for the RATE line
+    trace: Vec<(u64, Option<u16>)>,
+    /// bumped at every pick: a partner re-picked before it saw the last turn end starts its turn afresh
+    pub pick_id: u64,
+    /// the owner's message seq at the pick: "Accepted trade." after it is the server's word that the trade completed
+    msg_pick: u64,
+    /// TEMP debug (2026-11-17): the owner's view each think of the current trade, logged on done/fail
+    dbg: Vec<String>, dbg_seq: u64,
     /// trades done, and items moved
     pub done: u64, pub moved: u64,
     /// per-trade ticks, newest last: (partner, items, total ticks)
@@ -88,10 +96,20 @@ pub struct DeskCtl {
     /// offer-X pressed: (the count-dialog seq at that moment, the amount to answer)
     x: Option<(u64, u32)>,
     req_seq: u64,
-    turn: bool,
+    /// the desk's pick_id of our current turn (partner side)
+    turn: Option<u64>,
+    /// owner: the frame the window's "Trading With" name first disagreed with our partner (the text arrives a frame
+    /// after the window opens: the first frame still names the last trade's partner)
+    mismatch_since: Option<u64>,
+    /// TEMP live debug: the last logged view
+    dbg_last: Option<String>,
 }
 
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }
+
+/// trademain's "Trading With: <name>" (the window says who the trade is with; it outlives the screen gap)
+const COM_TRADE_OTHERPLAYER: u16 = 3417;
+fn window_partner(w: &World) -> Option<String> { w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string())) }
 
 fn near(l: &Live, spec: &DeskSpec) -> bool {
     l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
@@ -149,17 +167,68 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let mut s = sh.lock().unwrap();
     // the desk with a partner, else pick the next partner from the first desk (in priority order) that has one here
     let mut active = specs.iter().find(|spec| s.desks.get(spec.name).is_some_and(|d| d.current.is_some())).copied();
-    if active.is_none() && !in_trade(w) {
+    // Believe the window (as the legacy Quartermaster desk does): an open trade whose partner isn't the current one
+    // is a turn that ended while its window was still opening (a 12 s timeout on a thief walking in from its mark).
+    // Unowned, its confirm screen sat 20 s until a watchdog closed it, and the desk picked the next partner into it
+    // (2026-11-17, the coin desks). Adopt the window's partner if it's in one of our lines; close a stranger's window.
+    // (only once the name has disagreed for 3 frames: on a window's first frame the text is still the last trade's,
+    // and acting on that closed 238 fresh windows in 7 minutes as "strangers", 2026-11-17)
+    if !in_trade(w) { ctl.mismatch_since = None; }
+    if in_trade(w) {
+        if let Some(who) = window_partner(w) {
+            let is = |n: &str| n.eq_ignore_ascii_case(&who);
+            let cur_ok = active.is_some_and(|sp| s.desks.get(sp.name).and_then(|d| d.current.as_deref()).is_some_and(is));
+            if cur_ok { ctl.mismatch_since = None; }
+            let settled = !cur_ok && w.frames.saturating_sub(*ctl.mismatch_since.get_or_insert(w.frames)) >= 3;
+            if settled {
+                let found = specs.iter().copied().find(|sp| s.desks.get(sp.name).is_some_and(|d| d.queue.iter().any(|n| is(n)) || d.current.as_deref().is_some_and(is)));
+                let name = found.and_then(|sp| s.desks.get(sp.name).and_then(|d| d.queue.iter().chain(d.current.iter()).find(|n| is(n)).cloned()));
+                let load = match (found, &name) { (Some(sp), Some(n)) => load_for(&s, sp, n), _ => None };
+                match (found, name, load) {
+                    (Some(sp), Some(n), Some(load)) => {
+                        let was = active.and_then(|a| s.desks.get(a.name).and_then(|d| d.current.clone()));
+                        for other in specs { if let Some(d) = s.desks.get_mut(other.name) { if let Some(c) = d.current.take() { if !is(&c) { d.queue.push_front(c); } } } }
+                        // what we hold of the load, counting what's already in our offer (it's ours until the trade completes)
+                        let before: Vec<u32> = load.iter().map(|(o, _)| w.inv.count(*o) + w.trade_mine.count(*o)).collect();
+                        let d = state(&mut s, sp);
+                        d.queue.retain(|q| !is(q));
+                        d.current = Some(n.clone()); d.load = load; d.before = before; d.picked = Some(Instant::now()); d.progress = d.picked;
+                        d.was_open = true; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = Some(w.frames); d.f_confirm = None;
+                        d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq.saturating_sub(1); d.dbg.clear(); d.dbg_seq = w.msg_seq;
+                        *ctl = DeskCtl { seen: Some(Instant::now()), ..Default::default() };
+                        s.event(format!("desk {}: the open window is with {n}, not {was:?}; following the window", sp.name));
+                        active = Some(sp);
+                    }
+                    _ => {
+                        s.event(format!("desk: a trade window with {who} no line of ours holds; closing it"));
+                        drop(s); out.close_modal(); return false;
+                    }
+                }
+            }
+        }
+    }
+    // (never pick in the gap between the two trade screens: main_if is None there for a frame, mid-trade)
+    let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+    if active.is_none() && !in_trade(w) && !gap {
         'pick: for spec in specs {
             loop {
                 let Some(n) = state(&mut s, spec).queue.pop_front() else { break };
                 if state(&mut s, spec).benched.get(&n).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue; }
                 if !s.live.get(&n).is_some_and(|l| near(l, spec)) { continue; } // walked off: it requeues when back
-                let Some(load) = load_for(&s, spec, &n) else { continue };
+                let Some(mut load) = load_for(&s, spec, &n) else { continue };
+                // what the owner gives can't exceed what it really holds: load_for sizes from Live, which can trail
+                // World (a stale bigger count made offer() give everything, the delta never reached the load, and a
+                // completed trade counted as failed: rsarmy-3f's review, 2026-11-17)
+                if spec.flow == Flow::ToPartner {
+                    for (o, c) in load.iter_mut() { if *c > 0 { *c = (*c).min(w.inv.count(*o)); } }
+                    if load.iter().any(|(o, c)| *c == 0 && w.inv.count(*o) == 0) { continue; }
+                }
                 let before = counts(w, &load);
                 let d = state(&mut s, spec);
                 d.current = Some(n); d.load = load; d.before = before; d.picked = Some(Instant::now()); d.progress = d.picked;
                 d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None;
+                // a request heard before this pick is not this turn's (answering it would be a second op)
+                d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq; d.dbg.clear(); d.dbg_seq = w.msg_seq;
                 *ctl = DeskCtl::default();
                 active = Some(*spec);
                 break 'pick;
@@ -173,21 +242,43 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     // success: the load moved
     let now_c = counts(w, &d.load);
     let moved: u32 = d.load.iter().zip(now_c.iter().zip(&d.before)).map(|((_, _), (n, b))| n.abs_diff(*b)).sum();
-    let done = !open && d.load.iter().zip(now_c.iter().zip(&d.before)).all(|((_, want), (n, b))| match spec.flow {
+    // TEMP debug: what the owner sees each think (interfaces, the load's counts, new messages)
+    let live_ev: Option<String> = {
+        let msgs: Vec<String> = w.recent.iter().filter(|(q, _)| *q > d.dbg_seq).map(|(_, m)| m.clone()).collect();
+        d.dbg_seq = w.msg_seq;
+        let line = format!("f{} main {:?} side {:?} chat {:?} inv {:?} mine {:?} other {:?}{}", w.frames.saturating_sub(d.f_pick), w.main_if, w.side_if, w.chat, now_c,
+            d.load.iter().map(|(o, _)| w.trade_mine.count(*o)).collect::<Vec<_>>(), d.load.iter().map(|(o, _)| w.trade_other.count(*o)).collect::<Vec<_>>(),
+            if msgs.is_empty() { String::new() } else { format!(" msgs {msgs:?}") });
+        if d.dbg.last().is_none_or(|l| l.split_once(' ').map(|x| x.1) != line.split_once(' ').map(|x| x.1)) && d.dbg.len() < 30 {
+            d.dbg.push(line.clone());
+            // TEMP live: every change of the owner's view, as it happens, with the window's partner text
+            Some(format!("desk {} live {owner}→{partner}: {line} window {:?}", spec.name, window_partner(w)))
+        } else { None }
+    };
+    if let Some(e) = live_ev { s.event(e); }
+    let d = state(&mut s, spec);
+    // done = the load moved AND the server said "Accepted trade." since the pick: a declined trade's window closes a
+    // tick before the offered items come back, and the delta alone read that gap as a success (2026-11-17: a buyer
+    // "paid" 8 times, and the returned coins then booked as a deposit on the next pick)
+    let accepted = w.msg_since(d.msg_pick, "Accepted trade");
+    let done = !open && accepted && d.load.iter().zip(now_c.iter().zip(&d.before)).all(|((_, want), (n, b))| match spec.flow {
         Flow::ToOwner => if *want == 0 { n > b } else { *n >= b + want },
         Flow::ToPartner => if *want == 0 { *n == 0 && *b > 0 } else { n + want <= *b },
     });
     if done {
         let f = w.frames;
         let step = |x: Option<u64>, from: u64| x.map(|v| format!("{}t", v.saturating_sub(from))).unwrap_or_else(|| "-".into());
-        let line = format!("RATE desk {} {owner} ↔ {partner}: {moved} items · answer {} · open {} · confirm {} · done {} · trade {}t",
+        let trace: Vec<String> = d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect();
+        let line = format!("RATE desk {} {owner} ↔ {partner}: {moved} items · answer {} · open {} · confirm {} · done {} · trade {}t [{}]",
             spec.name, step(d.f_req, d.f_pick), step(d.f_open, d.f_req.unwrap_or(d.f_pick)), step(d.f_confirm, d.f_open.unwrap_or(d.f_pick)),
-            step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick));
+            step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick), trace.join(" "));
         d.done += 1; d.moved += moved as u64; d.fails_row = 0; d.partner_fails.remove(&partner);
         d.rates.push_back((partner.clone(), moved, f.saturating_sub(d.f_pick))); if d.rates.len() > 100 { d.rates.pop_front(); }
         d.current = None; d.load.clear();
+        let dbg = std::mem::take(&mut d.dbg);
         *ctl = DeskCtl::default();
         s.event(line);
+        if spec.name != "qm_iron" || d_dbg_all() { for l in dbg { s.event(format!("desk {} dbg {partner}: {l}", spec.name)); } }
         return false;
     }
     // a window with this partner closed without the load: give the inventory 2 s to catch up, then it failed
@@ -203,8 +294,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
             else { d.queue.push_back(partner.clone()); }
             if desk_fails >= 5 { d.fails_row = 0; d.queue.clear(); }
+            let dbg = std::mem::take(&mut state(&mut s, spec).dbg);
             s.event(format!("desk {}: trade with {partner} closed without the load ({pf} in a row{}{})", spec.name,
                 if pf >= 3 { "; benched 60 s" } else { "" }, if desk_fails >= 5 { "; 5 desk-wide: desk reset" } else { "" }));
+            for l in dbg { s.event(format!("desk {} dbg {partner}: {l}", spec.name)); }
             *ctl = DeskCtl::default();
             return false;
         }
@@ -222,13 +315,17 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         *ctl = DeskCtl::default();
         return false;
     }
-    // the partner left (offline, walked off) and no window: next
-    if !open && !s.live.get(&partner).is_some_and(|l| near(l, spec)) { state(&mut s, spec).current = None; return false; }
+    // the partner left (offline, walked off) and no window: next. Never in the gap between the two trade screens
+    // (main_if is None for a frame there): ending the turn there left a trade at its confirm screen that no turn
+    // owned, and it sat 20 s until a watchdog closed it (2026-11-17, the coin desks)
+    let in_gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+    if !open && !in_gap && !s.live.get(&partner).is_some_and(|l| near(l, spec)) { state(&mut s, spec).current = None; return false; }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let d = state(&mut s, spec);
-    let req = d.req.clone();
+    let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
     let load = d.load.clone();
     if open && d.f_open.is_none() { d.f_open = Some(w.frames); }
+    if d.trace.last().is_none_or(|(_, m)| *m != w.main_if) && d.trace.len() < 12 { let f = w.frames.saturating_sub(d.f_pick); d.trace.push((f, w.main_if)); }
     if w.main_if == Some(IF_TRADECONFIRM) && d.f_confirm.is_none() { d.f_confirm = Some(w.frames); }
     drop(s);
     if open { ctl.seen = Some(Instant::now()); }
@@ -241,9 +338,11 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 Flow::ToOwner => other_has(w, &load) && w.trade_mine.used() == 0,
             };
             // (any offer change resets both accepts: re-accept every 3 s while the window is up)
-            if ready && ctl.acc_main.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADEMAIN_ACCEPT); ctl.acc_main = Some(Instant::now()); }
+            if ready && ctl.acc_main.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADEMAIN_ACCEPT); ctl.acc_main = Some(Instant::now());
+                sh.lock().unwrap().event(format!("desk {} live {owner} ACCEPT main (partner {partner})", spec.name)); }
         }
-        Some(IF_TRADECONFIRM) => { if ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now()); } }
+        Some(IF_TRADECONFIRM) => { if ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now());
+            sh.lock().unwrap().event(format!("desk {} live {owner} ACCEPT confirm (partner {partner})", spec.name)); } }
         _ => {
             ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None;
             let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
@@ -258,22 +357,34 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     true
 }
 
+/// TEMP debug: log every desk's per-think trace (not just the coin desks)
+fn d_dbg_all() -> bool { true }
+
 fn d_holds(l: &Live, load: &Load) -> bool { load.iter().any(|(o, _)| l.inv.iter().any(|(x, n)| x == o && *n > 0)) }
 
 /// A partner's think at the desk spot: join the line, and on its turn ask once, then give (`Flow::ToOwner`: offer the
 /// load) or take (`Flow::ToPartner`: accept once the owner's offer shows the load) and confirm.
 /// `owner` is the desk's owner (resolved by the caller). Returns whether we're in line.
 pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) -> bool {
-    let owner_pid = {
+    let (owner_pid, pick) = {
         let mut s = sh.lock().unwrap();
         let d = state(&mut s, spec);
         if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) { d.queue.push_back(name.to_string()); }
-        if d.current.as_deref() != Some(name) { ctl.turn = false; return true; }
-        s.live.get(owner).and_then(|l| l.pid)
+        if d.current.as_deref() != Some(name) { ctl.turn = None; return true; }
+        let pick = d.pick_id;
+        (s.live.get(owner).and_then(|l| l.pid), pick)
     };
     let Some(pid) = owner_pid else { return true };
-    // our turn: ask right away
-    if !ctl.turn { *ctl = DeskCtl { turn: true, seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
+    // TEMP live: the partner's view on every change
+    {
+        let sig = format!("main {:?} chat {:?} mine {} other {} req {:?}", w.main_if, w.chat, w.trade_mine.used(), w.trade_other.used(), ctl.requested.map(|t| t.elapsed().as_millis()));
+        if ctl.dbg_last.as_deref() != Some(sig.split(" req ").next().unwrap_or("")) {
+            ctl.dbg_last = Some(sig.split(" req ").next().unwrap_or("").to_string());
+            sh.lock().unwrap().event(format!("desk {} live partner {name}: f{} {sig} pos {:?}", spec.name, w.frames, w.pos()));
+        }
+    }
+    // our turn (a new pick, even if we never saw the last one end): ask right away
+    if ctl.turn != Some(pick) { *ctl = DeskCtl { turn: Some(pick), seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
     if in_trade(w) { ctl.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
@@ -317,6 +428,8 @@ mod tests {
         Arc::new(Mutex::new(s))
     }
     fn owner_world(n: u32) -> World { let mut w = World::default(); w.me.pos = Some((3200, 3200, 0)); w.inv.slots = vec![Some((441, n))]; w }
+    /// the owner after the server's "Accepted trade." (the only proof a trade completed)
+    fn accepted(n: u32) -> World { let mut w = owner_world(n); w.msg_seq = 1; w.recent.push_back((1, "Accepted trade.".into())); w }
     fn give300(_: &Shared, _: &DeskSpec, _: &str) -> Option<Load> { Some(vec![(441, 300)]) }
 
     /// the owner picks a queued partner standing at the desk, and the trade is done only when the load left it
@@ -329,10 +442,40 @@ mod tests {
         assert_eq!(current(&sh, &sp).as_deref(), Some("P"));
         // the window closed but nothing moved: not done (a failure once 2 s pass)
         assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
-        // 300 notes left us: done
-        assert!(!owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
+        // 300 notes gone but no "Accepted trade." (a declined trade's items come back a tick late): not done
+        assert!(owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
+        // 300 notes left us and the server accepted the trade: done
+        assert!(!owner_tick("Q", &[&sp], &accepted(200), &mut out, &sh, &mut ctl, &give300));
         let s = sh.lock().unwrap(); let d = &s.desks["test"];
         assert!(d.current.is_none()); assert_eq!((d.done, d.moved), (1, 300));
+    }
+
+    /// review #1: the load asks for more than the owner holds (Live was stale): clamped at the pick, and moving
+    /// everything it really held completes the trade
+    #[test]
+    fn load_clamped_to_holdings() {
+        let (sp, sh) = (spec(Flow::ToPartner), shared((3201, 3200)));
+        sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
+        assert_eq!(sh.lock().unwrap().desks["test"].load, vec![(441, 200)]);
+        assert!(!owner_tick("Q", &[&sp], &accepted(0), &mut out, &sh, &mut ctl, &give300));
+        assert_eq!(sh.lock().unwrap().desks["test"].done, 1);
+    }
+
+    /// review #2: a request heard before the pick is not answered (it would be a second op)
+    #[test]
+    fn stale_request_not_answered() {
+        let (sp, sh) = (spec(Flow::ToPartner), shared((3201, 3200)));
+        heard_request(&sh, &[&sp], "P", 0);
+        sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
+        assert!(out.buf.is_empty(), "answered a request from before the pick");
+        // a fresh request after the pick is answered once
+        heard_request(&sh, &[&sp], "P", 1);
+        assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
+        assert!(!out.buf.is_empty());
     }
 
     /// a partner away from the desk is not picked
@@ -353,7 +496,35 @@ mod tests {
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
         let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(441, 0)]) };
         assert!(owner_tick("Q", &[&sp], &owner_world(10), &mut out, &sh, &mut ctl, &any));
-        assert!(!owner_tick("Q", &[&sp], &owner_world(60), &mut out, &sh, &mut ctl, &any));
+        assert!(owner_tick("Q", &[&sp], &owner_world(60), &mut out, &sh, &mut ctl, &any), "coins came back from a declined trade: not a deposit");
+        assert!(!owner_tick("Q", &[&sp], &accepted(60), &mut out, &sh, &mut ctl, &any));
         assert_eq!(sh.lock().unwrap().desks["test"].moved, 50);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    /// believe the window: an open trade with a queued partner who isn't current is adopted (its turn timed out while
+    /// the window was opening); the old current goes back in line
+    #[test]
+    fn adopts_the_window_partner() {
+        let sp = DeskSpec { name: "test", flow: Flow::ToOwner, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always };
+        let mut s = Shared::default();
+        for n in ["P", "V"] { s.live.insert(n.into(), Live { online: true, pos: Some((3201, 3200, 0)), pid: Some(7), ..Default::default() }); }
+        let d = s.desks.entry("test").or_default(); d.current = Some("P".into()); d.queue.push_back("V".into());
+        let sh = Arc::new(Mutex::new(s));
+        let mut w = World::default(); w.me.pos = Some((3200, 3200, 0)); w.inv.slots = vec![Some((995, 10))];
+        w.main_if = Some(IF_TRADECONFIRM); w.texts.insert(COM_TRADE_OTHERPLAYER, "Trading With: V".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(995, 0)]) };
+        // the first frame: the name may be the last trade's (the text trails the window): nothing yet
+        assert!(owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
+        assert_eq!(sh.lock().unwrap().desks["test"].current.as_deref(), Some("P"));
+        // still "V" 3 frames on: believe it
+        w.frames = 3;
+        assert!(owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
+        let s = sh.lock().unwrap(); let d = &s.desks["test"];
+        assert_eq!(d.current.as_deref(), Some("V")); assert!(d.queue.iter().any(|n| n == "P"));
     }
 }
