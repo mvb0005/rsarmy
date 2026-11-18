@@ -75,8 +75,9 @@ async fn main() -> Result<()> {
         if *settle.get_or_insert_with(|| Instant::now() + Duration::from_secs(2)) > Instant::now() { continue; }
         if Instant::now() >= next_status {
             next_status = Instant::now() + Duration::from_secs(10);
-            println!("{user}: {:?} tut={} colours={} quest_com={:?} exec={}", w.pos(), w.tutorial, w.if_colours.len(),
-                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe());
+            let near: Vec<(u16, i32, i32)> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).map(|n| (n.ntype, n.x, n.z)).collect();
+            println!("{user}: {:?} hp={} near={:?} colour={:?} exec={} · last msg {:?}", w.pos(), w.level(3), near,
+                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), w.recent.back().map(|m| &m.1));
         }
         let before = ss.out.buf.len();
         if exec.busy() {

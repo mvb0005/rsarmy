@@ -110,8 +110,37 @@ pub enum Do {
     Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
     /// pick up a ground spawn of `obj` at one of `spots` (level 0); the bot waits at the first for a respawn
     Take { obj: u16, spots: &'static [(i32, i32)] },
+    // added for haunted
+    /// pick up the ground spawn of `obj` at (level, x, z), any floor; wait beside it for the respawn
+    TakeAt { obj: u16, at: (u8, i32, i32) },
+    // added for haunted
+    /// stand within `r` of `at`, use held `obj` on loc `loc` at (x, z); finished by `done`
+    UseOnLoc { obj: u16, loc: u16, x: i32, z: i32, at: (u8, i32, i32), r: i32, done: Done },
+    // added for haunted
+    /// use held `obj` on held `onto` (combine two items); finished by `done`
+    UseOnHeld { obj: u16, onto: u16, done: Done },
+    // added for haunted
+    /// stand within `r` of `at`, then operate locs in order (levers, doors, ladders, searches), each finished by its `done`
+    Locs { at: (u8, i32, i32), r: i32, steps: &'static [LocOp] },
     Done,
 }
+
+// added for haunted
+/// What finishes a step (a const-friendly `exec::Cond`)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
+    /// a chat opens (a search that talks: `~chatplayer`): `Do::Locs` then clicks it through
+    Chat }
+impl Done {
+    pub fn cond(self) -> Cond {
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen }
+    }
+}
+
+// added for haunted
+/// one loc operation of a `Do::Locs` sequence
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocOp { pub loc: u16, pub x: i32, pub z: i32, pub op: u8, pub done: Done }
 
 pub struct Quest {
     /// the quest-list component name (key in quests.json)
@@ -121,8 +150,9 @@ pub struct Quest {
 }
 
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
+pub mod haunted;
 pub mod romeojuliet;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST];
+pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, haunted::QUEST];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
@@ -185,6 +215,31 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             let (x, z) = spots[0];
             let Some(mut v) = go(run, w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
             if v.is_empty() { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
+            Plan::Act(v)
+        }
+        // added for haunted
+        Do::TakeAt { obj, at } => {
+            // onto the item (≤ 1): a spawn behind an npc in a 1-tile corridor (the closet skeleton) is "I can't reach that!"
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to {obj} at {at:?}", q.title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            if w.objs.get(&(at.1, at.2)).is_some_and(|s| s.iter().any(|(o, _)| *o == obj)) { v.push(Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 }); }
+            else { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
+            Plan::Act(v)
+        }
+        Do::UseOnLoc { obj, loc, x, z, at, r, done } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 });
+            Plan::Act(v)
+        }
+        Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
+        Do::Locs { at, r, steps } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
+            // a teleport first: the next think (re-reading the journal) runs the sequence from there
+            if !v.is_empty() { return Plan::Act(v); }
+            for s in steps.iter() {
+                v.push(Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 });
+                if s.done == Done::Chat { v.push(Action::Dialog { choices: vec![], until: Cond::Lacks(u16::MAX), timeout: 30 }); }
+            }
             Plan::Act(v)
         }
     }
