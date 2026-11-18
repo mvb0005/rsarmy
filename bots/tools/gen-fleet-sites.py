@@ -221,6 +221,9 @@ for s in sites:
     routes[f"f_tower_to_{s['name']}"] = [0, list(TOWER), s['center']]
     routes[f"f_doric_to_{s['name']}"] = [0, list(DORIC), s['center']]
     routes[f"f_spawn_to_{s['name']}"] = [0, list(SPAWN), s['center']]
+    # and a way out: every route above ends at the site, so a bot leaving a site no other route passes (oak_varrock,
+    # 2026-11-17: 5 bots held there, "no route") had no edge to join. One exit to the spawn hub connects it to everything.
+    routes[f"f_{s['name']}_to_spawn"] = [0, s['center'], list(SPAWN)]
 # re-tooling (a death keeps only 3 items, so nets/axes/pickaxes get lost): coins from the Draynor bank (the tutorial
 # leaves 25), a net at Gerrant's (Port Sarim), an axe or pickaxe at Bob's (Lumbridge). fleet.rs: retool()
 DBANK, GERRANT, BOB = (3092, 3243), (3014, 3225), (3231, 3205)

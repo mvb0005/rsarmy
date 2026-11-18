@@ -132,6 +132,17 @@
     3336
    ]
   ],
+  "f_wc_draynor_manor_to_spawn": [
+   0,
+   [
+    3095,
+    3336
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_wc_draynor_manor_2": [
    0,
    [
@@ -163,6 +174,17 @@
    [
     3095,
     3383
+   ]
+  ],
+  "f_wc_draynor_manor_2_to_spawn": [
+   0,
+   [
+    3095,
+    3383
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_wc_cooks_guild": [
@@ -198,6 +220,17 @@
     3400
    ]
   ],
+  "f_wc_cooks_guild_to_spawn": [
+   0,
+   [
+    3142,
+    3400
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_wc_varrock": [
    0,
    [
@@ -229,6 +262,17 @@
    [
     3276,
     3449
+   ]
+  ],
+  "f_wc_varrock_to_spawn": [
+   0,
+   [
+    3276,
+    3449
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_wc_rimmington": [
@@ -264,6 +308,17 @@
     3206
    ]
   ],
+  "f_wc_rimmington_to_spawn": [
+   0,
+   [
+    2986,
+    3206
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_wc_draynor_manor_3": [
    0,
    [
@@ -295,6 +350,17 @@
    [
     3048,
     3320
+   ]
+  ],
+  "f_wc_draynor_manor_3_to_spawn": [
+   0,
+   [
+    3048,
+    3320
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_wc_market": [
@@ -330,6 +396,17 @@
     3273
    ]
   ],
+  "f_wc_market_to_spawn": [
+   0,
+   [
+    3044,
+    3273
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_wc_varrock_2": [
    0,
    [
@@ -361,6 +438,17 @@
    [
     3212,
     3448
+   ]
+  ],
+  "f_wc_varrock_2_to_spawn": [
+   0,
+   [
+    3212,
+    3448
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_oak_dig_site": [
@@ -396,6 +484,17 @@
     3432
    ]
   ],
+  "f_oak_dig_site_to_spawn": [
+   0,
+   [
+    3307,
+    3432
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_oak_rimmington": [
    0,
    [
@@ -427,6 +526,17 @@
    [
     2982,
     3204
+   ]
+  ],
+  "f_oak_rimmington_to_spawn": [
+   0,
+   [
+    2982,
+    3204
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_oak_varrock": [
@@ -462,6 +572,17 @@
     3467
    ]
   ],
+  "f_oak_varrock_to_spawn": [
+   0,
+   [
+    3176,
+    3467
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_willow_rimmington": [
    0,
    [
@@ -493,6 +614,17 @@
    [
     2966,
     3192
+   ]
+  ],
+  "f_willow_rimmington_to_spawn": [
+   0,
+   [
+    2966,
+    3192
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_willow_market": [
@@ -528,6 +660,17 @@
     3252
    ]
   ],
+  "f_willow_market_to_spawn": [
+   0,
+   [
+    3060,
+    3252
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_willow_draynor_village": [
    0,
    [
@@ -559,6 +702,17 @@
    [
     3165,
     3270
+   ]
+  ],
+  "f_willow_draynor_village_to_spawn": [
+   0,
+   [
+    3165,
+    3270
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_mine_exam_centre": [
@@ -594,6 +748,17 @@
     3364
    ]
   ],
+  "f_mine_exam_centre_to_spawn": [
+   0,
+   [
+    3286,
+    3364
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_iron_zoo": [
    0,
    [
@@ -625,6 +790,17 @@
    [
     2595,
     3234
+   ]
+  ],
+  "f_iron_zoo_to_spawn": [
+   0,
+   [
+    2595,
+    3234
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_iron_fight_arena": [
@@ -660,6 +836,17 @@
     3144
    ]
   ],
+  "f_iron_fight_arena_to_spawn": [
+   0,
+   [
+    2629,
+    3144
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_iron_exam_centre": [
    0,
    [
@@ -691,6 +878,17 @@
    [
     3286,
     3369
+   ]
+  ],
+  "f_iron_exam_centre_to_spawn": [
+   0,
+   [
+    3286,
+    3369
+   ],
+   [
+    3222,
+    3222
    ]
   ],
   "f_tower_to_iron_rimmington": [
@@ -726,6 +924,17 @@
     3238
    ]
   ],
+  "f_iron_rimmington_to_spawn": [
+   0,
+   [
+    2973,
+    3238
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_fish_rimmington": [
    0,
    [
@@ -759,6 +968,17 @@
     3168
    ]
   ],
+  "f_fish_rimmington_to_spawn": [
+   0,
+   [
+    2991,
+    3168
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_thieve_lumbridge": [
    0,
    [
@@ -789,6 +1009,17 @@
    ],
    [
     3226,
+    3222
+   ]
+  ],
+  "f_thieve_lumbridge_to_spawn": [
+   0,
+   [
+    3226,
+    3222
+   ],
+   [
+    3222,
     3222
    ]
   ],

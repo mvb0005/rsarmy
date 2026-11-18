@@ -177,7 +177,12 @@ fn site_load(s: &Shared, site: &str, except: &str) -> usize {
 /// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
 /// evenly instead of 35 bots queueing on 8 trees (2026-11-17 audit).
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
-    sites().sites.iter().filter(|x| skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name))
+    // a hub site (west of White Wolf Mountain) takes two boat fares to reach: not for a bot without 60 coins, unless it's
+    // out west already (2026-11-17: Diggers with 0 coins were dealt the Ardougne iron and could only hold)
+    let l = s.live.get(name);
+    let west = l.and_then(|l| l.pos).is_some_and(|p| p.0 < 2800);
+    let fare = l.is_some_and(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum::<u32>() >= 60);
+    sites().sites.iter().filter(|x| skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && (x.hub.is_none() || fare || west))
         .min_by_key(|x| { let l = site_load(s, &x.name, name); (l >= x.cap, std::cmp::Reverse(x.min), l * 1000 / x.cap.max(1), x.name.clone()) })
         .cloned()
 }
@@ -474,7 +479,14 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let mut probe = World::default(); probe.me.pos = Some((sites().spawn[0], sites().spawn[1], 0)); probe.inv.slots = vec![Some((COINS, 1000))];
             crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some()
         };
-        if (hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what))) && !from_spawn() {
+        let worker = hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what));
+        // dealt a hub site without the boat fares: take another site (best_site won't deal it again while we're broke)
+        if worker && m.site.as_deref().and_then(|n| sites().site(n)).is_some_and(|st| st.hub.is_some()) && w.inv.count(COINS) < 60 && w.pos().is_some_and(|p| p.0 >= 2800) {
+            s.event(format!("{}: no boat fare (60 coins) for {}; another site", m.name, m.site.clone().unwrap_or_default()));
+            assign_job(&mut s, &m.name);
+            return vec![];
+        }
+        if worker && !from_spawn() {
             let what = m.site.as_deref().unwrap_or(what);
             let first = !site_unreachable(what);
             { let mut u = UNREACHABLE.lock().unwrap(); u.retain(|(_, t)| t.elapsed() < Duration::from_secs(3600)); if first { u.push((what.to_string(), Instant::now())); } }
