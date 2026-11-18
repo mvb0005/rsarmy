@@ -19,7 +19,9 @@ pub const AT_AERECK: (u8, i32, i32) = (0, 3243, 3207);
 /// his map spawn (maps/m50_49.jm2 NPC 35,17): the old (3147,3176) was open swamp water, no arrival tile (rsarmy-4c, 2026-11-18)
 pub const AT_URHNEY: (u8, i32, i32) = (0, 3235, 3153);
 pub const AT_GHOST: (u8, i32, i32) = (0, 3249, 3192);
-pub const AT_SKULL: (u8, i32, i32) = (0, 3120, 9565);
+/// the skull's map spawn (maps/m48_149.jm2 OBJ 48,31); the old 3120,9565 was 2 tiles off, so the respawn wait never saw
+/// a stack there and Kit Steel waited out the 45 min stage limit (2026-11-18)
+pub const AT_SKULL: (u8, i32, i32) = (0, 3120, 9567);
 
 /// Stages (quests.json index): this journal has a leading "always" branch (the heading), so the progress varp is one
 /// behind: 0/1 not started (0 = the red quest list without a journal read), 2 started (find Urhney), 3 spoken to
@@ -48,6 +50,10 @@ fn step(stage: usize, w: &World) -> Do {
         }
         4 => Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL },
         5 => {
+            // banked by another quest's bank-first rule: the spawn then says "You already have the Ghost's skull" forever
+            if !w.has(GHOST_SKULL) && w.bank_seen && w.bank.count(GHOST_SKULL) > 0 {
+                return Do::Withdraw { obj: GHOST_SKULL, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR };
+            }
             if !w.has(GHOST_SKULL) { return Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL }; }
             Do::Chain(&[
                 Link::OpLoc { loc: SHUT_GHOST_COFFIN, op: 1, at: AT_GHOST, until: Until::Msg("open the coffin") },

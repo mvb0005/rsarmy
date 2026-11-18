@@ -64,6 +64,9 @@ pub struct Transport {
     pub coins: u32,
 }
 
+/// Hitpoints level below which a bot is fragile (danger cost, no-go boxes, risk cap)
+pub const FRAGILE_HP: u8 = 25;
+
 /// What a bot can use (from its World): checked against transport requirements, and hashed into the cache key.
 #[derive(Clone, Debug, Default)]
 pub struct Caps {
@@ -95,9 +98,13 @@ impl Caps {
         for (o, n) in w.inv.slots.iter().flatten() { *items.entry(*o).or_default() += *n; }
         let levels = w.stats.iter().map(|(s, (_, l))| (*s, *l)).collect();
         let varps = w.varps.clone();
-        let combat = w.level(0).max(w.level(2)).max(w.level(1));
+        // fragile = few hitpoints (user, 2026-11-18): a bot with FRAGILE_HP or more survives running past hostiles (dark
+        // wizards, palace guards), whatever its attack level. The old rule (combat < 40) kept the combat family (hp 29-38,
+        // combat ~30-37) out of the Varrock palace and away from Captain Rovin: Demon Slayer couldn't be walked.
         // WEBWALK_STURDY=1 (tests: A/B against the old routes on the same paths) ignores the danger layer
-        let fragile = combat < 40 && std::env::var("WEBWALK_STURDY").is_err();
+        // the BASE hitpoints level: the current one drops with every hit, and a Steel knocked to 22 hp mid-trip turned
+        // fragile and lost its route home (The Knight's Sword, Catherby, 2026-11-18)
+        let fragile = crate::duel::base_level(w.xp(3)) < FRAGILE_HP && std::env::var("WEBWALK_STURDY").is_err();
         Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, fast: false }
     }
 }
@@ -114,8 +121,11 @@ pub struct Danger {
 /// No-go boxes for low-level bots (copied from gen-routes.mts AVOID, with its sources): dark wizards south of Varrock,
 /// highwaymen on the tower → air ruins road, Al Kharid mine scorpions, giant spiders, dark/brown bears, the aggressive
 /// black knights, and the whole wilderness (z ≥ 3520 on the surface: no route crosses the ditch).
+/// The brown bear (3230,3500) is penned in a pit (x 3225-3234, z 3498-3505; every other tile of its old 29×29 box is
+/// reachable from it only by a ladder), so its box is the pit ±1. The old box covered the Varrock palace kitchen and
+/// made Demon Slayer unwalkable for fragile bots (2026-11-18).
 pub const AVOID: [(i32, i32, i32, i32); 8] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
-    (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3216, 3486, 3244, 3514), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967)];
+    (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3224, 3497, 3235, 3506), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967)];
 
 impl Danger {
     pub fn load(path: &Path) -> Danger {
@@ -164,6 +174,8 @@ pub struct Graph {
     pub danger: Danger,
     /// the export this graph came from (meta.json: engine/content SHAs, generated time)
     pub version: String,
+    /// interactive locs (locs.json): (level, x, z) → [(id, width, length, angle, shape, forceapproach)]
+    pub locs: HashMap<(u8, i32, i32), Vec<(u16, i32, i32, i32, i32, i32)>>,
 }
 
 /// The map with some doors open (their bits removed): what the server sees once the bot has opened them.
@@ -280,7 +292,13 @@ impl Graph {
         let prices = tj["prices"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_u64()? as u32))).collect()).unwrap_or_default();
         let danger_path = dir.join("../danger.json");
         let danger = Danger::load(&danger_path);
-        let g = Graph { map, doors, door_mask, door_at, bits_of, added_of, transports, from_index, anywhere, prices, danger, version };
+        // locs.json (gen-webwalk v5): absent in older exports, then loc steps travel near the tile as before
+        let mut locs: HashMap<(u8, i32, i32), Vec<(u16, i32, i32, i32, i32, i32)>> = HashMap::new();
+        if let Ok(t) = std::fs::read_to_string(dir.join("locs.json")) {
+            let v: Vec<[i32; 9]> = serde_json::from_str(&t).unwrap_or_default();
+            for [id, l, x, z, w, h, a, s, fa] in v { locs.entry((l as u8, x, z)).or_default().push((id as u16, w, h, a, s, fa)); }
+        }
+        let g = Graph { map, doors, door_mask, door_at, bits_of, added_of, transports, from_index, anywhere, prices, danger, version, locs };
         eprintln!("[webwalk] graph {} loaded in {:.2} s: {} zones, {} doors, {} transports", g.version, t0.elapsed().as_secs_f32(), g.map.zones, g.doors.len(), g.transports.len());
         Ok(g)
     }
@@ -292,6 +310,12 @@ impl Graph {
     /// would door `d`, once open, stand on this tile (so a bot can't wait there for it)?
     pub fn blocked_when_open(&self, d: u32, level: u8, x: i32, z: i32) -> bool { self.door_added(d, level, x, z) & 0x700 != 0 }
     /// in-place doors whose bits touch any of these tiles
+    /// Where loc `id` at (level, x, z) can be operated from: the engine's reachedLoc (size, rotation, shape,
+    /// forceapproach) as a travel goal. None = not an interactive loc we know of there.
+    pub fn loc_goal(&self, id: u16, level: u8, x: i32, z: i32) -> Option<super::render::Goal> {
+        let &(_, w, h, angle, shape, fa) = self.locs.get(&(level, x, z))?.iter().find(|e| e.0 == id)?;
+        Some(super::render::Goal::Loc { level, x, z, w, h, angle, shape, block_access: fa })
+    }
     pub fn doors_near(&self, level: u8, tiles: &[(i32, i32)]) -> Vec<u32> {
         let mut v: Vec<u32> = tiles.iter().filter_map(|(x, z)| self.door_at.get(&(level, *x, *z))).flatten().copied().collect();
         v.sort();

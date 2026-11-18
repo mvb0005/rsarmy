@@ -39,6 +39,8 @@ pub enum Cond {
     NpcGone(u16, i32, i32, i32),
     /// the npc with this index is gone from view (killed, or wandered off)
     NpcIdGone(u16),
+    /// our tile is outside this box (x0..=x1, z0..=z1) on any level: a door walked us out of a room
+    OutsideBox(i32, i32, i32, i32),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -65,6 +67,7 @@ impl Cond {
             Cond::ObjNear(o, r) => w.nearest_obj(&[*o]).is_some_and(|(x, z, _, _)| w.dist(x, z) <= *r),
             Cond::NpcGone(t, x, z, r) => !w.npcs.list.iter().any(|n| n.ntype == *t && (n.x - x).abs().max((n.z - z).abs()) <= *r),
             Cond::NpcIdGone(nid) => !w.npcs.list.iter().any(|n| n.nid == *nid),
+            Cond::OutsideBox(x0, x1, z0, z1) => w.pos().is_some_and(|(x, z, _)| x < *x0 || x > *x1 || z < *z0 || z > *z1),
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }

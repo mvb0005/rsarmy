@@ -1299,7 +1299,7 @@ fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
 /// a thief hands in its coins once it holds this many (deaths drop the stack where it fell: don't carry a fortune)
 const THEFT_BATCH: u32 = 2000;
 /// the treasury stands at the thieving spot (thieves never walk to it)
-fn treasury_spot() -> Option<(i32, i32)> { sites().sites.iter().find(|x| x.kind == "thieve").map(|x| (x.center[0], x.center[1])) }
+pub fn treasury_spot() -> Option<(i32, i32)> { sites().sites.iter().find(|x| x.kind == "thieve").map(|x| (x.center[0], x.center[1])) }
 pub fn coin_in_desk() -> crate::desk::DeskSpec {
     // radius 25: thieves pickpocket marks up to 25 tiles from the spot (at 10, a thief at its mark fell out of its own
     // trade and the owner ended the turn mid-trade: 28 confirm screens left to the 20 s watchdog, 2026-11-17)
@@ -1308,7 +1308,7 @@ pub fn coin_in_desk() -> crate::desk::DeskSpec {
 pub fn coin_out_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { name: "coin_out", flow: crate::desk::Flow::ToPartner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
-fn treasurer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Treasurer && !m.retired).map(|m| m.name.clone()) }
+pub fn treasurer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Treasurer && !m.retired).map(|m| m.name.clone()) }
 fn coins_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum()).unwrap_or(0) }
 /// coins in from a thief (all of them); coins out to a worker (what it registered), when the treasury has them
 fn coin_load(s: &Shared, spec: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
@@ -1344,7 +1344,7 @@ fn in_dwarf_mine(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && 
 /// Why the treasury can't top a worker up to `target` coins now (None = it can): no Treasurer online, too few coins, or
 /// no slot for them. A trade can't put coins in a full inventory that holds none: Juno Baker (28 iron ore, 0 coins)
 /// failed 60 coin_out trades in a row and never left the desk (2026-11-17).
-fn coins_unpayable(s: &Shared, w: &World, target: u32) -> Option<String> {
+pub fn coins_unpayable(s: &Shared, w: &World, target: u32) -> Option<String> {
     let have = w.inv.count(COINS);
     if have == 0 && w.free_slots() == 0 { return Some("no free slot for coins".into()); }
     let Some(t) = treasurer(s) else { return Some("no Treasurer".into()) };
