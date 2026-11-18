@@ -18,4 +18,5 @@ pub mod desk;
 pub mod net;
 pub mod routes;
 pub mod site;
+pub mod webwalk;
 pub mod world;
