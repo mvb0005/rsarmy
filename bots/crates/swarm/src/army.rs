@@ -32,12 +32,13 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** the fish desk at a range: takes fishers' raw fish by trade, cooks, drops (fleet.rs, user 2026-11-17) */ Cook,
     /** bronze smithing to 15: picks up the Diggers' dropped copper/tin, smelts at Lumbridge, smiths at Varrock west (fleet.rs) */ Smith,
     /** an iron site's courier: picks up the Diggers' dropped iron ore, notes it at the site's bank, brings the notes to the Quartermaster (fleet.rs) */ Hauler,
+    /** the treasury at the Lumbridge thieving spot: thieves hand in coins, workers collect what a purchase needs (fleet.rs, swarm::desk) */ Treasurer,
     /** farm mode (farm.rs): holds the hide desk in the Lumbridge cow field, walks full loads to the Draynor bank */ HideRunner,
     /** one account (mule.rs, user 2026-11-17): stands at the BankFerries' bank and takes their runes and coins */ Mule }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
-    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler) }
+    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer) }
 }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
@@ -736,7 +737,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist | Job::HideRunner | Job::Mule => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
-        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler => vec![],
+        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic

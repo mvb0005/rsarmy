@@ -292,6 +292,9 @@ if smine:
     routes['f_falbank_to_furnace'] = [0, list(QM_SPOT), [2975, 3368]]; routes['f_furnace_to_falbank'] = [0, [2975, 3368], list(QM_SPOT)]
     routes['f_varbank_to_anvil'] = [0, [3186, 3437], [3188, 3424]]; routes['f_anvil_to_varbank'] = [0, [3188, 3424], [3186, 3437]]
     approach.append([ids['loc']['furnace1'], 0, 2975, 3368, list(QM_SPOT)])
+# better pickaxes (fleet.rs pickaxe_trip): Nurmof is under the Dwarven Mine trapdoor north of Falador (3019,3450)
+for a, pa in (('qm', list(QM_SPOT)), ('spawn', list(SPAWN))):
+    routes[f'f_{a}_to_trapdoor'] = [0, pa, [3019, 3451]]; routes[f'f_trapdoor_to_{a}'] = [0, [3019, 3451], pa]
     for i, x, z in smithy['anvils']: approach.append([i, 0, x, z, [fx, fz]])
 # cooking locs: ranges have forceapproach (Rimmington's is usable from the west only; bots stood east of it and every
 # use timed out, 2026-11-17): the engine-checked tile, walked from the site

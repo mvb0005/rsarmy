@@ -116,6 +116,47 @@ About 250 xp per loop.
   queue**, which cancels smelting and cooking loops. Send nothing while a loop runs.
 - No town has a furnace, an anvil and a bank close together (Falador furnace 26 from its bank, Varrock west anvils 11).
 
+## Iron, the trade engine, the treasury, pickaxes (2026-11-17)
+**`swarm::desk` (desk.rs) is the trade engine for every new desk.** Don't hand-roll a trade loop. You give it a
+`DeskSpec` (name, flow to the owner or to the partner, spot + radius, timeout, requeue rule), call `owner_tick` from
+the owner's think at the spot and `partner_tick` from the partner's.
+- Success is the owner's per-item inventory delta, never "the window closed".
+- Each trade logs `RATE desk <name> <owner> ↔ <partner>: … trade Nt`.
+- Status is in `fleet.desks`. The army desks can move onto it one by one (peer rsarmy-3f reviews).
+
+**Iron sites:**
+- Varrock SE and Rimmington Diggers bank their own ore and bring 150-note batches to the Quartermaster.
+- The western hub (Ardougne zoo, Fight Arena) banks locally; get there by boat (nav `_boats`, 60 coins).
+- Bots short of the fare pickpocket it at Lumbridge (`earn_fare`).
+- Western re-tool is at the Port Khazard shop.
+
+**Smiths at Smithing 15+ (`iron_plan`):**
+1. Take ≤300 iron-ore notes at the Quartermaster's `qm_iron` desk.
+2. Un-note them at the Falador west bank.
+3. Smelt at the Falador furnace (2975,3368), one use per ore. Half fail without a ring of forging.
+4. Bank the bars. At 100 banked, smith them at the Varrock west anvils: Make 10 of the most-bars item
+   (platebody from 33).
+
+**The treasury:**
+- The Treasurer (a former thief) stands at the thieving spot.
+- `coin_in`: a thief with ≥2,000 coins hands them all in.
+- `coin_out`: a worker that registered a target total in `fleet.coin_need` gets the shortfall. Registering the
+  target, not the amount, is what stops double payment.
+
+**Pickaxes (`pickaxe_trip`):**
+- Mainland Diggers buy the best tier their Mining allows: steel 6, mithril 21, adamant 31. Rune is off.
+- The route is coins → the Dwarven Mine trapdoor (3019,3450) → Nurmof (2998,9844) → the ladder up (3019,9850).
+- An out-of-stock tier is skipped for 15 min.
+- Bots can't wield steel+ at Attack 1. The mining script takes the best pickaxe held, so tiers ride in the
+  inventory, and `KEEP` holds every tier.
+
+**Gotchas:**
+- `gen-routes.mts` exits 1 when a route FAILs. `gen-routes.sh fleet` must still run `gen-lines.mts`, or `_lines` and
+  `_boats` vanish.
+- A route's start tile is a nav waypoint.
+- A site is "unreachable" only if Lumbridge (with fares) can't reach it.
+- Only deaths while walking a route block roads.
+
 ## Query history (scripts/q)
 rcarmy appends `.tui/metrics/{events,snap}-YYYYMMDD.jsonl`, and `scripts/q` ingests them into SQLite. Canned queries:
 `sites`, `jobs`, `idle`, `deaths`, `events`, `runelord`, `bot "<name>"`; anything else through `scripts/q sql "..."`

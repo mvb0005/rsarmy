@@ -69,6 +69,10 @@ pub struct DeskState {
     req: Option<(String, Instant, u64)>,
     // the owner's frames at each step of the current trade (RATE line)
     f_pick: u64, f_req: Option<u64>, f_open: Option<u64>, f_confirm: Option<u64>,
+    /// every main_if change the owner saw during the trade: (frames since the pick, main_if), for the RATE line
+    trace: Vec<(u64, Option<u16>)>,
+    /// bumped at every pick: a partner re-picked before it saw the last turn end starts its turn afresh
+    pub pick_id: u64,
     /// trades done, and items moved
     pub done: u64, pub moved: u64,
     /// per-trade ticks, newest last: (partner, items, total ticks)
@@ -88,7 +92,8 @@ pub struct DeskCtl {
     /// offer-X pressed: (the count-dialog seq at that moment, the amount to answer)
     x: Option<(u64, u32)>,
     req_seq: u64,
-    turn: bool,
+    /// the desk's pick_id of our current turn (partner side)
+    turn: Option<u64>,
 }
 
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }
@@ -155,11 +160,20 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 let Some(n) = state(&mut s, spec).queue.pop_front() else { break };
                 if state(&mut s, spec).benched.get(&n).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue; }
                 if !s.live.get(&n).is_some_and(|l| near(l, spec)) { continue; } // walked off: it requeues when back
-                let Some(load) = load_for(&s, spec, &n) else { continue };
+                let Some(mut load) = load_for(&s, spec, &n) else { continue };
+                // what the owner gives can't exceed what it really holds: load_for sizes from Live, which can trail
+                // World (a stale bigger count made offer() give everything, the delta never reached the load, and a
+                // completed trade counted as failed: rsarmy-3f's review, 2026-11-17)
+                if spec.flow == Flow::ToPartner {
+                    for (o, c) in load.iter_mut() { if *c > 0 { *c = (*c).min(w.inv.count(*o)); } }
+                    if load.iter().any(|(o, c)| *c == 0 && w.inv.count(*o) == 0) { continue; }
+                }
                 let before = counts(w, &load);
                 let d = state(&mut s, spec);
                 d.current = Some(n); d.load = load; d.before = before; d.picked = Some(Instant::now()); d.progress = d.picked;
                 d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None;
+                // a request heard before this pick is not this turn's (answering it would be a second op)
+                d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)];
                 *ctl = DeskCtl::default();
                 active = Some(*spec);
                 break 'pick;
@@ -180,9 +194,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     if done {
         let f = w.frames;
         let step = |x: Option<u64>, from: u64| x.map(|v| format!("{}t", v.saturating_sub(from))).unwrap_or_else(|| "-".into());
-        let line = format!("RATE desk {} {owner} ↔ {partner}: {moved} items · answer {} · open {} · confirm {} · done {} · trade {}t",
+        let trace: Vec<String> = d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect();
+        let line = format!("RATE desk {} {owner} ↔ {partner}: {moved} items · answer {} · open {} · confirm {} · done {} · trade {}t [{}]",
             spec.name, step(d.f_req, d.f_pick), step(d.f_open, d.f_req.unwrap_or(d.f_pick)), step(d.f_confirm, d.f_open.unwrap_or(d.f_pick)),
-            step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick));
+            step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick), trace.join(" "));
         d.done += 1; d.moved += moved as u64; d.fails_row = 0; d.partner_fails.remove(&partner);
         d.rates.push_back((partner.clone(), moved, f.saturating_sub(d.f_pick))); if d.rates.len() > 100 { d.rates.pop_front(); }
         d.current = None; d.load.clear();
@@ -226,9 +241,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     if !open && !s.live.get(&partner).is_some_and(|l| near(l, spec)) { state(&mut s, spec).current = None; return false; }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let d = state(&mut s, spec);
-    let req = d.req.clone();
+    let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
     let load = d.load.clone();
     if open && d.f_open.is_none() { d.f_open = Some(w.frames); }
+    if d.trace.last().is_none_or(|(_, m)| *m != w.main_if) && d.trace.len() < 12 { let f = w.frames.saturating_sub(d.f_pick); d.trace.push((f, w.main_if)); }
     if w.main_if == Some(IF_TRADECONFIRM) && d.f_confirm.is_none() { d.f_confirm = Some(w.frames); }
     drop(s);
     if open { ctl.seen = Some(Instant::now()); }
@@ -264,16 +280,17 @@ fn d_holds(l: &Live, load: &Load) -> bool { load.iter().any(|(o, _)| l.inv.iter(
 /// load) or take (`Flow::ToPartner`: accept once the owner's offer shows the load) and confirm.
 /// `owner` is the desk's owner (resolved by the caller). Returns whether we're in line.
 pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) -> bool {
-    let owner_pid = {
+    let (owner_pid, pick) = {
         let mut s = sh.lock().unwrap();
         let d = state(&mut s, spec);
         if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) { d.queue.push_back(name.to_string()); }
-        if d.current.as_deref() != Some(name) { ctl.turn = false; return true; }
-        s.live.get(owner).and_then(|l| l.pid)
+        if d.current.as_deref() != Some(name) { ctl.turn = None; return true; }
+        let pick = d.pick_id;
+        (s.live.get(owner).and_then(|l| l.pid), pick)
     };
     let Some(pid) = owner_pid else { return true };
-    // our turn: ask right away
-    if !ctl.turn { *ctl = DeskCtl { turn: true, seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
+    // our turn (a new pick, even if we never saw the last one end): ask right away
+    if ctl.turn != Some(pick) { *ctl = DeskCtl { turn: Some(pick), seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
     if in_trade(w) { ctl.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
@@ -333,6 +350,34 @@ mod tests {
         assert!(!owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
         let s = sh.lock().unwrap(); let d = &s.desks["test"];
         assert!(d.current.is_none()); assert_eq!((d.done, d.moved), (1, 300));
+    }
+
+    /// review #1: the load asks for more than the owner holds (Live was stale): clamped at the pick, and moving
+    /// everything it really held completes the trade
+    #[test]
+    fn load_clamped_to_holdings() {
+        let (sp, sh) = (spec(Flow::ToPartner), shared((3201, 3200)));
+        sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(owner_tick("Q", &[&sp], &owner_world(200), &mut out, &sh, &mut ctl, &give300));
+        assert_eq!(sh.lock().unwrap().desks["test"].load, vec![(441, 200)]);
+        assert!(!owner_tick("Q", &[&sp], &owner_world(0), &mut out, &sh, &mut ctl, &give300));
+        assert_eq!(sh.lock().unwrap().desks["test"].done, 1);
+    }
+
+    /// review #2: a request heard before the pick is not answered (it would be a second op)
+    #[test]
+    fn stale_request_not_answered() {
+        let (sp, sh) = (spec(Flow::ToPartner), shared((3201, 3200)));
+        heard_request(&sh, &[&sp], "P", 0);
+        sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
+        assert!(out.buf.is_empty(), "answered a request from before the pick");
+        // a fresh request after the pick is answered once
+        heard_request(&sh, &[&sp], "P", 1);
+        assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
+        assert!(!out.buf.is_empty());
     }
 
     /// a partner away from the desk is not picked
