@@ -1560,17 +1560,23 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let thief_in_line = crate::desk::in_line(sh, &cin, name);
     let coin_target = sh.lock().unwrap().fleet.coin_need.get(name).copied();
     let buyer_in_line = crate::desk::in_line(sh, &cout, name);
+    // a trade window now or within 2.5 s: between the trade and confirm screens main_if is None for a frame, and a
+    // giver's offered coins are out of its inventory then. Without this a thief read "0 coins, no window", left the
+    // line mid-trade, and the confirm screen sat unowned until a watchdog closed it (every coin_in trade, 2026-11-17)
+    let window_recent = in_trade(w) || ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
     let coin_role: Option<(&crate::desk::DeskSpec, crate::desk::Load)> = match m.job {
         // (in a trade with the Treasurer we see it through, wherever we stand)
-        Job::Thief if (at_treasury && w.inv.count(COINS) >= THEFT_BATCH) || (in_trade(w) && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
-        _ if m.job != Job::Treasurer && in_trade(w) && buyer_in_line => Some((&cout, vec![(COINS, 0)])),
+        Job::Thief if (at_treasury && w.inv.count(COINS) >= THEFT_BATCH) || (window_recent && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
+        _ if m.job != Job::Treasurer && window_recent && buyer_in_line => Some((&cout, vec![(COINS, 0)])),
         // (the load as the partner sees it: any coins from the Treasurer; the Treasurer sizes it from our shortfall)
         _ if at_treasury && m.job != Job::Treasurer && (in_trade(w) || coin_target.is_some_and(|t| w.inv.count(COINS) < t)) => Some((&cout, vec![(COINS, 0)])),
         _ => None,
     };
     if m.job == Job::Treasurer && at_treasury && !exec.busy() { at_desk = true; }
     else if coin_role.is_some() && !exec.busy() { at_desk = true; }
-    else if !in_trade(w) { for d in [&cin, &cout] { if crate::desk::in_line(sh, d, name) { crate::desk::leave(sh, d, name); } } }
+    else if !window_recent { for d in [&cin, &cout] { if crate::desk::in_line(sh, d, name) {
+        crate::desk::leave(sh, d, name);
+    } } }
     // a smelter with nothing to smelt, at the Quartermaster while it has notes to give: the iron desk (swarm::desk)
     if m.job == Job::Smith {
         let spec = qm_iron_desk();

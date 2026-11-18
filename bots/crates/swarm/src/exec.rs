@@ -60,6 +60,9 @@ impl Cond {
 #[derive(Debug, Clone)]
 pub enum Action {
     Route(String),
+    /// go anywhere (webwalk: a cached render of the whole trip, doors, stairs, boats, teleports, run as a tick
+    /// timeline: swarm::travel). Done when the bot stands in the goal.
+    Travel(crate::webwalk::render::Goal),
     WalkTo(i32, i32),
     /// walk until within `d` tiles (tile may be occupied / unreachable exactly)
     WalkNear(i32, i32, i32),
@@ -103,7 +106,7 @@ impl Action {
     /// short kind name for metrics
     pub fn kind(&self) -> &'static str {
         match self {
-            Action::Route(_) => "route", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
+            Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat",
@@ -112,6 +115,7 @@ impl Action {
     pub fn label(&self) -> String {
         match self {
             Action::Route(r) => format!("walk {r}"),
+            Action::Travel(g) => format!("travel to {}", g.key()),
             Action::WalkTo(x, z) => format!("walk to {x},{z}"),
             Action::WalkNear(x, z, d) => format!("walk near {x},{z} (≤{d})"),
             Action::OpLoc { op, id, .. } => format!("op{op} loc {id}"),
@@ -153,6 +157,8 @@ struct St {
     dropped: Vec<(usize, Instant)>,
     /// OpNpc: the npc we last clicked and where it stood
     clicked: Option<(u16, i32, i32)>,
+    /// Travel: the rendered trip and its timeline
+    travel: crate::travel::State,
     /// OpNpc: the box we dismissed (World keeps `chat` until the caller clears it, so it would look open forever)
     chat_cleared: Option<u16>,
     /// TakeObj: how many of the obj we held when it started (one pickup ends the action)
@@ -177,6 +183,8 @@ pub struct Exec {
     prog_fp: u64,
     prog_at: Option<Instant>,
     dones_np: u32,
+    /// the bot's name (travel logs)
+    pub name: String,
 }
 
 const MOVE_RESEND: Duration = Duration::from_secs(4);
@@ -229,12 +237,19 @@ pub mod links {
 
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0 }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new() }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
     pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() }
     pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
+    /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
+    pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }
+    /// the current trip: its render and the step being walked (paint), and the ticks left
+    pub fn travel_progress(&self, w: &World) -> Option<(std::sync::Arc<crate::webwalk::render::Render>, usize, Option<u32>)> {
+        if !self.traveling() { return None; }
+        self.st.travel.progress().map(|(r, k)| (r, k, self.st.travel.eta_left(w)))
+    }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
     /// how long the current action has run (None when idle): for watchdog lines
     pub fn age(&self) -> Option<Duration> { self.current.as_ref().and(self.st.started).map(|t| t.elapsed()) }
@@ -258,6 +273,9 @@ impl Exec {
             Action::AcceptDesign => 10,
             // each leg has its own 120 s limit
             Action::Route(r) => 120 * self.routes.get(r).map(|r| r.steps.len() as u64).unwrap_or(1),
+            // twice the trip's predicted time (0.6 s a tick) plus two minutes; travel itself fails a render wait at
+            // 30 s and a dead step after slow retries, so this only catches a bug
+            Action::Travel(_) => 120 + self.st.travel.predicted() as u64 * 6 / 5,
         };
         Duration::from_secs(s + DEADLINE_MARGIN_S)
     }
@@ -328,6 +346,7 @@ impl Exec {
         let since_send = self.st.last_send.map(|t| now.duration_since(t)).unwrap_or(Duration::MAX);
         let run = self.run(w);
         let r = match &a {
+            Action::Travel(goal) => crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run),
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
                 if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 && route.exact {
@@ -668,6 +687,22 @@ mod tests {
             assert!(matches!(e.tick(&w, &mut o), Status::Done), "{k}");
             assert!(!e.busy(), "{k}");
         }
+    }
+
+    /// Travel: already at the goal → Done and idle; otherwise it renders and runs, or fails (no data), never hangs.
+    #[test]
+    fn travel_done_or_fails_never_hangs() {
+        let (mut o, w) = (out(), world());
+        let mut e = exec();
+        e.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 3200, 3200, 2))]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Done), "at the goal");
+        assert!(!e.busy());
+        assert_eq!(Action::Travel(crate::webwalk::render::Goal::near(0, 1, 1, 0)).kind(), "travel");
+        // the deadline covers a trip: 2 minutes before it is rendered
+        let mut e = exec();
+        e.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 3300, 3300, 0))]);
+        let a = Action::Travel(crate::webwalk::render::Goal::near(0, 3300, 3300, 0));
+        assert!(e.deadline(&a) >= Duration::from_secs(120));
     }
 
     /// A queue runs in order: the second action starts after the first finishes.

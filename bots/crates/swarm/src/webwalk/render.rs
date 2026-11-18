@@ -1,0 +1,336 @@
+//! The renderer: from a tile to a goal over the whole map, in ticks.
+//!
+//! Dijkstra over every tile (all levels, underground included) with three edge kinds:
+//! - steps (the engine's canTravel, doors closed), plus door steps: blocked shut, open once the door is opened in
+//!   place (+ the op's tick);
+//! - transports from their approach tiles (stairs, ladders, trapdoors, walk-through doors, boats), when the bot meets
+//!   the requirements and, cumulatively along the path, can pay the fares;
+//! - teleports usable anywhere (spells, jewelry), from the start tile only (teleporting later never beats teleporting
+//!   now).
+//! Costs are in milliticks: a step is `STEP_MT` (a run/walk blend; the ETA simulates energy exactly), transports
+//! their script ticks, consumables `COIN_MT` per coin of store value, and for fragile bots `DANGER_MT` per hostile
+//! spawn in reach of a tile (nav.rs risk: a trip over `MAX_RISK` is refused).
+//!
+//! The tile path is then cut into legs the server walks exactly: each leg is one move click, certified with the
+//! server's own BFS (pathfinder.rs) to reach its end in the same number of steps, ≤ 25 turn points.
+use serde::{Deserialize, Serialize};
+
+use super::graph::{Act, AllOpen, Caps, Graph, Open};
+use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
+
+pub const STEP_MT: u32 = 750;
+pub const DOOR_MT: u32 = 1000;
+pub const COIN_MT: u32 = 1000;
+/// one step per hostile spawn in reach, as nav.rs priced exposure (cost = tiles + risk)
+pub const DANGER_MT: u32 = 750;
+pub const MAX_RISK: i32 = 330;
+/// path tiles per move click (the server's box is ±64; ≤ 25 turn points is checked per leg)
+pub const MAX_LEG: usize = 60;
+/// stop searching past this many milliticks (~67 minutes of travel)
+const MAX_COST: u32 = 2_400_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Goal {
+    /// any tile within `r` (Chebyshev) of (x, z) on `level`
+    Near { level: u8, x: i32, z: i32, r: i32 },
+    /// a tile from which a loc of this shape can be operated (the engine's reached(): forceapproach-aware)
+    Loc { level: u8, x: i32, z: i32, w: i32, h: i32, angle: i32, shape: i32, block_access: i32 },
+}
+impl Goal {
+    pub fn near(level: u8, x: i32, z: i32, r: i32) -> Self { Goal::Near { level, x, z, r } }
+    pub fn center(&self) -> (u8, i32, i32) { match *self { Goal::Near { level, x, z, .. } | Goal::Loc { level, x, z, .. } => (level, x, z) } }
+    #[inline]
+    pub fn reached(&self, g: &Graph, level: u8, x: i32, z: i32) -> bool {
+        match *self {
+            Goal::Near { level: l, x: gx, z: gz, r } => level == l && (x - gx).abs().max((z - gz).abs()) <= r,
+            Goal::Loc { level: l, x: gx, z: gz, w, h, angle, shape, block_access } => level == l && reached(&g.map, level, x, z, gx, gz, w, h, angle, shape, block_access),
+        }
+    }
+    pub fn key(&self) -> String {
+        match *self {
+            Goal::Near { level, x, z, r } => format!("{level},{x},{z}~{r}"),
+            Goal::Loc { level, x, z, w, h, angle, shape, block_access } => format!("loc{level},{x},{z},{w}x{h},a{angle},s{shape},b{block_access}"),
+        }
+    }
+}
+
+/// One thing the bot does. A trip is a list of these; `sched` turns them into a tick timeline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Step {
+    /// one move click: the server walks `tiles` steps from where the previous step left us to `to` (certified)
+    Walk { level: u8, to: (i32, i32), tiles: u16 },
+    /// op1 the door (it opens in place for 500 ticks); the next Walk passes it
+    Door { id: u16, x: i32, z: i32, level: u8 },
+    /// op a loc from the approach tile we stand on (stairs, ladders, trapdoors, walk-through doors) → `land`
+    Loc { id: u16, x: i32, z: i32, op: u8, land: (u8, i32, i32), ticks: u16, name: String },
+    /// talk to the sailor, the choices pay the fare and sail, the plank gets us off the deck → `land`
+    Boat { npc: u16, choices: Vec<String>, deck: (u8, i32, i32), plank: (u16, i32, i32), land: (u8, i32, i32), ticks: u16, coins: u32, name: String },
+    /// cast a teleport (one IF_BUTTON) → within `radius` of `land`
+    Spell { button: u16, land: (u8, i32, i32), radius: i32, ticks: u16, name: String },
+    /// rub a carried item (opheld `op`) and pick the place → within `radius` of `land`
+    Item { objs: Vec<u16>, op: u8, choices: Vec<String>, land: (u8, i32, i32), radius: i32, ticks: u16, name: String },
+}
+impl Step {
+    /// where this step leaves the bot (Door: unchanged)
+    pub fn end(&self) -> Option<(u8, i32, i32)> {
+        match self {
+            Step::Walk { level, to, .. } => Some((*level, to.0, to.1)),
+            Step::Door { .. } => None,
+            Step::Loc { land, .. } | Step::Boat { land, .. } | Step::Spell { land, .. } | Step::Item { land, .. } => Some(*land),
+        }
+    }
+    pub fn label(&self) -> String {
+        match self {
+            Step::Walk { to, tiles, .. } => format!("walk {tiles} → {},{}", to.0, to.1),
+            Step::Door { id, x, z, .. } => format!("door {id} at {x},{z}"),
+            Step::Loc { name, land, .. } => format!("{name} → {},{},{}", land.1, land.2, land.0),
+            Step::Boat { name, .. } => format!("boat {name}"),
+            Step::Spell { name, .. } | Step::Item { name, .. } => name.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Render {
+    pub from: (u8, i32, i32),
+    pub goal: Goal,
+    pub steps: Vec<Step>,
+    /// tiles walked, doors opened, the search cost (milliticks), danger exposure, coins spent (fares + consumables)
+    pub tiles: u32,
+    pub doors: u32,
+    pub cost: u32,
+    pub risk: i32,
+    pub coins: u32,
+    /// render time (ms), graph version
+    pub ms: u32,
+    pub version: String,
+}
+impl Render {
+    /// the polyline for painting: start, then every step end (levels change across transports)
+    pub fn poly(&self) -> Vec<(u8, i32, i32)> {
+        let mut v = vec![self.from];
+        for s in &self.steps { if let Some(e) = s.end() { v.push(e); } }
+        v
+    }
+}
+
+/// Dynamic layers the renderer must respect (learned: deaths, failures). Cheap to clone per request.
+#[derive(Clone, Debug, Default)]
+pub struct Avoid {
+    /// tiles (level 0) within `DEATH_R` of `DEATHS_BLOCK` recent deaths: no-go
+    pub deaths: Vec<(i32, i32)>,
+    /// transport ids that failed repeatedly
+    pub transports: Vec<String>,
+}
+pub const DEATH_R: i32 = 4;
+pub const DEATHS_BLOCK: usize = 2;
+impl Avoid {
+    #[inline]
+    fn dead(&self, level: u8, x: i32, z: i32) -> bool {
+        level == 0 && self.deaths.len() >= DEATHS_BLOCK && self.deaths.iter().filter(|(dx, dz)| (dx - x).abs().max((dz - z).abs()) <= DEATH_R).count() >= DEATHS_BLOCK
+    }
+}
+
+const VIA_WALK: u32 = 0;
+const VIA_DOOR: u32 = 0x8000_0000;
+const VIA_TRANSPORT: u32 = 0x4000_0000;
+const VIA_TELEPORT: u32 = 0x2000_0000;
+const DIRS: [(i32, i32); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)];
+
+/// A render worker's search state: dense arrays over every node, reused across renders (generation-stamped).
+pub struct Search { dist: Vec<u32>, prev: Vec<u32>, gen: Vec<u16>, spent: Vec<u16>, via: std::collections::HashMap<u32, u32>, cur: u16, pf: PathFinder }
+
+impl Search {
+    pub fn new(g: &Graph) -> Self {
+        let n = g.map.nodes();
+        Search { dist: vec![0; n], prev: vec![0; n], gen: vec![0; n], spent: vec![0; n], via: Default::default(), cur: 0, pf: PathFinder::new() }
+    }
+    #[inline]
+    fn d(&self, n: u32) -> u32 { if self.gen[n as usize] == self.cur { self.dist[n as usize] } else { u32::MAX } }
+
+    /// Render a trip, or say why there is none. A fragile bot's trip must stay under `MAX_RISK`: when the cheapest
+    /// path is too exposed, search again with danger weighted 4× and 16× (a safer, longer way: the boats instead of
+    /// White Wolf Mountain) before giving up.
+    pub fn render(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, caps: &Caps, avoid: &Avoid) -> Result<Render, String> {
+        // a start inside a loc (a site centre, a stale position): the nearest tile a player can stand on
+        let from = if g.map.standable(from.1, from.2, from.0) { from } else { standable_near(g, from, 3).ok_or_else(|| format!("start {from:?}: no standable tile within 3"))? };
+        let mut unsafe_path: Option<String> = None;
+        for mult in [1, 4, 16] {
+            match self.render_once(g, from, goal, caps, avoid, mult) {
+                Ok(r) if !caps.fragile || r.risk <= MAX_RISK || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
+                Ok(r) => unsafe_path = Some(format!("no safe path to {}: the shortest is exposed {} > {MAX_RISK} (danger weight {mult}x)", goal.key(), r.risk)),
+                // a heavier danger weight can push the only path past MAX_COST: the unsafe one is the real answer
+                Err(e) => return Err(unsafe_path.unwrap_or(e)),
+            }
+            if !caps.fragile { break; }
+        }
+        Err(unsafe_path.unwrap_or_default())
+    }
+
+    fn render_once(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, caps: &Caps, avoid: &Avoid, mult: u32) -> Result<Render, String> {
+        let t0 = std::time::Instant::now();
+        self.cur = self.cur.wrapping_add(1);
+        if self.cur == 0 { self.gen.fill(0); self.cur = 1; }
+        self.via.clear();
+        let start = g.map.node(from.1, from.2, from.0).ok_or_else(|| format!("start {from:?} is off the map"))?;
+        let mut heap = std::collections::BinaryHeap::new();
+        let set = |s: &mut Self, n: u32, d: u32, p: u32, via: u32, spent: u16| {
+            s.gen[n as usize] = s.cur; s.dist[n as usize] = d; s.prev[n as usize] = p; s.spent[n as usize] = spent;
+            if via == VIA_WALK { s.via.remove(&n); } else { s.via.insert(n, via); }
+        };
+        set(self, start, 0, start, VIA_WALK, 0);
+        heap.push(std::cmp::Reverse((0u32, start)));
+        // teleports from the start tile only
+        for &k in &g.anywhere {
+            let t = &g.transports[k as usize];
+            if !caps.meets(&t.req) || avoid.transports.contains(&t.id) { continue; }
+            let to = t.edges[0].to;
+            let Some(land) = standable_near(g, to, t.radius) else { continue };
+            let Some(n) = g.map.node(land.1, land.2, land.0) else { continue };
+            let c = t.ticks * 1000 + g.spend(t) * COIN_MT;
+            if c < self.d(n) { set(self, n, c, start, VIA_TELEPORT | k, 0); heap.push(std::cmp::Reverse((c, n))); }
+        }
+        let mut found = None;
+        let mut popped = 0u32;
+        while let Some(std::cmp::Reverse((d, u))) = heap.pop() {
+            if d > self.d(u) { continue; }
+            popped += 1;
+            let (l, x, z) = g.map.node_pos(u);
+            if goal.reached(g, l, x, z) { found = Some(u); break; }
+            if d > MAX_COST { break; }
+            let spent_u = self.spent[u as usize];
+            for (dx, dz) in DIRS {
+                let (nx, nz) = (x + dx, z + dz);
+                if avoid.dead(l, nx, nz) || (caps.fragile && g.danger.no_go(l, nx, nz)) { continue; }
+                let Some(v) = g.map.node(nx, nz, l) else { continue };
+                let mut c = STEP_MT;
+                let mut via = VIA_WALK;
+                if !can_travel(&g.map, l, x, z, dx, dz, 0) {
+                    let near_door = g.has_door_bits(l, nx, nz) || g.has_door_bits(l, x, z) || (dx != 0 && dz != 0 && (g.has_door_bits(l, x + dx, z) || g.has_door_bits(l, x, z + dz)));
+                    if !near_door || !can_travel(&AllOpen { g }, l, x, z, dx, dz, 0) { continue; }
+                    // diagonal through a door gap: take the straight steps instead (the door op approaches straight on)
+                    if dx != 0 && dz != 0 { continue; }
+                    // the door whose own bits block this step
+                    let Some(door) = g.doors_near(l, &[(nx, nz), (x, z)]).into_iter().find(|d| can_travel(&Open { g, doors: &[*d] }, l, x, z, dx, dz, 0)) else { continue };
+                    // never wait for a door on the tile its open variant takes (another bot may have opened it: a
+                    // diagonal door then blocks that tile, the Wizards' Tower ladder room, 2026-11-17)
+                    if g.blocked_when_open(door, l, x, z) { continue; }
+                    c += DOOR_MT;
+                    via = VIA_DOOR | door;
+                }
+                if caps.fragile { c += g.danger.spawns(l, nx, nz) as u32 * DANGER_MT * mult; }
+                let nd = d + c;
+                if nd < self.d(v) { set(self, v, nd, u, via, spent_u); heap.push(std::cmp::Reverse((nd, v))); }
+            }
+            for &(k, e) in g.transports_from(l, x, z) {
+                let t = &g.transports[k as usize];
+                if !caps.meets(&t.req) || avoid.transports.contains(&t.id) { continue; }
+                if spent_u as u32 + t.coins > caps.coins { continue; }
+                let to = t.edges[e as usize].to;
+                let Some(v) = g.map.node(to.1, to.2, to.0) else { continue };
+                if caps.fragile && g.danger.no_go(to.0, to.1, to.2) { continue; }
+                let nd = d + t.ticks * 1000 + g.spend(t) * COIN_MT;
+                if nd < self.d(v) { set(self, v, nd, u, VIA_TRANSPORT | (k << 8) | (e & 0xff), spent_u + t.coins as u16); heap.push(std::cmp::Reverse((nd, v))); }
+            }
+        }
+        let Some(end) = found else {
+            return Err(format!("no path from {from:?} to {} ({popped} tiles searched, {} ms)", goal.key(), t0.elapsed().as_millis()));
+        };
+        // the node sequence, start → goal, with how each node was reached
+        let mut seq = vec![];
+        let mut n = end;
+        loop {
+            seq.push((n, if n == start { VIA_WALK } else { self.via.get(&n).copied().unwrap_or(VIA_WALK) }));
+            if n == start { break; }
+            n = self.prev[n as usize];
+        }
+        seq.reverse();
+        let cost = self.d(end);
+        let mut r = self.build(g, from, goal, &seq, caps)?;
+        r.cost = cost;
+        r.ms = t0.elapsed().as_millis() as u32;
+        Ok(r)
+    }
+
+    fn build(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, seq: &[(u32, u32)], caps: &Caps) -> Result<Render, String> {
+        let mut steps = vec![];
+        let (mut tiles, mut doors, mut risk, mut coins) = (0u32, 0u32, 0i32, 0u32);
+        let mut level = from.0;
+        let mut run: Vec<(i32, i32)> = vec![(from.1, from.2)];
+        let mut open: Vec<u32> = vec![];
+        for w in seq.windows(2) {
+            let (n, via) = (w[1].0, w[1].1);
+            let (l, x, z) = g.map.node_pos(n);
+            if via & VIA_DOOR != 0 {
+                let d = via & !VIA_DOOR;
+                self.flush(g, level, &run, &open, &mut steps)?;
+                let door = &g.doors[d as usize];
+                steps.push(Step::Door { id: door.id, x: door.x, z: door.z, level: door.level });
+                doors += 1;
+                run = vec![*run.last().unwrap(), (x, z)];
+                open = vec![d];
+            } else if via & VIA_TRANSPORT != 0 || via & VIA_TELEPORT != 0 {
+                let (k, e) = if via & VIA_TELEPORT != 0 { (via & !VIA_TELEPORT, 0) } else { ((via & !VIA_TRANSPORT) >> 8, via & 0xff) };
+                let t = &g.transports[k as usize];
+                self.flush(g, level, &run, &open, &mut steps)?;
+                let land = (l, x, z);
+                let ticks = t.ticks as u16;
+                coins += g.spend(t);
+                steps.push(match &t.act {
+                    Act::Loc { id, x: lx, z: lz, op } => Step::Loc { id: *id, x: *lx, z: *lz, op: *op, land, ticks, name: t.name.clone() },
+                    Act::Boat { npc, choices, deck, plank } => Step::Boat { npc: *npc, choices: choices.clone(), deck: *deck, plank: *plank, land, ticks, coins: t.coins, name: t.name.clone() },
+                    Act::Spell { button } => Step::Spell { button: *button, land: t.edges[e as usize].to, radius: t.radius, ticks, name: t.name.clone() },
+                    Act::Item { objs, op, choices } => Step::Item { objs: objs.clone(), op: *op, choices: choices.clone(), land: t.edges[e as usize].to, radius: t.radius, ticks, name: t.name.clone() },
+                });
+                level = l;
+                run = vec![(x, z)];
+                open = vec![];
+            } else {
+                run.push((x, z));
+                tiles += 1;
+                if caps.fragile { risk += g.danger.spawns(l, x, z) as i32; }
+            }
+        }
+        self.flush(g, level, &run, &open, &mut steps)?;
+        Ok(Render { from, goal: goal.clone(), steps, tiles, doors, cost: 0, risk, coins, ms: 0, version: g.version.clone() })
+    }
+
+    /// Cut a walking run into move clicks the server walks exactly (its own BFS from each leg start reaches the leg
+    /// end in the same number of steps, ≤ 25 turn points), with `open` doors open.
+    fn flush(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], open: &[u32], steps: &mut Vec<Step>) -> Result<(), String> {
+        let mut i = 0;
+        while i + 1 < run.len() {
+            let mut j = (i + MAX_LEG).min(run.len() - 1);
+            // just past a door, its open variant can block a step the search took (it plans with doors closed): the
+            // server goes round, so legs there may run up to 2 steps longer; the ETA counts the server's steps
+            let slack = if open.is_empty() { 0 } else { 2 };
+            let tiles;
+            loop {
+                let want = j - i;
+                let wps = if open.is_empty() { self.pf.find_path(&g.map, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) }
+                    else { self.pf.find_path(&Open { g, doors: open }, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) };
+                let walked = walk_tiles(run[i], &wps).len();
+                if wps.last() == Some(&run[j]) && walked >= want && walked <= want + slack { tiles = walked; break; }
+                if j == i + 1 { return Err(format!("leg {:?} → {:?} on level {level}: the server can't take that step", run[i], run[j])); }
+                j -= 1;
+            }
+            steps.push(Step::Walk { level, to: run[j], tiles: tiles as u16 });
+            i = j;
+        }
+        Ok(())
+    }
+}
+
+/// `to` if a player can stand there, else the nearest standable tile within `r` (teleports land via map_findsquare)
+fn standable_near(g: &Graph, to: (u8, i32, i32), r: i32) -> Option<(u8, i32, i32)> {
+    if g.map.standable(to.1, to.2, to.0) { return Some(to); }
+    for d in 1..=r.max(1) {
+        for dx in -d..=d { for dz in -d..=d {
+            if dx.abs().max(dz.abs()) == d && g.map.standable(to.1 + dx, to.2 + dz, to.0) { return Some((to.0, to.1 + dx, to.2 + dz)); }
+        } }
+    }
+    None
+}
+
+/// Is this step (closed doors) possible? (re-exported for callers that validate a cached render's first leg)
+pub fn step_ok(g: &Graph, level: u8, x: i32, z: i32, dx: i32, dz: i32) -> bool { can_travel(&g.map, level, x, z, dx, dz, 0) }

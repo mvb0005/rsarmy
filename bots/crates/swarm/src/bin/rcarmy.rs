@@ -148,6 +148,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut ui_seen: (Option<u16>, Option<u16>, Instant) = (None, None, Instant::now());
     let mut trade_since: Option<Instant> = None;
     let mut exec = Exec::new(routes, appr);
+    exec.name = name.to_string();
     let mut tc = TradeCtl::default();
     let mut tr = TradeCtl::default(); // the ferry's own turn at the crafter's desk (tc is its desk at the ruins)
     let mut trade_open_seq: Option<u64> = None; // msg_seq when a trade window opened (to tell completed from declined)
@@ -273,7 +274,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 notes_prev = notes;
                 // tick-perfect trading: frames arrive right after the server's tick; think now (not up to 300 ms later)
                 // so our reply lands in the very next tick's input
-                if job != Job::Runner || army::in_trade(&w) || w.messages.iter().any(|m| m.contains(":tradereq:") || m.contains("busy at the moment")) {
+                // (a Travel's timeline sends on the frame its schedule says: think on every frame too)
+                if job != Job::Runner || exec.traveling() || army::in_trade(&w) || w.messages.iter().any(|m| m.contains(":tradereq:") || m.contains("busy at the moment")) {
                     think.reset_immediately();
                 }
             }
