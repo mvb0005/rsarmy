@@ -136,7 +136,10 @@ pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
             // the op is read next tick and opens the door in place; we can't see locs, so the next click goes out
             // one frame later, on schedule
             Step::Door { id, x, z, .. } => ev.push(Event::new(Act::OpLoc { op: 1, id: *id, x: *x, z: *z }, Until::Blind(1), 1, s.label())),
-            Step::Loc { id, x, z, op, land, ticks, .. } => ev.push(Event::new(Act::OpLoc { op: *op, id: *id, x: *x, z: *z }, within(land, 1), *ticks as u32, s.label())),
+            Step::Loc { id, x, z, op, land, ticks, use_obj, .. } => {
+                let act = match use_obj { Some(o) => Act::UseOnLoc { id: *id, x: *x, z: *z, obj: *o }, None => Act::OpLoc { op: *op, id: *id, x: *x, z: *z } };
+                ev.push(Event::new(act, within(land, 2), *ticks as u32, s.label()))
+            }
             Step::Boat { npc, choices, deck, plank, land, ticks, .. } => {
                 let t = *ticks as u32;
                 ev.push(Event::new(Act::OpNpc { op: 1, ntype: *npc }, Until::ChatOpen, 2, format!("{}: talk", s.label())));
@@ -238,7 +241,7 @@ fn finish(st: &mut State, name: &str, w: &World, ok: bool) -> Status {
 fn transport_id(g: &crate::webwalk::graph::Graph, s: &Step) -> Option<String> {
     use crate::webwalk::graph::Act as G;
     g.transports.iter().find(|t| match (&t.act, s) {
-        (G::Loc { id, x, z, op }, Step::Loc { id: i, x: lx, z: lz, op: o, .. }) => id == i && x == lx && z == lz && op == o,
+        (G::Loc { id, x, z, op, .. }, Step::Loc { id: i, x: lx, z: lz, op: o, .. }) => id == i && x == lx && z == lz && op == o,
         (G::Boat { npc, plank, .. }, Step::Boat { npc: n, plank: p, .. }) => npc == n && plank == p,
         (G::Spell { button }, Step::Spell { button: b, .. }) => button == b,
         (G::Item { choices, .. }, Step::Item { choices: c, .. }) => choices == c,

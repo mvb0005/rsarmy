@@ -20,6 +20,8 @@ pub enum Act {
     Move { x: i32, z: i32 },
     /// walk to the loc if needed and op it (MOVE_OPCLICK + OPLOCn)
     OpLoc { op: u8, id: u16, x: i32, z: i32 },
+    /// use an inventory item on a loc (OPLOCU: a talisman on its ruins)
+    UseOnLoc { id: u16, x: i32, z: i32, obj: u16 },
     /// op the nearest npc of this type
     OpNpc { op: u8, ntype: u16 },
     /// one IF_BUTTON (a spell)
@@ -122,6 +124,10 @@ impl Timeline {
         match &self.events[k].act {
             Act::Move { x, z } => out.move_click(*x, *z, run),
             Act::OpLoc { op, id, x, z } => { let here = w.pos().map(|p| (p.0, p.1)).unwrap_or((*x, *z)); out.op_loc_from(*op, *id, *x, *z, here, run) }
+            Act::UseOnLoc { id, x, z, obj } => {
+                let here = w.pos().map(|p| (p.0, p.1)).unwrap_or((*x, *z));
+                if let Some(slot) = w.inv.first_slot(*obj) { out.op_loc_u(*id, *x, *z, here, *obj, slot, run); }
+            }
             Act::OpNpc { op, ntype } => {
                 if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) { out.op_npc(*op, n.nid); }
             }

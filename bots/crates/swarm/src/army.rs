@@ -1082,6 +1082,9 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 // crafter will need its load; away from the bank it is already on its way
                 if near_bank && !crate::dispatch::may_go(name) { return vec![]; }
                 if !near_bank { crate::dispatch::on_the_way(name); }
+                // the whole loaded trip on one timeline, the talisman on the ruins included (webwalk ruins transports):
+                // the op goes out on the frame the walk ends, no stillness wait (user 2026-11-18)
+                if let Some(v) = travel_to(w, s.crafter_spot, 10, "the altar") { return v; }
                 let mut v = to_site_ruins(w, rt);
                 v.push(site::enter_ruins());
                 return v;

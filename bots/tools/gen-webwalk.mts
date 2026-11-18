@@ -289,7 +289,7 @@ type Edge = [number, number, number, number, number]; // from x, z → landing l
 type Transport = {
     id: string; kind: string; name: string; level: number; edges: Edge[]; ticks: number; radius: number; anywhere?: boolean;
     loc?: [number, number, number, number]; npc?: [number, number, number, number]; button?: number; opheld?: [number[], number];
-    choices?: string[]; plank?: [number, number, number]; deck?: L3; req: Req & { coins?: number; anyOf?: number[]; magic?: number; runes?: [number, number][] };
+    choices?: string[]; useobj?: number; plank?: [number, number, number]; deck?: L3; req: Req & { coins?: number; anyOf?: number[]; magic?: number; runes?: [number, number][] };
     consume?: [number, number][]; coins?: number; src: string
 };
 const transports: Transport[] = [];
@@ -342,6 +342,45 @@ for (const d of doors.filter(d => d.kind === 'walkthrough')) {
     }
     for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1) edges.push([a[0], a[1], d.level, b[0], b[1]]);
     if (edges.length) transports.push({ id: `walkthrough@${d.x},${d.z},${d.level}`, kind: 'loc', name: `${t.debugname} (walk through)`, level: d.level, edges, ticks: 3, radius: 1, loc: [d.id, d.x, d.z, 1], req: {}, src: d.script });
+}
+// rune altars (skill_runecraft: [oplocu,_rc_ruins] → @teleport_to_ruins: the site's talisman on its ruins, p_delay(1),
+// p_telejump(enter_coord) within 2; [oploc1,_rc_exit_portal] → exit_coord within 2). Sites from runecraft.dbrow by
+// type = the ruins'/portal's param rune_type. Using the talisman is an item requirement like any other.
+{
+    const RUNE_TYPE = ParamType.getByName('rune_type')?.id ?? -1;
+    const rows = new Map<number, { name: string; talisman: number; enter: L3; exit: L3 }>();
+    for (const blk of fs.readFileSync(path.join(scriptsDir, 'skill_runecraft/configs/runecraft.dbrow'), 'utf8').split(/^(?=\[)/m)) {
+        const f = (k: string) => blk.match(new RegExp(`^data=${k},([^,\n]*)`, 'm'))?.[1];
+        const type = f('type'), tal = f('talisman'), en = f('enter_coord'), ex = f('exit_coord');
+        if (!type || !tal || !en || !ex) continue;
+        rows.set(+type, { name: f('name') ?? tal, talisman: ObjType.getId(tal), enter: coordOf(en), exit: coordOf(ex) });
+    }
+    let nr = 0, np = 0;
+    for (const l of locs) {
+        const t = LocType.get(l.id);
+        const dn: string = t.debugname ?? '';
+        const ruins = dn.endsWith('temple_ruined'), portal = dn.endsWith('temple_exit_portal');
+        if (!ruins && !portal) continue;
+        const row = rows.get(RUNE_TYPE >= 0 ? (t.params?.get(RUNE_TYPE) as number) : -1);
+        if (!row || row.talisman < 0) continue;
+        const to = ruins ? row.enter : row.exit;
+        const edges: Edge[] = [];
+        for (let dx = -2; dx <= t.width + 1; dx++) for (let dz = -2; dz <= t.length + 1; dz++) {
+            const [ax, az] = [l.x + dx, l.z + dz];
+            if (walkable(ax, az, l.level) && rsmod.reached(l.level, ax, az, l.x, l.z, t.width, t.length, 1, l.angle, l.shape, t.forceapproach)) edges.push([ax, az, to[0], to[1], to[2]]);
+        }
+        if (!edges.length) continue;
+        if (ruins) {
+            transports.push({ id: `ruins:${row.name}@${l.x},${l.z}`, kind: 'loc', name: `${row.name} ruins (talisman)`, level: l.level, edges, ticks: 3, radius: 2,
+                loc: [l.id, l.x, l.z, 0], useobj: row.talisman, req: { items: [[row.talisman, 1]] }, src: 'skill_runecraft/scripts/runecraft.rs2 [oplocu,_rc_ruins]' } as Transport);
+            nr++;
+        } else {
+            transports.push({ id: `portal:${row.name}@${l.x},${l.z}`, kind: 'loc', name: `${row.name} altar exit portal`, level: l.level, edges, ticks: 1, radius: 2,
+                loc: [l.id, l.x, l.z, 1], req: {}, src: 'skill_runecraft/scripts/runecraft.rs2 [oploc1,_rc_exit_portal]' });
+            np++;
+        }
+    }
+    console.log(`rune altars: ${nr} ruins (talisman), ${np} exit portals`);
 }
 // boats (nav.rs boats, user 2026-11-17): talk to the sailor near `stand`, the choices pay the fare (30 coins) and sail,
 // the voyage drops us on the deck (level 1), then the plank. Positions from sailors.rs2 / customs_officer.rs2 / gangplank.rs2.
@@ -408,7 +447,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 2;
+const GEN_VERSION = 3;
 const meta = {
     gen: GEN_VERSION,
     generated: new Date().toISOString(),
