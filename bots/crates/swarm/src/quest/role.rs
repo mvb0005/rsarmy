@@ -87,8 +87,11 @@ fn earn_karamja_fare(w: &World) -> super::Do {
     use super::{Do, Link, Until};
     if w.inv.count(BANANA) < 10 { return Do::OpLocAny { loc: BANANA_TREE_FULL, op: 1, at: BANANA_TREES, gives: BANANA }; }
     Do::Chain(&[
-        Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["Could you offer me employment", "Will you pay me for another"] },
-        Link::UseOnLoc { obj: BANANA, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::Lacks(BANANA) },
+        // employed already (a Pirate's Treasure crate left half full, Vic Steel 2026-11-18): Luthas only asks about the
+        // crate, "No, the crate isn't full yet." Fill it and collect, as hunt.rs does
+        Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["Could you offer me employment", "Will you pay me for another", "the crate isn't full yet"] },
+        // a half-full crate takes fewer than 10: "The crate is already full." ends the filling too (banana_crate.rs2)
+        Link::UseOnLoc { obj: BANANA, loc: BANANA_CRATE, at: AT_BANANA_CRATE, until: Until::LacksOrMsg(BANANA, "already full") },
         Link::Talk { npc: LUTHAS, at: AT_LUTHAS, choices: &["I'll be on my way"] },
     ])
 }
