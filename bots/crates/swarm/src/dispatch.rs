@@ -23,12 +23,12 @@ const SEED_C: f32 = 4.8;
 /// the loaded walk Edgeville bank → body ruins (113 tiles at 1 a tick) + the ruins: ~75 s (ferries walk while loaded)
 const SEED_T: f32 = 75.0;
 
-struct D { next_beat: Option<Instant>, last_release: Option<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, mid_trip: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
+struct D { next_beat: Option<Instant>, last_release: Option<Instant>, arrivals: Vec<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, mid_trip: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
 static S: Mutex<Option<D>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
     let mut g = S.lock().unwrap();
-    f(g.get_or_insert_with(|| D { next_beat: None, last_release: None, released: HashMap::new(), arrived: Default::default(), mid_trip: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
+    f(g.get_or_insert_with(|| D { next_beat: None, last_release: None, arrivals: vec![], released: HashMap::new(), arrived: Default::default(), mid_trip: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
 }
 fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }
 
@@ -63,7 +63,11 @@ pub fn may_go(name: &str) -> bool {
         }
         if d.last_log.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
             d.last_log = Some(Instant::now());
-            eprintln!("[rcarmy] DISPATCH committed {} · limit {:.1} (T {:.1} s / C {:.2} s + N {N}) · trips {} gaps {}", d.released.len(), d.limit(), d.t(), d.c(), d.trips.len(), d.gaps.len());
+            // arrival spacing at the altar this minute (on the beat: every gap ≈ C; batches show as gaps near 0)
+            let g: Vec<f32> = d.arrivals.windows(2).map(|w| (w[1] - w[0]).as_secs_f32()).collect();
+            let sp = if g.is_empty() { "-".into() } else { format!("{} arrivals, gap min {:.1} mean {:.1} max {:.1} s, {} under 2 s", d.arrivals.len(), g.iter().cloned().fold(f32::MAX, f32::min), g.iter().sum::<f32>() / g.len() as f32, g.iter().cloned().fold(0.0, f32::max), g.iter().filter(|x| **x < 2.0).count()) };
+            d.arrivals.clear();
+            eprintln!("[rcarmy] DISPATCH committed {} · limit {:.1} (T {:.1} s / C {:.2} s + N {N}) · trips {} gaps {} · {sp}", d.released.len(), d.limit(), d.t(), d.c(), d.trips.len(), d.gaps.len());
         }
         go
     })
@@ -90,7 +94,9 @@ pub fn traded(name: &str) {
 pub fn arrived(name: &str) {
     with(|d| {
         let Some(t0) = d.released.get(name).copied() else { return };
-        if !d.arrived.insert(name.to_string()) || d.mid_trip.contains(name) { return; }
+        if !d.arrived.insert(name.to_string()) { return; }
+        d.arrivals.push(Instant::now());
+        if d.mid_trip.contains(name) { return; }
         let t = t0.elapsed().as_secs_f32();
         if t >= 10.0 { d.trips.push_back(t); if d.trips.len() > 30 { d.trips.pop_front(); } }
     })
