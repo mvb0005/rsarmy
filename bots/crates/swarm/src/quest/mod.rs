@@ -109,7 +109,32 @@ pub enum Do {
     Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
     /// pick up a ground spawn of `obj` at one of `spots` (level 0); the bot waits at the first for a respawn
     Take { obj: u16, spots: &'static [(i32, i32)] },
+    // added for cook: use `obj` on the nearest `npc` near `at` (a bucket on a cow) until we hold `gives`
+    UseOnNpc { obj: u16, npc: u16, at: (u8, i32, i32), gives: u16 },
+    // added for cook: op `op` on loc `loc` (pick wheat) until we hold `gives`; locs we can't see may be picked
+    // (gone for a while), so each think tries the next of `at`
+    OpLoc { loc: u16, op: u8, at: &'static [(u8, i32, i32)], gives: u16 },
+    // added for cook: a fixed chain of loc interactions, each at its own place (grain in the hopper, the lever,
+    // the flour bin). Every link's travel is planned up front: fine for --teleport and webwalk Travel, which plan at
+    // run time; `go()` on the route graph plans from where we stand now.
+    Chain(&'static [Link]),
     Done,
+}
+
+// added for cook: one link of a `Do::Chain`
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Link {
+    /// use `obj` on the loc at `at` (level, x, z)
+    UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32), until: Until },
+    /// op `op` on the loc at `at`
+    OpLoc { loc: u16, op: u8, at: (u8, i32, i32), until: Until },
+}
+
+// added for cook: what completes a link
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Until { Has(u16), Lacks(u16), Msg(&'static str) }
+impl Until {
+    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m) } }
 }
 
 pub struct Quest {
@@ -121,8 +146,9 @@ pub struct Quest {
 
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
 pub mod romeojuliet;
+pub mod cook;
 pub mod runemysteries;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST];
+pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST, cook::QUEST];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
@@ -185,6 +211,34 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             let (x, z) = spots[0];
             let Some(mut v) = go(run, w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
             if v.is_empty() { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
+            Plan::Act(v)
+        }
+        // added for cook
+        Do::UseOnNpc { obj, npc, at, gives } => {
+            let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Has(gives), timeout: 30 });
+            Plan::Act(v)
+        }
+        // added for cook
+        Do::OpLoc { loc, op, at, gives } => {
+            let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
+            let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Has(gives), timeout: 15, resend: 4 });
+            Plan::Act(v)
+        }
+        // added for cook
+        Do::Chain(links) => {
+            let mut v = vec![];
+            for l in links {
+                let (at, a) = match *l {
+                    Link::UseOnLoc { obj, loc, at, until } => (at, Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 }),
+                    Link::OpLoc { loc, op, at, until } => (at, Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }),
+                };
+                let Some(g) = go(run, w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
+                // later links: `go` saw where we stand now, not where the previous link leaves us
+                if v.is_empty() || !g.is_empty() { v.extend(g); } else if run.teleport { v.push(tele(at, 3)); }
+                v.push(a);
+            }
             Plan::Act(v)
         }
     }
