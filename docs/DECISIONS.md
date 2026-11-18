@@ -454,3 +454,24 @@ flag flips. The user chose to cut over live without a local cheat test; the four
 - **Server side:** client_out is ~64% of world-0's tick. A bulk bot gateway (zone state once per tick, per-bot
   private deltas, batched inputs) would remove the N² per-viewer encoding outright; worth measuring before a Rust port
   of the encoder.
+
+## 2026-11-18: Web walking danger is level-relative for sturdy bots
+**Context.** The danger layer was one switch: fragile bots (first combat < 40, then the user's hp < 25 rule) got every
+hostile spawn and every no-go box, sturdy ones got nothing, the wilderness included (rev 274 has no ditch). The user: "PvP
+isn't an issue, just the monsters there that could kill."
+**Decision.** Fragile bots (base hp < `FRAGILE_HP` 25) keep the old model unchanged (10 fragile renders byte-identical).
+For the rest, a spawn weighs ⌊16·maxhit/hp⌋ per tile it would attack on: the engine's too-strong skip (combat > 2×
+vislevel, outside the wilderness, for hunt modes with `check_nottoostrong=outside_wilderness`) is applied per tile.
+Weights sum per tile; DANGER_MT cost and the MAX_RISK cap use the sum. An AVOID box holds while a spawn inside weighs ≥ 2
+(≤ 8 max hits) and attacks; the wilderness box is fragile-only. Max hits come from the content's formulas
+(`gen-danger-npcs.py`): melee/ranged from stats and bonuses, magic from the spells the npc's AI casts, floors for
+dragonfire (50) and other custom attacks (level/4 + 1); a missing npc counts as deadly. Base levels (from xp), not current:
+a hit must not flip a bot to fragile mid-trip. Views are memoized per distinct per-npc weight vector, which is also the
+cache key (RENDER_VERSION 7).
+**Evidence.** Profile matrix (`webwalk --hp/--combat`): the black knights' box blocks hp 29 and costs risk 122 at hp 38;
+the dark wizards' box holds up to combat 37 and opens at 45; Steels pass the scorpions (too strong). Live on a local
+engine: hp 38/cb 36 into the knights' box and back, 0 damage (routed round them); hp 29/cb 34 to z 3600 in the
+wilderness and back, 2 damage.
+**Consequence.** Sturdy bots now use low wilderness where nothing there threatens them (Monastery → 3165,3500 via z 3537).
+The thresholds (16, BOX_WEIGHT 2) are first guesses: watch the Steels' deaths per hour.
+

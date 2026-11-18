@@ -1,5 +1,5 @@
 //! Render a trip and print it (the same renderer the bots use).
-//!   webwalk route <level,x,z> <level,x,z[,r]> [--coins N] [--sturdy] [--item OBJ:N] [--level STAT:N] [--varp ID:V]
+//!   webwalk route <level,x,z> <level,x,z[,r]> [--coins N] [--sturdy | --hp N [--combat N]] [--item OBJ:N] [--level STAT:N] [--varp ID:V]
 use std::collections::HashMap;
 use swarm::webwalk::{eta, graph::{Caps, STATS}, render::{Avoid, Goal, Search}};
 
@@ -11,7 +11,7 @@ fn p3(s: &str) -> anyhow::Result<(u8, i32, i32, i32)> {
 
 fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    anyhow::ensure!(a.len() >= 3 && a[0] == "route", "usage: webwalk route <level,x,z> <level,x,z[,r]> [--coins N] [--sturdy] [--item OBJ:N] [--level STAT:N] [--varp ID:V]");
+    anyhow::ensure!(a.len() >= 3 && a[0] == "route", "usage: webwalk route <level,x,z> <level,x,z[,r]> [--coins N] [--sturdy | --hp N [--combat N]] [--item OBJ:N] [--level STAT:N] [--varp ID:V]");
     let (fl, fx, fz, _) = p3(&a[1])?;
     let (tl, tx, tz, r) = p3(&a[2])?;
     let mut caps = Caps { fragile: true, ..Default::default() };
@@ -20,7 +20,10 @@ fn main() -> anyhow::Result<()> {
         let kv = |s: &str| -> (String, i64) { let (k, v) = s.split_once(':').unwrap_or((s, "1")); (k.to_string(), v.parse().unwrap_or(1)) };
         match a[i].as_str() {
             "--coins" => { caps.coins = a[i + 1].parse()?; caps.items.insert(995, caps.coins); i += 2; }
-            "--sturdy" => { caps.fragile = false; i += 1; }
+            "--sturdy" => { caps.fragile = false; caps.hp = 0; i += 1; }
+            // a bot with these base levels: fragile under FRAGILE_HP, else level-relative danger
+            "--hp" => { caps.hp = a[i + 1].parse()?; caps.fragile = caps.hp < swarm::webwalk::graph::FRAGILE_HP; i += 2; }
+            "--combat" => { caps.combat = a[i + 1].parse()?; i += 2; }
             "--item" => { let (k, v) = kv(&a[i + 1]); caps.items.insert(k.parse()?, v as u32); i += 2; }
             "--level" => { let (k, v) = kv(&a[i + 1]); let s = STATS.iter().position(|x| *x == k).ok_or_else(|| anyhow::anyhow!("stat {k}"))? as u8; caps.levels.insert(s, v as u8); i += 2; }
             "--varp" => { let (k, v) = kv(&a[i + 1]); caps.varps.insert(k.parse()?, v as i32); i += 2; }

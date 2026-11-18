@@ -3,6 +3,7 @@
 //! danger layer (hostile spawns, planning no-go boxes, the wilderness) and what a bot can use (`Caps`).
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use super::map::{expand, pack, Map};
 use super::pathfinder::Flags;
@@ -64,7 +65,8 @@ pub struct Transport {
     pub coins: u32,
 }
 
-/// Hitpoints level below which a bot is fragile (danger cost, no-go boxes, risk cap)
+/// Base hitpoints level below which a bot is fragile: every hostile spawn counts once, every no-go box applies (the
+/// wilderness included) and the risk cap holds. At FRAGILE_HP or more the danger layer is level-relative (`Danger::view`).
 pub const FRAGILE_HP: u8 = 25;
 
 /// What a bot can use (from its World): checked against transport requirements, and hashed into the cache key.
@@ -74,8 +76,12 @@ pub struct Caps {
     pub items: HashMap<u16, u32>,
     pub levels: HashMap<u8, u8>,
     pub varps: HashMap<u16, i32>,
-    /// the bot's combat level is low: hostile spawns and the no-go boxes apply
+    /// base hitpoints under FRAGILE_HP: every hostile spawn and every no-go box applies
     pub fragile: bool,
+    /// base hitpoints and combat level (sturdy bots: which monsters attack it and how many max hits it lasts).
+    /// hp 0 on a sturdy bot = no danger layer at all (WEBWALK_STURDY, `webwalk --sturdy`)
+    pub hp: u8,
+    pub combat: u8,
     /// minimum travel (the RC army, user 2026-11-17): no soft danger cost and no risk cap; the no-go boxes stay
     pub fast: bool,
 }
@@ -101,55 +107,153 @@ impl Caps {
         // fragile = few hitpoints (user, 2026-11-18): a bot with FRAGILE_HP or more survives running past hostiles (dark
         // wizards, palace guards), whatever its attack level. The old rule (combat < 40) kept the combat family (hp 29-38,
         // combat ~30-37) out of the Varrock palace and away from Captain Rovin: Demon Slayer couldn't be walked.
+        // Base levels (from xp), not current: a hit must not flip a bot to fragile mid-trip (new cache key, re-plan).
         // WEBWALK_STURDY=1 (tests: A/B against the old routes on the same paths) ignores the danger layer
-        let fragile = w.level(3) < FRAGILE_HP && std::env::var("WEBWALK_STURDY").is_err();
-        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, fast: false }
+        let sturdy_env = std::env::var("WEBWALK_STURDY").is_ok();
+        let hp = w.base_level(3);
+        let fragile = hp < FRAGILE_HP && !sturdy_env;
+        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), fast: false }
     }
 }
 
 pub const MAGIC: u8 = 6;
 
-/// Hostile spawns (bots/data/danger.json from gen-fleet-sites.py: [x, z, reach, npc], level 0) counted per tile, plus
-/// planning no-go boxes and the wilderness.
+/// One hostile npc type (bots/data/danger-npcs.json from gen-danger-npcs.py: [name, vislevel, maxhit, nottoostrong, huntmode])
+#[derive(Clone, Copy, Debug)]
+pub struct Npc { pub level: u16, pub maxhit: u16, pub too_strong: bool }
+
+/// A spawn's weight on a sturdy bot is ⌊16·maxhit / hp⌋ per tile in its reach: 16 = one max hit kills, 0 = it takes over
+/// 16 max hits (goblins, chickens on a Steel: "the cheap monsters don't count", user via the quester, 2026-11-18).
+/// Weights add per tile, so eight black knights cost eight times one.
+pub const HIT_SCALE: u32 = 16;
+/// a no-go box holds for a sturdy bot when a spawn inside it weighs this much (dies in ≤ 8 max hits) and attacks it
+pub const BOX_WEIGHT: u8 = 2;
+/// weight of a spawn whose npc isn't in danger-npcs.json (unknown = dangerous)
+const UNKNOWN_WEIGHT: u8 = 16;
+/// index of the wilderness in AVOID: a fragile-only box (user, 2026-11-18: "PvP isn't an issue, just the monsters there
+/// that could kill"; sturdy bots weigh the wilderness monsters like any others, which ignore combat levels there)
+const WILD_BOX: usize = 7;
+
+/// the engine's Player.isInWilderness
+pub fn in_wilderness(x: i32, z: i32) -> bool { (2944..3392).contains(&x) && ((3520..6400).contains(&z) || (9920..12800).contains(&z)) }
+
+type Grid = HashMap<(i32, i32), Box<[u8; 4096]>>;
+
+/// The danger layer as one bot sees it: per tile the summed weight of the spawns that would attack it, and which no-go
+/// boxes hold. Fragile: every spawn weighs 1 and every box holds (the model before 2026-11-18, unchanged).
+pub struct View {
+    grid: Grid,
+    boxes: Vec<bool>,
+    /// cache-key part: 0 = no danger layer, 1 = fragile, else a hash of the per-npc weights
+    pub key: u64,
+    /// nothing in this view costs or blocks (the renderer skips the risk cap)
+    pub empty: bool,
+}
+
+impl View {
+    /// summed weight of the spawns in reach of this tile that attack this bot (level 0 only: the spawn table is level 0)
+    #[inline]
+    pub fn spawns(&self, level: u8, x: i32, z: i32) -> u8 {
+        if level != 0 { return 0; }
+        self.grid.get(&(x >> 6, z >> 6)).map(|sq| sq[(((x & 63) << 6) | (z & 63)) as usize]).unwrap_or(0)
+    }
+    /// inside a no-go box that holds for this bot (surface, level 0)
+    #[inline]
+    pub fn no_go(&self, level: u8, x: i32, z: i32) -> bool {
+        level == 0 && z < 6400 && AVOID.iter().zip(&self.boxes).any(|((x0, z0, x1, z1), on)| *on && x >= *x0 && x <= *x1 && z >= *z0 && z <= *z1)
+    }
+}
+
+fn add(grid: &mut Grid, sx: i32, sz: i32, r: i32, w: u8, only: Option<fn(i32, i32) -> bool>) {
+    for x in sx - r..=sx + r {
+        for z in sz - r..=sz + r {
+            if only.is_some_and(|f| !f(x, z)) { continue; }
+            let sq = grid.entry((x >> 6, z >> 6)).or_insert_with(|| Box::new([0; 4096]));
+            let c = &mut sq[(((x & 63) << 6) | (z & 63)) as usize];
+            *c = c.saturating_add(w);
+        }
+    }
+}
+
+/// Hostile spawns (bots/data/danger.json from gen-fleet-sites.py: [x, z, reach, npc], level 0), what each npc can do
+/// (danger-npcs.json), and the planning no-go boxes. `view(caps)` is the layer one bot walks over.
 pub struct Danger {
-    count: HashMap<(i32, i32), Box<[u8; 4096]>>,
-    avoid: Vec<(i32, i32, i32, i32)>,
+    spawns: Vec<[i32; 4]>,
+    npcs: HashMap<u16, Npc>,
+    fragile: Arc<View>,
+    none: Arc<View>,
+    views: Mutex<HashMap<u64, Arc<View>>>,
 }
 
 /// No-go boxes for low-level bots (copied from gen-routes.mts AVOID, with its sources): dark wizards south of Varrock,
 /// highwaymen on the tower → air ruins road, Al Kharid mine scorpions, giant spiders, dark/brown bears, the aggressive
-/// black knights, and the whole wilderness (z ≥ 3520 on the surface: no route crosses the ditch).
+/// black knights, and the whole wilderness (z ≥ 3520 on the surface: no route crosses the ditch; fragile bots only).
 /// The brown bear (3230,3500) is penned in a pit (x 3225-3234, z 3498-3505; every other tile of its old 29×29 box is
 /// reachable from it only by a ladder), so its box is the pit ±1. The old box covered the Varrock palace kitchen and
 /// made Demon Slayer unwalkable for fragile bots (2026-11-18).
+/// For a sturdy bot a box holds only while a spawn inside it weighs BOX_WEIGHT and attacks it.
 pub const AVOID: [(i32, i32, i32, i32); 8] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
     (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3224, 3497, 3235, 3506), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967)];
 
 impl Danger {
     pub fn load(path: &Path) -> Danger {
-        let mut count: HashMap<(i32, i32), Box<[u8; 4096]>> = HashMap::new();
-        let v: Vec<[i32; 4]> = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        for [sx, sz, r, _] in v {
-            for x in sx - r..=sx + r {
-                for z in sz - r..=sz + r {
-                    let sq = count.entry((x >> 6, z >> 6)).or_insert_with(|| Box::new([0; 4096]));
-                    let c = &mut sq[(((x & 63) << 6) | (z & 63)) as usize];
-                    *c = c.saturating_add(1);
+        let spawns: Vec<[i32; 4]> = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let npath = path.with_file_name("danger-npcs.json");
+        let raw: HashMap<String, serde_json::Value> = std::fs::read_to_string(&npath).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let npcs: HashMap<u16, Npc> = raw.iter().filter_map(|(k, v)| Some((k.parse().ok()?, Npc {
+            level: v[1].as_u64()? as u16, maxhit: v[2].as_u64()?.max(1) as u16, too_strong: v[3].as_u64()? == 1 }))).collect();
+        if npcs.is_empty() && !spawns.is_empty() {
+            eprintln!("[webwalk] WARNING: {} missing or empty: every hostile spawn weighs {UNKNOWN_WEIGHT} for sturdy bots (run bots/tools/gen-danger-npcs.py)", npath.display());
+        }
+        let mut grid = Grid::new();
+        for [sx, sz, r, _] in &spawns { add(&mut grid, *sx, *sz, *r, 1, None); }
+        let fragile = Arc::new(View { grid, boxes: vec![true; AVOID.len()], key: 1, empty: spawns.is_empty() && AVOID.is_empty() });
+        let none = Arc::new(View { grid: Grid::new(), boxes: vec![false; AVOID.len()], key: 0, empty: true });
+        Danger { spawns, npcs, fragile, none, views: Mutex::new(HashMap::new()) }
+    }
+    /// (weight, attacks it outside the wilderness) of npc `id` on a sturdy bot
+    fn threat(&self, id: u16, hp: u8, combat: u8) -> (u8, bool) {
+        match self.npcs.get(&id) {
+            None => (UNKNOWN_WEIGHT, true),
+            Some(n) => ((HIT_SCALE * n.maxhit as u32 / hp.max(1) as u32).min(255) as u8, !n.too_strong || combat as u16 <= 2 * n.level),
+        }
+    }
+    /// hash of a sturdy profile's per-npc threats: bots with the same threats share a view and cached renders
+    fn profile_key(&self, hp: u8, combat: u8) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut ids: Vec<u16> = self.spawns.iter().map(|s| s[3] as u16).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for id in ids { let t = self.threat(id, hp, combat); if t.0 > 0 { (id, t).hash(&mut h); } }
+        h.finish() | 2
+    }
+    /// cache-key part of the danger layer this bot walks over
+    pub fn key(&self, c: &Caps) -> u64 {
+        if c.fragile { 1 } else if c.hp == 0 { 0 } else { self.profile_key(c.hp, c.combat) }
+    }
+    /// The danger layer for this bot: fragile → every spawn once and every box; hp 0 → none; else level-relative
+    /// (built once per distinct profile)
+    pub fn view(&self, c: &Caps) -> Arc<View> {
+        let key = self.key(c);
+        match key { 1 => return self.fragile.clone(), 0 => return self.none.clone(), _ => {} }
+        if let Some(v) = self.views.lock().unwrap().get(&key) { return v.clone(); }
+        let mut grid = Grid::new();
+        let mut boxes = vec![false; AVOID.len()];
+        for &[sx, sz, r, id] in &self.spawns {
+            let (w, outside) = self.threat(id as u16, c.hp, c.combat);
+            if w == 0 { continue; }
+            // the too-strong skip doesn't apply in the wilderness: there it attacks anyone
+            add(&mut grid, sx, sz, r, w, if outside { None } else { Some(in_wilderness) });
+            if w >= BOX_WEIGHT && (outside || in_wilderness(sx, sz)) {
+                for (b, (x0, z0, x1, z1)) in AVOID.iter().enumerate() {
+                    if b != WILD_BOX && sx >= *x0 && sx <= *x1 && sz >= *z0 && sz <= *z1 { boxes[b] = true; }
                 }
             }
         }
-        Danger { count, avoid: AVOID.to_vec() }
-    }
-    /// hostile spawns whose reach covers this tile (level 0 only: the spawn table is level 0)
-    #[inline]
-    pub fn spawns(&self, level: u8, x: i32, z: i32) -> u8 {
-        if level != 0 { return 0; }
-        self.count.get(&(x >> 6, z >> 6)).map(|sq| sq[(((x & 63) << 6) | (z & 63)) as usize]).unwrap_or(0)
-    }
-    /// inside a planning no-go box (surface, level 0)
-    #[inline]
-    pub fn no_go(&self, level: u8, x: i32, z: i32) -> bool {
-        level == 0 && z < 6400 && self.avoid.iter().any(|(x0, z0, x1, z1)| x >= *x0 && x <= *x1 && z >= *z0 && z <= *z1)
+        let v = Arc::new(View { empty: grid.is_empty() && !boxes.iter().any(|b| *b), grid, boxes, key });
+        self.views.lock().unwrap().insert(key, v.clone());
+        v
     }
 }
 
@@ -321,3 +425,78 @@ impl Graph {
 /// stat names in the engine's order (PlayerStat): the transport requirements name them
 pub const STATS: [&str; 21] = ["attack", "defence", "strength", "hitpoints", "ranged", "prayer", "magic", "cooking", "woodcutting", "fletching",
     "fishing", "firemaking", "crafting", "smithing", "mining", "herblore", "agility", "thieving", "stat18", "stat19", "runecraft"];
+
+#[cfg(test)]
+mod danger_tests {
+    use super::*;
+    fn danger(spawns: &str, npcs: Option<&str>) -> Danger {
+        let dir = std::env::temp_dir().join(format!("ww-danger-{}-{}", std::process::id(), spawns.len() + npcs.map_or(0, |n| n.len())));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("danger.json"), spawns).unwrap();
+        let _ = std::fs::remove_file(dir.join("danger-npcs.json"));
+        if let Some(n) = npcs { std::fs::write(dir.join("danger-npcs.json"), n).unwrap(); }
+        Danger::load(&dir.join("danger.json"))
+    }
+    fn caps(hp: u8, combat: u8) -> Caps { Caps { fragile: hp < FRAGILE_HP, hp, combat, ..Default::default() } }
+    // an aggressive black knight (lvl 33, max 4, too-strong skip) in its box, and a goblin-like (lvl 2, max 1) one
+    const SPAWNS: &str = "[[3030, 3510, 2, 179], [3100, 3300, 2, 9], [3100, 3600, 2, 9], [3200, 3200, 2, 4242]]";
+    const NPCS: &str = r#"{"179": ["aggressive_black_knight", 33, 4, 1, "cowardly"], "9": ["goblin", 2, 1, 1, "cowardly"]}"#;
+
+    #[test]
+    fn fragile_counts_every_spawn_and_box() {
+        let d = danger(SPAWNS, Some(NPCS));
+        let v = d.view(&caps(10, 3));
+        assert_eq!(v.key, 1);
+        assert_eq!(v.spawns(0, 3030, 3510), 1);
+        assert_eq!(v.spawns(0, 3100, 3300), 1);
+        assert!(v.no_go(0, 3030, 3510) && v.no_go(0, 3100, 3700), "every box, the wilderness included");
+    }
+
+    #[test]
+    fn sturdy_weighs_by_max_hits_and_aggression() {
+        let d = danger(SPAWNS, Some(NPCS));
+        // hp 29, combat 33: the knight weighs ⌊16·4/29⌋ = 2 and attacks (33 ≤ 66): its box holds
+        let v = d.view(&caps(29, 33));
+        assert_eq!(v.spawns(0, 3030, 3510), 2);
+        assert!(v.no_go(0, 3030, 3510));
+        // the goblin: ⌊16/29⌋ = 0, doesn't count anywhere (and is too weak to attack combat 33 outside the wilderness)
+        assert_eq!(v.spawns(0, 3100, 3300), 0);
+        assert_eq!(v.spawns(0, 3100, 3600), 0);
+        assert!(!v.no_go(0, 3100, 3700), "no wilderness box for sturdy bots");
+        // an npc missing from danger-npcs.json: unknown = dangerous
+        assert_eq!(v.spawns(0, 3200, 3200), UNKNOWN_WEIGHT);
+        // hp 38: the knight weighs 1, below BOX_WEIGHT: it costs but doesn't block
+        let v = d.view(&caps(38, 37));
+        assert_eq!(v.spawns(0, 3030, 3510), 1);
+        assert!(!v.no_go(0, 3030, 3510));
+        // combat 70 > 2·33 outside the wilderness: the knight doesn't attack at all
+        assert_eq!(d.view(&caps(38, 70)).spawns(0, 3030, 3510), 0);
+    }
+
+    #[test]
+    fn wilderness_ignores_the_too_strong_skip() {
+        // a weak hunter (lvl 2, max 4) on the wilderness line: combat 60 is too strong for it outside, not inside
+        let d = danger("[[3100, 3520, 3, 9]]", Some(r#"{"9": ["x", 2, 4, 1, "cowardly"]}"#));
+        let v = d.view(&caps(30, 60));
+        assert_eq!(v.spawns(0, 3100, 3519), 0);
+        assert_eq!(v.spawns(0, 3100, 3521), 2);
+    }
+
+    #[test]
+    fn same_threats_share_a_view_and_key() {
+        let d = danger(SPAWNS, Some(NPCS));
+        // hp 30 and 31 both weigh the knight 2 and the goblin 0: one view, one cache key
+        assert_eq!(d.key(&caps(30, 33)), d.key(&caps(31, 33)));
+        assert_ne!(d.key(&caps(30, 33)), d.key(&caps(40, 33)));
+        assert_eq!(d.key(&Caps { fragile: false, hp: 0, ..Default::default() }), 0, "hp 0 = no danger layer");
+        assert!(d.view(&Caps::default()).empty);
+    }
+
+    #[test]
+    fn missing_npc_file_counts_everything() {
+        let d = danger(SPAWNS, None);
+        let v = d.view(&caps(60, 60));
+        assert_eq!(v.spawns(0, 3100, 3300), UNKNOWN_WEIGHT);
+        assert!(v.no_go(0, 3030, 3510));
+    }
+}

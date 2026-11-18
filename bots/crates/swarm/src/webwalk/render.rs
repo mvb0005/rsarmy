@@ -8,8 +8,9 @@
 //! - teleports usable anywhere (spells, jewelry), from the start tile only (teleporting later never beats teleporting
 //!   now).
 //! Costs are in milliticks: a step is `STEP_MT` (a run/walk blend; the ETA simulates energy exactly), transports
-//! their script ticks, consumables `COIN_MT` per coin of store value, and for fragile bots `DANGER_MT` per hostile
-//! spawn in reach of a tile (nav.rs risk: a trip over `MAX_RISK` is refused).
+//! their script ticks, consumables `COIN_MT` per coin of store value, and `DANGER_MT` per unit of danger in reach of a
+//! tile (nav.rs risk: a trip over `MAX_RISK` is refused). A fragile bot's unit is one hostile spawn; a sturdy bot's is
+//! ⌊16·maxhit/hp⌋ per spawn that attacks it (graph.rs `Danger::view`).
 //!
 //! The tile path is then cut into legs the server walks exactly: each leg is one move click, certified with the
 //! server's own BFS (pathfinder.rs) to reach its end in the same number of steps, ≤ 25 turn points.
@@ -19,7 +20,7 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 6; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left
+pub const RENDER_VERSION: u32 = 7; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view)
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
 const ROUND_EXTRA: usize = 6;
@@ -169,20 +170,23 @@ impl Search {
         // a start inside a loc (a site centre, a stale position): the nearest tile a player can stand on
         let from = if g.map.standable(from.1, from.2, from.0) { from } else { standable_near(g, from, 3).ok_or_else(|| format!("start {from:?}: no standable tile within 3"))? };
         let mut unsafe_path: Option<String> = None;
+        // the danger layer as this bot sees it (fragile: every spawn and box; sturdy: the monsters that can hurt it)
+        let dv = g.danger.view(caps);
         for mult in [1, 4, 16] {
             match self.render_once(g, from, goal, caps, avoid, mult) {
-                Ok(r) if !caps.fragile || caps.fast || r.risk <= MAX_RISK || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
+                Ok(r) if dv.empty || caps.fast || r.risk <= MAX_RISK || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
                 Ok(r) => unsafe_path = Some(format!("no safe path to {}: the shortest is exposed {} > {MAX_RISK} (danger weight {mult}x)", goal.key(), r.risk)),
                 // a heavier danger weight can push the only path past MAX_COST: the unsafe one is the real answer
                 Err(e) => return Err(unsafe_path.unwrap_or(e)),
             }
-            if !caps.fragile || caps.fast { break; }
+            if dv.empty || caps.fast { break; }
         }
         Err(unsafe_path.unwrap_or_default())
     }
 
     fn render_once(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, caps: &Caps, avoid: &Avoid, mult: u32) -> Result<Render, String> {
         let t0 = std::time::Instant::now();
+        let dv = g.danger.view(caps);
         self.cur = self.cur.wrapping_add(1);
         if self.cur == 0 { self.gen.fill(0); self.cur = 1; }
         self.via.clear();
@@ -217,10 +221,10 @@ impl Search {
             // a no-go box keeps routes out, but a bot already inside one (an imp hunter chasing a teleporting imp
             // into the 2990-3027,3260-3297 box: Ula Steel "no path … 1 tiles searched", 2026-11-18) must walk out:
             // only stepping *into* a box from outside is refused
-            let in_box = caps.fragile && g.danger.no_go(l, x, z);
+            let in_box = dv.no_go(l, x, z);
             for (dx, dz) in DIRS {
                 let (nx, nz) = (x + dx, z + dz);
-                if avoid.dead(l, nx, nz) || (caps.fragile && !in_box && g.danger.no_go(l, nx, nz)) { continue; }
+                if avoid.dead(l, nx, nz) || (!in_box && dv.no_go(l, nx, nz)) { continue; }
                 let Some(v) = g.map.node(nx, nz, l) else { continue };
                 let mut c = STEP_MT;
                 let mut via = VIA_WALK;
@@ -237,7 +241,7 @@ impl Search {
                     c += DOOR_MT;
                     via = VIA_DOOR | door;
                 }
-                if caps.fragile && !caps.fast { c += g.danger.spawns(l, nx, nz) as u32 * DANGER_MT * mult; }
+                if !caps.fast { c += dv.spawns(l, nx, nz) as u32 * DANGER_MT * mult; }
                 let nd = d + c;
                 if nd < self.d(v) { set(self, v, nd, u, via, spent_u); heap.push(std::cmp::Reverse((nd, v))); }
             }
@@ -247,7 +251,7 @@ impl Search {
                 if spent_u as u32 + t.coins > caps.coins { continue; }
                 let to = t.edges[e as usize].to;
                 let Some(v) = g.map.node(to.1, to.2, to.0) else { continue };
-                if caps.fragile && g.danger.no_go(to.0, to.1, to.2) { continue; }
+                if dv.no_go(to.0, to.1, to.2) { continue; }
                 let nd = d + t.ticks * 1000 + g.spend(t) * COIN_MT;
                 if nd < self.d(v) { set(self, v, nd, u, VIA_TRANSPORT | (k << 8) | (e & 0xff), spent_u + t.coins as u16); heap.push(std::cmp::Reverse((nd, v))); }
             }
@@ -273,6 +277,7 @@ impl Search {
 
     fn build(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, seq: &[(u32, u32)], caps: &Caps) -> Result<Render, String> {
         let mut steps = vec![];
+        let dv = g.danger.view(caps);
         let (mut tiles, mut doors, mut risk, mut coins) = (0u32, 0u32, 0i32, 0u32);
         let mut level = from.0;
         let mut run: Vec<(i32, i32)> = vec![(from.1, from.2)];
@@ -307,7 +312,7 @@ impl Search {
             } else {
                 run.push((x, z));
                 tiles += 1;
-                if caps.fragile { risk += g.danger.spawns(l, x, z) as i32; }
+                risk += dv.spawns(l, x, z) as i32;
             }
         }
         self.flush(g, level, &run, &open, &mut steps)?;

@@ -187,6 +187,17 @@ impl World {
     pub fn pos(&self) -> Option<(i32, i32, u8)> { self.me.pos }
     pub fn xp(&self, stat: u8) -> u32 { self.stats.get(&stat).map(|s| s.0).unwrap_or(0) }
     pub fn level(&self, stat: u8) -> u8 { self.stats.get(&stat).map(|s| s.1).unwrap_or(1) }
+    /// base (unboosted, undamaged) level from the stat's xp; 1 before the stat arrives
+    pub fn base_level(&self, stat: u8) -> u8 { self.stats.get(&stat).map(|s| level_for_xp(s.0)).unwrap_or(1) }
+    /// combat level as the engine computes it (Player.getCombatLevel, base levels)
+    pub fn combat_level(&self) -> u8 {
+        let b = |s: u8| self.base_level(s) as f64;
+        let base = 0.25 * (b(1) + b(3) + (b(5) / 2.0).floor());
+        let melee = 0.325 * (b(0) + b(2));
+        let range = 0.325 * ((b(4) / 2.0).floor() + b(4));
+        let magic = 0.325 * ((b(6) / 2.0).floor() + b(6));
+        (base + melee.max(range).max(magic)).floor() as u8
+    }
     pub fn free_slots(&self) -> usize { 28usize.saturating_sub(self.inv.used()) }
     pub fn has(&self, obj: u16) -> bool { self.inv.count(obj) > 0 }
     /// poisoned in the last 3 min, or hitpoints (stat 3's current level) at 6 or less
@@ -229,3 +240,35 @@ impl World {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, /** random events */ Maze, MimeStage,
     /** off the map we work on: upstairs (not the Duke's floor) or an unknown cellar; recovery.rs gets us down */ Elsewhere }
+
+/// the level an amount of xp gives (the standard table: level L needs ⌊Σ_{l<L} ⌊l + 300·2^(l/7)⌋ / 4⌋ xp)
+pub fn level_for_xp(xp: u32) -> u8 {
+    let mut pts = 0f64;
+    for lvl in 1..99u32 {
+        pts += (lvl as f64 + 300.0 * 2f64.powf(lvl as f64 / 7.0)).floor();
+        if (pts / 4.0).floor() as u32 > xp { return lvl as u8; }
+    }
+    99
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+    #[test]
+    fn xp_levels_and_combat() {
+        assert_eq!(level_for_xp(0), 1);
+        assert_eq!(level_for_xp(1154), 10); // a new account's hitpoints
+        assert_eq!(level_for_xp(83), 2);
+        assert_eq!(level_for_xp(82), 1);
+        assert_eq!(level_for_xp(13_034_431), 99);
+        let mut w = World::default();
+        // a fresh account: 1s and hp 10 → combat 3
+        w.stats.insert(3, (1154, 10));
+        assert_eq!(w.combat_level(), 3);
+        // att/str/def 30, hp 30 → 0.25·60 + 0.325·60 = 34.5 → 34
+        for s in [0u8, 1, 2] { w.stats.insert(s, (13_363, 30)); }
+        w.stats.insert(3, (13_363, 30));
+        assert_eq!(w.combat_level(), 34);
+        assert_eq!(w.base_level(3), 30);
+    }
+}
