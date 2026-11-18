@@ -101,8 +101,20 @@ pub fn is_complete(q: &QData, stage: usize) -> bool {
 }
 
 /// The current stage index (into `q.stages`) from normalised journal text: the highest stage with a line present.
+///
+/// Two guards (waterfall read "Done" in Glarial's tomb, 2026-11-18): the quest-complete stage only counts when the
+/// journal says "quest complete", and a one-word line (a wrap fragment: waterfall's complete text ends "...which
+/// contained|ashes") doesn't count on its own while the stage has a longer one ("...amulet and ashes. I wonder").
 pub fn stage_of(q: &QData, text: &str) -> Option<usize> {
-    q.stages.iter().enumerate().rev().find(|(_, s)| s.frags.iter().any(|l| line_in(text, l))).map(|(i, _)| i)
+    let complete = text.contains("quest complete");
+    let one_word = |l: &Vec<String>| l.len() == 1 && !l[0].contains(' ');
+    q.stages.iter().enumerate().rev()
+        .filter(|(i, _)| complete || !is_complete(q, *i))
+        .find(|(_, s)| {
+            let all_short = s.frags.iter().all(one_word);
+            s.frags.iter().any(|l| (all_short || !one_word(l)) && line_in(text, l))
+        })
+        .map(|(i, _)| i)
 }
 
 // ---------- quest specs ----------

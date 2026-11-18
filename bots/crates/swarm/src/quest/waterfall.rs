@@ -296,6 +296,17 @@ mod tests {
     }
 
     #[test]
+    fn tomb_journal_is_stage_four_not_done() {
+        // live (qwater2): "...amulet and ashes" matched the complete stage's wrap fragment "ashes" → Done in the tomb
+        use crate::quest::{db, norm, stage_of};
+        let q = &db().unwrap().quests["waterfall"];
+        let tomb = norm("@str@I found a book in the tourist office about Baxtorian. The|@str@book tells of a sad love story about 2 elf lovers. It ends|@str@I have managed to enter the tomb of Glarial.|@str@There must be something that will help me down here.||@dbl@Inside the tomb I found Glarial's amulet and ashes. I wonder if I can find my way into Baxtorian's home through the waterfall?");
+        assert_eq!(stage_of(q, &tomb), Some(4));
+        let done = norm("@str@I found a @str@Chalice@str@ within @str@Baxtorian Falls@str@ which contained|@str@ashes|@red@QUEST COMPLETE!");
+        assert_eq!(stage_of(q, &done), Some(q.stages.len() - 1));
+    }
+
+    #[test]
     fn rune_links_cover_every_pillar_and_rune() {
         let mut seen = std::collections::HashSet::new();
         for l in RUNE_LINKS.iter() {
