@@ -21,10 +21,14 @@ async fn main() -> Result<()> {
     let (mut user, mut pass, mut qid, mut probe, mut tele, mut cheats) =
         ("qtest1".to_string(), "rsarmy-rc".to_string(), "romeojuliet".to_string(), false, None::<Vec<i32>>, vec![]);
     let mut teleport = false;
+    // --escape: run only the Draynor Manor pocket / lever-basement escape (quest::haunted::escape_actions) until it has
+    // nothing left to do (out of every pocket), logging each step; for testing quest/manor.rs live
+    let mut escape = false;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         if k == "--probe" { probe = true; continue; }
         if k == "--teleport" { teleport = true; continue; }
+        if k == "--escape" { escape = true; continue; }
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
@@ -96,6 +100,16 @@ async fn main() -> Result<()> {
             exec.set(vec![swarm::exec::Action::AcceptDesign, swarm::exec::Action::OpNpc { op: 1, ntype: swarm::ids::NPC_GUIDE,
                 until: swarm::exec::Cond::NotRegion(swarm::world::Region::TutorialIsland), timeout: 30 }]);
             exec.tick(&w, &mut ss.out);
+        } else if escape {
+            match swarm::quest::haunted::escape_actions(&user, &w) {
+                Some(v) => {
+                    println!("{user}: ESCAPE at {:?} room {:?} → {:?} · last msg {:?}", w.pos(), swarm::quest::manor::room_of(&w),
+                        v.iter().map(|a| a.label()).collect::<Vec<_>>(), w.recent.back().map(|m| &m.1));
+                    exec.set(v);
+                    exec.tick(&w, &mut ss.out);
+                }
+                None => { println!("{user}: ESCAPED at {:?} ({} s)", w.pos(), t0.elapsed().as_secs()); break; }
+            }
         } else {
             match quest::plan(&mut run, &w, &rt) {
                 Plan::Wait => {}
