@@ -63,6 +63,11 @@ pub const AT_FURNACE: (u8, i32, i32) = (0, 2975, 3368);
 pub const PIE_DISH_SPOTS: &[(i32, i32)] = &[(2820, 3455)];
 pub const RANGE: u16 = 2728;
 pub const AT_RANGE: (u8, i32, i32) = (0, 2970, 3209);
+/// the Lumbridge castle cook-o-matic (cooksquestrange, map 3212,3215): redberry pie succeeds 108-462 there vs 98-452 on a
+/// range (cooking_generic successchance_cookomatic), but only after Cook's Assistant (quest_cook oplocu). The live test
+/// burnt its first pie on the Rimmington range at Cooking 10 (2026-11-18).
+pub const COOKOMATIC: u16 = 114;
+pub const AT_COOKOMATIC: (u8, i32, i32) = (0, 3212, 3215);
 
 const STAT_COOKING: u8 = 7;
 const STAT_SMITHING: u8 = 13;
@@ -156,7 +161,11 @@ fn coins(w: &World) -> Option<Do> {
 fn pie(w: &World) -> Do {
     if banked(w, PIE) > 0 { return Do::Withdraw { obj: PIE, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
     if w.has(BURNT_PIE) { return Do::OpHeld { obj: BURNT_PIE, at: None, r: 0, done: Done::Lacks(BURNT_PIE) }; }
-    if w.has(UNCOOKED_PIE) { return Do::UseOnLoc { obj: UNCOOKED_PIE, loc: RANGE, at: AT_RANGE }; }
+    if w.has(UNCOOKED_PIE) {
+        let cook_done = super::db().and_then(|d| d.quests.get("cook")).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+        return if cook_done { Do::UseOnLoc { obj: UNCOOKED_PIE, loc: COOKOMATIC, at: AT_COOKOMATIC } }
+               else { Do::UseOnLoc { obj: UNCOOKED_PIE, loc: RANGE, at: AT_RANGE } };
+    }
     if w.has(PIE_SHELL) {
         if w.has(REDBERRIES) { return Do::UseOnHeld { obj: REDBERRIES, onto: PIE_SHELL, done: Done::Has(UNCOOKED_PIE) }; }
         if let Some(d) = coins(w) { return d; }
