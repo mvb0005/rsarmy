@@ -169,6 +169,9 @@ pub enum Do {
     // added for haunted
     /// stand within `r` of `at`, then operate locs in order (levers, doors, ladders, searches), each finished by its `done`
     Locs { at: (u8, i32, i32), r: i32, steps: &'static [LocOp] },
+    // added for demon: attack `npc` near `at` until the fight opens a chat (Delrith at 0 hp: the incantation menu), then
+    // click through picking `choices`
+    Fight { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
     Done,
 }
 
@@ -236,6 +239,7 @@ pub mod imp;
 pub mod hunt;
 pub mod prince;
 pub mod gobdip;
+pub mod demon;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -251,6 +255,7 @@ pub const QUESTS: &[Quest] = &[
     hunt::QUEST,
     prince::QUEST,
     gobdip::QUEST,
+    demon::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -317,6 +322,15 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     }
     match d {
         Do::Done => Plan::Done,
+        // added for demon
+        Do::Fight { npc, at, choices } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.extend([
+                Action::OpNpc { op: 2, ntype: npc, until: Cond::ChatOpen, timeout: 120 },
+                Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 },
+            ]);
+            Plan::Act(v)
+        }
         Do::Talk { npc, at, choices } => {
             // radius 1: a Chebyshev radius counts through walls, and r=3 left a walker outside Juliet's closed door
             // (1533 at 3159,3427) 3 tiles from her, where OPNPC never paths in (2026-11-17)
@@ -537,6 +551,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
             druid::ENCHANTED_CHICKEN,
         ],
         "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, hunt::WHITE_APRON, crate::ids::COINS],
+        "demon" => demon::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],

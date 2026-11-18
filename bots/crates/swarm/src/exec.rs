@@ -35,6 +35,8 @@ pub enum Cond {
     ObjNear(u16, i32),
     /// no npc of this type within r of (x, z) (killed, or wandered off)
     NpcGone(u16, i32, i32, i32),
+    /// the npc with this index is gone from view (killed, or wandered off)
+    NpcIdGone(u16),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -59,6 +61,7 @@ impl Cond {
             Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
             Cond::ObjNear(o, r) => w.nearest_obj(&[*o]).is_some_and(|(x, z, _, _)| w.dist(x, z) <= *r),
             Cond::NpcGone(t, x, z, r) => !w.npcs.list.iter().any(|n| n.ntype == *t && (n.x - x).abs().max((n.z - z).abs()) <= *r),
+            Cond::NpcIdGone(nid) => !w.npcs.list.iter().any(|n| n.nid == *nid),
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }
