@@ -1323,7 +1323,9 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         }
         // bank the products, take out bars (all of them that fit, or the rest)
         let (bid, bx, bz) = VAR_W_BOOTH;
-        let v = go(rt, w, (bx, bz + 1), &[], 3)?;
+        // the booths (a column at x 3186) are served from the west: (bx, bz + 1) is counter, which web walking can't
+        // reach ("no path … to 0,3186,3437~3", Una Wright 2026-11-17)
+        let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         let mut ops = junk_ops(&[]);
         ops.push(BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: per });
