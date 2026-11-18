@@ -344,3 +344,39 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   - Paint on the spectate map.
   - Quest shortcuts behind untransmitted quest varps can't be seen in `w.varps`, so they stay off.
   - Npc-tracking goals.
+
+## 2026-11-17: The whole fleet travels by web walking (hard cutover)
+- User: "migrating the whole fleet. I don't want a gentle cutover. We can have trial and error at scale." Every fleet
+  trip in fleet.rs, plus the mule, is now one `Action::Travel`:
+  - `go()` returns the Travel; a failed render returns None, which means a HELP hold.
+  - Nearest bank by path uses one multi-goal render (`Goal::Any`).
+  - With map data, the fleet's recovery hops are gone: Travel handles stairs, cellars and Karamja.
+  - The old route graph remains only as a fallback when there's no map data.
+- **Arrival rule, found at scale (three regressions, each fixed live the same hour).** `Goal::near(c, r)` means
+  standing in a walkable area (doors closed, within r of c) that touches the centre. When only a pocket of 4 tiles or
+  fewer touches it, any area within r counts.
+  - Chebyshev failed: the quester stopped outside Juliet's shut door.
+  - "Walk to the centre" failed on the Varrock west bank goal behind the booths and on willow_market's centre in a
+    pocket between trees and the river.
+  - "Largest area" sent cooks beside the Rimmington range out of the room: 1,722 re-plans.
+- **Cache semantics version** (`RENDER_VERSION`): renders made under an older rule were being joined by bots they no
+  longer fit. That produced 1,035 "ended short" re-plans at the Falador east bank. A join now also requires the
+  trip's end to be in the goal.
+- **After the fixes:** 177 trips, 0 re-plans, 0 failed trips. The prediction was exact on 131 and within +1 on 36.
+- **A/B against the old named routes** (local world, fresh accounts, full energy; ticks):
+
+  | Trip | Old | New | New without the danger cost |
+  |---|---|---|---|
+  | tower → air ruins | 131 | 152 | 112 |
+  | Lumbridge → Draynor bank | 84 | 91 | 84 |
+  | castle → tower ladder | 126 | 135 | 112 |
+  | Varrock bank → Falador bank | 237 | 243 | 243 |
+
+  The scheduler's execution is as fast or 11–15% faster on comparable paths: tick-exact doors and ops, and clicks
+  chained on the arrival tick. As deployed it is 3–16% slower, because low-level bots pay to avoid hostile reach
+  (`DANGER_MT`, nav's price) and take longer paths. That's a policy knob, not the scheduler.
+- **Open:**
+  - Stations (ranges, furnaces, anvils) should use `Goal::Loc` (reach semantics) rather than near-a-point.
+  - Bots stranded west without both fares are refused at exposure 332 > 330, and their retries count toward relogs
+    (fleet assignment).
+  - The RC army (army.rs) is still on named routes.
