@@ -1,0 +1,242 @@
+//! The Knight's Sword (questlist:squire). Content: scripts/quests/quest_squire/scripts/quest_squire.rs2, the npcs in
+//! areas/area_falador/scripts/squire.rs2, area_varrock/scripts/reldo.rs2, area_port_sarim/scripts/thurgo.rs2, Sir
+//! Vyvin's cupboard in general_use/scripts/cupboards.rs2 (search_cupboard, case 2_46_52_40_8).
+//!
+//! Stages (quests.json index = %squire; no leading journal branch): 0 not started, 1 started (Reldo), 2 spoken to Reldo
+//! (a redberry pie for Thurgo), 3 pie given, 4 spoken to Thurgo (the Squire tells of the portrait), 5 looking for the
+//! portrait (Sir Vyvin's cupboard, upstairs in Falador castle: he must not be next to us), 6 looking for blurite (blurite
+//! ore from the ice dungeon under Thurgo's cliff + 2 iron bars → Thurgo smiths the sword → the Squire). The complete
+//! lines share stage 6's branch: done only on the journal's QUEST COMPLETE.
+//!
+//! Requirements (`missing`): Mining 10 for the blurite rock (mine.dbrow blurite_rock rock_level 10). The pie needs Cooking
+//! 10 (cooking_generic_redberry_pie) unless one is banked. The iron bars need Mining 15 + Smithing 15 (iron ore, smelt)
+//! unless two are banked: no shop holds iron bars (the Dwarven Mine store lists them at 0 stock) and the one spawn is in
+//! the Wilderness. Steels (2026-11-18): Mining 1-2, Cooking 4, Smithing 1, so the quest waits for them (quest::role
+//! skips it unmarked) until they train or someone banks the pie and bars.
+use super::{Do, Done, Link, Quest, Until};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "squire", step };
+
+// npcs (pack/npc.pack) at their map spawns
+pub const SQUIRE: u16 = 606;
+pub const RELDO: u16 = 647;
+pub const THURGO: u16 = 604;
+pub const SIR_VYVIN: u16 = 605;
+pub const AT_SQUIRE: (u8, i32, i32) = (0, 2977, 3342);
+pub const AT_RELDO: (u8, i32, i32) = (0, 3209, 3495);
+pub const AT_THURGO: (u8, i32, i32) = (0, 3001, 3144);
+// items (pack/obj.pack)
+pub const PORTRAIT: u16 = 666;
+pub const SWORD: u16 = 667;
+pub const BLURITE: u16 = 668;
+pub const IRON_BAR: u16 = 2351;
+pub const IRON_ORE: u16 = 440;
+pub const PIE: u16 = 2325;
+pub const UNCOOKED_PIE: u16 = 2321;
+pub const BURNT_PIE: u16 = 2329;
+pub const PIE_SHELL: u16 = 2315;
+pub const PIE_DISH: u16 = 2313;
+pub const PASTRY: u16 = 1953;
+pub const REDBERRIES: u16 = 1951;
+pub const POT_FLOUR: u16 = 1933;
+pub const JUG_WATER: u16 = 1937;
+pub const JUG_EMPTY: u16 = 1935;
+const COINS: u16 = crate::ids::COINS;
+// Sir Vyvin's cupboard (map m46_52 L2 40,8): Open turns it into the open one for 300 ticks, whose op1 Search gives the
+// portrait from stage 5 on, unless Sir Vyvin stands within 1 of us (vyvin_distracted)
+pub const CUPBOARD_SHUT: u16 = 2271;
+pub const CUPBOARD_OPEN: u16 = 2272;
+pub const AT_CUPBOARD: (u8, i32, i32) = (2, 2984, 3336);
+// blurite rocks in the ice dungeon under Thurgo's cliff (maps NPC/LOC: bluriterock)
+pub const BLURITE_ROCK: u16 = 2110;
+pub const BLURITE_ROCKS: &[(u8, i32, i32)] = &[(0, 3049, 9566), (0, 3059, 9564), (0, 3067, 9581), (0, 3067, 9582)];
+// iron at the Rimmington mine (ironrock1/2), smelted one bar per ore at the Falador furnace (fleet.rs FAL_FURNACE)
+/// ironrock1 (2092) tiles only: OpLocAny names one loc id, and an op on the wrong id at a tile is dropped silently
+pub const IRON_ROCKS: &[(u8, i32, i32)] = &[(0, 2968, 3239), (0, 2969, 3240), (0, 2969, 3242), (0, 2982, 3234)];
+pub const IRON_ROCK: u16 = 2092;
+pub const FURNACE: u16 = 2781;
+pub const AT_FURNACE: (u8, i32, i32) = (0, 2975, 3368);
+// the pie: a pie dish spawn (m50_54 OBJ), Wydin's flour and redberries (Port Sarim food store), the Rimmington range
+/// Catherby (m44_53 OBJ): Varrock's (3222,3494) and the level-1 one (3142,3447) have no path in; Catherby's routes for a
+/// bot that isn't fragile (exposure 332 > 330 for one that is)
+pub const PIE_DISH_SPOTS: &[(i32, i32)] = &[(2820, 3455)];
+pub const RANGE: u16 = 2728;
+pub const AT_RANGE: (u8, i32, i32) = (0, 2970, 3209);
+
+const STAT_COOKING: u8 = 7;
+const STAT_SMITHING: u8 = 13;
+const STAT_MINING: u8 = crate::ids::STAT_MINING;
+
+/// the items this quest holds across its steps (never banked, never dropped as junk)
+pub const KEEP: &[u16] = &[PORTRAIT, SWORD, BLURITE, IRON_BAR, IRON_ORE, PIE, UNCOOKED_PIE, BURNT_PIE, PIE_SHELL, PIE_DISH, PASTRY,
+    REDBERRIES, POT_FLOUR, JUG_WATER, JUG_EMPTY, COINS, crate::ids::BRONZE_PICKAXE];
+
+fn held(w: &World, o: u16) -> u32 { w.inv.count(o) }
+fn banked(w: &World, o: u16) -> u32 { if w.bank_seen { w.bank.count(o) } else { 0 } }
+
+/// What this bot lacks to take the quest (see the module doc), None when it qualifies.
+pub fn missing(w: &World) -> Option<String> {
+    let (mining, cooking, smithing) = (w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_SMITHING));
+    let mut why = vec![];
+    if mining < 10 { why.push(format!("Mining 10 for blurite (have {mining})")); }
+    if held(w, PIE) + banked(w, PIE) == 0 && cooking < 10 { why.push(format!("a redberry pie or Cooking 10 (have {cooking})")); }
+    // the blurite rocks: web walking keeps a fragile bot (max(attack, strength, defence) < 40, Caps::of) out of the ice
+    // dungeon under Thurgo's cliff (exposed 451 > 330, ice giants and warriors)
+    if crate::webwalk::graph::Caps::of(w).fragile { why.push("Attack, Strength or Defence 40 (the ice dungeon is too dangerous below it)".to_string()); }
+    if held(w, IRON_BAR) + banked(w, IRON_BAR) < 2 && (mining < 15 || smithing < 15) {
+        why.push(format!("2 iron bars or Mining 15 + Smithing 15 (have {mining}/{smithing})"));
+    }
+    (!why.is_empty()).then(|| format!("The Knight's Sword needs {}", why.join(", ")))
+}
+
+fn talk(npc: u16, at: (u8, i32, i32), choices: &'static [&'static str]) -> Do { Do::Talk { npc, at, choices } }
+
+fn step(stage: usize, w: &World) -> Do {
+    match stage {
+        // squire_start: life as a squire → "I can make a new sword" → would the dwarves → "Ok, I'll give it a go."
+        0 => talk(SQUIRE, AT_SQUIRE, &["And how is life as a squire?", "I can make a new sword if you like", "So would these dwarves make another one?", "Ok, I'll give it a go."]),
+        1 => talk(RELDO, AT_RELDO, &["What do you know about the Imcando dwarves?"]),
+        2 if !w.has(PIE) => pie(w),
+        // thurgo_inquire: with a pie in the bag both menus offer it
+        2 => talk(THURGO, AT_THURGO, &["redberry pie"]),
+        3 => talk(THURGO, AT_THURGO, &[]),
+        4 => talk(SQUIRE, AT_SQUIRE, &[]),
+        5 if w.has(PORTRAIT) => talk(THURGO, AT_THURGO, &[]),
+        5 => cupboard(w),
+        6 if w.has(SWORD) => talk(SQUIRE, AT_SQUIRE, &[]),
+        6 if !w.has(BLURITE) => blurite(w),
+        6 if held(w, IRON_BAR) < 2 => bars(w),
+        6 => talk(THURGO, AT_THURGO, &[]),
+        _ => Do::Done,
+    }
+}
+
+/// The portrait from Sir Vyvin's cupboard: wait while he stands next to it, else open + search (alternating with a bare
+/// search: bots can't see whether another player left it open, like Vampire Slayer's garlic cupboard).
+fn cupboard(w: &World) -> Do {
+    let vyvin_close = w.npcs.list.iter().any(|n| n.ntype == SIR_VYVIN && (n.x - AT_CUPBOARD.1).abs().max((n.z - AT_CUPBOARD.2).abs()) <= 2);
+    let here = w.pos().is_some_and(|p| p.2 == AT_CUPBOARD.0 && (p.0 - AT_CUPBOARD.1).abs().max((p.1 - AT_CUPBOARD.2).abs()) <= 4);
+    if here && vyvin_close { return Do::Wait { done: Done::Msg("\u{0}"), timeout: 5 }; }
+    if (w.frames / 40) % 2 == 0 {
+        return Do::Chain(&[
+            Link::OpLoc { loc: CUPBOARD_SHUT, op: 1, at: AT_CUPBOARD, until: Until::Msg("You open the cupboard") },
+            Link::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: AT_CUPBOARD, until: Until::Has(PORTRAIT) },
+        ]);
+    }
+    Do::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: AT_CUPBOARD, gets: Some(PORTRAIT) }
+}
+
+/// Blurite ore: a pickaxe, then the blurite rocks under Thurgo's cliff.
+fn blurite(w: &World) -> Do {
+    if let Some(d) = super::prince::pickaxe(w) { return d; }
+    Do::OpLocAny { loc: BLURITE_ROCK, op: 1, at: BLURITE_ROCKS, gives: BLURITE }
+}
+
+/// Two iron bars: banked ones, else mined at Rimmington and smelted at the Falador furnace (iron fails half the time at
+/// Smithing 15, so ore is smelted as it comes: each failure costs one ore).
+fn bars(w: &World) -> Do {
+    if banked(w, IRON_BAR) > 0 { return Do::Withdraw { obj: IRON_BAR, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+    if w.has(IRON_ORE) && (held(w, IRON_ORE) + held(w, IRON_BAR) >= 2 || w.free_slots() == 0) {
+        return Do::UseOnLoc { obj: IRON_ORE, loc: FURNACE, at: AT_FURNACE };
+    }
+    if let Some(d) = super::prince::pickaxe(w) { return d; }
+    Do::OpLocAny { loc: IRON_ROCK, op: 1, at: IRON_ROCKS, gives: IRON_ORE }
+}
+
+/// coins for the shop steps: from the bank, if there are any
+fn coins(w: &World) -> Option<Do> {
+    (held(w, COINS) < 30 && banked(w, COINS) > 0).then_some(Do::Withdraw { obj: COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR })
+}
+
+/// A redberry pie: banked, else baked (Cooking 10): pastry dough (Wydin's flour + a jug of water) in a pie dish,
+/// redberries (Wydin), cooked on the Rimmington range; a burnt one goes back to an empty dish.
+fn pie(w: &World) -> Do {
+    if banked(w, PIE) > 0 { return Do::Withdraw { obj: PIE, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+    if w.has(BURNT_PIE) { return Do::OpHeld { obj: BURNT_PIE, at: None, r: 0, done: Done::Lacks(BURNT_PIE) }; }
+    if w.has(UNCOOKED_PIE) { return Do::UseOnLoc { obj: UNCOOKED_PIE, loc: RANGE, at: AT_RANGE }; }
+    if w.has(PIE_SHELL) {
+        if w.has(REDBERRIES) { return Do::UseOnHeld { obj: REDBERRIES, onto: PIE_SHELL, done: Done::Has(UNCOOKED_PIE) }; }
+        if let Some(d) = coins(w) { return d; }
+        return Do::Buy { npc: super::prince::WYDIN, at: super::prince::AT_WYDIN, obj: REDBERRIES, slot: super::prince::WYDIN_REDBERRIES_SLOT };
+    }
+    if w.has(PASTRY) {
+        if w.has(PIE_DISH) { return Do::UseOnHeld { obj: PASTRY, onto: PIE_DISH, done: Done::Has(PIE_SHELL) }; }
+        return Do::Take { obj: PIE_DISH, spots: PIE_DISH_SPOTS };
+    }
+    if w.has(POT_FLOUR) {
+        if w.has(JUG_WATER) { return Do::Combine { obj: POT_FLOUR, onto: JUG_WATER, choices: &["Pastry dough."], gives: PASTRY }; }
+        if let Some(d) = coins(w) { return d; }
+        return super::prince::water(w);
+    }
+    if let Some(d) = coins(w) { return d; }
+    Do::Buy { npc: super::prince::WYDIN, at: super::prince::AT_WYDIN, obj: POT_FLOUR, slot: super::prince::WYDIN_FLOUR_SLOT }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(items: &[(u16, u32)], stats: &[(u8, u8)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
+        for (s, l) in stats { w.stats.insert(*s, (0, *l)); }
+        w
+    }
+
+    #[test]
+    fn steel_stats_wait() {
+        // Steels today: Mining 2, Cooking 4, Smithing 1
+        let w = with(&[], &[(STAT_MINING, 2), (STAT_COOKING, 4), (STAT_SMITHING, 1)]);
+        let why = missing(&w).expect("not ready");
+        assert!(why.contains("Mining 10") && why.contains("Cooking 10") && why.contains("iron bars"), "{why}");
+        // trained
+        let w = with(&[], &[(STAT_MINING, 15), (STAT_COOKING, 10), (STAT_SMITHING, 15), (0, 40)]);
+        assert_eq!(missing(&w), None);
+        // fragile (attack 39): the ice dungeon is out
+        let w = with(&[], &[(STAT_MINING, 15), (STAT_COOKING, 10), (STAT_SMITHING, 15), (0, 39)]);
+        assert!(missing(&w).is_some_and(|m| m.contains("40")));
+        // Mining 10 plus the pie and bars in hand
+        let w = with(&[(PIE, 1), (IRON_BAR, 2)], &[(STAT_MINING, 10), (2, 40)]);
+        assert_eq!(missing(&w), None);
+        assert!(super::super::missing("squire", &with(&[], &[])).is_some());
+        assert_eq!(super::super::missing("cook", &with(&[], &[])), None);
+    }
+
+    #[test]
+    fn squire_steps() {
+        assert!(matches!(step(0, &World::default()), Do::Talk { npc: SQUIRE, .. }));
+        assert!(matches!(step(1, &World::default()), Do::Talk { npc: RELDO, .. }));
+        // no pie: buy flour first (no coins, nothing banked: still the buy)
+        assert!(matches!(step(2, &with(&[], &[])), Do::Buy { obj: POT_FLOUR, .. }));
+        assert!(matches!(step(2, &with(&[(POT_FLOUR, 1), (JUG_WATER, 1)], &[])), Do::Combine { gives: PASTRY, .. }));
+        assert!(matches!(step(2, &with(&[(PASTRY, 1)], &[])), Do::Take { obj: PIE_DISH, .. }));
+        assert!(matches!(step(2, &with(&[(PASTRY, 1), (PIE_DISH, 1)], &[])), Do::UseOnHeld { onto: PIE_DISH, .. }));
+        assert!(matches!(step(2, &with(&[(PIE_SHELL, 1), (REDBERRIES, 1)], &[])), Do::UseOnHeld { onto: PIE_SHELL, .. }));
+        assert!(matches!(step(2, &with(&[(UNCOOKED_PIE, 1)], &[])), Do::UseOnLoc { loc: RANGE, .. }));
+        assert!(matches!(step(2, &with(&[(BURNT_PIE, 1)], &[])), Do::OpHeld { obj: BURNT_PIE, .. }));
+        assert!(matches!(step(2, &with(&[(PIE, 1)], &[])), Do::Talk { npc: THURGO, .. }));
+        assert!(matches!(step(3, &World::default()), Do::Talk { npc: THURGO, .. }));
+        assert!(matches!(step(4, &World::default()), Do::Talk { npc: SQUIRE, .. }));
+        assert!(matches!(step(5, &with(&[], &[])), Do::Chain(_)));
+        assert!(matches!(step(5, &with(&[(PORTRAIT, 1)], &[])), Do::Talk { npc: THURGO, .. }));
+        let pick = with(&[(crate::ids::BRONZE_PICKAXE, 1)], &[]);
+        assert!(matches!(step(6, &pick), Do::OpLocAny { loc: BLURITE_ROCK, .. }));
+        let w = with(&[(crate::ids::BRONZE_PICKAXE, 1), (BLURITE, 1)], &[]);
+        assert!(matches!(step(6, &w), Do::OpLocAny { gives: IRON_ORE, .. }));
+        let w = with(&[(crate::ids::BRONZE_PICKAXE, 1), (BLURITE, 1), (IRON_ORE, 2)], &[]);
+        assert!(matches!(step(6, &w), Do::UseOnLoc { loc: FURNACE, .. }));
+        let w = with(&[(BLURITE, 1), (IRON_BAR, 2)], &[]);
+        assert!(matches!(step(6, &w), Do::Talk { npc: THURGO, .. }));
+        assert!(matches!(step(6, &with(&[(SWORD, 1)], &[])), Do::Talk { npc: SQUIRE, .. }));
+        assert_eq!(step(7, &World::default()), Do::Done);
+    }
+
+    #[test]
+    fn squire_journal_stages() {
+        let q = &super::super::db().unwrap().quests["squire"];
+        assert_eq!(q.stages.len(), 7);
+        assert!(super::super::is_complete(q, 6));
+    }
+}
