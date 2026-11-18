@@ -1,5 +1,5 @@
 //! Vampire Slayer (questlist:vampire). Content: quest_vampire + morgan/harlow + cupboard scripts.
-use super::{Do, Done, Quest};
+use super::{Do, Done, Link, Quest, Until};
 use crate::world::World;
 
 pub const QUEST: Quest = Quest { id: "vampire", step };
@@ -9,6 +9,8 @@ pub const DR_HARLOW: u16 = 756;
 pub const JOLLYBOAR_BARTENDER: u16 = 731;
 pub const COUNT_DRAYNOR: u16 = 757;
 pub const GARLIC_CUPBOARD_SHUT: u16 = 2612;
+/// the shut cupboard's op1 is Open: it becomes this one for 300 ticks, whose op1 Search gives the garlic (cupboards.rs2)
+pub const GARLIC_CUPBOARD_OPEN: u16 = 2613;
 pub const COFFIN_CLOSED: u16 = 2614;
 pub const STAKE: u16 = 1549;
 pub const GARLIC: u16 = 1550;
@@ -37,7 +39,18 @@ fn step(stage: usize, w: &World) -> Do {
                 }
                 return Do::Talk { npc: DR_HARLOW, at: AT_JOLLY_BOAR, choices: &[] };
             }
-            if !w.has(GARLIC) { return Do::OpLoc { loc: GARLIC_CUPBOARD_SHUT, op: 1, at: AT_GARLIC_CUPBOARD, gets: Some(GARLIC) }; }
+            if !w.has(GARLIC) {
+                // Open the shut cupboard, then Search the open one (the old "op1 the shut one until garlic" opened it once,
+                // then every resend named a loc that was gone: Wyn Steel, 2026-11-18). Bots can't see which is there (another
+                // bot may have left it open for 300 ticks), so the plan alternates: open + search, or search directly.
+                if (w.frames / 40) % 2 == 0 {
+                    return Do::Chain(&[
+                        Link::OpLoc { loc: GARLIC_CUPBOARD_SHUT, op: 1, at: AT_GARLIC_CUPBOARD, until: Until::Msg("You open the cupboard") },
+                        Link::OpLoc { loc: GARLIC_CUPBOARD_OPEN, op: 1, at: AT_GARLIC_CUPBOARD, until: Until::Has(GARLIC) },
+                    ]);
+                }
+                return Do::OpLoc { loc: GARLIC_CUPBOARD_OPEN, op: 1, at: AT_GARLIC_CUPBOARD, gets: Some(GARLIC) };
+            }
             if !w.has(HAMMER) { return Do::Withdraw { obj: HAMMER, booth: DRAYNOR_BOOTH }; }
             // Open the coffin once to spawn Count Draynor, then wait for the stake to be consumed by the fight script.
             let fighting = w.npcs.list.iter().any(|n| n.ntype == COUNT_DRAYNOR && w.dist(n.x, n.z) <= 12);
@@ -73,7 +86,10 @@ mod tests {
         assert!(matches!(step(2, &inv(&[])), Do::Withdraw { obj: crate::ids::COINS, .. }));
         assert!(matches!(step(2, &inv(&[(crate::ids::COINS, 25)])), Do::Talk { npc: JOLLYBOAR_BARTENDER, .. }));
         assert!(matches!(step(2, &inv(&[(BEER, 1)])), Do::Talk { npc: DR_HARLOW, .. }));
-        assert!(matches!(step(2, &inv(&[(STAKE, 1)])), Do::OpLoc { loc: GARLIC_CUPBOARD_SHUT, .. }));
+        // frames 0: open + search; frames 40: the cupboard may be open already, search it
+        assert!(matches!(step(2, &inv(&[(STAKE, 1)])), Do::Chain(_)));
+        let mut w = inv(&[(STAKE, 1)]); w.frames = 40;
+        assert!(matches!(step(2, &w), Do::OpLoc { loc: GARLIC_CUPBOARD_OPEN, gets: Some(GARLIC), .. }));
         assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1)])), Do::Withdraw { obj: HAMMER, .. }));
         assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1), (HAMMER, 1)])), Do::OpLocOnce { loc: COFFIN_CLOSED, .. }));
     }
