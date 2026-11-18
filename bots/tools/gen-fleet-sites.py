@@ -223,11 +223,17 @@ PINNED = {
     # (3060,3254): the tile a server move click on the old centre ends on; 5 willows workable from it. The willow at
     # (3062,3251) is approachable only from inside the pocket.
     'willow_market': {'center': [3060, 3254], 'drop': [[3062, 3251]]},
+    # haul_bank by straight line picked Falador east (116 tiles) over Falador west (129). The Diggers' trips there ended
+    # at its south-west corner (3008,3352), where web walking and the engine disagree on the way in: 889 re-plans and
+    # relogs, ~470 iron notes stuck in their packs, smiths idle (2026-11-17). Falador west is the Quartermaster's bank.
+    'iron_rimmington': {'haul_bank': list(FAL_W_BOOTH)},
 }
 for s in sites:
     pin = PINNED.get(s['name'])
     if not pin: continue
-    keep = [l for l in s['locs'] if [l[1], l[2]] not in pin['drop']]
+    if 'haul_bank' in pin: s['haul_bank'] = pin['haul_bank']
+    if 'center' not in pin: continue
+    keep = [l for l in s['locs'] if [l[1], l[2]] not in pin.get('drop', [])]
     s.update(center=pin['center'], cap=s['cap'] * len(keep) // len(s['locs']), locs=keep)
 for n in sorted(set(PINNED) - {s['name'] for s in sites}): print(f'WARN: pinned site {n} was not generated; re-check PINNED')
 routes = {
