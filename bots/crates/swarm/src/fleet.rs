@@ -743,6 +743,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
+            // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
+            // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first
+            if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
+                && !reachable(w, c, 3) {
+                if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
+            }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
             // a better pickaxe (user, 2026-11-17): mainland Diggers whose level allows one buy it from Nurmof
             if m.job == Job::Digger && w.pos().is_some_and(|p| p.0 >= 2970) {
@@ -1109,9 +1115,15 @@ fn wants_desk(m: &Member, w: &World) -> bool {
 const BOAT_FARE: u32 = 30;
 
 /// Pickpocket men/women at the Lumbridge thieving site until we can pay the boats (thief plan's mark, one pick per action)
+/// men and women west of White Wolf Mountain (map spawns of npc types 1-4): Yanille's east and west streets
+const WEST_MARKS: [(i32, i32); 2] = [(2596, 3105), (2567, 3083)];
 fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
-    let c = (site.center[0], site.center[1]);
+    // Lumbridge when we can get there; past White Wolf Mountain without the two boat fares we can't (the mountain's
+    // exposure is over MAX_RISK), so the nearest reachable men and women west of it (Yanille). Rhea Hewer, 14 coins at
+    // Yanille, retried the Lumbridge trip once a minute and relogged on the failures (2026-11-17).
+    let c = std::iter::once((site.center[0], site.center[1])).chain(WEST_MARKS.iter().copied())
+        .filter(|c| w.dist(c.0, c.1) <= 25 || reachable(w, *c, 3)).min_by_key(|c| w.dist(c.0, c.1))?;
     let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3)?;
     if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
     let bad: Vec<u16> = { let b = BAD_NPCS.lock().unwrap(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
