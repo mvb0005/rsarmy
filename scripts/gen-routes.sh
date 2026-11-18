@@ -10,9 +10,12 @@ ROOT="$PWD"   # absolute: in a git worktree server/ is a symlink, and ../../bots
 source ~/.nvm/nvm.sh >/dev/null && nvm use 24 >/dev/null
 cd server/engine   # engine modules read data/pack relative to cwd
 if [[ "${1:-}" == maze ]]; then exec node_modules/.bin/tsx "$ROOT"/bots/tools/gen-maze.mts; fi
-if [[ "${1:-}" == fleet ]]; then   # → bots/data/fleet-routes.json, then the desk lines (_lines) into it
-  ROUTE_SET=fleet node_modules/.bin/tsx "$ROOT"/bots/tools/gen-routes.mts
-  exec node_modules/.bin/tsx "$ROOT"/bots/tools/gen-lines.mts
+if [[ "${1:-}" == fleet ]]; then   # → bots/data/fleet-routes.json, then the desk lines + boats (_lines, _boats) into it
+  # gen-routes exits 1 when any route FAILs (a few always do); under set -e that skipped gen-lines and shipped a
+  # fleet-routes.json without _lines/_boats (2026-11-17). Run both, then report gen-routes' status.
+  rc=0; ROUTE_SET=fleet node_modules/.bin/tsx "$ROOT"/bots/tools/gen-routes.mts || rc=$?
+  node_modules/.bin/tsx "$ROOT"/bots/tools/gen-lines.mts
+  exit $rc
 fi
 if [[ "${1:-}" == queue ]]; then node_modules/.bin/tsx "$ROOT"/bots/tools/gen-altar-queue.mts; ALTAR_SITE=body exec node_modules/.bin/tsx "$ROOT"/bots/tools/gen-altar-queue.mts; fi
 node_modules/.bin/tsx "$ROOT"/bots/tools/gen-routes.mts

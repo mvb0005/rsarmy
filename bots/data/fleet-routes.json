@@ -8414,6 +8414,82 @@
    }
   ]
  },
+ "f_iron_zoo_to_khazard_shop": {
+  "level": 0,
+  "from": [
+   2595,
+   3234
+  ],
+  "to": [
+   2641,
+   3172
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2641,
+   3172
+  ],
+  "tiles": 88,
+  "steps": [
+   {
+    "walk": [
+     2623,
+     3202
+    ]
+   },
+   {
+    "walk": [
+     2635,
+     3169
+    ]
+   },
+   {
+    "walk": [
+     2641,
+     3172
+    ]
+   }
+  ]
+ },
+ "f_khazard_shop_to_iron_zoo": {
+  "level": 0,
+  "from": [
+   2641,
+   3172
+  ],
+  "to": [
+   2595,
+   3234
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2595,
+   3234
+  ],
+  "tiles": 88,
+  "steps": [
+   {
+    "walk": [
+     2627,
+     3195
+    ]
+   },
+   {
+    "walk": [
+     2602,
+     3229
+    ]
+   },
+   {
+    "walk": [
+     2595,
+     3234
+    ]
+   }
+  ]
+ },
  "f_ardy_dock_to_iron_fight_arena": {
   "level": 0,
   "from": [
@@ -8510,6 +8586,70 @@
     "walk": [
      2683,
      3271
+    ]
+   }
+  ]
+ },
+ "f_iron_fight_arena_to_khazard_shop": {
+  "level": 0,
+  "from": [
+   2629,
+   3144
+  ],
+  "to": [
+   2641,
+   3172
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2641,
+   3172
+  ],
+  "tiles": 46,
+  "steps": [
+   {
+    "walk": [
+     2637,
+     3169
+    ]
+   },
+   {
+    "walk": [
+     2641,
+     3172
+    ]
+   }
+  ]
+ },
+ "f_khazard_shop_to_iron_fight_arena": {
+  "level": 0,
+  "from": [
+   2641,
+   3172
+  ],
+  "to": [
+   2629,
+   3144
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2629,
+   3144
+  ],
+  "tiles": 46,
+  "steps": [
+   {
+    "walk": [
+     2627,
+     3148
+    ]
+   },
+   {
+    "walk": [
+     2629,
+     3144
     ]
    }
   ]

@@ -1305,7 +1305,18 @@
     2656,
     3283
    ],
-   "hub": "ardougne"
+   "hub": "ardougne",
+   "shop": [
+    555,
+    0,
+    2641,
+    3171
+   ],
+   "bank": [
+    2213,
+    2656,
+    3283
+   ]
   },
   {
    "name": "iron_fight_arena",
@@ -1369,7 +1380,18 @@
     2614,
     3097
    ],
-   "hub": "ardougne"
+   "hub": "ardougne",
+   "shop": [
+    555,
+    0,
+    2641,
+    3171
+   ],
+   "bank": [
+    2215,
+    2614,
+    3097
+   ]
   },
   {
    "name": "iron_exam_centre",

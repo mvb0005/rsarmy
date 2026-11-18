@@ -64,7 +64,10 @@ const COM_SMITH_COL2: u16 = 1120;
 /// Doric wants 6 clay, 4 copper ore, 2 iron ore: the kit, as (note, ore, count)
 pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
-pub const KEEP: [u16; 5] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS];
+/// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
+/// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
+pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
+pub const KEEP: [u16; 10] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275];
 
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
@@ -661,6 +664,7 @@ fn retool(rt: &Routes, w: &World, job: Job, here: &Site) -> Option<Vec<Action>> 
         _ => (BRONZE_PICKAXE, crate::ids::NPC_BOB, 0, 1, s.bob, "bob"),
     };
     if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
+    if tool == BRONZE_PICKAXE && PICKAXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
     // inventories arrive in the login burst with the stats: no stats yet = can't judge the tool yet
     if w.region() != Region::Surface || !w.stats.contains_key(&STAT_FISHING) { return None; }
     // the bank is known short (we've seen it): sell what we carry at Lumbridge's general store instead of asking the
@@ -982,7 +986,7 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     let sm = sites().smithy.as_ref()?;
     let mine = sites().site(&sm.mine)?;
     let (_, _, _, per) = smith_product(w.level(STAT_SMITHING));
-    const SMITH_KEEP: [u16; 6] = [HAMMER, COINS, BRONZE_PICKAXE, COPPER, TIN, BRONZE_BAR];
+    const SMITH_KEEP: [u16; 11] = [HAMMER, COINS, BRONZE_PICKAXE, COPPER, TIN, BRONZE_BAR, 1267, 1269, 1273, 1271, 1275];
     if w.inv.slots.iter().flatten().any(|(o, _)| !SMITH_KEEP.contains(o)) { return Some(vec![Action::Drop { keep: SMITH_KEEP.to_vec() }]); }
     let (cu, tin, bars) = (w.inv.count(COPPER), w.inv.count(TIN), w.inv.count(BRONZE_BAR));
     let pairs = cu.min(tin);

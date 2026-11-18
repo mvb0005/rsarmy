@@ -1276,6 +1276,28 @@
     3271
    ]
   ],
+  "f_iron_zoo_to_khazard_shop": [
+   0,
+   [
+    2595,
+    3234
+   ],
+   [
+    2641,
+    3172
+   ]
+  ],
+  "f_khazard_shop_to_iron_zoo": [
+   0,
+   [
+    2641,
+    3172
+   ],
+   [
+    2595,
+    3234
+   ]
+  ],
   "f_ardy_dock_to_iron_fight_arena": [
    0,
    [
@@ -1296,6 +1318,28 @@
    [
     2683,
     3271
+   ]
+  ],
+  "f_iron_fight_arena_to_khazard_shop": [
+   0,
+   [
+    2629,
+    3144
+   ],
+   [
+    2641,
+    3172
+   ]
+  ],
+  "f_khazard_shop_to_iron_fight_arena": [
+   0,
+   [
+    2641,
+    3172
+   ],
+   [
+    2629,
+    3144
    ]
   ],
   "f_iron_zoo_to_hbank": [

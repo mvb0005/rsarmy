@@ -148,7 +148,9 @@ def iron_sites():
                 'cap': max(2, round(1.5 * len(grp))), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
-        if c[0] < 2800: site['hub'] = 'ardougne'
+        # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
+        # shopkeeper (khazardshop stock 1 = bronze pickaxe), coins from the hub bank
+        if c[0] < 2800: site.update({'hub': 'ardougne', 'shop': [555, 0, 2641, 3171], 'bank': list(b)})
         sites.append(site)
 iron_sites()
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
@@ -259,6 +261,7 @@ for a, b, pa, pb in (('qm', 'sarim_dock', list(QM_SPOT), SARIM_DOCK), ('spawn', 
 for s in sites:
     if s.get('hub') == 'ardougne':
         routes[f"f_ardy_dock_to_{s['name']}"] = [0, ARDY_DOCK, s['center']]; routes[f"f_{s['name']}_to_ardy_dock"] = [0, s['center'], ARDY_DOCK]
+        routes[f"f_{s['name']}_to_khazard_shop"] = [0, s['center'], [2641, 3172]]; routes[f"f_khazard_shop_to_{s['name']}"] = [0, [2641, 3172], s['center']]
 # haulers: the mine ↔ its bank, and the bank ↔ the Quartermaster
 for s in sites:
     if s.get('haul_bank'):
