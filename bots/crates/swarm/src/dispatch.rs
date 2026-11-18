@@ -23,12 +23,12 @@ const SEED_C: f32 = 4.8;
 /// the loaded walk Edgeville bank → body ruins (113 tiles at 1 a tick) + the ruins: ~75 s (ferries walk while loaded)
 const SEED_T: f32 = 75.0;
 
-struct D { next_beat: Option<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, mid_trip: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
+struct D { next_beat: Option<Instant>, last_release: Option<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, mid_trip: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
 static S: Mutex<Option<D>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
     let mut g = S.lock().unwrap();
-    f(g.get_or_insert_with(|| D { next_beat: None, released: HashMap::new(), arrived: Default::default(), mid_trip: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
+    f(g.get_or_insert_with(|| D { next_beat: None, last_release: None, released: HashMap::new(), arrived: Default::default(), mid_trip: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
 }
 fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }
 
@@ -51,8 +51,12 @@ pub fn may_go(name: &str) -> bool {
         let (l, limit, c) = (d.released.len() as f32, d.limit(), Duration::from_secs_f32(d.c()));
         let now = Instant::now();
         let beat = d.next_beat.is_none_or(|b| now >= b);
-        let go = if l < limit - 1.0 { true } else if l >= limit + 1.0 { false } else { beat };
+        // catch-up is paced too, one release per C/2 at most: releasing every ready ferry at once landed them as a
+        // batch (user, 2026-11-17: "they are still arriving in batches occasionally")
+        let spaced = d.last_release.is_none_or(|t| now >= t + c / 2);
+        let go = spaced && if l < limit - 1.0 { true } else if l >= limit + 1.0 { false } else { beat };
         if go {
+            d.last_release = Some(now);
             d.released.insert(name.to_string(), now);
             // the next beat one C after the last (a missed beat doesn't bank releases: a catch-up restarts the beat)
             d.next_beat = Some(match d.next_beat { Some(b) if b + c > now => b + c, _ => now + c });
@@ -103,13 +107,10 @@ mod tests {
     use super::*;
     #[test]
     fn releases_up_to_the_limit_then_holds() {
-        // seeds: T 75 s, C 4.8 s → limit 15.6 + N 3 = 18.6: catch-up while L < 17.6 (f0..f17), then the beat: f18
-        // waits for it (not due yet)
+        // twenty ready at once: one goes; the next only after C/2 (no batches), even when far behind
         let goes = (0..20).filter(|i| may_go(&format!("f{i}"))).count();
-        assert_eq!(goes, 18);
-        assert!(may_go("f3"), "a released ferry stays released");
-        traded("f0");
-        assert!(may_go("f18"), "behind after a trade: catch up at once");
-        assert!(!may_go("f19"), "on pace: wait for the beat");
+        assert_eq!(goes, 1);
+        assert!(may_go("f0"), "a released ferry stays released");
+        assert!(!may_go("f1"), "spaced by C/2");
     }
 }
