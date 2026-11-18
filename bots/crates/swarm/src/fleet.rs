@@ -947,8 +947,12 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         let road = site.hub.is_none() && crate::nav::plan_trip(rt, w, qm, 3).is_some();
-        // everything but the tools (ore, gems, notes: notes un-note on deposit), then the iron back as notes to deliver
-        let mut ops = deposit_junk(w);
+        // everything but coins (boat fares, pickaxe money) and our pickaxes: ore, gems, notes (un-noted on deposit) and
+        // other jobs' tools too (a net or axe carried from an old job took an ore slot every trip: user, 2026-11-17),
+        // then the iron back as notes to deliver
+        let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS && !PICKAXES.contains(o)).collect();
+        kinds.sort(); kinds.dedup();
+        let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
         if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
         return Some(vec![Action::BankOps { booth: (bid as u16, bx, bz), ops, timeout: 60 }]);
     }
