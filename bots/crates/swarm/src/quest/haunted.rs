@@ -128,9 +128,13 @@ pub fn escape(w: &World, doing_oil: bool) -> Option<Do> {
 }
 
 /// `escape` as executor actions (for quest::role, whatever quest the bot is on): the ops walk within the pocket by
-/// themselves (MOVE_OPCLICK), no travel needed.
-pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+/// themselves (MOVE_OPCLICK), no travel needed. Any room of the lever basement (the oil room included) goes through the
+/// belief-state solver (quest/manor.rs) to the ladder room and up: Eli Steel sat in room 5, behind lever-locked doors
+/// every way, with recovery reporting "no known way down" (2026-11-18).
+pub fn escape_actions(name: &str, w: &World) -> Option<Vec<crate::exec::Action>> {
     use crate::exec::Action;
+    if super::manor::room_of(w).is_some() { return super::manor::escape(name, w); }
+    super::manor::forget(name);
     Some(match escape(w, false)? {
         Do::UseOnLocAt { obj, loc, x, z, done, .. } => vec![Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 20 }],
         Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
@@ -237,10 +241,13 @@ mod tests {
     #[test]
     fn escape_from_pockets_on_other_quests() {
         // whatever the bot is doing now: the closet (with the key), the hidden room, the oil room all lead out
-        assert!(escape_actions(&with(&[KEY], (3111, 3367, 0))).is_some_and(|v| v.len() == 1));
-        assert!(escape_actions(&with(&[], (3092, 3361, 0))).is_some_and(|v| v.len() == 1));
-        assert!(escape_actions(&with(&[], (3093, 9755, 0))).is_some_and(|v| v.len() == 3));
-        assert!(escape_actions(&with(&[], (3100, 3340, 0))).is_none());
+        assert!(escape_actions("t1", &with(&[KEY], (3111, 3367, 0))).is_some_and(|v| v.len() == 1));
+        assert!(escape_actions("t2", &with(&[], (3092, 3361, 0))).is_some_and(|v| v.len() == 1));
+        // the lever basement (oil room, Eli's room 5, the ladder room): one solver step at a time (quest/manor.rs)
+        assert!(escape_actions("t3", &with(&[], (3093, 9755, 0))).is_some_and(|v| v.len() == 1));
+        assert!(escape_actions("t4", &with(&[], (3102, 9758, 0))).is_some_and(|v| v.len() == 1));
+        assert!(escape_actions("t5", &with(&[], (3116, 9754, 0))).is_some_and(|v| matches!(v[0], crate::exec::Action::OpLoc { id: 132, .. })));
+        assert!(escape_actions("t6", &with(&[], (3100, 3340, 0))).is_none());
     }
 
     /// replay the puzzle against the door conditions of `[oploc1,_haunted_door]`: every door opens when we use it

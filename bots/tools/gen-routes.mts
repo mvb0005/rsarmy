@@ -70,7 +70,7 @@ setDoors(false);
 // (3022-3032, 3502-3517, huntrange 5; box trimmed so the Monastery recovery spot 3045,3491 stays reachable). The chaos
 // monk (3213,3476) is inside Varrock palace, off our roads: not boxed (it would cut off the recovery spot f3). Plus the whole wilderness (z >= 3520): no route may cross the ditch.
 const AVOID: [number, number, number, number][] = [[3205, 3348, 3250, 3392], [2990, 3260, 3027, 3297], [3279, 3266, 3318, 3327],
-    [3134, 3467, 3160, 3493], [3141, 3498, 3172, 3523], [3216, 3486, 3244, 3514], [3007, 3490, 3043, 3532],
+    [3134, 3467, 3160, 3493], [3141, 3498, 3172, 3523], [3224, 3497, 3235, 3506], [3007, 3490, 3043, 3532],
     [2940, 3520, 3400, 3600]];
 for (const [x0, z0, x1, z1] of AVOID) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) rsmod.changeFloor(x, z, 0, true);
 console.log(`avoiding ${AVOID.length} danger zone(s)`);
