@@ -397,6 +397,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // the player "busy" to everyone): continue / close it and say what it was
                 if (w.main_if, w.chat) != (ui_seen.0, ui_seen.1) { ui_seen = (w.main_if, w.chat, Instant::now()); }
                 else if (w.main_if.is_some() || w.chat.is_some()) && !army::in_trade(&w) && !exec.in_dialog() && !exec.label().starts_with("bank")
+                    && !(job == Job::Mule && w.main_if == Some(swarm::ids::IF_BANK)) // the mule idles with its bank open
                     && ui_seen.2.elapsed() > Duration::from_secs(30) {
                     sh.lock().unwrap().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s (exec {}); closing", w.main_if, w.chat, exec.describe()));
                     ss.out.resume(); ss.out.close_modal(); w.main_if = None; w.chat = None; w.side_if = None;

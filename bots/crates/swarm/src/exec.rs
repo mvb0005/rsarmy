@@ -24,6 +24,8 @@ pub enum Cond {
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
     ChatOpen,
+    /// this main interface is open (e.g. the bank: the mule idles with it open)
+    MainIf(u16),
     /// fewer than n of this obj in the inventory (one cook, one craft: the item was used up)
     CountBelow(u16, u32),
     Any(Vec<Cond>),
@@ -38,6 +40,7 @@ impl Cond {
             Cond::InvFull => w.free_slots() == 0,
             Cond::FreeAtMost(n) => w.free_slots() <= *n,
             Cond::Region(r) => w.region() == *r,
+            Cond::MainIf(i) => w.main_if == Some(*i),
             Cond::NotRegion(r) => w.region() != *r && w.region() != Region::Unknown,
             Cond::Level(l) => w.pos().is_some_and(|p| p.2 == *l),
             Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),

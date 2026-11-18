@@ -2,8 +2,9 @@
 //!
 //! v1: the mule stands at the BankFerries' bank (`site().bank`: every ferry passes it on each trip). A ferry there with
 //! no essence hands over whatever runes/coins it carries (the crafter's 100k "mule" stacks) and empties its banked stock
-//! once (`army::bank_ferry_plan`). One trade per ferry: every item is a stack, so the mule never runs out of slots. The
-//! mule banks between partners. Trades run on the army's desk engine (`Desk::Mule`, `desk_tick`/`runner_trade`).
+//! once (`army::bank_ferry_plan`). One trade per ferry: every item is a stack, so the mule never runs out of slots. It
+//! idles with the bank open, so it asks each partner itself (an open bank makes it busy to requests) and deposits
+//! between partners. Trades run on the army's desk engine (`Desk::Mule`, `desk_tick`/`runner_trade`).
 //! Later: magic training to 37 (Varrock + Falador teleports) and other pickup points.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rs_proto::inv::Inv;
 
 use crate::army::{Desk, Routes, Shared, TradeCtl};
-use crate::exec::{Action, BankOp, Cond, Exec};
-use crate::ids::{AIR_RUNE, BODY_RUNE, COINS};
+use crate::exec::{Action, Cond, Exec};
+use crate::ids::{AIR_RUNE, BODY_RUNE, COINS, COM_BANK_SIDE_INV, IF_BANK};
 use crate::net::Out;
 use crate::site::site;
 use crate::world::{Region, World};
@@ -47,18 +48,29 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     }
 }
 
-/// The mule's role loop: hold the desk at the bank, bank the takings between partners.
-pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
-    if exec.busy() || !at_bank(w) { return; }
+/// last deposit click (epoch ms): one per ~650 ms, like BankOps
+static DEPOSIT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// The mule's role loop (user 2026-11-17: idle with the bank open). With a partner in line: ask it (desk_tick; our op
+/// closes the bank). Nobody in line: the bank is open, and whatever we hold goes straight in.
+pub fn tick(_name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
+    if !at_bank(w) { return; }
+    HERE_MS.store(now_ms(), Ordering::Relaxed);
+    if exec.busy() { return; }
     let trading = crate::army::in_trade(w) || tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     let (idle, waiting) = { let s = sh.lock().unwrap(); (s.mule_q.current.is_none(), s.mule_q.queue.len()) };
-    // nobody mid-trade or in line: bank what we hold (a death with the takings on board is the real risk)
-    if idle && waiting == 0 && !trading && offered(&w.inv) > 0 {
-        let ops = ITEMS.iter().filter(|o| w.inv.count(**o) > 0).map(|o| BankOp::DepositAll(*o)).collect();
-        exec.set(vec![Action::BankOps { booth: site().booth, ops, timeout: 30 }]);
-        sh.lock().unwrap().event(format!("{name}: banking the takings ({} runes/coins)", offered(&w.inv)));
+    if !idle || waiting > 0 || trading { crate::army::desk_tick_pub(w, out, sh, tc, Desk::Mule); return; }
+    let b = site().booth;
+    if w.main_if != Some(IF_BANK) {
+        if w.main_if.is_none() && w.chat.is_none() {
+            exec.set(vec![Action::OpLoc { op: 2, id: b.0, x: b.1, z: b.2, until: Cond::MainIf(IF_BANK), timeout: 20, resend: 6 }]);
+        }
         return;
     }
-    HERE_MS.store(now_ms(), Ordering::Relaxed);
-    crate::army::desk_tick_pub(w, out, sh, tc, Desk::Mule);
+    // bank open: deposit the takings (a death with them on board is the real risk), one stack per click
+    if let Some(o) = ITEMS.iter().find(|o| w.inv.count(**o) > 0) {
+        if now_ms().saturating_sub(DEPOSIT_MS.load(Ordering::Relaxed)) >= 650 {
+            if let Some(slot) = w.inv.first_slot(*o) { out.inv_button(4, *o, slot, COM_BANK_SIDE_INV); DEPOSIT_MS.store(now_ms(), Ordering::Relaxed); }
+        }
+    }
 }

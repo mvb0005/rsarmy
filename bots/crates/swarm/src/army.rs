@@ -1360,6 +1360,11 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 if delay_over && retry && w.chat.is_none() { out.op_player_trade(main_pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq; tc.last = tc.requested; tt(sh, if tc.req_seq > 0 && bounced { "g.req2" } else { "g.req" }); }
                 return;
             }
+            if desk == Desk::Mule {
+                // answer the mule's "<mule>:tradereq:" once (it asks: an idle mule's open bank bounces our requests as "busy")
+                if w.msg_since(tc.req_seq, &format!("{owner}:tradereq:")) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); tc.req_seq = w.msg_seq; }
+                return;
+            }
             let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
             if busy && desk == Desk::Crafter && tc.due(1200) { let mut s = sh.lock().unwrap(); s.crafter_busy_hits.push_back(Instant::now()); if s.crafter_busy_hits.len() > 50 { s.crafter_busy_hits.pop_front(); } }
             // first request the moment our turn starts; re-request only if nothing opened within 4 s (the desk answers
@@ -1586,6 +1591,15 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 return;
             }
             if desk == Desk::Crafter && tc.requested.is_some_and(|t| t.elapsed() < Duration::from_secs(4)) { return; } // our op opens it: never a second
+            // the mule asks: it idles with the bank open, which makes it "busy" to every request (Player.busy: a modal).
+            // Its own op closes the bank, walks it next to the partner (≤ 4 tiles) and lands the request; the partner
+            // answers once. One op per side, re-asked only after 6 s without a window.
+            if desk == Desk::Mule {
+                if !window_gap && w.chat.is_none() && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(6)) {
+                    out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.last = tc.requested;
+                }
+                return;
+            }
             if let Some((who, at)) = req {
                 if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) && delay_over {
                     out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.answer"); }
