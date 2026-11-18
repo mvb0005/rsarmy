@@ -117,8 +117,13 @@ fn keys(w: &World) -> Do {
         return Do::Buy { npc: super::vampire::LUMBRIDGE_SHOPKEEPER, at: super::vampire::AT_LUMBRIDGE_SHOP, obj: BUCKET, slot: BUCKET_SLOT };
     }
     // Traiborn: the first talk (key hunt) asks for the bones, the next ones hand them over one by one
-    if w.inv.count(BONES) < BONES_NEEDED {
-        if w.bank_seen && w.bank.count(BONES) >= BONES_NEEDED { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+    // Traiborn counts on the server and takes what we carry one by one: 25 bones + coins, bucket and two keys is 29 slots,
+    // so a full inventory hands over what it has, and after the first hand-in every bone goes straight to him
+    let bones = w.inv.count(BONES);
+    let started = w.recent.iter().any(|(_, m)| m.contains("You give Traiborn a set of bones"));
+    let hand_in = bones >= BONES_NEEDED || (bones > 0 && (w.free_slots() == 0 || started));
+    if !hand_in {
+        if bones == 0 && w.bank_seen && w.bank.count(BONES) >= BONES_NEEDED { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
         return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
     }
     Do::Talk { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"] }
