@@ -2,7 +2,7 @@
 # Web walking map data from the engine's own collision (bots/tools/gen-webwalk.mts):
 #   bots/data/webwalk/{collision.bin,doors.json,meta.json}   (gitignored; stamped with the engine/content SHAs)
 #   bots/crates/swarm/tests/data/webwalk-golden.json          (committed: golden tests for the Rust pathfinder port)
-# Re-run after any content/map change (the bots refuse a collision.bin whose stamp doesn't match server/ HEADs).
+# Re-run after any content/map change (the bots warn at load when the stamp doesn't match server/content HEAD).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"   # absolute: in a git worktree server/ is a symlink

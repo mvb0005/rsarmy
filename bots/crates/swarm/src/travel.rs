@@ -99,10 +99,24 @@ pub mod paint {
     }
 }
 
-/// Dynamic avoid layer: recent deaths (fleet death_at) and transports that kept failing.
+/// a transport stuck this many times within `FAIL_WINDOW` (any bots) is avoided by everyone until the failures age off
+/// (nav.rs BLOCK_FAILS: one bot interrupted mid-dialog must not close the boats for the fleet)
+const FAIL_BLOCK: usize = 3;
+const FAIL_WINDOW: Duration = Duration::from_secs(600);
+
+/// Dynamic avoid layer: deaths that make no-go tiles (fleet death_at: a tile near DEATHS_BLOCK of them) and transports
+/// that kept failing. Only what changes the render goes in (it keys the cache): an isolated death doesn't.
 pub fn avoid() -> Avoid {
-    let deaths = crate::nav::recent_deaths();
-    Avoid { deaths, transports: FAILED.lock().unwrap().iter().filter(|(_, t)| t.elapsed() < Duration::from_secs(600)).map(|(id, _)| id.clone()).collect() }
+    use crate::webwalk::render::DEATH_R;
+    let all = crate::nav::recent_deaths();
+    let mut deaths: Vec<(i32, i32)> = all.iter().copied().filter(|d| all.iter().filter(|o| (o.0 - d.0).abs().max((o.1 - d.1).abs()) <= 2 * DEATH_R).count() >= 2).collect();
+    deaths.sort();
+    let mut f = FAILED.lock().unwrap();
+    f.retain(|(_, t)| t.elapsed() < FAIL_WINDOW);
+    let mut transports: Vec<String> = f.iter().map(|(id, _)| id.clone()).filter(|id| f.iter().filter(|(o, _)| o == id).count() >= FAIL_BLOCK).collect();
+    transports.sort();
+    transports.dedup();
+    Avoid { deaths, transports }
 }
 static FAILED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
 

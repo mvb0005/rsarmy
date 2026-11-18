@@ -192,6 +192,17 @@ impl Graph {
         // the render cache keys on this: same engine + content + generator → same graph
         let short = |k: &str| meta[k].as_str().unwrap_or("?").get(..10).unwrap_or("?").to_string();
         let version = format!("{}/{}/g{}", short("content"), short("engine"), meta["gen"].as_u64().unwrap_or(0));
+        // stale data: warn loudly, don't refuse (a peer's content commit must not stop every Travel); the maps rarely change
+        let head = |repo: &str| std::process::Command::new("git").args(["-C", repo, "rev-parse", "HEAD"]).output().ok()
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        for repo in ["server/content", concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server/content")] {
+            if let Some(h) = head(repo) {
+                if meta["content"].as_str() != Some(h.as_str()) {
+                    eprintln!("[webwalk] WARNING: map data is from content {} but server/content is at {}: re-run scripts/gen-webwalk.sh", short("content"), h.get(..10).unwrap_or(&h));
+                }
+                break;
+            }
+        }
         let dj: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(dir.join("doors.json"))?)?;
         let i = |v: &serde_json::Value| v.as_i64().unwrap_or(0) as i32;
         let mut doors = vec![];
