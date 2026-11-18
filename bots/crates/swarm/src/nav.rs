@@ -132,6 +132,17 @@ fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
     gr
 }
 
+/// May a caller walk this named route on its own (the fallback when no chain is found)? Not when nav would refuse it:
+/// over MAX_RISK, blocked, or through recent deaths. 2026-11-17: fleet go()'s fallback walked a Hauler onto
+/// f_tower_to_iron_zoo (White Wolf Mountain) after nav had found no safe chain.
+pub fn route_safe(rt: &HashMap<String, Route>, name: &str) -> bool {
+    let g = graph(rt);
+    let bad = blocked();
+    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
+    let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
+    g.edges.iter().find(|e| e.name == name).is_none_or(|e| e.risk <= MAX_RISK && !bad.contains(&e.name) && !deadly(e))
+}
+
 /// Shortest chain of routes from where `w` stands to within `arrive` of `dest`. None = no chain (caller falls back).
 pub fn plan(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arrive: i32) -> Option<Vec<Action>> { plan_trip(rt, w, dest, arrive).map(|t| t.actions) }
 

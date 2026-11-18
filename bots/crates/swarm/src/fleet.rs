@@ -238,7 +238,7 @@ fn rebalance(s: &mut Shared) {
     for hs in haul_sites {
         if moves >= 4 { break; }
         let have = s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired && m.site.as_deref() == Some(hs.as_str())).count();
-        if have >= s.fleet.haulers || site_load(s, &hs, "") == 0 { continue; }
+        if have >= s.fleet.haulers || site_load(s, &hs, "") == 0 || site_unreachable(&hs) { continue; }
         let Some(n) = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min() else { break };
         if let Some(mm) = member_mut(s, &n) { mm.job = Job::Hauler; mm.site = Some(hs.clone()); }
         s.event(format!("{n}: woodcutter → Hauler at {hs}")); s.save_roster(); moves += 1;
@@ -390,7 +390,7 @@ fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -
         }
         return Some(t.actions);
     }
-    let best = cands.iter().filter_map(|c| near_route(rt, c, w).map(|d| (d, c))).filter(|(d, _)| *d <= 25).min_by_key(|(d, _)| *d);
+    let best = cands.iter().filter(|c| crate::nav::route_safe(rt, c)).filter_map(|c| near_route(rt, c, w).map(|d| (d, c))).filter(|(d, _)| *d <= 25).min_by_key(|(d, _)| *d);
     match best {
         Some((_, c)) => Some(vec![Action::Route(c.clone()), Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
         None if w.dist(dest.0, dest.1) <= 40 => Some(vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))]),
@@ -463,7 +463,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     let lost = |what: &str| {
         let mut s = sh.lock().unwrap();
         // our own work site out of reach: mark it and take another site rather than hold
-        if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what) {
+        let hauler = m.job == Job::Hauler && what == "its iron site";
+        if hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what)) {
+            let what = m.site.as_deref().unwrap_or(what);
             let first = !site_unreachable(what);
             { let mut u = UNREACHABLE.lock().unwrap(); u.retain(|(_, t)| t.elapsed() < Duration::from_secs(3600)); if first { u.push((what.to_string(), Instant::now())); } }
             if first { s.event(format!("fleet: site {what} has no safe road from here; skipped for an hour")); }
