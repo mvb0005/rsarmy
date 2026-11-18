@@ -56,6 +56,7 @@ async fn main() -> Result<()> {
     let t0 = Instant::now();
     let (mut ci, mut next_cheat) = (0usize, Instant::now() + Duration::from_secs(3));
     let mut settle: Option<Instant> = None;
+    let mut ev = swarm::events::EventCtl::default();
     let mut run = quest::Run::new(q);
     run.teleport = teleport;
     let mut last_stage = None;
@@ -83,6 +84,8 @@ async fn main() -> Result<()> {
                 db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), w.recent.back().map(|m| &m.1));
         }
         let before = ss.out.buf.len();
+        // the strange-box random event (as rcarmy does): its modal stalls server queues, e.g. a quest's completion
+        if ev.cube_tick(&w, &mut ss.out) { if ss.out.buf.len() > before { ss.flush().await?; } continue; }
         if exec.busy() {
             if let Status::Failed(e) = exec.tick(&w, &mut ss.out) { println!("{user}: action failed: {e} at {:?}", w.pos()); }
         } else if w.region() == swarm::world::Region::TutorialIsland {

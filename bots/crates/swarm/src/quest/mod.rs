@@ -281,6 +281,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let keep = keep_items(run.quest.id);
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
+        // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left
+        // qgob2 depositing it forever one talk short of Goblin Diplomacy's end (2026-11-18)
+        if NO_BANK.contains(obj) { continue; }
         if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
     }
     if !extra.is_empty() {
@@ -386,7 +389,13 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
                 return Plan::Act(take(w, x, z, drop));
             }
             let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
-            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
+            // added for gobdip: something is hitting us (Goblin Village's red goblins attack; single combat then refuses our
+            // own target: "I'm already under attack!"). Auto-retaliate fights the attacker, whose drop table is often the
+            // same: wait for a drop instead of clicking another npc. A timed-out wait isn't a quest failure.
+            if v.is_empty() && w.hurt_recently(6) {
+                return Plan::Act(vec![Action::Wait { until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 8 }]);
+            }
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 30 });
             Plan::Act(v)
         }
         // added for sheep
@@ -462,6 +471,8 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
     }
 }
 
+/// never deposited by the bank-first rule (random-event items: events.rs handles them)
+const NO_BANK: &[u16] = &[crate::events::OBJ_STRANGE_BOX, crate::events::OBJ_GENIE_LAMP, crate::events::OBJ_PICKAXE_HANDLE];
 /// how close to an npc's spawn a Talk travels (see the Talk arm)
 const TALK_R: i32 = 1;
 /// Pick up a ground stack: walk onto its tile first. A bare OPOBJ from off the tile is answered "I can't reach that!"
