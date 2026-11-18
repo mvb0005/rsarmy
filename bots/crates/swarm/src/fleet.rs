@@ -744,9 +744,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
             // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
-            // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first
-            if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
-                && !reachable(w, c, 3) {
+            // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first. (Not gated on reachable():
+            // once the failed lookup's cache expires it reads Pending, i.e. reachable, and the doomed trip ran again.)
+            if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
