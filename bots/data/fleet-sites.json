@@ -1304,7 +1304,8 @@
     2213,
     2656,
     3283
-   ]
+   ],
+   "hub": "ardougne"
   },
   {
    "name": "iron_fight_arena",
@@ -1367,7 +1368,8 @@
     2215,
     2614,
     3097
-   ]
+   ],
+   "hub": "ardougne"
   },
   {
    "name": "iron_exam_centre",

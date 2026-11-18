@@ -62,7 +62,9 @@ pub fn lost(job: Job, w: &World) -> bool {
         Region::Elsewhere => true,
         // the Wizards' Tower basement (a teleport spot) is work for questers and miners, not for fighters
         Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
-        Region::Surface => on_karamja(w).is_some(),
+        // a fleet bot on Karamja is crossing it on purpose (nav.rs boats: Musa Point → Brimhaven for Ardougne); nav plans
+        // its way on from anywhere there, so recovery's "ship home from the nearest officer" would send it back
+        Region::Surface => on_karamja(w).is_some() && !job.is_fleet(),
         _ => false,
     }
 }

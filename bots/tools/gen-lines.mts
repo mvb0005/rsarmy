@@ -95,5 +95,7 @@ for (const [name, d] of Object.entries(defs)) {
     console.log(`ok   line ${name}: ${tiles.length} tiles from ${key(d.head)}, ${gaps} gaps`);
 }
 out._lines = lines;
+// boats (gen-fleet-sites.py BOATS → nav.rs boat edges): copied through unchanged
+out._boats = JSON.parse(fs.readFileSync(defPath, 'utf8')).boats ?? [];
 fs.writeFileSync(outPath, JSON.stringify(out, null, 1) + '\n');
 process.exit(fails ? 1 : 0);

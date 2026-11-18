@@ -83,7 +83,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// where idle cooks stand (the range's approach tile); the fishers' line (swarm::line, named after the site) starts beside it
     #[serde(default)] pub cook_idle: Option<[i32; 2]>,
     /// iron: the bank booth [loc, x, z] the site's Hauler notes the ore at (gen-fleet-sites.py iron_sites)
-    #[serde(default)] pub haul_bank: Option<[i32; 3]> }
+    #[serde(default)] pub haul_bank: Option<[i32; 3]>,
+    /// a regional hub ("ardougne"): the iron stays in the haul bank for local smelters, never walked to Falador
+    #[serde(default)] pub hub: Option<String> }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Smithy { pub mine: String, pub furnace: [i32; 3], pub anvils: Vec<[i32; 3]>, pub store: [i32; 2] }
@@ -867,8 +869,8 @@ fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
     let notes = w.inv.count(CERT_IRON);
     let ore = w.inv.count(IRON);
-    // deliver: a batch (or every load, when this is the Quartermaster's own bank)
-    if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 {
+    // deliver: a batch (or every load, when this is the Quartermaster's own bank); a hub's iron stays in its bank
+    if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
         if let Some(t) = crate::nav::plan_trip(rt, w, qm, 3) { return Some(t.actions); } // empty at the desk: partner_tick trades
     }
     let mut keep = KEEP.to_vec(); keep.extend([IRON, CERT_IRON]);
@@ -877,7 +879,7 @@ fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         // notes are un-noted on deposit; withdraw them all back as notes when we can deliver, else leave them banked
-        let road = crate::nav::plan_trip(rt, w, qm, 3).is_some();
+        let road = site.hub.is_none() && crate::nav::plan_trip(rt, w, qm, 3).is_some();
         let mut ops = vec![BankOp::DepositAll(IRON), BankOp::DepositAll(CERT_IRON)];
         if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
         return Some(vec![Action::BankOps { booth, ops, timeout: 60 }]);

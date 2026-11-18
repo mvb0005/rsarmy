@@ -144,8 +144,12 @@ def iron_sites():
         c = [round(sum(p[0] for p in grp) / len(grp)), round(sum(p[1] for p in grp) / len(grp))]
         b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - c[0]), abs(b[2] - c[1])))
         if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
-        sites.append({'name': 'iron_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                      'cap': max(2, round(1.5 * len(grp))), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)})
+        site = {'name': 'iron_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
+                'cap': max(2, round(1.5 * len(grp))), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}
+        # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
+        # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
+        if c[0] < 2800: site['hub'] = 'ardougne'
+        sites.append(site)
 iron_sites()
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
@@ -237,13 +241,28 @@ for s in sites:
             routes[f"f_{s['name']}_to_cook{i}"] = [0, s['center'], [x, z]]
             routes[f"f_cook{i}_{s['name']}_back"] = [0, [x, z], s['center']]
 approach = [[FAL_W_BOOTH[0], 0, FAL_W_BOOTH[1], FAL_W_BOOTH[2], [FAL_W_BOOTH[1], FAL_W_BOOTH[2] + 2]]]
+# Boats (nav.rs boat edges; user 2026-11-17: ship travel, paid for by the thieves). Each: talk to `npc` near `stand`,
+# answer `choices`, the voyage drops us on `deck` (level 1), cross `plank` to `land`. Positions from the engine
+# (sailors.rs2, captain_barnaby.rs2, customs_officer.rs2, gangplank.rs2: disembark lands 2 tiles off the deck spot).
+SARIM_DOCK, MUSA, BRIM_DOCK, ARDY_DOCK = [3029, 3217], [2956, 3145], [2772, 3233], [2683, 3271]
+BOATS = [
+    {'name': 'sarim_to_karamja', 'stand': SARIM_DOCK, 'npc': 376, 'choices': ['Yes please.'], 'deck': [1, 2956, 3143], 'plank': [2082, 2956, 3144], 'land': MUSA},
+    {'name': 'karamja_to_sarim', 'stand': MUSA, 'npc': 380, 'choices': ['journey on this ship', 'Search away', 'Ok.'], 'deck': [1, 3032, 3217], 'plank': [2084, 3031, 3217], 'land': SARIM_DOCK},
+    {'name': 'brimhaven_to_ardougne', 'stand': BRIM_DOCK, 'npc': 380, 'choices': ['journey on this ship', 'Search away', 'Ok.'], 'deck': [1, 2683, 3268], 'plank': [2086, 2683, 3269], 'land': ARDY_DOCK},
+    {'name': 'ardougne_to_brimhaven', 'stand': ARDY_DOCK, 'npc': 381, 'choices': ['Yes please.'], 'deck': [1, 2775, 3234], 'plank': [2088, 2774, 3234], 'land': BRIM_DOCK},
+]
+for a, b, pa, pb in (('qm', 'sarim_dock', list(QM_SPOT), SARIM_DOCK), ('spawn', 'sarim_dock', list(SPAWN), SARIM_DOCK), ('musa', 'brim_dock', MUSA, BRIM_DOCK)):
+    routes[f'f_{a}_to_{b}'] = [0, pa, pb]; routes[f'f_{b}_to_{a}'] = [0, pb, pa]
+for s in sites:
+    if s.get('hub') == 'ardougne':
+        routes[f"f_ardy_dock_to_{s['name']}"] = [0, ARDY_DOCK, s['center']]; routes[f"f_{s['name']}_to_ardy_dock"] = [0, s['center'], ARDY_DOCK]
 # haulers: the mine ↔ its bank, and the bank ↔ the Quartermaster
 for s in sites:
     if s.get('haul_bank'):
         bt = [s['haul_bank'][1], s['haul_bank'][2] + 1]
         routes[f"f_{s['name']}_to_hbank"] = [0, s['center'], bt]
         routes[f"f_hbank_{s['name']}_back"] = [0, bt, s['center']]
-        if max(abs(bt[0] - QM_SPOT[0]), abs(bt[1] - QM_SPOT[1])) > 10:
+        if max(abs(bt[0] - QM_SPOT[0]), abs(bt[1] - QM_SPOT[1])) > 10 and not s.get('hub'):
             routes[f"f_hbank_{s['name']}_to_qm"] = [0, bt, list(QM_SPOT)]
             routes[f"f_qm_to_{s['name']}"] = [0, list(QM_SPOT), s['center']]
         approach.append([s['haul_bank'][0], 0, s['haul_bank'][1], s['haul_bank'][2], s['center']])
@@ -285,6 +304,6 @@ print(f'danger.json: {len(reach)} hostile spawns')
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
 # desk lines (gen-lines.mts): where bots stand waiting their turn, k-th in line on tile k (swarm::line)
 lines = {s['name']: {'via': s['cook_line']} for s in sites if s.get('cook_line')}
-json.dump({'routes': routes, 'approach': approach, 'lines': lines}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
+json.dump({'routes': routes, 'approach': approach, 'lines': lines, 'boats': BOATS}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
 for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")
 print(f"gather rim_mine: {len(gather['locs'])} rocks; {len(routes)} routes")
