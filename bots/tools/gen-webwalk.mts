@@ -367,7 +367,7 @@ for (const d of doors.filter(d => d.kind === 'walkthrough' || (d.kind === 'speci
         const [ax, az] = [d.x + dx, d.z + dz];
         if (walkable(ax, az, d.level) && rsmod.reached(d.level, ax, az, d.x, d.z, t.width, t.length, 1, d.angle, d.shape, t.forceapproach)) sides.push([ax, az]);
     }
-    for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1 /* straight through: the door script moves you across, never diagonally (bkfortressdoor3 lands on 3025,3511, not the exported 3025,3510: a walking quester stood at it forever, 2026-11-18) */
+    for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1 || (d.shape === 9 && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1)) /* diagonal-wall doors (shape 9) do join diagonal tiles (rsarmy-4c); otherwise straight through: the door script moves you across, never diagonally (bkfortressdoor3 lands on 3025,3511, not the exported 3025,3510: a walking quester stood at it forever, 2026-11-18) */
         && (!oneWay || oneWay(a, b))) edges.push([a[0], a[1], d.level, b[0], b[1]]);
     if (edges.length) transports.push({ id: `walkthrough@${d.x},${d.z},${d.level}`, kind: 'loc', name: `${t.debugname} (walk through)`, level: d.level, edges, ticks: 3, radius: 1, loc: [d.id, d.x, d.z, 1], req: {}, src: d.script });
 }

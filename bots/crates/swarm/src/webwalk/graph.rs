@@ -446,7 +446,10 @@ pub const STATS: [&str; 21] = ["attack", "defence", "strength", "hitpoints", "ra
 mod danger_tests {
     use super::*;
     fn danger(spawns: &str, npcs: Option<&str>) -> Danger {
-        let dir = std::env::temp_dir().join(format!("ww-danger-{}-{}", std::process::id(), spawns.len() + npcs.map_or(0, |n| n.len())));
+        // a dir per call: tests run in parallel, and two with the same data shared one dir, one's remove_file racing the
+        // other's load (a different danger test failed on each run)
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("ww-danger-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("danger.json"), spawns).unwrap();
         let _ = std::fs::remove_file(dir.join("danger-npcs.json"));
