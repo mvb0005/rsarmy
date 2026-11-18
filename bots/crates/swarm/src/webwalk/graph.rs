@@ -64,11 +64,11 @@ pub struct Transport {
     pub coins: u32,
 }
 
-/// What a bot can use (from its World): checked against transport requirements, and hashed into the cache key.
-#[derive(Clone, Debug, Default)]
 /// Hitpoints level below which a bot is fragile (danger cost, no-go boxes, risk cap)
 pub const FRAGILE_HP: u8 = 25;
 
+/// What a bot can use (from its World): checked against transport requirements, and hashed into the cache key.
+#[derive(Clone, Debug, Default)]
 pub struct Caps {
     pub coins: u32,
     pub items: HashMap<u16, u32>,
