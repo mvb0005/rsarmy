@@ -180,7 +180,12 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     // stranded in one of Draynor Manor's closed pockets (closet, hidden room, oil room: quest/haunted.rs escape) while on
     // another quest: every trip from there fails, so out first. Ernest's own step handles them itself.
     let on_ernest = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted");
-    if !on_ernest { if let Some(v) = super::haunted::escape_actions(w) { return Some(v); } }
+    if !on_ernest { if let Some(v) = super::haunted::escape_actions(name, w) { return Some(v); } }
+    // on Ernest but somewhere in the lever basement other than the ladder room / oil room (an interrupted puzzle, a
+    // reload mid-way): back to the ladder room, where the puzzle starts over from the reset (haunted OIL_PUZZLE)
+    if on_ernest && matches!(super::manor::room_of(w), Some(r) if r != super::manor::Room::S && r != super::manor::Room::Oil) {
+        if let Some(v) = super::manor::toward(name, w, super::manor::Room::S) { return Some(v); }
+    }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     let mut bots = BOTS.lock().unwrap();
     // how many other Steels are on each quest right now (cap)

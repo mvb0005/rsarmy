@@ -225,6 +225,7 @@ pub struct Quest {
 
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
 pub mod haunted;
+pub mod manor;
 pub mod romeojuliet;
 pub mod role;
 pub mod cook;
