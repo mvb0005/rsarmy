@@ -240,6 +240,7 @@ pub mod hunt;
 pub mod prince;
 pub mod gobdip;
 pub mod demon;
+pub mod drunkmonk;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -256,6 +257,7 @@ pub const QUESTS: &[Quest] = &[
     prince::QUEST,
     gobdip::QUEST,
     demon::QUEST,
+    drunkmonk::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -552,6 +554,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         ],
         "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, hunt::WHITE_APRON, crate::ids::COINS],
         "demon" => demon::KEEP,
+        "drunkmonk" => drunkmonk::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
