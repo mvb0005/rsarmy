@@ -129,6 +129,11 @@ pub enum Do {
     Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
     /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
     Kill { npc: u16, at: (u8, i32, i32), drop: u16 },
+    // added for sheep: use a held item on the nearest npc of a type found near `at` (shears on a sheep), one use
+    UseOnNpcOnce { npc: u16, obj: u16, at: (u8, i32, i32), r: i32 },
+    // added for sheep: use a held item on a loc at `loc` (level, x, z), standing within 1 of `stand` (wool on a
+    // spinning wheel), repeated until none of `obj` is left
+    UseOnLocAll { loc: u16, at: (u8, i32, i32), stand: (u8, i32, i32), obj: u16 },
     Done,
 }
 
@@ -160,7 +165,8 @@ pub mod romeojuliet;
 pub mod cook;
 pub mod hetty;
 pub mod runemysteries;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST, cook::QUEST, hetty::QUEST];
+pub mod sheep;
+pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST, cook::QUEST, hetty::QUEST, sheep::QUEST];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
@@ -285,11 +291,34 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
             Plan::Act(v)
         }
+        // added for sheep
+        Do::UseOnNpcOnce { npc, obj, at, r } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            let have = w.inv.count(obj);
+            // one use: done when anything in the inventory changed (shearing adds wool; an escape changes nothing
+            // and the arm re-sends to the nearest npc)
+            let used = w.inv.used();
+            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Any(vec![Cond::FreeAtMost(28usize.saturating_sub(used + 1)), Cond::CountBelow(obj, have)]), timeout: 30 });
+            Plan::Act(v)
+        }
+        // added for sheep
+        Do::UseOnLocAll { loc, at, stand, obj } => {
+            let Some(mut v) = go(run, w, rt, stand, 1) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: Cond::Lacks(obj), timeout: 30 + 6 * w.inv.count(obj) as u64 });
+            Plan::Act(v)
+        }
     }
 }
 
 /// a kill's drop lands on the npc's tile: picked up within this many tiles (added for hetty)
 const KILL_LOOT_R: i32 = 12;
+// added for sheep: the number right after `before` in the (normalised) journal, e.g. "i need to collect" → 17. Valid
+// in a quest's step fn: the planner re-reads the journal just before every step.
+pub fn journal_number(w: &World, before: &str) -> Option<u32> {
+    let t = journal_text(w, db()?);
+    let i = t.find(before)? + before.len();
+    t[i..].trim_start().split(' ').next()?.parse().ok()
+}
 
 /// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
 /// `Action::Travel(Goal::near(level, x, z, r))` (webwalk), or a `::tele` in teleport test mode.

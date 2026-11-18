@@ -74,8 +74,6 @@ pub enum Action {
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
     /// op a specific npc (by index): random-event npcs that call *our* name
     OpNpcId { op: u8, nid: u16, until: Cond, timeout: u64 },
-    /// use an inventory item on the nearest npc of this type (OPNPCU: a bucket on a cow); resent every 5 s
-    UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
     /// click through chat; when a choice box is open pick the first option containing one of `choices`
     Dialog { choices: Vec<&'static str>, until: Cond, timeout: u64 },
     Drop { keep: Vec<u16> },
@@ -93,6 +91,9 @@ pub enum Action {
     Button { com: u16, until: Cond, timeout: u64 },
     /// a staff cheat (`::tele …`): TEST WORLDS ONLY (questbot --teleport); resent every 3 s until `until`
     Cheat { cmd: String, until: Cond, timeout: u64 },
+    /// use a held `obj` on the nearest npc of `ntype` (OPNPCU: shears on a sheep, a bucket on a cow); resent every 3 s
+    /// until `until`; dismisses an objbox ("You get some wool.") first
+    UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -466,6 +467,22 @@ impl Exec {
                     Status::Running
                 }
             }
+            Action::UseOnNpc { ntype, obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on npc {ntype}: timed out (visible npcs {})", w.npcs.list.len())); }
+                else {
+                    if since_send >= Duration::from_secs(3) && still >= Duration::from_millis(600) {
+                        let Some(slot) = w.inv.first_slot(*obj) else { return self.fail(format!("use {obj} on npc {ntype}: not in inventory")); };
+                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                            // an objbox ("You get some wool.") blocks the next use: dismiss it first
+                            let box_open = w.chat.is_some() && w.chat != self.st.chat_cleared;
+                            if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
+                            out.op_npc_u(n.nid, *obj, slot); self.st.last_send = Some(now);
+                        }
+                    }
+                    Status::Running
+                }
+            }
             Action::OpNpc { op, ntype, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op{op} npc {ntype}: timed out (visible npcs {})", w.npcs.list.len())); }
@@ -490,20 +507,6 @@ impl Exec {
                             if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                             self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
-                        }
-                    }
-                    Status::Running
-                }
-            }
-            Action::UseOnNpc { ntype, obj, until, timeout } => {
-                if until.eval(w, self.st.msg0) { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on npc {ntype}: timed out (visible npcs {})", w.npcs.list.len())); }
-                else {
-                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) {
-                        let Some(slot) = w.inv.first_slot(*obj) else { return self.fail(format!("use {obj} on npc {ntype}: not in inventory")) };
-                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
-                            if w.chat.is_some() || w.main_if.is_some() { out.resume(); out.close_modal(); }
-                            out.op_npc_u(n.nid, *obj, slot); self.st.last_send = Some(now);
                         }
                     }
                     Status::Running
