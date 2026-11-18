@@ -21,20 +21,24 @@ pub const AT_URHNEY: (u8, i32, i32) = (0, 3235, 3153);
 pub const AT_GHOST: (u8, i32, i32) = (0, 3249, 3192);
 pub const AT_SKULL: (u8, i32, i32) = (0, 3120, 9565);
 
-/// Stages (quests.json): 0 not started, 1 started, 2 got amulet, 3 spoke to ghost, 4 got skull, 5 complete.
+/// Stages (quests.json index): this journal has a leading "always" branch (the heading), so the progress varp is one
+/// behind: 0/1 not started (0 = the red quest list without a journal read), 2 started (find Urhney), 3 spoken to
+/// Urhney (wear the amulet, talk to the ghost), 4 spoken to the ghost (skull), 5 obtained the skull (coffin; the
+/// complete lines share this branch: done only when the journal says "QUEST COMPLETE"). Steels at "stage 2" got the
+/// start-of-quest menu from Urhney while the spec asked for "lost the amulet" (2026-11-18).
 fn step(stage: usize, w: &World) -> Do {
     match stage {
-        0 => Do::Talk { npc: FATHER_AERECK, at: AT_AERECK, choices: &["looking for a quest"] },
-        1 => Do::Talk { npc: FATHER_URHNEY, at: AT_URHNEY, choices: &["aereck sent me to talk to you", "got a ghost haunting"] },
-        2 => {
+        0 | 1 => Do::Talk { npc: FATHER_AERECK, at: AT_AERECK, choices: &["looking for a quest"] },
+        2 => Do::Talk { npc: FATHER_URHNEY, at: AT_URHNEY, choices: &["aereck sent me to talk to you", "got a ghost haunting"] },
+        3 => {
             if w.worn.count(AMULET_OF_GHOSTSPEAK) == 0 {
                 if w.inv.count(AMULET_OF_GHOSTSPEAK) > 0 { return Do::Wear { obj: AMULET_OF_GHOSTSPEAK }; }
                 return Do::Talk { npc: FATHER_URHNEY, at: AT_URHNEY, choices: &["lost the amulet"] };
             }
             Do::Talk { npc: GHOST, at: AT_GHOST, choices: &["problem is"] }
         }
-        3 => Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL },
-        4 => {
+        4 => Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL },
+        5 => {
             if !w.has(GHOST_SKULL) { return Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL }; }
             Do::Chain(&[
                 Link::OpLoc { loc: SHUT_GHOST_COFFIN, op: 1, at: AT_GHOST, until: Until::Msg("open the coffin") },
@@ -66,17 +70,18 @@ mod tests {
     #[test]
     fn priest_steps() {
         assert!(matches!(step(0, &World::default()), Do::Talk { npc: FATHER_AERECK, .. }));
-        assert!(matches!(step(1, &World::default()), Do::Talk { npc: FATHER_URHNEY, .. }));
-        assert!(matches!(step(2, &with_inv(&[])), Do::Talk { npc: FATHER_URHNEY, .. }), "lost amulet: get a replacement");
-        assert!(matches!(step(2, &with_inv(&[(AMULET_OF_GHOSTSPEAK, 1)])), Do::Wear { obj: AMULET_OF_GHOSTSPEAK }));
+        assert!(matches!(step(1, &World::default()), Do::Talk { npc: FATHER_AERECK, .. }));
+        assert!(matches!(step(2, &World::default()), Do::Talk { npc: FATHER_URHNEY, .. }));
+        assert!(matches!(step(3, &with_inv(&[])), Do::Talk { npc: FATHER_URHNEY, .. }), "lost amulet: get a replacement");
+        assert!(matches!(step(3, &with_inv(&[(AMULET_OF_GHOSTSPEAK, 1)])), Do::Wear { obj: AMULET_OF_GHOSTSPEAK }));
         let mut worn = World::default();
         worn.worn.slots = vec![None; 14];
         worn.worn.slots[0] = Some((AMULET_OF_GHOSTSPEAK, 1));
-        assert!(matches!(step(2, &worn), Do::Talk { npc: GHOST, .. }));
-        assert!(matches!(step(3, &World::default()), Do::TakeAt { obj: GHOST_SKULL, .. }));
-        assert!(matches!(step(4, &with_inv(&[])), Do::TakeAt { obj: GHOST_SKULL, .. }), "lost skull: take it again");
-        assert!(matches!(step(4, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)));
-        assert_eq!(step(5, &World::default()), Do::Done);
+        assert!(matches!(step(3, &worn), Do::Talk { npc: GHOST, .. }));
+        assert!(matches!(step(4, &World::default()), Do::TakeAt { obj: GHOST_SKULL, .. }));
+        assert!(matches!(step(5, &with_inv(&[])), Do::TakeAt { obj: GHOST_SKULL, .. }), "lost skull: take it again");
+        assert!(matches!(step(5, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)));
+        assert_eq!(step(6, &World::default()), Do::Done);
     }
 
     #[test]
@@ -87,5 +92,13 @@ mod tests {
         assert_eq!(stage_of(q, &s2), Some(3));
         let s3 = norm("@str@I spoke to the Ghost and he told me he could not rest in|@str@peace because an evil wizard had stolen his skull.|@dbl@I should go and search the @dre@Wizard's Tower South West of|@dre@Lumbridge@dbl@ for the @dre@Ghost's Skull@dbl@.");
         assert_eq!(stage_of(q, &s3), Some(4));
+    }
+
+    #[test]
+    fn journal_stage_mapping() {
+        // the journal after Aereck: "I should find Father Urhney…" → stage 2 → Urhney's start menu
+        let q = &super::super::db().unwrap().quests["priest"];
+        let text = super::super::norm("@str@The Restless Ghost|@dbl@I should find @dre@Father Urhney@dbl@ who is an expert on @dre@ghosts@dbl@.|He lives in a shack in Lumbridge Swamp.");
+        assert_eq!(super::super::stage_of(q, &text), Some(2));
     }
 }

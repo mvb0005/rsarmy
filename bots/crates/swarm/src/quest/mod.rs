@@ -255,7 +255,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
                 Some(f) if w.text_frame.get(&qj).is_some_and(|t| *t > f) => {
                     run.read_req = None;
                     match stage_of(q, &journal_text(w, db)) {
-                        Some(s) if is_complete(q, s) => { run.stage = Some(s); return Plan::Done; }
+                        // done = the journal says so; a stage that merely *contains* the complete lines isn't enough
+                        // (priest's journal merges "obtained the skull" with them: Done on picking up the skull)
+                        Some(s) if journal_text(w, db).contains("quest complete") => { run.stage = Some(s); return Plan::Done; }
                         Some(s) => s,
                         None => return Plan::Stuck(format!("{}: journal matches no stage: {:?}", q.title, journal_text(w, db))),
                     }
