@@ -331,12 +331,11 @@ impl Search {
     }
 }
 
-/// The tiles that count as "arrived within `r` of `c`": the largest connected walkable area (doors closed) among the
-/// standable tiles within `r` (Chebyshev) of the centre. The open bank floor beats the strip behind the counter (the
-/// hauler goal behind the Varrock west booths), the riverbank beats a 4-tile pocket between willows (willow_market), a
-/// room beats the corridor outside its shut door (the quester outside Juliet's door, 2026-11-17).
+/// The tiles that count as "arrived within `r` of `c`" (see below). 2026-11-17: "largest area" sent cooks beside the
+/// Rimmington range out of the room (the yard outside its east wall is bigger): 1,722 re-plans in minutes.
 pub fn arrival_area(g: &Graph, level: u8, c: (i32, i32), r: i32) -> std::collections::HashSet<(i32, i32)> {
-    let mut best: std::collections::HashSet<(i32, i32)> = Default::default();
+    // every walkable area (doors closed) among the standable tiles within r of the centre
+    let mut comps: Vec<std::collections::HashSet<(i32, i32)>> = vec![];
     let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
     for x in c.0 - r..=c.0 + r {
         for z in c.1 - r..=c.1 + r {
@@ -351,10 +350,16 @@ pub fn arrival_area(g: &Graph, level: u8, c: (i32, i32), r: i32) -> std::collect
                     if can_travel(&g.map, level, t.0, t.1, dx, dz, 0) { seen.insert(n); comp.insert(n); q.push_back(n); }
                 }
             }
-            if comp.len() > best.len() { best = comp; }
+            comps.push(comp);
         }
     }
-    best
+    // the areas that touch the centre (hold it, or a tile next to it): the cooks' range room, both sides of a bank
+    // counter, Juliet's room (not the corridor outside her shut door). A tiny enclosed pocket that alone touches it (a
+    // willow site centre between trees and the river) doesn't count: then any area within r.
+    let touching: Vec<&std::collections::HashSet<(i32, i32)>> = comps.iter().filter(|a| a.iter().any(|t| (t.0 - c.0).abs().max((t.1 - c.1).abs()) <= 1)).collect();
+    let n: usize = touching.iter().map(|a| a.len()).sum();
+    let pick: Vec<&std::collections::HashSet<(i32, i32)>> = if n > 4 { touching } else { comps.iter().collect() };
+    pick.into_iter().flatten().copied().collect()
 }
 
 /// Has a bot at `p` arrived within `r` of `c` (on `level`)? See `arrival_area`.

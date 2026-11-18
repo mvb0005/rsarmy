@@ -93,7 +93,9 @@ impl Caps {
         let levels = w.stats.iter().map(|(s, (_, l))| (*s, *l)).collect();
         let varps = w.varps.clone();
         let combat = w.level(0).max(w.level(2)).max(w.level(1));
-        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile: combat < 40 }
+        // WEBWALK_STURDY=1 (tests: A/B against the old routes on the same paths) ignores the danger layer
+        let fragile = combat < 40 && std::env::var("WEBWALK_STURDY").is_err();
+        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile }
     }
 }
 
