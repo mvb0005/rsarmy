@@ -82,8 +82,9 @@ async fn main() -> Result<()> {
         if Instant::now() >= next_status {
             next_status = Instant::now() + Duration::from_secs(10);
             let near: Vec<(u16, i32, i32)> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).map(|n| (n.ntype, n.x, n.z)).collect();
-            println!("{user}: {:?} hp={} near={:?} colour={:?} exec={} · last msg {:?}", w.pos(), w.level(3), near,
-                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), w.recent.back().map(|m| &m.1));
+            let inv: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
+            println!("{user}: {:?} hp={} near={:?} colour={:?} exec={} · inv {:?} · last msg {:?}", w.pos(), w.level(3), near,
+                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), inv, w.recent.back().map(|m| &m.1));
         }
         let before = ss.out.buf.len();
         if ev.mime_tick(&w, &mut ss.out) || ev.cube_tick(&w, &mut ss.out) {
