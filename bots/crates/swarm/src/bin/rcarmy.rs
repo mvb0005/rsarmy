@@ -114,8 +114,9 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         if !sh.lock().unwrap().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
-        // the crafter logs in last (user, 2026-11-17): the engine hands out pids round-robin after the last one used, and
-        // the trade cycle is tuned for a crafter whose pid is after every giver's. Wait until every other active member (all
+        // the crafter logs in last (user, 2026-11-17): the engine processes players in playerLoop order, one bucket per
+        // client IP (all ours share one), so login order; the trade cycle is tuned for a crafter processed after every
+        // giver (relog 9.0 → 8.0 ticks per cycle). Pids don't matter: getNextPlayerSlot reuses the lowest free slot. Wait until every other active member (all
         // but 10) is in a session; fallback when logins stall: 60 s with no login started (a straggler failing), or 20 min in all.
         if crafter_wait_pending(&sh, &name, &mut crafter_wait) { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the curriculum fleet's accounts were created with their own password
