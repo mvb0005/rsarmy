@@ -227,6 +227,17 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 _ => return Some(vec![]),
             }
         }
+        // collecting coins at the treasury: only stand there, modal-free. The quest planner re-read the journal every think
+        // (button → questjournal 8134 open), and an open main interface blocks the Treasurer's trade: eight Steels sat at
+        // the spot with "desk coin_out: <name> timed out (12 s); back in line" over and over (2026-11-18)
+        if coin_ask(name).is_some() {
+            if let Some(mut v) = coin_trip(name, w) {
+                if v.is_empty() && w.main_if.is_some() {
+                    v.push(Action::Dialog { choices: vec![], until: crate::exec::Cond::Lacks(u16::MAX), timeout: 5 });
+                }
+                return Some(v);
+            }
+        }
         // a trip failed "no path" and we're short of a fare: coins first (bank, else the treasury), then the trip again
         if b.no_path {
             let have = w.inv.count(crate::ids::COINS);
