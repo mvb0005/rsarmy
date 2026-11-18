@@ -128,7 +128,7 @@ fn mark_osman(w: &World) {
 }
 
 /// a jug of water: Hassan's (stage 0), else an empty jug from the Lumbridge general store filled at the castle sink
-fn water(w: &World) -> Do {
+pub(super) fn water(w: &World) -> Do {
     if w.has(JUG_EMPTY) { return Do::UseOnLoc { obj: JUG_EMPTY, loc: SINK, at: AT_SINK }; }
     Do::Buy { npc: super::vampire::LUMBRIDGE_SHOPKEEPER, at: super::vampire::AT_LUMBRIDGE_SHOP, obj: JUG_EMPTY, slot: GENERAL_JUG_SLOT }
 }
@@ -178,7 +178,7 @@ fn rope(w: &World) -> Do {
     talk(NED, AT_NED, &["Yes, I would like some rope.", "Okay, please sell me some rope."])
 }
 
-fn pickaxe(w: &World) -> Option<Do> {
+pub(super) fn pickaxe(w: &World) -> Option<Do> {
     if w.has(PICKAXE) || w.worn.count(PICKAXE) > 0 { return None; }
     if w.bank_seen && w.bank.count(PICKAXE) > 0 { return Some(Do::Withdraw { obj: PICKAXE, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }); }
     Some(Do::Buy { npc: BOB, at: AT_BOB, obj: PICKAXE, slot: BOB_PICKAXE_SLOT })

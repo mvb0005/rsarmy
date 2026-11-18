@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "waterfall"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -158,8 +158,8 @@ enum Pick { Quest(&'static str), Rest, Finished }
 
 /// The next quest in this bot's order (from `offset`): not completed, not given up within RETRY, not full (cap: `on` =
 /// other Steels per quest). None open: Finished once every quest is completed, else Rest.
-fn pick(b: &Bot, offset: usize, on: &HashMap<&'static str, usize>, now: Instant) -> Pick {
-    let open = |q: &&'static str| !b.done.contains(q)
+fn pick(b: &Bot, offset: usize, on: &HashMap<&'static str, usize>, now: Instant, ok: impl Fn(&str) -> bool) -> Pick {
+    let open = |q: &&'static str| !b.done.contains(q) && ok(q)
         && b.stuck.get(q).is_none_or(|t| now.duration_since(*t) >= RETRY)
         && cap(q).is_none_or(|c| on.get(q).copied().unwrap_or(0) < c);
     match (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(open) {
@@ -197,7 +197,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let id = match pick(b, offset, &on, Instant::now()) {
+            let id = match pick(b, offset, &on, Instant::now(), |q| super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     b.finished = true;
@@ -228,6 +228,17 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 Plan::Act(v) => return Some(v),
                 Plan::Stuck(why) => { give_up(name, b, id, &format!("stranded on Karamja: {why}")); continue; }
                 _ => return Some(vec![]),
+            }
+        }
+        // collecting coins at the treasury: only stand there, modal-free. The quest planner re-read the journal every think
+        // (button → questjournal 8134 open), and an open main interface blocks the Treasurer's trade: eight Steels sat at
+        // the spot with "desk coin_out: <name> timed out (12 s); back in line" over and over (2026-11-18)
+        if coin_ask(name).is_some() {
+            if let Some(mut v) = coin_trip(name, w) {
+                if v.is_empty() && w.main_if.is_some() {
+                    v.push(Action::Dialog { choices: vec![], until: crate::exec::Cond::Lacks(u16::MAX), timeout: 5 });
+                }
+                return Some(v);
             }
         }
         // a trip failed "no path" and we're short of a fare: coins first (bank, else the treasury), then the trip again
@@ -382,11 +393,11 @@ mod tests {
         let none = HashMap::new();
         // everything but imp completed, imp just given up: rest (fight), not "all done"
         let rest: Vec<&'static str> = ORDER.iter().copied().filter(|q| *q != "imp").collect();
-        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now), Pick::Rest);
+        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now, |_| true), Pick::Rest);
         // after RETRY the stuck quest is open again
-        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now + RETRY + Duration::from_secs(1)), Pick::Quest("imp"));
+        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now + RETRY + Duration::from_secs(1), |_| true), Pick::Quest("imp"));
         // all completed: finished
-        assert_eq!(pick(&bot(ORDER, &[]), 0, &none, now), Pick::Finished);
+        assert_eq!(pick(&bot(ORDER, &[]), 0, &none, now, |_| true), Pick::Finished);
     }
 
     #[test]
@@ -396,9 +407,9 @@ mod tests {
         let mut on = HashMap::new();
         on.insert("imp", 2usize);
         // only imp left and its two slots taken: Rest (combat runs, recovery works), not an empty plan forever
-        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now), Pick::Rest);
+        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now, |_| true), Pick::Rest);
         on.insert("imp", 1);
-        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now), Pick::Quest("imp"));
+        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now, |_| true), Pick::Quest("imp"));
     }
 
     #[test]

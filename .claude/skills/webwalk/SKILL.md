@@ -24,7 +24,16 @@ bots/target/release/webwalk route 0,3222,3222 0,3093,3243,2               # leve
 bots/target/release/webwalk route 0,2946,3370 0,2595,3234,3 --coins 100   # fares unlock the boats
 ```
 It prints each step with its ticks, then tiles, doors, risk, coins and the ETA from full energy. Default caps are a fragile
-bot with nothing on it. `--sturdy` drops the danger layer; `--item OBJ:N`, `--level magic:25` and `--varp ID:V` add abilities.
+bot with nothing on it. `--hp N --combat N` renders as a bot with those base levels (the danger layer it would see);
+`--sturdy` drops the danger layer; `--item OBJ:N`, `--level magic:25` and `--varp ID:V` add abilities.
+
+**Danger layer** (graph.rs `Danger::view`). Under `FRAGILE_HP` (25) base hitpoints a bot is fragile: every hostile spawn in
+`bots/data/danger.json` costs `DANGER_MT` per tile in reach, every `AVOID` box blocks (the wilderness too) and the trip's
+risk is capped at `MAX_RISK`. At 25+ hp it's level-relative: a spawn weighs ⌊16·maxhit/hp⌋ on the tiles where it would
+attack (outside the wilderness the engine skips players over 2× the npc's level for most hunt modes), weights add up,
+and a box holds only while a spawn in it weighs `BOX_WEIGHT` (2) and attacks. No wilderness box for sturdy bots.
+Npc threats come from `bots/tools/gen-danger-npcs.py` → `bots/data/danger-npcs.json` (run by `scripts/gen-webwalk.sh`);
+an npc missing there counts as deadly. Render a profile matrix with `--hp/--combat` after changing any of it.
 `WEBWALK_NOCAP=1` shows the over-risk path instead of refusing it (debug only).
 
 ## 3. Test live, LOCAL WORLD ONLY (it uses cheats)

@@ -20,18 +20,18 @@ use tokio::io::AsyncReadExt;
 
 const PASS: &str = "rsarmy-rc";
 
-struct Args { resume: Option<String>, runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
+struct Args { resume: Option<String>, check: bool, runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
 
 fn args() -> Result<Args> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut a = Args { resume: None, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
+    let mut a = Args { resume: None, check: false, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
         roster: format!("{root}/data/rcarmy-roster.json"), status: format!("{root}/../.tui/rcarmy.json"),
         control: format!("{root}/../.tui/rcarmy-control.json"), routes: format!("{root}/data/routes.json"), key: format!("{root}/keys/login-rsa.json") };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
-            "--resume" => a.resume = Some(v()?), "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
+            "--resume" => a.resume = Some(v()?), "--check" => a.check = true, "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
             "--web-port" => a.web_port = v()?.parse()?, "--roster" => a.roster = v()?, "--status" => a.status = v()?, "--control" => a.control = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
@@ -716,11 +716,44 @@ fn spawn_bot(args: (String, Endpoint, Arc<Mutex<Shared>>, Arc<HashMap<String, Ro
     })
 }
 
+/// A reload request waits here until the rebuilt binary passes `--check`; only then do sessions hand over.
+static RELOAD_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Run the rebuilt binary with `--check`: everything main does before resuming sessions (routes, sites, key, /crc).
+/// Any failure there after the exec would drop every handed-over socket, so the old process refuses the reload
+/// and keeps running instead (2026-11-18: one "Connection reset by peer" on /crc0 logged out all 487 bots).
+async fn reload_gate(sh: &Arc<Mutex<Shared>>, a: &Args) {
+    if !RELOAD_REQ.load(std::sync::atomic::Ordering::SeqCst) || sh.lock().unwrap().reload { return; }
+    let mut args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|x| x == "--resume") { args.drain(i..(i + 2).min(args.len())); }
+    let exe = args.remove(0);
+    let t0 = Instant::now();
+    let out = tokio::time::timeout(Duration::from_secs(150), tokio::process::Command::new(&exe).args(&args).arg("--check").kill_on_drop(true).output()).await;
+    let verdict = match out {
+        Ok(Ok(o)) if o.status.success() => Ok(()),
+        Ok(Ok(o)) => Err(format!("{}: {}", o.status, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "))),
+        Ok(Err(e)) => Err(format!("spawn: {e}")),
+        Err(_) => Err("timed out after 150 s".into()),
+    };
+    let mut s = sh.lock().unwrap();
+    match verdict {
+        Ok(()) => { s.reload = true; s.event(format!("control: preflight ok in {:.1} s; sessions handing over", t0.elapsed().as_secs_f32())); }
+        Err(e) => {
+            RELOAD_REQ.store(false, std::sync::atomic::Ordering::SeqCst);
+            s.event(format!("control: hot reload REFUSED, the new binary failed its preflight ({e}); still running the old one"));
+            eprintln!("[rcarmy] hot reload REFUSED: preflight failed: {e}");
+            if let Ok(t) = std::fs::read_to_string(&a.control) {
+                if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&t) { v["reload"] = serde_json::Value::Null; if let Ok(b) = serde_json::to_vec_pretty(&v) { let _ = std::fs::write(&a.control, b); } }
+            }
+        }
+    }
+}
+
 fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
     let mut s = sh.lock().unwrap();
-    if v["reload"] == true && !s.reload { s.reload = true; s.event("control: hot reload requested; sessions handing over".into()); }
+    if v["reload"] == true && !s.reload && !RELOAD_REQ.swap(true, std::sync::atomic::Ordering::SeqCst) { s.event("control: hot reload requested; preflighting the new binary".into()); }
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
@@ -819,6 +852,7 @@ async fn main() -> Result<()> {
     eprintln!("recovery: {} random-event teleport spots", spots.len());
     let _ = swarm::recovery::SPOTS.set(spots);
     let ep = Endpoint::new(&a.host, a.port, a.web_port, &a.key).await?;
+    if a.check { eprintln!("[rcarmy] preflight ok: {} routes, {} approach tiles", routes.len(), appr.len()); return Ok(()); }
     let roster = load_roster(&a.roster, a.runners);
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
     sh.lock().unwrap().save_roster();
@@ -886,10 +920,12 @@ async fn main() -> Result<()> {
         if sh.lock().unwrap().shutdown { break; }
         handles.push(spawn_bot((m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
         tokio::time::sleep(Duration::from_millis(1500)).await;
+        reload_gate(&sh, &a).await;
         if sh.lock().unwrap().reload { break; }
     }
     // replacements for recycled members
     loop {
+        reload_gate(&sh, &a).await;
         // at most 2 new logins per 2 s (an imported fleet is hundreds at once; bcrypt runs on every login)
         let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); let k = s.spawn_q.len().min(2); (s.spawn_q.drain(..k).collect::<Vec<_>>(), s.shutdown, s.reload) };
         if shutdown { break; }

@@ -181,9 +181,23 @@ pub enum Do {
     // added for haunted
     /// stand within `r` of `at`, then operate locs in order (levers, doors, ladders, searches), each finished by its `done`
     Locs { at: (u8, i32, i32), r: i32, steps: &'static [LocOp] },
+    // added for fortress
+    /// stand on `at`, op the loc at (x, z), done once we stand on `land` (a quest door / secret wall web walking doesn't
+    /// model: the op itself moves us through)
+    OpLocLand { loc: u16, op: u8, x: i32, z: i32, at: (u8, i32, i32), land: (i32, i32) },
+    // added for fortress
+    /// the same through a dialogue: the op opens a chat, `choices` answer it, done on `land` (the banquet door's guard)
+    OpLocChoose { loc: u16, op: u8, x: i32, z: i32, at: (u8, i32, i32), choices: &'static [&'static str], land: (i32, i32) },
+    // added for fortress
+    /// just go there (a pocket's next link is elsewhere in it)
+    Travel { at: (u8, i32, i32), r: i32 },
     // added for demon: attack `npc` near `at` until the fight opens a chat (Delrith at 0 hp: the incantation menu), then
     // click through picking `choices`
     Fight { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
+    // added for squire
+    /// use held `obj` on held `onto`, answer the menu that opens (`choices`), done once we hold `gives` (pot of flour on
+    /// a jug of water: "Pastry dough.")
+    Combine { obj: u16, onto: u16, choices: &'static [&'static str], gives: u16 },
     // added for waterfall
     /// talk to the nearest `npc` from where we stand, without walking to it: an approach trigger (apnpc) fires at
     /// range, and a script may check our tile (Hudon only hears us from the island's throw zone)
@@ -268,7 +282,9 @@ pub mod imp;
 pub mod hunt;
 pub mod prince;
 pub mod gobdip;
+pub mod squire;
 pub mod demon;
+pub mod fortress;
 pub mod drunkmonk;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
@@ -286,10 +302,21 @@ pub const QUESTS: &[Quest] = &[
     prince::QUEST,
     gobdip::QUEST,
     demon::QUEST,
+    fortress::QUEST,
     waterfall::QUEST,
     drunkmonk::QUEST,
+    squire::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
+
+/// What this bot still lacks to take this quest at all (stat levels and the items those levels would make), or None.
+/// quest::role skips such a quest without marking it stuck, and takes it once the bot qualifies (added for squire).
+pub fn missing(id: &str, w: &World) -> Option<String> {
+    match id {
+        "squire" => squire::missing(w),
+        _ => None,
+    }
+}
 
 // ---------- the planner ----------
 
@@ -564,6 +591,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        // added for squire
+        Do::Combine { obj, onto, choices, gives } => Plan::Act(vec![
+            Action::UseOnHeld { obj, onto, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 15 },
+            Action::Dialog { choices: choices.to_vec(), until: Cond::Has(gives), timeout: 30 },
+        ]),
         // added for waterfall
         Do::TalkHere { npc, choices, gets } => Plan::Act(vec![
             Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 20 },
@@ -584,6 +616,24 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         Do::Wait { done, timeout } => Plan::Act(vec![Action::Wait { until: done.cond(), timeout }]),
+        // added for fortress
+        Do::OpLocLand { loc, op, x, z, at, land } => {
+            let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 });
+            Plan::Act(v)
+        }
+        Do::OpLocChoose { loc, op, x, z, at, choices, land } => {
+            let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::ChatOpen, timeout: 30, resend: 10 });
+            v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Near(land.0, land.1, 0), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::Travel { at, r } => {
+            let Some(v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
+            Plan::Act(v)
+        }
         Do::Locs { at, r, steps } => {
             let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
             // a teleport first: the next think (re-reading the journal) runs the sequence from there
@@ -595,6 +645,12 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
     }
+}
+
+/// Can this bot take the quest now? (quests a bot can't route into or start: Black Knights' Fortress needs a sturdy bot
+/// for the no-go box and 12 quest points; everything else is always eligible)
+pub fn eligible(quest_id: &str, w: &World) -> bool {
+    match quest_id { "fortress" => fortress::eligible(w), _ => true }
 }
 
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
@@ -620,8 +676,10 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         ],
         "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, hunt::WHITE_APRON, crate::ids::COINS],
         "demon" => demon::KEEP,
+        "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
         "drunkmonk" => drunkmonk::KEEP,
+        "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],

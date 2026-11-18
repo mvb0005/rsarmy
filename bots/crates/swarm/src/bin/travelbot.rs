@@ -135,12 +135,14 @@ async fn main() -> Result<()> {
             continue;
         }
         let goal = &goals[gi];
-        let s = st.get_or_insert_with(|| { println!("{user}: at {:?} energy {}% coins {} → {} (frame {})", w.pos(), w.run_energy, swarm::webwalk::graph::Caps::of(&w).coins, goal.key(), w.frames); Default::default() });
+        let s = st.get_or_insert_with(|| { let c = swarm::webwalk::graph::Caps::of(&w); println!("{user}: at {:?} energy {}% coins {} hp {} combat {} fragile {} → {} (frame {})", w.pos(), w.run_energy, c.coins, c.hp, c.combat, c.fragile, goal.key(), w.frames); Default::default() });
         let before = ss.out.buf.len();
         match swarm::travel::tick(s, &user, goal, &w, &mut ss.out, running, std::env::var("WEBWALK_FAST").is_ok()) {
             Status::Running | Status::Idle => {}
             Status::Done => {
                 println!("{}", s.last_line.clone().unwrap_or_else(|| "arrived (no trip needed)".into()));
+                // what the danger layer let through: hitpoints now / base, combat level
+                println!("{user}: hp {}/{} combat {}", w.level(3), w.base_level(3), w.combat_level());
                 st = None; settle = None; gi += 1;
                 if gi >= goals.len() {
                     if !ops.is_empty() {

@@ -13,12 +13,26 @@ impl Endpoint {
     pub async fn new(host: &str, port: u16, web_port: u16, key_path: &str) -> Result<Self> {
         let keyj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(key_path).with_context(|| format!("read {key_path}"))?)?;
         let key = RsaKey::from_hex(keyj["n_hex"].as_str().unwrap(), keyj["e_hex"].as_str().unwrap()).context("bad key")?;
-        let crcs = fetch_crcs(host, web_port).await?;
+        // retried: a single connection reset from the engine's web port during a hot reload's re-exec killed the whole
+        // army (`Error: Connection reset by peer`, every session lost, 2026-11-18)
+        let mut crcs = fetch_crcs(host, web_port).await;
+        for attempt in 1..=10u64 {
+            if crcs.is_ok() { break; }
+            eprintln!("[rcarmy] /crc fetch failed ({}); retry {attempt}/10", crcs.as_ref().err().map(|e| e.to_string()).unwrap_or_default());
+            tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
+            crcs = fetch_crcs(host, web_port).await;
+        }
+        let crcs = crcs?;
         Ok(Endpoint { host: host.into(), port, web_port, key: std::sync::Arc::new(key), crcs })
     }
 }
 
+/// Bounded: a connect or read that never answers must fail (and be retried), not hang startup forever.
 async fn fetch_crcs(host: &str, port: u16) -> Result<[u8; 36]> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), fetch_crcs_once(host, port)).await.context("/crc fetch timed out after 5 s")?
+}
+
+async fn fetch_crcs_once(host: &str, port: u16) -> Result<[u8; 36]> {
     let mut s = TcpStream::connect((host, port)).await.context("connect web port for /crc")?;
     s.write_all(format!("GET /crc0 HTTP/1.0\r\nHost: {host}\r\n\r\n").as_bytes()).await?;
     let mut resp = Vec::new();
