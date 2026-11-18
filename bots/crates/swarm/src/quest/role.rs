@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -194,7 +194,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let id = match pick(b, offset, &on, Instant::now(), |q| super::eligible(q, w)) {
+            let id = match pick(b, offset, &on, Instant::now(), |q| super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     b.finished = true;

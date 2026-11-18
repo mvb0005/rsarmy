@@ -182,6 +182,10 @@ pub enum Do {
     // added for demon: attack `npc` near `at` until the fight opens a chat (Delrith at 0 hp: the incantation menu), then
     // click through picking `choices`
     Fight { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
+    // added for squire
+    /// use held `obj` on held `onto`, answer the menu that opens (`choices`), done once we hold `gives` (pot of flour on
+    /// a jug of water: "Pastry dough.")
+    Combine { obj: u16, onto: u16, choices: &'static [&'static str], gives: u16 },
     Done,
 }
 
@@ -252,6 +256,7 @@ pub mod imp;
 pub mod hunt;
 pub mod prince;
 pub mod gobdip;
+pub mod squire;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
@@ -273,8 +278,18 @@ pub const QUESTS: &[Quest] = &[
     demon::QUEST,
     fortress::QUEST,
     drunkmonk::QUEST,
+    squire::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
+
+/// What this bot still lacks to take this quest at all (stat levels and the items those levels would make), or None.
+/// quest::role skips such a quest without marking it stuck, and takes it once the bot qualifies (added for squire).
+pub fn missing(id: &str, w: &World) -> Option<String> {
+    match id {
+        "squire" => squire::missing(w),
+        _ => None,
+    }
+}
 
 // ---------- the planner ----------
 
@@ -545,6 +560,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        // added for squire
+        Do::Combine { obj, onto, choices, gives } => Plan::Act(vec![
+            Action::UseOnHeld { obj, onto, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 15 },
+            Action::Dialog { choices: choices.to_vec(), until: Cond::Has(gives), timeout: 30 },
+        ]),
         // added for hunt
         Do::OpHeld { obj, at, r, done } => {
             let mut v = match at { Some(a) => { let Some(v) = go(run, w, rt, a, r) else { return Plan::Stuck(format!("{}: no way to {a:?}", title)) }; v } None => vec![] };
@@ -614,6 +634,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "demon" => demon::KEEP,
         "fortress" => fortress::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
+        "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
