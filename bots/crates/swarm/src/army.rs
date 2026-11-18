@@ -549,9 +549,26 @@ fn hold(why: &str) -> Vec<Action> {
     vec![]
 }
 
+/// Web walking for the army (user 2026-11-17: minimum travel): Some([]) when there, Some([Travel]) when a way exists
+/// or is being rendered, Some(hold) when there is none (hold and call for help, never a blind walk). None: no map
+/// data (the named routes below).
+fn travel_to(w: &World, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Action>> {
+    let svc = crate::webwalk::service::Service::get()?;
+    let p = w.pos()?;
+    let goal = crate::webwalk::render::Goal::near(0, dest.0, dest.1, r);
+    if goal.reached_pos((p.2, p.0, p.1)) { return Some(vec![]); }
+    let mut caps = crate::webwalk::graph::Caps::of(w);
+    caps.fast = true;
+    match svc.lookup((p.2, p.0, p.1), &goal, &caps, &crate::travel::avoid()) {
+        crate::webwalk::service::Lookup::Failed(e) => Some(hold(&format!("no way to {what}: {e}"))),
+        _ => Some(vec![Action::Travel(goal)]),
+    }
+}
+
 /// From a surface position anywhere, how to get to the tower ladder room.
 pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
+    if let Some(v) = travel_to(w, TOWER_OUT, 1, "the Wizards' Tower") { return v; }
     for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "body_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
         if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
     }
@@ -733,7 +750,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if crate::body::stage_owner().as_deref() == Some(m.name.as_str()) && w.dist(site().bank.0, site().bank.1) <= 4 => vec![], // the collector is handing us a talisman
         // any talisman: a ferry holding the other site's (after a switch) swaps it at the bank (bank_ferry_plan)
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()
-            || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(w, rt),
+            || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist | Job::HideRunner | Job::Mule => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
@@ -877,6 +894,7 @@ fn mine_plan(w: &World, keep: usize, portal_until: Cond) -> Vec<Action> {
 
 fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(VAR_BANK.0, VAR_BANK.1) <= 3 { return vec![]; }
+    if let Some(v) = travel_to(w, VAR_BANK, 1, "the Varrock east bank") { return v; }
     if w.dist(AUBURY_AREA.0, AUBURY_AREA.1) <= 25 { return vec![Action::Route("aubury_to_varrock_bank".into())]; }
     let s = site();
     if w.dist(s.bank.0, s.bank.1) <= 30 || on_route(rt, s.bank_to_varrock, w, 25) { return vec![Action::Route(s.bank_to_varrock.into())]; }
@@ -891,6 +909,7 @@ fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
 fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
     let s = site();
     if w.dist(s.bank.0, s.bank.1) <= 3 { return vec![]; }
+    if let Some(v) = travel_to(w, s.bank, 1, "the ferry bank") { return v; }
     if w.dist(VAR_BANK.0, VAR_BANK.1) <= 30 || on_route(rt, s.varrock_to_bank, w, 25) { return vec![Action::Route(s.varrock_to_bank.into())]; }
     if w.dist(s.outside.0, s.outside.1) <= 25 || on_route(rt, s.exit_to_bank, w, 25) { return vec![Action::Route(s.exit_to_bank.into())]; }
     if std::ptr::eq(s, &site::BODY) {
@@ -916,6 +935,7 @@ fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
 fn to_site_ruins(w: &World, rt: &Routes) -> Vec<Action> {
     let s = site();
     if w.dist(s.ruins.1, s.ruins.2) <= 25 { return vec![]; }
+    if let Some(v) = travel_to(w, s.outside, 2, "the ruins") { return v; }
     if w.dist(s.bank.0, s.bank.1) <= 30 || on_route(rt, s.bank_to_ruins, w, 25) { return vec![Action::Route(s.bank_to_ruins.into())]; }
     // the switch: the crafter walks from the air ruins straight to the body ruins
     if std::ptr::eq(s, &site::BODY) && (w.dist(site::AIR.outside.0, site::AIR.outside.1) <= 25 || on_route(rt, "air_exit_to_body_ruins", w, 25)) {
@@ -981,6 +1001,9 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
                 v.push(Action::BankOps { booth: VAR_BOOTH, ops, timeout: 45 });
                 return v;
             }
+            if crate::webwalk::service::Service::get().is_some() && w.dist(3253, 3401) > 5 {
+                return travel_to(w, (3253, 3401), 2, "Aubury").unwrap_or_default();
+            }
             if w.dist(AUBURY_AREA.0, AUBURY_AREA.1) <= 25 {
                 let mut v = vec![];
                 if w.dist(3253, 3401) > 5 { v.push(Action::Route("varrock_bank_to_aubury".into())); }
@@ -993,7 +1016,7 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
 }
 
 /// BankFerry: Falador east bank → 27 essence → ruins → crafter → back. An empty bank: wait as the miners' desk.
-fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
+fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let ess = w.inv.count(ESSENCE);
     let s = site();
     let (bank, booth) = (s.bank, s.booth);
@@ -1042,6 +1065,7 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
                 if !near_bank { return to_bank(); }
                 return vec![Action::BankOps { booth, ops: site::RUNES.iter().map(|r| BankOp::DepositAll(*r)).collect(), timeout: 30 }];
             }
+            if ess == 0 && near_bank { crate::dispatch::cancel(name); }
             if w.has(ESSENCE_NOTE) {
                 if !near_bank { return to_bank(); }
                 let mut ops = vec![BankOp::DepositAll(ESSENCE_NOTE)];
@@ -1051,6 +1075,10 @@ fn bank_ferry_plan(w: &World, rt: &Routes) -> Vec<Action> {
             }
             // (a full inventory is a full load: a spare talisman, e.g. one passed back after a rescue, leaves room for 26)
             if full_load(w) {
+                // just-in-time (swarm::dispatch, user 2026-11-17): a loaded ferry at the bank leaves only when the
+                // crafter will need its load; away from the bank it is already on its way
+                if near_bank && !crate::dispatch::may_go(name) { return vec![]; }
+                if !near_bank { crate::dispatch::on_the_way(name); }
                 let mut v = to_site_ruins(w, rt);
                 v.push(site::enter_ruins());
                 return v;
@@ -1665,6 +1693,7 @@ pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
     }
     { let q = s.desk(desk); q.fails_row = 0; q.was_open = false; if let Some(p) = q.current.clone() { q.partner_fails.remove(&p); } }
     if let Some(p) = s.desk(desk).current.take() {
+        if desk == Desk::Crafter { crate::dispatch::traded(&p); }
         if let Some(l) = s.live.get_mut(&p) { l.trips += 1; l.ess_delivered += got as u64; }
         let secs = s.desk(desk).picked.take().map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
         let (tq, to) = { let q = s.desk(desk); (q.t_req.take(), q.t_open.take()) };

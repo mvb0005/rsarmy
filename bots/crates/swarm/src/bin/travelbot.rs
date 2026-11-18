@@ -99,7 +99,7 @@ async fn main() -> Result<()> {
         let goal = &goals[gi];
         let s = st.get_or_insert_with(|| { println!("{user}: at {:?} energy {}% coins {} → {} (frame {})", w.pos(), w.run_energy, swarm::webwalk::graph::Caps::of(&w).coins, goal.key(), w.frames); Default::default() });
         let before = ss.out.buf.len();
-        match swarm::travel::tick(s, &user, goal, &w, &mut ss.out, running) {
+        match swarm::travel::tick(s, &user, goal, &w, &mut ss.out, running, std::env::var("WEBWALK_FAST").is_ok()) {
             Status::Running | Status::Idle => {}
             Status::Done => {
                 println!("{}", s.last_line.clone().unwrap_or_else(|| "arrived (no trip needed)".into()));

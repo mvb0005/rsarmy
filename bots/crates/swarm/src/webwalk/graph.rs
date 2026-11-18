@@ -72,6 +72,8 @@ pub struct Caps {
     pub varps: HashMap<u16, i32>,
     /// the bot's combat level is low: hostile spawns and the no-go boxes apply
     pub fragile: bool,
+    /// minimum travel (the RC army, user 2026-11-17): no soft danger cost and no risk cap; the no-go boxes stay
+    pub fast: bool,
 }
 
 impl Caps {
@@ -95,7 +97,7 @@ impl Caps {
         let combat = w.level(0).max(w.level(2)).max(w.level(1));
         // WEBWALK_STURDY=1 (tests: A/B against the old routes on the same paths) ignores the danger layer
         let fragile = combat < 40 && std::env::var("WEBWALK_STURDY").is_err();
-        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile }
+        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, fast: false }
     }
 }
 

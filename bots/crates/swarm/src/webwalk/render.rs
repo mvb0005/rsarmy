@@ -168,12 +168,12 @@ impl Search {
         let mut unsafe_path: Option<String> = None;
         for mult in [1, 4, 16] {
             match self.render_once(g, from, goal, caps, avoid, mult) {
-                Ok(r) if !caps.fragile || r.risk <= MAX_RISK || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
+                Ok(r) if !caps.fragile || caps.fast || r.risk <= MAX_RISK || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
                 Ok(r) => unsafe_path = Some(format!("no safe path to {}: the shortest is exposed {} > {MAX_RISK} (danger weight {mult}x)", goal.key(), r.risk)),
                 // a heavier danger weight can push the only path past MAX_COST: the unsafe one is the real answer
                 Err(e) => return Err(unsafe_path.unwrap_or(e)),
             }
-            if !caps.fragile { break; }
+            if !caps.fragile || caps.fast { break; }
         }
         Err(unsafe_path.unwrap_or_default())
     }
@@ -230,7 +230,7 @@ impl Search {
                     c += DOOR_MT;
                     via = VIA_DOOR | door;
                 }
-                if caps.fragile { c += g.danger.spawns(l, nx, nz) as u32 * DANGER_MT * mult; }
+                if caps.fragile && !caps.fast { c += g.danger.spawns(l, nx, nz) as u32 * DANGER_MT * mult; }
                 let nd = d + c;
                 if nd < self.d(v) { set(self, v, nd, u, via, spent_u); heap.push(std::cmp::Reverse((nd, v))); }
             }

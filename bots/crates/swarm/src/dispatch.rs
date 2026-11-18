@@ -1,0 +1,85 @@
+//! Just-in-time ferry dispatch for the RC army (user, 2026-11-17): keep N loads waiting at the crafter, no more.
+//! Work backwards: the crafter eats one load every C seconds; a ferry released from the bank now trades T seconds from
+//! now. With L loads committed (released, not yet traded), the crafter is fed for L·C; to still have N waiting when the
+//! next one lands, release a loaded ferry whenever L < T/C + N. Otherwise it holds at the bank (an empty plan: no
+//! packets, out of the altar's crowd).
+//! - C: the mean interval between back-to-back crafter trades (gaps over 12 s are starvation, not the crafter's pace:
+//!   ignored, or a starving crafter would release fewer ferries and starve further). Seed 4.8 s (8 ticks).
+//! - T: the mean release → trade time of recent ferries (travel ETA + ruins + the queue). Seed 60 s.
+//! - A release older than max(3T, 180 s) without a trade (death, relog, a failed trade) lapses.
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// loads to keep waiting at the crafter
+pub const N: f32 = 2.0;
+const SEED_C: f32 = 4.8;
+const SEED_T: f32 = 60.0;
+
+struct D { released: HashMap<String, Instant>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
+static S: Mutex<Option<D>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
+    let mut g = S.lock().unwrap();
+    f(g.get_or_insert_with(|| D { released: HashMap::new(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
+}
+fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }
+
+impl D {
+    fn t(&self) -> f32 { mean(&self.trips, SEED_T) }
+    fn c(&self) -> f32 { mean(&self.gaps, SEED_C) }
+    fn limit(&self) -> f32 { self.t() / self.c() + N }
+    fn prune(&mut self) {
+        let lapse = Duration::from_secs_f32((3.0 * self.t()).max(180.0));
+        self.released.retain(|_, t| t.elapsed() < lapse);
+    }
+}
+
+/// A loaded ferry at the bank asks to leave. true: go (it is now committed); false: hold here.
+pub fn may_go(name: &str) -> bool {
+    with(|d| {
+        d.prune();
+        if d.released.contains_key(name) { return true; }
+        let go = (d.released.len() as f32) < d.limit();
+        if go { d.released.insert(name.to_string(), Instant::now()); }
+        if d.last_log.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            d.last_log = Some(Instant::now());
+            eprintln!("[rcarmy] DISPATCH committed {} · limit {:.1} (T {:.1} s / C {:.2} s + N {N}) · trips {} gaps {}", d.released.len(), d.limit(), d.t(), d.c(), d.trips.len(), d.gaps.len());
+        }
+        go
+    })
+}
+
+/// A ferry that is loaded away from the bank (after a reload, a re-plan) counts as committed.
+pub fn on_the_way(name: &str) { with(|d| { d.released.entry(name.to_string()).or_insert_with(Instant::now); }) }
+
+/// The crafter traded with `name`: its load arrived (T sample), and the crafter's pace (C sample).
+pub fn traded(name: &str) {
+    with(|d| {
+        // (a trip under 10 s is a ferry that was already at the altar when it registered, after a reload: not a sample)
+        if let Some(t0) = d.released.remove(name) { let t = t0.elapsed().as_secs_f32(); if t >= 10.0 { d.trips.push_back(t); if d.trips.len() > 30 { d.trips.pop_front(); } } }
+        if let Some(l) = d.last_trade { let g = l.elapsed().as_secs_f32(); if g < 12.0 { d.gaps.push_back(g); if d.gaps.len() > 30 { d.gaps.pop_front(); } } }
+        d.last_trade = Some(Instant::now());
+    })
+}
+
+/// Back at the bank empty-handed without a trade recorded (a lost load): not committed any more.
+pub fn cancel(name: &str) { with(|d| { d.released.remove(name); }) }
+
+/// (committed, limit, T s, C s) for status lines
+pub fn status() -> (usize, f32, f32, f32) { with(|d| { d.prune(); (d.released.len(), d.limit(), d.t(), d.c()) }) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn releases_up_to_the_limit_then_holds() {
+        // seeds: T 60 s, C 4.8 s → limit 12.5 + 2 = 14.5: 15 go, the 16th holds
+        let goes = (0..20).filter(|i| may_go(&format!("f{i}"))).count();
+        assert_eq!(goes, 15);
+        assert!(may_go("f3"), "a released ferry stays released");
+        traded("f0");
+        assert!(may_go("f15"), "a trade frees a slot");
+        assert!(!may_go("f16"));
+    }
+}
