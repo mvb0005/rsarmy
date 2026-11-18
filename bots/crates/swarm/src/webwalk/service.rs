@@ -57,6 +57,7 @@ pub fn caps_key(g: &Graph, c: &Caps) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     c.fragile.hash(&mut h);
+    c.fast.hash(&mut h);
     (c.coins / 30).min(8).hash(&mut h);
     for (i, t) in g.transports.iter().enumerate() {
         let gated = !t.req.stat.is_empty() || !t.req.varp.is_empty() || !t.req.items.is_empty() || !t.req.any_of.is_empty() || t.req.magic > 0 || !t.req.runes.is_empty();

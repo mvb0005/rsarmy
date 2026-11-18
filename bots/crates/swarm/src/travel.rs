@@ -154,13 +154,14 @@ pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
 }
 
 /// Drive a Travel action one frame. `running` is the executor's run toggle (40/10 hysteresis).
-pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, running: bool) -> Status {
+pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, running: bool, fast: bool) -> Status {
     let Some(p) = w.pos() else { return Status::Running };
     let here = (p.2, p.0, p.1);
     if goal.reached_pos(here) && st.tl.as_ref().is_none_or(|t| t.k >= t.events.len()) { return finish(st, name, w, true); }
     let Some(svc) = Service::get() else { return Status::Failed("webwalk: no map data (scripts/gen-webwalk.sh)".into()) };
     if st.tl.is_none() {
-        let caps = Caps::of(w);
+        let mut caps = Caps::of(w);
+        caps.fast = fast;
         match svc.lookup(here, goal, &caps, &avoid()) {
             Lookup::Pending => {
                 let t = *st.asked.get_or_insert_with(Instant::now);

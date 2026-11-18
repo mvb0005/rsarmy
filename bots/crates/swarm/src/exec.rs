@@ -176,6 +176,8 @@ pub struct Exec {
     dones_np: u32,
     /// the bot's name (travel logs)
     pub name: String,
+    /// Travel profile: minimum travel (the RC army) instead of the danger-averse default
+    pub fast: bool,
 }
 
 const MOVE_RESEND: Duration = Duration::from_secs(4);
@@ -228,7 +230,7 @@ pub mod links {
 
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new() }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
@@ -337,7 +339,7 @@ impl Exec {
         let since_send = self.st.last_send.map(|t| now.duration_since(t)).unwrap_or(Duration::MAX);
         let run = self.run(w);
         let r = match &a {
-            Action::Travel(goal) => crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run),
+            Action::Travel(goal) => crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run, self.fast),
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
                 if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 && route.exact {

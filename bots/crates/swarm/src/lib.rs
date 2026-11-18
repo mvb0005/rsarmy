@@ -15,6 +15,7 @@ pub mod mule;
 pub mod nav;
 pub mod line;
 pub mod desk;
+pub mod dispatch;
 pub mod net;
 pub mod routes;
 pub mod sched;
