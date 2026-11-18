@@ -466,7 +466,15 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         let mut s = sh.lock().unwrap();
         // our own work site out of reach: mark it and take another site rather than hold
         let hauler = m.job == Job::Hauler && what == "its iron site";
-        if hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what)) {
+        // unreachable for everyone only if even Lumbridge (with the boat fares) has no safe chain there; otherwise it's
+        // where this bot stands (it holds and calls for help). 2026-11-17: one stray bot per site marked fishing,
+        // the copper mine and every oak/willow site unreachable and the fleet reassigned itself away from them.
+        let from_spawn = || {
+            let Some(st) = m.site.as_deref().and_then(|n| sites().site(n)) else { return true };
+            let mut probe = World::default(); probe.me.pos = Some((sites().spawn[0], sites().spawn[1], 0)); probe.inv.slots = vec![Some((COINS, 1000))];
+            crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some()
+        };
+        if (hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what))) && !from_spawn() {
             let what = m.site.as_deref().unwrap_or(what);
             let first = !site_unreachable(what);
             { let mut u = UNREACHABLE.lock().unwrap(); u.retain(|(_, t)| t.elapsed() < Duration::from_secs(3600)); if first { u.push((what.to_string(), Instant::now())); } }
@@ -1155,7 +1163,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // deaths at our own work site are random events (sites are kept clear of hostile spawns): they say nothing
             // about the roads, and blocking routes out of the site stranded its workers (2026-11-17)
             let at_work = m.site.as_deref().and_then(|n| sites().site(n)).is_some_and(|st| w.dist(st.center[0], st.center[1]) <= 15);
-            if let (Some(p), false) = (w.pos(), at_work) { crate::nav::death_at(p.0, p.1); }
+            // only deaths on the road block roads: walking a route ("walk <route>"), not working, fleeing a random event
+            // ("walk near") or anything else. 2026-11-17: random-event deaths around the Rimmington fishing spot (outside
+            // the 15-tile work radius) blocked every route out of it, and the fishers couldn't reach the fish desk.
+            let travelling = { let l = exec.label(); l.starts_with("walk ") && !l.starts_with("walk near") };
+            if let (Some(p), false, true) = (w.pos(), at_work, travelling) { crate::nav::death_at(p.0, p.1); }
             s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?})", w.pos(), m.job, m.site));
         }
         if msg.contains("can't reach") {
