@@ -175,6 +175,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     exec.walk = job == Job::BankFerry; // ferries walk: a constant trip time keeps the dispatch beat (user 2026-11-17)
     let t0 = Instant::now();
     let mut last_dismiss = Instant::now();
+    let mut last_full = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
     let mut duel = swarm::duel::DuelCtl::default();
     let mut fleet_sess = swarm::fleet::Sess::default();
@@ -283,6 +284,18 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
             }
             _ = think.tick() => {
+                // event-driven fast path (user 2026-11-17: the eventing system should cost much less): a bot on a
+                // travel timeline only advances it; the full think (random events, watchdogs, desks, the planner) runs
+                // every 3 s, at once when the trip ends or fails (its status waits in exec.held), or in a trade/chat
+                if exec.traveling() && exec.held.is_none() && w.chat.is_none() && w.main_if.is_none() && !army::in_trade(&w)
+                    && last_full.elapsed() < Duration::from_secs(3) && !sh.lock().unwrap().reload {
+                    let _prof = swarm::prof::Timer::fast();
+                    let st = exec.tick(&w, &mut ss.out);
+                    if !matches!(st, Status::Running | Status::Idle) { exec.held = Some(st); think.reset_immediately(); }
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                    continue;
+                }
+                last_full = Instant::now();
                 let _prof = swarm::prof::Timer::think(exec.traveling());
                 // hot reload: at a quiet moment (no trade window; at most 15 s wait) hand the connection over
                 if sh.lock().unwrap().reload {

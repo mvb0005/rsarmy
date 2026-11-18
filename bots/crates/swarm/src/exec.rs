@@ -178,6 +178,9 @@ pub struct Exec {
     pub name: String,
     /// Travel profile: minimum travel (the RC army) instead of the danger-averse default
     pub fast: bool,
+    /// a terminal status a fast-path tick produced (the session's travel fast path): the next full think's tick
+    /// returns it, so the role's failure handling sees it
+    pub held: Option<Status>,
     /// travel at walking pace while carrying essence (beat-dispatched ferries: 1 tile a tick on every loaded trip, so the
     /// release beat is the arrival beat; user 2026-11-17 "we should always walk to stay on beat" / "the ferries can run
     /// back": empty, they run, and the loaded walk refills their energy)
@@ -234,7 +237,7 @@ pub mod links {
 
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false, held: None }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
@@ -299,6 +302,7 @@ impl Exec {
     /// link metrics (frames from the previous Done to this action's start, and from its start to its first packet),
     /// and tracks progress for `livelock()`.
     pub fn tick(&mut self, w: &World, out: &mut Out) -> Status {
+        if let Some(s) = self.held.take() { return s; }
         let fp = Self::fingerprint(w);
         if fp != self.prog_fp || self.prog_at.is_none() { self.prog_fp = fp; self.prog_at = Some(Instant::now()); self.dones_np = 0; }
         // the executor watchdog: an action current past its deadline is wedged
