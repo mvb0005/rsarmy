@@ -122,7 +122,7 @@ impl Action {
             Action::AcceptDesign => "accept character design".into(),
             Action::Shop { npc, .. } => format!("shop at npc {npc}"),
             Action::Bank { obj, .. } => format!("bank: withdraw {obj}"),
-            Action::BankOps { ops, .. } => format!("bank: {ops:?}"),
+            Action::BankOps { booth, ops, .. } => format!("bank at booth {} ({},{}): {ops:?}", booth.0, booth.1, booth.2),
         }
     }
 }
@@ -570,10 +570,17 @@ impl Exec {
             }
             Action::BankOps { booth, ops, timeout } => {
                 let open = w.main_if == Some(crate::ids::IF_BANK);
-                if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank ops timed out at op {} of {ops:?} (open {open})", self.st.idx)); }
+                // (no "loc" in this text: fleet.rs counts "loc … timed out" failures as quiet depleted rocks)
+                if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank ops at booth {} ({},{}) timed out at op {} of {ops:?} (open {open}, at {:?})", booth.0, booth.1, booth.2, self.st.idx, w.pos())); }
                 if !open {
                     if self.st.idx > 0 { return Status::Done; } // closed after the last op
-                    if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) && w.chat.is_none() {
+                    if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) {
+                        // a box must not hold the click: a level-up the server queued during a p_delay session (smithing)
+                        // only shows once the session ends, on the walk to the bank, and waiting for chat.is_none() timed
+                        // the whole trip out (Una Wright, Varrock west, 2026-11-17). Dismiss it in the same flush, as
+                        // UseOnLoc does; the server's op handler closes it anyway (clearPendingAction → closeModal).
+                        let box_open = w.chat.is_some() && w.chat != self.st.chat_cleared;
+                        if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                         let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(2, booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
                     }
                     return Status::Running;
@@ -648,6 +655,29 @@ mod tests {
         assert!(matches!(e.tick(&w, &mut o), Status::Running));
         e.st.idx = 1; // the ops ran and the bank closed
         assert!(matches!(e.tick(&w, &mut o), Status::Done));
+        assert!(!e.busy());
+    }
+
+    /// Una Wright, Varrock west, 2026-11-17: a chat box held the booth click for the whole 60 s. The click goes out with
+    /// the box open (dismissing it once), and a booth that never opens fails naming itself, without the word "loc"
+    /// (fleet.rs counts "loc … timed out" as a quiet depleted rock and never logs it).
+    #[test]
+    fn bank_ops_click_not_held_by_a_box() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        w.chat = Some(1); // any open chat box (a level-up)
+        e.set(vec![Action::BankOps { booth: (2213, 3200, 3201), ops: vec![BankOp::DepositAll(1436)], timeout: 30 }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Running));
+        assert!(e.label().contains("booth 2213 (3200,3201)"), "{}", e.label());
+        e.st.last_move = Some(Instant::now() - Duration::from_secs(2)); // standing still
+        let sent = o.buf.len();
+        assert!(matches!(e.tick(&w, &mut o), Status::Running));
+        assert!(o.buf.len() > sent, "the booth click must go out with a chat box open");
+        assert_eq!(e.st.chat_cleared, w.chat, "the box is dismissed with the click");
+        backdate(&mut e, 31);
+        match e.tick(&w, &mut o) {
+            Status::Failed(why) => assert!(why.contains("booth 2213 (3200,3201)") && why.contains("timed out") && !why.contains("loc"), "{why}"),
+            _ => panic!("not failed"),
+        }
         assert!(!e.busy());
     }
 

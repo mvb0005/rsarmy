@@ -131,7 +131,10 @@ rock_sites(('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2'), 'mine_', 6, 1
 # clear of hostile spawns and a bank booth within 120 tiles. The Diggers drop the ore; a Hauler per site picks it up,
 # notes it at haul_bank and brings the notes to the Quartermaster when nav finds a safe road there; otherwise it
 # stockpiles them in that bank for a regional smelter (fleet.rs Job::Hauler).
-IRON_BOOTHS = sorted({(i, x, z) for n, i in ids['loc'].items() if 'bank' in n and 'booth' in n for x, z in locs.get(i, []) if z < 4000})
+# open booths only (bank_booth.loc): `bankboothclosed` (2215) has no ops, so the engine drops the op2 click (OpLocHandler:
+# "not a valid loc option") and the bank never opens. 2026-11-17: the Fight Arena site banked at the closed booth at
+# Yanille (2614,3097); its Diggers timed out on every trip. `newbiebankbooth` is Tutorial Island's.
+IRON_BOOTHS = sorted({(ids['loc']['bankbooth'], x, z) for x, z in locs.get(ids['loc']['bankbooth'], []) if z < 4000})
 def iron_sites():
     at = {p: ids['loc'][n] for n in ('ironrock1', 'ironrock2') for p in locs.get(ids['loc'][n], [])}
     left = set(at)
@@ -290,7 +293,11 @@ if smine:
     # iron (fleet.rs iron_plan): smelt at Falador (furnace1 at 2975,3368, 26 tiles from the west bank where the
     # Quartermaster holds the iron notes), smith at the Varrock west anvils next to that bank
     routes['f_falbank_to_furnace'] = [0, list(QM_SPOT), [2975, 3368]]; routes['f_furnace_to_falbank'] = [0, [2975, 3368], list(QM_SPOT)]
-    routes['f_varbank_to_anvil'] = [0, [3186, 3437], [3188, 3424]]; routes['f_anvil_to_varbank'] = [0, [3188, 3424], [3186, 3437]]
+    # Varrock west booths are a column at x 3186 (z 3436-3446, every 2) served from the west: (3186,3437) is counter
+    # (f_varbank_to_anvil from it was a FAIL), the booth fleet.rs VAR_W_BOOTH (3186,3436) is used from (3185,3436)
+    VAR_BANK = [3185, 3436]
+    routes['f_varbank_to_anvil'] = [0, VAR_BANK, [3188, 3424]]; routes['f_anvil_to_varbank'] = [0, [3188, 3424], VAR_BANK]
+    approach.append([ids['loc']['bankbooth'], 0, 3186, 3436, [3188, 3424]])
     approach.append([ids['loc']['furnace1'], 0, 2975, 3368, list(QM_SPOT)])
 # better pickaxes (fleet.rs pickaxe_trip): Nurmof is under the Dwarven Mine trapdoor north of Falador (3019,3450)
 for a, pa in (('qm', list(QM_SPOT)), ('spawn', list(SPAWN))):
