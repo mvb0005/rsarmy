@@ -58,8 +58,8 @@ pub const IRON_ROCK: u16 = 2092;
 pub const FURNACE: u16 = 2781;
 pub const AT_FURNACE: (u8, i32, i32) = (0, 2975, 3368);
 // the pie: a pie dish spawn (m50_54 OBJ), Wydin's flour and redberries (Port Sarim food store), the Rimmington range
-/// Catherby (m44_53 OBJ): Varrock's (3222,3494) and the level-1 one (3142,3447) have no path in; Catherby's routes for a
-/// bot that isn't fragile (exposure 332 > 330 for one that is)
+/// Catherby (m44_53 OBJ): Varrock's (3222,3494) and the level-1 one (3142,3447) have no path in; Catherby's is just over
+/// the fragile exposure cap (332 > 330), fine for a bot with FRAGILE_HP
 pub const PIE_DISH_SPOTS: &[(i32, i32)] = &[(2820, 3455)];
 pub const RANGE: u16 = 2728;
 pub const AT_RANGE: (u8, i32, i32) = (0, 2970, 3209);
@@ -81,9 +81,11 @@ pub fn missing(w: &World) -> Option<String> {
     let mut why = vec![];
     if mining < 10 { why.push(format!("Mining 10 for blurite (have {mining})")); }
     if held(w, PIE) + banked(w, PIE) == 0 && cooking < 10 { why.push(format!("a redberry pie or Cooking 10 (have {cooking})")); }
-    // the blurite rocks: web walking keeps a fragile bot (max(attack, strength, defence) < 40, Caps::of) out of the ice
-    // dungeon under Thurgo's cliff (exposed 451 > 330, ice giants and warriors)
-    if crate::webwalk::graph::Caps::of(w).fragile { why.push("Attack, Strength or Defence 40 (the ice dungeon is too dangerous below it)".to_string()); }
+    // the blurite rocks: web walking keeps a fragile bot (hitpoints < FRAGILE_HP, Caps::of) out of the ice dungeon under
+    // Thurgo's cliff (exposed 451 > 330 then: ice giants and warriors)
+    if crate::webwalk::graph::Caps::of(w).fragile {
+        why.push(format!("Hitpoints {} (the ice dungeon is too dangerous below it)", crate::webwalk::graph::FRAGILE_HP));
+    }
     if held(w, IRON_BAR) + banked(w, IRON_BAR) < 2 && (mining < 15 || smithing < 15) {
         why.push(format!("2 iron bars or Mining 15 + Smithing 15 (have {mining}/{smithing})"));
     }
@@ -192,13 +194,13 @@ mod tests {
         let why = missing(&w).expect("not ready");
         assert!(why.contains("Mining 10") && why.contains("Cooking 10") && why.contains("iron bars"), "{why}");
         // trained
-        let w = with(&[], &[(STAT_MINING, 15), (STAT_COOKING, 10), (STAT_SMITHING, 15), (0, 40)]);
+        let w = with(&[], &[(STAT_MINING, 15), (STAT_COOKING, 10), (STAT_SMITHING, 15), (3, 31)]);
         assert_eq!(missing(&w), None);
-        // fragile (attack 39): the ice dungeon is out
-        let w = with(&[], &[(STAT_MINING, 15), (STAT_COOKING, 10), (STAT_SMITHING, 15), (0, 39)]);
-        assert!(missing(&w).is_some_and(|m| m.contains("40")));
+        // fragile (hitpoints 10): the ice dungeon is out
+        let w = with(&[], &[(STAT_MINING, 15), (STAT_COOKING, 10), (STAT_SMITHING, 15), (3, 10)]);
+        assert!(missing(&w).is_some_and(|m| m.contains("Hitpoints")));
         // Mining 10 plus the pie and bars in hand
-        let w = with(&[(PIE, 1), (IRON_BAR, 2)], &[(STAT_MINING, 10), (2, 40)]);
+        let w = with(&[(PIE, 1), (IRON_BAR, 2)], &[(STAT_MINING, 10), (3, 31)]);
         assert_eq!(missing(&w), None);
         assert!(super::super::missing("squire", &with(&[], &[])).is_some());
         assert_eq!(super::super::missing("cook", &with(&[], &[])), None);
