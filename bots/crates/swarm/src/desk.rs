@@ -98,6 +98,9 @@ pub struct DeskCtl {
     req_seq: u64,
     /// the desk's pick_id of our current turn (partner side)
     turn: Option<u64>,
+    /// owner: the frame the window's "Trading With" name first disagreed with our partner (the text arrives a frame
+    /// after the window opens: the first frame still names the last trade's partner)
+    mismatch_since: Option<u64>,
 }
 
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }
@@ -166,11 +169,16 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     // is a turn that ended while its window was still opening (a 12 s timeout on a thief walking in from its mark).
     // Unowned, its confirm screen sat 20 s until a watchdog closed it, and the desk picked the next partner into it
     // (2026-11-17, the coin desks). Adopt the window's partner if it's in one of our lines; close a stranger's window.
+    // (only once the name has disagreed for 3 frames: on a window's first frame the text is still the last trade's,
+    // and acting on that closed 238 fresh windows in 7 minutes as "strangers", 2026-11-17)
+    if !in_trade(w) { ctl.mismatch_since = None; }
     if in_trade(w) {
         if let Some(who) = window_partner(w) {
             let is = |n: &str| n.eq_ignore_ascii_case(&who);
             let cur_ok = active.is_some_and(|sp| s.desks.get(sp.name).and_then(|d| d.current.as_deref()).is_some_and(is));
-            if !cur_ok {
+            if cur_ok { ctl.mismatch_since = None; }
+            let settled = !cur_ok && w.frames.saturating_sub(*ctl.mismatch_since.get_or_insert(w.frames)) >= 3;
+            if settled {
                 let found = specs.iter().copied().find(|sp| s.desks.get(sp.name).is_some_and(|d| d.queue.iter().any(|n| is(n)) || d.current.as_deref().is_some_and(is)));
                 let name = found.and_then(|sp| s.desks.get(sp.name).and_then(|d| d.queue.iter().chain(d.current.iter()).find(|n| is(n)).cloned()));
                 let load = match (found, &name) { (Some(sp), Some(n)) => load_for(&s, sp, n), _ => None };
@@ -492,6 +500,11 @@ mod window_tests {
         w.main_if = Some(IF_TRADECONFIRM); w.texts.insert(COM_TRADE_OTHERPLAYER, "Trading With: V".into());
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
         let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(995, 0)]) };
+        // the first frame: the name may be the last trade's (the text trails the window): nothing yet
+        assert!(owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
+        assert_eq!(sh.lock().unwrap().desks["test"].current.as_deref(), Some("P"));
+        // still "V" 3 frames on: believe it
+        w.frames = 3;
         assert!(owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
         let s = sh.lock().unwrap(); let d = &s.desks["test"];
         assert_eq!(d.current.as_deref(), Some("V")); assert!(d.queue.iter().any(|n| n == "P"));
