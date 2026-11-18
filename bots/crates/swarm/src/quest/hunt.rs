@@ -29,6 +29,18 @@ pub const CHEST_KEY: u16 = 432;
 pub const MESSAGE: u16 = 433;
 pub const SPADE: u16 = 952;
 pub const BANANA: u16 = 1963;
+pub const WHITE_APRON: u16 = 1005;
+/// Thessalia's clothes shop, Varrock (varrock.inv clotheshop: stock1 white_apron → slot 0, op3 Trade); the one apron
+/// spawn (3010,3208) is inside the storeroom it unlocks
+pub const THESSALIA: u16 = 548;
+pub const AT_THESSALIA: (u8, i32, i32) = (0, 3204, 3417);
+pub const APRON_SLOT: usize = 0;
+pub const WYDIN: u16 = 557;
+pub const AT_WYDIN: (u8, i32, i32) = (0, 3014, 3204);
+/// food_store.rs2 [oploc1,wydindoor]: with Wydin near, only an employee wearing the apron gets through; the door
+/// walks you through (open_and_close_door): in → 3011,3204, out → 3012,3204
+pub const WYDIN_DOOR: u16 = 2069;
+pub const AT_WYDIN_DOOR: (u8, i32, i32) = (0, 3012, 3204);
 // pack/loc.pack, maps LOC
 pub const BANANA_CRATE: u16 = 2072;
 pub const AT_BANANA_CRATE: (u8, i32, i32) = (0, 2943, 3151);
@@ -56,6 +68,10 @@ const IF_SCROLL: u16 = 1136;
 /// rum 30 + the Port Sarim ↔ Karamja fares (30 each way) + spare
 const COINS_NEEDED: u32 = 100;
 
+/// Wydin's storeroom: a closed room of 14 tiles (x 3009-3011, z 3204-3209) behind his door. The crate is against its west
+/// wall: from outside (3008,3207) it's "I can't reach that!" (Ned Steel on foot, 2026-11-18; a teleport landed inside).
+pub fn in_storeroom(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3009..=3011).contains(&x) && (3204..=3209).contains(&z)) }
+
 pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x < 2990 && z > 2880 && z < 3200) }
 
 fn step(stage: usize, w: &World) -> Do {
@@ -65,6 +81,10 @@ fn step(stage: usize, w: &World) -> Do {
         0 => Do::Talk { npc: FRANK, at: AT_FRANK, choices: &["I'm in search of treasure"] },
         1 => {
             let rum = w.has(RUM);
+            // got the rum in the storeroom: back out through Wydin's door (the map has no other way out)
+            if rum && in_storeroom(w) {
+                return Do::Chain(&[Link::OpLoc { loc: WYDIN_DOOR, op: 1, at: AT_WYDIN_DOOR, until: Until::Near(3012, 3204, 0) }]);
+            }
             // rum on the mainland came out of Wydin's crate: hand it to Frank
             if rum && !on_karamja(w) { return Do::Talk { npc: FRANK, at: AT_FRANK, choices: &["Ok thanks"] }; }
             if rum && bananas < 11 { return Do::OpLocAny { loc: BANANA_TREE_FULL, op: 1, at: BANANA_TREES, gives: BANANA }; }
@@ -78,7 +98,19 @@ fn step(stage: usize, w: &World) -> Do {
                 ]);
             }
             // one banana, no rum: the rum is in Wydin's storeroom
-            if bananas == 1 { return Do::OpLoc { loc: GROCERY_CRATE, op: 1, at: AT_GROCERY_CRATE, gets: Some(RUM) }; }
+            if bananas == 1 {
+                if in_storeroom(w) { return Do::OpLoc { loc: GROCERY_CRATE, op: 1, at: AT_GROCERY_CRATE, gets: Some(RUM) }; }
+                // in through Wydin's door: an apron (bought: the spawn is inside), worn, hired ("Can I get a job
+                // here?" needs one held or worn; hired already = his employee menu, "No, it's a complete mess")
+                if w.worn.count(WHITE_APRON) == 0 {
+                    if w.has(WHITE_APRON) { return Do::Wear { obj: WHITE_APRON }; }
+                    return Do::Buy { npc: THESSALIA, at: AT_THESSALIA, obj: WHITE_APRON, slot: APRON_SLOT };
+                }
+                return Do::Chain(&[
+                    Link::Talk { npc: WYDIN, at: AT_WYDIN, choices: &["Can I get a job here", "No, it's a complete mess"] },
+                    Link::OpLoc { loc: WYDIN_DOOR, op: 1, at: AT_WYDIN_DOOR, until: Until::Near(3011, 3204, 0) },
+                ]);
+            }
             // start (or start over): money for the rum and both fares, then Zambo
             if coins < COINS_NEEDED && !on_karamja(w) { return Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
             Do::Buy { npc: ZAMBO, at: AT_ZAMBO, obj: RUM, slot: RUM_SLOT }
@@ -129,7 +161,14 @@ mod tests {
         assert!(matches!(step(1, &at(&[(RUM, 1), (BANANA, 3)], KARAMJA)), Do::OpLocAny { gives: BANANA, .. }));
         assert!(matches!(step(1, &at(&[(RUM, 1), (BANANA, 11)], KARAMJA)), Do::Chain(_)));
         // one banana, no rum: Wydin's storeroom; rum on the mainland: Frank
-        assert!(matches!(step(1, &at(&[(BANANA, 1)], KARAMJA)), Do::OpLoc { loc: GROCERY_CRATE, gets: Some(RUM), .. }));
+        // one banana, no rum: Wydin's storeroom (apron bought, worn, hired, the door; the crate from inside; out again)
+        assert!(matches!(step(1, &at(&[(BANANA, 1)], KARAMJA)), Do::Buy { obj: WHITE_APRON, .. }));
+        assert!(matches!(step(1, &at(&[(BANANA, 1), (WHITE_APRON, 1)], MAINLAND)), Do::Wear { obj: WHITE_APRON }));
+        let mut worn = at(&[(BANANA, 1)], MAINLAND);
+        worn.worn.slots = vec![None; 14]; worn.worn.slots[4] = Some((WHITE_APRON, 1));
+        assert!(matches!(step(1, &worn), Do::Chain(_)));
+        assert!(matches!(step(1, &at(&[(BANANA, 1)], (3010, 3207))), Do::OpLoc { loc: GROCERY_CRATE, gets: Some(RUM), .. }));
+        assert!(matches!(step(1, &at(&[(RUM, 1), (BANANA, 1)], (3010, 3207))), Do::Chain(_)));
         assert!(matches!(step(1, &at(&[(RUM, 1), (BANANA, 1)], MAINLAND)), Do::Talk { npc: FRANK, .. }));
     }
 
