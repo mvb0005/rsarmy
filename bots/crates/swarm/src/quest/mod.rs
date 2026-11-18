@@ -95,6 +95,11 @@ fn line_in(text: &str, frags: &[String]) -> bool {
     true
 }
 
+/// The journal's quest-complete branch (its lines end "QUEST COMPLETE!")
+pub fn is_complete(q: &QData, stage: usize) -> bool {
+    q.stages.get(stage).is_some_and(|s| s.frags.iter().flatten().any(|f| f.contains("quest complete")))
+}
+
 /// The current stage index (into `q.stages`) from normalised journal text: the highest stage with a line present.
 pub fn stage_of(q: &QData, text: &str) -> Option<usize> {
     q.stages.iter().enumerate().rev().find(|(_, s)| s.frags.iter().any(|l| line_in(text, l))).map(|(i, _)| i)
@@ -199,6 +204,7 @@ pub struct Quest {
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
 pub mod haunted;
 pub mod romeojuliet;
+pub mod role;
 pub mod cook;
 pub mod hetty;
 pub mod runemysteries;
@@ -239,15 +245,17 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let Some(db) = db() else { return Plan::Stuck("no bots/data/quests.json".into()) };
     let Some(q) = db.quests.get(run.quest.id) else { return Plan::Stuck(format!("{} not in quests.json", run.quest.id)) };
     let stage = match qstate(w, q.com) {
-        None => return Plan::Wait,
         Some(QState::Done) => { run.stage = Some(q.stages.len().saturating_sub(1)); return Plan::Done; }
         Some(QState::NotStarted) => 0,
-        Some(QState::InProgress) => {
+        // no colour: the quest list is only sent at login and on a change, so a hot-reloaded World (or one from a
+        // binary that predates IF_SETCOLOUR parsing) has none. The journal answers for every state.
+        Some(QState::InProgress) | None => {
             let qj = *db.journal_coms.first().unwrap_or(&0);
             match run.read_req {
                 Some(f) if w.text_frame.get(&qj).is_some_and(|t| *t > f) => {
                     run.read_req = None;
                     match stage_of(q, &journal_text(w, db)) {
+                        Some(s) if is_complete(q, s) => { run.stage = Some(s); return Plan::Done; }
                         Some(s) => s,
                         None => return Plan::Stuck(format!("{}: journal matches no stage: {:?}", q.title, journal_text(w, db))),
                     }
@@ -525,6 +533,19 @@ mod tests {
         assert!(matches!(v.as_slice(), [Action::WalkTo(3252, 3278), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
         assert!(matches!(take(&w, 3252, 3278, 2132).as_slice(), [Action::TakeObj { .. }]));
+    }
+
+    #[test]
+    fn no_colours_reads_the_journal() {
+        // a hot-reloaded World has no quest-list colours: the planner opens the journal instead of waiting
+        let w = World::default();
+        let mut run = Run::new(quest("cook").unwrap());
+        match plan(&mut run, &w, &HashMap::new()) {
+            Plan::Act(v) => assert!(matches!(v.as_slice(), [Action::Button { .. }]), "{v:?}"),
+            p => panic!("{p:?}"),
+        }
+        let q = &db().unwrap().quests["cook"];
+        assert!(is_complete(q, q.stages.len() - 1) && !is_complete(q, 0));
     }
 
     #[test]

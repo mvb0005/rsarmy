@@ -342,12 +342,14 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
+                // a Steel doing quests (quest/role.rs): no combat ticks, recovery or stranded check while it does
+                let questing = job == Job::Duelist && swarm::quest::role::active(name);
                 // teleported? Elsewhere (upstairs / a cellar / Karamja), or a jump of > 40 tiles in one think onto a known
                 // ground-floor teleport spot: drop the running action so the planner starts the recovery from here (docs/RECOVERY.md)
                 {
                     use swarm::recovery;
                     let jumped = matches!((rec_prev, w.pos()), (Some((ax, az, al)), Some((x, z, l))) if al == 0 && l == 0 && (ax - x).abs().max((az - z).abs()) > 40) && recovery::at_spot(&w);
-                    let lost = recovery::lost(job, &w) || exec.label().starts_with("walk rec_");
+                    let lost = (recovery::lost(job, &w) && !questing) || exec.label().starts_with("walk rec_");
                     if (lost || jumped) && rec.is_none() {
                         let (x, z, l) = w.pos().unwrap_or_default();
                         let from = recovery::nearest_spot(&w).map(|s| s.name.clone()).unwrap_or_else(|| "?".into());
@@ -377,7 +379,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         || swarm::farm::in_pen(&w); // farm mode: the Lumbridge pens (the Draynor bank is in the list above)
                     // the body ferry route (Edgeville bank ↔ ruins via Barbarian Village) is work too
                     let work = work || [(3086, 3459), (3071, 3423)].iter().any(|p| w.dist(p.0, p.1) <= 20);
-                    if job != Job::Crafter && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
+                    if job != Job::Crafter && !questing && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         // a ferry carries a body talisman the duelists fought for: retiring it threw 12 of 39 away
                         // (2026-11-17). Re-plan instead.
                         if job == Job::BankFerry { sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning (ferries aren't retired)")); exec.set(vec![]); }
@@ -511,6 +513,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     Status::Failed(why) => {
+                        if questing { swarm::quest::role::failed(name, &why); }
                         consecutive_fails += 1;
                         if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
                         if broke >= 2 {
@@ -549,11 +552,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 let talisman_job = job == Job::Duelist && (swarm::body::is_collector(name) || swarm::body::giving(name, &w));
                 if talisman_job && !on_stage && !exec.busy() { army::body_tick(name, &w, &mut ss.out, sh, &mut tc); }
                 // farm mode: a cow fighter with a load hands it to the hide runner instead of fighting
-                let hide_job = job == Job::Duelist && !talisman_job && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
+                let hide_job = job == Job::Duelist && !talisman_job && !questing && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
                 if hide_job && !on_stage && !exec.busy() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Hides); }
                 // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every
                 // hide trade, "I can't reach that!", 2026-11-17)
-                if job == Job::Duelist && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 // the staging ferry: no withdrawal now (a full inventory can't take the note), then receive it like a desk
@@ -723,6 +726,11 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let hr = v["hide_runners"].as_u64().unwrap_or(2) as usize;
     if swarm::farm::RUNNERS.swap(hr, std::sync::atomic::Ordering::Relaxed) != hr { s.event(format!("control: hide runners → {hr}")); }
     swarm::farm::refresh(&s);
+    // "steel_quests": N → up to N of the combat family do quests (quest/role.rs); 0 / absent = off
+    let sq = v["steel_quests"].as_u64().unwrap_or(0) as usize;
+    if swarm::quest::role::TARGET.swap(sq, std::sync::atomic::Ordering::Relaxed) != sq { s.event(format!("control: steel quests → {sq}")); }
+    swarm::quest::role::refresh(&s);
+    for l in swarm::quest::role::events() { s.event(l); }
     // body talisman logistics (body.rs): "body_talismans": "collect" | "stage" | off, "talisman_collector": name
     let bp = match v["body_talismans"].as_str() { Some("collect") => swarm::body::COLLECT, Some("stage") => swarm::body::STAGE, _ => swarm::body::OFF };
     let bc = v["talisman_collector"].as_str().map(String::from);

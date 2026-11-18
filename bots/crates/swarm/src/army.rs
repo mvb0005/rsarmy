@@ -600,6 +600,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     if m.stage == stage::TUTORIAL || region == Region::TutorialIsland {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
     }
+    // a Steel drafted for quests (quest/role.rs, control "steel_quests"): its talismans go to the collector first (the quest
+    // planner banks everything a quest doesn't need), then the quest. Ahead of recovery: quests go upstairs and into cellars.
+    if m.job == Job::Duelist && crate::quest::role::active(&m.name) {
+        if let Some(v) = crate::body::fighter_plan(&m.name, w) { return v; }
+        if let Some(v) = crate::quest::role::plan(&m.name, w, rt) { return v; }
+    }
     // teleported somewhere (a failed random event, docs/RECOVERY.md): get down and back to the mainland first
     match crate::recovery::plan(&m.name, m.job, w) {
         Some(Ok(v)) => return v,
