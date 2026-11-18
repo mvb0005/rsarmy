@@ -172,6 +172,8 @@ pub struct Graph {
     pub danger: Danger,
     /// the export this graph came from (meta.json: engine/content SHAs, generated time)
     pub version: String,
+    /// interactive locs (locs.json): (level, x, z) → [(id, width, length, angle, shape, forceapproach)]
+    pub locs: HashMap<(u8, i32, i32), Vec<(u16, i32, i32, i32, i32, i32)>>,
 }
 
 /// The map with some doors open (their bits removed): what the server sees once the bot has opened them.
@@ -288,7 +290,13 @@ impl Graph {
         let prices = tj["prices"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_u64()? as u32))).collect()).unwrap_or_default();
         let danger_path = dir.join("../danger.json");
         let danger = Danger::load(&danger_path);
-        let g = Graph { map, doors, door_mask, door_at, bits_of, added_of, transports, from_index, anywhere, prices, danger, version };
+        // locs.json (gen-webwalk v5): absent in older exports, then loc steps travel near the tile as before
+        let mut locs: HashMap<(u8, i32, i32), Vec<(u16, i32, i32, i32, i32, i32)>> = HashMap::new();
+        if let Ok(t) = std::fs::read_to_string(dir.join("locs.json")) {
+            let v: Vec<[i32; 9]> = serde_json::from_str(&t).unwrap_or_default();
+            for [id, l, x, z, w, h, a, s, fa] in v { locs.entry((l as u8, x, z)).or_default().push((id as u16, w, h, a, s, fa)); }
+        }
+        let g = Graph { map, doors, door_mask, door_at, bits_of, added_of, transports, from_index, anywhere, prices, danger, version, locs };
         eprintln!("[webwalk] graph {} loaded in {:.2} s: {} zones, {} doors, {} transports", g.version, t0.elapsed().as_secs_f32(), g.map.zones, g.doors.len(), g.transports.len());
         Ok(g)
     }
@@ -300,6 +308,12 @@ impl Graph {
     /// would door `d`, once open, stand on this tile (so a bot can't wait there for it)?
     pub fn blocked_when_open(&self, d: u32, level: u8, x: i32, z: i32) -> bool { self.door_added(d, level, x, z) & 0x700 != 0 }
     /// in-place doors whose bits touch any of these tiles
+    /// Where loc `id` at (level, x, z) can be operated from: the engine's reachedLoc (size, rotation, shape,
+    /// forceapproach) as a travel goal. None = not an interactive loc we know of there.
+    pub fn loc_goal(&self, id: u16, level: u8, x: i32, z: i32) -> Option<super::render::Goal> {
+        let &(_, w, h, angle, shape, fa) = self.locs.get(&(level, x, z))?.iter().find(|e| e.0 == id)?;
+        Some(super::render::Goal::Loc { level, x, z, w, h, angle, shape, block_access: fa })
+    }
     pub fn doors_near(&self, level: u8, tiles: &[(i32, i32)]) -> Vec<u32> {
         let mut v: Vec<u32> = tiles.iter().filter_map(|(x, z)| self.door_at.get(&(level, *x, *z))).flatten().copied().collect();
         v.sort();
