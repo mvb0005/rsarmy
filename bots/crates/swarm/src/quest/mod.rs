@@ -15,8 +15,7 @@
 //! **Steps.** Each quest is a `fn(stage, &World) -> Do`: talk to an npc (with dialogue choices), pick up an item, or
 //! done. Stage plus inventory decides; the quester holds no other state worth persisting.
 //!
-//! **Movement** goes through one seam, `go()`: the surface route graph (nav.rs) today; webwalk's `Action::Travel` (any
-//! level, stairs, doors: rsarmy-webwalk) when it lands. Until then a step on another level reports `Plan::Stuck`.
+//! **Movement** goes through one seam, `go()`: webwalk's `Action::Travel` (any level, stairs, doors, boats).
 //! `Run.teleport` (questbot --teleport, local test worlds only) replaces every trip with a `::tele` cheat, so the
 //! quest logic is tested on its own, in seconds, independent of movement.
 use std::collections::HashMap;
@@ -191,14 +190,15 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 }
 
 /// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
-/// Today: the surface route graph, level 0 only. With webwalk: `Action::Travel(Goal::near(level, x, z, r))`.
+/// `Action::Travel(Goal::near(level, x, z, r))` (webwalk), or a `::tele` in teleport test mode.
 pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
     let (level, x, z) = at;
     let here = w.pos()?;
     if here.2 == level && w.dist(x, z) <= r { return Some(vec![]); }
     if run.teleport { return Some(vec![tele(at, r)]); }
-    if level != 0 || here.2 != 0 { return None; } // other floors: webwalk
-    crate::nav::plan(rt, w, (x, z), r).or_else(|| (w.dist(x, z) <= 40).then(|| vec![Action::WalkNear(x, z, r)]))
+    let _ = rt; // the signature stays: every quest spec's planner arm calls go(run, w, rt, ..)
+    // webwalk: any level, doors, stairs, boats; Failed("webwalk: …") holds the bot (the executor reports it)
+    Some(vec![Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))])
 }
 
 /// `::tele level,mx,mz,lx,lz` (ClientCheatHandler), done once we stand on that level within `r`

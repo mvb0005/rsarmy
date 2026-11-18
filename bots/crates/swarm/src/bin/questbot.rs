@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
     let mut ap = routes::load_approach(&rpath)?; ap.extend(routes::load_approach(&fpath)?);
     let rt = Arc::new(rt);
     let mut exec = Exec::new(rt.clone(), Arc::new(ap));
+    exec.name = user.clone();
 
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
     let (stream, enc, dec) = net::connect(&ep, &user, "rsarmy-rc").await?;
