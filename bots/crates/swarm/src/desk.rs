@@ -101,6 +101,8 @@ pub struct DeskCtl {
     /// owner: the frame the window's "Trading With" name first disagreed with our partner (the text arrives a frame
     /// after the window opens: the first frame still names the last trade's partner)
     mismatch_since: Option<u64>,
+    /// TEMP live debug: the last logged view
+    dbg_last: Option<String>,
 }
 
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }
@@ -241,14 +243,20 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let now_c = counts(w, &d.load);
     let moved: u32 = d.load.iter().zip(now_c.iter().zip(&d.before)).map(|((_, _), (n, b))| n.abs_diff(*b)).sum();
     // TEMP debug: what the owner sees each think (interfaces, the load's counts, new messages)
-    {
+    let live_ev: Option<String> = {
         let msgs: Vec<String> = w.recent.iter().filter(|(q, _)| *q > d.dbg_seq).map(|(_, m)| m.clone()).collect();
         d.dbg_seq = w.msg_seq;
         let line = format!("f{} main {:?} side {:?} chat {:?} inv {:?} mine {:?} other {:?}{}", w.frames.saturating_sub(d.f_pick), w.main_if, w.side_if, w.chat, now_c,
             d.load.iter().map(|(o, _)| w.trade_mine.count(*o)).collect::<Vec<_>>(), d.load.iter().map(|(o, _)| w.trade_other.count(*o)).collect::<Vec<_>>(),
             if msgs.is_empty() { String::new() } else { format!(" msgs {msgs:?}") });
-        if d.dbg.last().is_none_or(|l| l.split_once(' ').map(|x| x.1) != line.split_once(' ').map(|x| x.1)) && d.dbg.len() < 30 { d.dbg.push(line); }
-    }
+        if d.dbg.last().is_none_or(|l| l.split_once(' ').map(|x| x.1) != line.split_once(' ').map(|x| x.1)) && d.dbg.len() < 30 {
+            d.dbg.push(line.clone());
+            // TEMP live: every change of the owner's view, as it happens, with the window's partner text
+            Some(format!("desk {} live {owner}→{partner}: {line} window {:?}", spec.name, window_partner(w)))
+        } else { None }
+    };
+    if let Some(e) = live_ev { s.event(e); }
+    let d = state(&mut s, spec);
     // done = the load moved AND the server said "Accepted trade." since the pick: a declined trade's window closes a
     // tick before the offered items come back, and the delta alone read that gap as a success (2026-11-17: a buyer
     // "paid" 8 times, and the returned coins then booked as a deposit on the next pick)
@@ -365,6 +373,14 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
         (s.live.get(owner).and_then(|l| l.pid), pick)
     };
     let Some(pid) = owner_pid else { return true };
+    // TEMP live: the partner's view on every change
+    {
+        let sig = format!("main {:?} chat {:?} mine {} other {} req {:?}", w.main_if, w.chat, w.trade_mine.used(), w.trade_other.used(), ctl.requested.map(|t| t.elapsed().as_millis()));
+        if ctl.dbg_last.as_deref() != Some(sig.split(" req ").next().unwrap_or("")) {
+            ctl.dbg_last = Some(sig.split(" req ").next().unwrap_or("").to_string());
+            sh.lock().unwrap().event(format!("desk {} live partner {name}: f{} {sig} pos {:?}", spec.name, w.frames, w.pos()));
+        }
+    }
     // our turn (a new pick, even if we never saw the last one end): ask right away
     if ctl.turn != Some(pick) { *ctl = DeskCtl { turn: Some(pick), seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
     if in_trade(w) { ctl.seen = Some(Instant::now()); }
