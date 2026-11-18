@@ -102,7 +102,9 @@ impl Caps {
         // wizards, palace guards), whatever its attack level. The old rule (combat < 40) kept the combat family (hp 29-38,
         // combat ~30-37) out of the Varrock palace and away from Captain Rovin: Demon Slayer couldn't be walked.
         // WEBWALK_STURDY=1 (tests: A/B against the old routes on the same paths) ignores the danger layer
-        let fragile = w.level(3) < FRAGILE_HP && std::env::var("WEBWALK_STURDY").is_err();
+        // the BASE hitpoints level: the current one drops with every hit, and a Steel knocked to 22 hp mid-trip turned
+        // fragile and lost its route home (The Knight's Sword, Catherby, 2026-11-18)
+        let fragile = crate::duel::base_level(w.xp(3)) < FRAGILE_HP && std::env::var("WEBWALK_STURDY").is_err();
         Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, fast: false }
     }
 }

@@ -188,7 +188,8 @@ fn window_opponent(w: &World) -> Option<String> {
 }
 
 fn combat_xp(w: &World) -> u64 { [ATTACK, STRENGTH, DEFENCE, HITPOINTS].iter().map(|s| w.stats.get(s).map(|x| x.0 as u64).unwrap_or(0)).sum() }
-fn base_level(xp: u32) -> u8 {
+/// the base (unboosted, undamaged) level for this much xp
+pub fn base_level(xp: u32) -> u8 {
     let mut pts = 0f64;
     for lvl in 1..99u32 {
         pts += (lvl as f64 + 300.0 * 2f64.powf(lvl as f64 / 7.0)).floor();
