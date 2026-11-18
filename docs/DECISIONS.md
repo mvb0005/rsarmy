@@ -286,3 +286,13 @@ flag flips. The user chose to cut over live without a local cheat test; the four
 - Gotcha: a brand-new NodePort answers "connection reset" for a few seconds after rollout; the script retries.
 - Still open: the engine's `/spectate` page duplicates the old dashboard. Make it redirect to :8899 at the next
   engine deploy (one system, not two).
+
+## 2026-11-17: Quester runs use server accounts + explicit password, with batch orchestration and quest inventory banking
+- Why: scale testing moved from throwaway users to real server accounts from live MariaDB (`scripts/db.sh` queries on
+  `account`, `account_login`, `hiscore_large`). Some real accounts use `rsarmy-rc` and not the fleet password, so
+  `questbot` now accepts `--pass` instead of hardcoding one credential. To run many users reproducibly, we added
+  `scripts/questbot-batch.sh` (parallelism, stagger, retries, timeout, per-account logs, summary). We also enforced a
+  quest invariant in the planner: before each step, bank all inventory items not explicitly required by that quest.
+  Verified by `cargo test -p swarm quest::` (25 passing tests in this worktree).
+- Reverse: low cost. Remove the `--pass` arg path from `questbot`, delete the batch script, and drop the pre-step bank
+  rule in `quest::plan` to return to prior behavior.

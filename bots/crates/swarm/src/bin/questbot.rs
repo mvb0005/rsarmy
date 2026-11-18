@@ -1,7 +1,7 @@
 //! Generic quester test bot: one account runs one quest with `swarm::quest` (quest-list colour + journal → stage →
 //! step) over the executor. LOCAL ENGINE ONLY with setup cheats (`--tele`, `--cheats`); it refuses them against the
 //! cluster's world port.
-//!   questbot --port 53594 --web-port 18888 --user qtest1 --quest romeojuliet [--probe] [--teleport] [--tele L,X,Z] [--cheats "a|b"]
+//!   questbot --port 53594 --web-port 18888 --user qtest1 [--pass rsarmy-rc] --quest romeojuliet [--probe] [--teleport] [--tele L,X,Z] [--cheats "a|b"]
 //! `--teleport` travels by `::tele` (the account needs staff level ≥ 2 on that local world): tests quest logic alone.
 //! `--probe` reads the quest list and the journal once, prints the stage and the next step, and logs out.
 use anyhow::{Context, Result};
@@ -18,7 +18,8 @@ use tokio::io::AsyncReadExt;
 async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53594u16, 18888u16, format!("{root}/keys/login-rsa.json"));
-    let (mut user, mut qid, mut probe, mut tele, mut cheats) = ("qtest1".to_string(), "romeojuliet".to_string(), false, None::<Vec<i32>>, vec![]);
+    let (mut user, mut pass, mut qid, mut probe, mut tele, mut cheats) =
+        ("qtest1".to_string(), "rsarmy-rc".to_string(), "romeojuliet".to_string(), false, None::<Vec<i32>>, vec![]);
     let mut teleport = false;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -27,6 +28,7 @@ async fn main() -> Result<()> {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
+            "--pass" => pass = v()?,
             "--quest" => qid = v()?,
             "--tele" => tele = Some(v()?.split(',').map(|x| x.trim().parse::<i32>()).collect::<Result<Vec<_>, _>>()?),
             "--cheats" => cheats = v()?.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
@@ -46,7 +48,7 @@ async fn main() -> Result<()> {
     exec.name = user.clone();
 
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
-    let (stream, enc, dec) = net::connect(&ep, &user, "rsarmy-rc").await?;
+    let (stream, enc, dec) = net::connect(&ep, &user, &pass).await?;
     let mut ss = Session::new(stream, enc, dec);
     let mut w = World::default();
     let mut rbuf = vec![0u8; 32768];

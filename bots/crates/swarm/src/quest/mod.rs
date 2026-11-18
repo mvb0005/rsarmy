@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::exec::{Action, Cond};
+use crate::exec::{Action, BankOp, Cond};
 use crate::routes::Route;
 use crate::world::World;
 
@@ -121,6 +121,8 @@ pub enum Do {
     // added for hetty: generic loc/shop/bank/combat steps
     /// op a loc (`op` 1-5) at `at`; done when we hold `gets`, or (None) once the chat it opens is clicked through
     OpLoc { loc: u16, op: u8, at: (u8, i32, i32), gets: Option<u16> },
+    /// one loc op send at `at` (for interactions where progression is asynchronous, e.g. opening a combat trigger)
+    OpLocOnce { loc: u16, op: u8, at: (u8, i32, i32), timeout: u64 },
     /// use a held `obj` on a loc (cook on a range): done when `obj` is used up
     UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32) },
     /// withdraw all of `obj` from a bank booth (id, x, z) on level 0
@@ -144,6 +146,10 @@ pub enum Do {
     // added for haunted
     /// use held `obj` on held `onto` (combine two items); finished by `done`
     UseOnHeld { obj: u16, onto: u16, done: Done },
+    /// wear/wield an inventory item (e.g. ghostspeak amulet) before a dialogue step
+    Wear { obj: u16 },
+    /// wait until `done` (or timeout)
+    Wait { done: Done, timeout: u64 },
     // added for haunted
     /// stand within `r` of `at`, then operate locs in order (levers, doors, ladders, searches), each finished by its `done`
     Locs { at: (u8, i32, i32), r: i32, steps: &'static [LocOp] },
@@ -197,7 +203,24 @@ pub mod cook;
 pub mod hetty;
 pub mod runemysteries;
 pub mod sheep;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST, cook::QUEST, hetty::QUEST, sheep::QUEST, haunted::QUEST];
+pub mod doric;
+pub mod priest;
+pub mod druid;
+pub mod vampire;
+pub mod imp;
+pub const QUESTS: &[Quest] = &[
+    romeojuliet::QUEST,
+    runemysteries::QUEST,
+    cook::QUEST,
+    hetty::QUEST,
+    sheep::QUEST,
+    haunted::QUEST,
+    doric::QUEST,
+    priest::QUEST,
+    druid::QUEST,
+    vampire::QUEST,
+    imp::QUEST,
+];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
@@ -240,6 +263,20 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     run.stage = Some(stage);
     let d = (run.quest.step)(stage, w);
     run.last = Some(d.clone());
+    let keep = keep_items(run.quest.id);
+    let mut extra = vec![];
+    for (obj, _) in w.inv.slots.iter().flatten() {
+        if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
+    }
+    if !extra.is_empty() {
+        let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+        let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else {
+            return Plan::Stuck(format!("{}: no way to bank extra quest junk", q.title));
+        };
+        let ops = extra.into_iter().map(BankOp::DepositAll).collect::<Vec<_>>();
+        v.push(Action::BankOps { booth, ops, timeout: 90 });
+        return Plan::Act(v);
+    }
     match d {
         Do::Done => Plan::Done,
         Do::Talk { npc, at, choices } => {
@@ -252,6 +289,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             ]);
             Plan::Act(v)
         }
+
         Do::Take { obj, spots } => {
             // a visible stack at a known spot first, else wait at the first spot for the respawn
             if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
@@ -305,6 +343,11 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             v.push(Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: Cond::CountBelow(obj, w.inv.count(obj).max(1)), timeout: 30 });
             Plan::Act(v)
         }
+        Do::OpLocOnce { loc, op, at, timeout } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::OpLocOnce { op, id: loc, x: at.1, z: at.2, timeout });
+            Plan::Act(v)
+        }
         Do::Withdraw { obj, booth } => {
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", q.title)); }
             let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Plan::Stuck(format!("{}: no way to the bank", q.title)) };
@@ -355,6 +398,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             Plan::Act(v)
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
+        Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        Do::Wait { done, timeout } => Plan::Act(vec![Action::Wait { until: done.cond(), timeout }]),
         Do::Locs { at, r, steps } => {
             let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
             // a teleport first: the next think (re-reading the journal) runs the sequence from there
@@ -365,6 +410,32 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             }
             Plan::Act(v)
         }
+    }
+}
+
+fn keep_items(quest_id: &str) -> &'static [u16] {
+    match quest_id {
+        "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
+        "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
+        "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN],
+        "hetty" => &[hetty::RATS_TAIL, hetty::ONION, hetty::RAW_BEEF, hetty::COOKED_MEAT, hetty::BURNT_MEAT, hetty::EYE_OF_NEWT, hetty::COINS],
+        "sheep" => &[sheep::SHEARS, sheep::WOOL, sheep::BALL],
+        "haunted" => &[haunted::GAUGE, haunted::FOOD, haunted::POISON, haunted::POISONED, haunted::KEY, haunted::TUBE, haunted::OIL, haunted::SPADE],
+        "doric" => &[doric::CLAY, doric::COPPER_ORE, doric::IRON_ORE],
+        "priest" => &[priest::AMULET_OF_GHOSTSPEAK, priest::GHOST_SKULL],
+        "druid" => &[
+            druid::RAW_BEEF,
+            druid::RAW_RAT_MEAT,
+            druid::RAW_BEAR_MEAT,
+            druid::RAW_CHICKEN,
+            druid::ENCHANTED_BEEF,
+            druid::ENCHANTED_RAT_MEAT,
+            druid::ENCHANTED_BEAR_MEAT,
+            druid::ENCHANTED_CHICKEN,
+        ],
+        "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
+        "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
+        _ => &[],
     }
 }
 

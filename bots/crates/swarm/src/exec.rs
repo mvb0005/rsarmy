@@ -11,6 +11,7 @@ use crate::world::{Region, World};
 #[derive(Debug, Clone)]
 pub enum Cond {
     Has(u16),
+    Worn(u16),
     Lacks(u16),
     InvFull,
     /// at most n free inventory slots
@@ -40,6 +41,7 @@ impl Cond {
     pub fn eval(&self, w: &World, since_msg: u64) -> bool {
         match self {
             Cond::Has(o) => w.has(*o),
+            Cond::Worn(o) => w.worn.count(*o) > 0,
             Cond::Lacks(o) => !w.has(*o),
             Cond::InvFull => w.free_slots() == 0,
             Cond::FreeAtMost(n) => w.free_slots() <= *n,
@@ -69,6 +71,8 @@ pub enum Action {
     WalkTo(i32, i32),
     /// walk until within `d` tiles (tile may be occupied / unreachable exactly)
     WalkNear(i32, i32, i32),
+    /// one loc op send, then finish (for scripted interactions where progress happens asynchronously)
+    OpLocOnce { op: u8, id: u16, x: i32, z: i32, timeout: u64 },
     OpLoc { op: u8, id: u16, x: i32, z: i32, until: Cond, timeout: u64, resend: u64 },
     UseOnLoc { id: u16, x: i32, z: i32, obj: u16, until: Cond, timeout: u64 },
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
@@ -96,6 +100,8 @@ pub enum Action {
     UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
     /// use held `obj` on held `onto` (OPHELDU: poison on fish food); resent every 3 s until `until`
     UseOnHeld { obj: u16, onto: u16, until: Cond, timeout: u64 },
+    /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
+    Wield { obj: u16, until: Cond, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -114,10 +120,11 @@ impl Action {
     /// short kind name for metrics
     pub fn kind(&self) -> &'static str {
         match self {
-            Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
+            Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held",
+            Action::Wield { .. } => "wield",
         }
     }
     pub fn label(&self) -> String {
@@ -126,6 +133,7 @@ impl Action {
             Action::Travel(g) => format!("travel to {}", g.key()),
             Action::WalkTo(x, z) => format!("walk to {x},{z}"),
             Action::WalkNear(x, z, d) => format!("walk near {x},{z} (≤{d})"),
+            Action::OpLocOnce { op, id, .. } => format!("op{op} loc {id} (once)"),
             Action::OpLoc { op, id, .. } => format!("op{op} loc {id}"),
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
@@ -142,6 +150,7 @@ impl Action {
             Action::Button { com, .. } => format!("button {com}"),
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
+            Action::Wield { obj, .. } => format!("wield {obj}"),
         }
     }
 }
@@ -274,9 +283,10 @@ impl Exec {
     /// wrapper force-fails it ("wedged"), so no arm bug can leave a bot busy forever.
     fn deadline(&self, a: &Action) -> Duration {
         let s = match a {
-            Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
+            Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
-            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. } | Action::UseOnHeld { timeout, .. } => *timeout,
+            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
+            | Action::UseOnHeld { timeout, .. } | Action::Wield { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -426,6 +436,18 @@ impl Exec {
                     Status::Running
                 }
             }
+            Action::OpLocOnce { op, id, x, z, timeout } => {
+                if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op{op} loc {id} at {x},{z} (once): timed out at {:?}", w.pos())); }
+                else if self.st.sends == 0 {
+                    if still >= Duration::from_millis(600) {
+                        let a = self.appr(*id, *x, *z);
+                        out.op_loc_from(*op, *id, *x, *z, a, run);
+                        self.st.last_send = Some(now);
+                        self.st.sends = 1;
+                    }
+                    Status::Running
+                } else if since_send >= Duration::from_millis(1500) { Status::Done } else { Status::Running }
+            }
             Action::OpLoc { op, id, x, z, until, timeout, resend } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op{op} loc {id} at {x},{z}: timed out at {:?}", w.pos())); }
@@ -470,6 +492,19 @@ impl Exec {
                         match (w.inv.first_slot(*obj), w.inv.first_slot(*onto)) {
                             (Some(a), Some(b)) => { out.op_held_u(*obj, a, *onto, b); self.st.last_send = Some(now); }
                             _ => return self.fail(format!("use {obj} on {onto}: not both held")),
+                        }
+                    }
+                    Status::Running
+                }
+            }
+            Action::Wield { obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("wield {obj}: timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) {
+                        match w.inv.first_slot(*obj) {
+                            Some(slot) => { out.wield_slot(*obj, slot); self.st.last_send = Some(now); }
+                            None => return self.fail(format!("wield {obj}: not in inventory")),
                         }
                     }
                     Status::Running
@@ -559,8 +594,15 @@ impl Exec {
                 else {
                     if since_send >= Duration::from_millis(900) {
                         if let Some(opts) = w.choice_options() {
-                            let pick = opts.iter().find(|(_, t)| choices.iter().any(|c| t.to_lowercase().contains(&c.to_lowercase()))).or(opts.first());
-                            if let Some((com, t)) = pick { out.if_button(*com); self.st.chose.push(t.clone()); if self.st.chose.len() > 6 { self.st.chose.remove(0); } }
+                            let pick = opts.iter().find(|(_, t)| choices.iter().any(|c| t.to_lowercase().contains(&c.to_lowercase())));
+                            if let Some((com, t)) = pick.or_else(|| choices.is_empty().then(|| opts.first()).flatten()) {
+                                out.if_button(*com);
+                                self.st.chose.push(t.clone());
+                                if self.st.chose.len() > 6 { self.st.chose.remove(0); }
+                            } else if !choices.is_empty() {
+                                let saw: Vec<String> = opts.iter().map(|(_, t)| t.clone()).collect();
+                                return self.fail(format!("dialogue options did not match choices {:?}; saw {:?}", choices, saw));
+                            }
                         } else if w.chat.is_some() { out.resume(); }
                         else if w.main_if.is_some() { out.close_modal(); }
                         else if until.eval(w, self.st.msg0) { /* waiting for chat to close */ }
@@ -826,5 +868,20 @@ mod tests {
         e.set(vec![Action::WalkNear(3300, 3300, 1)]);
         e.tick(&w, &mut o);
         assert_eq!(links::snapshot().get("walk_near").map(|a| a.n), Some(after.n));
+    }
+
+    #[test]
+    fn dialog_with_choices_fails_on_no_match() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        w.chat = Some(crate::ids::MULTI[0].0);
+        for (i, com) in crate::ids::MULTI[0].1.iter().enumerate() {
+            w.texts.insert(*com, format!("choice {i}"));
+        }
+        e.set(vec![Action::Dialog { choices: vec!["nonexistent snippet"], until: Cond::All(vec![]), timeout: 30 }]);
+        match e.tick(&w, &mut o) {
+            Status::Failed(why) => assert!(why.contains("did not match choices"), "{why}"),
+            s => panic!("expected failure, got {:?}", std::mem::discriminant(&s)),
+        }
+        assert!(!e.busy());
     }
 }
