@@ -663,15 +663,20 @@ mod tests {
     /// (fleet.rs counts "loc … timed out" as a quiet depleted rock and never logs it).
     #[test]
     fn bank_ops_click_not_held_by_a_box() {
+        let bank = || Action::BankOps { booth: (2213, 3200, 3201), ops: vec![BankOp::DepositAll(1436)], timeout: 30 };
+        // the bytes of the booth click alone (no box): tick 1 starts the stillness clock, tick 2 clicks
+        let click = { let (mut e, mut o, w) = (exec(), out(), world()); e.set(vec![bank()]); e.tick(&w, &mut o);
+                      e.st.last_move = Some(Instant::now() - Duration::from_secs(2)); e.tick(&w, &mut o); o.buf.len() };
+        assert!(click > 0);
         let (mut e, mut o, mut w) = (exec(), out(), world());
         w.chat = Some(1); // any open chat box (a level-up)
-        e.set(vec![Action::BankOps { booth: (2213, 3200, 3201), ops: vec![BankOp::DepositAll(1436)], timeout: 30 }]);
+        e.set(vec![bank()]);
         assert!(matches!(e.tick(&w, &mut o), Status::Running));
         assert!(e.label().contains("booth 2213 (3200,3201)"), "{}", e.label());
         e.st.last_move = Some(Instant::now() - Duration::from_secs(2)); // standing still
         let sent = o.buf.len();
         assert!(matches!(e.tick(&w, &mut o), Status::Running));
-        assert!(o.buf.len() > sent, "the booth click must go out with a chat box open");
+        assert!(o.buf.len() - sent > click, "the booth click (not just the dismissal) must go out with a chat box open");
         assert_eq!(e.st.chat_cleared, w.chat, "the box is dismissed with the click");
         backdate(&mut e, 31);
         match e.tick(&w, &mut o) {
