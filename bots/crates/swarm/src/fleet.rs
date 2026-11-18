@@ -679,7 +679,18 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
                 // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
                 Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(0), timeout: 600 }],
-                _ => { let bad = sh.lock().unwrap().fleet.unreachable.clone(); let locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect(); gather_op(w, &locs, rot) }
+                _ => {
+                    let (bad, home) = { let s = sh.lock().unwrap(); (s.fleet.unreachable.clone(), if m.job == Job::Digger { home_rank(&s, &site.name, &m.name) } else { None }) };
+                    let locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
+                    // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around"):
+                    // the n-th Digger of the site (by name) works the n-th rock and waits beside it for the respawn
+                    // (the resend clicks it again the moment it's back) instead of walking the site
+                    match (home, locs.is_empty()) {
+                        (Some(i), false) => { let r = locs[i % locs.len()]; let free = w.free_slots();
+                            vec![Action::OpLoc { op: 1, id: r[0] as u16, x: r[1], z: r[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }] }
+                        _ => gather_op(w, &locs, rot),
+                    }
+                }
             }
         }
         _ => vec![],
@@ -732,6 +743,13 @@ fn retool(rt: &Routes, w: &World, job: Job, here: &Site) -> Option<Vec<Action>> 
 }
 
 /// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
+/// a Digger's place among its site's Diggers (by name): its rock is the site's rock at that index
+fn home_rank(s: &Shared, site: &str, name: &str) -> Option<usize> {
+    let mut v: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && m.site.as_deref() == Some(site)).map(|m| m.name.as_str()).collect();
+    v.sort();
+    v.iter().position(|n| *n == name)
+}
+
 fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
     if locs.is_empty() { return vec![]; }
     // every bot walks the whole site from its own start (seed = name hash): with "the 8 nearest" all of a site's bots
@@ -947,10 +965,10 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         let road = site.hub.is_none() && crate::nav::plan_trip(rt, w, qm, 3).is_some();
-        // everything but coins (boat fares, pickaxe money) and our pickaxes: ore, gems, notes (un-noted on deposit) and
-        // other jobs' tools too (a net or axe carried from an old job took an ore slot every trip: user, 2026-11-17),
-        // then the iron back as notes to deliver
-        let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS && !PICKAXES.contains(o)).collect();
+        // everything but our pickaxes: ore, gems, notes (un-noted on deposit), coins (a miner needs none at the rocks;
+        // boat fares and pickaxe money come from the treasury or a pickpocketed fare), other jobs' tools (a net or axe
+        // from an old job took an ore slot every trip: user, 2026-11-17), then the iron back as notes to deliver
+        let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o)).collect();
         kinds.sort(); kinds.dedup();
         let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
         if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }

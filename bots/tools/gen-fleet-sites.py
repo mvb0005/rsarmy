@@ -145,7 +145,7 @@ def iron_sites():
         b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - c[0]), abs(b[2] - c[1])))
         if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
         site = {'name': 'iron_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                'cap': max(2, round(1.5 * len(grp))), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}
+                'cap': len(grp), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}  # one Digger per rock (fleet.rs home_rank)
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
