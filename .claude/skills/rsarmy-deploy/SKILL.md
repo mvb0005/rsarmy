@@ -28,7 +28,15 @@ see the world is ready" long before it is.
 ## Verify (don't skip; quote the results)
 1. `exit 0` plus `web OK` / `game OK` for both 127.0.0.1 and 100.123.76.47 in the log.
 2. `kubectl config current-context` must print `minikube`. up.sh's EXIT trap restores it. If it doesn't, run `kubectl config use-context minikube` immediately: that's the user's MTG site.
-3. On failure, use `/rsarmy-status` for logs. Typical causes:
+3. **Bots relog after every world restart: check they actually get in.** Watch `curl -s localhost:8888/spectate/world`
+   (`players`) for a minute. If it stays at 0 while `.tui/rcarmy.log` fills with `login failed: 5 (already logged in)`,
+   the stale `account_login` rows weren't cleared. The world sends `world_startup` only once, 2 s after boot
+   (`World.ts` ~309), and `LoginClient.worldStartup()` drops it silently when the login server isn't reachable yet,
+   which happens when up.sh rolls the login pod at the same moment (2026-11-17: all 487 bots stuck). Fix: confirm
+   `players` is 0, then clear only pre-restart rows with `/rsarmy-db`:
+   `scripts/db.sh -e "UPDATE account_login SET logged_in=0, login_time=NULL WHERE logged_in=10 AND login_time < '<restart UTC>'"`.
+   The army is back ~4.5 min later (LOGIN_GATE ≈ 2 logins/s). Tell the bot sessions before and after a restart.
+4. On failure, use `/rsarmy-status` for logs. Typical causes:
    - `db-migrate` restarting 2–3× on a fresh cluster is normal (MariaDB is still initialising). More than ~10 means the DB is broken.
    - Engine pods stuck in `Init:0/1`: the `wait-db` init container is waiting for the DB **and** the migrated schema. Check `kubectl --context rsarmy -n rsarmy logs <pod> -c wait-db`.
    - A config value that seems ignored: the engine only reads `world.json`, which the entrypoint generates from env using the upstream legacy `.env` names (`infra/docker/entrypoint.sh`). Check the `[rsarmy] node … login … db …` line at the top of the pod log.
