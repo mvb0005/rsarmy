@@ -6,6 +6,7 @@ Phase 2 in `docs/ROADMAP.md`. Working today: `rs-proto` (protocol) and `swarm` (
 cargo test -p rs-proto                      # golden tests vs engine-produced fixtures
 cargo run --release -p swarm --bin rsbot -- --user bot1 --pass botpass --secs 60 --tele 3222,3218 --walk 3226,3224
 scripts/gen-protocol.sh   scripts/gen-fixtures.sh   # regenerate tables/fixtures after upstream merges
+scripts/questbot-batch.sh --quest vampire --users qernest1,qernest2 --pass rsarmy-rc --port 43594 --web-port 8888 --jobs 2
 ```
 
 Planned cargo workspace:

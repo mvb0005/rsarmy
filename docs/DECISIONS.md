@@ -380,3 +380,13 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   - Bots stranded west without both fares are refused at exposure 332 > 330, and their retries count toward relogs
     (fleet assignment).
   - The RC army (army.rs) is still on named routes.
+
+## 2026-11-17: Quester runs use server accounts + explicit password, with batch orchestration and quest inventory banking
+- Why: scale testing moved from throwaway users to real server accounts from live MariaDB (`scripts/db.sh` queries on
+  `account`, `account_login`, `hiscore_large`). Some real accounts use `rsarmy-rc` and not the fleet password, so
+  `questbot` now accepts `--pass` instead of hardcoding one credential. To run many users reproducibly, we added
+  `scripts/questbot-batch.sh` (parallelism, stagger, retries, timeout, per-account logs, summary). We also enforced a
+  quest invariant in the planner: before each step, bank all inventory items not explicitly required by that quest.
+  Verified by `cargo test -p swarm quest::` (25 passing tests in this worktree).
+- Reverse: low cost. Remove the `--pass` arg path from `questbot`, delete the batch script, and drop the pre-step bank
+  rule in `quest::plan` to return to prior behavior.

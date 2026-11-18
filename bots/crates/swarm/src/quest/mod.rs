@@ -1,0 +1,535 @@
+//! The generic quester: any quest as data, staged the way a player stages it, from the quest list and the journal.
+//!
+//! **Stage detection.** Quest progress varps are server-only (`scope=perm`, no `transmit`), so a bot can't read them.
+//! What the client does get:
+//! - the quest list's colour per quest (`IF_SETCOLOUR` on `questlist:<quest>`, sent at login and on every change):
+//!   red = not started, yellow = in progress, green = done;
+//! - the journal: clicking the quest's entry runs `[if_button,questlist:<quest>]`, which re-sends the journal text for
+//!   the current varp value as IF_SETTEXT on `questjournal_scroll:qj1..` (re-wrapped at 400 px by `split_init`).
+//!
+//! `bots/tools/gen-guides.py` exports every journal branch as normalised fragments (`bots/data/quests.json`). A stage's
+//! new lines first appear at that stage and stay (struck through) at every later one, so **the current stage is the
+//! highest stage any of whose lines is in the journal**. The quester re-reads the journal (one button, one tick)
+//! before every step, so a relog, a hot reload or a step that silently didn't advance is always picked up.
+//!
+//! **Steps.** Each quest is a `fn(stage, &World) -> Do`: talk to an npc (with dialogue choices), pick up an item, or
+//! done. Stage plus inventory decides; the quester holds no other state worth persisting.
+//!
+//! **Movement** goes through one seam, `go()`: webwalk's `Action::Travel` (any level, stairs, doors, boats).
+//! `Run.teleport` (questbot --teleport, local test worlds only) replaces every trip with a `::tele` cheat, so the
+//! quest logic is tested on its own, in seconds, independent of movement.
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::exec::{Action, BankOp, Cond};
+use crate::routes::Route;
+use crate::world::World;
+
+// ---------- the exported data (bots/data/quests.json) ----------
+
+#[derive(Deserialize, Debug)]
+pub struct Db { pub journal_coms: Vec<u16>, pub quests: HashMap<String, QData> }
+#[derive(Deserialize, Debug)]
+pub struct QData { pub title: String, pub com: u16, pub stages: Vec<Stage> }
+/// one journal branch: its condition (for humans) and its new lines, each as fragments that must appear in order
+#[derive(Deserialize, Debug)]
+pub struct Stage { pub cond: String, pub frags: Vec<Vec<String>> }
+
+pub fn db() -> Option<&'static Db> {
+    static D: OnceLock<Option<Db>> = OnceLock::new();
+    D.get_or_init(|| {
+        let here = std::path::PathBuf::from("bots/data/quests.json");
+        let p = if here.exists() { here } else { std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/quests.json")) };
+        match std::fs::read(&p).map_err(anyhow::Error::from).and_then(|b| Ok(serde_json::from_slice::<Db>(&b)?)) {
+            Ok(d) => Some(d),
+            Err(e) => { eprintln!("[quest] no quest data at {}: {e} (python3 bots/tools/gen-guides.py)", p.display()); None }
+        }
+    }).as_ref()
+}
+
+// ---------- stage detection ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QState { NotStarted, InProgress, Done }
+
+/// RGB555 as the server sends them (colour.constant ^red_rgb / ^yellow_rgb / ^green_rgb)
+const RED: u16 = 0x7C00;
+const GREEN: u16 = 0x03E0;
+
+/// The quest list's colour for this quest; None until the server sent it (login sends the whole list).
+pub fn qstate(w: &World, com: u16) -> Option<QState> {
+    w.if_colours.get(&com).map(|c| match *c { RED => QState::NotStarted, GREEN => QState::Done, _ => QState::InProgress })
+}
+
+/// gen-guides.py `norm`: colour tags off, lowercase, every run of non-alphanumerics → one space
+pub fn norm(s: &str) -> String {
+    let mut t = String::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        // @abc@ colour/format tags
+        if b[i] == b'@' && i + 4 < b.len() && b[i + 4] == b'@' && b[i + 1..i + 4].iter().all(|c| c.is_ascii_alphanumeric()) { i += 5; continue; }
+        t.push(b[i] as char); i += 1;
+    }
+    let mut out = String::with_capacity(t.len());
+    let mut sp = false;
+    for c in t.chars() {
+        if c.is_ascii_alphanumeric() { if sp && !out.is_empty() { out.push(' '); } sp = false; out.push(c.to_ascii_lowercase()); } else { sp = true; }
+    }
+    out
+}
+
+/// The journal as the client holds it: every row in order, joined and normalised.
+pub fn journal_text(w: &World, db: &Db) -> String {
+    norm(&db.journal_coms.iter().filter_map(|c| w.texts.get(c)).map(String::as_str).collect::<Vec<_>>().join(" "))
+}
+
+fn line_in(text: &str, frags: &[String]) -> bool {
+    if frags.is_empty() { return false; }
+    let mut at = 0;
+    for f in frags {
+        match text[at..].find(f.as_str()) { Some(i) => at += i + f.len(), None => return false }
+    }
+    true
+}
+
+/// The current stage index (into `q.stages`) from normalised journal text: the highest stage with a line present.
+pub fn stage_of(q: &QData, text: &str) -> Option<usize> {
+    q.stages.iter().enumerate().rev().find(|(_, s)| s.frags.iter().any(|l| line_in(text, l))).map(|(i, _)| i)
+}
+
+// ---------- quest specs ----------
+
+/// What to do next.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Do {
+    /// talk to the npc near `at` (level, x, z); click through, picking the first option containing one of `choices`
+    Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
+    /// pick up a ground spawn of `obj` at one of `spots` (level 0); the bot waits at the first for a respawn
+    Take { obj: u16, spots: &'static [(i32, i32)] },
+    // added for cook: use `obj` on the nearest `npc` near `at` (a bucket on a cow) until we hold `gives`
+    UseOnNpc { obj: u16, npc: u16, at: (u8, i32, i32), gives: u16 },
+    // added for cook: op `op` on loc `loc` (pick wheat) until we hold `gives`; locs we can't see may be picked
+    // (gone for a while), so each think tries the next of `at`
+    OpLocAny { loc: u16, op: u8, at: &'static [(u8, i32, i32)], gives: u16 },
+    // added for cook: a fixed chain of loc interactions, each at its own place (grain in the hopper, the lever,
+    // the flour bin). Every link's travel is planned up front: fine for --teleport and webwalk Travel, which plan at
+    // run time; `go()` on the route graph plans from where we stand now.
+    Chain(&'static [Link]),
+    // added for hetty: generic loc/shop/bank/combat steps
+    /// op a loc (`op` 1-5) at `at`; done when we hold `gets`, or (None) once the chat it opens is clicked through
+    OpLoc { loc: u16, op: u8, at: (u8, i32, i32), gets: Option<u16> },
+    /// one loc op send at `at` (for interactions where progression is asynchronous, e.g. opening a combat trigger)
+    OpLocOnce { loc: u16, op: u8, at: (u8, i32, i32), timeout: u64 },
+    /// use a held `obj` on a loc (cook on a range): done when `obj` is used up
+    UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32) },
+    /// withdraw all of `obj` from a bank booth (id, x, z) on level 0
+    Withdraw { obj: u16, booth: (u16, i32, i32) },
+    /// buy one `obj` from `npc`'s shop (op3 Trade) at shop slot `slot`
+    Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
+    /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
+    Kill { npc: u16, at: (u8, i32, i32), drop: u16 },
+    // added for sheep: use a held item on the nearest npc of a type found near `at` (shears on a sheep), one use
+    UseOnNpcOnce { npc: u16, obj: u16, at: (u8, i32, i32), r: i32 },
+    // added for sheep: use a held item on a loc at `loc` (level, x, z), standing within 1 of `stand` (wool on a
+    // spinning wheel), repeated until none of `obj` is left
+    UseOnLocAll { loc: u16, at: (u8, i32, i32), stand: (u8, i32, i32), obj: u16 },
+
+    // added for haunted
+    /// pick up the ground spawn of `obj` at (level, x, z), any floor; wait beside it for the respawn
+    TakeAt { obj: u16, at: (u8, i32, i32) },
+    // added for haunted
+    /// stand within `r` of `at`, use held `obj` on loc `loc` at (x, z); finished by `done`
+    UseOnLocAt { obj: u16, loc: u16, x: i32, z: i32, at: (u8, i32, i32), r: i32, done: Done },
+    // added for haunted
+    /// use held `obj` on held `onto` (combine two items); finished by `done`
+    UseOnHeld { obj: u16, onto: u16, done: Done },
+    /// wear/wield an inventory item (e.g. ghostspeak amulet) before a dialogue step
+    Wear { obj: u16 },
+    /// wait until `done` (or timeout)
+    Wait { done: Done, timeout: u64 },
+    // added for haunted
+    /// stand within `r` of `at`, then operate locs in order (levers, doors, ladders, searches), each finished by its `done`
+    Locs { at: (u8, i32, i32), r: i32, steps: &'static [LocOp] },
+    Done,
+}
+
+// added for cook: one link of a `Do::Chain`
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Link {
+    /// use `obj` on the loc at `at` (level, x, z)
+    UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32), until: Until },
+    /// op `op` on the loc at `at`
+    OpLoc { loc: u16, op: u8, at: (u8, i32, i32), until: Until },
+}
+
+// added for cook: what completes a link
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Until { Has(u16), Lacks(u16), Msg(&'static str) }
+impl Until {
+    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m) } }
+}
+
+// added for haunted
+/// What finishes a step (a const-friendly `exec::Cond`)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
+    /// a chat opens (a search that talks: `~chatplayer`): `Do::Locs` then clicks it through
+    Chat }
+impl Done {
+    pub fn cond(self) -> Cond {
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen }
+    }
+}
+
+// added for haunted
+/// one loc operation of a `Do::Locs` sequence
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocOp { pub loc: u16, pub x: i32, pub z: i32, pub op: u8, pub done: Done }
+
+pub struct Quest {
+    /// the quest-list component name (key in quests.json)
+    pub id: &'static str,
+    /// stage index (quests.json order) + what we carry → the next step
+    pub step: fn(usize, &World) -> Do,
+}
+
+/// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
+pub mod haunted;
+pub mod romeojuliet;
+pub mod cook;
+pub mod hetty;
+pub mod runemysteries;
+pub mod sheep;
+pub mod doric;
+pub mod priest;
+pub mod druid;
+pub mod vampire;
+pub mod imp;
+pub const QUESTS: &[Quest] = &[
+    romeojuliet::QUEST,
+    runemysteries::QUEST,
+    cook::QUEST,
+    hetty::QUEST,
+    sheep::QUEST,
+    haunted::QUEST,
+    doric::QUEST,
+    priest::QUEST,
+    druid::QUEST,
+    vampire::QUEST,
+    imp::QUEST,
+];
+pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
+
+// ---------- the planner ----------
+
+/// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.
+pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Option<usize>, pub last: Option<Do>,
+    /// TEST WORLDS ONLY: travel by `::tele` (staff level ≥ 2) instead of walking
+    pub teleport: bool }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false } } }
+
+#[derive(Debug)]
+pub enum Plan { Act(Vec<Action>), Wait, Done, Stuck(String) }
+
+/// Next actions for this quest. Call when the executor is idle.
+pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
+    let Some(db) = db() else { return Plan::Stuck("no bots/data/quests.json".into()) };
+    let Some(q) = db.quests.get(run.quest.id) else { return Plan::Stuck(format!("{} not in quests.json", run.quest.id)) };
+    let stage = match qstate(w, q.com) {
+        None => return Plan::Wait,
+        Some(QState::Done) => { run.stage = Some(q.stages.len().saturating_sub(1)); return Plan::Done; }
+        Some(QState::NotStarted) => 0,
+        Some(QState::InProgress) => {
+            let qj = *db.journal_coms.first().unwrap_or(&0);
+            match run.read_req {
+                Some(f) if w.text_frame.get(&qj).is_some_and(|t| *t > f) => {
+                    run.read_req = None;
+                    match stage_of(q, &journal_text(w, db)) {
+                        Some(s) => s,
+                        None => return Plan::Stuck(format!("{}: journal matches no stage: {:?}", q.title, journal_text(w, db))),
+                    }
+                }
+                // (re-)open the journal: the next think reads it
+                _ => {
+                    run.read_req = Some(w.frames);
+                    return Plan::Act(vec![Action::Button { com: q.com, until: Cond::TextAfter(qj, w.frames), timeout: 15 }]);
+                }
+            }
+        }
+    };
+    run.stage = Some(stage);
+    let d = (run.quest.step)(stage, w);
+    run.last = Some(d.clone());
+    let keep = keep_items(run.quest.id);
+    let mut extra = vec![];
+    for (obj, _) in w.inv.slots.iter().flatten() {
+        if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
+    }
+    if !extra.is_empty() {
+        let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+        let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else {
+            return Plan::Stuck(format!("{}: no way to bank extra quest junk", q.title));
+        };
+        let ops = extra.into_iter().map(BankOp::DepositAll).collect::<Vec<_>>();
+        v.push(Action::BankOps { booth, ops, timeout: 90 });
+        return Plan::Act(v);
+    }
+    match d {
+        Do::Done => Plan::Done,
+        Do::Talk { npc, at, choices } => {
+            // radius 1: a Chebyshev radius counts through walls, and r=3 left a walker outside Juliet's closed door
+            // (1533 at 3159,3427) 3 tiles from her, where OPNPC never paths in (2026-11-17)
+            let Some(mut v) = go(run, w, rt, at, TALK_R) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
+            v.extend([
+                Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
+                Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
+            ]);
+            Plan::Act(v)
+        }
+
+        Do::Take { obj, spots } => {
+            // a visible stack at a known spot first, else wait at the first spot for the respawn
+            if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
+                let Some(mut v) = go(run, w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
+                v.extend(take(w, x, z, obj));
+                return Plan::Act(v);
+            }
+            let (x, z) = spots[0];
+            let Some(mut v) = go(run, w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
+            if v.is_empty() { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
+            Plan::Act(v)
+        }
+        // added for cook
+        Do::UseOnNpc { obj, npc, at, gives } => {
+            let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Has(gives), timeout: 30 });
+            Plan::Act(v)
+        }
+        // added for cook
+        Do::OpLocAny { loc, op, at, gives } => {
+            let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
+            let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Has(gives), timeout: 15, resend: 4 });
+            Plan::Act(v)
+        }
+        // added for cook
+        Do::Chain(links) => {
+            let mut v = vec![];
+            for l in links {
+                let (at, a) = match *l {
+                    Link::UseOnLoc { obj, loc, at, until } => (at, Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 }),
+                    Link::OpLoc { loc, op, at, until } => (at, Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }),
+                };
+                let Some(g) = go(run, w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
+                // later links: `go` saw where we stand now, not where the previous link leaves us
+                if v.is_empty() || !g.is_empty() { v.extend(g); } else if run.teleport { v.push(tele(at, 3)); }
+                v.push(a);
+            }
+            Plan::Act(v)
+        }
+        // added for hetty
+        Do::OpLoc { loc, op, at, gets } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            let until = gets.map(Cond::Has).unwrap_or(Cond::ChatOpen);
+            v.push(Action::OpLoc { op, id: loc, x: at.1, z: at.2, until, timeout: 30, resend: 5 });
+            if gets.is_none() { v.push(Action::Dialog { choices: vec![], until: Cond::Lacks(u16::MAX), timeout: 60 }); }
+            Plan::Act(v)
+        }
+        Do::UseOnLoc { obj, loc, at } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: Cond::CountBelow(obj, w.inv.count(obj).max(1)), timeout: 30 });
+            Plan::Act(v)
+        }
+        Do::OpLocOnce { loc, op, at, timeout } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::OpLocOnce { op, id: loc, x: at.1, z: at.2, timeout });
+            Plan::Act(v)
+        }
+        Do::Withdraw { obj, booth } => {
+            if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", q.title)); }
+            let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Plan::Stuck(format!("{}: no way to the bank", q.title)) };
+            v.push(Action::Bank { booth, obj, until: Cond::Has(obj), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::Buy { npc, at, obj, slot } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", q.title)) };
+            v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::Kill { npc, at, drop } => {
+            if let Some((x, z, _, _)) = w.nearest_obj(&[drop]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
+                return Plan::Act(take(w, x, z, drop));
+            }
+            let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
+            Plan::Act(v)
+        }
+        // added for sheep
+        Do::UseOnNpcOnce { npc, obj, at, r } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            let have = w.inv.count(obj);
+            // one use: done when anything in the inventory changed (shearing adds wool; an escape changes nothing
+            // and the arm re-sends to the nearest npc)
+            let used = w.inv.used();
+            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Any(vec![Cond::FreeAtMost(28usize.saturating_sub(used + 1)), Cond::CountBelow(obj, have)]), timeout: 30 });
+            Plan::Act(v)
+        }
+        // added for sheep
+        Do::UseOnLocAll { loc, at, stand, obj } => {
+            let Some(mut v) = go(run, w, rt, stand, 1) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: Cond::Lacks(obj), timeout: 30 + 6 * w.inv.count(obj) as u64 });
+            Plan::Act(v)
+        }
+        // added for haunted
+        Do::TakeAt { obj, at } => {
+            // onto the item (≤ 1): a spawn behind an npc in a 1-tile corridor (the closet skeleton) is "I can't reach that!"
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to {obj} at {at:?}", q.title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            if w.objs.get(&(at.1, at.2)).is_some_and(|s| s.iter().any(|(o, _)| *o == obj)) { v.push(Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 }); }
+            else { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
+            Plan::Act(v)
+        }
+        Do::UseOnLocAt { obj, loc, x, z, at, r, done } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 });
+            Plan::Act(v)
+        }
+        Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
+        Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        Do::Wait { done, timeout } => Plan::Act(vec![Action::Wait { until: done.cond(), timeout }]),
+        Do::Locs { at, r, steps } => {
+            let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
+            // a teleport first: the next think (re-reading the journal) runs the sequence from there
+            if !v.is_empty() { return Plan::Act(v); }
+            for s in steps.iter() {
+                v.push(Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 });
+                if s.done == Done::Chat { v.push(Action::Dialog { choices: vec![], until: Cond::Lacks(u16::MAX), timeout: 30 }); }
+            }
+            Plan::Act(v)
+        }
+    }
+}
+
+fn keep_items(quest_id: &str) -> &'static [u16] {
+    match quest_id {
+        "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
+        "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
+        "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN],
+        "hetty" => &[hetty::RATS_TAIL, hetty::ONION, hetty::RAW_BEEF, hetty::COOKED_MEAT, hetty::BURNT_MEAT, hetty::EYE_OF_NEWT, hetty::COINS],
+        "sheep" => &[sheep::SHEARS, sheep::WOOL, sheep::BALL],
+        "haunted" => &[haunted::GAUGE, haunted::FOOD, haunted::POISON, haunted::POISONED, haunted::KEY, haunted::TUBE, haunted::OIL, haunted::SPADE],
+        "doric" => &[doric::CLAY, doric::COPPER_ORE, doric::IRON_ORE],
+        "priest" => &[priest::AMULET_OF_GHOSTSPEAK, priest::GHOST_SKULL],
+        "druid" => &[
+            druid::RAW_BEEF,
+            druid::RAW_RAT_MEAT,
+            druid::RAW_BEAR_MEAT,
+            druid::RAW_CHICKEN,
+            druid::ENCHANTED_BEEF,
+            druid::ENCHANTED_RAT_MEAT,
+            druid::ENCHANTED_BEAR_MEAT,
+            druid::ENCHANTED_CHICKEN,
+        ],
+        "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
+        "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
+        _ => &[],
+    }
+}
+
+/// how close to an npc's spawn a Talk travels (see the Talk arm)
+const TALK_R: i32 = 1;
+/// Pick up a ground stack: walk onto its tile first. A bare OPOBJ from off the tile is answered "I can't reach that!"
+/// (Player.ts: an obj is reached only on its tile, and the server paths only for a MOVE_* click): the hetty cow's beef
+/// two tiles away was never picked up (qmerge2, qhetty2, qhetty3, 2026-11-17).
+fn take(w: &World, x: i32, z: i32, obj: u16) -> Vec<Action> {
+    let mut v = vec![];
+    if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); }
+    v.push(Action::TakeObj { x, z, obj, timeout: 30 });
+    v
+}
+
+/// a kill's drop lands on the npc's tile: picked up within this many tiles (added for hetty)
+const KILL_LOOT_R: i32 = 12;
+// added for sheep: the number right after `before` in the (normalised) journal, e.g. "i need to collect" → 17. Valid
+// in a quest's step fn: the planner re-reads the journal just before every step.
+pub fn journal_number(w: &World, before: &str) -> Option<u32> {
+    let t = journal_text(w, db()?);
+    let i = t.find(before)? + before.len();
+    t[i..].trim_start().split(' ').next()?.parse().ok()
+}
+
+/// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
+/// `Action::Travel(Goal::near(level, x, z, r))` (webwalk), or a `::tele` in teleport test mode.
+pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
+    let (level, x, z) = at;
+    let here = w.pos()?;
+    if here.2 == level && w.dist(x, z) <= r { return Some(vec![]); }
+    if run.teleport { return Some(vec![tele(at, r)]); }
+    let _ = rt; // the signature stays: every quest spec's planner arm calls go(run, w, rt, ..)
+    // webwalk: any level, doors, stairs, boats; Failed("webwalk: …") holds the bot (the executor reports it)
+    Some(vec![Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))])
+}
+
+/// `::tele level,mx,mz,lx,lz` (ClientCheatHandler), done once we stand on that level within `r`
+pub fn tele(at: (u8, i32, i32), r: i32) -> Action {
+    let (level, x, z) = at;
+    Action::Cheat { cmd: format!("tele {level},{},{},{},{}", x >> 6, z >> 6, x & 63, z & 63), until: Cond::All(vec![Cond::Level(level), Cond::Near(x, z, r)]), timeout: 15 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rjq() -> &'static QData { db().expect("quests.json").quests.get("romeojuliet").unwrap() }
+
+    /// the journal as the client sees it: source text wrapped at arbitrary points, tags kept
+    fn wrapped(s: &str) -> String { s.split(' ').collect::<Vec<_>>().chunks(7).map(|c| c.join(" ")).collect::<Vec<_>>().join("|") }
+
+    #[test]
+    fn norm_strips_tags_and_punctuation() {
+        assert_eq!(norm("@str@I found Juliet on the @dre@Western@dbl@ edge, and told @str@her!"), "i found juliet on the western edge and told her");
+        assert_eq!(norm("can't"), "can t");
+    }
+
+    #[test]
+    fn rj_stages_from_journal() {
+        let q = rjq();
+        // the journal text per stage, as romeojuliet_journal.rs2 builds it
+        let s0 = "@dbl@I can start this quest by talking to @dre@Romeo@dbl@ in @dre@Varrock Square@dbl@.";
+        let a = "@str@I have agreed to find Juliet for Romeo and tell her how he|@str@feels. For some reason he can't just do this himself.|";
+        let b = "@str@I found Juliet on the Western edge of Varrock, and told @str@her about Romeo. She gave me a message to take back.|";
+        let s1 = format!("{a}@dbl@I should go and speak to @dre@Juliet@dbl@. I can find her @dre@west@dbl@ of @dre@Varrock@dbl@.");
+        let s2 = format!("{a}{b}@dbl@I should take the @dre@message@dbl@ from @dre@Juliet@dbl@ to @dre@Romeo@dbl@.");
+        for (t, want) in [(s0.to_string(), 0), (s1, 1), (s2, 2)] {
+            assert_eq!(stage_of(q, &norm(&wrapped(&t))), Some(want), "{t}");
+        }
+        assert_eq!(stage_of(q, &norm("nothing like a journal")), None);
+    }
+
+    #[test]
+    fn every_quest_has_a_journal() {
+        let d = db().unwrap();
+        assert!(d.journal_coms.len() >= 30);
+        for id in QUESTS.iter().map(|q| q.id) { assert!(d.quests.get(id).is_some_and(|q| q.stages.len() >= 2), "{id}"); }
+        assert_eq!(d.quests["romeojuliet"].stages.len(), 8);
+    }
+
+    #[test]
+    fn take_walks_onto_the_tile_first() {
+        let mut w = World::default();
+        w.me.pos = Some((3253, 3280, 0));
+        let v = take(&w, 3252, 3278, 2132);
+        assert!(matches!(v.as_slice(), [Action::WalkTo(3252, 3278), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
+        w.me.pos = Some((3252, 3278, 0));
+        assert!(matches!(take(&w, 3252, 3278, 2132).as_slice(), [Action::TakeObj { .. }]));
+    }
+
+    #[test]
+    fn tele_cheat_format() {
+        // Juliet's room: square 49,53, local 22,33 (the format questbot/travelbot --tele use)
+        match tele(romeojuliet::AT_JULIET, 3) { Action::Cheat { cmd, .. } => assert_eq!(cmd, "tele 1,49,53,22,33"), a => panic!("{a:?}") }
+    }
+}

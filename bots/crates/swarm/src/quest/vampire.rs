@@ -1,0 +1,90 @@
+//! Vampire Slayer (questlist:vampire). Content: quest_vampire + morgan/harlow + cupboard scripts.
+use super::{Do, Done, Quest};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "vampire", step };
+
+pub const MORGAN: u16 = 755;
+pub const DR_HARLOW: u16 = 756;
+pub const JOLLYBOAR_BARTENDER: u16 = 731;
+pub const COUNT_DRAYNOR: u16 = 757;
+pub const GARLIC_CUPBOARD_SHUT: u16 = 2612;
+pub const COFFIN_CLOSED: u16 = 2614;
+pub const STAKE: u16 = 1549;
+pub const GARLIC: u16 = 1550;
+pub const BEER: u16 = 1917;
+pub const HAMMER: u16 = 2347;
+pub const DRAYNOR_BOOTH: (u16, i32, i32) = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+/// Morgan's spawn (gen-guides Content.spawns).
+pub const AT_MORGAN: (u8, i32, i32) = (0, 3098, 3268);
+/// Morgan's house cupboard coordinate (cupboards.rs2 `1_48_51_24_4`).
+pub const AT_GARLIC_CUPBOARD: (u8, i32, i32) = (1, 3096, 3268);
+/// Jolly Boar Inn / Dr Harlow area (gen-guides Content.spawns).
+pub const AT_JOLLY_BOAR: (u8, i32, i32) = (0, 3277, 3492);
+/// Count Draynor coffin location (guide + quest_vampire loc config).
+pub const AT_COFFIN: (u8, i32, i32) = (0, 3077, 9775);
+
+/// Stages (quests.json): 0 not started, 1 started (find Harlow), 2 got Harlow lead + stake path, 3 complete.
+fn step(stage: usize, w: &World) -> Do {
+    match stage {
+        0 => Do::Talk { npc: MORGAN, at: AT_MORGAN, choices: &["up for an adventure"] },
+        1 => Do::Talk { npc: DR_HARLOW, at: AT_JOLLY_BOAR, choices: &["morgan needs your help"] },
+        2 => {
+            if !w.has(STAKE) {
+                if !w.has(BEER) {
+                    if w.inv.count(crate::ids::COINS) < 2 { return Do::Withdraw { obj: crate::ids::COINS, booth: DRAYNOR_BOOTH }; }
+                    return Do::Talk { npc: JOLLYBOAR_BARTENDER, at: AT_JOLLY_BOAR, choices: &["beer please"] };
+                }
+                return Do::Talk { npc: DR_HARLOW, at: AT_JOLLY_BOAR, choices: &[] };
+            }
+            if !w.has(GARLIC) { return Do::OpLoc { loc: GARLIC_CUPBOARD_SHUT, op: 1, at: AT_GARLIC_CUPBOARD, gets: Some(GARLIC) }; }
+            if !w.has(HAMMER) { return Do::Withdraw { obj: HAMMER, booth: DRAYNOR_BOOTH }; }
+            // Open the coffin once to spawn Count Draynor, then wait for the stake to be consumed by the fight script.
+            let fighting = w.npcs.list.iter().any(|n| n.ntype == COUNT_DRAYNOR && w.dist(n.x, n.z) <= 12);
+            if !fighting { return Do::OpLocOnce { loc: COFFIN_CLOSED, op: 1, at: AT_COFFIN, timeout: 30 }; }
+            Do::Wait { done: Done::Lacks(STAKE), timeout: 240 }
+        }
+        _ => Do::Done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quest::{db, norm, stage_of};
+
+    fn inv(items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        let mut i = 0usize;
+        for (obj, n) in items {
+            for _ in 0..*n {
+                w.inv.slots[i] = Some((*obj, 1));
+                i += 1;
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn vampire_steps() {
+        assert!(matches!(step(0, &World::default()), Do::Talk { npc: MORGAN, .. }));
+        assert!(matches!(step(1, &World::default()), Do::Talk { npc: DR_HARLOW, .. }));
+        assert!(matches!(step(2, &inv(&[])), Do::Withdraw { obj: crate::ids::COINS, .. }));
+        assert!(matches!(step(2, &inv(&[(crate::ids::COINS, 25)])), Do::Talk { npc: JOLLYBOAR_BARTENDER, .. }));
+        assert!(matches!(step(2, &inv(&[(BEER, 1)])), Do::Talk { npc: DR_HARLOW, .. }));
+        assert!(matches!(step(2, &inv(&[(STAKE, 1)])), Do::OpLoc { loc: GARLIC_CUPBOARD_SHUT, .. }));
+        assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1)])), Do::Withdraw { obj: HAMMER, .. }));
+        assert!(matches!(step(2, &inv(&[(STAKE, 1), (GARLIC, 1), (HAMMER, 1)])), Do::OpLocOnce { loc: COFFIN_CLOSED, .. }));
+    }
+
+    #[test]
+    fn vampire_journal_stages() {
+        let q = &db().unwrap().quests["vampire"];
+        assert_eq!(q.stages.len(), 4);
+        let s1 = norm("@str@I spoke to Morgan in Draynor Village. He told me that the|@str@locals are being attacked by a terrifying Vampire!||@dbl@I need to speak to @dre@Dr Harlow@dbl@ who can normally be found in the @dre@Jolly Boar Inn@dbl@ North East of @dre@Varrock@dbl@.");
+        assert_eq!(stage_of(q, &s1), Some(1));
+        let s2 = norm("@str@I have spoken to Dr Harlow. He seemed terribly drunk, and|@str@he kept asking me to buy him drinks.||@str@Dr Harlow gave me a stake to finish off the Vampire when|@str@I'm fighting it. I've got a hammer to drive the stake deep|@str@into the Vampire's chest.||");
+        assert_eq!(stage_of(q, &s2), Some(2));
+    }
+}

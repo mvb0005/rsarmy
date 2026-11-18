@@ -94,6 +94,10 @@ impl Out {
         let opcode = match op { 1 => prot::client::OPNPC1, 2 => prot::client::OPNPC2, 3 => prot::client::OPNPC3, 4 => prot::client::OPNPC4, _ => prot::client::OPNPC5 };
         self.send(opcode, 2, &Self::p2s(&[nid as i32]));
     }
+    /// Use an inventory item on an npc (OPNPCU: npc slot, useObj, useSlot, useCom)
+    pub fn op_npc_u(&mut self, nid: u16, obj: u16, slot: usize) {
+        self.send(prot::client::OPNPCU, prot::client_len::OPNPCU, &Self::p2s(&[nid as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
+    }
     /// OPPLAYERn on a player: 1 = Challenge (duel arena), 2 = Fight/Attack, 4 = Trade
     pub fn op_player(&mut self, op: u8, pid: u16) {
         let opcode = match op { 1 => prot::client::OPPLAYER1, 2 => prot::client::OPPLAYER2, 3 => prot::client::OPPLAYER3, 4 => prot::client::OPPLAYER4, _ => prot::client::OPPLAYER5 };
