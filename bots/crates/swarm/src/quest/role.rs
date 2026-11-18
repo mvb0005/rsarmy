@@ -40,14 +40,26 @@ struct Bot {
     fails: u32,
     stage: Option<(usize, Instant)>,
     finished: bool,
+    /// what the bot was last seen doing on this quest (refreshed every think): the STUCK report (user, 2026-11-18)
+    seen: String,
 }
 
-static DRAFT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// The observed state for a STUCK report: stage, step, where we stand, what's open, the last game messages.
+fn observe(run: &Run, w: &World) -> String {
+    let msgs: Vec<&str> = w.recent.iter().rev().take(4).map(|(_, m)| m.as_str()).collect();
+    format!("stage {:?}, step {:?}, at {:?}, chat {:?}, main if {:?}, hp {}, inv {}/28, last msgs {:?}",
+        run.stage, run.last, w.pos(), w.chat, w.main_if, w.level(3), w.inv.used(), msgs)
+}
+
+/// drafted Steels → their start offset in ORDER (sorted-name index): spread over the quests, so each quest's bugs show
+/// on two bots at once instead of the whole family hitting the first quest's (user, 2026-11-18)
+static DRAFT: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
 static BOTS: LazyLock<Mutex<HashMap<String, Bot>>> = LazyLock::new(Default::default);
 /// lines for the army event log, drained by `events`
 static LOG: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 
-fn log(l: String) { eprintln!("[rcarmy] {l}"); LOG.lock().unwrap().push(l); }
+/// one line in the army events (Shared::event prints it to the log too)
+fn log(l: String) { LOG.lock().unwrap().push(l); }
 /// QUEST lines since the last call (the control poll puts them in the army events)
 pub fn events() -> Vec<String> { std::mem::take(&mut *LOG.lock().unwrap()) }
 
@@ -61,23 +73,25 @@ pub fn refresh(s: &Shared) {
     names.sort();
     let bots = BOTS.lock().unwrap();
     // a bot that finished every quest gives its slot to the next one
-    let pick: HashSet<String> = names.into_iter().filter(|n| !bots.get(*n).is_some_and(|b| b.finished)).take(n).map(String::from).collect();
+    let pick: HashMap<String, usize> = names.into_iter().filter(|n| !bots.get(*n).is_some_and(|b| b.finished)).take(n)
+        .enumerate().map(|(i, n)| (n.to_string(), i % ORDER.len())).collect();
     *DRAFT.lock().unwrap() = pick;
 }
 
 /// This Steel is questing now (the session skips its combat ticks, recovery and the stranded check).
 pub fn active(name: &str) -> bool {
-    DRAFT.lock().unwrap().contains(name) && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished)
+    DRAFT.lock().unwrap().contains_key(name) && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished)
 }
 
 /// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
 pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
     if !active(name) { return None; }
+    let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     let mut bots = BOTS.lock().unwrap();
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let Some(id) = ORDER.iter().find(|q| !b.skip.contains(*q)) else {
+            let Some(id) = (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(|q| !b.skip.contains(q)) else {
                 b.finished = true;
                 log(format!("{name}: QUEST all done ({} quests tried), back to combat", ORDER.len()));
                 return None;
@@ -89,7 +103,10 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
         }
         let run = b.run.as_mut().unwrap();
         let id = run.quest.id;
-        match super::plan(run, w, rt) {
+        let p = super::plan(run, w, rt);
+        b.seen = observe(b.run.as_ref().unwrap(), w);
+        let run = b.run.as_ref().unwrap();
+        match p {
             Plan::Act(v) => {
                 let st = run.stage;
                 match (st, b.stage) {
@@ -118,8 +135,14 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     }
 }
 
+/// Give up a quest for this bot: report why and the last observed state (army events + `.tui/quest-stuck.jsonl`), then
+/// the next think picks the next quest in its order.
 fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
-    log(format!("{name}: QUEST {id} STUCK, skipping it: {why}"));
+    log(format!("{name}: QUEST {id} STUCK, next quest. Why: {why}. Last seen: {}", b.seen));
+    let line = serde_json::json!({ "t": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "bot": name, "quest": id, "why": why, "seen": b.seen });
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(".tui/quest-stuck.jsonl") { let _ = writeln!(f, "{line}"); }
     b.skip.insert(id);
     b.run = None;
     b.stage = None;
