@@ -27,3 +27,15 @@ fn pockets() {
         println!("{name}: {} tiles, x {x0}..={x1}, z {z0}..={z1}", s.len());
     }
 }
+
+#[test]
+#[ignore]
+fn basement_rooms() {
+    for (name, x, z) in [("7 ladder", 3116, 9754), ("8", 3102, 9755), ("9 oil", 3094, 9755), ("5", 3102, 9760), ("6", 3097, 9760),
+                         ("4", 3108, 9760), ("1", 3108, 9765), ("2", 3102, 9765), ("3", 3097, 9765), ("eli", 3102, 9758)] {
+        let s = flood(0, x, z);
+        let (x0, x1) = (s.iter().map(|p| p.0).min().unwrap(), s.iter().map(|p| p.0).max().unwrap());
+        let (z0, z1) = (s.iter().map(|p| p.1).min().unwrap(), s.iter().map(|p| p.1).max().unwrap());
+        println!("{name}: {} tiles, x {x0}..={x1}, z {z0}..={z1}", s.len());
+    }
+}

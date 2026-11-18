@@ -183,7 +183,9 @@ mod tests {
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
         for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
-        for (s, l) in stats { w.stats.insert(*s, (0, *l)); }
+        // xp too: web walking's fragile rule reads the *base* level from xp (World::base_level)
+        let xp_for = |l: u8| (0..14_000_000u32).step_by(25).find(|x| crate::world::level_for_xp(*x) >= l).unwrap_or(0);
+        for (s, l) in stats { w.stats.insert(*s, (xp_for(*l), *l)); }
         w
     }
 
