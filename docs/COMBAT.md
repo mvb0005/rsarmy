@@ -115,8 +115,11 @@ The user moved the guard pack (~1,650 deaths at Falador with Defence 1) to cows 
   An npc that's being fought by someone else is skipped for 10 s; one we can't reach (the field has trees and rocks inside) for 60 s.
 - **Loot:** cow fighters pick up cow hides only (capped at 13), chicken fighters only feathers (they stack; kept for fishing).
   A loot tile clicked for 10 s without the item landing is skipped. Stale piles had all 10 cow fighters standing still.
-- **Hide runners** (`Job::HideRunner`, recruited from surplus RC Miners): one holds `Desk::Hides` at (3253,3280).
-  A cow fighter with 10+ hides trades them over. The runner leaves for the Draynor bank with fewer than 13 free slots
+- **Hide runners** (`Job::HideRunner`, recruited from surplus RC Miners): one holds the hide desk (`farm::HIDE_DESK`, on
+  the shared trade engine `swarm::desk`) at (3253,3280). The holder is resolved from the roster each think (first runner
+  at the desk with room; kept mid-turn) and stored in `Shared.desks`. A cow fighter with 10+ hides waits in line next to
+  the desk and trades them over; on its turn it walks to the runner first (the server drops a trade request on a player
+  outside the 15-tile view). The runner leaves for the Draynor bank with fewer than 13 free slots
   (rev 274 has no Lumbridge bank; Al Kharid has a toll gate; Varrock east is past the dark wizards).
 - **Measured** (2026-11-17, 10-minute windows, 20 fighters at Attack ~23, Strength ~24, Defence 1): 177 chickens and
   85 cows killed per 10 min. Combat xp ~38k/h for the family (~1.9k/h per fighter, respawn-limited: cows respawn
