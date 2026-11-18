@@ -68,6 +68,8 @@ pub enum Action {
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
     /// op a specific npc (by index): random-event npcs that call *our* name
     OpNpcId { op: u8, nid: u16, until: Cond, timeout: u64 },
+    /// use an inventory item on the nearest npc of this type (OPNPCU: a bucket on a cow); resent every 5 s
+    UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
     /// click through chat; when a choice box is open pick the first option containing one of `choices`
     Dialog { choices: Vec<&'static str>, until: Cond, timeout: u64 },
     Drop { keep: Vec<u16> },
@@ -104,7 +106,7 @@ impl Action {
     pub fn kind(&self) -> &'static str {
         match self {
             Action::Route(_) => "route", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
-            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::TakeObj { .. } => "take_obj",
+            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat",
         }
@@ -118,6 +120,7 @@ impl Action {
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
             Action::OpNpcId { op, nid, .. } => format!("event: op{op} npc #{nid}"),
+            Action::UseOnNpc { ntype, obj, .. } => format!("use {obj} on npc {ntype}"),
             Action::TakeObj { x, z, obj, .. } => format!("take {obj} at {x},{z}"),
             Action::Dialog { .. } => "dialogue".into(),
             Action::Drop { .. } => "drop junk".into(),
@@ -249,7 +252,7 @@ impl Exec {
     /// wrapper force-fails it ("wedged"), so no arm bug can leave a bot busy forever.
     fn deadline(&self, a: &Action) -> Duration {
         let s = match a {
-            Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. }
+            Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
@@ -465,6 +468,20 @@ impl Exec {
                             if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                             self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
+                        }
+                    }
+                    Status::Running
+                }
+            }
+            Action::UseOnNpc { ntype, obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on npc {ntype}: timed out (visible npcs {})", w.npcs.list.len())); }
+                else {
+                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) {
+                        let Some(slot) = w.inv.first_slot(*obj) else { return self.fail(format!("use {obj} on npc {ntype}: not in inventory")) };
+                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                            if w.chat.is_some() || w.main_if.is_some() { out.resume(); out.close_modal(); }
+                            out.op_npc_u(n.nid, *obj, slot); self.st.last_send = Some(now);
                         }
                     }
                     Status::Running
