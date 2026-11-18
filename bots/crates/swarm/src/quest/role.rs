@@ -101,6 +101,8 @@ static LOG: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 // ---- coins from the treasury (fleet.rs Job::Treasurer, the coin_out desk; user 2026-11-18)
 /// a questing Steel short of coins is topped up to this many
 pub const QUEST_COINS: u32 = 300;
+/// pack/interface.pack 8134=questjournal_scroll: the journal the quest planner opens to read the stage
+pub const QUEST_JOURNAL_IF: u16 = 8134;
 /// name → coins it is collecting at the treasury (the session registers it in fleet.coin_need and runs the desk)
 static COIN_ASK: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 /// name → when the treasury last couldn't pay it, and why (the quest gives up until COIN_RETRY has passed)
@@ -122,7 +124,12 @@ fn refused(name: &str) -> Option<String> {
 fn coin_trip(name: &str, w: &World) -> Option<Vec<Action>> {
     let (x, z) = crate::fleet::treasury_spot()?;
     COIN_ASK.lock().unwrap().entry(name.to_string()).or_insert(QUEST_COINS);
-    if w.pos().is_some_and(|p| p.2 == 0) && w.dist(x, z) <= 3 { return Some(vec![]); }
+    // anywhere inside the coin desk counts as there, as for fleet workers (fleet.rs at_treasury: radius 25). At "≤ 3" a
+    // Steel nudged off the spot (the danger guard stepping away from a pickpocketed man, a random event) planned the
+    // walk back every think: the exec was never idle for the desk's partner side, and each move click closed the
+    // Treasurer's trade window ("trade aborted (we closed it)"): 1 grant in 324 coin_out turns (2026-11-18)
+    let desk = crate::fleet::coin_out_desk();
+    if w.pos().is_some_and(|p| p.2 == 0) && w.dist(x, z) <= desk.radius - 5 { return Some(vec![]); }
     Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))])
 }
 
@@ -235,7 +242,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
         // the spot with "desk coin_out: <name> timed out (12 s); back in line" over and over (2026-11-18)
         if coin_ask(name).is_some() {
             if let Some(mut v) = coin_trip(name, w) {
-                if v.is_empty() && w.main_if.is_some() {
+                // only the quest journal: a trade window is a main interface too, and closing it ended the Treasurer's trade
+                if v.is_empty() && w.main_if == Some(QUEST_JOURNAL_IF) && !crate::army::in_trade(w) {
                     v.push(Action::Dialog { choices: vec![], until: crate::exec::Cond::Lacks(u16::MAX), timeout: 5 });
                 }
                 return Some(v);
