@@ -178,6 +178,15 @@
         .pane.picked { border-color: var(--accent); }
 
         .pane iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+        /* a game pane's iframe is exactly the client's 765:503, centred: the client maps clicks by its canvas box
+           (GameShell.getMousePos, outside fullscreen), and the spectate page letterboxes the canvas (object-fit:
+           contain) whenever the box has another shape, so clicks drifted by the bars (user, 2026-11-17) */
+        .pane:not(.mappane) { container-type: size; }
+        .pane:not(.mappane) iframe {
+            margin: auto;
+            width: min(100cqw, calc(100cqh * 765 / 503));
+            height: min(100cqh, calc(100cqw * 503 / 765));
+        }
 
         /* grid panes: a click selects / zooms. The watched pane (single view, or a zoomed grid pane) is "live": no
            shield, so the client gets mouse and keys (camera, tabs, menus). Safe: the engine discards a spectate
