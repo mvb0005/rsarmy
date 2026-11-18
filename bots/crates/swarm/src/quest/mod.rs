@@ -320,7 +320,29 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::Talk { npc, at, choices } => {
             // radius 1: a Chebyshev radius counts through walls, and r=3 left a walker outside Juliet's closed door
             // (1533 at 3159,3427) 3 tiles from her, where OPNPC never paths in (2026-11-17)
-            let Some(mut v) = go(run, w, rt, at, TALK_R) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
+            //
+            // Aim at the npc where it stands now, not its spawn: npcs wander behind counters and into the next room, and
+            // the spawn tile can sit in a pocket next to a wall (Sanfew's, 2897,3426). Zed Steel stood "within 1" of
+            // Sanfew's spawn on the far side of a wall, Rex Steel next to the Lumbridge cook behind his counter; the
+            // server paths to an npc itself (findPathToEntity, moveNear) and said "I can't reach that!" every time
+            // (2026-11-18). So: talk straight away if the engine's own entity reach says we can get next to it from
+            // here, else walk to it (web walking opens doors), and if it's somewhere nobody can get next to (we're
+            // already beside it through a wall), wait for it to move: a timed-out wait isn't a failure for a Steel.
+            let cur = w.pos().filter(|p| p.2 == at.0).and_then(|_| {
+                w.npcs.list.iter().filter(|n| n.ntype == npc && (n.x - at.1).abs().max((n.z - at.2).abs()) <= TALK_NPC_RANGE)
+                    .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z))
+            });
+            let mut v = match (cur, w.pos()) {
+                (Some(n), Some(p)) if npc_reachable(at.0, (p.0, p.1), n) => vec![],
+                (Some(n), Some(_)) if w.dist(n.0, n.1) <= 1 && !run.teleport => {
+                    return Plan::Act(vec![Action::Wait { until: Cond::Msg("never"), timeout: 5 }]);
+                }
+                (Some(n), Some(_)) if !run.teleport => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, n.0, n.1, TALK_R))],
+                _ => match go(run, w, rt, at, TALK_R) {
+                    Some(v) => v,
+                    None => return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)),
+                },
+            };
             v.extend([
                 Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
                 Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
@@ -526,6 +548,20 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
 const NO_BANK: &[u16] = &[crate::events::OBJ_STRANGE_BOX, crate::events::OBJ_GENIE_LAMP, crate::events::OBJ_PICKAXE_HANDLE];
 /// how close to an npc's spawn a Talk travels (see the Talk arm)
 const TALK_R: i32 = 1;
+/// a visible npc of the talk's type this close to its spawn is the one we mean (it wandered)
+const TALK_NPC_RANGE: i32 = 16;
+
+/// Can a bot at `from` get next to an npc standing on `to` (level `level`)? The engine's own test: OPNPC paths with
+/// findPathToEntity (shape -2), and says "I can't reach that!" when no path reaches it. Doors count as closed (web
+/// walking opens them on the way). No map data: assume yes (the old behaviour).
+pub fn npc_reachable(level: u8, from: (i32, i32), to: (i32, i32)) -> bool {
+    use crate::webwalk::pathfinder::{reached, PathFinder, Target};
+    let Some(g) = crate::webwalk::graph() else { return true };
+    if reached(&g.map, level, from.0, from.1, to.0, to.1, 1, 1, 0, -2, 0) { return true; }
+    thread_local! { static PF: std::cell::RefCell<PathFinder> = std::cell::RefCell::new(PathFinder::new()); }
+    let t = Target { x: to.0, z: to.1, w: 1, h: 1, angle: 0, shape: -2, block_access: 0 };
+    PF.with(|pf| !pf.borrow_mut().find_path(&g.map, level, from, t, false, 25).is_empty())
+}
 /// Pick up a ground stack: walk onto its tile first. A bare OPOBJ from off the tile is answered "I can't reach that!"
 /// (Player.ts: an obj is reached only on its tile, and the server paths only for a MOVE_* click): the hetty cow's beef
 /// two tiles away was never picked up (qmerge2, qhetty2, qhetty3, 2026-11-17).
@@ -667,6 +703,18 @@ mod tests {
         for (x, z) in [(3225, 3294), (3226, 3294), (3225, 3295), (3225, 3293)] { println!("  from {x},{z}: {}  flags {:#x}", bucket.reached(g, 0, x, z), g.map.get(x, z, 0)); }
         println!("  3224,3294 flags {:#x}", g.map.get(3224, 3294, 0));
         assert!(!bucket.reached(g, 0, 3224, 3294), "the Steels' tile is across a wall");
+    }
+
+    #[test]
+    fn npc_reach_through_walls() {
+        // 2026-11-18 (needs bots/data/webwalk): the Lumbridge cook wanders out of his kitchen through its north door
+        // (1536 at 3207,3217); a bot inside with the door shut can't get next to him, which is when the server said
+        // "I can't reach that!" to Cy and Rex Steel. Inside, at his spawn, he's reachable; Sanfew in his room too.
+        if crate::webwalk::graph().is_none() { return; }
+        assert!(npc_reachable(0, (3208, 3216), (3209, 3215)), "the cook at his spawn, from inside the kitchen");
+        assert!(!npc_reachable(0, (3208, 3216), (3207, 3219)), "the cook outside the shut kitchen door");
+        assert!(npc_reachable(1, (2897, 3425), (2899, 3427)), "Sanfew in his room");
+        assert!(npc_reachable(1, (2897, 3425), (2897, 3426)), "Sanfew on his spawn, next to Zed's tile");
     }
 
     #[test]
