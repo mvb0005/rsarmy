@@ -1041,6 +1041,8 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     // smith: no ore left to smelt, enough bars for the item
     if pairs == 0 && bars >= per {
         if !w.has(HAMMER) {
+            // broke (a death drops the coins): the treasury first (a 0-coin buy failed silently forever, 2026-11-17)
+            if let Some(v) = want_coins(m, w, rt, sh, 30) { return Some(v); }
             // Lumbridge general store, stock slot 7 (index 6): hammer
             let v = go(rt, w, (sm.store[0], sm.store[1]), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
             if !v.is_empty() { return Some(v); }
@@ -1131,22 +1133,25 @@ fn want_pickaxe(w: &World) -> Option<(u16, usize, u32)> {
 }
 fn in_dwarf_mine(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2960..=3080).contains(&x) && (9780..=9900).contains(&z)) }
 
+/// Short of `target` coins: register it with the treasury and go there (think's coin desk tops us up to `target`).
+/// None = we have enough (the need is cleared), or the treasury can't fund it yet.
+fn want_coins(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, target: u32) -> Option<Vec<Action>> {
+    let have = w.inv.count(COINS);
+    let mut s = sh.lock().unwrap();
+    if have >= target { s.fleet.coin_need.remove(&m.name); return None; }
+    let t = treasurer(&s)?;
+    if coins_of(&s, &t) < target - have { s.fleet.coin_need.remove(&m.name); return None; }
+    s.fleet.coin_need.insert(m.name.clone(), target);
+    drop(s);
+    let c = treasury_spot()?;
+    go(rt, w, c, &cands("thieve_lumbridge", &["spawn", "tower"]), 3) // at the spot: empty plan, the coin desk runs
+}
+
 /// A Digger's pickaxe upgrade: coins from the treasury when short, then down the Dwarven Mine trapdoor (dwarf_plan
 /// buys). None = no upgrade now (nothing better for our level, or the treasury can't fund it yet).
 fn pickaxe_trip(m: &Member, w: &World, rt: &Routes, rot: &Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let (_, _, price) = want_pickaxe(w)?;
-    let have = w.inv.count(COINS);
-    if have < price {
-        let need = price - have;
-        let mut s = sh.lock().unwrap();
-        let t = treasurer(&s)?;
-        if coins_of(&s, &t) < need { s.fleet.coin_need.remove(&m.name); return None; } // not yet: keep working
-        s.fleet.coin_need.insert(m.name.clone(), price);
-        drop(s);
-        let c = treasury_spot()?;
-        let v = go(rt, w, c, &cands("thieve_lumbridge", &["spawn", "tower"]), 3)?;
-        return Some(v); // at the spot: think's coin desk (empty plan)
-    }
+    if w.inv.count(COINS) < price { return want_coins(m, w, rt, sh, price); } // None: the treasury can't fund it yet
     sh.lock().unwrap().fleet.coin_need.remove(&m.name);
     let v = go(rt, w, (TRAPDOOR.0, TRAPDOOR.1 + 1), &cands("trapdoor", &["qm", "spawn"]), 2)?;
     if !v.is_empty() { return Some(v); }
@@ -1204,9 +1209,16 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) || also.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
     };
-    let smithing = bars >= per || (ore == 0 && notes == 0 && (bank_bars >= SMITH_AT || (bank_ore == 0 && qm_notes < 28 && bank_bars >= per)));
+    // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
+    // smelter to Varrock after its first bar with 20+ ore unsmelted), with SMITH_AT bars in all (or nothing left to
+    // smelt); at Varrock keep at it until the bars run out
+    let at_var = w.dist(VAR_W_BOOTH.1, VAR_W_BOOTH.2) <= 30;
+    let all_bars = bank_bars + bars;
+    let smithing = ore == 0 && notes == 0 && ((at_var && (bars >= per || bank_bars >= per)) || all_bars >= SMITH_AT
+        || (bank_ore == 0 && qm_notes < 28 && all_bars >= per));
     if smithing {
         if !w.has(HAMMER) {
+            if let Some(v) = want_coins(m, w, rt, sh, 30) { return Some(v); }
             let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
             if !v.is_empty() { return Some(v); }
             return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell: vec![], buy: Some((HAMMER, 6)), until: Cond::Has(HAMMER), timeout: 60 }]);
