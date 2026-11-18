@@ -1022,7 +1022,7 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let (bank, booth) = (s.bank, s.booth);
     let to_bank = || { let mut v = to_site_bank(w, rt); v.push(Action::WalkNear(bank.0, bank.1, 1)); v };
     match w.region() {
-        r if r == s.region => if full_load(w) || in_trade(w) { vec![] } else { vec![site::exit_altar(w)] },
+        r if r == s.region => { crate::dispatch::arrived(name); if full_load(w) || in_trade(w) { vec![] } else { vec![site::exit_altar(w)] } }
         r if site::of_region(r).is_some() => if in_trade(w) { vec![] } else { vec![site::exit_altar(w)] },
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),

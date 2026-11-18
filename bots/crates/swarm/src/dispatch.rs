@@ -5,7 +5,8 @@
 //! packets, out of the altar's crowd).
 //! - C: the mean interval between back-to-back crafter trades (gaps over 12 s are starvation, not the crafter's pace:
 //!   ignored, or a starving crafter would release fewer ferries and starve further). Seed 4.8 s (8 ticks).
-//! - T: the mean release → trade time of recent ferries (travel ETA + ruins + the queue). Seed 60 s.
+//! - T: the mean release → arrival-in-the-altar time (travel + the ruins), NOT → trade: the wait in the queue grows
+//!   with the commitment, so counting it fed back into a higher limit (T 88 s, queue 4 instead of 2, 2026-11-17). Seed 60 s.
 //! - A release older than max(3T, 180 s) without a trade (death, relog, a failed trade) lapses.
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -16,12 +17,12 @@ pub const N: f32 = 2.0;
 const SEED_C: f32 = 4.8;
 const SEED_T: f32 = 60.0;
 
-struct D { released: HashMap<String, Instant>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
+struct D { released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
 static S: Mutex<Option<D>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
     let mut g = S.lock().unwrap();
-    f(g.get_or_insert_with(|| D { released: HashMap::new(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
+    f(g.get_or_insert_with(|| D { released: HashMap::new(), arrived: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
 }
 fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }
 
@@ -32,6 +33,7 @@ impl D {
     fn prune(&mut self) {
         let lapse = Duration::from_secs_f32((3.0 * self.t()).max(180.0));
         self.released.retain(|_, t| t.elapsed() < lapse);
+        let r = &self.released; self.arrived.retain(|n| r.contains_key(n));
     }
 }
 
@@ -56,10 +58,21 @@ pub fn on_the_way(name: &str) { with(|d| { d.released.entry(name.to_string()).or
 /// The crafter traded with `name`: its load arrived (T sample), and the crafter's pace (C sample).
 pub fn traded(name: &str) {
     with(|d| {
-        // (a trip under 10 s is a ferry that was already at the altar when it registered, after a reload: not a sample)
-        if let Some(t0) = d.released.remove(name) { let t = t0.elapsed().as_secs_f32(); if t >= 10.0 { d.trips.push_back(t); if d.trips.len() > 30 { d.trips.pop_front(); } } }
+        d.released.remove(name);
+        d.arrived.remove(name);
         if let Some(l) = d.last_trade { let g = l.elapsed().as_secs_f32(); if g < 12.0 { d.gaps.push_back(g); if d.gaps.len() > 30 { d.gaps.pop_front(); } } }
         d.last_trade = Some(Instant::now());
+    })
+}
+
+/// A released ferry entered the altar (joined the queue): its travel time is a T sample (once per release; a trip
+/// under 10 s is one that was already there when it registered, after a reload: not a sample).
+pub fn arrived(name: &str) {
+    with(|d| {
+        let Some(t0) = d.released.get(name).copied() else { return };
+        if !d.arrived.insert(name.to_string()) { return; }
+        let t = t0.elapsed().as_secs_f32();
+        if t >= 10.0 { d.trips.push_back(t); if d.trips.len() > 30 { d.trips.pop_front(); } }
     })
 }
 
@@ -80,6 +93,8 @@ mod tests {
         assert!(may_go("f3"), "a released ferry stays released");
         traded("f0");
         assert!(may_go("f15"), "a trade frees a slot");
+        arrived("f1"); // instant: not a T sample
+        assert!(!may_go("f17"));
         assert!(!may_go("f16"));
     }
 }
