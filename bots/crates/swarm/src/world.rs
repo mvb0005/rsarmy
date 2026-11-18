@@ -28,6 +28,12 @@ pub struct World {
     pub run_energy: u8,
     /// component → text (dialogue option texts arrive as IF_SETTEXT on multiN:com_k)
     pub texts: HashMap<u16, String>,
+    /// component → the frame its text last arrived (a quest journal read is fresh only after the click)
+    #[serde(default)]
+    pub text_frame: HashMap<u16, u64>,
+    /// IF_SETCOLOUR: component → RGB555 (the quest list: red not started, yellow in progress, green done)
+    #[serde(default)]
+    pub if_colours: HashMap<u16, u16>,
     /// varps the server transmitted (VARP_SMALL / VARP_LARGE)
     #[serde(default)]
     pub varps: HashMap<u16, i32>,
@@ -129,7 +135,8 @@ impl World {
             prot::server::VARP_SMALL => { let mut b = b(); let id = b.g2(); let v = b.g1() as i8 as i32; self.varps.insert(id, v); }
             prot::server::VARP_LARGE => { let mut b = b(); let id = b.g2(); let v = b.g4() as i32; self.varps.insert(id, v); }
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
-            prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); }
+            prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); self.text_frame.insert(com, self.frames); }
+            prot::server::IF_SETCOLOUR => { let mut b = b(); let com = b.g2(); let c = b.g2(); self.if_colours.insert(com, c); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
             prot::server::P_COUNTDIALOG => { self.count_dialog_seq += 1; }
             prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); }

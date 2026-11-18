@@ -1,0 +1,285 @@
+//! The generic quester: any quest as data, staged the way a player stages it, from the quest list and the journal.
+//!
+//! **Stage detection.** Quest progress varps are server-only (`scope=perm`, no `transmit`), so a bot can't read them.
+//! What the client does get:
+//! - the quest list's colour per quest (`IF_SETCOLOUR` on `questlist:<quest>`, sent at login and on every change):
+//!   red = not started, yellow = in progress, green = done;
+//! - the journal: clicking the quest's entry runs `[if_button,questlist:<quest>]`, which re-sends the journal text for
+//!   the current varp value as IF_SETTEXT on `questjournal_scroll:qj1..` (re-wrapped at 400 px by `split_init`).
+//!
+//! `bots/tools/gen-guides.py` exports every journal branch as normalised fragments (`bots/data/quests.json`). A stage's
+//! new lines first appear at that stage and stay (struck through) at every later one, so **the current stage is the
+//! highest stage any of whose lines is in the journal**. The quester re-reads the journal (one button, one tick)
+//! before every step, so a relog, a hot reload or a step that silently didn't advance is always picked up.
+//!
+//! **Steps.** Each quest is a `fn(stage, &World) -> Do`: talk to an npc (with dialogue choices), pick up an item, or
+//! done. Stage plus inventory decides; the quester holds no other state worth persisting.
+//!
+//! **Movement** goes through one seam, `go()`: the surface route graph (nav.rs) today; webwalk's `Action::Travel` (any
+//! level, stairs, doors: rsarmy-webwalk) when it lands. Until then a step on another level reports `Plan::Stuck`.
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::exec::{Action, Cond};
+use crate::routes::Route;
+use crate::world::World;
+
+// ---------- the exported data (bots/data/quests.json) ----------
+
+#[derive(Deserialize, Debug)]
+pub struct Db { pub journal_coms: Vec<u16>, pub quests: HashMap<String, QData> }
+#[derive(Deserialize, Debug)]
+pub struct QData { pub title: String, pub com: u16, pub stages: Vec<Stage> }
+/// one journal branch: its condition (for humans) and its new lines, each as fragments that must appear in order
+#[derive(Deserialize, Debug)]
+pub struct Stage { pub cond: String, pub frags: Vec<Vec<String>> }
+
+pub fn db() -> Option<&'static Db> {
+    static D: OnceLock<Option<Db>> = OnceLock::new();
+    D.get_or_init(|| {
+        let here = std::path::PathBuf::from("bots/data/quests.json");
+        let p = if here.exists() { here } else { std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/quests.json")) };
+        match std::fs::read(&p).map_err(anyhow::Error::from).and_then(|b| Ok(serde_json::from_slice::<Db>(&b)?)) {
+            Ok(d) => Some(d),
+            Err(e) => { eprintln!("[quest] no quest data at {}: {e} (python3 bots/tools/gen-guides.py)", p.display()); None }
+        }
+    }).as_ref()
+}
+
+// ---------- stage detection ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QState { NotStarted, InProgress, Done }
+
+/// RGB555 as the server sends them (colour.constant ^red_rgb / ^yellow_rgb / ^green_rgb)
+const RED: u16 = 0x7C00;
+const GREEN: u16 = 0x03E0;
+
+/// The quest list's colour for this quest; None until the server sent it (login sends the whole list).
+pub fn qstate(w: &World, com: u16) -> Option<QState> {
+    w.if_colours.get(&com).map(|c| match *c { RED => QState::NotStarted, GREEN => QState::Done, _ => QState::InProgress })
+}
+
+/// gen-guides.py `norm`: colour tags off, lowercase, every run of non-alphanumerics → one space
+pub fn norm(s: &str) -> String {
+    let mut t = String::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        // @abc@ colour/format tags
+        if b[i] == b'@' && i + 4 < b.len() && b[i + 4] == b'@' && b[i + 1..i + 4].iter().all(|c| c.is_ascii_alphanumeric()) { i += 5; continue; }
+        t.push(b[i] as char); i += 1;
+    }
+    let mut out = String::with_capacity(t.len());
+    let mut sp = false;
+    for c in t.chars() {
+        if c.is_ascii_alphanumeric() { if sp && !out.is_empty() { out.push(' '); } sp = false; out.push(c.to_ascii_lowercase()); } else { sp = true; }
+    }
+    out
+}
+
+/// The journal as the client holds it: every row in order, joined and normalised.
+pub fn journal_text(w: &World, db: &Db) -> String {
+    norm(&db.journal_coms.iter().filter_map(|c| w.texts.get(c)).map(String::as_str).collect::<Vec<_>>().join(" "))
+}
+
+fn line_in(text: &str, frags: &[String]) -> bool {
+    if frags.is_empty() { return false; }
+    let mut at = 0;
+    for f in frags {
+        match text[at..].find(f.as_str()) { Some(i) => at += i + f.len(), None => return false }
+    }
+    true
+}
+
+/// The current stage index (into `q.stages`) from normalised journal text: the highest stage with a line present.
+pub fn stage_of(q: &QData, text: &str) -> Option<usize> {
+    q.stages.iter().enumerate().rev().find(|(_, s)| s.frags.iter().any(|l| line_in(text, l))).map(|(i, _)| i)
+}
+
+// ---------- quest specs ----------
+
+/// What to do next.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Do {
+    /// talk to the npc near `at` (level, x, z); click through, picking the first option containing one of `choices`
+    Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
+    /// pick up a ground spawn of `obj` at one of `spots` (level 0); the bot waits at the first for a respawn
+    Take { obj: u16, spots: &'static [(i32, i32)] },
+    Done,
+}
+
+pub struct Quest {
+    /// the quest-list component name (key in quests.json)
+    pub id: &'static str,
+    /// stage index (quests.json order) + what we carry → the next step
+    pub step: fn(usize, &World) -> Do,
+}
+
+pub const QUESTS: &[Quest] = &[Quest { id: "romeojuliet", step: romeojuliet }];
+pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
+
+pub mod rj {
+    pub const ROMEO: u16 = 639;
+    pub const JULIET: u16 = 637;
+    pub const LAWRENCE: u16 = 640;
+    pub const APOTHECARY: u16 = 638;
+    pub const BERRIES: u16 = 753;
+    pub const MESSAGE: u16 = 755;
+    pub const POTION: u16 = 756;
+    /// map spawns (npc spawns: gen-guides; berries: m51_52 OBJ, the bushes south-east of Varrock)
+    pub const AT_ROMEO: (u8, i32, i32) = (0, 3211, 3425);
+    pub const AT_JULIET: (u8, i32, i32) = (1, 3158, 3425);
+    pub const AT_LAWRENCE: (u8, i32, i32) = (0, 3254, 3475);
+    pub const AT_APOTHECARY: (u8, i32, i32) = (0, 3195, 3404);
+    pub const BERRY_SPOTS: &[(i32, i32)] = &[(3266, 3361), (3277, 3370), (3273, 3375)];
+}
+
+/// Romeo & Juliet. Stages (quests.json): 0 not started, 1 spoken Romeo, 2 spoken Juliet (carry her message), 3 passed
+/// the message, 4 spoken Father Lawrence, 5 spoken the Apothecary (berries → potion → Juliet), 6 Juliet in the crypt
+/// (tell Romeo), 7 complete. Content: scripts/areas/area_varrock/scripts/{romeo,juliet,father_lawrence,apothecary}.rs2.
+fn romeojuliet(stage: usize, w: &World) -> Do {
+    use rj::*;
+    const ROMEO_START: &[&str] = &["Can I help find her"];
+    const JULIET_AGREE: &[&str] = &["I guess I could find him", "Certainly, I will do so"];
+    let talk = |npc, at, choices| Do::Talk { npc, at, choices };
+    match stage {
+        0 => talk(ROMEO, AT_ROMEO, ROMEO_START),
+        1 => talk(JULIET, AT_JULIET, JULIET_AGREE),
+        // lost the message: Juliet writes another (juliet_deliver_letter)
+        2 if !w.has(MESSAGE) => talk(JULIET, AT_JULIET, JULIET_AGREE),
+        2 => talk(ROMEO, AT_ROMEO, &[]),
+        3 => talk(LAWRENCE, AT_LAWRENCE, &[]),
+        4 => talk(APOTHECARY, AT_APOTHECARY, &[]),
+        5 if w.has(POTION) => talk(JULIET, AT_JULIET, &[]),
+        5 if w.has(BERRIES) => talk(APOTHECARY, AT_APOTHECARY, &[]),
+        5 => Do::Take { obj: BERRIES, spots: BERRY_SPOTS },
+        6 => talk(ROMEO, AT_ROMEO, &[]),
+        _ => Do::Done,
+    }
+}
+
+// ---------- the planner ----------
+
+/// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.
+pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Option<usize>, pub last: Option<Do> }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None } } }
+
+#[derive(Debug)]
+pub enum Plan { Act(Vec<Action>), Wait, Done, Stuck(String) }
+
+/// Next actions for this quest. Call when the executor is idle.
+pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
+    let Some(db) = db() else { return Plan::Stuck("no bots/data/quests.json".into()) };
+    let Some(q) = db.quests.get(run.quest.id) else { return Plan::Stuck(format!("{} not in quests.json", run.quest.id)) };
+    let stage = match qstate(w, q.com) {
+        None => return Plan::Wait,
+        Some(QState::Done) => { run.stage = Some(q.stages.len().saturating_sub(1)); return Plan::Done; }
+        Some(QState::NotStarted) => 0,
+        Some(QState::InProgress) => {
+            let qj = *db.journal_coms.first().unwrap_or(&0);
+            match run.read_req {
+                Some(f) if w.text_frame.get(&qj).is_some_and(|t| *t > f) => {
+                    run.read_req = None;
+                    match stage_of(q, &journal_text(w, db)) {
+                        Some(s) => s,
+                        None => return Plan::Stuck(format!("{}: journal matches no stage: {:?}", q.title, journal_text(w, db))),
+                    }
+                }
+                // (re-)open the journal: the next think reads it
+                _ => {
+                    run.read_req = Some(w.frames);
+                    return Plan::Act(vec![Action::Button { com: q.com, until: Cond::TextAfter(qj, w.frames), timeout: 15 }]);
+                }
+            }
+        }
+    };
+    run.stage = Some(stage);
+    let d = (run.quest.step)(stage, w);
+    run.last = Some(d.clone());
+    match d {
+        Do::Done => Plan::Done,
+        Do::Talk { npc, at, choices } => {
+            let Some(mut v) = go(w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
+            v.extend([
+                Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
+                Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
+            ]);
+            Plan::Act(v)
+        }
+        Do::Take { obj, spots } => {
+            // a visible stack at a known spot first, else wait at the first spot for the respawn
+            if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
+                let Some(mut v) = go(w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
+                v.push(Action::TakeObj { x, z, obj, timeout: 30 });
+                return Plan::Act(v);
+            }
+            let (x, z) = spots[0];
+            let Some(mut v) = go(w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
+            if v.is_empty() { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
+            Plan::Act(v)
+        }
+    }
+}
+
+/// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
+/// Today: the surface route graph, level 0 only. With webwalk: `Action::Travel(Goal::near(level, x, z, r))`.
+pub fn go(w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
+    let (level, x, z) = at;
+    let here = w.pos()?;
+    if here.2 == level && w.dist(x, z) <= r { return Some(vec![]); }
+    if level != 0 || here.2 != 0 { return None; } // other floors: webwalk
+    crate::nav::plan(rt, w, (x, z), r).or_else(|| (w.dist(x, z) <= 40).then(|| vec![Action::WalkNear(x, z, r)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rjq() -> &'static QData { db().expect("quests.json").quests.get("romeojuliet").unwrap() }
+
+    /// the journal as the client sees it: source text wrapped at arbitrary points, tags kept
+    fn wrapped(s: &str) -> String { s.split(' ').collect::<Vec<_>>().chunks(7).map(|c| c.join(" ")).collect::<Vec<_>>().join("|") }
+
+    #[test]
+    fn norm_strips_tags_and_punctuation() {
+        assert_eq!(norm("@str@I found Juliet on the @dre@Western@dbl@ edge, and told @str@her!"), "i found juliet on the western edge and told her");
+        assert_eq!(norm("can't"), "can t");
+    }
+
+    #[test]
+    fn rj_stages_from_journal() {
+        let q = rjq();
+        // the journal text per stage, as romeojuliet_journal.rs2 builds it
+        let s0 = "@dbl@I can start this quest by talking to @dre@Romeo@dbl@ in @dre@Varrock Square@dbl@.";
+        let a = "@str@I have agreed to find Juliet for Romeo and tell her how he|@str@feels. For some reason he can't just do this himself.|";
+        let b = "@str@I found Juliet on the Western edge of Varrock, and told @str@her about Romeo. She gave me a message to take back.|";
+        let s1 = format!("{a}@dbl@I should go and speak to @dre@Juliet@dbl@. I can find her @dre@west@dbl@ of @dre@Varrock@dbl@.");
+        let s2 = format!("{a}{b}@dbl@I should take the @dre@message@dbl@ from @dre@Juliet@dbl@ to @dre@Romeo@dbl@.");
+        for (t, want) in [(s0.to_string(), 0), (s1, 1), (s2, 2)] {
+            assert_eq!(stage_of(q, &norm(&wrapped(&t))), Some(want), "{t}");
+        }
+        assert_eq!(stage_of(q, &norm("nothing like a journal")), None);
+    }
+
+    #[test]
+    fn every_quest_has_a_journal() {
+        let d = db().unwrap();
+        assert!(d.journal_coms.len() >= 30);
+        for id in QUESTS.iter().map(|q| q.id) { assert!(d.quests.get(id).is_some_and(|q| q.stages.len() >= 2), "{id}"); }
+        assert_eq!(d.quests["romeojuliet"].stages.len(), 8);
+    }
+
+    #[test]
+    fn rj_steps() {
+        let mut w = World::default();
+        assert!(matches!(romeojuliet(0, &w), Do::Talk { npc: rj::ROMEO, .. }));
+        assert!(matches!(romeojuliet(2, &w), Do::Talk { npc: rj::JULIET, .. }), "no message: back to Juliet");
+        assert!(matches!(romeojuliet(5, &w), Do::Take { obj: rj::BERRIES, .. }));
+        w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((rj::BERRIES, 1));
+        assert!(matches!(romeojuliet(5, &w), Do::Talk { npc: rj::APOTHECARY, .. }));
+        assert_eq!(romeojuliet(7, &w), Do::Done);
+    }
+}

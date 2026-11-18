@@ -13,6 +13,7 @@ pub mod ids;
 pub mod metrics;
 pub mod mule;
 pub mod nav;
+pub mod quest;
 pub mod line;
 pub mod desk;
 pub mod net;

@@ -28,6 +28,8 @@ pub enum Cond {
     MainIf(u16),
     /// fewer than n of this obj in the inventory (one cook, one craft: the item was used up)
     CountBelow(u16, u32),
+    /// this component's text arrived after frame f (a quest journal opened by this action)
+    TextAfter(u16, u64),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -48,6 +50,7 @@ impl Cond {
             Cond::Msg(m) => w.msg_since(since_msg, m),
             Cond::ChatOpen => w.chat.is_some(),
             Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
+            Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }
@@ -78,6 +81,8 @@ pub enum Action {
     Bank { booth: (u16, i32, i32), obj: u16, until: Cond, timeout: u64 },
     /// open the bank at a booth (op2), run `ops` in order (one per tick), close it
     BankOps { booth: (u16, i32, i32), ops: Vec<BankOp>, timeout: u64 },
+    /// click an interface button (IF_BUTTON: a quest-list entry opens its journal); resent every 3 s until `until`
+    Button { com: u16, until: Cond, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -99,7 +104,7 @@ impl Action {
             Action::Route(_) => "route", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button",
         }
     }
     pub fn label(&self) -> String {
@@ -119,6 +124,7 @@ impl Action {
             Action::Shop { npc, .. } => format!("shop at npc {npc}"),
             Action::Bank { obj, .. } => format!("bank: withdraw {obj}"),
             Action::BankOps { ops, .. } => format!("bank: {ops:?}"),
+            Action::Button { com, .. } => format!("button {com}"),
         }
     }
 }
@@ -242,7 +248,7 @@ impl Exec {
         let s = match a {
             Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
-            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } => *timeout,
+            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -413,6 +419,14 @@ impl Exec {
                             None => return self.fail(format!("use {obj}: not in inventory")),
                         }
                     }
+                    Status::Running
+                }
+            }
+            Action::Button { com, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("button {com}: timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) { out.if_button(*com); self.st.last_send = Some(now); }
                     Status::Running
                 }
             }

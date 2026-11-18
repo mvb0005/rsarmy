@@ -8,7 +8,7 @@ change or upstream sync; never hand-edit the output. Hand-verified notes belong 
 
 Usage: gen-guides.py [--content PATH] [--out docs/guides]
 """
-import argparse, collections, math, os, re, subprocess, sys
+import json, argparse, collections, math, os, re, subprocess, sys
 
 # ---------------------------------------------------------------- content loading
 def find_content():
@@ -272,6 +272,22 @@ def new_lines_by_stage(stages):
         out.append((cond, fresh))
     return out
 
+def norm(s):
+    """The quester's journal normal form (bots/crates/swarm/src/quest.rs `norm`): tags off, lowercase, runs of
+    anything but letters/digits → one space."""
+    return re.sub(r'[^a-z0-9]+', ' ', re.sub(r'@\w{3}@', '', s).lower()).strip()
+
+def journal_frags(line):
+    """A journal line as the fragments around its interpolations (`<tostring($n)>`): all must appear, in order."""
+    return [f for f in (norm(p) for p in re.split(r'<[^>]*>', line)) if len(f) >= 4]
+
+def pack_ids(content, pack):
+    out = {}
+    for line in open(os.path.join(content, 'pack', pack + '.pack')):
+        k, _, v = line.rstrip('\n').partition('=')
+        if k.isdigit(): out[v] = int(k)
+    return out
+
 def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
     qdir, jpath = quest_dir_for(c, comp) if not qdir_override else (qdir_override, None)
     files = c.under(qdir) if qdir else []
@@ -386,7 +402,10 @@ def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
                 prereqs=other_q, rewards=[r for r in dict.fromkeys(rewards) if 'xp' in r],
                 start=(c.place(pts[0][1], pts[0][2]) if pts else '?'),
                 how=(' '.join(new_lines_by_stage(stages)[0][1])[:220] if stages else ''),
-                f2p=(c.is_f2p(pts[0][1], pts[0][2]) if pts else None))
+                f2p=(c.is_f2p(pts[0][1], pts[0][2]) if pts else None),
+                var=var, done=done, journal=[{'cond': cond, 'frags': [journal_frags(l) for l in lines]}
+                                             for cond, lines in new_lines_by_stage(stages)],
+                npcs={n: [list(p) for p in c.spawns['NPC'].get(n, [])[:4]] for n in npcs})
     return slug, '\n'.join(out) + '\n', meta
 
 # ---------------------------------------------------------------- skills
@@ -565,6 +584,16 @@ def main():
         idx.append(f'| [{m["title"]}](quests/{m["comp"]}.md) | {m["qp"]} | {md_escape(m["how"])} | '
                    f'{", ".join(m["reqs"])} | {", ".join(m["prereqs"])} | {"; ".join(m["rewards"])} |')
     open(f'{outdir}/README.md', 'w').write('\n'.join(idx) + '\n')
+    # machine-readable: the quester's stage detection (bots/crates/swarm/src/quest.rs)
+    ifs = pack_ids(content, 'interface'); npc_ids = pack_ids(content, 'npc')
+    qdata = {'content': sha, 'journal_coms': [ifs[f'questjournal_scroll:qj{i}'] for i in range(1, 200) if f'questjournal_scroll:qj{i}' in ifs],
+             'quests': {m['comp']: {'title': m['title'], 'com': ifs.get(f'questlist:{m["comp"]}'), 'var': m['var'], 'done': m['done'],
+                                    'qp': m['qp'], 'stages': m['journal'],
+                                    'npcs': {n: {'id': npc_ids.get(n), 'spawns': sp} for n, sp in m['npcs'].items()}}
+                        for m in metas if ifs.get(f'questlist:{m["comp"]}') is not None}}
+    dpath = os.path.normpath(os.path.join(here, '../data/quests.json'))
+    os.makedirs(os.path.dirname(dpath), exist_ok=True)
+    json.dump(qdata, open(dpath, 'w'), indent=1, sort_keys=True)
     print(f'{len(metas)} quests, {len(skills)} skills -> {outdir}')
 
 if __name__ == '__main__':

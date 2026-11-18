@@ -1,0 +1,108 @@
+//! Generic quester test bot: one account runs one quest with `swarm::quest` (quest-list colour + journal → stage →
+//! step) over the executor. LOCAL ENGINE ONLY with setup cheats (`--tele`, `--cheats`); it refuses them against the
+//! cluster's world port.
+//!   questbot --port 53594 --web-port 18888 --user qtest1 --quest romeojuliet [--probe] [--tele L,X,Z] [--cheats "a|b"]
+//! `--probe` reads the quest list and the journal once, prints the stage and the next step, and logs out.
+use anyhow::{Context, Result};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use swarm::exec::{Exec, Status};
+use swarm::net::{self, Endpoint, Session};
+use swarm::quest::{self, Plan};
+use swarm::routes;
+use swarm::world::World;
+use tokio::io::AsyncReadExt;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53594u16, 18888u16, format!("{root}/keys/login-rsa.json"));
+    let (mut user, mut qid, mut probe, mut tele, mut cheats) = ("qtest1".to_string(), "romeojuliet".to_string(), false, None::<Vec<i32>>, vec![]);
+    let mut it = std::env::args().skip(1);
+    while let Some(k) = it.next() {
+        if k == "--probe" { probe = true; continue; }
+        let mut v = || it.next().with_context(|| format!("{k} needs a value"));
+        match k.as_str() {
+            "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
+            "--quest" => qid = v()?,
+            "--tele" => tele = Some(v()?.split(',').map(|x| x.trim().parse::<i32>()).collect::<Result<Vec<_>, _>>()?),
+            "--cheats" => cheats = v()?.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
+            _ => anyhow::bail!("unknown arg {k}"),
+        }
+    }
+    anyhow::ensure!(port != 43594 || (tele.is_none() && cheats.is_empty()), "refusing setup cheats against the cluster's world port (43594)");
+    if let Some(t) = &tele { cheats.insert(0, format!("tele {},{},{},{},{}", t[0], t[1] >> 6, t[2] >> 6, t[1] & 63, t[2] & 63)); }
+    let q = quest::quest(&qid).with_context(|| format!("no quest spec {qid} (swarm::quest::QUESTS)"))?;
+    let db = quest::db().context("no bots/data/quests.json")?;
+    let rpath = format!("{root}/data/routes.json");
+    let fpath = format!("{root}/data/fleet-routes.json");
+    let mut rt = routes::load(&rpath)?; rt.extend(routes::load(&fpath)?);
+    let mut ap = routes::load_approach(&rpath)?; ap.extend(routes::load_approach(&fpath)?);
+    let rt = Arc::new(rt);
+    let mut exec = Exec::new(rt.clone(), Arc::new(ap));
+
+    let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    let (stream, enc, dec) = net::connect(&ep, &user, "rsarmy-rc").await?;
+    let mut ss = Session::new(stream, enc, dec);
+    let mut w = World::default();
+    let mut rbuf = vec![0u8; 32768];
+    let mut keepalive = tokio::time::interval(Duration::from_secs(2));
+    let t0 = Instant::now();
+    let (mut ci, mut next_cheat) = (0usize, Instant::now() + Duration::from_secs(3));
+    let mut settle: Option<Instant> = None;
+    let mut run = quest::Run::new(q);
+    let mut last_stage = None;
+    let mut next_status = Instant::now() + Duration::from_secs(10);
+    loop {
+        tokio::select! {
+            _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
+            r = ss.stream.read(&mut rbuf) => {
+                let n = r?; anyhow::ensure!(n > 0, "server closed the connection");
+                ss.frames.push(&rbuf[..n]);
+                while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); }
+            }
+        }
+        anyhow::ensure!(t0.elapsed() < Duration::from_secs(3600), "timed out");
+        if w.pos().is_none() { continue; }
+        if ci < cheats.len() {
+            if Instant::now() >= next_cheat { println!("{user}: ::{}", cheats[ci]); ss.out.cheat(&cheats[ci]); ci += 1; next_cheat = Instant::now() + Duration::from_millis(700); ss.flush().await?; }
+            continue;
+        }
+        if *settle.get_or_insert_with(|| Instant::now() + Duration::from_secs(2)) > Instant::now() { continue; }
+        if Instant::now() >= next_status {
+            next_status = Instant::now() + Duration::from_secs(10);
+            println!("{user}: {:?} tut={} colours={} quest_com={:?} exec={}", w.pos(), w.tutorial, w.if_colours.len(),
+                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe());
+        }
+        let before = ss.out.buf.len();
+        if exec.busy() {
+            if let Status::Failed(e) = exec.tick(&w, &mut ss.out) { println!("{user}: action failed: {e} at {:?}", w.pos()); }
+        } else if w.region() == swarm::world::Region::TutorialIsland {
+            // fleet.rs's tutorial: accept the design, talk to the guide until we're off the island
+            exec.set(vec![swarm::exec::Action::AcceptDesign, swarm::exec::Action::OpNpc { op: 1, ntype: swarm::ids::NPC_GUIDE,
+                until: swarm::exec::Cond::NotRegion(swarm::world::Region::TutorialIsland), timeout: 30 }]);
+            exec.tick(&w, &mut ss.out);
+        } else {
+            match quest::plan(&mut run, &w, &rt) {
+                Plan::Wait => {}
+                Plan::Done => { println!("{user}: {} COMPLETE ({} s)", q.id, t0.elapsed().as_secs()); break; }
+                Plan::Stuck(e) => { println!("{user}: STUCK at stage {:?} {:?}: {e}", run.stage, w.pos()); break; }
+                Plan::Act(v) => {
+                    let reading = matches!(v.as_slice(), [swarm::exec::Action::Button { .. }]);
+                    if !reading && run.stage != last_stage {
+                        println!("{user}: stage {:?} ({}) at {:?} → {:?}", run.stage,
+                            run.stage.and_then(|s| db.quests[q.id].stages.get(s)).map(|s| s.cond.as_str()).unwrap_or("?"), w.pos(), run.last);
+                        last_stage = run.stage;
+                    }
+                    if probe && !reading { println!("{user}: probe: next {} actions: {:?}", v.len(), v.iter().map(|a| a.label()).collect::<Vec<_>>()); break; }
+                    exec.set(v);
+                    exec.tick(&w, &mut ss.out);
+                }
+            }
+        }
+        if ss.out.buf.len() > before { ss.flush().await?; }
+    }
+    ss.out.logout(); ss.flush().await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    Ok(())
+}
