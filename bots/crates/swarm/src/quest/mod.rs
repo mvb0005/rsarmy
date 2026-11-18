@@ -113,11 +113,22 @@ pub enum Do {
     UseOnNpc { obj: u16, npc: u16, at: (u8, i32, i32), gives: u16 },
     // added for cook: op `op` on loc `loc` (pick wheat) until we hold `gives`; locs we can't see may be picked
     // (gone for a while), so each think tries the next of `at`
-    OpLoc { loc: u16, op: u8, at: &'static [(u8, i32, i32)], gives: u16 },
+    OpLocAny { loc: u16, op: u8, at: &'static [(u8, i32, i32)], gives: u16 },
     // added for cook: a fixed chain of loc interactions, each at its own place (grain in the hopper, the lever,
     // the flour bin). Every link's travel is planned up front: fine for --teleport and webwalk Travel, which plan at
     // run time; `go()` on the route graph plans from where we stand now.
     Chain(&'static [Link]),
+    // added for hetty: generic loc/shop/bank/combat steps
+    /// op a loc (`op` 1-5) at `at`; done when we hold `gets`, or (None) once the chat it opens is clicked through
+    OpLoc { loc: u16, op: u8, at: (u8, i32, i32), gets: Option<u16> },
+    /// use a held `obj` on a loc (cook on a range): done when `obj` is used up
+    UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32) },
+    /// withdraw all of `obj` from a bank booth (id, x, z) on level 0
+    Withdraw { obj: u16, booth: (u16, i32, i32) },
+    /// buy one `obj` from `npc`'s shop (op3 Trade) at shop slot `slot`
+    Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
+    /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
+    Kill { npc: u16, at: (u8, i32, i32), drop: u16 },
     Done,
 }
 
@@ -147,8 +158,9 @@ pub struct Quest {
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
 pub mod romeojuliet;
 pub mod cook;
+pub mod hetty;
 pub mod runemysteries;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST, cook::QUEST];
+pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST, cook::QUEST, hetty::QUEST];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
@@ -220,7 +232,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             Plan::Act(v)
         }
         // added for cook
-        Do::OpLoc { loc, op, at, gives } => {
+        Do::OpLocAny { loc, op, at, gives } => {
             let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
             let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
             v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Has(gives), timeout: 15, resend: 4 });
@@ -241,8 +253,43 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             }
             Plan::Act(v)
         }
+        // added for hetty
+        Do::OpLoc { loc, op, at, gets } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            let until = gets.map(Cond::Has).unwrap_or(Cond::ChatOpen);
+            v.push(Action::OpLoc { op, id: loc, x: at.1, z: at.2, until, timeout: 30, resend: 5 });
+            if gets.is_none() { v.push(Action::Dialog { choices: vec![], until: Cond::Lacks(u16::MAX), timeout: 60 }); }
+            Plan::Act(v)
+        }
+        Do::UseOnLoc { obj, loc, at } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
+            v.push(Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: Cond::CountBelow(obj, w.inv.count(obj).max(1)), timeout: 30 });
+            Plan::Act(v)
+        }
+        Do::Withdraw { obj, booth } => {
+            if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", q.title)); }
+            let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Plan::Stuck(format!("{}: no way to the bank", q.title)) };
+            v.push(Action::Bank { booth, obj, until: Cond::Has(obj), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::Buy { npc, at, obj, slot } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", q.title)) };
+            v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::Kill { npc, at, drop } => {
+            if let Some((x, z, _, _)) = w.nearest_obj(&[drop]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
+                return Plan::Act(vec![Action::TakeObj { x, z, obj: drop, timeout: 30 }]);
+            }
+            let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
+            Plan::Act(v)
+        }
     }
 }
+
+/// a kill's drop lands on the npc's tile: picked up within this many tiles (added for hetty)
+const KILL_LOOT_R: i32 = 12;
 
 /// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
 /// `Action::Travel(Goal::near(level, x, z, r))` (webwalk), or a `::tele` in teleport test mode.

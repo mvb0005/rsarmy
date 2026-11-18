@@ -30,6 +30,8 @@ pub enum Cond {
     CountBelow(u16, u32),
     /// this component's text arrived after frame f (a quest journal opened by this action)
     TextAfter(u16, u64),
+    /// a ground stack of this obj is visible within r tiles (a kill's drop: quest Do::Kill)
+    ObjNear(u16, i32),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -51,6 +53,7 @@ impl Cond {
             Cond::ChatOpen => w.chat.is_some(),
             Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
             Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
+            Cond::ObjNear(o, r) => w.nearest_obj(&[*o]).is_some_and(|(x, z, _, _)| w.dist(x, z) <= *r),
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }

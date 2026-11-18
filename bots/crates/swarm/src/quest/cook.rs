@@ -47,7 +47,7 @@ fn step(stage: usize, w: &World) -> Do {
         1 if !w.has(MILK) && !w.has(BUCKET) => Do::Take { obj: BUCKET, spots: BUCKET_SPOTS },
         1 if !w.has(MILK) => Do::UseOnNpc { obj: BUCKET, npc: COW, at: AT_COWS, gives: MILK },
         1 if !w.has(POT) => Do::Take { obj: POT, spots: POT_SPOTS },
-        1 if !w.has(GRAIN) => Do::OpLoc { loc: WHEAT, op: 2, at: WHEAT_AT, gives: GRAIN },
+        1 if !w.has(GRAIN) => Do::OpLocAny { loc: WHEAT, op: 2, at: WHEAT_AT, gives: GRAIN },
         1 => Do::Chain(MILL),
         _ => Do::Done,
     }
@@ -72,7 +72,7 @@ mod tests {
         assert!(matches!(step(1, &with(&[BUCKET, POT, EGG])), Do::UseOnNpc { obj: BUCKET, npc: COW, gives: MILK, .. }));
         assert!(matches!(step(1, &with(&[POT, EGG])), Do::Take { obj: BUCKET, .. }), "lost the bucket");
         assert!(matches!(step(1, &with(&[MILK, EGG])), Do::Take { obj: POT, .. }), "lost the pot");
-        assert!(matches!(step(1, &with(&[MILK, EGG, POT])), Do::OpLoc { loc: WHEAT, gives: GRAIN, .. }));
+        assert!(matches!(step(1, &with(&[MILK, EGG, POT])), Do::OpLocAny { loc: WHEAT, gives: GRAIN, .. }));
         assert_eq!(step(1, &with(&[MILK, EGG, POT, GRAIN])), Do::Chain(MILL));
         assert!(matches!(step(1, &with(&[MILK, EGG, FLOUR])), Do::Talk { npc: COOK, choices: [], .. }));
         assert_eq!(step(2, &with(&[])), Do::Done);
