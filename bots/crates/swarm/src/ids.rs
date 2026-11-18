@@ -52,7 +52,9 @@ pub const COM_TRADEMAIN_OTHERINV: u16 = 3416;
 pub const COM_TRADEMAIN_ACCEPT: u16 = 3420;
 pub const COM_TRADECONFIRM_ACCEPT: u16 = 3546;
 /// (chat interface id, option component ids) for p_choiceN / @multiN
-pub const MULTI: [(u16, &[u16]); 3] = [(2459, &[2461, 2462]), (2469, &[2471, 2472, 2473]), (2480, &[2482, 2483, 2484, 2485])];
+/// multiN chat interfaces → their option components (pack/interface.pack: multiN:com_1..N). multi5 (2492) added
+/// 2026-11-18: Aggie's p_choice5 read as no menu, so a Dialog "continued" into her dye branch.
+pub const MULTI: [(u16, &[u16]); 4] = [(2459, &[2461, 2462]), (2469, &[2471, 2472, 2473]), (2480, &[2482, 2483, 2484, 2485]), (2492, &[2494, 2495, 2496, 2497, 2498])];
 // stats
 pub const STAT_MINING: u8 = 14;
 pub const STAT_RUNECRAFT: u8 = 20;

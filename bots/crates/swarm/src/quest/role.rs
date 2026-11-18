@@ -25,13 +25,15 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "demon"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "demon"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
 /// 2026-11-18)
 fn cap(id: &str) -> Option<usize> { match id { "imp" => Some(2), _ => None } }
 const MAX_STAGE: Duration = Duration::from_secs(45 * 60);
+/// a stage that is a long hunt by design: Imp Catcher's four beads (5/128 a kill each, ~53 kills expected, imps teleport)
+fn max_stage(id: &str) -> Duration { match id { "imp" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
 
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -90,6 +92,10 @@ pub fn active(name: &str) -> bool {
 /// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
 pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
     if !active(name) { return None; }
+    // stranded in one of Draynor Manor's closed pockets (closet, hidden room, oil room: quest/haunted.rs escape) while on
+    // another quest: every trip from there fails, so out first. Ernest's own step handles them itself.
+    let on_ernest = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted");
+    if !on_ernest { if let Some(v) = super::haunted::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     let mut bots = BOTS.lock().unwrap();
     // how many other Steels are on each quest right now (cap)
@@ -128,8 +134,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     }
                     _ => {}
                 }
-                if b.stage.is_some_and(|(_, t)| t.elapsed() > MAX_STAGE) {
-                    give_up(name, b, id, &format!("stage {:?} for {} min", st, MAX_STAGE.as_secs() / 60));
+                if b.stage.is_some_and(|(_, t)| t.elapsed() > max_stage(id)) {
+                    give_up(name, b, id, &format!("stage {:?} for {} min", st, max_stage(id).as_secs() / 60));
                     continue;
                 }
                 return Some(v);

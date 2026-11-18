@@ -136,6 +136,12 @@ pub enum Do {
     Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
     /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
     Kill { npc: u16, at: (u8, i32, i32), drop: u16 },
+    // added for imp: like Kill, but any of `drops` ends the hunt and is looted (imps drop one random bead: a hunter
+    // after the black one used to walk past a red one)
+    KillAny { npc: u16, at: (u8, i32, i32), drops: &'static [u16] },
+    // added for hunt: attack `npc` until none is within `r` of `at` (no drop to wait for: the Falador gardener who
+    // stops the Pirate's Treasure dig)
+    Clear { npc: u16, at: (u8, i32, i32), r: i32 },
     // added for sheep: use a held item on the nearest npc of a type found near `at` (shears on a sheep), one use
     UseOnNpcOnce { npc: u16, obj: u16, at: (u8, i32, i32), r: i32 },
     // added for sheep: use a held item on a loc at `loc` (level, x, z), standing within 1 of `stand` (wool on a
@@ -153,6 +159,8 @@ pub enum Do {
     UseOnHeld { obj: u16, onto: u16, done: Done },
     /// wear/wield an inventory item (e.g. ghostspeak amulet) before a dialogue step
     Wear { obj: u16 },
+    // added for hunt: op1 a held item (read a message, dig with a spade), standing within `r` of `at` first if given
+    OpHeld { obj: u16, at: Option<(u8, i32, i32)>, r: i32, done: Done },
     /// wait until `done` (or timeout)
     Wait { done: Done, timeout: u64 },
     // added for haunted
@@ -171,13 +179,17 @@ pub enum Link {
     UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32), until: Until },
     /// op `op` on the loc at `at`
     OpLoc { loc: u16, op: u8, at: (u8, i32, i32), until: Until },
+    /// talk to the npc near `at` and click through (added for hunt: Luthas before and after the crate)
+    Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
 }
 
 // added for cook: what completes a link
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Until { Has(u16), Lacks(u16), Msg(&'static str) }
+pub enum Until { Has(u16), Lacks(u16), Msg(&'static str),
+    /// fewer than n of obj held (added for hunt: pack bananas into the crate until one is left)
+    CountBelow(u16, u32) }
 impl Until {
-    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m) } }
+    fn cond(self) -> Cond { match self { Until::Has(o) => Cond::Has(o), Until::Lacks(o) => Cond::Lacks(o), Until::Msg(m) => Cond::Msg(m), Until::CountBelow(o, n) => Cond::CountBelow(o, n) } }
 }
 
 // added for haunted
@@ -185,10 +197,12 @@ impl Until {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// a chat opens (a search that talks: `~chatplayer`): `Do::Locs` then clicks it through
-    Chat }
+    Chat,
+    /// this main interface opens (added for hunt: the pirate message scroll, 1136)
+    MainIf(u16) }
 impl Done {
     pub fn cond(self) -> Cond {
-        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen }
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i) }
     }
 }
 
@@ -217,6 +231,8 @@ pub mod priest;
 pub mod druid;
 pub mod vampire;
 pub mod imp;
+pub mod hunt;
+pub mod prince;
 pub mod demon;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
@@ -230,6 +246,8 @@ pub const QUESTS: &[Quest] = &[
     druid::QUEST,
     vampire::QUEST,
     imp::QUEST,
+    hunt::QUEST,
+    prince::QUEST,
     demon::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
@@ -281,7 +299,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let keep = keep_items(run.quest.id);
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
-        if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
+        // the random event strange box can't be banked (or dropped): depositing it looped forever (qernest1, 2026-11-18)
+        if !keep.contains(obj) && !extra.contains(obj) && *obj != crate::events::OBJ_STRANGE_BOX { extra.push(*obj); }
     }
     if !extra.is_empty() {
         let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
@@ -317,9 +336,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::Take { obj, spots } => {
             // a visible stack at a known spot first, else wait at the first spot for the respawn
             if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
-                let Some(mut v) = go(run, w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
-                v.extend(take(w, x, z, obj));
-                return Plan::Act(v);
+                return Plan::Act(take(run, w, (0, x, z), obj));
             }
             let (x, z) = spots[0];
             let Some(mut v) = go(run, w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
@@ -336,21 +353,28 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::OpLocAny { loc, op, at, gives } => {
             let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
             let Some(mut v) = go(run, w, rt, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", q.title)) };
-            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Has(gives), timeout: 15, resend: 4 });
+            // one more (a slot fills), not "holds one": picking banana after banana (added for hunt)
+            let free = w.free_slots();
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::All(vec![Cond::Has(gives), Cond::FreeAtMost(free.saturating_sub(1))]), timeout: 15, resend: 4 });
             Plan::Act(v)
         }
         // added for cook
         Do::Chain(links) => {
             let mut v = vec![];
             for l in links {
-                let (at, a) = match *l {
-                    Link::UseOnLoc { obj, loc, at, until } => (at, Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 }),
-                    Link::OpLoc { loc, op, at, until } => (at, Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }),
+                let (at, r, acts) = match *l {
+                    // one use per resend (6 s): packing ten bananas needs more than 20 s
+                    Link::UseOnLoc { obj, loc, at, until } => (at, 3, vec![Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 + 8 * w.inv.count(obj) as u64 }]),
+                    Link::OpLoc { loc, op, at, until } => (at, 3, vec![Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }]),
+                    Link::Talk { npc, at, choices } => (at, TALK_R, vec![
+                        Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
+                        Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
+                    ]),
                 };
-                let Some(g) = go(run, w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
+                let Some(g) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
                 // later links: `go` saw where we stand now, not where the previous link leaves us
-                if v.is_empty() || !g.is_empty() { v.extend(g); } else if run.teleport { v.push(tele(at, 3)); }
-                v.push(a);
+                if v.is_empty() || !g.is_empty() { v.extend(g); } else if run.teleport { v.push(tele(at, r)); }
+                v.extend(acts);
             }
             Plan::Act(v)
         }
@@ -383,9 +407,15 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
             Plan::Act(v)
         }
+        // added for hunt
+        Do::Clear { npc, at, r } => {
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::NpcGone(npc, at.1, at.2, r), timeout: 120 });
+            Plan::Act(v)
+        }
         Do::Kill { npc, at, drop } => {
             if let Some((x, z, _, _)) = w.nearest_obj(&[drop]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
-                return Plan::Act(take(w, x, z, drop));
+                return Plan::Act(take(run, w, (w.pos().map(|p| p.2).unwrap_or(0), x, z), drop));
             }
             let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
             // one target for the whole fight (by index): OpNpc re-clicked the *nearest* of the type every 5 s while we
@@ -395,7 +425,17 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             let Some(t) = w.npcs.list.iter().filter(|n| n.ntype == npc).min_by_key(|n| w.dist(n.x, n.z)) else {
                 return Plan::Act(vec![Action::Wait { until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R)]), timeout: 5 }]);
             };
-            v.push(Action::OpNpcId { op: 2, nid: t.nid, until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R), Cond::NpcGone(t.nid)]), timeout: 90 });
+            v.push(Action::OpNpcId { op: 2, nid: t.nid, until: Cond::Any(vec![Cond::ObjNear(drop, KILL_LOOT_R), Cond::NpcIdGone(t.nid)]), timeout: 90 });
+            Plan::Act(v)
+        }
+        // added for imp
+        Do::KillAny { npc, at, drops } => {
+            if let Some((x, z, o, _)) = w.nearest_obj(drops).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
+                return Plan::Act(take(run, w, (w.pos().map(|p| p.2).unwrap_or(0), x, z), o));
+            }
+            let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
+            let until = Cond::Any(drops.iter().map(|d| Cond::ObjNear(*d, KILL_LOOT_R)).collect());
+            v.push(Action::OpNpc { op: 2, ntype: npc, until, timeout: 90 });
             Plan::Act(v)
         }
         // added for sheep
@@ -416,12 +456,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         // added for haunted
         Do::TakeAt { obj, at } => {
-            // onto the item (≤ 1): a spawn behind an npc in a 1-tile corridor (the closet skeleton) is "I can't reach that!"
-            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to {obj} at {at:?}", q.title)) };
-            if !v.is_empty() { return Plan::Act(v); }
-            if w.objs.get(&(at.1, at.2)).is_some_and(|s| s.iter().any(|(o, _)| *o == obj)) { v.push(Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 }); }
-            else { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
-            Plan::Act(v)
+            // to where the server lets us take it (`obj_reach`: its tile or a wall-free side), then take it or wait
+            // there for the respawn. Within 1 isn't enough: a spawn behind an npc in a 1-tile corridor (the closet
+            // skeleton), or behind a wall (Ernest's poison)
+            if !reaches_obj(w, at) {
+                return Plan::Act(vec![if run.teleport { tele(at, 1) } else { Action::Travel(obj_reach(at.0, at.1, at.2)) }]);
+            }
+            if w.objs.get(&(at.1, at.2)).is_some_and(|s| s.iter().any(|(o, _)| *o == obj)) { Plan::Act(vec![Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 }]) }
+            else { Plan::Act(vec![Action::Wait { until: Cond::Has(obj), timeout: 5 }]) }
         }
         Do::UseOnLocAt { obj, loc, x, z, at, r, done } => {
             let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", q.title)) };
@@ -430,6 +472,12 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        // added for hunt
+        Do::OpHeld { obj, at, r, done } => {
+            let mut v = match at { Some(a) => { let Some(v) = go(run, w, rt, a, r) else { return Plan::Stuck(format!("{}: no way to {a:?}", q.title)) }; v } None => vec![] };
+            v.push(Action::OpHeld { obj, until: done.cond(), timeout: 20 });
+            Plan::Act(v)
+        }
         Do::Wait { done, timeout } => Plan::Act(vec![Action::Wait { until: done.cond(), timeout }]),
         Do::Locs { at, r, steps } => {
             let Some(mut v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", q.title)) };
@@ -446,9 +494,10 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
+        "prince" => prince::KEEP,
         "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
-        "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN],
+        "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN, crate::ids::COINS], // coins: the store bucket
         "hetty" => &[hetty::RATS_TAIL, hetty::ONION, hetty::RAW_BEEF, hetty::COOKED_MEAT, hetty::BURNT_MEAT, hetty::EYE_OF_NEWT, hetty::COINS],
         "sheep" => &[sheep::SHEARS, sheep::WOOL, sheep::BALL, crate::ids::COINS], // coins: shears from the general store
         "haunted" => &[haunted::GAUGE, haunted::FOOD, haunted::POISON, haunted::POISONED, haunted::KEY, haunted::TUBE, haunted::OIL, haunted::SPADE],
@@ -464,6 +513,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
             druid::ENCHANTED_BEAR_MEAT,
             druid::ENCHANTED_CHICKEN,
         ],
+        "hunt" => &[hunt::RUM, hunt::CHEST_KEY, hunt::MESSAGE, hunt::SPADE, hunt::BANANA, crate::ids::COINS],
         "demon" => demon::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
@@ -479,13 +529,33 @@ const TALK_R: i32 = 1;
 /// A stack on a tile nobody can stand on (shears on Fred's table, the egg in the coop) is reached from next to it
 /// (Player.inOperableDistance: reachedEntity || reachedObj); walking onto that tile timed out every time (Steels on
 /// sheep and cook, 2026-11-18). So: onto a walkable tile, else beside it.
-fn take(w: &World, x: i32, z: i32, obj: u16) -> Vec<Action> {
-    let level = w.pos().map(|p| p.2).unwrap_or(0);
-    let standable = crate::webwalk::graph().is_none_or(|g| g.map.standable(x, z, level));
+///
+/// The exact rule (engine Player.inOperableDistance for an obj: reachedEntity || reachedObj): its own tile, or a tile
+/// N/E/S/W of it with no wall between (rectangle-exclusive reach, shape -2). Travel goes to that, not to "near": Ernest's
+/// poison (3097,3366) sits in a walled corner whose room has one door, and `Goal::near(r=1)` accepted 3098,3367 across
+/// the wall; the server can't path a move click through a closed door, so it was "I can't reach that!" forever (Mae,
+/// Zed, 2026-11-18).
+pub fn obj_reach(level: u8, x: i32, z: i32) -> crate::webwalk::render::Goal {
+    crate::webwalk::render::Goal::Loc { level, x, z, w: 1, h: 1, angle: 0, shape: -2, block_access: 0 }
+}
+
+/// Can we take the stack at `at` from where we stand (see `obj_reach`)? No map data: within 1.
+pub fn reaches_obj(w: &World, at: (u8, i32, i32)) -> bool {
+    let Some((px, pz, pl)) = w.pos() else { return false };
+    if pl != at.0 { return false; }
+    if (px, pz) == (at.1, at.2) { return true; }
+    match crate::webwalk::graph() {
+        Some(g) => obj_reach(at.0, at.1, at.2).reached(g, pl, px, pz),
+        None => w.dist(at.1, at.2) <= 1,
+    }
+}
+
+fn take(run: &Run, w: &World, at: (u8, i32, i32), obj: u16) -> Vec<Action> {
     let mut v = vec![];
-    if standable { if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); } }
-    else if w.dist(x, z) > 1 { v.push(Action::WalkNear(x, z, 1)); }
-    v.push(Action::TakeObj { x, z, obj, timeout: 30 });
+    if !reaches_obj(w, at) {
+        v.push(if run.teleport { tele(at, 1) } else { Action::Travel(obj_reach(at.0, at.1, at.2)) });
+    }
+    v.push(Action::TakeObj { x: at.1, z: at.2, obj, timeout: 30 });
     v
 }
 
@@ -556,13 +626,14 @@ mod tests {
     }
 
     #[test]
-    fn take_walks_onto_the_tile_first() {
+    fn take_travels_to_reach_first() {
+        let run = Run::new(quest("cook").unwrap());
         let mut w = World::default();
         w.me.pos = Some((3253, 3280, 0));
-        let v = take(&w, 3252, 3278, 2132);
-        assert!(matches!(v.as_slice(), [Action::WalkTo(3252, 3278), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
+        let v = take(&run, &w, (0, 3252, 3278), 2132);
+        assert!(matches!(v.as_slice(), [Action::Travel(_), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
-        assert!(matches!(take(&w, 3252, 3278, 2132).as_slice(), [Action::TakeObj { .. }]));
+        assert!(matches!(take(&run, &w, (0, 3252, 3278), 2132).as_slice(), [Action::TakeObj { .. }]));
     }
 
     #[test]
@@ -576,6 +647,23 @@ mod tests {
         }
         let q = &db().unwrap().quests["cook"];
         assert!(is_complete(q, q.stages.len() - 1) && !is_complete(q, 0));
+    }
+
+    #[test]
+    fn obj_reach_is_the_engines() {
+        // Ernest's poison (3097,3366) in Draynor Manor: an L wall corner on its west and north edges, a wall north of
+        // 3098,3366. 3098,3367 is within 1 (what the old "near" goal accepted) but across the wall.
+        let Some(g) = crate::webwalk::graph() else { return }; // no map data (scripts/gen-webwalk.sh)
+        let goal = obj_reach(0, 3097, 3366);
+        assert!(!goal.reached(g, 0, 3098, 3367), "across the wall");
+        assert!(goal.reached(g, 0, 3098, 3366), "east side, no wall between");
+        assert!(!goal.reached(g, 0, 3098, 3365), "diagonal never reaches");
+        // Cook's Assistant's bucket (3225,3294): Ada, Bo, Ned stood at 3224,3294 with "I can't reach that!"
+        let bucket = obj_reach(0, 3225, 3294);
+        println!("bucket from 3224,3294: {}", bucket.reached(g, 0, 3224, 3294));
+        for (x, z) in [(3225, 3294), (3226, 3294), (3225, 3295), (3225, 3293)] { println!("  from {x},{z}: {}  flags {:#x}", bucket.reached(g, 0, x, z), g.map.get(x, z, 0)); }
+        println!("  3224,3294 flags {:#x}", g.map.get(3224, 3294, 0));
+        assert!(!bucket.reached(g, 0, 3224, 3294), "the Steels' tile is across a wall");
     }
 
     #[test]

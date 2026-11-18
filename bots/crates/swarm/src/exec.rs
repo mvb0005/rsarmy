@@ -33,8 +33,10 @@ pub enum Cond {
     TextAfter(u16, u64),
     /// a ground stack of this obj is visible within r tiles (a kill's drop: quest Do::Kill)
     ObjNear(u16, i32),
+    /// no npc of this type within r of (x, z) (killed, or wandered off)
+    NpcGone(u16, i32, i32, i32),
     /// the npc with this index is gone from view (killed, or wandered off)
-    NpcGone(u16),
+    NpcIdGone(u16),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -58,7 +60,8 @@ impl Cond {
             Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
             Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
             Cond::ObjNear(o, r) => w.nearest_obj(&[*o]).is_some_and(|(x, z, _, _)| w.dist(x, z) <= *r),
-            Cond::NpcGone(nid) => !w.npcs.list.iter().any(|n| n.nid == *nid),
+            Cond::NpcGone(t, x, z, r) => !w.npcs.list.iter().any(|n| n.ntype == *t && (n.x - x).abs().max((n.z - z).abs()) <= *r),
+            Cond::NpcIdGone(nid) => !w.npcs.list.iter().any(|n| n.nid == *nid),
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }
@@ -103,6 +106,8 @@ pub enum Action {
     UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
     /// use held `obj` on held `onto` (OPHELDU: poison on fish food); resent every 3 s until `until`
     UseOnHeld { obj: u16, onto: u16, until: Cond, timeout: u64 },
+    /// op1 a held item (OPHELD1: read, dig); resent every 3 s until `until`
+    OpHeld { obj: u16, until: Cond, timeout: u64 },
     /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
     Wield { obj: u16, until: Cond, timeout: u64 },
 }
@@ -126,7 +131,7 @@ impl Action {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield",
         }
     }
@@ -153,6 +158,7 @@ impl Action {
             Action::Button { com, .. } => format!("button {com}"),
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
+            Action::OpHeld { obj, .. } => format!("op1 held {obj}"),
             Action::Wield { obj, .. } => format!("wield {obj}"),
         }
     }
@@ -207,6 +213,8 @@ pub struct Exec {
     dones_np: u32,
     /// the bot's name (travel logs)
     pub name: String,
+    /// attack targets the server refused ("Someone else is fighting that."): nid → when, avoided for `SHUN_FOR`
+    shunned: Vec<(u16, Instant)>,
     /// Travel profile: minimum travel (the RC army) instead of the danger-averse default
     pub fast: bool,
     /// a terminal status a fast-path tick produced (the session's travel fast path): the next full think's tick
@@ -266,9 +274,34 @@ pub mod links {
     }
 }
 
+/// how long an npc someone else is fighting stays off our attack list
+const SHUN_FOR: Duration = Duration::from_secs(30);
+/// face-entity value of a player slot (rs-proto npc.rs: player slot + 32768; 0xffff = none)
+const FACE_PLAYER: u16 = 32768;
+
+/// Which npc of `ntype` to attack: one already fighting us (it faces our slot), else the nearest that isn't shunned and
+/// doesn't face another player, else the nearest that isn't shunned. None when only shunned ones are left (the caller
+/// waits for the shun to lapse or a new npc to spawn).
+/// the nearest npc of any type that is fighting us (its face is our player slot), for fighting back
+pub fn attacker_of(list: &[rs_proto::npc::Npc], me: (i32, i32), pid: Option<u16>) -> Option<&rs_proto::npc::Npc> {
+    let mine = pid.map(|p| p.wrapping_add(FACE_PLAYER))?;
+    list.iter().filter(|n| n.face == mine).min_by_key(|n| (n.x - me.0).abs().max((n.z - me.1).abs()))
+}
+
+pub fn attack_target<'a>(list: &'a [rs_proto::npc::Npc], ntype: u16, me: (i32, i32), pid: Option<u16>, shunned: &[u16]) -> Option<&'a rs_proto::npc::Npc> {
+    let d = |n: &rs_proto::npc::Npc| (n.x - me.0).abs().max((n.z - me.1).abs());
+    let mine = pid.map(|p| p.wrapping_add(FACE_PLAYER));
+    let of_type = || list.iter().filter(move |n| n.ntype == ntype);
+    if let Some(n) = of_type().filter(|n| Some(n.face) == mine).min_by_key(|n| d(n)) { return Some(n); }
+    let free = |n: &&rs_proto::npc::Npc| !shunned.contains(&n.nid);
+    let fights_other = |n: &&rs_proto::npc::Npc| n.face != 0xffff && n.face >= FACE_PLAYER && Some(n.face) != mine;
+    of_type().filter(free).filter(|n| !fights_other(n)).min_by_key(|n| d(n))
+        .or_else(|| of_type().filter(free).min_by_key(|n| d(n)))
+}
+
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false, held: None }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false, held: None, shunned: Vec::new() }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
@@ -298,7 +331,7 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::Wield { timeout, .. } => *timeout,
+            | Action::UseOnHeld { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -510,6 +543,19 @@ impl Exec {
                     Status::Running
                 }
             }
+            Action::OpHeld { obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op1 held {obj}: timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) {
+                        match w.inv.first_slot(*obj) {
+                            Some(slot) => { out.op_held1(*obj, slot); self.st.last_send = Some(now); }
+                            None => return self.fail(format!("op1 held {obj}: not held")),
+                        }
+                    }
+                    Status::Running
+                }
+            }
             Action::Wield { obj, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("wield {obj}: timed out")); }
@@ -566,8 +612,30 @@ impl Exec {
                     let looping = self.st.last_send.is_some() && w.msg_since(self.st.send_seq, "You cast out") && spot_same
                         && !w.msg_since(self.st.send_seq, "Congratulations") && !box_open
                         && self.st.prog.is_some_and(|(_, t)| now.duration_since(t) < Duration::from_secs(60));
-                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && !looping {
-                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                    // attacks (op 2) by several bots on one npc type: "Someone else is fighting that." shuns that npc for a
+                    // while and re-targets at once; "I'm already under attack!" re-picks at once (attack_target prefers the npc
+                    // fighting us). Every hunter used to pick the same nearest rat: Rex and Pip Steel, Witch's Potion, 2026-11-18.
+                    let mut resend_now = false;
+                    // "I'm already under attack!": something else (any npc type) is fighting us in a single-combat area, so
+                    // no hunted npc can be attacked until it's dead. Fight it back first (qimp1, a level-3 hunter at the
+                    // imps east of Lumbridge, re-picked imps for 60 s, 2026-11-18)
+                    let mut fight_back = false;
+                    if *op == 2 && self.st.last_send.is_some() {
+                        if w.msg_since(self.st.send_seq, "Someone else is fighting that") || w.msg_since(self.st.send_seq, "I can't reach that") {
+                            if let Some((nid, _, _)) = self.st.clicked { self.shunned.push((nid, now)); }
+                            self.st.send_seq = w.msg_seq; resend_now = true;
+                        } else if w.msg_since(self.st.send_seq, "already under attack") {
+                            self.st.send_seq = w.msg_seq; resend_now = true; fight_back = true;
+                        }
+                    }
+                    self.shunned.retain(|(_, t)| now.duration_since(*t) < SHUN_FOR);
+                    if (resend_now || (since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200))) && !looping {
+                        let shunned: Vec<u16> = self.shunned.iter().map(|(n, _)| *n).collect();
+                        let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
+                        let attacker = if fight_back { attacker_of(&w.npcs.list, me, w.pid) } else { None };
+                        let pick = if *op == 2 { attacker.or_else(|| attack_target(&w.npcs.list, *ntype, me, w.pid, &shunned)) }
+                            else { w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) };
+                        if let Some(n) = pick {
                             if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                             self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
@@ -752,6 +820,46 @@ impl Exec {
 
 /// Executor harness (audit step 2): a fake World and a real Out, no server. Each test pins one invariant the
 /// session loop relies on.
+#[cfg(test)]
+mod attack_tests {
+    use super::{attack_target, attacker_of};
+    use rs_proto::npc::Npc;
+    fn npc(nid: u16, x: i32, face: u16) -> Npc { Npc { nid, ntype: 47, x, z: 0, anim: 0, anim_n: 0, face } }
+
+    #[test]
+    fn prefers_the_npc_fighting_us() {
+        let l = [npc(1, 1, 0xffff), npc(2, 5, 32768 + 7)];
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[]).map(|n| n.nid), Some(2));
+    }
+    #[test]
+    fn skips_shunned_and_npcs_fighting_others() {
+        let l = [npc(1, 1, 32768 + 3), npc(2, 2, 0xffff), npc(3, 3, 0xffff)];
+        // 1 fights player 3: the nearest free one is 2
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[]).map(|n| n.nid), Some(2));
+        // 2 shunned: 3
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[2]).map(|n| n.nid), Some(3));
+        // every free one shunned: the busy one rather than nothing
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[2, 3]).map(|n| n.nid), Some(1));
+        // all shunned: none
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[1, 2, 3]).map(|n| n.nid), None);
+    }
+    #[test]
+    fn fights_back_any_type() {
+        // a goblin (type 48) fights us while we hunt imps: it's the one to attack back; none fighting us: nothing
+        let mut l = [npc(1, 1, 0xffff), npc(2, 4, 32768 + 7), npc(3, 2, 32768 + 9)];
+        l[1].ntype = 48;
+        assert_eq!(attacker_of(&l, (0, 0), Some(7)).map(|n| n.nid), Some(2));
+        assert!(attacker_of(&l, (0, 0), Some(5)).is_none());
+        assert!(attacker_of(&l, (0, 0), None).is_none());
+    }
+    #[test]
+    fn other_types_ignored() {
+        let mut l = [npc(1, 1, 0xffff)];
+        l[0].ntype = 48;
+        assert!(attack_target(&l, 47, (0, 0), None, &[]).is_none());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
