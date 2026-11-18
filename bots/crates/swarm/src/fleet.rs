@@ -177,12 +177,8 @@ fn site_load(s: &Shared, site: &str, except: &str) -> usize {
 /// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
 /// evenly instead of 35 bots queueing on 8 trees (2026-11-17 audit).
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
-    // a hub site (west of White Wolf Mountain) takes two boat fares to reach: not for a bot without 60 coins, unless it's
-    // out west already (2026-11-17: Diggers with 0 coins were dealt the Ardougne iron and could only hold)
-    let l = s.live.get(name);
-    let west = l.and_then(|l| l.pos).is_some_and(|p| p.0 < 2800);
-    let fare = l.is_some_and(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum::<u32>() >= 60);
-    sites().sites.iter().filter(|x| skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && (x.hub.is_none() || fare || west))
+    // (a hub site west of White Wolf Mountain takes two boat fares: a bot without them earns them first, earn_fare)
+    sites().sites.iter().filter(|x| skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name))
         .min_by_key(|x| { let l = site_load(s, &x.name, name); (l >= x.cap, std::cmp::Reverse(x.min), l * 1000 / x.cap.max(1), x.name.clone()) })
         .cloned()
 }
@@ -241,6 +237,11 @@ fn rebalance(s: &mut Shared) {
     }
     // a Hauler per iron site that has Diggers (user, 2026-11-17: "make sure they are staffed, with a courier"), drafted
     // from online Woodcutters (the most crowded job)
+    // over the target (0 by default now: the iron Diggers bank their own ore): back to site work
+    while s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired).count() > s.fleet.haulers * sites().sites.iter().filter(|x| x.haul_bank.is_some()).count() && moves < 4 {
+        let Some(n) = s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired).map(|m| m.name.clone()).min() else { break };
+        s.event(format!("{n}: hauler over target → site work")); assign_job(s, &n); moves += 1;
+    }
     let haul_sites: Vec<String> = sites().sites.iter().filter(|x| x.haul_bank.is_some()).map(|x| x.name.clone()).collect();
     for hs in haul_sites {
         if moves >= 4 { break; }
@@ -480,12 +481,6 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some()
         };
         let worker = hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what));
-        // dealt a hub site without the boat fares: take another site (best_site won't deal it again while we're broke)
-        if worker && m.site.as_deref().and_then(|n| sites().site(n)).is_some_and(|st| st.hub.is_some()) && w.inv.count(COINS) < 60 && w.pos().is_some_and(|p| p.0 >= 2800) {
-            s.event(format!("{}: no boat fare (60 coins) for {}; another site", m.name, m.site.clone().unwrap_or_default()));
-            assign_job(&mut s, &m.name);
-            return vec![];
-        }
         if worker && !from_spawn() {
             let what = m.site.as_deref().unwrap_or(what);
             let first = !site_unreachable(what);
@@ -618,7 +613,16 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         Job::Woodcutter | Job::Digger | Job::Fisher => {
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
+            // the great migration (user, 2026-11-17): a western (hub) site is two boats away; short of the fares on
+            // the mainland, earn them first by pickpocketing at Lumbridge (~25 picks)
+            if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+                if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
+            }
             if let Some(v) = retool(rt, w, m.job, &site) { return v; }
+            // an iron Digger banks its own ore (cheaper than a Hauler picking dropped ore up one by one; user 2026-11-17)
+            if m.job == Job::Digger && site.haul_bank.is_some() {
+                if let Some(v) = iron_bank_trip(&site, w, rt) { return v; }
+            }
             // a full fisher takes its raw catch to the fish desk (a cook with a short line), else drops it
             if m.job == Job::Fisher && w.free_slots() == 0 && RAW_FISH.iter().any(|o| w.has(*o)) {
                 let to = { let s = sh.lock().unwrap(); if s.fleet.fish_line.iter().any(|n| n == &m.name) || serving(&s, &m.name).is_some() { wait_tile() } else { cook_for(&s) } };
@@ -868,10 +872,49 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     let s = sites();
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
-        Job::Gatherer | Job::Hauler => has_notes(w) || in_trade(w),
+        Job::Gatherer | Job::Hauler | Job::Digger => has_notes(w) || in_trade(w),
         Job::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w) && w.free_slots() >= KIT.len()) || in_trade(w)),
         _ => false,
     }
+}
+
+// ---------------------------------------------------------------- iron banking (Diggers and Haulers)
+/// both boat fares (nav.rs FARE)
+const BOAT_FARE: u32 = 30;
+
+/// Pickpocket men/women at the Lumbridge thieving site until we can pay the boats (thief plan's mark, one pick per action)
+fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
+    let c = (site.center[0], site.center[1]);
+    let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3)?;
+    if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
+    let bad: Vec<u16> = { let b = BAD_NPCS.lock().unwrap(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
+    let mark = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid))
+        .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid))?;
+    Some(vec![Action::OpNpcId { op: 3, nid: mark.nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }])
+}
+
+/// An iron site's banking: a full load (or ore left over by the bank) → note it at the site's bank; a 150-note batch
+/// (or every load, at the Quartermaster's own bank) → the Quartermaster, when there's a safe road and the site isn't a
+/// regional hub (its iron stays banked for local smelters). None = nothing to bank yet.
+fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    let [bid, bx, bz] = site.haul_bank?;
+    let qm = sites().qm();
+    let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
+    let (notes, ore) = (w.inv.count(CERT_IRON), w.inv.count(IRON));
+    if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
+        if let Some(t) = crate::nav::plan_trip(rt, w, qm, 3) { return Some(t.actions); } // at the desk: partner_tick
+    }
+    if w.free_slots() == 0 || (ore > 0 && w.dist(bx, bz) <= 6) {
+        let v = go(rt, w, (bx, bz + 1), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        let road = site.hub.is_none() && crate::nav::plan_trip(rt, w, qm, 3).is_some();
+        // everything but the tools (ore, gems, notes: notes un-note on deposit), then the iron back as notes to deliver
+        let mut ops = deposit_junk(w);
+        if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
+        return Some(vec![Action::BankOps { booth: (bid as u16, bx, bz), ops, timeout: 60 }]);
+    }
+    None
 }
 
 // ---------------------------------------------------------------- iron haulers (Job::Hauler)
@@ -1309,7 +1352,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 { qm_tick(w, out, sh, &mut ss.ft); }
     else if m.job == Job::Cook && at_desk { cook_tick(name, w, out, sh, &mut ss.ft); }
     else if m.job == Job::Fisher && at_desk { fish_give_tick(name, w, out, sh, &mut ss.ft); }
-    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, matches!(m.job, Job::Gatherer | Job::Hauler)); }
+    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, matches!(m.job, Job::Gatherer | Job::Hauler | Job::Digger)); }
     {
         let mut s = sh.lock().unwrap();
         let l = s.live.entry(name.into()).or_default();
