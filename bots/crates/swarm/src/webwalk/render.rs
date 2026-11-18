@@ -201,11 +201,12 @@ impl Search {
         }
         let mut found = None;
         let mut popped = 0u32;
+        let area = goal_tiles(g, goal);
         while let Some(std::cmp::Reverse((d, u))) = heap.pop() {
             if d > self.d(u) { continue; }
             popped += 1;
             let (l, x, z) = g.map.node_pos(u);
-            if goal.reached(g, l, x, z) { found = Some(u); break; }
+            if match &area { Some(a) => a.contains(&(l, x, z)), None => goal.reached(g, l, x, z) } { found = Some(u); break; }
             if d > MAX_COST { break; }
             let spent_u = self.spent[u as usize];
             for (dx, dz) in DIRS {
@@ -330,31 +331,45 @@ impl Search {
     }
 }
 
-/// Is `p` within `r` walking steps of `c` (doors closed)? A BFS from the centre, or from its standable neighbours when
-/// the centre is a loc, over the engine's step rules. r ≤ 16 in practice (a few hundred tiles).
-pub fn within_walk(g: &Graph, level: u8, c: (i32, i32), p: (i32, i32), r: i32) -> bool {
-    if c == p { return true; }
-    let mut seen = std::collections::HashSet::new();
-    let mut q = std::collections::VecDeque::new();
-    // seed: the centre, or the nearest ring of standable tiles round it (a site centre inside a 3x3 tree)
-    for d in 0..=r {
-        for dx in -d..=d { for dz in -d..=d {
-            if dx.abs().max(dz.abs()) != d { continue; }
-            let t = (c.0 + dx, c.1 + dz);
-            if g.map.standable(t.0, t.1, level) && seen.insert(t) { q.push_back((t, d)); }
-        } }
-        if !q.is_empty() { break; }
-    }
-    while let Some((t, d)) = q.pop_front() {
-        if t == p { return true; }
-        if d >= r { continue; }
-        for (dx, dz) in DIRS {
-            let n = (t.0 + dx, t.1 + dz);
-            if (n.0 - c.0).abs().max((n.1 - c.1).abs()) > r || seen.contains(&n) { continue; }
-            if can_travel(&g.map, level, t.0, t.1, dx, dz, 0) { seen.insert(n); q.push_back((n, d + 1)); }
+/// The tiles that count as "arrived within `r` of `c`": the largest connected walkable area (doors closed) among the
+/// standable tiles within `r` (Chebyshev) of the centre. The open bank floor beats the strip behind the counter (the
+/// hauler goal behind the Varrock west booths), the riverbank beats a 4-tile pocket between willows (willow_market), a
+/// room beats the corridor outside its shut door (the quester outside Juliet's door, 2026-11-17).
+pub fn arrival_area(g: &Graph, level: u8, c: (i32, i32), r: i32) -> std::collections::HashSet<(i32, i32)> {
+    let mut best: std::collections::HashSet<(i32, i32)> = Default::default();
+    let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
+    for x in c.0 - r..=c.0 + r {
+        for z in c.1 - r..=c.1 + r {
+            if seen.contains(&(x, z)) || !g.map.standable(x, z, level) { continue; }
+            let mut comp = std::collections::HashSet::from([(x, z)]);
+            seen.insert((x, z));
+            let mut q = std::collections::VecDeque::from([(x, z)]);
+            while let Some(t) = q.pop_front() {
+                for (dx, dz) in DIRS {
+                    let n = (t.0 + dx, t.1 + dz);
+                    if (n.0 - c.0).abs().max((n.1 - c.1).abs()) > r || seen.contains(&n) { continue; }
+                    if can_travel(&g.map, level, t.0, t.1, dx, dz, 0) { seen.insert(n); comp.insert(n); q.push_back(n); }
+                }
+            }
+            if comp.len() > best.len() { best = comp; }
         }
     }
-    false
+    best
+}
+
+/// Has a bot at `p` arrived within `r` of `c` (on `level`)? See `arrival_area`.
+pub fn within_walk(g: &Graph, level: u8, c: (i32, i32), p: (i32, i32), r: i32) -> bool {
+    if (p.0 - c.0).abs().max((p.1 - c.1).abs()) > r { return false; }
+    p == c || arrival_area(g, level, c, r).contains(&p)
+}
+
+/// Every arrival tile of a goal made of Near goals (None: it has a loc goal, checked with reached() per tile)
+fn goal_tiles(g: &Graph, goal: &Goal) -> Option<std::collections::HashSet<(u8, i32, i32)>> {
+    match goal {
+        Goal::Near { level, x, z, r } => Some(arrival_area(g, *level, (*x, *z), *r).into_iter().map(|(x, z)| (*level, x, z)).collect()),
+        Goal::Any(v) => { let mut s = std::collections::HashSet::new(); for sub in v { s.extend(goal_tiles(g, sub)?); } Some(s) }
+        Goal::Loc { .. } => None,
+    }
 }
 
 /// `to` if a player can stand there, else the nearest standable tile within `r` (teleports land via map_findsquare)

@@ -173,7 +173,8 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
                 let tl = compile(&r, &mut m, w.frames);
                 if st.start_f.is_none() {
                     st.start_f = Some(w.frames);
-                    st.predicted = tl.due_end().saturating_sub(w.frames) as u32;
+                    // +1: measured live, 159 of 283 fleet trips took exactly one tick more than the schedule (2026-11-17)
+                    st.predicted = tl.due_end().saturating_sub(w.frames) as u32 + 1;
                     st.from = Some(here);
                     st.key = format!("{},{},{}>{}", here.0, here.1, here.2, goal.key());
                 }
