@@ -287,6 +287,11 @@ if smine:
     routes['f_smith_furnace_to_store'] = [0, [fx, fz], smithy['store']]
     routes['f_smith_store_to_furnace'] = [0, smithy['store'], [fx, fz]]
     approach.append([smithy['furnace'][0], 0, fx, fz, smine['center']])
+    # iron (fleet.rs iron_plan): smelt at Falador (furnace1 at 2975,3368, 26 tiles from the west bank where the
+    # Quartermaster holds the iron notes), smith at the Varrock west anvils next to that bank
+    routes['f_falbank_to_furnace'] = [0, list(QM_SPOT), [2975, 3368]]; routes['f_furnace_to_falbank'] = [0, [2975, 3368], list(QM_SPOT)]
+    routes['f_varbank_to_anvil'] = [0, [3186, 3437], [3188, 3424]]; routes['f_anvil_to_varbank'] = [0, [3188, 3424], [3186, 3437]]
+    approach.append([ids['loc']['furnace1'], 0, 2975, 3368, list(QM_SPOT)])
     for i, x, z in smithy['anvils']: approach.append([i, 0, x, z, [fx, fz]])
 # cooking locs: ranges have forceapproach (Rimmington's is usable from the west only; bots stood east of it and every
 # use timed out, 2026-11-17): the engine-checked tile, walked from the site

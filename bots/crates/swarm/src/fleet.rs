@@ -61,6 +61,14 @@ const COM_SMELT_BRONZE_10: u16 = 2807;
 const IF_SMITHING: u16 = 994;
 const COM_SMITH_COL1: u16 = 1119;
 const COM_SMITH_COL2: u16 = 1120;
+const COM_SMITH_COL3: u16 = 1121;
+pub const IRON_BAR: u16 = 2351;
+/// Falador's furnace (26 tiles from the west bank, where the Quartermaster holds the iron notes)
+const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
+/// Varrock west bank booth and its anvils' bank side
+const VAR_W_BOOTH: (u16, i32, i32) = (2213, 3186, 3436);
+/// iron bars banked before a smelter takes them to the anvils
+const SMITH_AT: u32 = 100;
 /// Doric wants 6 clay, 4 copper ore, 2 iron ore: the kit, as (note, ore, count)
 pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
@@ -375,6 +383,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
+        "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()) },
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
@@ -971,6 +980,10 @@ fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
 fn smith_product(lvl: u8) -> (u16, u16, usize, u32) {
     if lvl >= 9 { (1337, COM_SMITH_COL2, 2, 3) } else if lvl >= 5 { (1321, COM_SMITH_COL1, 2, 2) } else { (1205, COM_SMITH_COL1, 0, 1) }
 }
+/// The same for iron (smithing.inv smithing_iron1-4): dagger 1 bar (15), scimitar 2 (20), warhammer 3 (24), platebody 5 (33)
+fn iron_product(lvl: u8) -> (u16, u16, usize, u32) {
+    if lvl >= 33 { (1115, COM_SMITH_COL3, 3, 5) } else if lvl >= 24 { (1335, COM_SMITH_COL2, 2, 3) } else if lvl >= 20 { (1323, COM_SMITH_COL1, 2, 2) } else { (1203, COM_SMITH_COL1, 0, 1) }
+}
 /// a smith's anvil: smiths in name order, dealt round the Varrock west anvils
 fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
     let mut v: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.as_str()).collect();
@@ -983,6 +996,7 @@ fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
 /// the most-bars item at a Varrock west anvil ("Make 10", 5 ticks an item), drop the products. The menu clicks are in
 /// think (smith_ui). A level-up box stops a loop (authentic); the Wait ends on it and the next use carries on.
 fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    if w.level(STAT_SMITHING) >= 15 { return iron_plan(m, w, rt, sh); }
     let sm = sites().smithy.as_ref()?;
     let mine = sites().site(&sm.mine)?;
     let (_, _, _, per) = smith_product(w.level(STAT_SMITHING));
@@ -1042,7 +1056,89 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
 fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
     if last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return; }
     if w.chat == Some(IF_SMELTING) { out.if_button(COM_SMELT_BRONZE_10); *last = Some(Instant::now()); }
-    else if w.main_if == Some(IF_SMITHING) { let (o, col, slot, _) = smith_product(w.level(STAT_SMITHING)); out.inv_button(3, o, slot, col); *last = Some(Instant::now()); }
+    else if w.main_if == Some(IF_SMITHING) {
+        let (o, col, slot, _) = if w.has(IRON_BAR) { iron_product(w.level(STAT_SMITHING)) } else { smith_product(w.level(STAT_SMITHING)) };
+        out.inv_button(3, o, slot, col); *last = Some(Instant::now());
+    }
+}
+
+// ---------------------------------------------------------------- iron smelting and smithing (Job::Smith at 15+)
+/// The Quartermaster's iron-ore desk (swarm::desk): hands a smelter iron-ore notes from its stock
+pub fn qm_iron_desk() -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { name: "qm_iron", flow: crate::desk::Flow::ToPartner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+}
+/// what the Quartermaster gives a smelter: up to 300 of its iron-ore notes (none under a load's worth)
+fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    if !s.roster.iter().any(|m| m.name == partner && m.job == Job::Smith) { return None; }
+    let qm = s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired)?;
+    let notes: u32 = s.live.get(&qm.name)?.inv.iter().filter(|(o, _)| *o == CERT_IRON).map(|(_, n)| *n).sum();
+    (notes >= 28).then(|| vec![(CERT_IRON, notes.min(300))])
+}
+/// a smelter at the Quartermaster with nothing to smelt: no ore or notes on us, none in the bank, not off to smith
+fn smelter_needs_ore(w: &World) -> bool {
+    w.level(STAT_SMITHING) >= 15 && w.inv.count(IRON) == 0 && w.inv.count(CERT_IRON) == 0 && w.inv.count(IRON_BAR) == 0
+        && w.bank_seen && w.bank.count(IRON) == 0 && w.bank.count(IRON_BAR) < SMITH_AT
+}
+
+/// Iron (user, 2026-11-17: "iron will be the bulk of our training"). At Falador: un-note the Quartermaster's iron-ore
+/// notes at the west bank, smelt them at the furnace one use per ore (50% become bars: no ring of forging), bank the
+/// bars. With SMITH_AT bars banked (or nothing left to smelt), smith them at the Varrock west anvils: "Make 10" of
+/// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
+fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let mut keep = vec![HAMMER, COINS, IRON, IRON_BAR, CERT_IRON]; keep.extend(PICKAXES);
+    let (ore, bars, notes) = (w.inv.count(IRON), w.inv.count(IRON_BAR), w.inv.count(CERT_IRON));
+    let (_, _, _, per) = iron_product(w.level(STAT_SMITHING));
+    let bank_bars = if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 };
+    let bank_ore = if w.bank_seen { w.bank.count(IRON) } else { 1 };
+    let qm_notes = sh.lock().unwrap().fleet.stock[2];
+    // deposit whatever isn't ours to keep (smithed products, gems, event junk), at whichever bank we're using
+    let junk_ops = |also: &[u16]| -> Vec<BankOp> {
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) || also.contains(o)).collect();
+        v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
+    };
+    let smithing = bars >= per || (ore == 0 && notes == 0 && (bank_bars >= SMITH_AT || (bank_ore == 0 && qm_notes < 28 && bank_bars >= per)));
+    if smithing {
+        if !w.has(HAMMER) {
+            let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
+            if !v.is_empty() { return Some(v); }
+            return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell: vec![], buy: Some((HAMMER, 6)), until: Cond::Has(HAMMER), timeout: 60 }]);
+        }
+        if bars >= per {
+            let sm = sites().smithy.as_ref()?;
+            let [aid, ax, az] = smith_anvil(&sh.lock().unwrap(), sm, &m.name);
+            let v = go(rt, w, (ax, az), &[], 3)?;
+            if !v.is_empty() { return Some(v); }
+            let left = (bars as i64 - (per * 10) as i64 + 1).max(1) as u32;
+            return Some(vec![
+                Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: IRON_BAR, until: Cond::CountBelow(IRON_BAR, bars), timeout: 20 },
+                Action::Wait { until: Cond::Any(vec![Cond::CountBelow(IRON_BAR, left), Cond::CountBelow(IRON_BAR, per), Cond::Msg("Congratulations")]), timeout: 60 },
+            ]);
+        }
+        // bank the products, take out bars (all of them that fit, or the rest)
+        let (bid, bx, bz) = VAR_W_BOOTH;
+        let v = go(rt, w, (bx, bz + 1), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        let mut ops = junk_ops(&[]);
+        ops.push(BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: per });
+        return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
+    }
+    // smelt: ore in hand → the furnace, one use per ore (the ore goes either way; half become bars)
+    let [fid, fx, fz] = FAL_FURNACE;
+    if ore > 0 {
+        let v = go(rt, w, (fx, fz), &cands("furnace", &["falbank"]), 3)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: IRON, until: Cond::CountBelow(IRON, ore), timeout: 20 }]);
+    }
+    // bank: bars and notes in, ore out (notes un-note on deposit)
+    if bars > 0 || notes > 0 || !w.bank_seen || bank_ore > 0 || w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) {
+        let v = to_qm(rt, w)?;
+        if !v.is_empty() { return Some(v); }
+        let mut ops = junk_ops(&[IRON_BAR, CERT_IRON]);
+        ops.push(BankOp::Withdraw { obj: IRON, got: IRON, noted: false, min: 1 });
+        return Some(vec![Action::BankOps { booth: sites().booth(), ops, timeout: 60 }]);
+    }
+    // nothing anywhere: the Quartermaster's iron desk (think: smelter_needs_ore → desk::partner_tick)
+    to_qm(rt, w)
 }
 
 // ---------------------------------------------------------------- the fish desk (cooks at the Rimmington range/fire)
@@ -1190,10 +1286,12 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     /// food drops sent while walking: (slot, when), so a slot isn't sent again before the inventory update lands
     food_drops: Vec<(usize, Instant)>,
     /// last furnace/anvil menu click (smith_ui)
-    smith_click: Option<Instant> }
+    smith_click: Option<Instant>,
+    /// the shared trade engine's per-session control (swarm::desk)
+    dctl: crate::desk::DeskCtl }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default() } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -1202,7 +1300,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     let msgs: Vec<String> = w.messages.drain(..).collect();
     for msg in &msgs {
-        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now())); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster {
+            sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now()));
+            crate::desk::heard_request(sh, &[&qm_iron_desk()], who, w.frames);
+        } }
         if m.job == Job::Cook {
             if let Some(who) = msg.strip_suffix(":tradereq:") { sh.lock().unwrap().fleet.cook_desks.entry(name.into()).or_default().req = Some((who.to_string(), Instant::now())); }
             if msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); let d = s.fleet.cook_desks.entry(name.into()).or_default(); if d.current.is_some() { d.done_at = Some(Instant::now()); } }
@@ -1307,6 +1408,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         } else if !fish_desk { ss.desk_since = None; }
     }
     at_desk |= fish_desk && !exec.busy();
+    // a smelter with nothing to smelt, at the Quartermaster while it has notes to give: the iron desk (swarm::desk)
+    if m.job == Job::Smith {
+        let spec = qm_iron_desk();
+        let wants = smelter_needs_ore(w) && w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || sh.lock().unwrap().fleet.stock[2] >= 28);
+        if wants && !exec.busy() { at_desk = true; }
+        else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
+    }
     let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
@@ -1353,7 +1461,18 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if w.chat.is_some() && !on_stage && !exec.busy() && !in_trade(w) && ss.last_dismiss.elapsed() >= Duration::from_millis(1200) {
         out.resume(); out.close_modal(); w.chat = None; ss.last_dismiss = Instant::now();
     }
-    if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 { qm_tick(w, out, sh, &mut ss.ft); }
+    if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 {
+        // one partner at a time across both desks: the engine's iron desk (smelters) when it has someone and the legacy
+        // desk (gatherers, Diggers' notes, quest kits) isn't mid-trade, else the legacy desk
+        let spec = qm_iron_desk();
+        if !in_trade(w) { sh.lock().unwrap().fleet.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
+        let engine = crate::desk::current(sh, &spec).is_some() || (sh.lock().unwrap().fleet.desk.current.is_none() && crate::desk::has_work(sh, &spec));
+        if engine { crate::desk::owner_tick(name, &[&spec], w, out, sh, &mut ss.dctl, &qm_iron_load); } else { qm_tick(w, out, sh, &mut ss.ft); }
+    }
+    else if m.job == Job::Smith && at_desk {
+        let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
+        if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
+    }
     else if m.job == Job::Cook && at_desk { cook_tick(name, w, out, sh, &mut ss.ft); }
     else if m.job == Job::Fisher && at_desk { fish_give_tick(name, w, out, sh, &mut ss.ft); }
     else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, matches!(m.job, Job::Gatherer | Job::Hauler | Job::Digger)); }

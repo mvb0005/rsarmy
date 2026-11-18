@@ -203,6 +203,8 @@ pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pu
 pub struct Shared {
     /// the curriculum fleet's desk and counters (swarm::fleet)
     pub fleet: crate::fleet::FleetState,
+    /// every desk on the shared trade engine (swarm::desk), by desk name
+    pub desks: HashMap<&'static str, crate::desk::DeskState>,
     pub roster: Vec<Member>,
     pub live: HashMap<String, Live>,
     pub main: MainStats,

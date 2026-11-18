@@ -9592,6 +9592,104 @@
    }
   ]
  },
+ "f_falbank_to_furnace": {
+  "level": 0,
+  "from": [
+   2946,
+   3370
+  ],
+  "to": [
+   2975,
+   3368
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2974,
+   3367
+  ],
+  "tiles": 44,
+  "steps": [
+   {
+    "walk": [
+     2971,
+     3367
+    ]
+   },
+   {
+    "walk": [
+     2974,
+     3367
+    ]
+   }
+  ]
+ },
+ "f_furnace_to_falbank": {
+  "level": 0,
+  "from": [
+   2975,
+   3368
+  ],
+  "to": [
+   2946,
+   3370
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   2946,
+   3370
+  ],
+  "tiles": 41,
+  "steps": [
+   {
+    "walk": [
+     2946,
+     3370
+    ]
+   }
+  ]
+ },
+ "f_varbank_to_anvil": {
+  "level": 0,
+  "from": [
+   3186,
+   3437
+  ],
+  "to": [
+   3188,
+   3424
+  ],
+  "ok": false,
+  "reason": "nothing reachable within 4 tiles of target",
+  "steps": []
+ },
+ "f_anvil_to_varbank": {
+  "level": 0,
+  "from": [
+   3188,
+   3424
+  ],
+  "to": [
+   3186,
+   3437
+  ],
+  "ok": true,
+  "short": 0,
+  "target": [
+   3185,
+   3436
+  ],
+  "tiles": 16,
+  "steps": [
+   {
+    "walk": [
+     3185,
+     3436
+    ]
+   }
+  ]
+ },
  "_approach": {
   "2213@2947,3367": {
    "tile": [
@@ -9632,6 +9730,13 @@
    "tile": [
     3226,
     3254
+   ],
+   "ok": true
+  },
+  "2781@2975,3368": {
+   "tile": [
+    2974,
+    3368
    ],
    "ok": true
   },

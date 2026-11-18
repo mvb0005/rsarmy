@@ -14,6 +14,7 @@ pub mod metrics;
 pub mod mule;
 pub mod nav;
 pub mod line;
+pub mod desk;
 pub mod net;
 pub mod routes;
 pub mod site;
