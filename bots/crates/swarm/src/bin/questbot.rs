@@ -101,6 +101,7 @@ async fn main() -> Result<()> {
                 Plan::Wait => {}
                 Plan::Done => { println!("{user}: {} COMPLETE ({} s)", q.id, t0.elapsed().as_secs()); break; }
                 Plan::Stuck(e) => { println!("{user}: STUCK at stage {:?} {:?}: {e}", run.stage, w.pos()); break; }
+                Plan::NeedCoins => { println!("{user}: STUCK at stage {:?}: out of coins (rcarmy gets them from the treasury; questbot can't)", run.stage); break; }
                 Plan::Act(v) => {
                     let reading = matches!(v.as_slice(), [swarm::exec::Action::Button { .. }]);
                     if !reading && run.stage != last_stage {

@@ -76,6 +76,34 @@ static BOTS: LazyLock<Mutex<HashMap<String, Bot>>> = LazyLock::new(Default::defa
 /// lines for the army event log, drained by `events`
 static LOG: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 
+// ---- coins from the treasury (fleet.rs Job::Treasurer, the coin_out desk; user 2026-11-18)
+/// a questing Steel short of coins is topped up to this many
+pub const QUEST_COINS: u32 = 300;
+/// name → coins it is collecting at the treasury (the session registers it in fleet.coin_need and runs the desk)
+static COIN_ASK: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+/// name → when the treasury last couldn't pay it, and why (the quest gives up until COIN_RETRY has passed)
+static COIN_REFUSED: LazyLock<Mutex<HashMap<String, (Instant, String)>>> = LazyLock::new(Default::default);
+const COIN_RETRY: Duration = Duration::from_secs(600);
+/// the coins this Steel is collecting at the treasury now, if any
+pub fn coin_ask(name: &str) -> Option<u32> { COIN_ASK.lock().unwrap().get(name).copied() }
+/// topped up (or the ask ended): stop collecting
+pub fn coins_done(name: &str) { COIN_ASK.lock().unwrap().remove(name); }
+/// the treasury can't pay now: the next plan gives the quest up (retried later like any stuck quest)
+pub fn coins_refused(name: &str, why: &str) {
+    COIN_ASK.lock().unwrap().remove(name);
+    COIN_REFUSED.lock().unwrap().insert(name.to_string(), (Instant::now(), why.to_string()));
+}
+fn refused(name: &str) -> Option<String> {
+    COIN_REFUSED.lock().unwrap().get(name).filter(|(t, _)| t.elapsed() < COIN_RETRY).map(|(_, why)| why.clone())
+}
+/// to the treasury (the coin desk runs in the session once we stand there)
+fn coin_trip(name: &str, w: &World) -> Option<Vec<Action>> {
+    let (x, z) = crate::fleet::treasury_spot()?;
+    COIN_ASK.lock().unwrap().entry(name.to_string()).or_insert(QUEST_COINS);
+    if w.pos().is_some_and(|p| p.2 == 0) && w.dist(x, z) <= 3 { return Some(vec![]); }
+    Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))])
+}
+
 /// one line in the army events (Shared::event prints it to the log too)
 fn log(l: String) { LOG.lock().unwrap().push(l); }
 /// QUEST lines since the last call (the control poll puts them in the army events)
@@ -183,6 +211,14 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 return Some(v);
             }
             Plan::Wait => return Some(vec![]),
+            Plan::NeedCoins => {
+                if let Some(why) = refused(name) { give_up(name, b, id, &format!("no coins in the bank and none from the treasury ({why})")); continue; }
+                if coin_ask(name).is_none() { log(format!("{name}: QUEST {id} out of coins: to the treasury for {QUEST_COINS}")); }
+                match coin_trip(name, w) {
+                    Some(v) => return Some(v),
+                    None => { give_up(name, b, id, "no coins in the bank and no treasury spot"); continue; }
+                }
+            }
             Plan::Done => {
                 if b.stage.is_some() { log(format!("{name}: QUEST {id} COMPLETE")); }
                 b.done.insert(id);
@@ -233,6 +269,19 @@ pub fn label(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coin_ask_and_refusal() {
+        let n = "Test Coins Steel";
+        assert_eq!(coin_ask(n), None);
+        // (coin_trip needs the fleet sites, which unit tests don't load: the ask it makes is what the session reads)
+        COIN_ASK.lock().unwrap().insert(n.to_string(), QUEST_COINS);
+        assert_eq!(coin_ask(n), Some(QUEST_COINS));
+        coins_refused(n, "Talc holds 0");
+        assert_eq!(coin_ask(n), None, "a refusal ends the ask");
+        assert_eq!(refused(n).as_deref(), Some("Talc holds 0"));
+        coins_done(n);
+    }
 
     fn bot(done: &[&'static str], stuck: &[&'static str]) -> Bot {
         let mut b = Bot::default();
