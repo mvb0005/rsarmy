@@ -48,13 +48,17 @@ fn step(stage: usize, w: &World) -> Do {
             }
             Do::Talk { npc: GHOST, at: AT_GHOST, choices: &["problem is"] }
         }
-        4 => Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL },
-        5 => {
-            // banked by another quest's bank-first rule: the spawn then says "You already have the Ghost's skull" forever
-            if !w.has(GHOST_SKULL) && w.bank_seen && w.bank.count(GHOST_SKULL) > 0 {
+        4 | 5 if !w.has(GHOST_SKULL) => {
+            // banked by another quest's bank-first rule: [opobj3,ghostskull] then answers "You already have the
+            // Ghost's skull." in a mesbox (no game message) and the take never lands. Gus Steel stood on the spawn
+            // through 12 timed-out takes right after a login, his bank not yet seen (2026-11-18): look in it first.
+            if !w.bank_seen || w.bank.count(GHOST_SKULL) > 0 {
                 return Do::Withdraw { obj: GHOST_SKULL, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR };
             }
-            if !w.has(GHOST_SKULL) { return Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL }; }
+            Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL }
+        }
+        // holding it at "stage 4": the journal read predates the take (it sets obtained_skull)
+        4 | 5 => {
             Do::Chain(&[
                 Link::OpLoc { loc: SHUT_GHOST_COFFIN, op: 1, at: AT_GHOST, until: Until::Msg("open the coffin") },
                 Link::UseOnLoc { obj: GHOST_SKULL, loc: OPEN_GHOST_COFFIN, at: AT_GHOST, until: Until::Lacks(GHOST_SKULL) },
@@ -94,8 +98,14 @@ mod tests {
         worn.worn.slots[0] = Some((AMULET_OF_GHOSTSPEAK, 1));
         // no ghost in view: summon it at the coffin first (frame 0: open the shut one)
         assert!(matches!(step(3, &worn), Do::Chain(_)));
-        assert!(matches!(step(4, &World::default()), Do::TakeAt { obj: GHOST_SKULL, .. }));
-        assert!(matches!(step(5, &with_inv(&[])), Do::TakeAt { obj: GHOST_SKULL, .. }), "lost skull: take it again");
+        assert!(matches!(step(4, &World::default()), Do::Withdraw { obj: GHOST_SKULL, .. }), "bank unseen: look in it first");
+        let mut seen = with_inv(&[]);
+        seen.bank_seen = true;
+        assert!(matches!(step(4, &seen), Do::TakeAt { obj: GHOST_SKULL, .. }));
+        assert!(matches!(step(5, &seen), Do::TakeAt { obj: GHOST_SKULL, .. }), "lost skull: take it again");
+        seen.bank.slots = vec![Some((GHOST_SKULL, 1))];
+        assert!(matches!(step(5, &seen), Do::Withdraw { obj: GHOST_SKULL, .. }), "banked skull: withdraw it");
+        assert!(matches!(step(4, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)), "holding it at stage 4: the coffin");
         assert!(matches!(step(5, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)));
         assert_eq!(step(6, &World::default()), Do::Done);
     }

@@ -321,8 +321,54 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
 /// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.
 pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Option<usize>, pub last: Option<Do>,
     /// TEST WORLDS ONLY: travel by `::tele` (staff level ≥ 2) instead of walking
-    pub teleport: bool }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false } } }
+    pub teleport: bool,
+    /// a shop said "You don't have enough coins." (message seq, coins we held): not enough until we hold more
+    broke: Option<(u64, u32)> }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None } } }
+
+/// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
+/// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
+/// stock), plus 1. Unlisted objs: 1 coin; the shop's own "You don't have enough coins." catches the rest.
+pub fn shop_price(obj: u16) -> u32 {
+    let cost = match obj {
+        1925 | 1013 | 1005 => 2,            // bucket, pink skirt, white apron
+        1935 | 1265 => 1,                   // jug, bronze pickaxe
+        1735 | 2347 => 1,                   // shears, hammer
+        1951 | 221 => 3,                    // redberries, eye of newt
+        1933 => 10,                         // pot of flour
+        1139 => 24,                         // bronze med helm (Peksa)
+        1101 => 210,                        // iron chainbody (Wayne)
+        431 => 30,                          // karamja rum (Zambo)
+        554..=566 => 4,                     // elemental runes (Betty)
+        _ => 0,
+    };
+    cost * 13 / 10 + 1
+}
+
+/// Coins for `n` more of `obj` before a shop trip: Tam and Sol Steel stood at Peksa's with "You don't have enough
+/// coins." x4 until the shop timed out, six times (fortress, 2026-11-18). Short: the bank if it covers it, else the
+/// treasury (Plan::NeedCoins). After the shop's own refusal, "enough" means more coins than we held then.
+fn coins_for(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, obj: u16, n: u32) -> Option<Plan> {
+    let coins = w.inv.count(crate::ids::COINS);
+    if let Some(&(seq, _)) = w.recent.iter().rev().find(|(_, m)| m.contains("You don't have enough coins")) {
+        if run.broke.is_none_or(|(s, _)| seq > s) { run.broke = Some((seq, coins)); }
+    }
+    let mut need = shop_price(obj) * n.max(1);
+    match run.broke {
+        Some((_, held)) if coins <= held => need = need.max(held + 1),
+        // answered: keep the message's seq (it stays in w.recent), held 0 asks nothing more of the price
+        Some((s, _)) => run.broke = Some((s, 0)),
+        None => {}
+    }
+    if coins >= need { return None; }
+    if w.bank_seen && w.bank.count(crate::ids::COINS) >= need - coins {
+        let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+        let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Some(Plan::Stuck(format!("{}: no way to the bank for coins", title))) };
+        v.push(Action::Bank { booth, obj: crate::ids::COINS, until: Cond::AtLeast(crate::ids::COINS, need), timeout: 60 });
+        return Some(Plan::Act(v));
+    }
+    Some(Plan::NeedCoins)
+}
 
 #[derive(Debug)]
 pub enum Plan { Act(Vec<Action>), Wait, Done, Stuck(String),
@@ -516,6 +562,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         Do::Buy { npc, at, obj, slot } => {
+            if let Some(p) = coins_for(run, w, rt, title, obj, 1) { return p; }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
             Plan::Act(v)
@@ -603,6 +650,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         Do::Unwield { obj } => Plan::Act(vec![Action::Unwield { obj, until: Cond::Has(obj), timeout: 15 }]),
         // added for waterfall
         Do::BuyN { npc, at, obj, slot, n } => {
+            if let Some(p) = coins_for(run, w, rt, title, obj, n.saturating_sub(w.inv.count(obj))) { return p; }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::AtLeast(obj, n), timeout: 90 });
             Plan::Act(v)
@@ -841,6 +889,34 @@ mod tests {
         w.bank.slots = vec![None; 8];
         let mut run = Run::new(&Q);
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins));
+    }
+
+    #[test]
+    fn buy_without_the_price_gets_coins_first() {
+        // Tam/Sol Steel at Peksa's: "You don't have enough coins." until the shop timed out (fortress, 2026-11-18)
+        static Q: Quest = Quest { id: "cook", step: |_, _| Do::Buy { npc: 538, at: (0, 3076, 3429), obj: 1139, slot: 0 } };
+        let mut w = World::default();
+        w.if_colours.insert(db().unwrap().quests["cook"].com, RED);
+        w.me.pos = Some((3076, 3429, 0));
+        w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((crate::ids::COINS, 10));
+        w.bank_seen = true;
+        w.bank.slots = vec![None; 8];
+        let mut run = Run::new(&Q);
+        run.teleport = true;
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins), "10 coins for a 24-coin helm, none banked");
+        w.bank.slots[0] = Some((crate::ids::COINS, 500));
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Bank { .. }))), "banked coins: withdraw");
+        w.inv.slots[0] = Some((crate::ids::COINS, 40));
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "40 coins: shop");
+        // the shop itself refuses at 40 (a pricier stock than the table): more than 40 first
+        w.msg_seq = 7;
+        w.recent.push_back((7, "You don't have enough coins.".into()));
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Bank { .. }))), "refused: coins first");
+        w.inv.slots[0] = Some((crate::ids::COINS, 300));
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "topped up: shop again");
+        w.inv.slots[0] = Some((crate::ids::COINS, 40));
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "an old refusal is forgotten");
     }
 
     #[test]

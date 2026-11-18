@@ -751,6 +751,8 @@ impl Exec {
                 let open = w.main_if == Some(crate::ids::IF_SHOP);
                 if until.eval(w, self.st.msg0) { if open { out.close_modal(); } Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc} timed out (open {open})")); }
+                // refused for coins: no point clicking on until the timeout (the quest planner fetches coins next)
+                else if w.msg_since(self.st.msg0, "You don't have enough coins") { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc}: not enough coins ({} held)", w.inv.count(crate::ids::COINS))); }
                 else if !open {
                     if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() {
                         if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *npc).min_by_key(|n| w.dist(n.x, n.z)) { out.op_npc(3, n.nid); self.st.last_send = Some(now); }
@@ -776,6 +778,11 @@ impl Exec {
                     }
                     Status::Running
                 } else {
+                    // the open bank has none: say so now, not after the timeout (a quest peeking at an unseen bank)
+                    if w.bank_seen && w.bank.count(*obj) == 0 && since_send >= Duration::from_millis(1800) {
+                        out.close_modal();
+                        return self.fail(format!("bank: no {obj} in the bank"));
+                    }
                     if since_send >= Duration::from_millis(1200) {
                         if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV); }
                         self.st.last_send = Some(now);
