@@ -17,18 +17,26 @@ async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53594u16, 18888u16, format!("{root}/keys/login-rsa.json"));
     let (mut user, mut tele, mut cheats, mut goals) = ("wwtest1".to_string(), None::<Vec<i32>>, vec![], vec![]);
+    let mut route: Option<String> = None;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
             "--tele" => tele = Some(p(&v()?)?),
+            // A/B: walk this named route with the old executor (Action::Route) instead of Travel
+            "--route" => route = Some(v()?),
             "--cheats" => cheats = v()?.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
             "--to" => { let g = p(&v()?)?; anyhow::ensure!(g.len() >= 3, "--to L,X,Z[,R]"); goals.push(Goal::near(g[0] as u8, g[1], g[2], *g.get(3).unwrap_or(&1))); }
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
+    if route.is_some() && goals.is_empty() { goals.push(Goal::near(0, 0, 0, 0)); }
     anyhow::ensure!(!goals.is_empty(), "--to L,X,Z[,R]");
+    let rt = std::sync::Arc::new({ let mut r = swarm::routes::load(&format!("{root}/data/routes.json"))?; r.extend(swarm::routes::load(&format!("{root}/data/fleet-routes.json"))?); r });
+    let ap = std::sync::Arc::new(swarm::routes::load_approach(&format!("{root}/data/routes.json"))?);
+    let mut old = swarm::exec::Exec::new(rt.clone(), ap);
+    let mut old_start: Option<u64> = None;
     anyhow::ensure!(port != 43594 || (tele.is_none() && cheats.is_empty()), "refusing setup cheats against the cluster's world port (43594)");
     if let Some(t) = &tele { cheats.insert(0, format!("tele {},{},{},{},{}", t[0], t[1] >> 6, t[2] >> 6, t[1] & 63, t[2] & 63)); }
     swarm::webwalk::service::Service::get().context("no webwalk data (scripts/gen-webwalk.sh)")?;
@@ -77,6 +85,17 @@ async fn main() -> Result<()> {
         // stray boxes (level-ups, the welcome) only before a trip: during one the timeline reads its own dialogs
         if st.is_none() && w.chat.is_some() { ss.out.resume(); w.chat = None; ss.flush().await?; continue; }
         if w.run_energy < 10 { running = false; } else if w.run_energy >= 40 { running = true; }
+        if let Some(r) = &route {
+            if old_start.is_none() { old_start = Some(w.frames); old.set(vec![swarm::exec::Action::Route(r.clone())]); println!("{user}: at {:?} energy {}% → route {r} (frame {})", w.pos(), w.run_energy, w.frames); }
+            let before = ss.out.buf.len();
+            match old.tick(&w, &mut ss.out) {
+                Status::Done => { println!("OLD {user}: route {r}: {} ticks", w.frames - old_start.unwrap()); break; }
+                Status::Failed(e) => { println!("OLD {user}: FAILED {e}"); break; }
+                _ => {}
+            }
+            if ss.out.buf.len() > before { ss.flush().await?; }
+            continue;
+        }
         let goal = &goals[gi];
         let s = st.get_or_insert_with(|| { println!("{user}: at {:?} energy {}% coins {} → {} (frame {})", w.pos(), w.run_energy, swarm::webwalk::graph::Caps::of(&w).coins, goal.key(), w.frames); Default::default() });
         let before = ss.out.buf.len();
