@@ -26,6 +26,24 @@ pub const AT_COOK: (u8, i32, i32) = (0, 3209, 3215); // m50_50 9,15
 pub const AT_COWS: (u8, i32, i32) = (0, 3243, 3295); // m50_51 43,31
 pub const EGG_SPOTS: &[(i32, i32)] = &[(3226, 3301), (3229, 3299)]; // m50_51 OBJ
 pub const BUCKET_SPOTS: &[(i32, i32)] = &[(3225, 3294)]; // m50_51 OBJ
+/// Lumbridge General Store (lumbridge.inv generalshop1: stock4 bucket_empty → shop slot 3)
+pub const LUMBRIDGE_BUCKET_SLOT: usize = 3;
+
+/// The one bucket spawn is shared by every Steel on this quest (four of them queued there, 2026-11-18); the Lumbridge
+/// General Store sells them. A visible spawn first, else buy (coins from the bank if needed), else wait at the spawn.
+fn bucket(w: &World) -> Do {
+    let spawned = BUCKET_SPOTS.iter().any(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == BUCKET)));
+    if !spawned {
+        let coins = w.inv.count(crate::ids::COINS);
+        if coins < 5 && w.bank_seen && w.bank.count(crate::ids::COINS) >= 5 {
+            return Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR };
+        }
+        if coins >= 5 {
+            return Do::Buy { npc: super::vampire::LUMBRIDGE_SHOPKEEPER, at: super::vampire::AT_LUMBRIDGE_SHOP, obj: BUCKET, slot: LUMBRIDGE_BUCKET_SLOT };
+        }
+    }
+    Do::Take { obj: BUCKET, spots: BUCKET_SPOTS }
+}
 pub const POT_SPOTS: &[(i32, i32)] = &[(3210, 3212)]; // m50_50 OBJ, the castle kitchen
 pub const WHEAT_AT: &[(u8, i32, i32)] = &[(0, 3153, 3300), (0, 3153, 3301), (0, 3153, 3302), (0, 3153, 3303)]; // m49_51 LOC
 /// the Lumbridge mill (hopperlevers1 params: millbase_coord 0_49_51_30_43, hopper_coord 2_49_51_30_43)
@@ -44,7 +62,7 @@ fn step(stage: usize, w: &World) -> Do {
         0 => Do::Talk { npc: COOK, at: AT_COOK, choices: &["What's wrong?", "Yes, I'll help you."] },
         1 if w.has(MILK) && w.has(EGG) && w.has(FLOUR) => Do::Talk { npc: COOK, at: AT_COOK, choices: &[] },
         1 if !w.has(EGG) => Do::Take { obj: EGG, spots: EGG_SPOTS },
-        1 if !w.has(MILK) && !w.has(BUCKET) => Do::Take { obj: BUCKET, spots: BUCKET_SPOTS },
+        1 if !w.has(MILK) && !w.has(BUCKET) => bucket(w),
         1 if !w.has(MILK) => Do::UseOnNpc { obj: BUCKET, npc: COW, at: AT_COWS, gives: MILK },
         1 if !w.has(POT) => Do::Take { obj: POT, spots: POT_SPOTS },
         1 if !w.has(GRAIN) => Do::OpLocAny { loc: WHEAT, op: 2, at: WHEAT_AT, gives: GRAIN },
@@ -70,7 +88,9 @@ mod tests {
         // the tutorial pack: bucket + pot → egg first, then milk, then wheat, then the mill
         assert!(matches!(step(1, &with(&[BUCKET, POT])), Do::Take { obj: EGG, .. }));
         assert!(matches!(step(1, &with(&[BUCKET, POT, EGG])), Do::UseOnNpc { obj: BUCKET, npc: COW, gives: MILK, .. }));
-        assert!(matches!(step(1, &with(&[POT, EGG])), Do::Take { obj: BUCKET, .. }), "lost the bucket");
+        assert!(matches!(step(1, &with(&[POT, EGG])), Do::Take { obj: BUCKET, .. }), "lost the bucket, no coins: the spawn");
+        let mut w = with(&[POT, EGG]); w.inv.slots[5] = Some((crate::ids::COINS, 50));
+        assert!(matches!(step(1, &w), Do::Buy { obj: BUCKET, slot: LUMBRIDGE_BUCKET_SLOT, .. }), "no spawn visible, coins: buy it");
         assert!(matches!(step(1, &with(&[MILK, EGG])), Do::Take { obj: POT, .. }), "lost the pot");
         assert!(matches!(step(1, &with(&[MILK, EGG, POT])), Do::OpLocAny { loc: WHEAT, gives: GRAIN, .. }));
         assert_eq!(step(1, &with(&[MILK, EGG, POT, GRAIN])), Do::Chain(MILL));
