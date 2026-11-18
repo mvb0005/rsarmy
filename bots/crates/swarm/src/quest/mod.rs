@@ -191,7 +191,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             // a visible stack at a known spot first, else wait at the first spot for the respawn
             if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
                 let Some(mut v) = go(run, w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
-                v.push(Action::TakeObj { x, z, obj, timeout: 30 });
+                v.extend(take(w, x, z, obj));
                 return Plan::Act(v);
             }
             let (x, z) = spots[0];
@@ -225,13 +225,23 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         }
         Do::Kill { npc, at, drop } => {
             if let Some((x, z, _, _)) = w.nearest_obj(&[drop]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
-                return Plan::Act(vec![Action::TakeObj { x, z, obj: drop, timeout: 30 }]);
+                return Plan::Act(take(w, x, z, drop));
             }
             let Some(mut v) = go(run, w, rt, at, 6) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", q.title)) };
             v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 90 });
             Plan::Act(v)
         }
     }
+}
+
+/// Pick up a ground stack: walk onto its tile first. A bare OPOBJ from off the tile is answered "I can't reach that!"
+/// (Player.ts: an obj is reached only on its tile, and the server paths only for a MOVE_* click): the hetty cow's beef
+/// two tiles away was never picked up (qmerge2, qhetty2, qhetty3, 2026-11-17).
+fn take(w: &World, x: i32, z: i32, obj: u16) -> Vec<Action> {
+    let mut v = vec![];
+    if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); }
+    v.push(Action::TakeObj { x, z, obj, timeout: 30 });
+    v
 }
 
 /// a kill's drop lands on the npc's tile: picked up within this many tiles (added for hetty)
@@ -290,6 +300,16 @@ mod tests {
         assert!(d.journal_coms.len() >= 30);
         for id in QUESTS.iter().map(|q| q.id) { assert!(d.quests.get(id).is_some_and(|q| q.stages.len() >= 2), "{id}"); }
         assert_eq!(d.quests["romeojuliet"].stages.len(), 8);
+    }
+
+    #[test]
+    fn take_walks_onto_the_tile_first() {
+        let mut w = World::default();
+        w.me.pos = Some((3253, 3280, 0));
+        let v = take(&w, 3252, 3278, 2132);
+        assert!(matches!(v.as_slice(), [Action::WalkTo(3252, 3278), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
+        w.me.pos = Some((3252, 3278, 0));
+        assert!(matches!(take(&w, 3252, 3278, 2132).as_slice(), [Action::TakeObj { .. }]));
     }
 
     #[test]
