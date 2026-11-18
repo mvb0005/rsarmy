@@ -608,7 +608,7 @@ impl Exec {
                     // fighting us). Every hunter used to pick the same nearest rat: Rex and Pip Steel, Witch's Potion, 2026-11-18.
                     let mut resend_now = false;
                     if *op == 2 && self.st.last_send.is_some() {
-                        if w.msg_since(self.st.send_seq, "Someone else is fighting that") {
+                        if w.msg_since(self.st.send_seq, "Someone else is fighting that") || w.msg_since(self.st.send_seq, "I can't reach that") {
                             if let Some((nid, _, _)) = self.st.clicked { self.shunned.push((nid, now)); }
                             self.st.send_seq = w.msg_seq; resend_now = true;
                         } else if w.msg_since(self.st.send_seq, "already under attack") {
