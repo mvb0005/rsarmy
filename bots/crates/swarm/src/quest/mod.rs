@@ -361,7 +361,8 @@ fn coins_for(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str,
         None => {}
     }
     if coins >= need { return None; }
-    if w.bank_seen && w.bank.count(crate::ids::COINS) >= need - coins {
+    // an unseen bank (after a login) is looked in first: Action::Bank fails at once when it has none, and then it's seen
+    if !w.bank_seen || w.bank.count(crate::ids::COINS) >= need - coins {
         let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
         let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Some(Plan::Stuck(format!("{}: no way to the bank for coins", title))) };
         v.push(Action::Bank { booth, obj: crate::ids::COINS, until: Cond::AtLeast(crate::ids::COINS, need), timeout: 60 });
@@ -558,7 +559,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if obj == crate::ids::COINS && w.bank_seen && w.bank.count(obj) == 0 { return Plan::NeedCoins; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
             let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
-            v.push(Action::Bank { booth, obj, until: Cond::Has(obj), timeout: 60 });
+            // more than we hold: with `Has`, a bot holding 10 coins was "done" before the bank opened, never saw it, and
+            // walked to the booth again every think (qshop1, fortress uniform, 2026-11-18)
+            v.push(Action::Bank { booth, obj, until: Cond::AtLeast(obj, w.inv.count(obj) + 1), timeout: 60 });
             Plan::Act(v)
         }
         Do::Buy { npc, at, obj, slot } => {
