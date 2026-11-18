@@ -1,0 +1,201 @@
+//! `Action::Travel`: go anywhere. The render service (webwalk::service) answers from its cache or renders in the
+//! background; the trip is compiled into a tick timeline (sched::Timeline) with this bot's own energy, and driven one
+//! frame at a time. Stuck → re-plan from where the bot actually is (a cache join or a fresh render), twice, then fail
+//! (the role holds and calls for help, never wanders off).
+//!
+//! Every finished trip logs `TRAVEL <bot>: <from> → <goal>: predicted Nt, actual Mt (±d) · …` and feeds the measured
+//! ticks back to the cache, so the ETA a trip quotes is calibrated by the bots that walked it.
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::exec::Status;
+use crate::net::Out;
+use crate::sched::{Act, Event, TStatus, Timeline, Until};
+use crate::webwalk::eta::Mover;
+use crate::webwalk::graph::Caps;
+use crate::webwalk::render::{Avoid, Goal, Render, Step};
+use crate::webwalk::service::{Lookup, Service};
+use crate::world::World;
+
+/// re-plans after a stuck timeline before the action fails
+const MAX_REPLANS: u32 = 2;
+/// waiting for a render longer than this fails the action (renders take milliseconds; the queue is short)
+const RENDER_WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub struct State {
+    render: Option<Arc<Render>>,
+    tl: Option<Timeline>,
+    asked: Option<Instant>,
+    replans: u32,
+    /// first frame of the trip, and the predicted ticks when it started (for the TRAVEL line)
+    start_f: Option<u64>,
+    predicted: u32,
+    from: Option<(u8, i32, i32)>,
+    key: String,
+    pub last_line: Option<String>,
+}
+
+impl State {
+    /// what the bot is doing right now, for the status line
+    pub fn label(&self, w: &World) -> String {
+        match &self.tl {
+            Some(tl) => format!("travel: {} (eta {}t)", tl.label(), tl.eta_left(w.frames)),
+            None => "travel: rendering".into(),
+        }
+    }
+    /// ticks left (None until rendered)
+    pub fn eta_left(&self, w: &World) -> Option<u32> { self.tl.as_ref().map(|t| t.eta_left(w.frames)) }
+    /// the trip being walked and how far along it is (paint): the render and the current step index
+    pub fn progress(&self) -> Option<(Arc<Render>, usize)> { Some((self.render.clone()?, self.tl.as_ref().map(|t| t.k).unwrap_or(0))) }
+    /// for the executor's deadline: the predicted ticks of the trip (0 before it is rendered)
+    pub fn predicted(&self) -> u32 { self.predicted }
+}
+
+/// Dynamic avoid layer: recent deaths (fleet death_at) and transports that kept failing.
+pub fn avoid() -> Avoid {
+    let deaths = crate::nav::recent_deaths();
+    Avoid { deaths, transports: FAILED.lock().unwrap().iter().filter(|(_, t)| t.elapsed() < Duration::from_secs(600)).map(|(id, _)| id.clone()).collect() }
+}
+static FAILED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// Compile a render into a timeline for a bot starting as `m` on frame `now`.
+pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
+    let mut ev: Vec<Event> = vec![];
+    for (i, s) in r.steps.iter().enumerate() {
+        let within = |l: &(u8, i32, i32), r: i32| Until::Within { level: l.0, x: l.1, z: l.2, r };
+        match s {
+            Step::Walk { level, to, tiles } => {
+                let mut e = Event::new(Act::Move { x: to.0, z: to.1 }, Until::At { level: *level, x: to.0, z: to.1 }, m.walk(*tiles as u32), s.label());
+                // walking to a door: if another bot opened it, its open variant may stand where we were going
+                if let Some(Step::Door { x, z, level, .. }) = r.steps.get(i + 1) { e.door = Some((*level, *x, *z)); }
+                ev.push(e);
+            }
+            // the op is read next tick and opens the door in place; we can't see locs, so the next click goes out
+            // one frame later, on schedule
+            Step::Door { id, x, z, .. } => ev.push(Event::new(Act::OpLoc { op: 1, id: *id, x: *x, z: *z }, Until::Blind(1), 1, s.label())),
+            Step::Loc { id, x, z, op, land, ticks, .. } => ev.push(Event::new(Act::OpLoc { op: *op, id: *id, x: *x, z: *z }, within(land, 1), *ticks as u32, s.label())),
+            Step::Boat { npc, choices, deck, plank, land, ticks, .. } => {
+                let t = *ticks as u32;
+                ev.push(Event::new(Act::OpNpc { op: 1, ntype: *npc }, Until::ChatOpen, 2, format!("{}: talk", s.label())));
+                ev.push(Event::new(Act::Dialog { choices: choices.clone() }, Until::Level(deck.0), t.saturating_sub(6).max(1), format!("{}: sail", s.label())));
+                ev.push(Event::new(Act::OpLoc { op: 1, id: plank.0, x: plank.1, z: plank.2 }, within(land, 2), 4, format!("{}: plank", s.label())));
+            }
+            Step::Spell { button, land, radius, ticks, .. } => ev.push(Event::new(Act::Button(*button), within(land, radius + 1), *ticks as u32, s.label())),
+            Step::Item { objs, op, choices, land, radius, ticks, .. } => {
+                ev.push(Event::new(Act::OpHeld { objs: objs.clone(), op: *op }, Until::ChatOpen, 1, format!("{}: rub", s.label())));
+                ev.push(Event::new(Act::Dialog { choices: choices.clone() }, within(land, radius + 1), (*ticks as u32).saturating_sub(1).max(1), s.label()));
+            }
+        }
+    }
+    Timeline::new(ev, now)
+}
+
+/// Drive a Travel action one frame. `running` is the executor's run toggle (40/10 hysteresis).
+pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, running: bool) -> Status {
+    let Some(p) = w.pos() else { return Status::Running };
+    let here = (p.2, p.0, p.1);
+    if goal.reached_pos(here) && st.tl.as_ref().is_none_or(|t| t.k >= t.events.len()) { return finish(st, name, w, true); }
+    let Some(svc) = Service::get() else { return Status::Failed("webwalk: no map data (scripts/gen-webwalk.sh)".into()) };
+    if st.tl.is_none() {
+        let caps = Caps::of(w);
+        match svc.lookup(here, goal, &caps, &avoid()) {
+            Lookup::Pending => {
+                let t = *st.asked.get_or_insert_with(Instant::now);
+                if t.elapsed() > RENDER_WAIT { return Status::Failed(format!("webwalk: no render after {} s", RENDER_WAIT.as_secs())); }
+                return Status::Running;
+            }
+            Lookup::Failed(e) => return Status::Failed(format!("webwalk: {e}")),
+            Lookup::Ready(r) => {
+                let mut m = Mover::of(w, running);
+                let tl = compile(&r, &mut m, w.frames);
+                if st.start_f.is_none() {
+                    st.start_f = Some(w.frames);
+                    st.predicted = tl.due_end().saturating_sub(w.frames) as u32;
+                    st.from = Some(here);
+                    st.key = format!("{},{},{}>{}", here.0, here.1, here.2, goal.key());
+                }
+                st.render = Some(r);
+                st.tl = Some(tl);
+                st.asked = None;
+            }
+        }
+    }
+    let tl = st.tl.as_mut().unwrap();
+    if std::env::var("TRAVEL_TRACE").is_ok() { eprintln!("[trace] {name}: {}", tl.frame_line(w)); }
+    match tl.on_frame(w, out, running) {
+        TStatus::Running => Status::Running,
+        TStatus::Done => {
+            if goal.reached_pos(here) { return finish(st, name, w, true); }
+            // the last leg ended short of the goal (a moved npc, a teleport landing off by a tile): re-plan from here
+            replan(st, name, w, "ended short of the goal")
+        }
+        TStatus::Stuck(why) => {
+            // a transport that failed repeatedly is avoided for 10 minutes by every bot
+            if let (Some(step), Some(svc)) = (st.render.as_ref().and_then(|r| step_of(r, tl.k)), Service::get()) {
+                if let Some(id) = transport_id(svc.graph(), step) { FAILED.lock().unwrap().push((id, Instant::now())); }
+            }
+            replan(st, name, w, &why)
+        }
+    }
+}
+
+fn replan(st: &mut State, name: &str, w: &World, why: &str) -> Status {
+    st.replans += 1;
+    if st.replans > MAX_REPLANS {
+        if let Some(svc) = Service::get() { svc.measured(&st.key, 0, false); }
+        let line = format!("TRAVEL {name}: FAILED {} → after {} re-plans: {why}", st.key, MAX_REPLANS);
+        st.last_line = Some(line.clone());
+        return Status::Failed(line);
+    }
+    eprintln!("[rcarmy] TRAVEL {name}: re-plan {} from {:?}: {why}", st.replans, w.pos());
+    st.tl = None;
+    st.render = None;
+    Status::Running
+}
+
+fn finish(st: &mut State, name: &str, w: &World, ok: bool) -> Status {
+    if let (Some(s), Some(svc)) = (st.start_f, Service::get()) {
+        let actual = w.frames.saturating_sub(s);
+        svc.measured(&st.key, actual, ok);
+        let d = actual as i64 - st.predicted as i64;
+        let line = format!("TRAVEL {name}: {} predicted {}t actual {}t ({:+}) · {} replans{}", st.key, st.predicted, actual, d, st.replans,
+            st.tl.as_ref().map(|t| format!(" · {}", t.trace())).unwrap_or_default());
+        eprintln!("[rcarmy] {line}");
+        st.last_line = Some(line);
+    }
+    Status::Done
+}
+
+/// the graph id of the transport a step uses (failures are avoided by id)
+fn transport_id(g: &crate::webwalk::graph::Graph, s: &Step) -> Option<String> {
+    use crate::webwalk::graph::Act as G;
+    g.transports.iter().find(|t| match (&t.act, s) {
+        (G::Loc { id, x, z, op }, Step::Loc { id: i, x: lx, z: lz, op: o, .. }) => id == i && x == lx && z == lz && op == o,
+        (G::Boat { npc, plank, .. }, Step::Boat { npc: n, plank: p, .. }) => npc == n && plank == p,
+        (G::Spell { button }, Step::Spell { button: b, .. }) => button == b,
+        (G::Item { choices, .. }, Step::Item { choices: c, .. }) => choices == c,
+        _ => false,
+    }).map(|t| t.id.clone())
+}
+
+/// the render step that timeline event `k` belongs to (boats/jewelry compile to several events)
+fn step_of(r: &Render, k: usize) -> Option<&Step> {
+    let mut e = 0;
+    for s in &r.steps {
+        let n = match s { Step::Boat { .. } => 3, Step::Item { .. } => 2, _ => 1 };
+        if k < e + n { return Some(s); }
+        e += n;
+    }
+    None
+}
+
+impl Goal {
+    /// reached from a bot position (level, x, z): within the radius, or on a tile from which the loc can be operated
+    pub fn reached_pos(&self, p: (u8, i32, i32)) -> bool {
+        match Service::get() {
+            Some(svc) => self.reached(svc.graph(), p.0, p.1, p.2),
+            None => { let c = self.center(); c.0 == p.0 && (c.1 - p.1).abs().max((c.2 - p.2).abs()) <= 1 }
+        }
+    }
+}
