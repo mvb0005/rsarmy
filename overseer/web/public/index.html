@@ -475,6 +475,21 @@
         return p.x >= MAP.x0 && p.x < MAP.x1 && z >= MAP.z0 && z < MAP.z1;
     }
 
+    // ---------- travel paths (webwalk trips: GET /paths on this server, fed from the host by scripts/spectate-feed.py) ----------
+    // feed: {"paths": {id: [level, x, z, …]}, "bots": [[name, id, next point, eta ticks]]}; drawn under the dots, for the
+    // same bots the list filter shows
+    let travel = { paths: {}, bots: [] };
+    async function pollPaths() {
+        if (mode !== 'map') return;
+        try { const j = await getJSON('/paths'); travel = j.feed ?? travel; postPaths(); } catch { /* spectate-web rolling */ }
+    }
+    function postPaths() {
+        if (mode !== 'map') return;
+        const names = new Set(shown.filter(a => a.p && onMap(a.p)).map(a => norm(a.p.name)));
+        const rows = (travel.bots || []).filter(b => names.has(norm(b[0])) && travel.paths[b[1]]);
+        postMap(['paths', rows.map(b => b[0]), rows.map(b => travel.paths[b[1]]), rows.map(b => b[2]), rows.map(b => b[3])]);
+    }
+
     // the dots are the account list's current search/filter, online accounts only
     function postBots() {
         if (mode !== 'map') return;
@@ -482,6 +497,7 @@
         const on = online.filter(a => onMap(a.p));
         const off = online.length - on.length;
         postMap(['bots', on.map(a => a.p.name), on.map(a => a.p.x), on.map(a => a.p.z), on.map(a => jobRgb(a.b?.job)), on.map(a => (a.p.idle ? 1 : 0)), selected ? selectedName() : null]);
+        postPaths();
         const counts = new Map();
         for (const a of on) {
             const k = a.b?.job ?? 'not a bot';
@@ -801,7 +817,7 @@
     function schedule() {
         timers.forEach(clearInterval);
         const slow = document.hidden ? 5 : 1;
-        timers = [setInterval(pollFast, 2500 * slow), setInterval(pollArmy, 5000 * slow), setInterval(pollDetail, 2500 * slow)];
+        timers = [setInterval(pollFast, 2500 * slow), setInterval(pollArmy, 5000 * slow), setInterval(pollDetail, 2500 * slow), setInterval(pollPaths, 3000 * slow)];
     }
     document.addEventListener('visibilitychange', () => {
         schedule();

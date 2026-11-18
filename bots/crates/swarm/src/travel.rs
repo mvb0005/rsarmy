@@ -52,6 +52,53 @@ impl State {
     pub fn predicted(&self) -> u32 { self.predicted }
 }
 
+/// Paint (spectate map): every bot's live trip, written every 2 s to `.tui/webwalk-paths-<pid>.json` (or
+/// `$WEBWALK_PAINT`): `{"updated": ms, "paths": {id: [level, x, z, …]}, "bots": [[name, id, next point, eta ticks]]}`.
+/// Trips are deduplicated by render (many bots share one); scripts/spectate-feed.py merges the files and POSTs them to
+/// spectate-web's /paths, which the dashboard's map draws.
+pub mod paint {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, Once};
+    use crate::webwalk::render::Render;
+    struct Entry { r: Arc<Render>, k: usize, eta: u32, at: std::time::Instant }
+    static LIVE: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
+    static WRITER: Once = Once::new();
+    pub fn set(name: &str, r: &Arc<Render>, k: usize, eta: u32) {
+        WRITER.call_once(start);
+        LIVE.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), Entry { r: r.clone(), k, eta, at: std::time::Instant::now() });
+    }
+    pub fn clear(name: &str) { if let Some(m) = LIVE.lock().unwrap().as_mut() { m.remove(name); } }
+    /// the poly point a bot walks towards: step k's end, counted the way Render::poly counts (doors have no end)
+    fn next_point(r: &Render, k: usize) -> usize { 1 + r.steps.iter().take(k).filter(|s| s.end().is_some()).count() }
+    pub fn snapshot() -> serde_json::Value {
+        let mut g = LIVE.lock().unwrap();
+        // a trip the role replaced (exec.set) never reports finishing: drop entries not updated for 10 s
+        if let Some(m) = g.as_mut() { m.retain(|_, e| e.at.elapsed() < std::time::Duration::from_secs(10)); }
+        let mut paths = serde_json::Map::new();
+        let mut bots = vec![];
+        for (name, e) in g.iter().flatten() {
+            let id = format!("{:x}", Arc::as_ptr(&e.r) as usize);
+            if !paths.contains_key(&id) {
+                let flat: Vec<i32> = e.r.poly().iter().flat_map(|(l, x, z)| [*l as i32, *x, *z]).collect();
+                paths.insert(id.clone(), serde_json::json!(flat));
+            }
+            bots.push(serde_json::json!([name, id, next_point(&e.r, e.k), e.eta]));
+        }
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        serde_json::json!({ "updated": ms, "paths": paths, "bots": bots })
+    }
+    fn start() {
+        let path = std::env::var("WEBWALK_PAINT").unwrap_or_else(|_| format!(".tui/webwalk-paths-{}.json", std::process::id()));
+        let _ = std::thread::Builder::new().name("webwalk-paint".into()).spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let v = snapshot();
+            if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
+            let tmp = format!("{path}.tmp");
+            if std::fs::write(&tmp, v.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+        });
+    }
+}
+
 /// Dynamic avoid layer: recent deaths (fleet death_at) and transports that kept failing.
 pub fn avoid() -> Avoid {
     let deaths = crate::nav::recent_deaths();
@@ -123,6 +170,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
     }
     let tl = st.tl.as_mut().unwrap();
     if std::env::var("TRAVEL_TRACE").is_ok() { eprintln!("[trace] {name}: {}", tl.frame_line(w)); }
+    if let Some(r) = st.render.as_ref() { paint::set(name, r, tl.k, tl.eta_left(w.frames)); }
     match tl.on_frame(w, out, running) {
         TStatus::Running => Status::Running,
         TStatus::Done => {
@@ -143,6 +191,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
 fn replan(st: &mut State, name: &str, w: &World, why: &str) -> Status {
     st.replans += 1;
     if st.replans > MAX_REPLANS {
+        paint::clear(name);
         if let Some(svc) = Service::get() { svc.measured(&st.key, 0, false); }
         let line = format!("TRAVEL {name}: FAILED {} → after {} re-plans: {why}", st.key, MAX_REPLANS);
         st.last_line = Some(line.clone());
@@ -155,6 +204,7 @@ fn replan(st: &mut State, name: &str, w: &World, why: &str) -> Status {
 }
 
 fn finish(st: &mut State, name: &str, w: &World, ok: bool) -> Status {
+    paint::clear(name);
     if let (Some(s), Some(svc)) = (st.start_f, Service::get()) {
         let actual = w.frames.saturating_sub(s);
         svc.measured(&st.key, actual, ok);

@@ -4,6 +4,8 @@
 //   GET  /, /map.html, /mapview.js, /worldmap.jag   static files from ./public
 //   *    /spectate/...                               proxied to the world's web port (JSON + the army feed POST)
 //   GET  /healthz                                    liveness
+//   GET  /paths, POST /paths                         the bots' live web-walk trips (scripts/spectate-feed.py posts them
+//                                                    from the host; in memory, so painting never needs the engine)
 //
 // Env: PORT (default 8899), WORLD_URL (default http://world-0.world.rsarmy.svc.cluster.local:8888).
 import fs from 'node:fs';
@@ -52,9 +54,39 @@ function proxy(req, res) {
     req.pipe(up);
 }
 
+// the bots' live trips: {"updated", "paths": {id: [level, x, z, …]}, "bots": [[name, id, next point, eta ticks]]}
+const PATHS_MAX = 2 * 1024 * 1024;
+let paths = { at: 0, body: '{"paths":{},"bots":[]}' };
+function pathsApi(req, res) {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+        const age = paths.at ? Math.round((Date.now() - paths.at) / 1000) : null;
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(`{"ageS":${age},"feed":${paths.body}}`);
+        return;
+    }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    const chunks = [];
+    let n = 0;
+    req.on('data', c => { n += c.length; if (n > PATHS_MAX) { res.writeHead(413).end(); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+        if (n > PATHS_MAX) return;
+        const body = Buffer.concat(chunks).toString('utf8');
+        try {
+            const v = JSON.parse(body);
+            if (typeof v !== 'object' || !v || !Array.isArray(v.bots) || typeof v.paths !== 'object') throw new Error('shape');
+        } catch {
+            res.writeHead(400, { 'content-type': 'text/plain' }).end('want {"paths":{…},"bots":[…]}');
+            return;
+        }
+        paths = { at: Date.now(), body };
+        res.writeHead(204).end();
+    });
+}
+
 http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
-    if (pathname === '/healthz') {
+    if (pathname === '/paths') {
+        pathsApi(req, res);
+    } else if (pathname === '/healthz') {
         res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     } else if (pathname.startsWith('/spectate/')) {
         proxy(req, res);
