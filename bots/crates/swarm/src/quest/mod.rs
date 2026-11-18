@@ -212,7 +212,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     match d {
         Do::Done => Plan::Done,
         Do::Talk { npc, at, choices } => {
-            let Some(mut v) = go(run, w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
+            // radius 1: a Chebyshev radius counts through walls, and r=3 left a walker outside Juliet's closed door
+            // (1533 at 3159,3427) 3 tiles from her, where OPNPC never paths in (2026-11-17)
+            let Some(mut v) = go(run, w, rt, at, TALK_R) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
             v.extend([
                 Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
                 Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
@@ -310,6 +312,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     }
 }
 
+/// how close to an npc's spawn a Talk travels (see the Talk arm)
+const TALK_R: i32 = 1;
 /// a kill's drop lands on the npc's tile: picked up within this many tiles (added for hetty)
 const KILL_LOOT_R: i32 = 12;
 // added for sheep: the number right after `before` in the (normalised) journal, e.g. "i need to collect" → 17. Valid
