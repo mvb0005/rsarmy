@@ -19,7 +19,7 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 5; // 5: legs round a just-opened door (round_door)
+pub const RENDER_VERSION: u32 = 6; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
 const ROUND_EXTRA: usize = 6;
@@ -214,9 +214,13 @@ impl Search {
             if match &area { Some(a) => a.contains(&(l, x, z)), None => goal.reached(g, l, x, z) } { found = Some(u); break; }
             if d > MAX_COST { break; }
             let spent_u = self.spent[u as usize];
+            // a no-go box keeps routes out, but a bot already inside one (an imp hunter chasing a teleporting imp
+            // into the 2990-3027,3260-3297 box: Ula Steel "no path … 1 tiles searched", 2026-11-18) must walk out:
+            // only stepping *into* a box from outside is refused
+            let in_box = caps.fragile && g.danger.no_go(l, x, z);
             for (dx, dz) in DIRS {
                 let (nx, nz) = (x + dx, z + dz);
-                if avoid.dead(l, nx, nz) || (caps.fragile && g.danger.no_go(l, nx, nz)) { continue; }
+                if avoid.dead(l, nx, nz) || (caps.fragile && !in_box && g.danger.no_go(l, nx, nz)) { continue; }
                 let Some(v) = g.map.node(nx, nz, l) else { continue };
                 let mut c = STEP_MT;
                 let mut via = VIA_WALK;

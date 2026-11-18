@@ -25,13 +25,22 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "gobdip"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
 /// 2026-11-18)
 fn cap(id: &str) -> Option<usize> { match id { "imp" => Some(2), _ => None } }
 const MAX_STAGE: Duration = Duration::from_secs(45 * 60);
+/// a quest given up (STUCK) is tried again after this: fixes ship all the time, and "all done" used to retire a Steel
+/// that had merely failed most quests (Eli, Ivo, Ora, Sol, Tam, Ula, Wyn, Zed: "all done (12 quests tried)", 2026-11-18)
+const RETRY: Duration = Duration::from_secs(30 * 60);
+/// nothing open (the rest stuck-pending, or only capped quests left): fight this long, then look again. Waiting with an
+/// empty plan kept the Steel "active", which gates its combat, recovery and stranded check: Gus, Ned, Bo stood frozen
+/// with only Imp Catcher left and its two slots taken (2026-11-18)
+const REST: Duration = Duration::from_secs(5 * 60);
+/// a stage that is a long hunt by design: Imp Catcher's four beads (5/128 a kill each, ~53 kills expected, imps teleport)
+fn max_stage(id: &str) -> Duration { match id { "imp" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
 
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -39,11 +48,16 @@ pub static TARGET: AtomicUsize = AtomicUsize::new(0);
 #[derive(Default)]
 struct Bot {
     run: Option<Run>,
-    /// quests done (green / complete journal) or given up, this process
-    skip: HashSet<&'static str>,
+    /// quests completed (green / complete journal), this process
+    done: HashSet<&'static str>,
+    /// quests given up (STUCK) → when: retried after RETRY
+    stuck: HashMap<&'static str, Instant>,
     fails: u32,
     stage: Option<(usize, Instant)>,
+    /// every quest completed: back to combat for good
     finished: bool,
+    /// nothing open right now: combat until then (not `active`)
+    rest_until: Option<Instant>,
     /// what the bot was last seen doing on this quest (refreshed every think): the STUCK report (user, 2026-11-18)
     seen: String,
 }
@@ -84,12 +98,39 @@ pub fn refresh(s: &Shared) {
 
 /// This Steel is questing now (the session skips its combat ticks, recovery and the stranded check).
 pub fn active(name: &str) -> bool {
-    DRAFT.lock().unwrap().contains_key(name) && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished)
+    DRAFT.lock().unwrap().contains_key(name)
+        && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
+}
+
+/// What a Steel takes next.
+#[derive(Debug, PartialEq)]
+enum Pick { Quest(&'static str), Rest, Finished }
+
+/// The next quest in this bot's order (from `offset`): not completed, not given up within RETRY, not full (cap: `on` =
+/// other Steels per quest). None open: Finished once every quest is completed, else Rest.
+fn pick(b: &Bot, offset: usize, on: &HashMap<&'static str, usize>, now: Instant) -> Pick {
+    let open = |q: &&'static str| !b.done.contains(q)
+        && b.stuck.get(q).is_none_or(|t| now.duration_since(*t) >= RETRY)
+        && cap(q).is_none_or(|c| on.get(q).copied().unwrap_or(0) < c);
+    match (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(open) {
+        Some(id) => Pick::Quest(id),
+        None if ORDER.iter().all(|q| b.done.contains(q)) => Pick::Finished,
+        None => Pick::Rest,
+    }
+}
+
+/// This Steel's current quest is Ernest the Chicken (its own steps handle the manor pockets).
+pub fn on_ernest(name: &str) -> bool {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
 }
 
 /// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
 pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
     if !active(name) { return None; }
+    // stranded in one of Draynor Manor's closed pockets (closet, hidden room, oil room: quest/haunted.rs escape) while on
+    // another quest: every trip from there fails, so out first. Ernest's own step handles them itself.
+    let on_ernest = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted");
+    if !on_ernest { if let Some(v) = super::haunted::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     let mut bots = BOTS.lock().unwrap();
     // how many other Steels are on each quest right now (cap)
@@ -98,15 +139,22 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let open = |q: &&'static str| !b.skip.contains(q) && cap(q).is_none_or(|c| on.get(q).copied().unwrap_or(0) < c);
-            let Some(id) = (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(open) else {
-                // only full quests left: wait for a slot (not finished)
-                if ORDER.iter().any(|q| !b.skip.contains(q)) { return Some(vec![]); }
-                b.finished = true;
-                log(format!("{name}: QUEST all done ({} quests tried), back to combat", ORDER.len()));
-                return None;
+            let id = match pick(b, offset, &on, Instant::now()) {
+                Pick::Quest(id) => id,
+                Pick::Finished => {
+                    b.finished = true;
+                    log(format!("{name}: QUEST all done ({} quests completed), back to combat", ORDER.len()));
+                    return None;
+                }
+                Pick::Rest => {
+                    b.rest_until = Some(Instant::now() + REST);
+                    log(format!("{name}: QUEST resting {} min, combat meanwhile ({} completed, {} stuck for retry, the rest full)",
+                        REST.as_secs() / 60, b.done.len(), b.stuck.len()));
+                    return None;
+                }
             };
-            let Some(q) = super::quest(id) else { b.skip.insert(id); continue; };
+            b.rest_until = None;
+            let Some(q) = super::quest(id) else { b.done.insert(id); continue; };
             b.run = Some(Run::new(q));
             b.fails = 0;
             b.stage = None;
@@ -128,8 +176,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     }
                     _ => {}
                 }
-                if b.stage.is_some_and(|(_, t)| t.elapsed() > MAX_STAGE) {
-                    give_up(name, b, id, &format!("stage {:?} for {} min", st, MAX_STAGE.as_secs() / 60));
+                if b.stage.is_some_and(|(_, t)| t.elapsed() > max_stage(id)) {
+                    give_up(name, b, id, &format!("stage {:?} for {} min", st, max_stage(id).as_secs() / 60));
                     continue;
                 }
                 return Some(v);
@@ -137,7 +185,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
             Plan::Wait => return Some(vec![]),
             Plan::Done => {
                 if b.stage.is_some() { log(format!("{name}: QUEST {id} COMPLETE")); }
-                b.skip.insert(id);
+                b.done.insert(id);
+                b.stuck.remove(id);
                 b.run = None;
             }
             Plan::Stuck(why) => { give_up(name, b, id, &why); }
@@ -153,7 +202,7 @@ fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
         "bot": name, "quest": id, "why": why, "seen": b.seen });
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(".tui/quest-stuck.jsonl") { let _ = writeln!(f, "{line}"); }
-    b.skip.insert(id);
+    b.stuck.insert(id, Instant::now());
     b.run = None;
     b.stage = None;
     b.fails = 0;
@@ -184,6 +233,38 @@ pub fn label(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bot(done: &[&'static str], stuck: &[&'static str]) -> Bot {
+        let mut b = Bot::default();
+        b.done = done.iter().copied().collect();
+        b.stuck = stuck.iter().map(|q| (*q, Instant::now())).collect();
+        b
+    }
+
+    #[test]
+    fn stuck_quests_are_retried_not_retired() {
+        let now = Instant::now();
+        let none = HashMap::new();
+        // everything but imp completed, imp just given up: rest (fight), not "all done"
+        let rest: Vec<&'static str> = ORDER.iter().copied().filter(|q| *q != "imp").collect();
+        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now), Pick::Rest);
+        // after RETRY the stuck quest is open again
+        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now + RETRY + Duration::from_secs(1)), Pick::Quest("imp"));
+        // all completed: finished
+        assert_eq!(pick(&bot(ORDER, &[]), 0, &none, now), Pick::Finished);
+    }
+
+    #[test]
+    fn full_cap_rests_instead_of_freezing() {
+        let now = Instant::now();
+        let rest: Vec<&'static str> = ORDER.iter().copied().filter(|q| *q != "imp").collect();
+        let mut on = HashMap::new();
+        on.insert("imp", 2usize);
+        // only imp left and its two slots taken: Rest (combat runs, recovery works), not an empty plan forever
+        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now), Pick::Rest);
+        on.insert("imp", 1);
+        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now), Pick::Quest("imp"));
+    }
 
     #[test]
     fn order_is_known_quests() {

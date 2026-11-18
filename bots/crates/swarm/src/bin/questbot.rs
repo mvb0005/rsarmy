@@ -56,8 +56,10 @@ async fn main() -> Result<()> {
     let t0 = Instant::now();
     let (mut ci, mut next_cheat) = (0usize, Instant::now() + Duration::from_secs(3));
     let mut settle: Option<Instant> = None;
-    let mut ev = swarm::events::EventCtl::default();
     let mut run = quest::Run::new(q);
+    // random events, as rcarmy runs them: a strange box replicates until solved and fills the inventory (a Pirate's
+    // Treasure test run couldn't buy its rum, 2026-11-18)
+    let mut ev = swarm::events::EventCtl::default();
     run.teleport = teleport;
     let mut last_stage = None;
     let mut next_status = Instant::now() + Duration::from_secs(10);
@@ -80,13 +82,14 @@ async fn main() -> Result<()> {
         if Instant::now() >= next_status {
             next_status = Instant::now() + Duration::from_secs(10);
             let near: Vec<(u16, i32, i32)> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).map(|n| (n.ntype, n.x, n.z)).collect();
-            println!("{user}: {:?} hp={} near={:?} colour={:?} exec={} · last msg {:?}", w.pos(), w.level(3), near,
-                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), w.recent.back().map(|m| &m.1));
+            let inv: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
+            println!("{user}: {:?} hp={} near={:?} colour={:?} exec={} · inv {:?} · last msg {:?}", w.pos(), w.level(3), near,
+                db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), inv, w.recent.back().map(|m| &m.1));
         }
         let before = ss.out.buf.len();
-        // the strange-box random event (as rcarmy does): its modal stalls server queues, e.g. a quest's completion
-        if ev.cube_tick(&w, &mut ss.out) { if ss.out.buf.len() > before { ss.flush().await?; } continue; }
-        if exec.busy() {
+        if ev.mime_tick(&w, &mut ss.out) || ev.cube_tick(&w, &mut ss.out) {
+            // an event pre-empts the quest (the session is rcarmy's order too)
+        } else if exec.busy() {
             if let Status::Failed(e) = exec.tick(&w, &mut ss.out) { println!("{user}: action failed: {e} at {:?}", w.pos()); }
         } else if w.region() == swarm::world::Region::TutorialIsland {
             // fleet.rs's tutorial: accept the design, talk to the guide until we're off the island
