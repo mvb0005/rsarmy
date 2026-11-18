@@ -166,7 +166,16 @@ pub struct MainStats {
     /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
     #[serde(skip)]
     pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
+    /// tick-perfect streak (user 2026-11-18: "the longest tick perfect streak, keep that as a metric"): consecutive
+    /// trades at exactly IDEAL_CYCLE; any slower or unmeasured cycle ends it. The best is persisted in
+    /// .tui/rcarmy-best-streak.json (survives reloads and restarts).
+    pub streak: u32,
+    pub best_streak: u32,
+    /// when the best streak ended (epoch s; 0 = still running or never)
+    pub best_at: u64,
 }
+
+const STREAK_FILE: &str = ".tui/rcarmy-best-streak.json";
 
 /// ideal ticks per crafter cycle: land → craft 1, craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2
 pub const IDEAL_CYCLE: u32 = 8;
@@ -174,17 +183,56 @@ pub const IDEAL_CYCLE: u32 = 8;
 impl MainStats {
     /// a load landed (crafter's frame `f`): rate the trade that brought it against the previous landing
     pub fn rate_landing(&mut self, partner: &str, ess: u32, f: u64) -> Option<String> {
+        if self.best_streak == 0 {
+            if let Some(v) = std::fs::read_to_string(STREAK_FILE).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+                self.best_streak = v["best"].as_u64().unwrap_or(0) as u32;
+                self.best_at = v["at"].as_u64().unwrap_or(0);
+            }
+        }
         let line = match (self.f_land, self.f_xp, self.f_open) {
             (Some(l), Some(x), Some(o)) if l < x && x < o && o < f => {
                 let (craft, open, close, cycle) = ((x - l) as u32, (o - x) as u32, (f - o) as u32, (f - l) as u32);
                 self.rates.push_back((partner.to_string(), ess, craft, open, close, cycle));
                 if self.rates.len() > 200 { self.rates.pop_front(); }
-                Some(format!("RATE {partner}: {ess} ess · craft {craft}t · open {open}t · close {close}t · cycle {cycle}t ({}%)", IDEAL_CYCLE * 100 / cycle.max(1)))
+                self.tally(cycle == IDEAL_CYCLE);
+                Some(format!("RATE {partner}: {ess} ess · craft {craft}t · open {open}t · close {close}t · cycle {cycle}t ({}%) · streak {} (best {})",
+                    IDEAL_CYCLE * 100 / cycle.max(1), self.streak, self.best_streak))
             }
-            _ => None,
+            _ => { self.tally(false); None }
         };
         self.f_land = Some(f); self.f_xp = None; self.f_open = None;
         line
+    }
+
+    /// one rated cycle: extend the streak on a tick-perfect one, else end it (a new best is written to disk)
+    fn tally(&mut self, perfect: bool) {
+        if perfect {
+            self.streak += 1;
+            if self.streak > self.best_streak {
+                self.best_streak = self.streak;
+                self.best_at = 0;
+                let _ = std::fs::write(STREAK_FILE, serde_json::json!({ "best": self.best_streak, "at": 0 }).to_string());
+            }
+        } else {
+            if self.streak > 0 && self.streak == self.best_streak && self.best_at == 0 {
+                self.best_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let _ = std::fs::write(STREAK_FILE, serde_json::json!({ "best": self.best_streak, "at": self.best_at }).to_string());
+            }
+            self.streak = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod streak_tests {
+    use super::*;
+    #[test]
+    fn longest_tick_perfect_streak() {
+        let mut m = MainStats::default();
+        let cycles = [8, 8, 8, 9, 8, 8, 8, 8, 8, 10, 8];
+        for c in cycles { m.tally(c == IDEAL_CYCLE); }
+        assert_eq!(m.best_streak, 5);
+        assert_eq!(m.streak, 1);
     }
 }
 
@@ -472,6 +520,7 @@ impl Shared {
             let avg = |f: fn(&(String, u32, u32, u32, u32, u32)) -> u32| v.iter().map(|x| f(x) as f32).sum::<f32>() / n;
             serde_json::json!({
                 "ideal_cycle": IDEAL_CYCLE,
+                "streak": self.main.streak, "best_streak": self.main.best_streak, "best_streak_at": self.main.best_at,
                 "last": r.iter().rev().take(20).map(|x| serde_json::json!({"from": x.0, "ess": x.1, "craft": x.2, "open": x.3, "close": x.4, "cycle": x.5})).collect::<Vec<_>>(),
                 "avg50": {"n": v.len(), "ess": avg(|x| x.1), "craft": avg(|x| x.2), "open": avg(|x| x.3), "close": avg(|x| x.4), "cycle": avg(|x| x.5)},
             })

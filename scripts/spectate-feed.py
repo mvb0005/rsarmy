@@ -72,6 +72,7 @@ def summarize(d):
             **pick(main, "name", "level", "runes", "xp", "xp_gained", "crafts", "ess_crafted", "craft_latency_ms",
                    "xph_5m", "xph_10m", "xph_60m", "xph_total", "xp_per_min_30"),
             "trade_avg": trades.get("avg50"),
+            "streak": trades.get("streak"), "best_streak": trades.get("best_streak"),
             "ideal_cycle": trades.get("ideal_cycle"),
             "queue": len((d.get("trade") or {}).get("queue") or []),
         },
