@@ -1599,7 +1599,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if let (Some((spec, load)), true) = (&coin_role, at_desk) {
-        if let Some(t) = treasurer(&sh.lock().unwrap()) { crate::desk::partner_tick(name, &t, spec, load, w, out, sh, &mut ss.dctl); }
+        // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
+        let t = treasurer(&sh.lock().unwrap());
+        if let Some(t) = t { crate::desk::partner_tick(name, &t, spec, load, w, out, sh, &mut ss.dctl); }
     }
     else if m.job == Job::Smith && at_desk {
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
