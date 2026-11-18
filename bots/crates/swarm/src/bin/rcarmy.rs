@@ -520,6 +520,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     } else if !p.is_empty() { exec.set(p); }
                 }
                 match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
+                    // a questing Steel waiting at a spawn for its respawn (quest::plan Take/TakeAt: a 5 s Wait, re-planned):
+                    // not a failure. Pip Steel gave up Sheep Shearer after 6 such waits while 3 other Steels took the one
+                    // pair of shears, and 6 in a row would also relog (2026-11-18). The 45 min stage limit still applies.
+                    Status::Failed(why) if questing && why == "wait timed out" => {}
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
                         consecutive_fails += 1;
