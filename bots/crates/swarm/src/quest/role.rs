@@ -76,8 +76,15 @@ pub const FARE_COINS: u32 = 60;
 /// maps' NPC sections (customs_officer: 2772,3231 Brimhaven; 2953,3147 Musa Point).
 fn on_karamja(w: &World) -> bool {
     const OFFICERS: [(i32, i32); 2] = [(2772, 3231), (2953, 3147)];
-    crate::recovery::on_karamja(w).is_some()
-        || (w.pos().is_some_and(|p| p.2 == 0 && p.1 < 6400) && OFFICERS.iter().any(|(x, z)| w.dist(*x, *z) <= 40))
+    // + the island's south and middle as a box (x 2740..=2990, z 2870..=3195; the mainland's Rimmington/Port Sarim are
+    // z ≥ 3200): Vic Steel at (2909,3157), 44 from the Musa Point officer, wasn't "on Karamja" and walked into "no path"
+    // forever (2026-11-18)
+    crate::recovery::on_karamja(w)
+        .is_some()
+        || w.pos().is_some_and(|p| {
+            p.2 == 0 && p.1 < 6400
+                && (OFFICERS.iter().any(|(x, z)| w.dist(*x, *z) <= 40) || ((2740..=2990).contains(&p.0) && (2870..=3195).contains(&p.1)))
+        })
 }
 
 /// Stranded on Karamja without the 30-coin fare (Vic Steel, 2026-11-18): Luthas pays exactly 30 for a crate of 10
