@@ -54,6 +54,9 @@ pub type Load = Vec<(u16, u32)>;
 pub struct DeskState {
     pub queue: VecDeque<String>,
     pub current: Option<String>,
+    /// a desk that several accounts can hold (the farm's hide runners): who holds it now. The caller resolves and
+    /// stores it (it lives here, in `Shared`, so a hot reload re-resolves it); the engine never reads it.
+    pub owner: Option<String>,
     /// the load agreed with the current partner at the pick
     pub load: Load,
     /// the owner's counts of the load's objs at the pick (success = the delta)
@@ -102,6 +105,11 @@ pub struct DeskCtl {
     mismatch_since: Option<u64>,
     /// partner: last move click toward the owner (it walks over before asking)
     walked: Option<Instant>,
+}
+
+impl DeskCtl {
+    /// the last think a trade window was up (the caller's own "no other op within 3 s of a window" guards read it)
+    pub fn seen(&self) -> Option<Instant> { self.seen }
 }
 
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }

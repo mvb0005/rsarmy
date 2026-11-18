@@ -20,14 +20,15 @@ use std::time::{Duration, Instant};
 /// (2 left the crafter waiting for its next partner: xph10 145k → 131k, open 5.3 → 6.5 t; 3 measured next, 2026-11-17)
 pub const N: f32 = 3.0;
 const SEED_C: f32 = 4.8;
-const SEED_T: f32 = 60.0;
+/// the loaded walk Edgeville bank → body ruins (113 tiles at 1 a tick) + the ruins: ~75 s (ferries walk while loaded)
+const SEED_T: f32 = 75.0;
 
-struct D { next_beat: Option<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
+struct D { next_beat: Option<Instant>, released: HashMap<String, Instant>, arrived: std::collections::HashSet<String>, mid_trip: std::collections::HashSet<String>, trips: VecDeque<f32>, gaps: VecDeque<f32>, last_trade: Option<Instant>, last_log: Option<Instant> }
 static S: Mutex<Option<D>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
     let mut g = S.lock().unwrap();
-    f(g.get_or_insert_with(|| D { next_beat: None, released: HashMap::new(), arrived: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
+    f(g.get_or_insert_with(|| D { next_beat: None, released: HashMap::new(), arrived: Default::default(), mid_trip: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
 }
 fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }
 
@@ -38,7 +39,7 @@ impl D {
     fn prune(&mut self) {
         let lapse = Duration::from_secs_f32((3.0 * self.t()).max(180.0));
         self.released.retain(|_, t| t.elapsed() < lapse);
-        let r = &self.released; self.arrived.retain(|n| r.contains_key(n));
+        let r = &self.released; self.arrived.retain(|n| r.contains_key(n)); self.mid_trip.retain(|n| r.contains_key(n));
     }
 }
 
@@ -65,13 +66,16 @@ pub fn may_go(name: &str) -> bool {
 }
 
 /// A ferry that is loaded away from the bank (after a reload, a re-plan) counts as committed.
-pub fn on_the_way(name: &str) { with(|d| { d.released.entry(name.to_string()).or_insert_with(Instant::now); }) }
+/// (registered mid-trip, so its arrival is no T sample: after a reload those were 30 s instead of ~75 and starved the
+/// crafter, xph10 116k, 2026-11-17)
+pub fn on_the_way(name: &str) { with(|d| { if !d.released.contains_key(name) { d.released.insert(name.to_string(), Instant::now()); d.mid_trip.insert(name.to_string()); } }) }
 
 /// The crafter traded with `name`: its load arrived (T sample), and the crafter's pace (C sample).
 pub fn traded(name: &str) {
     with(|d| {
         d.released.remove(name);
         d.arrived.remove(name);
+        d.mid_trip.remove(name);
         if let Some(l) = d.last_trade { let g = l.elapsed().as_secs_f32(); if g < 12.0 { d.gaps.push_back(g); if d.gaps.len() > 30 { d.gaps.pop_front(); } } }
         d.last_trade = Some(Instant::now());
     })
@@ -82,14 +86,14 @@ pub fn traded(name: &str) {
 pub fn arrived(name: &str) {
     with(|d| {
         let Some(t0) = d.released.get(name).copied() else { return };
-        if !d.arrived.insert(name.to_string()) { return; }
+        if !d.arrived.insert(name.to_string()) || d.mid_trip.contains(name) { return; }
         let t = t0.elapsed().as_secs_f32();
         if t >= 10.0 { d.trips.push_back(t); if d.trips.len() > 30 { d.trips.pop_front(); } }
     })
 }
 
 /// Back at the bank empty-handed without a trade recorded (a lost load): not committed any more.
-pub fn cancel(name: &str) { with(|d| { d.released.remove(name); }) }
+pub fn cancel(name: &str) { with(|d| { d.released.remove(name); d.arrived.remove(name); d.mid_trip.remove(name); }) }
 
 /// (committed, limit, T s, C s) for status lines
 pub fn status() -> (usize, f32, f32, f32) { with(|d| { d.prune(); (d.released.len(), d.limit(), d.t(), d.c()) }) }
@@ -99,13 +103,13 @@ mod tests {
     use super::*;
     #[test]
     fn releases_up_to_the_limit_then_holds() {
-        // seeds: T 60 s, C 4.8 s → limit 12.5 + N 3 = 15.5: catch-up while L < 14.5 (f0..f14), then the beat: f15
+        // seeds: T 75 s, C 4.8 s → limit 15.6 + N 3 = 18.6: catch-up while L < 17.6 (f0..f17), then the beat: f18
         // waits for it (not due yet)
         let goes = (0..20).filter(|i| may_go(&format!("f{i}"))).count();
-        assert_eq!(goes, 15);
+        assert_eq!(goes, 18);
         assert!(may_go("f3"), "a released ferry stays released");
         traded("f0");
-        assert!(may_go("f16"), "behind after a trade: catch up at once");
-        assert!(!may_go("f17"), "on pace: wait for the beat");
+        assert!(may_go("f18"), "behind after a trade: catch up at once");
+        assert!(!may_go("f19"), "on pace: wait for the beat");
     }
 }
