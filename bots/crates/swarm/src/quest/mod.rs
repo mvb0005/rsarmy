@@ -268,7 +268,9 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
 impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false } } }
 
 #[derive(Debug)]
-pub enum Plan { Act(Vec<Action>), Wait, Done, Stuck(String) }
+pub enum Plan { Act(Vec<Action>), Wait, Done, Stuck(String),
+    /// a coin step with no coins in the bank: the caller gets them from the treasury (quest::role, fleet's coin desk)
+    NeedCoins }
 
 /// Next actions for this quest. Call when the executor is idle.
 pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
@@ -435,6 +437,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
             Plan::Act(v)
         }
         Do::Withdraw { obj, booth } => {
+            // coins: the treasury tops us up (Tam, Ivo, Gus Steel ran dry on Prince Ali / Pirate's Treasure, 2026-11-18)
+            if obj == crate::ids::COINS && w.bank_seen && w.bank.count(obj) == 0 { return Plan::NeedCoins; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", q.title)); }
             let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Plan::Stuck(format!("{}: no way to the bank", q.title)) };
             v.push(Action::Bank { booth, obj, until: Cond::Has(obj), timeout: 60 });
@@ -688,6 +692,20 @@ mod tests {
         assert!(matches!(v.as_slice(), [Action::Travel(_), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
         assert!(matches!(take(&run, &w, (0, 3252, 3278), 2132).as_slice(), [Action::TakeObj { .. }]));
+    }
+
+    #[test]
+    fn coin_withdraw_with_an_empty_bank_needs_coins() {
+        // a coin step with none in the bank: the treasury (quest::role), not a STUCK quest
+        static Q: Quest = Quest { id: "cook", step: |_, _| Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR } };
+        let mut w = World::default();
+        let com = db().unwrap().quests["cook"].com;
+        w.if_colours.insert(com, RED);
+        w.bank_seen = true;
+        w.inv.slots = vec![None; 28];
+        w.bank.slots = vec![None; 8];
+        let mut run = Run::new(&Q);
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins));
     }
 
     #[test]
