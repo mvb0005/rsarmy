@@ -446,6 +446,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // loot in guards::tick: this generic coin loot pre-empted their whole fight loop (5 of 20 stood on kill-tile
                 // coin piles and never fought, 2026-11-16)
                 let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && (member.job != army::Job::Duelist && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && !swarm::site::in_altar(&w))));
+                // the mime stage is driven by EventCtl alone: the "talk to the Old Man" op that brought us here can't finish,
+                // and left queued it tripped the exec wedge watchdog after the show (28 trips, 2026-11-17); the plan restarts on return
+                if w.region() == swarm::world::Region::MimeStage && exec.busy() { exec.set(vec![]); }
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     let (owners, plant_turn) = army::events_observe(name, &w, sh, &mut ev);

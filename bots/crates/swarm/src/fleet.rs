@@ -1199,6 +1199,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     // random events pre-empt the plan; ownership comes from the army's fleet-wide registry
     let on_stage = ev.mime_tick(w, out) || (!in_trade(w) && ev.cube_tick(w, out));
+    // mime stage: EventCtl drives it; drop the stale "talk to the Old Man" op (it tripped the exec wedge watchdog)
+    if w.region() == Region::MimeStage && exec.busy() { exec.set(vec![]); }
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
