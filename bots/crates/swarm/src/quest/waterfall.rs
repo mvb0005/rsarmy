@@ -95,6 +95,9 @@ fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
 }
 /// Hudon's island (the raft lands at 2512,3481; the rope can only be thrown from 2510-2514,3476-3481)
 pub fn on_island(w: &World) -> bool { within(w, 0, 2506, 2518, 3474, 3490) }
+/// where Hudon can hear us and the rope can be thrown from (hudon.rs2 / crossing_rock: inzone 0_39_54_14_20..18_25); his
+/// spawn (2511,3484) is outside it: "Hudon can't hear you because of the noise of the waterfall"
+pub fn in_throw_zone(w: &World) -> bool { within(w, 0, 2510, 2514, 3476, 3481) }
 /// the rock in the river after the rope crossing (2513,3468), short of the tree
 pub fn at_rock(w: &World) -> bool { within(w, 0, 2510, 2516, 3466, 3471) }
 /// the ledge under the overhanging tree (the tree's rope drops us at 2511,3463)
@@ -107,6 +110,8 @@ pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9902, 9918) 
 fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
 /// Golrie's locked room (north of his gate)
 pub fn in_golrie_room(w: &World) -> bool { within(w, 0, 2508, 2522, 9576, 9590) }
+/// any of the quest's pockets (no supply trip from inside one: quest::survive)
+pub fn in_pocket(w: &World) -> bool { in_dungeon(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) || in_golrie_room(w) }
 /// Glarial's tomb (the tombstone's ladder lands at 2554,9844; the coffin is at 2542,9811)
 pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2566, 9800, 9852) }
 
@@ -171,6 +176,8 @@ fn step(stage: usize, w: &World) -> Do {
     match stage {
         0 => Do::Talk { npc: ALMERA, at: AT_ALMERA, choices: &["How can I help?"] },
         // the raft lands us by Hudon, who talks at once (or talk to him from the island)
+        // from the throw zone (apnpc1 fires at a distance): from beside him at 2511,3484 he can't hear us
+        1 if on_island(w) && !in_throw_zone(w) => Do::Locs { at: (0, 2512, 3479), r: 0, steps: &[] },
         1 if on_island(w) => Do::Talk { npc: HUDON, at: AT_HUDON, choices: &[] },
         1 => raft(),
         2 if on_island(w) => swim_off(),
