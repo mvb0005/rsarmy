@@ -1095,10 +1095,12 @@ const THEFT_BATCH: u32 = 2000;
 /// the treasury stands at the thieving spot (thieves never walk to it)
 fn treasury_spot() -> Option<(i32, i32)> { sites().sites.iter().find(|x| x.kind == "thieve").map(|x| (x.center[0], x.center[1])) }
 pub fn coin_in_desk() -> crate::desk::DeskSpec {
-    crate::desk::DeskSpec { name: "coin_in", flow: crate::desk::Flow::ToOwner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 10, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
+    // radius 25: thieves pickpocket marks up to 25 tiles from the spot (at 10, a thief at its mark fell out of its own
+    // trade and the owner ended the turn mid-trade: 28 confirm screens left to the 20 s watchdog, 2026-11-17)
+    crate::desk::DeskSpec { name: "coin_in", flow: crate::desk::Flow::ToOwner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
 }
 pub fn coin_out_desk() -> crate::desk::DeskSpec {
-    crate::desk::DeskSpec { name: "coin_out", flow: crate::desk::Flow::ToPartner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 10, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+    crate::desk::DeskSpec { name: "coin_out", flow: crate::desk::Flow::ToPartner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
 fn treasurer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Treasurer && !m.retired).map(|m| m.name.clone()) }
 fn coins_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum()).unwrap_or(0) }
@@ -1535,8 +1537,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // (locks taken before the match: none may be held while a desk function locks again)
     let thief_in_line = crate::desk::in_line(sh, &cin, name);
     let coin_target = sh.lock().unwrap().fleet.coin_need.get(name).copied();
+    let buyer_in_line = crate::desk::in_line(sh, &cout, name);
     let coin_role: Option<(&crate::desk::DeskSpec, crate::desk::Load)> = match m.job {
-        Job::Thief if at_treasury && (w.inv.count(COINS) >= THEFT_BATCH || in_trade(w) && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
+        // (in a trade with the Treasurer we see it through, wherever we stand)
+        Job::Thief if (at_treasury && w.inv.count(COINS) >= THEFT_BATCH) || (in_trade(w) && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
+        _ if m.job != Job::Treasurer && in_trade(w) && buyer_in_line => Some((&cout, vec![(COINS, 0)])),
         // (the load as the partner sees it: any coins from the Treasurer; the Treasurer sizes it from our shortfall)
         _ if at_treasury && m.job != Job::Treasurer && (in_trade(w) || coin_target.is_some_and(|t| w.inv.count(COINS) < t)) => Some((&cout, vec![(COINS, 0)])),
         _ => None,

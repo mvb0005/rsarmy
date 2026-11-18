@@ -258,8 +258,11 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         *ctl = DeskCtl::default();
         return false;
     }
-    // the partner left (offline, walked off) and no window: next
-    if !open && !s.live.get(&partner).is_some_and(|l| near(l, spec)) { state(&mut s, spec).current = None; return false; }
+    // the partner left (offline, walked off) and no window: next. Never in the gap between the two trade screens
+    // (main_if is None for a frame there): ending the turn there left a trade at its confirm screen that no turn
+    // owned, and it sat 20 s until a watchdog closed it (2026-11-17, the coin desks)
+    let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+    if !open && !gap && !s.live.get(&partner).is_some_and(|l| near(l, spec)) { state(&mut s, spec).current = None; return false; }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let d = state(&mut s, spec);
     let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
