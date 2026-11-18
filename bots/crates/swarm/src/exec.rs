@@ -204,6 +204,8 @@ pub struct Exec {
     dones_np: u32,
     /// the bot's name (travel logs)
     pub name: String,
+    /// attack targets the server refused ("Someone else is fighting that."): nid → when, avoided for `SHUN_FOR`
+    shunned: Vec<(u16, Instant)>,
     /// Travel profile: minimum travel (the RC army) instead of the danger-averse default
     pub fast: bool,
     /// a terminal status a fast-path tick produced (the session's travel fast path): the next full think's tick
@@ -263,9 +265,28 @@ pub mod links {
     }
 }
 
+/// how long an npc someone else is fighting stays off our attack list
+const SHUN_FOR: Duration = Duration::from_secs(30);
+/// face-entity value of a player slot (rs-proto npc.rs: player slot + 32768; 0xffff = none)
+const FACE_PLAYER: u16 = 32768;
+
+/// Which npc of `ntype` to attack: one already fighting us (it faces our slot), else the nearest that isn't shunned and
+/// doesn't face another player, else the nearest that isn't shunned. None when only shunned ones are left (the caller
+/// waits for the shun to lapse or a new npc to spawn).
+pub fn attack_target<'a>(list: &'a [rs_proto::npc::Npc], ntype: u16, me: (i32, i32), pid: Option<u16>, shunned: &[u16]) -> Option<&'a rs_proto::npc::Npc> {
+    let d = |n: &rs_proto::npc::Npc| (n.x - me.0).abs().max((n.z - me.1).abs());
+    let mine = pid.map(|p| p.wrapping_add(FACE_PLAYER));
+    let of_type = || list.iter().filter(move |n| n.ntype == ntype);
+    if let Some(n) = of_type().filter(|n| Some(n.face) == mine).min_by_key(|n| d(n)) { return Some(n); }
+    let free = |n: &&rs_proto::npc::Npc| !shunned.contains(&n.nid);
+    let fights_other = |n: &&rs_proto::npc::Npc| n.face != 0xffff && n.face >= FACE_PLAYER && Some(n.face) != mine;
+    of_type().filter(free).filter(|n| !fights_other(n)).min_by_key(|n| d(n))
+        .or_else(|| of_type().filter(free).min_by_key(|n| d(n)))
+}
+
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false, held: None }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false, held: None, shunned: Vec::new() }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
@@ -563,8 +584,25 @@ impl Exec {
                     let looping = self.st.last_send.is_some() && w.msg_since(self.st.send_seq, "You cast out") && spot_same
                         && !w.msg_since(self.st.send_seq, "Congratulations") && !box_open
                         && self.st.prog.is_some_and(|(_, t)| now.duration_since(t) < Duration::from_secs(60));
-                    if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && !looping {
-                        if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) {
+                    // attacks (op 2) by several bots on one npc type: "Someone else is fighting that." shuns that npc for a
+                    // while and re-targets at once; "I'm already under attack!" re-picks at once (attack_target prefers the npc
+                    // fighting us). Every hunter used to pick the same nearest rat: Rex and Pip Steel, Witch's Potion, 2026-11-18.
+                    let mut resend_now = false;
+                    if *op == 2 && self.st.last_send.is_some() {
+                        if w.msg_since(self.st.send_seq, "Someone else is fighting that") {
+                            if let Some((nid, _, _)) = self.st.clicked { self.shunned.push((nid, now)); }
+                            self.st.send_seq = w.msg_seq; resend_now = true;
+                        } else if w.msg_since(self.st.send_seq, "already under attack") {
+                            self.st.send_seq = w.msg_seq; resend_now = true;
+                        }
+                    }
+                    self.shunned.retain(|(_, t)| now.duration_since(*t) < SHUN_FOR);
+                    if (resend_now || (since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200))) && !looping {
+                        let shunned: Vec<u16> = self.shunned.iter().map(|(n, _)| *n).collect();
+                        let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
+                        let pick = if *op == 2 { attack_target(&w.npcs.list, *ntype, me, w.pid, &shunned) }
+                            else { w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) };
+                        if let Some(n) = pick {
                             if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                             self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
                             out.op_npc(*op, n.nid); self.st.last_send = Some(now);
@@ -749,6 +787,37 @@ impl Exec {
 
 /// Executor harness (audit step 2): a fake World and a real Out, no server. Each test pins one invariant the
 /// session loop relies on.
+#[cfg(test)]
+mod attack_tests {
+    use super::attack_target;
+    use rs_proto::npc::Npc;
+    fn npc(nid: u16, x: i32, face: u16) -> Npc { Npc { nid, ntype: 47, x, z: 0, anim: 0, anim_n: 0, face } }
+
+    #[test]
+    fn prefers_the_npc_fighting_us() {
+        let l = [npc(1, 1, 0xffff), npc(2, 5, 32768 + 7)];
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[]).map(|n| n.nid), Some(2));
+    }
+    #[test]
+    fn skips_shunned_and_npcs_fighting_others() {
+        let l = [npc(1, 1, 32768 + 3), npc(2, 2, 0xffff), npc(3, 3, 0xffff)];
+        // 1 fights player 3: the nearest free one is 2
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[]).map(|n| n.nid), Some(2));
+        // 2 shunned: 3
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[2]).map(|n| n.nid), Some(3));
+        // every free one shunned: the busy one rather than nothing
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[2, 3]).map(|n| n.nid), Some(1));
+        // all shunned: none
+        assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[1, 2, 3]).map(|n| n.nid), None);
+    }
+    #[test]
+    fn other_types_ignored() {
+        let mut l = [npc(1, 1, 0xffff)];
+        l[0].ntype = 48;
+        assert!(attack_target(&l, 47, (0, 0), None, &[]).is_none());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
