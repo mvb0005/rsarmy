@@ -27,6 +27,10 @@ use crate::world::World;
 /// kits), so a Steel without a kit would loop.
 pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted"];
 const MAX_FAILS: u32 = 6;
+/// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
+/// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
+/// 2026-11-18)
+fn cap(id: &str) -> Option<usize> { match id { "imp" => Some(2), _ => None } }
 const MAX_STAGE: Duration = Duration::from_secs(45 * 60);
 
 /// control "steel_quests"
@@ -88,10 +92,16 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     if !active(name) { return None; }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     let mut bots = BOTS.lock().unwrap();
+    // how many other Steels are on each quest right now (cap)
+    let mut on: HashMap<&'static str, usize> = HashMap::new();
+    for (n, o) in bots.iter() { if n != name { if let Some(r) = &o.run { *on.entry(r.quest.id).or_default() += 1; } } }
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let Some(id) = (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(|q| !b.skip.contains(q)) else {
+            let open = |q: &&'static str| !b.skip.contains(q) && cap(q).is_none_or(|c| on.get(q).copied().unwrap_or(0) < c);
+            let Some(id) = (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(open) else {
+                // only full quests left: wait for a slot (not finished)
+                if ORDER.iter().any(|q| !b.skip.contains(q)) { return Some(vec![]); }
                 b.finished = true;
                 log(format!("{name}: QUEST all done ({} quests tried), back to combat", ORDER.len()));
                 return None;

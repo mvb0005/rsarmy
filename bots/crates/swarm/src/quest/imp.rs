@@ -13,6 +13,9 @@ pub const WHITE_BEAD: u16 = 1476;
 pub const YELLOW_BEAD: u16 = 1472;
 /// Wizards' Tower top floor (Mizgog / Grayzag area).
 pub const AT_TOWER_TOP: (u8, i32, i32) = (2, 3103, 3163);
+/// where imps spawn (maps NPC 708: three at 3009-3015,3307-3314, south of Falador); the tower roof has none (Ula Steel
+/// attacked nothing there, 2026-11-18)
+pub const AT_IMPS: (u8, i32, i32) = (0, 3012, 3311);
 
 /// Stages (quests.json): 0 not started, 1 started (collect beads), 2 complete.
 fn step(stage: usize, w: &World) -> Do {
@@ -21,10 +24,10 @@ fn step(stage: usize, w: &World) -> Do {
         1 if w.has(BLACK_BEAD) && w.has(RED_BEAD) && w.has(WHITE_BEAD) && w.has(YELLOW_BEAD) => {
             Do::Talk { npc: MIZGOG, at: AT_TOWER_TOP, choices: &[] }
         }
-        1 if !w.has(BLACK_BEAD) => Do::Kill { npc: IMP, at: AT_TOWER_TOP, drop: BLACK_BEAD },
-        1 if !w.has(RED_BEAD) => Do::Kill { npc: IMP, at: AT_TOWER_TOP, drop: RED_BEAD },
-        1 if !w.has(WHITE_BEAD) => Do::Kill { npc: IMP, at: AT_TOWER_TOP, drop: WHITE_BEAD },
-        1 => Do::Kill { npc: IMP, at: AT_TOWER_TOP, drop: YELLOW_BEAD },
+        1 if !w.has(BLACK_BEAD) => Do::Kill { npc: IMP, at: AT_IMPS, drop: BLACK_BEAD },
+        1 if !w.has(RED_BEAD) => Do::Kill { npc: IMP, at: AT_IMPS, drop: RED_BEAD },
+        1 if !w.has(WHITE_BEAD) => Do::Kill { npc: IMP, at: AT_IMPS, drop: WHITE_BEAD },
+        1 => Do::Kill { npc: IMP, at: AT_IMPS, drop: YELLOW_BEAD },
         _ => Do::Done,
     }
 }

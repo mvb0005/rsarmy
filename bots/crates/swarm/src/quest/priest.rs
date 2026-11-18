@@ -35,6 +35,15 @@ fn step(stage: usize, w: &World) -> Do {
                 if w.inv.count(AMULET_OF_GHOSTSPEAK) > 0 { return Do::Wear { obj: AMULET_OF_GHOSTSPEAK }; }
                 return Do::Talk { npc: FATHER_URHNEY, at: AT_URHNEY, choices: &["lost the amulet"] };
             }
+            // the ghost is spawned (100 ticks) by opening the shut coffin or searching the open one
+            // (check_restlessghost_spawn); Fen, Gus, Sol and Tam talked to nobody (2026-11-18). Bots can't see which
+            // coffin is there: alternate open / search, like the garlic cupboard.
+            if !w.npcs.list.iter().any(|n| n.ntype == GHOST && w.dist(n.x, n.z) <= 10) {
+                if (w.frames / 40) % 2 == 0 {
+                    return Do::Chain(&[Link::OpLoc { loc: SHUT_GHOST_COFFIN, op: 1, at: AT_GHOST, until: Until::Msg("You open the coffin") }]);
+                }
+                return Do::OpLoc { loc: OPEN_GHOST_COFFIN, op: 1, at: AT_GHOST, gets: None };
+            }
             Do::Talk { npc: GHOST, at: AT_GHOST, choices: &["problem is"] }
         }
         4 => Do::TakeAt { obj: GHOST_SKULL, at: AT_SKULL },
@@ -77,7 +86,8 @@ mod tests {
         let mut worn = World::default();
         worn.worn.slots = vec![None; 14];
         worn.worn.slots[0] = Some((AMULET_OF_GHOSTSPEAK, 1));
-        assert!(matches!(step(3, &worn), Do::Talk { npc: GHOST, .. }));
+        // no ghost in view: summon it at the coffin first (frame 0: open the shut one)
+        assert!(matches!(step(3, &worn), Do::Chain(_)));
         assert!(matches!(step(4, &World::default()), Do::TakeAt { obj: GHOST_SKULL, .. }));
         assert!(matches!(step(5, &with_inv(&[])), Do::TakeAt { obj: GHOST_SKULL, .. }), "lost skull: take it again");
         assert!(matches!(step(5, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)));

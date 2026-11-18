@@ -113,6 +113,13 @@ impl Out {
     /// INV_BUTTON4 = "Offer-All" on the trade side inventory (trade.rs2 [inv_button4,tradeside:inv]).
     pub fn trade_offer_all(&mut self, obj: u16, slot: usize) { self.send(prot::client::INV_BUTTON4, prot::client_len::INV_BUTTON4, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_TRADESIDE_INV as i32])); }
     /// OPOBJ3 = "Take" a ground item (absolute tile)
+    /// Like the real client: a move click to the stack (the server paths into reach: beside a table, round a coop
+    /// edge), then OPOBJ3. A bare OPOBJ from next to a table item was "I can't reach that!" forever (Steels on Cook's
+    /// Assistant's bucket and Ernest's poison, 2026-11-18).
+    pub fn take_obj_walk(&mut self, x: i32, z: i32, obj: u16, run: bool) {
+        self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(x, z, run));
+        self.take_obj(x, z, obj);
+    }
     pub fn take_obj(&mut self, x: i32, z: i32, obj: u16) { self.send(prot::client::OPOBJ3, prot::client_len::OPOBJ3, &Self::p2s(&[x, z, obj as i32])); }
     /// OPHELD1 on an inventory item ("Open" on a strange box)
     pub fn op_held1(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD1, prot::client_len::OPHELD1, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }

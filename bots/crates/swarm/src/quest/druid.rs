@@ -19,7 +19,8 @@ pub const ENCHANTED_CHICKEN: u16 = 525;
 /// Kaqemeex coordinate verified from content cheat script (`npc_find(0_45_54_45_30, kaqemeex, 7, 0)`).
 pub const AT_KAQEMEEX: (u8, i32, i32) = (0, 2925, 3486);
 /// Sanfew in Taverley village (south of the druid circle).
-pub const AT_SANFEW: (u8, i32, i32) = (0, 2892, 3428);
+/// upstairs (maps NPC 454: level 1, 2897,3426); on the ground floor Kit and Vic could never reach him (2026-11-18)
+pub const AT_SANFEW: (u8, i32, i32) = (1, 2897, 3426);
 /// Taverley dungeon cauldron (guide + content loc).
 pub const AT_CAULDRON: (u8, i32, i32) = (0, 2893, 9831);
 

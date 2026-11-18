@@ -591,7 +591,11 @@ impl Exec {
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("take {obj} at {x},{z}: timed out at {:?}", w.pos())); }
                 else {
                     // on or next to the pile already (picking it up one by one): no stillness wait
-                    if since_send >= Duration::from_secs(3) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) { out.take_obj(*x, *z, *obj); self.st.last_send = Some(now); }
+                    if since_send >= Duration::from_secs(3) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) {
+                        // on the tile: the op alone; anywhere else the client's move click first (net.rs take_obj_walk)
+                        if w.dist(*x, *z) == 0 { out.take_obj(*x, *z, *obj); } else { out.take_obj_walk(*x, *z, *obj, run); }
+                        self.st.last_send = Some(now);
+                    }
                     Status::Running
                 }
             }
