@@ -31,6 +31,10 @@ Consequences that cost us ticks:
 - **`playerLoop` order = login order** when bots share an IP (one hash bucket, appended on login:
   `World.ts` ~line 920). Whose packets are read first in step 1, and whose op runs first in step 3, depends on who
   logged in later. Design so **both orders work**, or check which order you're in; a relog can flip it.
+  Iteration is head-first and `add` appends at the tail (`datastruct/HashTable.ts`), so **earlier login = read first**.
+  The crafter's 8-tick cycle needs it read *after* its giver. **After a world restart, relog Runelord once every ferry
+  is back online** (pause, then unpause him in the control file). Measured 2026-11-17: Runelord came back early, and
+  3-tick closes went from 20–28% of loads to 85%. One relog brought them to 0 of 60.
 - **`p_delay(n)`** (`engine/script/handlers/PlayerOps.ts`): `delayedUntil = tick + 1 + n`; the delay is cleared in
   step 3 of that tick, *after* packets were read. **Ops sent while delayed are dropped**
   (`network/game/client/handler/OpPlayerHandler.ts`: `if (player.delayed) return false`). They aren't queued.
