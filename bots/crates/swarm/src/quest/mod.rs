@@ -122,7 +122,8 @@ pub struct Quest {
 
 /// Every quest spec: one file per quest under quest/ (each exports `pub const QUEST: Quest`).
 pub mod romeojuliet;
-pub const QUESTS: &[Quest] = &[romeojuliet::QUEST];
+pub mod runemysteries;
+pub const QUESTS: &[Quest] = &[romeojuliet::QUEST, runemysteries::QUEST];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
 // ---------- the planner ----------
