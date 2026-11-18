@@ -12,11 +12,27 @@
 - Requirements: the engine binds `0.0.0.0` (check web and game listeners), and Windows Firewall allows
   inbound 8888 and 43594 (WebSocket game traffic goes over the web port; check). Verify with
   `scripts/check-access.sh` from the MBP. Don't assume it works.
-- **`http://mvb-desktop:8888/spectate`** (no login): a 2×2 grid, each pane a read-only stock webclient
-  mirroring one player's stream. The engine picks the four most interesting players (engine `src/engine/Spectate.ts`)
-  and keeps the panes ≥ 24 tiles apart. Click a pane or press 1–4 to focus it, Esc to go back.
-  `?watch=Runelord,,Ned Steel` pins panes (empty = auto). `?lowmem=1` is lighter. Labels come from
-  `GET /spectate/state` (JSON: slot → player, score, reason, seconds watched), which Claude can read too.
+- **`http://mvb-desktop:8888/spectate`** (no login): a dashboard around read-only stock webclient panes that
+  mirror one player's stream.
+  - **Viewer.** "auto 4" is a 2×2 grid of the four most interesting players (engine `src/engine/Spectate.ts`, panes
+    ≥ 24 tiles apart; 1–4 / Esc zoom). Picking an account in the list watches it in one pane (`?sel=Name`, debounced:
+    every pane is one spectate login and one resync of the bot it watches). Clicking a grid pane only selects its player.
+  - **Account list** (left): online players joined with the bot roster from the army feed (job, site, state, errors;
+    offline bots too). Search (`/`), filter (online / rc / fleet / not bots / errors), sort (name, xp/h, total, combat,
+    job); ↑/↓ steps through it.
+  - **Selected account** (right): hp, run, position, smoothed xp/h, all skills with xp, inventory, worn, largest bank
+    stacks, plus the bot's job/state/last error.
+  - **Stats strip** (top, like the TUI): world (players, tick ms avg/p95 over 100 ticks, npcs, spectators, uptime),
+    RC (Runelord xp/h, runes, trade cycle, xp/min sparkline), mining, fleet jobs, combat/farm, RC army jobs, events.
+  - `?watch=Runelord,,Ned Steel` pins grid panes (empty = auto). `?lowmem=1` is lighter.
+  - JSON (Claude can read it too): `GET /spectate/state` (slots), `/spectate/players` (every online player, cached
+    per tick), `/spectate/player?name=` (404 if offline), `/spectate/world`, `/spectate/army`.
+  - **Army feed:** the engine can't read the host's `.tui/rcarmy.json`, so `scripts/spectate-feed.py start` (host)
+    condenses it every 5 s (~95 KB) and POSTs it to `/spectate/army`. The page shows the feed's age, and with no feed
+    it tells you to start it. `stop` / `status` / `once --print` also exist.
+  - **Background tabs don't fast-forward:** after a frame gap of more than 750 ms (hidden or occluded tab), a pane
+    applies its whole packet backlog in one cycle and snaps entities to their latest tile (webclient `onResume` /
+    `spectateCatchUp`). `window.rsarmySpectate` in a pane shows `{resumes, gapMs, packets, bytes}`.
 
 ### b) Structured control plane (primary for Claude)
 **Overseer bridge** = an engine-side module (TS, in our `rsarmy` engine branch) exposing JSON over

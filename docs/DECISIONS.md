@@ -246,3 +246,25 @@ flag flips. The user chose to cut over live without a local cheat test; the four
   hide trade was counted as failed, its partner benched and the desk reset. The fix is scoped to `Desk::Hides`:
   success = hides arriving, and an empty partner isn't requeued.
 - Numbers: docs/COMBAT.md "Farm mode".
+
+## 2026-11-17: `/spectate` becomes the dashboard: account picker, selected-account stats, army strip; no background fast-forward (engine `rsarmy` 06c1816e, webclient `rsarmy` ccfa423)
+- User request: pick an account from a list to spectate and see its stats; the page also carries overall stats like
+  the TUI; fix the pane "catching up and rapidly playing ticks" when the window isn't focused.
+- **Fast-forward cause (from the client code):** a hidden/occluded tab throttles timers, but WebSocket frames keep
+  queueing. On return, `tcpIn` reads only 5 packets per 20 ms cycle and every queued step is walked, and GameShell's
+  frame clock (`otim`, ratio clamped to 25) runs ~10 logic cycles per frame until it refills. Both replay the missed
+  ticks fast. **Fix (spectate mode only, players' clients unchanged):** a frame gap of more than 750 ms resets the
+  clock, applies the whole backlog in one cycle, then snaps entities to their route head. A test with a 20 s
+  main-thread stall in headless Chromium applied 128 queued packets in one cycle, and the next frame showed the bot's
+  current state. Queued hitsplats show stacked for ~1.4 s (accepted). Not reloading panes on focus: each attach resyncs
+  the watched bot's own client.
+- **Stats come from the engine** (authoritative and in-cluster): `/spectate/players` (cached per tick),
+  `/spectate/player`, `/spectate/world` (tick ms from `tickRing`). The engine samples xp/h only while a pane is open or
+  the JSON was polled in the last 30 s.
+- **Army stats are pushed, not pulled:** the engine can't read the host's `.tui/rcarmy.json`. Rather than a new host
+  HTTP server plus a new MBP-reachable port (minikube `--ports` is fixed), `scripts/spectate-feed.py` POSTs a condensed
+  copy to the engine's existing web port, and the page reads it from the same origin. The POST is unauthenticated:
+  anyone on the tailnet could overwrite the dashboard's army numbers. The page renders it as text only, and the payload
+  is capped at 512 KB.
+- Selecting an account opens one pane (one spectate login). That's human-rate on purpose: production world-0
+  rate-limits logins per IP at 30/min, and `MAX_WATCHERS` = 32 is shared by every viewer.
