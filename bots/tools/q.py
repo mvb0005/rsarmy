@@ -7,7 +7,8 @@ lines incrementally into `.tui/metrics/metrics.db` (SQLite) and runs a canned qu
   scripts/q                      list canned queries
   scripts/q sites [min=30]       per job/site: bots, nodes, xp/h per bot, idle bots, fails/h
   scripts/q jobs [min=30]        per job: bots, xp/h
-  scripts/q idle [min=30]        bots that gained no xp in the window (fleet) / delivered nothing (army)
+  scripts/q idle [min=30]        bots that gained no xp in the window (fleet) / delivered nothing (army), not counting
+                                 desk owners or bots waiting in a trade line ("at the desk") / trading
   scripts/q deaths [min=60]      deaths by site and nearest npc
   scripts/q events [min=60]      event counts by kind
   scripts/q bot <name> [min=60]  one bot's snapshots and events
@@ -119,8 +120,9 @@ CANNED = {
         ROUND(1.0 * COUNT(DISTINCT r.name) / s.nodes, 1) bots_per_node,
         CAST(SUM(r.dxp) * 3600.0 / SUM(r.dt) AS INT) xph_per_bot,
         CAST(SUM(r.dxp) * 3600.0 / MAX(1, MAX(r.t) - MIN(r.t) + 60) AS INT) xph_site,
-        (SELECT COUNT(*) FROM (SELECT name FROM rate r2 WHERE r2.t >= :since AND r2.job = r.job AND r2.site IS r.site
-           GROUP BY name HAVING SUM(dxp) = 0)) idle,
+        (SELECT COUNT(*) FROM (SELECT name, (SELECT state FROM snap s WHERE s.name = r2.name ORDER BY t DESC LIMIT 1) st
+           FROM rate r2 WHERE r2.t >= :since AND r2.job = r.job AND r2.site IS r.site AND r2.job NOT IN ('Quartermaster', 'Treasurer')
+           GROUP BY name HAVING SUM(dxp) = 0) WHERE COALESCE(st, '') NOT LIKE 'at the desk%' AND COALESCE(st, '') NOT LIKE 'trading%') idle,
         CAST(SUM(r.dfails) * 3600.0 / SUM(r.dt) AS INT) fails_per_bot_h
       FROM rate r LEFT JOIN sites s ON s.name = r.site
       WHERE r.t >= :since AND r.src = 'fleet' AND r.dt IS NOT NULL
@@ -129,13 +131,19 @@ CANNED = {
       SELECT src, job, COUNT(DISTINCT name) bots, CAST(SUM(dxp) * 3600.0 / SUM(dt) AS INT) xph_per_bot,
         CAST(SUM(dess) * 3600.0 / SUM(dt) AS INT) ess_per_bot_h, CAST(SUM(dfails) * 3600.0 / SUM(dt) AS INT) fails_per_bot_h
       FROM rate WHERE t >= :since AND dt IS NOT NULL GROUP BY src, job ORDER BY src, bots DESC""", 30),
+    # idle = no xp (fleet) / nothing delivered (army) in the window, except bots doing their job without xp (user,
+    # 2026-11-17: "if they are idle waiting for trade we should not mark them idle"): desk owners (Quartermaster,
+    # Treasurer, the crafter) and anyone whose latest state is a trade line or a trade ("at the desk", "trading")
     "idle": ("""
-      SELECT r.src, r.name, r.job, r.site, SUM(r.dxp) dxp, SUM(r.dess) dess, SUM(r.dfails) dfails,
-        (SELECT state FROM snap s WHERE s.name = r.name ORDER BY t DESC LIMIT 1) state,
-        (SELECT err FROM snap s WHERE s.name = r.name ORDER BY t DESC LIMIT 1) last_error
-      FROM rate r WHERE r.t >= :since AND r.dt IS NOT NULL
-      GROUP BY r.name HAVING (r.src = 'fleet' AND SUM(r.dxp) = 0) OR (r.src = 'army' AND r.job != 'Crafter' AND COALESCE(SUM(r.dess), 0) = 0 AND SUM(r.dxp) = 0)
-      ORDER BY r.src, r.job, r.site""", 30),
+      SELECT * FROM (
+        SELECT r.src, r.name, r.job, r.site, SUM(r.dxp) dxp, SUM(r.dess) dess, SUM(r.dfails) dfails,
+          (SELECT state FROM snap s WHERE s.name = r.name ORDER BY t DESC LIMIT 1) state,
+          (SELECT err FROM snap s WHERE s.name = r.name ORDER BY t DESC LIMIT 1) last_error
+        FROM rate r WHERE r.t >= :since AND r.dt IS NOT NULL
+        GROUP BY r.name HAVING (r.src = 'fleet' AND SUM(r.dxp) = 0) OR (r.src = 'army' AND r.job != 'Crafter' AND COALESCE(SUM(r.dess), 0) = 0 AND SUM(r.dxp) = 0)
+      ) WHERE job NOT IN ('Quartermaster', 'Treasurer', 'Crafter')
+        AND COALESCE(state, '') NOT LIKE 'at the desk%' AND COALESCE(state, '') NOT LIKE 'trading%'
+      ORDER BY src, job, site""", 30),
     "deaths": ("""
       SELECT replace(replace(substr(msg, instr(msg, ')) (') + 4), 'Some(', ''), ')', '') job_site_npc, COUNT(*) n,
         group_concat(DISTINCT CAST(json_extract('[' || replace(replace(substr(msg, instr(msg, 'Some((') + 6, 11), ')', ''), ' ', '') || ']', '$[0]') / 16 * 16 AS TEXT)
