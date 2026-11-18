@@ -26,6 +26,9 @@ STATUS = os.path.join(TUI, "rcarmy.json")
 PID = os.path.join(TUI, "spectate-feed.pid")
 LOG = os.path.join(TUI, "spectate-feed.log")
 URL = os.environ.get("SPECTATE_FEED_URL", "http://127.0.0.1:8888/spectate/army")
+# the bots' live web-walk trips (swarm::travel::paint writes .tui/webwalk-paths-<pid>.json every 2 s per process):
+# merged and POSTed to spectate-web's own /paths store, not the engine (painting never needs a world restart)
+PATHS_URL = os.environ.get("SPECTATE_PATHS_URL", "http://127.0.0.1:8899/paths")
 
 FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
 
@@ -104,9 +107,40 @@ def push_once(print_only=False):
             raise RuntimeError(f"HTTP {r.status}")
 
 
+def push_paths(print_only=False):
+    import glob
+    paths, bots, now = {}, [], time.time()
+    for fn in glob.glob(os.path.join(TUI, "webwalk-paths-*.json")):
+        try:
+            if now - os.path.getmtime(fn) > 15:
+                continue  # a process that stopped
+            d = json.load(open(fn))
+        except (OSError, ValueError):
+            continue
+        paths.update(d.get("paths") or {})
+        bots += d.get("bots") or []
+    body = json.dumps({"updated": int(now * 1000), "paths": paths, "bots": bots}, separators=(",", ":")).encode()
+    if print_only:
+        print(f"paths: {len(bots)} bots on {len(paths)} trips, {len(body)} bytes")
+        return
+    req = urllib.request.Request(PATHS_URL, data=body, method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        if r.status != 204:
+            raise RuntimeError(f"HTTP {r.status}")
+
+
 def run(interval):
     last_err = None
+    last_paths_err = None
     while True:
+        try:
+            push_paths()
+            last_paths_err = None
+        except Exception as e:  # spectate-web rolling: keep going, say it once
+            msg = f"paths: {type(e).__name__}: {e}"
+            if msg != last_paths_err:
+                print(f"{time.strftime('%H:%M:%S')} push failed: {msg}", flush=True)
+            last_paths_err = msg
         try:
             push_once()
             if last_err:
@@ -135,6 +169,7 @@ def main():
     interval = float(args[args.index("--interval") + 1]) if "--interval" in args else 5.0
     if cmd == "once":
         push_once(print_only="--print" in args)
+        push_paths(print_only="--print" in args)
     elif cmd == "run":
         run(interval)
     elif cmd == "start":
