@@ -188,6 +188,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
         tokio::select! {
             _ = keepalive.tick() => ss.out.keepalive(),
             r = ss.stream.read(&mut rbuf) => {
+                let _prof = swarm::prof::Timer::frame();
                 let n = match r { Ok(0) => return "server closed connection".into(), Ok(n) => n, Err(e) => return format!("read error: {e}") };
                 ss.frames.push(&rbuf[..n]);
                 loop {
@@ -281,6 +282,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
             }
             _ = think.tick() => {
+                let _prof = swarm::prof::Timer::think(exec.traveling());
                 // hot reload: at a quiet moment (no trade window; at most 15 s wait) hand the connection over
                 if sh.lock().unwrap().reload {
                     let waited = reload_wait.get_or_insert_with(Instant::now).elapsed();
