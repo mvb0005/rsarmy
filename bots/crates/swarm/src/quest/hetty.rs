@@ -29,7 +29,9 @@ pub const NEWT_SLOT: usize = 8;
 /// spawns (gen-guides Content.spawns)
 pub const AT_HETTY: (u8, i32, i32) = (0, 2968, 3206);
 pub const AT_RATS: (u8, i32, i32) = (0, 2958, 3204);
-pub const AT_COWS: (u8, i32, i32) = (0, 2930, 3270);
+/// cows: the Lumbridge east field (farm.rs COWS camp: all 10 cows inside one fence, the fleet's proven cow pen). The
+/// Rimmington cows near (2930,3270) are split by the trough fencing at z 3267-3269.
+pub const AT_COWS: (u8, i32, i32) = (0, 3253, 3280);
 pub const AT_BETTY: (u8, i32, i32) = (0, 3012, 3259);
 pub const AT_ONION: (u8, i32, i32) = (0, 2950, 3249);
 pub const AT_RANGE: (u8, i32, i32) = (0, 2970, 3209);
