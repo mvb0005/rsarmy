@@ -179,7 +179,7 @@ fn step(stage: usize, w: &World) -> Do {
         // from the throw zone (apnpc1 fires at a distance): from beside him at 2511,3484 he can't hear us
         1 if on_island(w) && !in_throw_zone(w) => Do::Locs { at: (0, 2512, 3479), r: 0, steps: &[] },
         // TalkHere: Do::Talk would walk us to him (out of the zone) when he's not reachable from the zone tile
-        1 if on_island(w) => Do::TalkHere { npc: HUDON, choices: &[] },
+        1 if on_island(w) => Do::TalkHere { npc: HUDON, choices: &[], gets: None },
         1 => raft(),
         2 if on_island(w) => swim_off(),
         2 if !has(BOOK) => Do::OpLoc { loc: BOOKCASE, op: 1, at: AT_BOOKCASE, gets: Some(BOOK) },
@@ -198,7 +198,8 @@ fn pebble_and_tomb(w: &World) -> Do {
     let has = |o| w.has(o);
     if on_island(w) { return swim_off(); }
     if !has(PEBBLE) {
-        if in_golrie_room(w) { return Do::Talk { npc: GOLRIE, at: AT_GOLRIE, choices: &[] }; }
+        // his script closes the chat and p_delays before handing it over: wait for the pebble, don't re-talk
+        if in_golrie_room(w) { return Do::TalkHere { npc: GOLRIE, choices: &[], gets: Some(PEBBLE) }; }
         if !has(GOLRIE_KEY) { return Do::OpLoc { loc: GOLRIE_CRATE, op: 1, at: AT_GOLRIE_CRATE, gets: Some(GOLRIE_KEY) }; }
         return Do::UseOnLocAt { obj: GOLRIE_KEY, loc: GOLRIE_GATE, x: AT_GOLRIE_GATE.0, z: AT_GOLRIE_GATE.1, at: (0, AT_GOLRIE_GATE.0, AT_GOLRIE_GATE.1), r: 0, done: Done::Msg("walk through") };
     }
@@ -316,7 +317,7 @@ mod tests {
         assert!(matches!(step(2, &at(2525, 3420, 0, &[(COINS, 500), (BOOK, 1)])), Do::OpHeld { obj: BOOK, .. }));
         assert!(matches!(step(3, &at(2540, 9560, 0, &rich)), Do::OpLoc { loc: GOLRIE_CRATE, .. }));
         assert!(matches!(step(3, &at(2540, 9560, 0, &[(COINS, 500), (GOLRIE_KEY, 1)])), Do::UseOnLocAt { loc: GOLRIE_GATE, .. }));
-        assert!(matches!(step(3, &at(2515, 9580, 0, &[(GOLRIE_KEY, 1)])), Do::Talk { npc: GOLRIE, .. }));
+        assert!(matches!(step(3, &at(2515, 9580, 0, &[(GOLRIE_KEY, 1)])), Do::TalkHere { npc: GOLRIE, gets: Some(PEBBLE), .. }));
         assert!(matches!(step(3, &at(2515, 9580, 0, &[(PEBBLE, 1)])), Do::Locs { .. }), "out of Golrie's room");
         let mut armed = at(2555, 3440, 0, &[(COINS, 500), (PEBBLE, 1)]);
         armed.worn.slots = vec![None; 14]; armed.worn.slots[3] = Some((1277, 1));

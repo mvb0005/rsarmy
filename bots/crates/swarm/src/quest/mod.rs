@@ -175,7 +175,9 @@ pub enum Do {
     // added for waterfall
     /// talk to the nearest `npc` from where we stand, without walking to it: an approach trigger (apnpc) fires at
     /// range, and a script may check our tile (Hudon only hears us from the island's throw zone)
-    TalkHere { npc: u16, choices: &'static [&'static str] },
+    /// `gets`: the dialogue isn't over until we hold it (a script that closes the chat, mes()es and p_delays before
+    /// inv_add would otherwise read as finished, and re-talking cancels it: Golrie's pebble)
+    TalkHere { npc: u16, choices: &'static [&'static str], gets: Option<u16> },
     // added for waterfall
     /// take a worn item off (the bank rule then banks it if the quest doesn't keep it)
     Unwield { obj: u16 },
@@ -551,9 +553,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
         // added for waterfall
-        Do::TalkHere { npc, choices } => Plan::Act(vec![
+        Do::TalkHere { npc, choices, gets } => Plan::Act(vec![
             Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 20 },
-            Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 },
+            Action::Dialog { choices: choices.to_vec(), until: gets.map_or(Cond::Lacks(u16::MAX), Cond::Has), timeout: 60 },
         ]),
         // added for waterfall
         Do::Unwield { obj } => Plan::Act(vec![Action::Unwield { obj, until: Cond::Has(obj), timeout: 15 }]),
