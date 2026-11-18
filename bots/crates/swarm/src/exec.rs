@@ -178,6 +178,10 @@ pub struct Exec {
     pub name: String,
     /// Travel profile: minimum travel (the RC army) instead of the danger-averse default
     pub fast: bool,
+    /// travel at walking pace while carrying essence (beat-dispatched ferries: 1 tile a tick on every loaded trip, so the
+    /// release beat is the arrival beat; user 2026-11-17 "we should always walk to stay on beat" / "the ferries can run
+    /// back": empty, they run, and the loaded walk refills their energy)
+    pub walk: bool,
 }
 
 const MOVE_RESEND: Duration = Duration::from_secs(4);
@@ -230,7 +234,7 @@ pub mod links {
 
 impl Exec {
     pub fn new(routes: std::sync::Arc<std::collections::HashMap<String, Route>>, approach: std::sync::Arc<std::collections::HashMap<(u16, i32, i32), (i32, i32)>>) -> Self {
-        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false }
+        Exec { queue: VecDeque::new(), current: None, st: St::default(), running: true, routes, approach, done_f: None, prog_fp: 0, prog_at: None, dones_np: 0, name: String::new(), fast: false, walk: false }
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
@@ -339,7 +343,7 @@ impl Exec {
         let since_send = self.st.last_send.map(|t| now.duration_since(t)).unwrap_or(Duration::MAX);
         let run = self.run(w);
         let r = match &a {
-            Action::Travel(goal) => crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run, self.fast),
+            Action::Travel(goal) => crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run && !(self.walk && w.inv.count(crate::ids::ESSENCE) > 0), self.fast),
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
                 if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 && route.exact {

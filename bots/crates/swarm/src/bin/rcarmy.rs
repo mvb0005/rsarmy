@@ -172,6 +172,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut backoff_until = Instant::now();
     let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     exec.fast = !job.is_fleet(); // the RC army travels for minimum distance (user 2026-11-17)
+    exec.walk = job == Job::BankFerry; // ferries walk: a constant trip time keeps the dispatch beat (user 2026-11-17)
     let t0 = Instant::now();
     let mut last_dismiss = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
