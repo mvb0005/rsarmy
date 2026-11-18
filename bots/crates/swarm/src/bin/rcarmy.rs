@@ -523,7 +523,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // a questing Steel waiting at a spawn for its respawn (quest::plan Take/TakeAt: a 5 s Wait, re-planned):
                     // not a failure. Pip Steel gave up Sheep Shearer after 6 such waits while 3 other Steels took the one
                     // pair of shears, and 6 in a row would also relog (2026-11-18). The 45 min stage limit still applies.
-                    Status::Failed(why) if questing && why == "wait timed out" => {}
+                    // and a hunt that timed out without its drop (op2 … timed out): imp beads are 5/128 a kill each, ~53 kills
+                    // for all four, so a hunter making kills would hit 6 "failures" long before its beads (2026-11-18)
+                    Status::Failed(why) if questing && (why == "wait timed out" || (why.starts_with("op2 npc") && why.contains("timed out"))) => {}
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
                         consecutive_fails += 1;

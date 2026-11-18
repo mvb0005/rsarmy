@@ -32,6 +32,8 @@ const MAX_FAILS: u32 = 6;
 /// 2026-11-18)
 fn cap(id: &str) -> Option<usize> { match id { "imp" => Some(2), _ => None } }
 const MAX_STAGE: Duration = Duration::from_secs(45 * 60);
+/// a stage that is a long hunt by design: Imp Catcher's four beads (5/128 a kill each, ~53 kills expected, imps teleport)
+fn max_stage(id: &str) -> Duration { match id { "imp" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
 
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -132,8 +134,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     }
                     _ => {}
                 }
-                if b.stage.is_some_and(|(_, t)| t.elapsed() > MAX_STAGE) {
-                    give_up(name, b, id, &format!("stage {:?} for {} min", st, MAX_STAGE.as_secs() / 60));
+                if b.stage.is_some_and(|(_, t)| t.elapsed() > max_stage(id)) {
+                    give_up(name, b, id, &format!("stage {:?} for {} min", st, max_stage(id).as_secs() / 60));
                     continue;
                 }
                 return Some(v);
