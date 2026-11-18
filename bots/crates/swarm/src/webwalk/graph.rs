@@ -193,7 +193,9 @@ impl Graph {
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json"))?)?;
         // the render cache keys on this: same engine + content + generator → same graph
         let short = |k: &str| meta[k].as_str().unwrap_or("?").get(..10).unwrap_or("?").to_string();
-        let version = format!("{}/{}/g{}", short("content"), short("engine"), meta["gen"].as_u64().unwrap_or(0));
+        // + the renderer's own semantics (bump RENDER_VERSION when what a render means changes: cached renders of the
+        // old meaning are dropped, 2026-11-17: renders ending where an older arrival rule said "arrived" were joined)
+        let version = format!("{}/{}/g{}/r{}", short("content"), short("engine"), meta["gen"].as_u64().unwrap_or(0), super::render::RENDER_VERSION);
         // stale data: warn loudly, don't refuse (a peer's content commit must not stop every Travel); the maps rarely change
         let head = |repo: &str| std::process::Command::new("git").args(["-C", repo, "rev-parse", "HEAD"]).output().ok()
             .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());

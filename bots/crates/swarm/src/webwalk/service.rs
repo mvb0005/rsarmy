@@ -159,6 +159,9 @@ impl Service {
         thread_local! { static PF: std::cell::RefCell<PathFinder> = std::cell::RefCell::new(PathFinder::new()); }
         let mut best: Option<(i32, Arc<Render>, usize, (i32, i32))> = None;
         for r in &cands {
+            // a trip whose end isn't in the goal (by today's arrival rule) is no trip to join
+            let end = r.steps.iter().rev().find_map(|s| s.end()).unwrap_or(r.from);
+            if !r.goal.reached(self.g, end.0, end.1, end.2) { continue; }
             // candidate join points: the start and every step end on our level
             let mut pts = vec![(0usize, (r.from.0, r.from.1, r.from.2))];
             for (k, s) in r.steps.iter().enumerate() { if let Some(e) = s.end() { pts.push((k + 1, e)); } }
@@ -174,6 +177,7 @@ impl Service {
             }
         }
         let (d, r, k, p) = best?;
+        if k >= r.steps.len() && d == 0 && !r.goal.reached(self.g, from.0, from.1, from.2) { return None; }
         let mut steps = vec![];
         if d > 0 {
             let walked = PF.with(|pf| { let mut pf = pf.borrow_mut(); let w = pf.find_path(&self.g.map, from.0, (from.1, from.2), Target::tile(p.0, p.1), false, 25); walk_tiles((from.1, from.2), &w).len() });

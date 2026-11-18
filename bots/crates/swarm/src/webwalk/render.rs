@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
+/// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
+pub const RENDER_VERSION: u32 = 3;
 pub const STEP_MT: u32 = 750;
 pub const DOOR_MT: u32 = 1000;
 pub const COIN_MT: u32 = 1000;
