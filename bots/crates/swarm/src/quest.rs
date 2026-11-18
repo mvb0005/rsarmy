@@ -17,6 +17,8 @@
 //!
 //! **Movement** goes through one seam, `go()`: the surface route graph (nav.rs) today; webwalk's `Action::Travel` (any
 //! level, stairs, doors: rsarmy-webwalk) when it lands. Until then a step on another level reports `Plan::Stuck`.
+//! `Run.teleport` (questbot --teleport, local test worlds only) replaces every trip with a `::tele` cheat, so the
+//! quest logic is tested on its own, in seconds, independent of movement.
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -164,8 +166,10 @@ fn romeojuliet(stage: usize, w: &World) -> Do {
 // ---------- the planner ----------
 
 /// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.
-pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Option<usize>, pub last: Option<Do> }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None } } }
+pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Option<usize>, pub last: Option<Do>,
+    /// TEST WORLDS ONLY: travel by `::tele` (staff level ≥ 2) instead of walking
+    pub teleport: bool }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false } } }
 
 #[derive(Debug)]
 pub enum Plan { Act(Vec<Action>), Wait, Done, Stuck(String) }
@@ -202,7 +206,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     match d {
         Do::Done => Plan::Done,
         Do::Talk { npc, at, choices } => {
-            let Some(mut v) = go(w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
+            let Some(mut v) = go(run, w, rt, at, 3) else { return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", q.title, at)) };
             v.extend([
                 Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
                 Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
@@ -212,12 +216,12 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Do::Take { obj, spots } => {
             // a visible stack at a known spot first, else wait at the first spot for the respawn
             if let Some((x, z)) = spots.iter().copied().find(|(x, z)| w.objs.get(&(*x, *z)).is_some_and(|v| v.iter().any(|(o, _)| *o == obj))) {
-                let Some(mut v) = go(w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
+                let Some(mut v) = go(run, w, rt, (0, x, z), 8) else { return Plan::Stuck(format!("{}: no way to {obj} at {x},{z}", q.title)) };
                 v.push(Action::TakeObj { x, z, obj, timeout: 30 });
                 return Plan::Act(v);
             }
             let (x, z) = spots[0];
-            let Some(mut v) = go(w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
+            let Some(mut v) = go(run, w, rt, (0, x, z), 6) else { return Plan::Stuck(format!("{}: no way to {obj} spawns", q.title)) };
             if v.is_empty() { v.push(Action::Wait { until: Cond::Has(obj), timeout: 5 }); }
             Plan::Act(v)
         }
@@ -226,12 +230,19 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 
 /// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
 /// Today: the surface route graph, level 0 only. With webwalk: `Action::Travel(Goal::near(level, x, z, r))`.
-pub fn go(w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
+pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
     let (level, x, z) = at;
     let here = w.pos()?;
     if here.2 == level && w.dist(x, z) <= r { return Some(vec![]); }
+    if run.teleport { return Some(vec![tele(at, r)]); }
     if level != 0 || here.2 != 0 { return None; } // other floors: webwalk
     crate::nav::plan(rt, w, (x, z), r).or_else(|| (w.dist(x, z) <= 40).then(|| vec![Action::WalkNear(x, z, r)]))
+}
+
+/// `::tele level,mx,mz,lx,lz` (ClientCheatHandler), done once we stand on that level within `r`
+pub fn tele(at: (u8, i32, i32), r: i32) -> Action {
+    let (level, x, z) = at;
+    Action::Cheat { cmd: format!("tele {level},{},{},{},{}", x >> 6, z >> 6, x & 63, z & 63), until: Cond::All(vec![Cond::Level(level), Cond::Near(x, z, r)]), timeout: 15 }
 }
 
 #[cfg(test)]
@@ -281,5 +292,11 @@ mod tests {
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((rj::BERRIES, 1));
         assert!(matches!(romeojuliet(5, &w), Do::Talk { npc: rj::APOTHECARY, .. }));
         assert_eq!(romeojuliet(7, &w), Do::Done);
+    }
+
+    #[test]
+    fn tele_cheat_format() {
+        // Juliet's room: square 49,53, local 22,33 (the format questbot/travelbot --tele use)
+        match tele(rj::AT_JULIET, 3) { Action::Cheat { cmd, .. } => assert_eq!(cmd, "tele 1,49,53,22,33"), a => panic!("{a:?}") }
     }
 }

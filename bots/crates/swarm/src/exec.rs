@@ -83,6 +83,8 @@ pub enum Action {
     BankOps { booth: (u16, i32, i32), ops: Vec<BankOp>, timeout: u64 },
     /// click an interface button (IF_BUTTON: a quest-list entry opens its journal); resent every 3 s until `until`
     Button { com: u16, until: Cond, timeout: u64 },
+    /// a staff cheat (`::tele …`): TEST WORLDS ONLY (questbot --teleport); resent every 3 s until `until`
+    Cheat { cmd: String, until: Cond, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -104,7 +106,7 @@ impl Action {
             Action::Route(_) => "route", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat",
         }
     }
     pub fn label(&self) -> String {
@@ -125,6 +127,7 @@ impl Action {
             Action::Bank { obj, .. } => format!("bank: withdraw {obj}"),
             Action::BankOps { ops, .. } => format!("bank: {ops:?}"),
             Action::Button { com, .. } => format!("button {com}"),
+            Action::Cheat { cmd, .. } => format!("::{cmd}"),
         }
     }
 }
@@ -248,7 +251,7 @@ impl Exec {
         let s = match a {
             Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
-            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } => *timeout,
+            | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -427,6 +430,14 @@ impl Exec {
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("button {com}: timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.if_button(*com); self.st.last_send = Some(now); }
+                    Status::Running
+                }
+            }
+            Action::Cheat { cmd, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("::{cmd}: timed out at {:?}", w.pos())); }
+                else {
+                    if since_send >= Duration::from_secs(3) { out.cheat(cmd); self.st.last_send = Some(now); }
                     Status::Running
                 }
             }
