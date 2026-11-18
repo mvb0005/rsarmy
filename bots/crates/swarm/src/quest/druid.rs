@@ -28,11 +28,14 @@ pub const AT_CAULDRON: (u8, i32, i32) = (0, 2893, 9831);
 pub const COW: u16 = 81;
 pub const AT_COWS: (u8, i32, i32) = (0, 2921, 3288); // Falador south farm
 pub const GIANT_RAT: u16 = 87;
-pub const AT_GIANT_RATS: (u8, i32, i32) = (0, 2930, 3252); // south of Falador
+/// south of Port Sarim (maps NPC 87 at 2995,3191 / 2999,3194). The ones at 2930,3252 are inside Melzar's Maze (Dragon Slayer
+/// key door): Kit and Vic Steel got "no path" after the locked melzardoor (2026-11-18)
+pub const AT_GIANT_RATS: (u8, i32, i32) = (0, 2997, 3192);
 pub const BLACK_BEAR: u16 = 106; // darkbear, level 19
 pub const AT_BEARS: (u8, i32, i32) = (0, 2966, 3474); // north of Falador
 pub const CHICKEN: u16 = 41;
-pub const AT_CHICKENS: (u8, i32, i32) = (0, 2852, 3371);
+/// Falador (maps NPC 41); the 2852,3371 pen west of Taverley has no walking path in
+pub const AT_CHICKENS: (u8, i32, i32) = (0, 2966, 3346);
 /// (raw, enchanted, npc, where): the order they're gathered in
 const MEATS: [(u16, u16, u16, (u8, i32, i32)); 4] = [
     (RAW_RAT_MEAT, ENCHANTED_RAT_MEAT, GIANT_RAT, AT_GIANT_RATS),
