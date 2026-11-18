@@ -8,6 +8,8 @@ restarts world-0, login, friend, logger or the DB. The script checks that world-
 - `server.mjs`: static files from `public/`, plus `/spectate/*` proxied to `world-0.world:8888` (JSON + the army feed). No deps.
 - `public/index.html`: the dashboard. Game panes are iframes of the engine's `:8888/rs2.cgi?spectate=…`
   (cross-origin; `?engine=` overrides). Views: auto 4 / map / one selected account.
+  The watched pane (single view, or a zoomed grid pane) takes mouse and keys: arrow keys turn the camera, tabs and menus
+  work. Grid panes keep a click shield (select / zoom). Safe: the engine discards a spectate socket's input.
 - `public/map.html`: hosts the game's world map (webclient `src/mapview/MapView.ts`, rsarmy bot overlay). The dashboard
   posts the dots as plain arrays (`['bots', names, xs, zs, rgbs, flags, selected]`, `['center', name]`) and gets
   `['pick', name]` back. The dots follow the account list's search and filter. Rune altars and other instances are
