@@ -1520,10 +1520,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the coin desks (swarm::desk): the Treasurer at its spot; a thief with a batch; a worker collecting what it registered
     let (cin, cout) = (coin_in_desk(), coin_out_desk());
     let at_treasury = w.dist(cin.at.0, cin.at.1) <= cin.radius && w.region() == Region::Surface;
+    // (locks taken before the match: none may be held while a desk function locks again)
+    let thief_in_line = crate::desk::in_line(sh, &cin, name);
+    let coin_target = sh.lock().unwrap().fleet.coin_need.get(name).copied();
     let coin_role: Option<(&crate::desk::DeskSpec, crate::desk::Load)> = match m.job {
-        Job::Thief if at_treasury && (w.inv.count(COINS) >= THEFT_BATCH || in_trade(w) && crate::desk::in_line(sh, &cin, name)) => Some((&cin, vec![(COINS, 0)])),
+        Job::Thief if at_treasury && (w.inv.count(COINS) >= THEFT_BATCH || in_trade(w) && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
         // (the load as the partner sees it: any coins from the Treasurer; the Treasurer sizes it from our shortfall)
-        _ if at_treasury && m.job != Job::Treasurer && (in_trade(w) || sh.lock().unwrap().fleet.coin_need.get(name).is_some_and(|t| w.inv.count(COINS) < *t)) => Some((&cout, vec![(COINS, 0)])),
+        _ if at_treasury && m.job != Job::Treasurer && (in_trade(w) || coin_target.is_some_and(|t| w.inv.count(COINS) < t)) => Some((&cout, vec![(COINS, 0)])),
         _ => None,
     };
     if m.job == Job::Treasurer && at_treasury && !exec.busy() { at_desk = true; }
