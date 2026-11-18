@@ -38,12 +38,14 @@ pub const FOOD: &[(u16, u8)] = &[(379, 12) /* lobster */, (373, 14) /* swordfish
 /// raw meat we can cook on a range → its cooked obj
 pub const RAW: &[(u16, u16)] = &[(2132, 2142) /* raw beef */, (2138, 2140) /* raw chicken */];
 const RAW_BEEF: u16 = 2132;
-/// the Lumbridge castle kitchen range (cooksquestrange: less burning)
-const RANGE: u16 = 114;
-const AT_RANGE: (u8, i32, i32) = (0, 3212, 3215);
-const STAND_RANGE: (u8, i32, i32) = (0, 3211, 3214);
+/// Hetty's range in Rimmington (a plain `range`: the Lumbridge kitchen's cooksquestrange silently refuses anyone
+/// who hasn't finished Cook's Assistant, quest_cook.rs2 [oplocu,cooksquestrange]). 2x1 at rotation 2: approach from the west
+const RANGE: u16 = 2728;
+const AT_RANGE: (u8, i32, i32) = (0, 2970, 3209);
+const STAND_RANGE: (u8, i32, i32) = (0, 2969, 3209);
 const COW: u16 = 81;
-const AT_COWS: (u8, i32, i32) = (0, 3243, 3295);
+/// the Falador farm cows (~100 tiles from the range)
+const AT_COWS: (u8, i32, i32) = (0, 3027, 3307);
 const BOOTH: (u16, i32, i32) = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
 pub const FACE_PLAYER: u16 = 32768;
 /// next normal eat accepted this many ticks after one (eat_delay = clock + 2, refused while ≥ clock)
@@ -82,15 +84,17 @@ pub fn keep() -> impl Iterator<Item = u16> { FOOD.iter().map(|(o, _)| *o).chain(
 /// Get the food before the step (None = carrying enough, or inside a pocket where no supply trip is possible).
 pub fn supply(w: &World, n: &Need) -> Option<Do> {
     if food_count(w) >= n.food || (n.pocket)(w) { return None; }
-    // cook what we carry first
-    if let Some((raw, _)) = RAW.iter().find(|(r, _)| w.has(*r)) {
-        return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: *raw });
+    // cook what we carry once it covers the need (or the pack is full): one range trip, not one per cow
+    let raw_count: u32 = RAW.iter().map(|(r, _)| w.inv.count(*r)).sum();
+    let raw = RAW.iter().find(|(r, _)| w.has(*r)).map(|(r, _)| *r);
+    if let Some(raw) = raw.filter(|_| food_count(w) + raw_count >= n.food || w.free_slots() == 0) {
+        return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: raw });
     }
     if !w.bank_seen { return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH }); }
     if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
     if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::Withdraw { obj: *r, booth: BOOTH }); }
-    // nothing in the bank: beef from the Lumbridge cows (cooked on the next think)
-    if food_count(w) == 0 || w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF }); }
+    // nothing in the bank: beef from the cows (cooked once there's enough)
+    if w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF }); }
     None
 }
 
@@ -195,7 +199,9 @@ mod tests {
         w.bank_seen = true;
         assert!(matches!(supply(&w, &n), Some(Do::Kill { npc: COW, .. })), "empty bank: beef from the cows");
         w.inv.slots[0] = Some((RAW_BEEF, 1));
-        assert!(matches!(supply(&w, &n), Some(Do::UseOnLocAll { loc: RANGE, .. })), "cook it");
+        assert!(matches!(supply(&w, &n), Some(Do::Kill { npc: COW, .. })), "one beef: keep killing, one range trip");
+        for i in 0..n.food as usize { w.inv.slots[i] = Some((RAW_BEEF, 1)); }
+        assert!(matches!(supply(&w, &n), Some(Do::UseOnLocAll { loc: RANGE, .. })), "enough raw: cook it all");
         for i in 0..10 { w.inv.slots[i] = Some((2142, 1)); }
         assert!(supply(&w, &n).is_none(), "carrying enough");
     }
