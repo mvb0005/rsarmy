@@ -71,8 +71,9 @@ Rimmington range: it never casts under 3 pieces and carries 5. The tick-eater ru
 couriers. Three of them drained her fire and mind by Magic 25 (825 "out of stock" fails). The couriers now use two
 shops, Betty and Aubury in Varrock (same slots, priced 1×–6× instead of 0.1×–5.1×). A courier left short at a shop
 marks those runes there for 10 minutes. It casts any partial batch it holds first, then the best strike some shop can
-still sell a full batch of, bought at the nearest such shop. More supply, if needed later: mind runes from the RC army
-(the Mind altar), or the Magic Guild shop (Magic 66).
+still sell a full batch of, bought at the nearest such shop. Measured over 15 minutes: 2.6k–7.2k xp/h per courier,
+about 21 h to Magic 50 (10.6k xp/h while the fire runes last). **The user chose to stay on the shops (2026-11-19)**:
+no mind runes from the RC army.
 
 ## Build order
 1. `Action::CastOnNpc` + magic training for the courier (gates 3–5 apply).
