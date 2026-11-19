@@ -125,11 +125,15 @@ fn keys(w: &World) -> Do {
     // Traiborn counts on the server and takes what we carry one by one: 25 bones + coins, bucket and two keys is 29 slots,
     // so a full inventory hands over what it has, then the next load (at most two trips; one at a time took ~25 round
     // trips after a lost key reset his count to 25 again)
+    // what he still wants: the journal says "Traiborn needs N more bones" once the hunt is on (sub(28, %demonstart),
+    // demon_journal.rs2); before the first bones talk it's the full 25. Hand in as soon as we hold that many, never
+    // collect past it (qdemon3 handed 11, walked back to the chickens holding 13 and collected toward 25 again)
+    let remaining = super::journal_number(w, "traiborn needs").unwrap_or(BONES_NEEDED).max(1);
     let bones = w.inv.count(BONES);
-    let hand_in = bones >= BONES_NEEDED || (bones > 0 && w.free_slots() == 0);
+    let hand_in = bones >= remaining || (bones > 0 && w.free_slots() == 0);
     if !hand_in {
-        // any banked bones (MakeRoom banks them to free a key slot): withdraw them, the chickens make up the rest
-        if bones == 0 && w.bank_seen && w.bank.count(BONES) > 0 { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+        // banked bones (MakeRoom banks them to free a key slot): withdraw them, the chickens make up the rest
+        if w.bank_seen && w.bank.count(BONES) > 0 { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
         return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
     }
     Do::Talk { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"] }
@@ -162,6 +166,24 @@ mod tests {
         // both keys, full pack: no room needed (Traiborn takes the bones)
         let w = inv(&[(BONES, 25), (COINS, 10), (KEY_ROVIN, 1), (KEY_DRAIN, 1)]);
         assert!(matches!(step(2, &w), Do::Talk { npc: TRAIBORN, .. }));
+    }
+
+    #[test]
+    fn traiborn_gets_only_the_bones_he_still_needs() {
+        let Some(db) = super::super::db() else { return };
+        let with_journal = |items: &[(u16, u32)], text: &str| {
+            let mut w = inv(items);
+            w.texts.insert(db.journal_coms[0], text.to_string());
+            w
+        };
+        let keys = [(KEY_ROVIN, 1), (KEY_DRAIN, 1), (COINS, 10)];
+        // he still needs 5: 5 in hand → hand in; 4 → one more chicken
+        let mut five = keys.to_vec(); five.push((BONES, 5));
+        assert!(matches!(step(2, &with_journal(&five, "Traiborn needs 5 more bones.")), Do::Talk { npc: TRAIBORN, .. }));
+        let mut four = keys.to_vec(); four.push((BONES, 4));
+        assert!(matches!(step(2, &with_journal(&four, "Traiborn needs 5 more bones.")), Do::Kill { npc: CHICKEN, .. }));
+        // no count in the journal yet: the full 25
+        assert!(matches!(step(2, &with_journal(&five, "")), Do::Kill { npc: CHICKEN, .. }));
     }
 
     #[test]
