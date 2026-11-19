@@ -555,11 +555,23 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         Do::OpLocAny { loc, op, at, gives } => {
-            let (l, x, z) = at[(w.frames as usize / 10) % at.len()];
+            // the loc each spot shows now (world.rs loc changes): a picked tree is the next stage (banana_tree.rs2
+            // loc_change next_loc_stage, 500 ticks), and an op on the full tree's id there times out (Vic Steel at
+            // 2909,3167, 2026-11-18). Spots still in a stage that gives, nearest first; none: wait for the respawn
+            let fam = loc_stages(loc);
+            let live: Vec<(u8, i32, i32, u16)> = at.iter().filter_map(|&(l, x, z)| {
+                let cur = w.loc_changed(x, z).unwrap_or(loc);
+                fam.contains(&cur).then_some((l, x, z, cur))
+            }).collect();
+            if live.is_empty() { return Plan::Wait; }
+            // nearest, rotated by time among the equally near (two Steels don't both queue on one tree forever)
+            let best = live.iter().map(|s| w.dist(s.1, s.2)).min().unwrap_or(0);
+            let near: Vec<_> = live.iter().filter(|s| w.dist(s.1, s.2) <= best + 2).collect();
+            let &(l, x, z, cur) = near[(w.frames as usize / 10) % near.len()];
             let Some(mut v) = go_loc(run, w, rt, loc, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", title)) };
             // one more (a slot fills), not "holds one": picking banana after banana (added for hunt)
             let free = w.free_slots();
-            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::All(vec![Cond::Has(gives), Cond::FreeAtMost(free.saturating_sub(1))]), timeout: 15, resend: 4 });
+            v.push(Action::OpLoc { op, id: cur, x, z, until: Cond::All(vec![Cond::Has(gives), Cond::FreeAtMost(free.saturating_sub(1))]), timeout: 15, resend: 4 });
             Plan::Act(v)
         }
         // added for cook
@@ -749,6 +761,15 @@ pub fn eligible(quest_id: &str, w: &World) -> bool {
     match quest_id { "fortress" => fortress::eligible(w), _ => true }
 }
 
+/// A loc and the stages it turns into while it still gives (OpLocAny): the banana tree full → four … one
+/// (plantation.loc next_loc_stage: 2073 → 2077, then 2078 bananatreeempty). Anything else: itself.
+pub fn loc_stages(loc: u16) -> Vec<u16> {
+    match loc {
+        hunt::BANANA_TREE_FULL => (hunt::BANANA_TREE_FULL..=hunt::BANANA_TREE_FULL + 4).collect(),
+        _ => vec![loc],
+    }
+}
+
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
         "prince" => prince::KEEP,
@@ -886,6 +907,21 @@ mod tests {
 
     /// the journal as the client sees it: source text wrapped at arbitrary points, tags kept
     fn wrapped(s: &str) -> String { s.split(' ').collect::<Vec<_>>().chunks(7).map(|c| c.join(" ")).collect::<Vec<_>>().join("|") }
+
+    #[test]
+    fn banana_tree_stages_give_until_empty() {
+        let f = loc_stages(hunt::BANANA_TREE_FULL);
+        assert_eq!(f, vec![2073, 2074, 2075, 2076, 2077], "full … one (2078 bananatreeempty doesn't give)");
+        assert_eq!(loc_stages(2090), vec![2090]);
+        // a picked tree shows its next stage; a deleted loc u16::MAX
+        let mut w = World::default();
+        w.locs.insert((2909, 3167), vec![(10, 2075)]);
+        assert_eq!(w.loc_changed(2909, 3167), Some(2075));
+        assert!(f.contains(&w.loc_changed(2909, 3167).unwrap()));
+        w.locs.insert((2909, 3167), vec![(10, 2078)]);
+        assert!(!f.contains(&w.loc_changed(2909, 3167).unwrap()));
+        assert_eq!(w.loc_changed(2906, 3161), None, "unchanged: the static map's loc");
+    }
 
     #[test]
     fn norm_strips_tags_and_punctuation() {

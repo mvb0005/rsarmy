@@ -66,6 +66,10 @@ pub struct World {
     /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
     #[serde(with = "tuple_map")]
     pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
+    /// locs the server changed or deleted since the map loaded (LOC_ADD_CHANGE / LOC_DEL): (x, z) → (shape, loc id,
+    /// u16::MAX = deleted). The static map is the webwalk graph's; this is only what moved, e.g. a coffin another bot
+    /// opened (Restless Ghost, loc_change for 300 ticks: Lux Steel's open-the-shut-coffin timed out, 2026-11-18)
+    pub locs: HashMap<(i32, i32), Vec<(u8, u16)>>,
     /// base tile of the zone that standalone OBJ_* packets refer to (UPDATE_ZONE_PARTIAL_FOLLOWS / FULL_FOLLOWS)
     zone_base: Option<(i32, i32)>,
     /// messages since the last drain, and a monotonic counter for "message since step start" checks
@@ -88,12 +92,16 @@ impl World {
                 self.npc_said.extend(said);
                 if self.npc_said.len() > 64 { let k = self.npc_said.len() - 64; self.npc_said.drain(..k); }
             }
-            prot::server::REBUILD_NORMAL => { let mut b = b(); let (zx, zz) = (b.g2(), b.g2()); self.me.on_rebuild(zx, zz); self.objs.clear(); }
+            prot::server::REBUILD_NORMAL => { let mut b = b(); let (zx, zz) = (b.g2(), b.g2()); self.me.on_rebuild(zx, zz); self.objs.clear(); self.locs.clear(); }
             prot::server::UPDATE_ZONE_FULL_FOLLOWS | prot::server::UPDATE_ZONE_PARTIAL_FOLLOWS | prot::server::UPDATE_ZONE_PARTIAL_ENCLOSED => {
                 let mut b = b();
                 let Some((ox, oz)) = self.me.origin() else { return };
                 let base = (ox + b.g1() as i32, oz + b.g1() as i32);
-                if opcode == prot::server::UPDATE_ZONE_FULL_FOLLOWS { self.objs.retain(|(x, z), _| !(*x >= base.0 && *x < base.0 + 8 && *z >= base.1 && *z < base.1 + 8)); }
+                if opcode == prot::server::UPDATE_ZONE_FULL_FOLLOWS {
+                    let out = |x: i32, z: i32| !(x >= base.0 && x < base.0 + 8 && z >= base.1 && z < base.1 + 8);
+                    self.objs.retain(|(x, z), _| out(*x, *z));
+                    self.locs.retain(|(x, z), _| out(*x, *z));
+                }
                 if opcode == prot::server::UPDATE_ZONE_PARTIAL_ENCLOSED {
                     // a run of zone messages, each prefixed with its own opcode
                     let rest = &body[2..];
@@ -105,9 +113,13 @@ impl World {
                             prot::server::LOC_DEL => 2, prot::server::LOC_MERGE => 14, _ => break };
                         if i + 1 + len > rest.len() { break; }
                         if matches!(op, prot::server::OBJ_ADD | prot::server::OBJ_DEL | prot::server::OBJ_COUNT | prot::server::OBJ_REVEAL) { self.zone_obj(op, &rest[i + 1..i + 1 + len], base); }
+                        if matches!(op, prot::server::LOC_ADD_CHANGE | prot::server::LOC_DEL) { self.zone_loc(op, &rest[i + 1..i + 1 + len], base); }
                         i += 1 + len;
                     }
                 } else { self.zone_base = Some(base); }
+            }
+            prot::server::LOC_ADD_CHANGE | prot::server::LOC_DEL => {
+                if let Some(base) = self.zone_base { self.zone_loc(opcode, body, base); }
             }
             prot::server::OBJ_ADD | prot::server::OBJ_DEL | prot::server::OBJ_COUNT | prot::server::OBJ_REVEAL => {
                 if let Some(base) = self.zone_base { self.zone_obj(opcode, body, base); }
@@ -162,6 +174,22 @@ impl World {
             _ => {}
         }
         if v.is_empty() { self.objs.remove(&tile); }
+    }
+
+    fn zone_loc(&mut self, op: u8, body: &[u8], base: (i32, i32)) {
+        let mut b = Buf::from(body.to_vec());
+        let c = b.g1() as i32;
+        let tile = (base.0 + ((c >> 4) & 7), base.1 + (c & 7));
+        let shape = b.g1() >> 2;
+        let id = if op == prot::server::LOC_ADD_CHANGE { b.g2() } else { u16::MAX };
+        let v = self.locs.entry(tile).or_default();
+        v.retain(|(s, _)| *s != shape);
+        v.push((shape, id));
+    }
+
+    /// the loc the server last put on this tile (changed or deleted: u16::MAX), if it changed one since the map loaded
+    pub fn loc_changed(&self, x: i32, z: i32) -> Option<u16> {
+        self.locs.get(&(x, z)).and_then(|v| v.last()).map(|(_, id)| *id)
     }
 
     /// nearest visible ground stack of any of `wanted`: (x, z, obj, count)
