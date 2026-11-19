@@ -134,7 +134,10 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         };
         { sh.lock().unwrap().event(format!("{name}: logged in")); }
         sh.lock().unwrap().in_session.insert(name.clone());
-        let end = session(&name, Session::new(stream, enc, dec), World::default(), &sh, routes.clone(), appr.clone()).await;
+        // quest counts the server never shows us (Traiborn's bones) carry over a relog (swarm::quest::carry)
+        let mut w0 = World::default();
+        swarm::quest::carry::restore(&name, &mut w0);
+        let end = session(&name, Session::new(stream, enc, dec), w0, &sh, routes.clone(), appr.clone()).await;
         sh.lock().unwrap().in_session.remove(&name);
         if end == "reloading" { return; }
         { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
@@ -691,7 +694,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     l.ess_held = w.inv.count(ESSENCE);
                     l.inv = w.inv.slots.iter().flatten().copied().collect();
                     l.worn = w.worn.slots.iter().flatten().copied().collect();
-                    if questing { l.quests = swarm::quest::status(&w); if let Some(t) = swarm::quest::role::training(name) { l.quests.push(("_training", t)); } }
+                    if questing { swarm::quest::carry::save(name, &w); l.quests = swarm::quest::status(&w); if let Some(t) = swarm::quest::role::training(name) { l.quests.push(("_training", t)); } }
                     s.mine_xp_set(name, w.xp(STAT_MINING));
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();

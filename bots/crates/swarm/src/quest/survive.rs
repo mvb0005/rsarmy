@@ -86,6 +86,9 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // The Knight's Sword: the blurite rocks in the ice dungeon under Thurgo's cliff are exposed 459 (ice giants and
         // warriors); web walking's sturdy budget 330·(hp + heal)/hp lets a 35-hp Steel in from ~16 heal carried (`webwalk
         // route 0,3001,3144 0,3050,9566,1 --hp 35 --combat 30 --food 18` routes, 9 doesn't). 6 pieces: 18 as cooked meat.
+        // Demon Slayer: the stone circle's dark wizards (172, 174: max 4 each, five at once) and Delrith himself; a fresh
+        // test account at hp 12 and a 35-hp one both died there (qdemon3). Flee to Varrock square.
+        ("demon", 3) => Some(Need { food: 10, safe: (0, 3213, 3428), pocket: |_| false }),
         ("squire", 6) => Some(Need { food: 6, safe: (0, super::squire::AT_THURGO.1, super::squire::AT_THURGO.2), pocket: super::squire::in_ice_dungeon }),
         _ => None,
     }

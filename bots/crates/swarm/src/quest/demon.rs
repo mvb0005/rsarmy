@@ -9,7 +9,7 @@
 //!
 //! The manhole east of the palace isn't a webwalk transport (its landing is wherever you stand + 6400), so going down is a
 //! `Do::Locs` here; the sewer ladder back up is.
-use super::{Do, Done, LocOp, Quest};
+use super::{Do, Done, LocOp, Quest, Until};
 use crate::world::World;
 
 pub const QUEST: Quest = Quest { id: "demon", step };
@@ -44,6 +44,9 @@ pub const AT_PRYSIN: (u8, i32, i32) = (0, 3204, 3473);
 pub const AT_ROVIN: (u8, i32, i32) = (2, 3204, 3496);
 pub const AT_TRAIBORN: (u8, i32, i32) = (1, 3112, 3162);
 pub const AT_DELRITH: (u8, i32, i32) = (0, 3229, 3369);
+/// the dark wizards around the stone circle (npc 172 and 174, max hit 4 each, aggressive)
+pub const DARK_WIZARDS: [u16; 2] = [174, 172];
+const WIZARD_R: i32 = 6;
 /// the palace kitchen: sink2 at 3224,3494, the drain (wall decoration) at 3225,3495
 pub const AT_KITCHEN: (u8, i32, i32) = (0, 3224, 3494);
 /// where the washed-down key lands (demon_slayer.rs2: obj_add 0_50_154_25_41)
@@ -87,6 +90,17 @@ fn step(stage: usize, w: &World) -> Do {
             let worn = w.worn.count(SILVERLIGHT) > 0;
             if !worn && w.has(SILVERLIGHT) { return Do::Wear { obj: SILVERLIGHT }; }
             if !worn { return Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &[] }; } // lost it: Prysin's "need to kill" talk
+            // the stone circle's dark wizards first: they attack anyone there (single combat: "I'm already under attack!"
+            // on every click at Delrith) and five of them took qdemon3 from 35 to 0 in ~25 s, twice
+            // to the circle first as a step of its own: planned from afar, travel + attack went in one plan before any
+            // wizard was in view, and the attack on Delrith ran with five of them on us (qdemon3, run 9)
+            if w.dist(AT_DELRITH.1, AT_DELRITH.2) > WIZARD_R + 2 || w.pos().is_some_and(|p| p.2 != AT_DELRITH.0) {
+                return Do::Travel { at: AT_DELRITH, r: 4 };
+            }
+            if let Some(wiz) = DARK_WIZARDS.iter().copied().find(|t| w.npcs.list.iter().any(|n| n.ntype == *t
+                && (n.x - AT_DELRITH.1).abs().max((n.z - AT_DELRITH.2).abs()) <= WIZARD_R)) {
+                return Do::Clear { npc: wiz, at: AT_DELRITH, r: WIZARD_R };
+            }
             Do::Fight { npc: DELRITH, at: AT_DELRITH, choices: &["Carlem Aber Camerinthum Purchai Gabindo"] }
         }
         _ => Do::Done,
@@ -125,14 +139,23 @@ fn keys(w: &World) -> Do {
     // Traiborn counts on the server and takes what we carry one by one: 25 bones + coins, bucket and two keys is 29 slots,
     // so a full inventory hands over what it has, then the next load (at most two trips; one at a time took ~25 round
     // trips after a lost key reset his count to 25 again)
+    // what he still wants (28 - %demonstart, a varp we don't see): the journal's "Traiborn needs N more bones" where a
+    // content build has it (demon_journal.rs2 comments it out in ours), else 25 less what we handed him this session.
+    // Hand in as soon as we hold that many, never collect past it (qdemon3 handed 11, walked back to the chickens
+    // holding 13 and collected toward 25 again)
+    let remaining = super::journal_number(w, "traiborn needs")
+        .unwrap_or_else(|| BONES_NEEDED.saturating_sub(w.traiborn_given)).max(1);
     let bones = w.inv.count(BONES);
-    let hand_in = bones >= BONES_NEEDED || (bones > 0 && w.free_slots() == 0);
+    let hand_in = bones >= remaining || (bones > 0 && w.free_slots() == 0);
     if !hand_in {
-        // any banked bones (MakeRoom banks them to free a key slot): withdraw them, the chickens make up the rest
-        if bones == 0 && w.bank_seen && w.bank.count(BONES) > 0 { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+        // banked bones (MakeRoom banks them to free a key slot): withdraw them, the chickens make up the rest
+        if w.bank_seen && w.bank.count(BONES) > 0 { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
         return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
     }
-    Do::Talk { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"] }
+    // stay until he has taken every bone we carry or handed the key over: his give loop closes the chat between bones
+    // (if_close, p_delay), and walking off then interrupted it after ~11 (qdemon3)
+    Do::TalkUntil { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"],
+        until: Until::LacksOrMsg(BONES, "Traiborn hands you a key") }
 }
 
 #[cfg(test)]
@@ -161,7 +184,44 @@ mod tests {
         assert!(matches!(step(2, &w), Do::Talk { npc: ROVIN, .. }));
         // both keys, full pack: no room needed (Traiborn takes the bones)
         let w = inv(&[(BONES, 25), (COINS, 10), (KEY_ROVIN, 1), (KEY_DRAIN, 1)]);
-        assert!(matches!(step(2, &w), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &w), Do::TalkUntil { npc: TRAIBORN, .. }));
+    }
+
+    #[test]
+    fn delrith_after_the_circle_is_clear() {
+        let mut w = inv(&[]);
+        w.worn.slots = vec![None; 14];
+        w.worn.slots[3] = Some((SILVERLIGHT, 1));
+        w.me.pos = Some((3222, 3218, 0));
+        assert!(matches!(step(3, &w), Do::Travel { .. }), "walk to the circle as its own step");
+        w.me.pos = Some((3229, 3366, 0));
+        let wiz = rs_proto::npc::Npc { nid: 1, ntype: 174, x: 3226, z: 3364, anim: 0xffff, anim_n: 0, face: 0xffff };
+        w.npcs.list.push(wiz);
+        assert!(matches!(step(3, &w), Do::Clear { npc: 174, .. }), "the wizards first");
+        w.npcs.list.clear();
+        assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }));
+    }
+
+    #[test]
+    fn traiborn_gets_only_the_bones_he_still_needs() {
+        let Some(db) = super::super::db() else { return };
+        let with_journal = |items: &[(u16, u32)], text: &str| {
+            let mut w = inv(items);
+            w.texts.insert(db.journal_coms[0], text.to_string());
+            w
+        };
+        let keys = [(KEY_ROVIN, 1), (KEY_DRAIN, 1), (COINS, 10)];
+        // he still needs 5: 5 in hand → hand in; 4 → one more chicken
+        let mut five = keys.to_vec(); five.push((BONES, 5));
+        assert!(matches!(step(2, &with_journal(&five, "Traiborn needs 5 more bones.")), Do::TalkUntil { npc: TRAIBORN, .. }));
+        let mut four = keys.to_vec(); four.push((BONES, 4));
+        assert!(matches!(step(2, &with_journal(&four, "Traiborn needs 5 more bones.")), Do::Kill { npc: CHICKEN, .. }));
+        // no count in the journal yet: the full 25
+        assert!(matches!(step(2, &with_journal(&five, "")), Do::Kill { npc: CHICKEN, .. }));
+        // our content's journal has no count: 20 handed this session, 5 in hand → hand in
+        let mut w = with_journal(&five, "");
+        w.traiborn_given = 20;
+        assert!(matches!(step(2, &w), Do::TalkUntil { npc: TRAIBORN, .. }));
     }
 
     #[test]
@@ -177,13 +237,14 @@ mod tests {
         assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (BUCKET_WATER, 1)])), Do::UseOnLocAt { obj: BUCKET_WATER, loc: DRAIN, .. }));
         // bones for Traiborn, then Traiborn
         assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1)])), Do::Kill { npc: CHICKEN, drop: BONES, .. }));
-        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (BONES, 25)])), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (BONES, 25)])), Do::TalkUntil { npc: TRAIBORN, .. }));
         assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (KEY_TRAIBORN, 1)])), Do::Talk { npc: PRYSIN, .. }));
         // Silverlight: wield, then Delrith
         assert!(matches!(step(3, &inv(&[(SILVERLIGHT, 1)])), Do::Wear { obj: SILVERLIGHT }));
         let mut w = World::default();
         w.worn.slots = vec![None; 14];
         w.worn.slots[3] = Some((SILVERLIGHT, 1));
+        w.me.pos = Some((AT_DELRITH.1, AT_DELRITH.2 - 2, 0)); // at the circle (far away: walk there first)
         assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }));
         assert_eq!(step(4, &World::default()), Do::Done);
     }

@@ -82,6 +82,10 @@ pub struct World {
     pub messages: Vec<String>,
     pub msg_seq: u64,
     pub recent: std::collections::VecDeque<(u64, String)>,
+    /// Demon Slayer: bones handed to Traiborn this session ("You give Traiborn a set of bones.", one each; reset by
+    /// "Traiborn hands you a key"). His count lives in a varp we don't see, and this build's journal has the
+    /// "needs N more" line commented out, so quest::demon counts the messages (a relog starts from 0: the full 25)
+    pub traiborn_given: u32,
     pub logged_out: bool,
     /// overhead npc text since the last drain: (nid, npc type, text)
     pub npc_said: Vec<(u16, u16, String)>,
@@ -143,6 +147,8 @@ impl World {
                 self.msg_seq += 1;
                 self.recent.push_back((self.msg_seq, m.clone()));
                 if self.recent.len() > 64 { self.recent.pop_front(); }
+                if m == "You give Traiborn a set of bones." { self.traiborn_given += 1; }
+                if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
                 if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
                 if m.contains("poison has worn off") || m.contains("dead") { self.poisoned_at = None; }
                 self.messages.push(m);
@@ -315,8 +321,15 @@ mod reload_tests {
         // what this binary writes, it reads back
         let mut w = World::default();
         w.locs.insert((3249, 3192), vec![(10, 2146)]);
+        w.traiborn_given = 17;
         let j = serde_json::to_value(&w).expect("a World serializes (the hot reload snapshot)");
-        serde_json::from_value::<World>(j.clone()).expect("and reads back");
+        let back = serde_json::from_value::<World>(j.clone()).expect("and reads back");
+        assert_eq!(back.traiborn_given, 17, "Traiborn's bones count survives a hot reload");
+        // and a relog (fresh World): quest::carry
+        crate::quest::carry::save("reload-test-bot", &w);
+        let mut fresh = World::default();
+        crate::quest::carry::restore("reload-test-bot", &mut fresh);
+        assert_eq!(fresh.traiborn_given, 17, "and a relog");
         // what an older binary wrote (fields missing) still reads
         let mut old = j.as_object().unwrap().clone();
         old.retain(|k, _| k == "me" || k == "inv");
