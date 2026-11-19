@@ -213,21 +213,32 @@ fn step(stage: usize, w: &World) -> Do {
 /// with a 5 s wait while he was within 2 of the cupboard: 20 such waits in 300 s are a livelock (Ula Steel, 3 in a row).
 /// It also opened with `until: Msg("You open the cupboard")`, which this cupboard never prints (`cupboards_use_message`
 /// is only true for the garlic/Alrena ones), so the open always timed out.
-/// Now: stand on the search tile; while Vyvin is next to it, one wait until he's gone (a minute at most); open once
-/// (the loc change shows it: entering the zone sends its changed locs, so no change seen means shut); search the open one.
+/// Vyvin wanders rarely (1/8 a tick a random spot within 5 of his spawn, walked straight at, and most of those are
+/// behind the room's walls), and a bot on the search tile blocks his steps east and south-east: qks1 saw him parked
+/// beside it for 7 minutes. So: while he's next to the search tile, wait at the room's west side, out of his way, until
+/// he isn't; then step on (2 ticks) and open once (the loc change shows it: entering the zone sends its changed locs, so
+/// no change seen means shut), and search the open one.
 fn cupboard(w: &World) -> Do {
     let (sx, sz) = CUPBOARD_STAND;
-    if w.pos() != Some((sx, sz, AT_CUPBOARD.0)) { return Do::Travel { at: (AT_CUPBOARD.0, sx, sz), r: 0 }; }
+    let lvl = AT_CUPBOARD.0;
     if w.npcs.list.iter().any(|n| n.ntype == SIR_VYVIN && (n.x - sx).abs().max((n.z - sz).abs()) <= 1) {
-        return Do::Wait { done: Done::NpcGone(SIR_VYVIN, sx, sz, 1), timeout: 60 };
+        let (wx, wz) = CUPBOARD_WAIT;
+        if w.pos() != Some((wx, wz, lvl)) { return Do::Travel { at: (lvl, wx, wz), r: 0 }; }
+        return Do::Wait { done: Done::NpcGone(SIR_VYVIN, sx, sz, 1), timeout: 120 };
     }
+    if w.pos() != Some((sx, sz, lvl)) { return Do::Travel { at: (lvl, sx, sz), r: 0 }; }
     match w.loc_changed(AT_CUPBOARD.1, AT_CUPBOARD.2) {
-        Some(CUPBOARD_OPEN) => Do::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: AT_CUPBOARD, gets: Some(PORTRAIT) },
+        // the search answers with a mesbox, and the portrait is only added once it's clicked through (cupboards.rs2:
+        // `~mesbox(...)` then `inv_add`): `gets: None` waits for the chat and continues it; the next plan sees the portrait
+        Some(CUPBOARD_OPEN) => Do::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: AT_CUPBOARD, gets: None },
         _ => Do::OpLocOnce { loc: CUPBOARD_SHUT, op: 1, at: AT_CUPBOARD, timeout: 4 },
     }
 }
 /// where the cupboard is searched from (the server's own path for an op on it ends here)
 const CUPBOARD_STAND: (i32, i32) = (2984, 3335);
+/// where to wait while Vyvin stands by the search tile: the room is x 2981..=2983, z 3334..=3339 plus the cupboard nook
+/// (2984,3334) (2984,3335) (2985,3335); this is 2 from his spawn and out of his path north
+const CUPBOARD_WAIT: (i32, i32) = (2981, 3335);
 
 /// Blurite ore: a pickaxe, then the blurite rocks under Thurgo's cliff.
 fn blurite(w: &World) -> Do {
@@ -376,9 +387,11 @@ mod tests {
         w.me.pos = Some((2984, 3335, 2));
         assert!(matches!(step(5, &w), Do::OpLocOnce { loc: CUPBOARD_SHUT, .. }), "unchanged: the map's shut cupboard");
         w.locs.insert((AT_CUPBOARD.1, AT_CUPBOARD.2), vec![(10, CUPBOARD_OPEN)]);
-        assert!(matches!(step(5, &w), Do::OpLoc { loc: CUPBOARD_OPEN, gets: Some(PORTRAIT), .. }));
+        assert!(matches!(step(5, &w), Do::OpLoc { loc: CUPBOARD_OPEN, gets: None, .. }), "search: click the mesbox through");
         w.npcs.list.push(rs_proto::npc::Npc { nid: 7, ntype: SIR_VYVIN, x: 2983, z: 3335, anim: 0, anim_n: 0, face: 0 });
-        assert!(matches!(step(5, &w), Do::Wait { done: Done::NpcGone(SIR_VYVIN, 2984, 3335, 1), .. }), "Vyvin beside the search tile");
+        assert!(matches!(step(5, &w), Do::Travel { at: (2, 2981, 3335), r: 0 }), "Vyvin beside the search tile: out of his way");
+        w.me.pos = Some((2981, 3335, 2));
+        assert!(matches!(step(5, &w), Do::Wait { done: Done::NpcGone(SIR_VYVIN, 2984, 3335, 1), .. }), "and wait for him to leave it");
         assert!(matches!(step(5, &with(&[(PORTRAIT, 1)], &[])), Do::Talk { npc: THURGO, .. }));
         let pick = with(&[(crate::ids::BRONZE_PICKAXE, 1)], &[]);
         assert!(matches!(step(6, &pick), Do::OpLocAny { loc: BLURITE_ROCK, .. }));
