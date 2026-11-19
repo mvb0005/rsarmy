@@ -214,6 +214,9 @@ pub enum Do {
     // added for fortress
     /// the same through a dialogue: the op opens a chat, `choices` answer it, done on `land` (the banquet door's guard)
     OpLocChoose { loc: u16, op: u8, x: i32, z: i32, at: (u8, i32, i32), choices: &'static [&'static str], land: (i32, i32) },
+    // added for elena
+    /// op a loc whose script talks (the plague house door: a mourner's chat), answer `choices`, done when the chat closes
+    OpLocTalk { loc: u16, op: u8, x: i32, z: i32, at: (u8, i32, i32), choices: &'static [&'static str] },
     // added for fortress
     /// just go there (a pocket's next link is elsewhere in it)
     Travel { at: (u8, i32, i32), r: i32 },
@@ -333,6 +336,7 @@ pub mod squire;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
+pub mod elena;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -351,6 +355,7 @@ pub const QUESTS: &[Quest] = &[
     demon::QUEST,
     fortress::QUEST,
     waterfall::QUEST,
+    elena::QUEST,
     drunkmonk::QUEST,
     squire::QUEST,
 ];
@@ -618,7 +623,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
     // + Prince Ali's cell (its door opens only from inside, prince::cell_out): after the rescue qbeer1 tried to bank food
     // from there, "no path … (18 tiles searched)" (2026-11-19)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w);
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -964,6 +969,13 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 });
             Plan::Act(v)
         }
+        Do::OpLocTalk { loc, op, x, z, at, choices } => {
+            let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::ChatOpen, timeout: 30, resend: 10 });
+            v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 });
+            Plan::Act(v)
+        }
         Do::OpLocChoose { loc, op, x, z, at, choices, land } => {
             let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
             if !v.is_empty() { return Plan::Act(v); }
@@ -1052,6 +1064,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "demon" => demon::KEEP,
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
+        "elena" => elena::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
@@ -1164,7 +1177,7 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
     // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
-    if waterfall::in_pocket(w) || prince::in_cell(w) { return None; }
+    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;
