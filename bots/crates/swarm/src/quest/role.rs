@@ -82,6 +82,14 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(q)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
     let Some((id, label, d)) = ORDER.iter().filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
         if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
+        // trained as far as the Steel can: what's left comes from the fleet (iron bars)
+        if let Some(v) = bar_trip(name, w) {
+            if bar_ask(name).is_some() && b.seen != "collecting iron bars at the bar desk" {
+                log(format!("{name}: QUEST iron bars from the fleet's keeper (holding {})", w.inv.count(crate::fleet::IRON_BAR)));
+                b.seen = "collecting iron bars at the bar desk".into();
+            }
+            return Some(v);
+        }
         return None;
     };
     let fresh = b.train.as_ref().is_none_or(|t| t.1.split(' ').nth(1) != label.split(' ').nth(1));
@@ -101,6 +109,7 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
 
 /// what this Steel is training now (quest::status), if anything
 pub fn training(name: &str) -> Option<String> {
+    if let Some(n) = bar_ask(name) { return Some(format!("collecting {n} iron bars at the bar desk")); }
     BOTS.lock().unwrap().get(name).and_then(|b| b.train.as_ref()).map(|t| t.1.clone())
 }
 
@@ -176,6 +185,47 @@ pub fn coins_refused(name: &str, why: &str) {
 fn refused(name: &str) -> Option<String> {
     COIN_REFUSED.lock().unwrap().get(name).filter(|(t, _)| t.elapsed() < COIN_RETRY).map(|(_, why)| why.clone())
 }
+// ---- iron bars from the fleet (fleet.rs bar_out desk, the iron smiths' keeper; The Knight's Sword, user 2026-11-18)
+/// name → (bars it must hold, when it started waiting)
+static BAR_ASK: LazyLock<Mutex<HashMap<String, (u32, Instant)>>> = LazyLock::new(Default::default);
+/// name → when a wait at the bar desk ran out (no keeper, no bars): not again for BAR_RETRY
+static BAR_REFUSED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+const BAR_WAIT: Duration = Duration::from_secs(10 * 60);
+const BAR_RETRY: Duration = Duration::from_secs(30 * 60);
+/// the bars this Steel is collecting at the bar desk now, if any
+pub fn bar_ask(name: &str) -> Option<u32> { BAR_ASK.lock().unwrap().get(name).map(|(n, _)| *n) }
+/// holding them (or the ask ended): stop collecting
+pub fn bars_done(name: &str) { BAR_ASK.lock().unwrap().remove(name); }
+/// A step toward the bars the quest's requirements still lack (quest::wants): to the bar desk and wait there; None when
+/// nothing is wanted, or the last wait ran out within BAR_RETRY.
+fn bar_trip(name: &str, w: &World) -> Option<Vec<Action>> {
+    let Some((obj, n)) = ORDER.iter().find_map(|q| super::wants(q, w)) else { bars_done(name); return None };
+    if obj != crate::fleet::IRON_BAR { return None; }
+    if BAR_REFUSED.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < BAR_RETRY) { return None; }
+    let target = w.inv.count(obj) + n;
+    let since = {
+        let mut a = BAR_ASK.lock().unwrap();
+        let e = a.entry(name.to_string()).or_insert((target, Instant::now()));
+        e.0 = e.0.max(target);
+        e.1
+    };
+    if since.elapsed() > BAR_WAIT {
+        log(format!("{name}: QUEST no iron bars from the fleet in {} min; combat meanwhile, again in {} min", BAR_WAIT.as_secs() / 60, BAR_RETRY.as_secs() / 60));
+        bars_done(name);
+        BAR_REFUSED.lock().unwrap().insert(name.to_string(), Instant::now());
+        return None;
+    }
+    let (x, z) = crate::fleet::BAR_SPOT;
+    if w.pos().is_some_and(|p| p.2 == 0) && w.dist(x, z) <= 20 {
+        // standing in the desk's radius, modal-free (an open interface blocks the trade, as at the treasury)
+        if w.main_if.is_some() && !crate::army::in_trade(w) {
+            return Some(vec![Action::Dialog { choices: vec![], until: crate::exec::Cond::Lacks(u16::MAX), timeout: 5 }]);
+        }
+        return Some(vec![]);
+    }
+    Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))])
+}
+
 /// to the treasury (the coin desk runs in the session once we stand there)
 fn coin_trip(name: &str, w: &World) -> Option<Vec<Action>> {
     let (x, z) = crate::fleet::treasury_spot()?;

@@ -345,6 +345,12 @@ pub fn train(id: &str, w: &World, seed: usize) -> Option<(String, Do)> {
     }
 }
 
+/// Items this quest's requirements still lack that the fleet supplies (obj, how many more), once the bot trained what
+/// it can itself (`train` has nothing). quest::role collects them at the fleet's desk.
+pub fn wants(id: &str, w: &World) -> Option<(u16, u32)> {
+    match id { "squire" if missing(id, w).is_some() => squire::wants(w), _ => None }
+}
+
 // ---------- the planner ----------
 
 /// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.

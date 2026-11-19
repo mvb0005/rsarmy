@@ -179,6 +179,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut ev = swarm::events::EventCtl::default();
     let mut duel = swarm::duel::DuelCtl::default();
     let mut qcoin = swarm::desk::DeskCtl::default(); // a questing Steel collecting coins at the treasury (quest::role)
+    let mut qbar = swarm::desk::DeskCtl::default(); // a questing Steel collecting iron bars at the bar desk (quest::role)
     let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
@@ -605,6 +606,31 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                                 _ => {}
                             }
                         }
+                    }
+                }
+                // a questing Steel collecting iron bars (quest::role::bar_ask, The Knight's Sword): the fleet's bar keeper
+                // (fleet.rs bar_out desk) gives them at its spot, as the treasury gives coins
+                if questing && !on_stage {
+                    if let Some(target) = swarm::quest::role::bar_ask(name) {
+                        let spec = swarm::fleet::bar_out_desk();
+                        let have = w.inv.count(swarm::fleet::IRON_BAR);
+                        let trading = army::in_trade(&w);
+                        if have >= target && !trading {
+                            swarm::quest::role::bars_done(name);
+                            let mut s = sh.lock().unwrap();
+                            s.fleet.bar_need.remove(name);
+                            s.event(format!("{name}: QUEST iron bars from the fleet: holding {have}"));
+                            drop(s);
+                            swarm::desk::leave(sh, &spec, name);
+                        } else {
+                            let keeper = { let mut s = sh.lock().unwrap(); s.fleet.bar_need.insert(name.to_string(), target); swarm::fleet::bar_keeper(&s) };
+                            let at_spot = w.region() == swarm::world::Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
+                            if let Some(keeper) = keeper {
+                                if at_spot && (!exec.busy() || trading) { swarm::desk::partner_tick(name, &keeper, &spec, &vec![(swarm::fleet::IRON_BAR, 0)], &w, &mut ss.out, sh, &mut qbar); }
+                            }
+                        }
+                    } else if sh.lock().unwrap().fleet.bar_need.remove(name).is_some() {
+                        swarm::desk::leave(sh, &swarm::fleet::bar_out_desk(), name);
                     }
                 }
                 // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every

@@ -102,13 +102,15 @@ pub fn missing(w: &World) -> Option<String> {
 // iron bars come from the fleet's smiths (Smithing 15 is 2,411 xp of bronze per Steel; the fleet's smelt iron at 52).
 
 /// copper/tin, one loc id per set (OpLocAny ops one id; a depleted rock's tile times out and the next think takes the
-/// next tile). bots/data/webwalk/locs.json: the Lumbridge swamp east mine and Rimmington's copper/tin.
+/// next tile). bots/data/webwalk/locs.json, every set routed with `webwalk route` at Steel stats (hp 35, risk 0): Varrock
+/// west's tin, Rimmington's copper and tin, the rocks west of Falador, Al Kharid's copper. Not Varrock south-east (the
+/// fleet's Diggers work it, mine_exam_centre) and not (3300,3015) (in the desert: no path)
 const ORE_SETS: &[(u16, &[(u8, i32, i32)])] = &[
-    (2090, &[(0, 3299, 3015), (0, 3300, 3017)]),
-    (2091, &[(0, 3301, 3016), (0, 3302, 3015)]),
-    (2094, &[(0, 3302, 3025), (0, 3304, 3025)]),
-    (2095, &[(0, 3303, 3021), (0, 3304, 3023)]),
+    (2095, &[(0, 3172, 3366), (0, 3173, 3365), (0, 3173, 3366), (0, 3176, 3369)]),
     (2090, &[(0, 2976, 3247), (0, 2977, 3247), (0, 2978, 3248), (0, 2979, 3248)]),
+    (2095, &[(0, 3181, 3375), (0, 3181, 3376), (0, 3181, 3377), (0, 3183, 3376)]),
+    (2095, &[(0, 2906, 3360), (0, 2908, 3360), (0, 2908, 3362)]),
+    (2090, &[(0, 3296, 3314), (0, 3297, 3315), (0, 3301, 3318)]),
     (2094, &[(0, 2984, 3237), (0, 2986, 3235)]),
 ];
 pub const COPPER_ORE: u16 = 436;
@@ -154,7 +156,19 @@ pub fn train(w: &World, seed: usize) -> Option<(String, Do)> {
         if w.free_slots() <= 2 { return Some((label, Do::DropAll { objs: &[COOKED_MEAT, BURNT_MEAT, 526 /* bones */, 1739 /* cowhide */] })); }
         return Some((label, Do::Kill { npc: COW, at: if cook_done { AT_COWS_LUM } else { AT_COWS_FAL }, drop: RAW_BEEF }));
     }
+    // the bars are the fleet's (quest::wants), but banked ones count: look in the bank once before asking
+    let bars_short = held(w, IRON_BAR) < 2 && (mining < 15 || w.level(STAT_SMITHING) < 15);
+    if bars_short && !w.bank_seen { return Some(("checking the bank for iron bars".into(), Do::Withdraw { obj: IRON_BAR, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR })); }
     None
+}
+
+/// The iron bars still to get from the fleet (quest::wants): only once the Steel's own training is done (Mining 10, the
+/// pie or Cooking 10, not fragile) and the bank has been seen (banked bars count).
+pub fn wants(w: &World) -> Option<(u16, u32)> {
+    if train(w, 0).is_some() || !w.bank_seen || crate::webwalk::graph::Caps::of(w).fragile { return None; }
+    if w.level(STAT_MINING) >= 15 && w.level(STAT_SMITHING) >= 15 { return None; }
+    let have = held(w, IRON_BAR) + banked(w, IRON_BAR);
+    (have < 2).then(|| (IRON_BAR, 2 - have))
 }
 
 fn talk(npc: u16, at: (u8, i32, i32), choices: &'static [&'static str]) -> Do { Do::Talk { npc, at, choices } }
@@ -285,8 +299,8 @@ mod tests {
         assert!(l.contains("Mining 2/10"), "{l}");
         assert!(matches!(d, Do::Buy { obj: crate::ids::BRONZE_PICKAXE, .. }), "{d:?}");
         let w = with(&[(crate::ids::BRONZE_PICKAXE, 1)], &[(STAT_MINING, 2), (STAT_COOKING, 4)]);
-        assert!(matches!(train(&w, 0).unwrap().1, Do::OpLocAny { loc: 2090, gives: COPPER_ORE, .. }));
-        assert!(matches!(train(&w, 2).unwrap().1, Do::OpLocAny { loc: 2094, gives: TIN_ORE, .. }));
+        assert!(matches!(train(&w, 1).unwrap().1, Do::OpLocAny { loc: 2090, gives: COPPER_ORE, .. }));
+        assert!(matches!(train(&w, 0).unwrap().1, Do::OpLocAny { loc: 2095, gives: TIN_ORE, .. }));
         let mut full = vec![(crate::ids::BRONZE_PICKAXE, 1)];
         full.extend(std::iter::repeat((COPPER_ORE, 1)).take(27));
         let w = with(&full, &[(STAT_MINING, 5), (STAT_COOKING, 4)]);
@@ -300,10 +314,20 @@ mod tests {
         let w = with(&beef, &[(STAT_MINING, 10), (STAT_COOKING, 4)]);
         assert!(matches!(train(&w, 0).unwrap().1, Do::UseOnLocAll { loc: RANGE, obj: RAW_BEEF, .. }));
         // a banked pie: no Cooking needed. Both trained: nothing left the Steel can train (the bars come from the fleet)
-        let w = with(&[(PIE, 1)], &[(STAT_MINING, 10), (STAT_COOKING, 4)]);
+        let mut w = with(&[(PIE, 1)], &[(STAT_MINING, 10), (STAT_COOKING, 4)]);
+        w.bank_seen = true;
         assert!(train(&w, 0).is_none());
-        let w = with(&[], &[(STAT_MINING, 10), (STAT_COOKING, 10)]);
+        let mut w = with(&[], &[(STAT_MINING, 10), (STAT_COOKING, 10), (3, 35)]);
+        assert!(matches!(train(&w, 0).unwrap().1, Do::Withdraw { obj: IRON_BAR, .. }), "an unseen bank is looked in first");
+        assert_eq!(wants(&w), None);
+        w.bank_seen = true;
         assert!(train(&w, 0).is_none());
+        assert_eq!(wants(&w), Some((IRON_BAR, 2)), "the bars come from the fleet");
+        w.bank.slots = vec![Some((IRON_BAR, 1))];
+        assert_eq!(wants(&w), Some((IRON_BAR, 1)));
+        w.inv.slots[0] = Some((IRON_BAR, 1));
+        assert_eq!(wants(&w), None);
+        assert_eq!(missing(&w), None, "trained, two bars: the quest opens");
     }
 
     #[test]

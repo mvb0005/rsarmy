@@ -148,6 +148,9 @@ pub struct FleetState {
     /// coins a worker is collecting at the treasury (a pickaxe purchase): name → the total it must hold. The desk gives
     /// the shortfall at the pick, and the worker is out of line once it holds the total (never paid twice)
     pub coin_need: HashMap<String, u32>,
+    /// iron bars a questing Steel is collecting at the bar desk (The Knight's Sword: quest::role bar_ask): name → bars it
+    /// must hold. Re-registered every think by the Steel at the desk (a hot reload rebuilds Shared)
+    pub bar_need: HashMap<String, u32>,
     cook_check: Option<(Instant, u64, u32)>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
     pub fish_line: VecDeque<String>,
@@ -415,8 +418,8 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
-        "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()) },
-        "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(),
+        "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
+        "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
@@ -1227,7 +1230,10 @@ fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
 /// the most-bars item at a Varrock west anvil ("Make 10", 5 ticks an item), drop the products. The menu clicks are in
 /// think (smith_ui). A level-up box stops a loop (authentic); the Wait ends on it and the next use carries on.
 fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    if w.level(STAT_SMITHING) >= 15 { return iron_plan(m, w, rt, sh); }
+    if w.level(STAT_SMITHING) >= 15 {
+        if let Some(v) = keeper_plan(m, w, rt, sh) { return Some(v); }
+        return iron_plan(m, w, rt, sh);
+    }
     let sm = sites().smithy.as_ref()?;
     let mine = sites().site(&sm.mine)?;
     let (_, _, _, per) = smith_product(w.level(STAT_SMITHING));
@@ -1319,6 +1325,44 @@ fn coin_load(s: &Shared, spec: &crate::desk::DeskSpec, partner: &str) -> Option<
             (need > 0 && coins_of(s, &treasurer(s)?) >= need).then(|| vec![(COINS, need)])
         }
     }
+}
+
+// ---------------------------------------------------------------- iron bars for questing Steels (the bar desk)
+/// The Knight's Sword needs 2 iron bars, and Smithing 15 is 2,411 xp of bronze per Steel: the fleet's iron smiths
+/// (Smithing 52, 2026-11-18) bank bars at the Falador west bank anyway. One of them, the keeper, takes bars out of its
+/// bank while a Steel needs some and hands them over at this spot (beside the Quartermaster's), like the treasury's
+/// coin_out desk.
+pub const BAR_SPOT: (i32, i32) = (2945, 3372);
+pub fn bar_out_desk() -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { name: "bar_out", flow: crate::desk::Flow::ToPartner, at: BAR_SPOT, radius: 20, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+}
+/// the iron smith that keeps bars for the Steels: the first by name with Smithing >= 15
+pub fn bar_keeper(s: &Shared) -> Option<String> {
+    s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && s.fleet.stats.get(&m.name).is_some_and(|x| x.0[5] >= 15)).map(|m| m.name.clone()).min()
+}
+fn bars_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == IRON_BAR).map(|(_, n)| *n).sum()).unwrap_or(0) }
+/// bars still owed to the Steels in line (what they registered, less what they hold)
+fn bar_demand(s: &Shared) -> u32 { s.fleet.bar_need.iter().map(|(n, t)| t.saturating_sub(bars_of(s, n))).sum() }
+/// a Steel's shortfall, when the keeper holds it
+fn bar_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    let need = s.fleet.bar_need.get(partner)?.saturating_sub(bars_of(s, partner));
+    (need > 0 && bars_of(s, &bar_keeper(s)?) >= need).then(|| vec![(IRON_BAR, need)])
+}
+/// The keeper's plan while Steels are owed bars: bars out of the bank (unnoted: Thurgo takes real ones), then stand at
+/// the spot (the desk runs in think). None: nobody is owed bars, or the bank has none (the iron plan smelts more).
+fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let (keeper, demand) = { let s = sh.lock().unwrap(); (bar_keeper(&s), bar_demand(&s)) };
+    if keeper.as_deref() != Some(m.name.as_str()) || demand == 0 { return None; }
+    let held = w.inv.count(IRON_BAR);
+    let banked = if w.bank_seen { w.bank.count(IRON_BAR) } else { 1 };
+    if held >= demand.min(2) || (held > 0 && banked == 0) {
+        // empty: at the spot, the desk takes over (think: keeping → at_desk)
+        return go(rt, w, BAR_SPOT, &[], 2);
+    }
+    if banked == 0 { return None; }
+    let v = to_qm(rt, w)?;
+    if !v.is_empty() { return Some(v); }
+    Some(vec![Action::BankOps { booth: sites().booth(), ops: vec![BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: 1 }], timeout: 60 }])
 }
 
 // ---------------------------------------------------------------- better pickaxes (Nurmof, the Dwarven Mine)
@@ -1681,6 +1725,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let msgs: Vec<String> = w.messages.drain(..).collect();
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster {
             sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now()));
             crate::desk::heard_request(sh, &[&qm_iron_desk()], who, w.frames);
@@ -1849,6 +1894,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
+    // the bar keeper at its spot with bars while Steels are owed some (or mid-trade): the bar desk, not the plan
+    let keeping = m.job == Job::Smith && {
+        let s = sh.lock().unwrap();
+        bar_keeper(&s).as_deref() == Some(name) && (in_trade(w) || (bar_demand(&s) > 0 && w.inv.count(IRON_BAR) > 0))
+    } && w.dist(BAR_SPOT.0, BAR_SPOT.1) <= 3 && w.region() == Region::Surface;
+    if keeping && !exec.busy() { at_desk = true; }
     let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
@@ -1919,6 +1970,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if engine { crate::desk::owner_tick(name, &[&spec], w, out, sh, &mut ss.dctl, &qm_iron_load); } else { qm_tick(w, out, sh, &mut ss.ft); }
     }
     else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
+    else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
     else if let (Some((spec, load)), true) = (&coin_role, at_desk) {
         // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
         let t = treasurer(&sh.lock().unwrap());
@@ -1943,6 +1995,33 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         s.fleet.stats.insert(name.to_string(), (lv, xp));
     }
     None
+}
+
+#[cfg(test)]
+mod bar_desk_tests {
+    use super::*;
+    use crate::army::Live;
+
+    /// the keeper is the first iron smith by name; a Steel's load is its shortfall, only when the keeper holds it
+    #[test]
+    fn keeper_and_load() {
+        let mut s = Shared::default();
+        for (n, smith) in [("Zed Cooper", 52u8), ("Una Wright", 52), ("Ada Bronze", 5)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, doric: false });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, smith], [0; 6]));
+        }
+        assert_eq!(bar_keeper(&s).as_deref(), Some("Una Wright"), "Ada is bronze-level, Una sorts before Zed");
+        let spec = bar_out_desk();
+        s.fleet.bar_need.insert("Ada Steel".into(), 2);
+        s.live.insert("Ada Steel".into(), Live { inv: vec![(IRON_BAR, 1)], ..Default::default() });
+        assert_eq!(bar_load(&s, &spec, "Ada Steel"), None, "the keeper holds no bars");
+        assert_eq!(bar_demand(&s), 1);
+        s.live.insert("Una Wright".into(), Live { inv: vec![(IRON_BAR, 1); 5], ..Default::default() });
+        assert_eq!(bar_load(&s, &spec, "Ada Steel"), Some(vec![(IRON_BAR, 1)]), "the shortfall, not the target");
+        s.live.get_mut("Ada Steel").unwrap().inv.push((IRON_BAR, 1));
+        assert_eq!(bar_load(&s, &spec, "Ada Steel"), None, "paid: nothing more");
+        assert_eq!(bar_demand(&s), 0);
+    }
 }
 
 #[cfg(test)]
