@@ -700,6 +700,31 @@
 "used": null
 },
 {
+"frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "lady_servil",
+"choices": [
+"Can I help you?"
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 264,
+"at": [
+[
+0,
+2566,
+3199
+]
+],
+"used": null
+},
+{
 "frm": 10,
 "to": 11,
 "kind": "ai_queue3",
@@ -1797,6 +1822,34 @@ false
 },
 {
 "frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "ballboy",
+"choices": [
+"What's the matter?",
+"Ok, I'll see what I can do."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [
+"The boy sobs."
+],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 895,
+"at": [
+[
+0,
+2928,
+3456
+]
+],
+"used": null
+},
+{
+"frm": 0,
 "to": 7,
 "kind": "opnpc1",
 "subj": "ballboy",
@@ -2086,38 +2139,6 @@ false
 "used": null
 },
 {
-"frm": 2,
-"to": 14,
-"kind": "opnpc1",
-"subj": "guidor",
-"choices": [],
-"needs": {
-"plaguesample": 1,
-"touch_paper": 1
-},
-"takes": {
-"sulphuric_broline": 1,
-"liquid_honey": 1,
-"ethenea": 1,
-"plaguesample": 1,
-"touch_paper": 1
-},
-"gives": {},
-"msgs": [],
-"guards": [],
-"sets": {},
-"ent": "npc",
-"id": 343,
-"at": [
-[
-0,
-3285,
-3381
-]
-],
-"used": null
-},
-{
 "frm": 0,
 "to": 3,
 "kind": "oplocu",
@@ -2385,14 +2406,17 @@ false
 "used": null
 },
 {
-"frm": 2,
+"frm": 10,
 "to": 12,
 "kind": "opnpc1",
 "subj": "chemist",
 "choices": [
+"It's ok, I'm Elena's friend.",
 "I just need some touch paper for a guy called Guidor."
 ],
-"needs": {},
+"needs": {
+"plaguesample": 1
+},
 "takes": {},
 "gives": {},
 "msgs": [],
@@ -2506,6 +2530,39 @@ false
 "used": null
 },
 {
+"frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "elena2",
+"choices": [
+"I'll try to retrieve it for you."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [
+[
+"var",
+"regicide_quest",
+">",
+"^regicide_reported_iorwerth",
+false
+]
+],
+"sets": {},
+"ent": "npc",
+"id": 335,
+"at": [
+[
+0,
+2592,
+3336
+]
+],
+"used": null
+},
+{
 "frm": 15,
 "to": 16,
 "kind": "opnpc1",
@@ -2554,11 +2611,36 @@ false
 3336
 ]
 ],
-"choices": [],
+"choices": [
+"I'm afraid I've lost some of the stuff that you gave me..."
+],
 "needs": {},
 "used": null,
 "frm": [
-2
+10,
+12
+]
+},
+{
+"how": "quest",
+"kind": "opnpc1",
+"ent": "npc",
+"subj": "elena2",
+"id": 335,
+"at": [
+[
+0,
+2592,
+3336
+]
+],
+"choices": [],
+"needs": {
+"distillator": 1
+},
+"used": null,
+"frm": [
+7
 ]
 },
 {
@@ -2571,65 +2653,6 @@ false
 0,
 2592,
 3336
-]
-],
-"used": null
-}
-],
-"touch_paper": [
-{
-"how": "quest",
-"kind": "opnpc1",
-"ent": "npc",
-"subj": "chemist",
-"id": 367,
-"at": [
-[
-0,
-2934,
-3210
-]
-],
-"choices": [],
-"needs": {},
-"used": null,
-"frm": [
-12,
-14
-]
-},
-{
-"how": "quest",
-"kind": "opnpc1",
-"ent": "npc",
-"subj": "chemist",
-"id": 367,
-"at": [
-[
-0,
-2934,
-3210
-]
-],
-"choices": [
-"I just need some touch paper for a guy called Guidor."
-],
-"needs": {},
-"used": null,
-"frm": [
-2
-]
-},
-{
-"how": "opnpc1",
-"subj": "chemist",
-"ent": "npc",
-"id": 367,
-"at": [
-[
-0,
-2934,
-3210
 ]
 ],
 "used": null
@@ -2792,7 +2815,6 @@ false
 },
 "objs": {
 "plaguesample": 418,
-"touch_paper": 419,
 "distillator": 420,
 "birdfeed": 422,
 "rottenapples": 1984
@@ -4694,11 +4716,14 @@ false
 "used": null
 },
 {
-"frm": 1,
+"frm": 40,
 "to": 45,
 "kind": "opnpc1",
 "subj": "rantz",
-"choices": [],
+"choices": [
+"Come on, let me have a go...",
+"I'm actually quite strong... please let me try."
+],
 "needs": {},
 "takes": {},
 "gives": {
@@ -5664,7 +5689,7 @@ false
 2962
 ]
 ],
-"used": "filled_ogre_bellow3"
+"used": "filled_ogre_bellow1"
 },
 {
 "how": "opnpcu",
@@ -5733,7 +5758,7 @@ false
 2962
 ]
 ],
-"used": "filled_ogre_bellow1"
+"used": "filled_ogre_bellow3"
 }
 ],
 "raw_chompy": [],
@@ -5772,8 +5797,8 @@ false
 }
 ],
 "filled_ogre_bellow2": [],
-"filled_ogre_bellow3": [],
 "filled_ogre_bellow1": [],
+"filled_ogre_bellow3": [],
 "wolf_bones": [
 {
 "how": "kill",
@@ -5919,28 +5944,6 @@ false
 }
 ],
 "chisel": [
-{
-"how": "quest",
-"kind": "opnpc1",
-"ent": "npc",
-"subj": "bugs",
-"id": 1012,
-"at": [
-[
-0,
-2640,
-9391
-]
-],
-"choices": [],
-"needs": {
-"coins": 10
-},
-"used": null,
-"frm": [
-1
-]
-},
 {
 "how": "buy",
 "npc": "generalshopkeeper3",
@@ -6144,8 +6147,8 @@ false
 "raw_chompy": 2876,
 "wolfbone_arrowheads": 2861,
 "filled_ogre_bellow2": 2873,
-"filled_ogre_bellow3": 2872,
 "filled_ogre_bellow1": 2874,
+"filled_ogre_bellow3": 2872,
 "wolf_bones": 2859,
 "chisel": 1755
 },
@@ -8070,14 +8073,6 @@ false
 "ent": "obj",
 "id": 1933,
 "at": [],
-"used": "cake_tin"
-},
-{
-"how": "opheldu",
-"subj": "pot_flour",
-"ent": "obj",
-"id": 1933,
-"at": [],
 "used": null
 },
 {
@@ -8087,6 +8082,33 @@ false
 "id": 1933,
 "at": [],
 "used": "swamp_tar"
+},
+{
+"how": "opheldu",
+"subj": "pot_flour",
+"ent": "obj",
+"id": 1933,
+"at": [],
+"used": "cake_tin"
+},
+{
+"how": "opheldu",
+"subj": "cake_tin",
+"ent": "obj",
+"id": 1887,
+"at": [
+[
+0,
+2987,
+3686
+],
+[
+1,
+3141,
+3452
+]
+],
+"used": "bucket_milk"
 },
 {
 "how": "opheldu",
@@ -8125,25 +8147,6 @@ false
 ]
 ],
 "used": "pot_flour"
-},
-{
-"how": "opheldu",
-"subj": "cake_tin",
-"ent": "obj",
-"id": 1887,
-"at": [
-[
-0,
-2987,
-3686
-],
-[
-1,
-3141,
-3452
-]
-],
-"used": "bucket_milk"
 },
 {
 "how": "opheldu",
@@ -8570,7 +8573,7 @@ false
 9592
 ]
 ],
-"used": "soda_ash"
+"used": "bucket_sand"
 },
 {
 "how": "oplocu",
@@ -8619,7 +8622,7 @@ false
 9592
 ]
 ],
-"used": "bucket_sand"
+"used": "soda_ash"
 },
 {
 "how": "opheldu",
@@ -8646,7 +8649,7 @@ false
 3452
 ]
 ],
-"used": "pot_flour"
+"used": "bucket_milk"
 },
 {
 "how": "opheldu",
@@ -8665,7 +8668,7 @@ false
 3452
 ]
 ],
-"used": "bucket_milk"
+"used": "pot_flour"
 },
 {
 "how": "opheldu",
@@ -8748,49 +8751,6 @@ false
 ]
 ],
 "used": "cake_tin"
-}
-],
-"cake_tin": [
-{
-"how": "buy",
-"npc": "arhein",
-"id": 563,
-"slot": 3,
-"at": [
-[
-0,
-2803,
-3430
-]
-]
-},
-{
-"how": "buy",
-"npc": "frenita",
-"id": 593,
-"slot": 2,
-"at": [
-[
-0,
-2566,
-3098
-]
-]
-},
-{
-"how": "take",
-"at": [
-[
-0,
-2987,
-3686
-],
-[
-1,
-3141,
-3452
-]
-]
 }
 ],
 "swamp_tar": [
@@ -8920,7 +8880,49 @@ false
 ]
 }
 ],
-"soda_ash": [],
+"cake_tin": [
+{
+"how": "buy",
+"npc": "arhein",
+"id": 563,
+"slot": 3,
+"at": [
+[
+0,
+2803,
+3430
+]
+]
+},
+{
+"how": "buy",
+"npc": "frenita",
+"id": 593,
+"slot": 2,
+"at": [
+[
+0,
+2566,
+3098
+]
+]
+},
+{
+"how": "take",
+"at": [
+[
+0,
+2987,
+3686
+],
+[
+1,
+3141,
+3452
+]
+]
+}
+],
 "bucket_sand": [
 {
 "how": "take",
@@ -8961,7 +8963,8 @@ false
 ],
 "used": "bucket_empty"
 }
-]
+],
+"soda_ash": []
 },
 "objs": {
 "pot_flour": 1933,
@@ -8969,10 +8972,10 @@ false
 "bucket_milk": 1927,
 "pot_empty": 1931,
 "bucket_empty": 1925,
-"cake_tin": 1887,
 "swamp_tar": 1939,
-"soda_ash": 1781,
-"bucket_sand": 1783
+"cake_tin": 1887,
+"bucket_sand": 1783,
+"soda_ash": 1781
 },
 "dead_stages": []
 },
@@ -42908,7 +42911,7 @@ true
 3486
 ]
 ],
-"used": "machette"
+"used": "knife"
 },
 {
 "how": "oplocu",
@@ -42962,35 +42965,7 @@ true
 3486
 ]
 ],
-"used": "knife"
-}
-],
-"machette": [
-{
-"how": "buy",
-"npc": "jiminua",
-"id": 560,
-"slot": 18,
-"at": [
-[
-0,
-2767,
-3122
-]
-]
-},
-{
-"how": "buy",
-"npc": "shilogeneralstore",
-"id": 516,
-"slot": 21,
-"at": [
-[
-0,
-2824,
-2959
-]
-]
+"used": "machette"
 }
 ],
 "knife": [
@@ -43281,6 +43256,34 @@ true
 ],
 "used": null
 }
+],
+"machette": [
+{
+"how": "buy",
+"npc": "jiminua",
+"id": 560,
+"slot": 18,
+"at": [
+[
+0,
+2767,
+3122
+]
+]
+},
+{
+"how": "buy",
+"npc": "shilogeneralstore",
+"id": 516,
+"slot": 21,
+"at": [
+[
+0,
+2824,
+2959
+]
+]
+}
 ]
 },
 "objs": {
@@ -43288,8 +43291,8 @@ true
 "logs": 1511,
 "childs_blanket": 90,
 "reed_hollow": 727,
-"machette": 975,
-"knife": 946
+"knife": 946,
+"machette": 975
 },
 "dead_stages": []
 },
@@ -50456,7 +50459,7 @@ false
 9592
 ]
 ],
-"used": "soda_ash"
+"used": "bucket_sand"
 },
 {
 "how": "oplocu",
@@ -50505,7 +50508,7 @@ false
 9592
 ]
 ],
-"used": "bucket_sand"
+"used": "soda_ash"
 },
 {
 "how": "opheldu",
@@ -50532,7 +50535,7 @@ false
 3452
 ]
 ],
-"used": "pot_flour"
+"used": "bucket_milk"
 },
 {
 "how": "opheldu",
@@ -50551,7 +50554,7 @@ false
 3452
 ]
 ],
-"used": "bucket_milk"
+"used": "pot_flour"
 },
 {
 "how": "opheldu",
@@ -50909,7 +50912,6 @@ false
 ]
 }
 ],
-"soda_ash": [],
 "bucket_sand": [
 {
 "how": "take",
@@ -50951,6 +50953,7 @@ false
 "used": "bucket_empty"
 }
 ],
+"soda_ash": [],
 "cake_tin": [
 {
 "how": "buy",
@@ -51391,8 +51394,8 @@ false
 "bucket_empty": 1925,
 "raw_sardine": 327,
 "doogleleaves": 1573,
-"soda_ash": 1781,
 "bucket_sand": 1783,
+"soda_ash": 1781,
 "cake_tin": 1887,
 "pot_flour": 1933,
 "egg": 1944,
@@ -52604,7 +52607,8 @@ false
 "kind": "opnpc1",
 "subj": "king_arthur",
 "choices": [
-"Tell me of this quest."
+"Tell me of this quest.",
+"I'd enjoy trying that."
 ],
 "needs": {},
 "takes": {},
@@ -52965,11 +52969,13 @@ false
 "used": null
 },
 {
-"frm": 5,
+"frm": 20,
 "to": 30,
 "kind": "opnpc1",
 "subj": "grandtree_narnode",
 "choices": [
+"I think so!",
+"None of the above.",
 "None of the above.",
 "A man came to me with the King's seal.",
 "I gave the man Daconia rocks.",
@@ -53028,11 +53034,12 @@ false
 "used": null
 },
 {
-"frm": 1,
+"frm": 0,
 "to": 10,
 "kind": "opnpc1",
 "subj": "grandtree_narnode",
 "choices": [
+"You seem worried, what's up?",
 "I'd be happy to help!"
 ],
 "needs": {},
@@ -56422,6 +56429,34 @@ false
 ]
 },
 {
+"how": "quest",
+"kind": "opnpc1",
+"ent": "npc",
+"subj": "grandtree_narnode",
+"id": 670,
+"at": [
+[
+0,
+2464,
+9897
+],
+[
+0,
+2466,
+3497
+]
+],
+"choices": [
+"You seem worried, what's up?",
+"I'd be happy to help!"
+],
+"needs": {},
+"used": null,
+"frm": [
+0
+]
+},
+{
 "how": "opnpc1",
 "subj": "grandtree_narnode",
 "ent": "npc",
@@ -57012,7 +57047,39 @@ false
 "subj": "clivet_hazeel_cultist",
 "choices": [
 "What do you mean?",
-"So what would I have to do?"
+"So what would I have to do?",
+"No. I won't do it."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [
+"The man jumps onto the raft and pushes off down into the sewer system."
+],
+"guards": [],
+"sets": {
+"hazeelcult_side": 0
+},
+"ent": "npc",
+"id": 893,
+"at": [
+[
+0,
+2566,
+9683
+]
+],
+"used": null
+},
+{
+"frm": 2,
+"to": 4,
+"kind": "opnpc1",
+"subj": "clivet_hazeel_cultist",
+"choices": [
+"What do you mean?",
+"So what would I have to do?",
+"Ok, count me in."
 ],
 "needs": {},
 "takes": {},
@@ -57072,7 +57139,39 @@ false
 "subj": "clivet_hazeel_cultist",
 "choices": [
 "What do you mean?",
-"So what would I have to do?"
+"So what would I have to do?",
+"No. I won't do it."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [
+"The man jumps onto the raft and pushes off down into the sewer system."
+],
+"guards": [],
+"sets": {
+"hazeelcult_side": 0
+},
+"ent": "npc",
+"id": 893,
+"at": [
+[
+0,
+2566,
+9683
+]
+],
+"used": null
+},
+{
+"frm": 3,
+"to": 4,
+"kind": "opnpc1",
+"subj": "clivet_hazeel_cultist",
+"choices": [
+"What do you mean?",
+"So what would I have to do?",
+"Ok, count me in."
 ],
 "needs": {},
 "takes": {},
@@ -57091,6 +57190,37 @@ false
 0,
 2566,
 9683
+]
+],
+"used": null
+},
+{
+"frm": 0,
+"to": 2,
+"kind": "opnpc1",
+"subj": "sir_ceril_carnillean",
+"choices": [
+"What's wrong?",
+"Yes, of course, I'd be happy to help."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 885,
+"at": [
+[
+0,
+2565,
+3271
+],
+[
+1,
+2573,
+3268
 ]
 ],
 "used": null
@@ -57165,7 +57295,8 @@ true
 ],
 "choices": [
 "What do you mean?",
-"So what would I have to do?"
+"So what would I have to do?",
+"Ok, count me in."
 ],
 "needs": {},
 "used": null,
@@ -57764,7 +57895,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57791,7 +57923,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57818,7 +57951,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57845,7 +57979,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57872,7 +58007,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57899,7 +58035,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57926,7 +58063,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57953,7 +58091,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -57980,7 +58119,8 @@ true
 "kind": "opnpc1",
 "subj": "trobert",
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "takes": {},
@@ -60822,7 +60962,8 @@ false
 ]
 ],
 "choices": [
-"So can you help me get Scarface Pete's candlesticks?"
+"So can you help me get Scarface Pete's candlesticks?",
+"I volunteer to undertake that mission!"
 ],
 "needs": {},
 "used": null,
@@ -62769,7 +62910,8 @@ true
 "subj": "_guardian_of_armadyl",
 "choices": [
 "What are your kind and what are you doing here?",
-"What is the Armadyl?",
+"Who are the Mahjarrat?",
+"Did you say Lucien?",
 "You're right, it's time for my yearly bath.",
 "Ok! I'll help!"
 ],
@@ -62886,11 +63028,13 @@ true
 "used": null
 },
 {
-"frm": 2,
+"frm": 40,
 "to": 50,
 "kind": "opnpc1",
 "subj": "ikov_winelda",
-"choices": [],
+"choices": [
+"Yes we do!"
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -62909,11 +63053,13 @@ true
 "used": null
 },
 {
-"frm": 3,
+"frm": 40,
 "to": 50,
 "kind": "opnpc1",
 "subj": "ikov_winelda",
-"choices": [],
+"choices": [
+"Yes I do!"
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -65429,7 +65575,9 @@ true
 "to": 1,
 "kind": "opnpc1",
 "subj": "observatory_professor",
-"choices": [],
+"choices": [
+"Sounds interesting, what can I do for you?"
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -66228,7 +66376,7 @@ true
 9592
 ]
 ],
-"used": "bucket_sand"
+"used": "soda_ash"
 },
 {
 "how": "oplocu",
@@ -66277,7 +66425,7 @@ true
 9592
 ]
 ],
-"used": "soda_ash"
+"used": "bucket_sand"
 },
 {
 "how": "opnpc1",
@@ -66324,7 +66472,7 @@ true
 4553
 ]
 ],
-"used": "bucket_sand"
+"used": "soda_ash"
 },
 {
 "how": "oplocu",
@@ -66343,7 +66491,7 @@ true
 4553
 ]
 ],
-"used": "soda_ash"
+"used": "bucket_sand"
 }
 ],
 "bronze_bar": [
@@ -66506,6 +66654,7 @@ true
 ]
 }
 ],
+"soda_ash": [],
 "bucket_sand": [
 {
 "how": "take",
@@ -66547,7 +66696,6 @@ true
 "used": "bucket_empty"
 }
 ],
-"soda_ash": [],
 "copper_ore": [
 {
 "how": "buy",
@@ -67173,7 +67321,7 @@ true
 9592
 ]
 ],
-"used": "soda_ash"
+"used": "bucket_sand"
 },
 {
 "how": "oplocu",
@@ -67222,7 +67370,7 @@ true
 9592
 ]
 ],
-"used": "bucket_sand"
+"used": "soda_ash"
 },
 {
 "how": "opheldu",
@@ -67249,7 +67397,7 @@ true
 3452
 ]
 ],
-"used": "pot_flour"
+"used": "bucket_milk"
 },
 {
 "how": "opheldu",
@@ -67268,7 +67416,7 @@ true
 3452
 ]
 ],
-"used": "bucket_milk"
+"used": "pot_flour"
 },
 {
 "how": "opheldu",
@@ -67360,8 +67508,8 @@ true
 "molten_glass": 1775,
 "bronze_bar": 2349,
 "woodplank": 960,
-"bucket_sand": 1783,
 "soda_ash": 1781,
+"bucket_sand": 1783,
 "copper_ore": 436,
 "bucket_empty": 1925
 },
@@ -69009,6 +69157,58 @@ true
 },
 {
 "frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "watchtower_wizard",
+"choices": [
+"What's the matter?",
+"So how come the spell doesn't work?",
+"Can I be of help?"
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 872,
+"at": [
+[
+2,
+2544,
+3112
+],
+[
+2,
+2544,
+3117
+],
+[
+2,
+2549,
+3112
+],
+[
+2,
+2549,
+3116
+],
+[
+2,
+2928,
+4712
+],
+[
+2,
+2928,
+4717
+]
+],
+"used": null
+},
+{
+"frm": 0,
 "to": 11,
 "kind": "opnpcu",
 "subj": "watchtower_wizard",
@@ -70427,11 +70627,13 @@ true
 4717
 ]
 ],
-"choices": [],
+"choices": [
+"I have lost the relic you gave me."
+],
 "needs": {},
 "used": null,
 "frm": [
-1
+3
 ]
 },
 {
@@ -70573,55 +70775,6 @@ true
 4716
 ]
 ],
-"used": "relicpart2"
-},
-{
-"how": "opnpcu",
-"subj": "watchtower_wizard",
-"ent": "npc",
-"id": 872,
-"at": [
-[
-2,
-2544,
-3112
-],
-[
-2,
-2544,
-3117
-],
-[
-2,
-2549,
-3112
-],
-[
-2,
-2549,
-3116
-],
-[
-2,
-2928,
-4712
-],
-[
-2,
-2928,
-4717
-],
-[
-2,
-2933,
-4712
-],
-[
-2,
-2933,
-4716
-]
-],
 "used": "relicpart3"
 },
 {
@@ -70672,6 +70825,55 @@ true
 ]
 ],
 "used": "relicpart1"
+},
+{
+"how": "opnpcu",
+"subj": "watchtower_wizard",
+"ent": "npc",
+"id": 872,
+"at": [
+[
+2,
+2544,
+3112
+],
+[
+2,
+2544,
+3117
+],
+[
+2,
+2549,
+3112
+],
+[
+2,
+2549,
+3116
+],
+[
+2,
+2928,
+4712
+],
+[
+2,
+2928,
+4717
+],
+[
+2,
+2933,
+4712
+],
+[
+2,
+2933,
+4716
+]
+],
+"used": "relicpart2"
 }
 ],
 "ogre_potion": [
@@ -71402,6 +71604,84 @@ true
 "used": "stolen_gold"
 }
 ],
+"relicpart3": [
+{
+"how": "quest",
+"kind": "opnpc1",
+"ent": "npc",
+"subj": "toban",
+"id": 855,
+"at": [
+[
+0,
+2576,
+3027
+]
+],
+"choices": [
+"I can't find the relic part you gave me."
+],
+"needs": {},
+"used": null,
+"frm": [
+0,
+1,
+2
+]
+},
+{
+"how": "quest",
+"kind": "opnpc1",
+"ent": "npc",
+"subj": "toban",
+"id": 855,
+"at": [
+[
+0,
+2576,
+3027
+]
+],
+"choices": [],
+"needs": {
+"dragon_bones": 1
+},
+"used": null,
+"frm": [
+0,
+1,
+2
+]
+},
+{
+"how": "opnpc1",
+"subj": "toban",
+"ent": "npc",
+"id": 855,
+"at": [
+[
+0,
+2576,
+3027
+]
+],
+"used": null
+},
+{
+"how": "opnpcu",
+"subj": "toban",
+"ent": "npc",
+"id": 855,
+"at": [
+[
+0,
+2576,
+3027
+]
+],
+"used": "dragon_bones"
+}
+],
 "relicpart2": [
 {
 "how": "quest",
@@ -71482,84 +71762,6 @@ true
 ]
 ],
 "used": "ogretooth"
-}
-],
-"relicpart3": [
-{
-"how": "quest",
-"kind": "opnpc1",
-"ent": "npc",
-"subj": "toban",
-"id": 855,
-"at": [
-[
-0,
-2576,
-3027
-]
-],
-"choices": [
-"I can't find the relic part you gave me."
-],
-"needs": {},
-"used": null,
-"frm": [
-0,
-1,
-2
-]
-},
-{
-"how": "quest",
-"kind": "opnpc1",
-"ent": "npc",
-"subj": "toban",
-"id": 855,
-"at": [
-[
-0,
-2576,
-3027
-]
-],
-"choices": [],
-"needs": {
-"dragon_bones": 1
-},
-"used": null,
-"frm": [
-0,
-1,
-2
-]
-},
-{
-"how": "opnpc1",
-"subj": "toban",
-"ent": "npc",
-"id": 855,
-"at": [
-[
-0,
-2576,
-3027
-]
-],
-"used": null
-},
-{
-"how": "opnpcu",
-"subj": "toban",
-"ent": "npc",
-"id": 855,
-"at": [
-[
-0,
-2576,
-3027
-]
-],
-"used": "dragon_bones"
 }
 ],
 "ibandoll": [
@@ -71933,8 +72135,8 @@ true
 "nightshade": 2398,
 "powering_crystal1": 2380,
 "relicpart1": 2373,
-"relicpart2": 2374,
 "relicpart3": 2375,
+"relicpart2": 2374,
 "ibandoll": 1492,
 "crystal_key": 989,
 "ogretooth": 2377,
@@ -99964,6 +100166,14 @@ true
 "ent": "obj",
 "id": 726,
 "at": [],
+"used": "yommiseeds"
+},
+{
+"how": "opheldu",
+"subj": "goldbowlbless_pure",
+"ent": "obj",
+"id": 726,
+"at": [],
 "used": "vial_empty"
 },
 {
@@ -99973,14 +100183,6 @@ true
 "id": 726,
 "at": [],
 "used": "vial_enchanted"
-},
-{
-"how": "opheldu",
-"subj": "goldbowlbless_pure",
-"ent": "obj",
-"id": 726,
-"at": [],
-"used": "yommiseeds"
 },
 {
 "how": "oploc1",
@@ -100287,7 +100489,7 @@ true
 3486
 ]
 ],
-"used": "machette"
+"used": "knife"
 },
 {
 "how": "oplocu",
@@ -100341,7 +100543,7 @@ true
 3486
 ]
 ],
-"used": "knife"
+"used": "machette"
 }
 ],
 "yommiseeds": [
@@ -101708,122 +101910,6 @@ true
 ]
 }
 ],
-"machette": [
-{
-"how": "quest",
-"kind": "oploc2",
-"ent": "loc",
-"subj": "legends_cupboardopen",
-"id": 2886,
-"at": [],
-"choices": [],
-"needs": {},
-"used": null,
-"frm": [
-0,
-1,
-2,
-3,
-4,
-5,
-6,
-7,
-8,
-9,
-10,
-11,
-12,
-13,
-14,
-15,
-16,
-17,
-18,
-19,
-20,
-21,
-22,
-23,
-24,
-25,
-26,
-27,
-28,
-29,
-30,
-31,
-32,
-33,
-34,
-35,
-36,
-37,
-38,
-39,
-40,
-41,
-42,
-43,
-44,
-45,
-46,
-47,
-48,
-49,
-50,
-51,
-52,
-53,
-54,
-55,
-56,
-57,
-58,
-59,
-60,
-61,
-62,
-63,
-64,
-65,
-66,
-67,
-68,
-69,
-70,
-71,
-72,
-73,
-74
-]
-},
-{
-"how": "buy",
-"npc": "jiminua",
-"id": 560,
-"slot": 18,
-"at": [
-[
-0,
-2767,
-3122
-]
-]
-},
-{
-"how": "buy",
-"npc": "shilogeneralstore",
-"id": 516,
-"slot": 21,
-"at": [
-[
-0,
-2824,
-2959
-]
-]
-}
-],
 "knife": [
 {
 "how": "buy",
@@ -102111,6 +102197,122 @@ true
 ]
 ],
 "used": null
+}
+],
+"machette": [
+{
+"how": "quest",
+"kind": "oploc2",
+"ent": "loc",
+"subj": "legends_cupboardopen",
+"id": 2886,
+"at": [],
+"choices": [],
+"needs": {},
+"used": null,
+"frm": [
+0,
+1,
+2,
+3,
+4,
+5,
+6,
+7,
+8,
+9,
+10,
+11,
+12,
+13,
+14,
+15,
+16,
+17,
+18,
+19,
+20,
+21,
+22,
+23,
+24,
+25,
+26,
+27,
+28,
+29,
+30,
+31,
+32,
+33,
+34,
+35,
+36,
+37,
+38,
+39,
+40,
+41,
+42,
+43,
+44,
+45,
+46,
+47,
+48,
+49,
+50,
+51,
+52,
+53,
+54,
+55,
+56,
+57,
+58,
+59,
+60,
+61,
+62,
+63,
+64,
+65,
+66,
+67,
+68,
+69,
+70,
+71,
+72,
+73,
+74
+]
+},
+{
+"how": "buy",
+"npc": "jiminua",
+"id": 560,
+"slot": 18,
+"at": [
+[
+0,
+2767,
+3122
+]
+]
+},
+{
+"how": "buy",
+"npc": "shilogeneralstore",
+"id": 516,
+"slot": 21,
+"at": [
+[
+0,
+2824,
+2959
+]
+]
 }
 ],
 "heartcrystal": [
@@ -102881,8 +103083,8 @@ true
 "vial_enchanted": 731,
 "deathdagger": 746,
 "deathdaggerdone": 747,
-"machette": 975,
 "knife": 946,
+"machette": 975,
 "heartcrystal": 744,
 "ground_bat_bones": 2391,
 "weapon_poison": 187,
@@ -113844,6 +114046,36 @@ false
 ],
 "trans": [
 {
+"frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "murderguard",
+"choices": [
+"Sure, I'll help."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 812,
+"at": [
+[
+0,
+2739,
+3577
+],
+[
+0,
+2741,
+3562
+]
+],
+"used": null
+},
+{
 "frm": 1,
 "to": 2,
 "kind": "opnpc1",
@@ -113888,9 +114120,7 @@ true
 ],
 "items": {},
 "objs": {},
-"dead_stages": [
-0
-]
+"dead_stages": []
 },
 "priest": {
 "var": "prieststart",
@@ -113912,11 +114142,13 @@ true
 ],
 "trans": [
 {
-"frm": 1,
+"frm": 2,
 "to": 3,
 "kind": "opnpc1",
 "subj": "ghostx",
-"choices": [],
+"choices": [
+"Yep, now tell me what the problem is."
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -113940,7 +114172,35 @@ true
 "kind": "opnpc1",
 "subj": "ghostx",
 "choices": [
+"No, you sound like you're speaking nonsense to me.",
+"Yep, clever aren't I?",
 "Yes, ok. Do you know WHY you're a ghost?"
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 457,
+"at": [
+[
+0,
+3249,
+3194
+]
+],
+"used": null
+},
+{
+"frm": 2,
+"to": 3,
+"kind": "opnpc1",
+"subj": "ghostx",
+"choices": [
+"Wow, this amulet works!",
+"Yes, ok. Do you know why you're a ghost?"
 ],
 "needs": {},
 "takes": {},
@@ -114117,7 +114377,9 @@ true
 "to": 1,
 "kind": "opnpc1",
 "subj": "father_aereck",
-"choices": [],
+"choices": [
+"I'm looking for a quest!"
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -115415,7 +115677,7 @@ true
 9592
 ]
 ],
-"used": "soda_ash"
+"used": "bucket_sand"
 },
 {
 "how": "oplocu",
@@ -115464,7 +115726,7 @@ true
 9592
 ]
 ],
-"used": "bucket_sand"
+"used": "soda_ash"
 },
 {
 "how": "opheldu",
@@ -115491,7 +115753,7 @@ true
 3452
 ]
 ],
-"used": "pot_flour"
+"used": "bucket_milk"
 },
 {
 "how": "opheldu",
@@ -115510,7 +115772,7 @@ true
 3452
 ]
 ],
-"used": "bucket_milk"
+"used": "pot_flour"
 },
 {
 "how": "opheldu",
@@ -128375,7 +128637,7 @@ true
 2976
 ]
 ],
-"used": "tbwt_karambwan_vessel_loaded_with_karambwanji"
+"used": "tbwt_karambwan_vessel"
 },
 {
 "how": "opnpcu",
@@ -128389,10 +128651,9 @@ true
 2976
 ]
 ],
-"used": "tbwt_karambwan_vessel"
+"used": "tbwt_karambwan_vessel_loaded_with_karambwanji"
 }
 ],
-"tbwt_karambwan_vessel_loaded_with_karambwanji": [],
 "tbwt_karambwan_vessel": [
 {
 "how": "quest",
@@ -128606,12 +128867,13 @@ true
 ],
 "used": "tbwt_karambwan_vessel_loaded_with_karambwanji"
 }
-]
+],
+"tbwt_karambwan_vessel_loaded_with_karambwanji": []
 },
 "objs": {
 "tbwt_crafting_manual": 3161,
-"tbwt_karambwan_vessel_loaded_with_karambwanji": 3159,
-"tbwt_karambwan_vessel": 3157
+"tbwt_karambwan_vessel": 3157,
+"tbwt_karambwan_vessel_loaded_with_karambwanji": 3159
 },
 "dead_stages": [
 3
@@ -129495,7 +129757,9 @@ true
 "to": 2,
 "kind": "opnpc1",
 "subj": "commander_montai",
-"choices": [],
+"choices": [
+"Ok, I'll gather some wood."
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -129541,11 +129805,13 @@ true
 "used": null
 },
 {
-"frm": 2,
+"frm": 3,
 "to": 4,
 "kind": "opnpc1",
 "subj": "commander_montai",
-"choices": [],
+"choices": [
+"I'll try my best."
+],
 "needs": {},
 "takes": {},
 "gives": {},
@@ -129564,12 +129830,47 @@ true
 "used": null
 },
 {
-"frm": 1,
+"frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "king_bolren",
+"choices": [
+"Can I help at all?",
+"I would be glad to help."
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [
+[
+"lacks",
+"trail_clue_medium_anagram011"
+]
+],
+"sets": {},
+"ent": "npc",
+"id": 469,
+"at": [
+[
+0,
+2542,
+3169
+]
+],
+"used": null
+},
+{
+"frm": 6,
 "to": 7,
 "kind": "opnpc1",
 "subj": "king_bolren",
-"choices": [],
-"needs": {},
+"choices": [
+"I will find the warlord and bring back the orbs."
+],
+"needs": {
+"orb_of_protection": 1
+},
 "takes": {},
 "gives": {},
 "msgs": [],
@@ -129807,6 +130108,43 @@ true
 }
 ],
 "trail_clue_medium_anagram011": [],
+"orb_of_protection": [
+{
+"how": "quest",
+"kind": "oploc1",
+"ent": "loc",
+"subj": "chestopen_khazard",
+"id": 2182,
+"at": [
+[
+0,
+2468,
+3314
+]
+],
+"choices": [],
+"needs": {},
+"used": null,
+"frm": [
+5,
+6
+]
+},
+{
+"how": "oploc1",
+"subj": "chestopen_khazard",
+"ent": "loc",
+"id": 2182,
+"at": [
+[
+0,
+2468,
+3314
+]
+],
+"used": null
+}
+],
 "orbs_of_protection": [
 {
 "how": "quest",
@@ -129834,11 +130172,10 @@ true
 "objs": {
 "logs": 1511,
 "trail_clue_medium_anagram011": 2857,
+"orb_of_protection": 587,
 "orbs_of_protection": 588
 },
-"dead_stages": [
-0
-]
+"dead_stages": []
 },
 "troll": {
 "var": "troll_quest",
@@ -132950,7 +133287,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -132976,7 +133314,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133002,7 +133341,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133028,7 +133368,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133054,7 +133395,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133080,7 +133422,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133106,7 +133449,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133132,7 +133476,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133158,7 +133503,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133184,7 +133530,8 @@ true
 "subj": "death_ig_commander",
 "choices": [
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133211,7 +133558,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133238,7 +133586,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133265,7 +133614,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133292,7 +133642,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133319,7 +133670,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133346,7 +133698,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133373,7 +133726,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133400,7 +133754,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133427,7 +133782,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133454,7 +133810,8 @@ true
 "choices": [
 "I thought the White Knights controlled Asgarnia?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133482,7 +133839,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133510,7 +133868,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133538,7 +133897,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133566,7 +133926,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133594,7 +133955,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133622,7 +133984,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133650,7 +134013,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133678,7 +134042,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133706,7 +134071,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133734,7 +134100,8 @@ true
 "Do you have any quests for me?",
 "No, sorry.",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133761,7 +134128,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133788,7 +134156,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133815,7 +134184,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133842,7 +134212,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133869,7 +134240,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133896,7 +134268,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133923,7 +134296,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133950,7 +134324,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -133977,7 +134352,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134004,7 +134380,8 @@ true
 "choices": [
 "What is this place?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134031,7 +134408,8 @@ true
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134066,7 +134444,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134101,7 +134480,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134136,7 +134516,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134171,7 +134552,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134206,7 +134588,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134241,7 +134624,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134276,7 +134660,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134311,7 +134696,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -134346,7 +134732,8 @@ false
 "choices": [
 "Can you remind me of the quest I am on?",
 "How goes your fight with the trolls?",
-"I'm sorry to hear that."
+"Is there anything I can do to help?",
+"I'll get Godric back!"
 ],
 "needs": {},
 "takes": {},
@@ -135578,6 +135965,31 @@ false
 ]
 ],
 "trans": [
+{
+"frm": 0,
+"to": 1,
+"kind": "opnpc1",
+"subj": "almera_waterfall_quest",
+"choices": [
+"How can I help?"
+],
+"needs": {},
+"takes": {},
+"gives": {},
+"msgs": [],
+"guards": [],
+"sets": {},
+"ent": "npc",
+"id": 304,
+"at": [
+[
+0,
+2522,
+3498
+]
+],
+"used": null
+},
 {
 "frm": 3,
 "to": 4,

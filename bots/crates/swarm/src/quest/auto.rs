@@ -221,6 +221,9 @@ fn act(q: &Q, w: &World, t: &T) -> Option<Do> {
     let op = |k: &str| k.trim_start_matches(|c: char| c.is_alphabetic()).parse::<u8>().unwrap_or(1);
     Some(match t.kind.as_str() {
         "opnpc1" | "apnpc1" | "opnpc3" | "opnpc4" | "opnpc5" => Do::Talk { npc: id, at, choices: ss(&t.choices) },
+        // op2 is "Attack" on a fighting npc but often "Talk-to" on a quest npc: fight only what has combat stats and no
+        // dialogue on the path (the batch: Fight Arena's, Chompy Bird's, Tourist Trap's op2 npcs timed out as kills)
+        "opnpc2" if !t.choices.is_empty() || !super::survive::combat().contains_key(&id) => Do::Fight { npc: id, at, choices: ss(&t.choices) },
         "opnpc2" | "ai_queue3" => Do::Clear { npc: id, at, r: 8 },
         "opnpcu" | "apnpcu" => Do::UseOnNpcOnce { npc: id, obj: used?, at, r: 8 },
         // UseOnLoc walks to the loc's own reach (UseOnLocAt stood on the loc's tile: Clock Tower's red pole timed out)

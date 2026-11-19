@@ -100,9 +100,22 @@ def parse(s):
         if m:
             p = i + m.end() - 1; q = match_paren(s, p); expr = s[p + 1:q].strip()
             j = s.find('{', q); e = match_paren(s, j, '{', '}'); inner = s[j + 1:e]; i = e + 1
+            # case labels at this switch's own brace depth only: a nested switch (Witch's House's boy: a p_choice
+            # switch inside the progress switch) has its own "case 1 :" that must not split the outer arms
+            depth_at = []; d = 0; in_str = False; esc = False
+            for ch in inner:
+                if in_str:
+                    if esc: esc = False
+                    elif ch == '\\': esc = True
+                    elif ch == '"': in_str = False
+                elif ch == '"': in_str = True
+                elif ch == '{': d += 1
+                elif ch == '}': d -= 1
+                depth_at.append(d)
             cases = []
-            for cm in re.finditer(r'case\s+([^:]+?)\s*:(?!:)', inner):
-                cases.append((cm.start(), cm.end(), [x.strip() for x in cm[1].split(',')]))
+            for cm in re.finditer(r'(?<![\w])case\s+([^:]+?)\s*:(?!:)', inner):
+                if cm.start() < len(depth_at) and depth_at[cm.start()] == 0:
+                    cases.append((cm.start(), cm.end(), [x.strip() for x in cm[1].split(',')]))
             arms = []
             for idx, (cs, ce, labels) in enumerate(cases):
                 end = cases[idx + 1][0] if idx + 1 < len(cases) else len(inner)
