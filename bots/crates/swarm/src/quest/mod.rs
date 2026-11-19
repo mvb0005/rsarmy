@@ -272,6 +272,7 @@ pub mod romeojuliet;
 pub mod role;
 pub mod waterfall;
 pub mod survive;
+pub mod bank;
 pub mod cook;
 pub mod hetty;
 pub mod runemysteries;
@@ -433,8 +434,8 @@ fn coins_for(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str,
     if coins >= need { return None; }
     // an unseen bank (after a login) is looked in first: Action::Bank fails at once when it has none, and then it's seen
     if !w.bank_seen || w.bank.count(crate::ids::COINS) >= need - coins {
-        let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
-        let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Some(Plan::Stuck(format!("{}: no way to the bank for coins", title))) };
+        let booth = bank::nearest(w);
+        let Some(mut v) = to_booth(run, w, rt, booth) else { return Some(Plan::Stuck(format!("{}: no way to the bank for coins", title))) };
         v.push(Action::Bank { booth, obj: crate::ids::COINS, until: Cond::AtLeast(crate::ids::COINS, need), timeout: 60 });
         return Some(Plan::Act(v));
     }
@@ -499,8 +500,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
     }
     if !extra.is_empty() {
-        let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
-        let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else {
+        let booth = bank::nearest(w);
+        let Some(mut v) = to_booth(run, w, rt, booth) else {
             return Plan::Stuck(format!("{}: no way to bank extra quest junk", q.title));
         };
         let ops = extra.into_iter().map(BankOp::DepositAll).collect::<Vec<_>>();
@@ -661,7 +662,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // coins: the treasury tops us up (Tam, Ivo, Gus Steel ran dry on Prince Ali / Pirate's Treasure, 2026-11-18)
             if obj == crate::ids::COINS && w.bank_seen && w.bank.count(obj) == 0 { return Plan::NeedCoins; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
-            let Some(mut v) = go(run, w, rt, (0, booth.1 + 1, booth.2), 3) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
+            // the spec's Draynor means "a bank": the nearest by web-walking ETA (quest::bank)
+            let booth = bank::resolve(booth, w);
+            let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
             // more than we hold: with `Has`, a bot holding 10 coins was "done" before the bank opened, never saw it, and
             // walked to the booth again every think (qshop1, fortress uniform, 2026-11-18)
             v.push(Action::Bank { booth, obj, until: Cond::AtLeast(obj, w.inv.count(obj) + 1), timeout: 60 });
@@ -923,6 +926,12 @@ pub fn go_loc(run: &Run, w: &World, rt: &HashMap<String, Route>, loc: u16, at: (
     let (px, pz, pl) = w.pos()?;
     if goal.reached(g, pl, px, pz) { return Some(vec![]); }
     Some(vec![Action::Travel(goal)])
+}
+
+/// To a bank booth: Draynor as before (east of its booth, within 3); any other booth by its loc reach.
+pub fn to_booth(run: &Run, w: &World, rt: &HashMap<String, Route>, booth: bank::Booth) -> Option<Vec<Action>> {
+    if booth == crate::ids::LOC_BANK_BOOTH_DRAYNOR { return go(run, w, rt, (0, booth.1 + 1, booth.2), 3); }
+    go_loc(run, w, rt, booth.0, (0, booth.1, booth.2), 3)
 }
 
 /// The movement seam: actions that bring us within `r` of `at`, `Some(vec![])` when already there, None = no way.
