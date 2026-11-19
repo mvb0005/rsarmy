@@ -60,6 +60,8 @@ const PID_FACE: u16 = 32768;
 
 /// casts per rune batch (user: never too many runes at once)
 pub const RUNE_BATCH: u32 = 100;
+/// rune batches' coins fetched per treasury trip
+const COIN_BATCHES: u32 = 4;
 /// food pieces to carry, and the least to cast with
 const FOOD_CARRY: u32 = 5;
 const FOOD_MIN: u32 = 3;
@@ -162,7 +164,9 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
     // a rune batch, only when the last is spent (user: never too many runes at once)
     if left == 0 {
         let price = batch_price(&need);
-        if w.inv.count(COINS) < price { note(m, w, "coins for a rune batch", 0); return crate::fleet::want_coins(m, w, rt, sh, price + 20); }
+        // coins for COIN_BATCHES batches per treasury trip (the walk to Lumbridge and back cost more than a batch of
+        // casts, 2026-11-18); the runes themselves stay one batch at a time
+        if w.inv.count(COINS) < price { note(m, w, "coins for rune batches", 0); return crate::fleet::want_coins(m, w, rt, sh, price * COIN_BATCHES); }
         note(m, w, "buying a rune batch (Betty)", 0);
         let v = crate::fleet::go(rt, w, BETTY, &[], 3)?;
         if !v.is_empty() { return Some(v); }
