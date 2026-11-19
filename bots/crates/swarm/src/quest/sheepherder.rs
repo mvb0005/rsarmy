@@ -1,0 +1,230 @@
+//! Sheep Herder (questlist:sheepherder). Content: scripts/quests/quest_sheepherder/ (councillor_halgrive.rs2,
+//! doctor_orbon.rs2, diseased_sheep.rs2, sheepherder_furnace.rs2, sheepherder_gate.rs2, sheepherder_journal.rs2).
+//!
+//! `%sheepherderquest` 0 → 1 (Halgrive: the poisoned feed) → 2 (Orbon: 100 coins for the plague jacket and trousers)
+//! → complete (Halgrive, once `%sheepherdervar` bits 0..12 = 7020: every sheep incinerated). The journal stages that
+//! read as the highest match are 0 → 2 → 4 → 5 (stages 1 and 3 are lines that later states repeat).
+//!
+//! The disposal (stage 4), per sheep 1..4 (each journal line says where it stands):
+//! - herd it into the pen: op1 (Prod) with the jacket and trousers worn and the cattle prod wielded moves the sheep one
+//!   tile in the direction player → sheep (`coord_direction`: the dominant axis), and a prod of a sheep already standing
+//!   in the gate zone (x 2592..=2594, z 3360..=3363, the zone checked *before* its move) jumps it into the pen;
+//! - inside the pen: poisoned feed on it → it dies and drops its bones; the bones into the furnace.
+//! The pen (x 2595..=2609, z 3351..=3364) is a pocket: its gate (a custom loc, not a webwalk door) teleports us across.
+//! The cattle prod lies inside it (m40_52 OBJ). Each colour has three copies near its spawn; any one of them counts.
+//! A prod sets the sheep's mode to none; its 10-30 tick ai timer puts it back into wander (towards its spawn), so the
+//! herding re-reads the sheep every think and pushes again.
+use super::{db, journal_text, Do, Quest};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "sheepherder", step };
+
+pub const HALGRIVE: u16 = 289;
+pub const ORBON: u16 = 290;
+/// plaguesheep_1..4
+pub const SHEEP: [u16; 4] = [292, 293, 294, 295];
+/// sheepbonesa..d
+pub const BONES: [u16; 4] = [280, 281, 282, 283];
+pub const PROD: u16 = 278;
+pub const FEED: u16 = 279;
+pub const JACKET: u16 = 284;
+pub const TROUSERS: u16 = 285;
+pub const FURNACE: u16 = 165;
+/// plaguesheep_gatel at (2594,3362) (plaguesheep_gater is at (2594,3361))
+pub const GATE: u16 = 166;
+pub const GATE_XZ: (i32, i32) = (2594, 3362);
+pub const OUTSIDE_GATE: (u8, i32, i32) = (0, 2593, 3362);
+pub const INSIDE_GATE: (u8, i32, i32) = (0, 2595, 3362);
+/// map spawns (m40_51 / m40_52 NPC, LOC and OBJ sections)
+pub const AT_HALGRIVE: (u8, i32, i32) = (0, 2617, 3299);
+pub const AT_ORBON: (u8, i32, i32) = (0, 2614, 3306);
+pub const AT_FURNACE: (u8, i32, i32) = (0, 2605, 3360);
+pub const PROD_SPOTS: &[(i32, i32)] = &[(2604, 3357)];
+pub const SPAWNS: [&[(i32, i32)]; 4] = [
+    &[(2609, 3344), (2610, 3343), (2610, 3345)],
+    &[(2621, 3367), (2622, 3366), (2623, 3367)],
+    &[(2560, 3389), (2561, 3388), (2561, 3390)],
+    &[(2610, 3391), (2611, 3390), (2612, 3391)],
+];
+pub const KEEP: &[u16] = &[crate::ids::COINS, FEED, PROD, JACKET, TROUSERS, 280, 281, 282, 283];
+const ORD: [&str; 4] = ["first", "second", "third", "fourth"];
+
+/// inside the pen (sheepherder_in_pen)
+pub fn in_pen(x: i32, z: i32) -> bool { (2595..=2609).contains(&x) && (3351..=3364).contains(&z) }
+/// a prod of a sheep standing here jumps it into the pen (sheepherder_pen_gate)
+pub fn in_gate_zone(x: i32, z: i32) -> bool { (2592..=2594).contains(&x) && (3360..=3363).contains(&z) }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheepState { Free, Penned, Bones, Done }
+
+/// Each sheep's state from the (normalised) journal.
+pub fn states(t: &str) -> [SheepState; 4] {
+    let all = t.contains("i should return to councillor halgrive");
+    let mut s = [SheepState::Free; 4];
+    for (i, o) in ORD.iter().enumerate() {
+        s[i] = if all || t.contains(&format!("i have killed the {o} sheep and incinerated its bones")) { SheepState::Done }
+            else if t.contains(&format!("i have killed the {o} sheep now i must incinerate its bones")) { SheepState::Bones }
+            else if t.contains(&format!("i have herded the {o} sheep to the pen")) { SheepState::Penned }
+            else { SheepState::Free };
+    }
+    s
+}
+
+fn step(stage: usize, w: &World) -> Do {
+    match stage {
+        0 => outside(w, Do::Talk { npc: HALGRIVE, at: AT_HALGRIVE, choices: &["What's wrong?", "I can do that for you."] }),
+        1 | 2 => outside(w, orbon(w)),
+        3 | 4 => dispose(w),
+        _ => Do::Done,
+    }
+}
+
+/// Dr Orbon's suit: 100 coins
+fn orbon(w: &World) -> Do {
+    if w.inv.count(crate::ids::COINS) < 100 { return Do::Withdraw { obj: crate::ids::COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+    Do::Talk { npc: ORBON, at: AT_ORBON, choices: &["Ok, I'll take it."] }
+}
+
+fn dispose(w: &World) -> Do {
+    let t = db().map(|d| journal_text(w, d)).unwrap_or_default();
+    let st = states(&t);
+    if st.iter().all(|s| *s == SheepState::Done) { return outside(w, Do::Talk { npc: HALGRIVE, at: AT_HALGRIVE, choices: &[] }); }
+    // the feed (Halgrive gives another), the suit (worn: the gate and the sheep refuse us without it), the prod (wielded)
+    if !w.has(FEED) { return outside(w, Do::Talk { npc: HALGRIVE, at: AT_HALGRIVE, choices: &[] }); }
+    for o in [JACKET, TROUSERS] {
+        if w.worn.count(o) == 0 { return if w.has(o) { Do::Wear { obj: o } } else { outside(w, orbon(w)) }; }
+    }
+    if w.worn.count(PROD) == 0 {
+        return if w.has(PROD) { Do::Wear { obj: PROD } } else { inside(w, Do::Take { obj: PROD, spots: PROD_SPOTS }) };
+    }
+    // bones in hand go into the furnace first (one sheep of a colour at a time: the sheep refuses a second set)
+    if let Some(i) = (0..4).find(|i| st[*i] != SheepState::Done && w.has(BONES[*i])) {
+        return inside(w, Do::UseOnLoc { obj: BONES[i], loc: FURNACE, at: AT_FURNACE });
+    }
+    let i = (0..4).find(|i| st[*i] != SheepState::Done).unwrap_or(0);
+    let d = Do::Sheep { npc: SHEEP[i], bones: BONES[i], spawns: SPAWNS[i] };
+    match st[i] {
+        SheepState::Free => outside(w, d),
+        _ => inside(w, d),
+    }
+}
+
+fn me(w: &World) -> Option<(i32, i32)> { w.pos().filter(|p| p.2 == 0).map(|p| (p.0, p.1)) }
+
+/// `d` from inside the pen: across the gate first
+fn inside(w: &World, d: Do) -> Do {
+    match me(w) {
+        Some((x, z)) if in_pen(x, z) => d,
+        _ => Do::OpLocLand { loc: GATE, op: 1, x: GATE_XZ.0, z: GATE_XZ.1, at: OUTSIDE_GATE, land: (INSIDE_GATE.1, INSIDE_GATE.2) },
+    }
+}
+
+/// `d` from outside the pen: out through the gate first
+fn outside(w: &World, d: Do) -> Do {
+    match me(w) {
+        Some((x, z)) if in_pen(x, z) => Do::OpLocLand { loc: GATE, op: 1, x: GATE_XZ.0, z: GATE_XZ.1, at: INSIDE_GATE, land: GATE_XZ },
+        _ => d,
+    }
+}
+
+// ---- herding: a push field over the farmland north of Ardougne
+const BOX: (i32, i32, i32, i32) = (2540, 3320, 2650, 3420);
+const DIRS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+
+/// a tile something can stand on: entered from one of its neighbours. `ok(x, z, dx, dz)` only checks the move *out of*
+/// (x, z), so a blocked tile (a fence post, a tree) passed as the spot behind a sheep: qsh6 walked at (2612,3348) for
+/// minutes, a tile no path reaches (2026-11-19)
+fn stand_ok(x: i32, z: i32, ok: &dyn Fn(i32, i32, i32, i32) -> bool) -> bool { DIRS.iter().any(|(dx, dz)| ok(x - dx, z - dz, *dx, *dz)) }
+
+/// Push distance to the gate zone for every tile in BOX: the prods a sheep standing there needs (cardinal pushes only;
+/// each needs the tile behind the sheep free for us, with no wall between us and it). u16::MAX = unreachable.
+fn field(ok: &dyn Fn(i32, i32, i32, i32) -> bool) -> Vec<u16> {
+    let (x0, z0, x1, z1) = BOX;
+    let (wd, ht) = ((x1 - x0 + 1) as usize, (z1 - z0 + 1) as usize);
+    let idx = |x: i32, z: i32| -> Option<usize> {
+        ((x0..=x1).contains(&x) && (z0..=z1).contains(&z)).then(|| (z - z0) as usize * wd + (x - x0) as usize)
+    };
+    let mut dist = vec![u16::MAX; wd * ht];
+    let mut q = std::collections::VecDeque::new();
+    for x in 2592..=2594 { for z in 3360..=3363 { if let Some(i) = idx(x, z) { dist[i] = 0; q.push_back((x, z)); } } }
+    while let Some((tx, tz)) = q.pop_front() {
+        let dt = dist[idx(tx, tz).unwrap()];
+        for (dx, dz) in DIRS {
+            // the sheep was at n and a push by (dx, dz) moved it to t; we stood at p, behind it
+            let (nx, nz) = (tx - dx, tz - dz);
+            let (px, pz) = (nx - dx, nz - dz);
+            let Some(ni) = idx(nx, nz) else { continue };
+            if dist[ni] != u16::MAX || in_pen(nx, nz) { continue; }
+            if !ok(nx, nz, dx, dz) || !ok(px, pz, dx, dz) || !stand_ok(px, pz, ok) || !stand_ok(nx, nz, ok) { continue; }
+            dist[ni] = dt + 1;
+            q.push_back((nx, nz));
+        }
+    }
+    dist
+}
+
+/// Where to stand to push the sheep at `s` one tile towards the gate zone (or, standing in it, over the gate): the tile
+/// behind it. None: no way from here (a pocket, or outside BOX).
+pub fn push_from(s: (i32, i32), ok: &dyn Fn(i32, i32, i32, i32) -> bool) -> Option<(i32, i32)> {
+    let (x0, z0, x1, _) = BOX;
+    let wd = (x1 - x0 + 1) as i32;
+    let f = field(ok);
+    let at = |x: i32, z: i32| -> u16 {
+        if !(BOX.0..=BOX.2).contains(&x) || !(BOX.1..=BOX.3).contains(&z) { return u16::MAX; }
+        f[((z - z0) * wd + (x - x0)) as usize]
+    };
+    if in_gate_zone(s.0, s.1) {
+        // any push will do: the zone is checked before the sheep moves
+        return DIRS.iter().map(|(dx, dz)| (s.0 - dx, s.1 - dz, *dx, *dz)).find(|(px, pz, dx, dz)| ok(*px, *pz, *dx, *dz) && stand_ok(*px, *pz, ok)).map(|(px, pz, _, _)| (px, pz));
+    }
+    let here = at(s.0, s.1);
+    if here == u16::MAX { return None; }
+    DIRS.iter()
+        .filter(|(dx, dz)| at(s.0 + dx, s.1 + dz) < here && ok(s.0, s.1, *dx, *dz) && ok(s.0 - dx, s.1 - dz, *dx, *dz) && stand_ok(s.0 - dx, s.1 - dz, ok))
+        .min_by_key(|(dx, dz)| at(s.0 + dx, s.1 + dz))
+        .map(|(dx, dz)| (s.0 - dx, s.1 - dz))
+}
+
+/// the live map's step check (level 0)
+pub fn step_ok(x: i32, z: i32, dx: i32, dz: i32) -> bool {
+    crate::webwalk::graph().is_some_and(|g| crate::webwalk::render::step_ok(g, 0, x, z, dx, dz))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn journal_states() {
+        let t = "i have killed the first sheep and incinerated its bones i have killed the second sheep now i must incinerate its bones \
+                 i have herded the third sheep to the pen now i must kill it safely i must find the fourth sheep and herd it to the pen";
+        assert_eq!(states(t), [SheepState::Done, SheepState::Bones, SheepState::Penned, SheepState::Free]);
+        assert_eq!(states("i should return to councillor halgrive to collect the reward"), [SheepState::Done; 4]);
+    }
+
+    #[test]
+    fn open_field_pushes_toward_the_gate() {
+        // no walls: a sheep east of the zone is pushed west (we stand east of it)
+        let open = |_: i32, _: i32, _: i32, _: i32| true;
+        assert_eq!(push_from((2600, 3340), &open).map(|p| p.0 > 2600 || p.1 < 3340), Some(true));
+        // in the zone: any push jumps it
+        assert!(push_from((2593, 3361), &open).is_some());
+    }
+
+    /// Every spawn has a push path into the gate zone on the real map (skipped without map data)
+    #[test]
+    fn spawns_herd_to_the_gate() {
+        if crate::webwalk::graph().is_none() { return; }
+        for (i, sp) in SPAWNS.iter().enumerate() {
+            let mut s = sp[0];
+            let mut n = 0;
+            while !in_gate_zone(s.0, s.1) {
+                let p = push_from(s, &step_ok).unwrap_or_else(|| panic!("sheep {} stuck at {s:?} after {n} pushes", i + 1));
+                s = (s.0 + (s.0 - p.0), s.1 + (s.1 - p.1));
+                n += 1;
+                assert!(n < 400, "sheep {} loops", i + 1);
+            }
+            eprintln!("sheep {}: {n} pushes", i + 1);
+        }
+    }
+}

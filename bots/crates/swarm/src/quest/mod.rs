@@ -248,6 +248,10 @@ pub enum Do {
     // and p_delay(1) between; Talk's dialogue ended at the first close, the bot walked off and that interrupted his loop
     // after ~11 bones each time (qdemon3). Stay (sending nothing) until `until`, clicking any pages that come up
     TalkUntil { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str], until: Until },
+    // added for sheepherder: one diseased sheep of type `npc`. Loose `bones` → take them; the sheep in the pen → feed it
+    // the poison (we're inside); else herd the nearest one outside one prod at a time (sheepherder::push_from), going to
+    // its `spawns` when none is in view
+    Sheep { npc: u16, bones: u16, spawns: &'static [(i32, i32)] },
     Done,
 }
 
@@ -330,6 +334,7 @@ pub mod hunt;
 pub mod prince;
 pub mod gobdip;
 pub mod squire;
+pub mod sheepherder;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
@@ -353,6 +358,7 @@ pub const QUESTS: &[Quest] = &[
     waterfall::QUEST,
     drunkmonk::QUEST,
     squire::QUEST,
+    sheepherder::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
 
@@ -467,8 +473,13 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     /// TEST WORLDS ONLY: travel by `::tele` (staff level ≥ 2) instead of walking
     pub teleport: bool,
     /// a shop said "You don't have enough coins." (message seq, coins we held): not enough until we hold more
-    broke: Option<(u64, u32)> }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None } } }
+    broke: Option<(u64, u32)>,
+    /// the message seq when the journal was last read (Sheep Herder's herding skips re-reads until a sheep jumps)
+    read_at: u64,
+    /// the sheep being herded (npc nid): each colour has three copies a few tiles apart, and pushing whichever was
+    /// nearest each think pushed each one once while all wandered back to their spawn (qsh5, 79 prods, 2026-11-19)
+    herd: Option<u16> }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -530,11 +541,18 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Some(QState::NotStarted) => 0,
         // no colour: the quest list is only sent at login and on a change, so a hot-reloaded World (or one from a
         // binary that predates IF_SETCOLOUR parsing) has none. The journal answers for every state.
+        // added for sheepherder: herding outside the pen is one prod a think, and the journal only changes once the
+        // sheep jumps the gate (its message). Re-reading it before every prod (1-4 s each) let the sheep wander back
+        // towards its spawn between prods (qsh2, 2026-11-19)
+        Some(QState::InProgress) | None if matches!(run.last, Some(Do::Sheep { .. })) && run.read_req.is_none()
+            && run.stage.is_some() && w.pos().is_some_and(|p| !sheepherder::in_pen(p.0, p.1))
+            && !w.msg_since(run.read_at, "jumps over the gate") => run.stage.unwrap(),
         Some(QState::InProgress) | None => {
             let qj = *db.journal_coms.first().unwrap_or(&0);
             match run.read_req {
                 Some(f) if w.text_frame.get(&qj).is_some_and(|t| *t > f) => {
                     run.read_req = None;
+                    run.read_at = w.msg_seq;
                     match stage_of(q, &journal_text(w, db)) {
                         // done = the journal says so; a stage that merely *contains* the complete lines isn't enough
                         // (priest's journal merges "obtained the skull" with them: Done on picking up the skull)
@@ -664,6 +682,40 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 }
                 p => p,
             }
+        }
+        Do::Sheep { npc, bones, spawns } => {
+            let lvl = w.pos().map(|p| p.2).unwrap_or(0);
+            if let Some((x, z, _, _)) = w.nearest_obj(&[bones]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
+                return Plan::Act(take(run, w, (lvl, x, z), bones));
+            }
+            let Some((mx, mz, _)) = w.pos() else { return Plan::Wait };
+            let ours = w.npcs.list.iter().filter(|n| n.ntype == npc);
+            if sheepherder::in_pen(mx, mz) {
+                if !ours.clone().any(|n| sheepherder::in_pen(n.x, n.z)) { return Plan::Act(vec![Action::Wait { until: Cond::ObjNear(bones, KILL_LOOT_R), timeout: 3 }]); }
+                return Plan::Act(vec![Action::UseOnNpc { ntype: npc, obj: sheepherder::FEED, until: Cond::ObjNear(bones, KILL_LOOT_R), timeout: 20 }]);
+            }
+            let mut outside: Vec<&rs_proto::npc::Npc> = ours.filter(|n| !sheepherder::in_pen(n.x, n.z)).collect();
+            // the one we were herding first, then the nearest; skip any standing where no push works (a sheep that
+            // wandered into a corner: "no herding path from 2612,3349", qsh6) until it wanders out again
+            outside.sort_by_key(|n| (Some(n.nid) != run.herd, w.dist(n.x, n.z)));
+            let any = !outside.is_empty();
+            let picked = outside.into_iter().find_map(|n| sheepherder::push_from((n.x, n.z), &sheepherder::step_ok).map(|p| (n, p)));
+            run.herd = picked.map(|(n, _)| n.nid);
+            if picked.is_none() && any { return Plan::Act(vec![Action::Wait { until: Cond::Msg("\0"), timeout: 3 }]); }
+            let Some((n, (px, pz))) = picked else {
+                let (sx, sz) = spawns.iter().copied().min_by_key(|(x, z)| w.dist(*x, *z)).unwrap_or((0, 0));
+                let Some(v) = go(run, w, rt, (0, sx, sz), 3) else { return Plan::Stuck(format!("{}: no way to the sheep at {sx},{sz}", title)) };
+                return Plan::Act(if v.is_empty() { vec![Action::Wait { until: Cond::Msg("\0"), timeout: 2 }] } else { v });
+            };
+            if (mx, mz) != (px, pz) {
+                // far off: web walking (doors, the farm's gates); next to it: one step
+                if w.dist(px, pz) > 3 {
+                    let Some(v) = go(run, w, rt, (0, px, pz), 0) else { return Plan::Stuck(format!("{}: no way behind the sheep at {px},{pz}", title)) };
+                    return Plan::Act(v);
+                }
+                return Plan::Act(vec![Action::WalkTo(px, pz)]);
+            }
+            Plan::Act(vec![Action::OpNpcId { op: 1, nid: n.nid, until: Cond::NpcGone(npc, n.x, n.z, 0), timeout: 4 }])
         }
         Do::MakeRoom { slots, also } => {
             if w.free_slots() >= slots { return Plan::Done; }
@@ -1052,6 +1104,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "demon" => demon::KEEP,
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
+        "sheepherder" => sheepherder::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
