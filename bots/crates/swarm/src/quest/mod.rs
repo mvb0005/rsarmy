@@ -1223,7 +1223,13 @@ pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32),
     // Gertrude's Cat: the broken fence lands us on its own tile, which web walking snaps to the outside ("no path from
     // (0, 3304, 3492)" with qgc1 on 3305,3493). One step into the yard first; from there it routes (upstairs too)
     if (here.0, here.1, here.2) == (fluffs::FENCE_AT.0, fluffs::FENCE_AT.1, 0) && (level != 0 || z > fluffs::FENCE_AT.1) {
-        return Some(vec![Action::WalkTo(fluffs::FENCE_AT.0, fluffs::FENCE_AT.1 + 2)]);
+        let off = (fluffs::FENCE_AT.0, fluffs::FENCE_AT.1 + 2);
+        let mut v = vec![Action::WalkTo(off.0, off.1)];
+        // all the way, so the step's own action (a use on Fluffs upstairs) runs on arrival, not one tile in
+        let (dest, dr) = if level == 1 { (fluffs::LADDER_FOOT, 0) } else { ((x, z), r) };
+        if let Some(hops) = fluffs::yard_path(off, dest, dr) { v.extend(hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz))); }
+        if level == 1 { v.push(Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))); }
+        return Some(v);
     }
     // the yard's ground floor: hop around the kitten crates (fluffs::yard_hop), the server's click path ignores them
     if level == 0 && here.2 == 0 && fluffs::in_mill(w) && (3290..=3320).contains(&x) && (3493..=3520).contains(&z) {
