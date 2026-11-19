@@ -41,10 +41,29 @@ const NPC_CHICKEN: u16 = 41;
 const NPC_COW: u16 = 81;
 const NPC_BETTY: u16 = 583;
 const NPC_ZAFF: u16 = 546;
+const NPC_AUBURY: u16 = 553;
 /// the Falador farm's chicken pen (spawns 3015-3019, 3283-3294; chickens hit 0)
 const CHICKENS: (i32, i32) = (3017, 3289);
-/// Betty's rune shop, Port Sarim (port_sarim.inv magicshop: fire 0, water 1, air 2, earth 3, mind 4)
-const BETTY: (i32, i32) = (3013, 3258);
+/// A rune shop: npc, where to stand, and its worst price per rune in tenths of the obj cost (shop.rs2 calc_shop_value:
+/// sell multiplier + up to 5000 as the stock drains, /1000; with a margin). Both stock fire, water, air, earth, mind in
+/// slots 0-4, 1,000 each (2,000 fire at Aubury's), and restock 1 per 10 ticks: 600 an hour. Every strike takes a mind
+/// rune, so one shop alone feeds about 600 casts an hour between all the couriers (Betty ran dry, 2026-11-18).
+struct RuneShop { npc: u16, at: (i32, i32), worst: u32 }
+const SHOPS: &[RuneShop] = &[
+    RuneShop { npc: NPC_BETTY, at: (3013, 3258), worst: 52 },  // Betty, Port Sarim (magicshop: default sell 100 → 0.1×-5.1×)
+    RuneShop { npc: NPC_AUBURY, at: (3253, 3401), worst: 61 }, // Aubury, Varrock (runeshop: sell 1000 → 1×-6×)
+];
+/// a shop that ran out of a rune is skipped for that rune this long (it restocks 1 per 10 ticks: 100 in 10 minutes)
+const SHORT_FOR: Duration = Duration::from_secs(600);
+/// (shop index, obj) → when a courier left it short of a batch
+static SHORT: LazyLock<Mutex<HashMap<(usize, u16), Instant>>> = LazyLock::new(Default::default);
+/// courier → (shop index, when) of its last rune purchase: still standing there after it means the shop came up short
+static BOUGHT: LazyLock<Mutex<HashMap<String, (usize, Instant)>>> = LazyLock::new(Default::default);
+fn short(shop: usize, obj: u16) -> bool { SHORT.lock().unwrap().get(&(shop, obj)).is_some_and(|t| t.elapsed() < SHORT_FOR) }
+/// the nearest shop with none of these runes marked short
+fn shop_for(w: &World, need: &[(u16, u32, usize)]) -> Option<usize> {
+    (0..SHOPS.len()).filter(|i| need.iter().all(|(o, _, _)| !short(*i, *o))).min_by_key(|i| w.dist(SHOPS[*i].at.0, SHOPS[*i].at.1))
+}
 /// the cows beside the pen (3027-3040, 3300-3312; hit 1, 8 hp): more targets for three couriers than 7 chickens
 const COWS: (i32, i32) = (3033, 3306);
 /// Zaff's staffs, Varrock (spawn 3203,3433; zaff.rs2 opens memberstaffshop on a members world: staff_of_air in slot 3).
@@ -79,6 +98,7 @@ const SPELLS: &[Spell] = &[
     Spell { lvl: 1, com: 1152, runes: &[(MIND, 1, 4)], air: 1 },                 // wind strike, 5.5 xp
 ];
 const AIR_SLOT: usize = 2;
+#[cfg(test)]
 fn spell(lvl: u8) -> &'static Spell { SPELLS.iter().find(|s| lvl >= s.lvl).unwrap_or(&SPELLS[SPELLS.len() - 1]) }
 /// the runes a cast takes: the spell's own, and its air unless the staff of air is wielded
 fn needs(sp: &Spell, staff: bool) -> Vec<(u16, u32, usize)> {
@@ -87,10 +107,12 @@ fn needs(sp: &Spell, staff: bool) -> Vec<(u16, u32, usize)> {
     v
 }
 fn casts(w: &World, need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| w.inv.count(*o) / n).min().unwrap_or(0) }
-/// what a batch can cost at Betty's, at worst. She has the default shop params (sell 100, delta 10: shopkeeper.param),
-/// so runes cost ~1 gp at full stock, but each rune under her base stock adds 1% of the obj cost, capped at 5.1× (shop.rs2
-/// calc_shop_value). Three couriers out-buy her restock (Mira Tanner: 72 mind for ~454 gp, 2026-11-18): budget the cap
-fn batch_price(need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| RUNE_BATCH * n * (if *o == MIND { 3 } else { 4 }) * 52 / 10).sum::<u32>() }
+/// what a batch can cost at a shop, at worst: each rune under the base stock adds 1% of the obj cost, up to the cap
+/// (shop.rs2 calc_shop_value). Three couriers out-buy a restock (Mira Tanner: 72 mind for ~454 gp at Betty's,
+/// 2026-11-18): budget the cap
+fn batch_price(need: &[(u16, u32, usize)], shop: usize) -> u32 {
+    need.iter().map(|(o, n, _)| RUNE_BATCH * n * (if *o == MIND { 3 } else { 4 }) * SHOPS[shop].worst / 10).sum::<u32>()
+}
 
 /// what the courier is doing, for the status JSON (fleet.status → "carriers")
 #[derive(Clone, Default, serde::Serialize)]
@@ -158,19 +180,39 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
             None => vec![Action::WalkNear(wait.0, wait.1, 2)],
         });
     }
-    let sp = spell(w.level(STAT_MAGIC));
+    // came up short at the shop we just bought at (still standing there): mark the runes under a batch there
+    if let Some((i, t)) = BOUGHT.lock().unwrap().get(&m.name).copied() {
+        if t.elapsed() < Duration::from_secs(120) && w.dist(SHOPS[i].at.0, SHOPS[i].at.1) <= 6 {
+            let sp = SPELLS.iter().find(|s| w.level(STAT_MAGIC) >= s.lvl).unwrap_or(&SPELLS[SPELLS.len() - 1]);
+            for (o, n, _) in needs(sp, staff) {
+                if w.inv.count(o) < RUNE_BATCH * n { SHORT.lock().unwrap().insert((i, o), Instant::now()); }
+            }
+        }
+        BOUGHT.lock().unwrap().remove(&m.name);
+    }
+    // the spell: the best one we hold runes for, or that a shop can still sell a batch of
+    let usable = SPELLS.iter().filter(|s| w.level(STAT_MAGIC) >= s.lvl);
+    let Some((sp, buy_at)) = usable.clone().find_map(|s| {
+        let need = needs(s, staff);
+        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(w, &need).map(|i| (s, Some(i))) }
+    }) else {
+        note(m, w, "rune shops sold out: waiting for a restock", 0);
+        return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
+    };
     let need = needs(sp, staff);
     let left = casts(w, &need);
     // a rune batch, only when the last is spent (user: never too many runes at once)
-    if left == 0 {
-        let price = batch_price(&need);
+    if let Some(i) = buy_at {
+        let price = batch_price(&need, i);
         // coins for COIN_BATCHES batches per treasury trip (the walk to Lumbridge and back cost more than a batch of
         // casts, 2026-11-18); the runes themselves stay one batch at a time
         if w.inv.count(COINS) < price { note(m, w, "coins for rune batches", 0); return crate::fleet::want_coins(m, w, rt, sh, price * COIN_BATCHES); }
-        note(m, w, "buying a rune batch (Betty)", 0);
-        let v = crate::fleet::go(rt, w, BETTY, &[], 3)?;
+        let shop = &SHOPS[i];
+        note(m, w, &format!("buying a rune batch (spell {}, npc {})", sp.com, shop.npc), 0);
+        let v = crate::fleet::go(rt, w, shop.at, &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        return Some(need.iter().map(|(o, n, slot)| Action::Shop { npc: NPC_BETTY, sell: vec![], buy: Some((*o, *slot)),
+        BOUGHT.lock().unwrap().insert(m.name.clone(), (i, Instant::now()));
+        return Some(need.iter().map(|(o, n, slot)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, *slot)),
             until: Cond::AtLeast(*o, RUNE_BATCH * n), timeout: 120 }).collect());
     }
     // cast, one per action (done when a mind rune is used): whatever is fighting us first, else the nearest chicken or
@@ -223,8 +265,9 @@ mod tests {
     #[test]
     fn a_batch_is_small() {
         // fire strike: 100 mind (300 gp) + 300 fire (1,200 gp)
-        assert_eq!(batch_price(&needs(spell(1), true)), 1560);
-        assert_eq!(batch_price(&needs(spell(13), false)), 11_960);
+        assert_eq!(batch_price(&needs(spell(1), true), 0), 1560);
+        assert_eq!(batch_price(&needs(spell(13), false), 0), 11_960);
+        assert_eq!(batch_price(&needs(spell(13), true), 1), 9_150);
         assert!(SPELLS.iter().all(|s| needs(s, false).iter().all(|(_, n, _)| RUNE_BATCH * n <= 300)));
     }
 }
