@@ -307,9 +307,12 @@ mod tests {
     fn steel_trains_toward_the_quest() {
         let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
         // Mining first: a pickaxe, then copper/tin (the seed picks the rock set), a full pack drops only the ore
-        let w = with(&[], &[(STAT_MINING, 2), (STAT_COOKING, 4), (STAT_SMITHING, 1)]);
+        let mut w = with(&[], &[(STAT_MINING, 2), (STAT_COOKING, 4), (STAT_SMITHING, 1)]);
         let (l, d) = train(&w, 0).expect("trains");
         assert!(l.contains("Mining 2/10"), "{l}");
+        assert!(matches!(d, Do::Withdraw { obj: crate::ids::BRONZE_PICKAXE, .. }), "bank unseen: look first {d:?}");
+        w.bank_seen = true;
+        let (_, d) = train(&w, 0).expect("trains");
         assert!(matches!(d, Do::Buy { obj: crate::ids::BRONZE_PICKAXE, .. }), "{d:?}");
         let w = with(&[(crate::ids::BRONZE_PICKAXE, 1)], &[(STAT_MINING, 2), (STAT_COOKING, 4)]);
         assert!(matches!(train(&w, 1).unwrap().1, Do::OpLocAny { loc: 2090, gives: COPPER_ORE, .. }));

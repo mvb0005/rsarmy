@@ -240,7 +240,10 @@ fn rope(w: &World) -> Do {
 
 pub(super) fn pickaxe(w: &World) -> Option<Do> {
     if w.has(PICKAXE) || w.worn.count(PICKAXE) > 0 { return None; }
-    if w.bank_seen && w.bank.count(PICKAXE) > 0 { return Some(Do::Withdraw { obj: PICKAXE, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }); }
+    // an unseen bank (after a relog) is looked in first: buying whenever the bank wasn't seen yet left Kit Steel carrying
+    // 4 bronze pickaxes, and emptied Bob's 5 for the training Steels (2026-11-18). The look makes the bank seen; if it
+    // has none, the next plan buys.
+    if !w.bank_seen || w.bank.count(PICKAXE) > 0 { return Some(Do::Withdraw { obj: PICKAXE, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }); }
     Some(Do::Buy { npc: BOB, at: AT_BOB, obj: PICKAXE, slot: BOB_PICKAXE_SLOT })
 }
 
@@ -345,7 +348,9 @@ mod tests {
         // nothing for the key: Leela first (once), then clay
         let mut w = inv(&[(COINS, 100), (JUG_WATER, 1), (JUG_WATER, 1)]); w.pid = Some(4001);
         assert!(matches!(step(2, &w), Do::Talk { npc: LEELA, .. }));
-        assert!(matches!(step(2, &w), Do::Buy { obj: PICKAXE, .. }), "no pickaxe: Bob's");
+        assert!(matches!(step(2, &w), Do::Withdraw { obj: PICKAXE, .. }), "no pickaxe, bank unseen: look in the bank first");
+        w.bank_seen = true;
+        assert!(matches!(step(2, &w), Do::Buy { obj: PICKAXE, .. }), "no pickaxe in the bank either: Bob's");
         // (the same bot: Leela already asked)
         let mut w = inv(&[(COINS, 100), (JUG_WATER, 1), (CLAY, 1), (PICKAXE, 1)]); w.pid = Some(4001);
         assert!(matches!(step(2, &w), Do::UseOnHeld { obj: JUG_WATER, onto: CLAY, .. }));
