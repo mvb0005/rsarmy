@@ -684,7 +684,10 @@ impl Exec {
             }
             Action::CastOnNpc { spell, nid, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { return self.fail(format!("cast {spell} on npc #{nid}: gone or timed out")); }
+                // the target died (another courier's cast) or walked out of view: done, the planner picks another. Not a
+                // failure: 12 in a row relog, and three couriers share 24 chickens and cows
+                else if !w.npcs.list.iter().any(|n| n.nid == *nid) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("cast {spell} on npc #{nid}: timed out")); }
                 // "You do not have enough ... Runes to cast this spell" (magic.rs2) or a level refusal: no point resending
                 else if w.msg_since(self.st.msg0, "to cast this spell") { return self.fail(format!("cast {spell}: refused (runes or level)")); }
                 // single combat: someone else's npc, or something else is fighting us. Fail now; the planner re-picks

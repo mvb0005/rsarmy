@@ -85,8 +85,10 @@ fn needs(sp: &Spell, staff: bool) -> Vec<(u16, u32, usize)> {
     v
 }
 fn casts(w: &World, need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| w.inv.count(*o) / n).min().unwrap_or(0) }
-/// what a batch costs at Betty's (her price is the obj cost: air/water/earth/fire 4, mind 3), plus a little for drift
-fn batch_price(need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| RUNE_BATCH * n * if *o == MIND { 3 } else { 4 }).sum::<u32>() * 11 / 10 }
+/// what a batch can cost at Betty's, at worst. She has the default shop params (sell 100, delta 10: shopkeeper.param),
+/// so runes cost ~1 gp at full stock, but each rune under her base stock adds 1% of the obj cost, capped at 5.1× (shop.rs2
+/// calc_shop_value). Three couriers out-buy her restock (Mira Tanner: 72 mind for ~454 gp, 2026-11-18): budget the cap
+fn batch_price(need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| RUNE_BATCH * n * (if *o == MIND { 3 } else { 4 }) * 52 / 10).sum::<u32>() }
 
 /// what the courier is doing, for the status JSON (fleet.status → "carriers")
 #[derive(Clone, Default, serde::Serialize)]
@@ -217,8 +219,8 @@ mod tests {
     #[test]
     fn a_batch_is_small() {
         // fire strike: 100 mind (300 gp) + 300 fire (1,200 gp)
-        assert_eq!(batch_price(&needs(spell(13), true)), 1650);
-        assert_eq!(batch_price(&needs(spell(13), false)), 2530);
+        assert_eq!(batch_price(&needs(spell(1), true)), 1560);
+        assert_eq!(batch_price(&needs(spell(13), false)), 11_960);
         assert!(SPELLS.iter().all(|s| needs(s, false).iter().all(|(_, n, _)| RUNE_BATCH * n <= 300)));
     }
 }
