@@ -944,7 +944,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Action::Dialog { choices: choices.to_vec(), until: gets.map_or(Cond::Lacks(u16::MAX), Cond::Has), timeout: 60 },
         ]),
         // added for waterfall
-        Do::Unwield { obj } => Plan::Act(vec![Action::Unwield { obj, until: Cond::Has(obj), timeout: 15 }]),
+        Do::Unwield { obj } => {
+            // the unwielded item needs a free slot (Ula Steel, Waterfall 5 at 28/28: "unwield 1325: inventory full" ×6)
+            if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
+            Plan::Act(vec![Action::Unwield { obj, until: Cond::Has(obj), timeout: 15 }])
+        }
         // added for waterfall
         Do::BuyN { npc, at, obj, slot, n } => {
             if let Some(p) = coins_for(run, w, rt, title, obj, n.saturating_sub(w.inv.count(obj))) { return p; }

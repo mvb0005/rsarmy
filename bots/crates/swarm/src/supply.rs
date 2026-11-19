@@ -167,7 +167,12 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let att = level(w, 0);
     // wield a ladder scimitar we carry that beats what we wear (a delivery, or one a quest banked and gave back)
     let worn = w.worn.slots.iter().flatten().filter_map(|(o, _)| weapon_rank(*o)).min();
-    if !trading && !exec.in_dialog() {
+    // a questing Steel wielding a weapon off the ladder wields it for the quest (Silverlight for Delrith): leave it. The
+    // ladder doesn't rank Silverlight, so "beats what we wear" swapped the scimitar straight back and the quest planned
+    // its Wear again: "loop: Wear 2402 planned 13 times" for Ada, Wyn, Zed, Ivo (2026-11-19). Right hand = worn slot 3.
+    let quest_weapon = questing && crate::quest::role::current(name) == Some("demon")
+        && w.worn.slots.get(3).copied().flatten().is_some_and(|(o, _)| weapon_rank(o).is_none());
+    if !trading && !exec.in_dialog() && !quest_weapon {
         if let Some((o, slot)) = LADDER.iter().rev().filter(|x| x.att <= att).find_map(|x| w.inv.first_slot(x.obj).map(|sl| (x.obj, sl))) {
             if worn.is_none_or(|r| weapon_rank(o).is_some_and(|ro| ro < r)) && WIELD.lock().unwrap().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
                 out.wield_slot(o, slot); WIELD.lock().unwrap().insert(name.to_string(), Instant::now());

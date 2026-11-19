@@ -332,6 +332,11 @@ pub fn on_ernest(name: &str) -> bool {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
 }
 
+/// This Steel's current quest id, if it's on one.
+pub fn current(name: &str) -> Option<&'static str> {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)
+}
+
 /// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
 pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
     if !active(name) { return None; }
