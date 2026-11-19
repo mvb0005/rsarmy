@@ -935,8 +935,11 @@ async fn main() -> Result<()> {
             let std_stream = { use std::os::fd::FromRawFd; unsafe { std::net::TcpStream::from_raw_fd(fd as i32) } };
             if std_stream.set_nonblocking(true).is_err() { continue; }
             let Ok(stream) = tokio::net::TcpStream::from_std(std_stream) else { continue };
-            let (Ok(enc), Ok(dec), Ok(w)) = (serde_json::from_value::<rs_proto::isaac::IsaacState>(sn["enc"].clone()),
-                serde_json::from_value::<rs_proto::frame::FrameState>(sn["dec"].clone()), serde_json::from_value::<World>(sn["world"].clone())) else { continue };
+            let (enc, dec, w) = (serde_json::from_value::<rs_proto::isaac::IsaacState>(sn["enc"].clone()),
+                serde_json::from_value::<rs_proto::frame::FrameState>(sn["dec"].clone()), serde_json::from_value::<World>(sn["world"].clone()));
+            // say why: a silent `continue` here dropped all 487 sessions with only "resumed 0" to show for it (2026-11-18)
+            let (Ok(enc), Ok(dec), Ok(w)) = (enc.map_err(|e| eprintln!("[rcarmy] {name}: resume enc: {e}")), dec.map_err(|e| eprintln!("[rcarmy] {name}: resume dec: {e}")),
+                w.map_err(|e| eprintln!("[rcarmy] {name}: resume world: {e}"))) else { continue };
             let ss = Session { stream, frames: rs_proto::frame::FrameDecoder::from_state(&dec), out: net::Out::new(rs_proto::isaac::Isaac::from_state(&enc)) };
             resumed.insert(name.clone());
             handles.push(spawn_bot((name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));

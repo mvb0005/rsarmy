@@ -17,7 +17,11 @@ mod tuple_map {
 
 /// Everything a session knows about the game. Serializable so a hot reload can hand it to the re-exec'd process
 /// (NPC and zone updates are incremental: a fresh World on an existing connection would desync).
+/// `serde(default)`: a field added since the old binary wrote the snapshot takes its default, so a hot reload never drops
+/// sessions over a new field (1cdd6fa added `locs` without one: "resumed 0 sessions", all 487 bots relogged, 2026-11-18).
+/// The test `world_survives_a_hot_reload` checks both directions.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct World {
     pub me: LocalPlayer,
     pub inv: Inv,
@@ -69,6 +73,8 @@ pub struct World {
     /// locs the server changed or deleted since the map loaded (LOC_ADD_CHANGE / LOC_DEL): (x, z) → (shape, loc id,
     /// u16::MAX = deleted). The static map is the webwalk graph's; this is only what moved, e.g. a coffin another bot
     /// opened (Restless Ghost, loc_change for 300 ticks: Lux Steel's open-the-shut-coffin timed out, 2026-11-18)
+    /// not in the snapshot: tuple keys aren't JSON map keys (serde_json refuses them), and these are short-lived
+    #[serde(skip)]
     pub locs: HashMap<(i32, i32), Vec<(u8, u16)>>,
     /// base tile of the zone that standalone OBJ_* packets refer to (UPDATE_ZONE_PARTIAL_FOLLOWS / FULL_FOLLOWS)
     zone_base: Option<(i32, i32)>,
@@ -298,5 +304,22 @@ mod level_tests {
         w.stats.insert(3, (13_363, 30));
         assert_eq!(w.combat_level(), 34);
         assert_eq!(w.base_level(3), 30);
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::World;
+    #[test]
+    fn world_survives_a_hot_reload() {
+        // what this binary writes, it reads back
+        let mut w = World::default();
+        w.locs.insert((3249, 3192), vec![(10, 2146)]);
+        let j = serde_json::to_value(&w).expect("a World serializes (the hot reload snapshot)");
+        serde_json::from_value::<World>(j.clone()).expect("and reads back");
+        // what an older binary wrote (fields missing) still reads
+        let mut old = j.as_object().unwrap().clone();
+        old.retain(|k, _| k == "me" || k == "inv");
+        serde_json::from_value::<World>(serde_json::Value::Object(old)).expect("an older snapshot without the newer fields reads");
     }
 }
