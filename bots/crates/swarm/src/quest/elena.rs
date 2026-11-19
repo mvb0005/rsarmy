@@ -176,7 +176,9 @@ fn enter_west(w: &World) -> Do {
         return mask(w);
     }
     if in_sewer(w) {
-        return Do::OpLocLand { loc: SEWER_PIPE, op: 1, x: 2530, z: 9701, at: (0, 2530, 9702), land: WEST_LANDING };
+        // the pipe (width 2) covers 2530,9702 itself: the script force-walks us onto it. Stand north of it (the manhole's
+        // landing): qpc2 on foot got "no path … to 0,2530,9702~0" ×12 (teleport mode had landed on it)
+        return Do::OpLocLand { loc: SEWER_PIPE, op: 1, x: 2530, z: 9701, at: (0, PIPE_LANDING.0, PIPE_LANDING.1), land: WEST_LANDING };
     }
     dig(w)
 }
@@ -341,11 +343,15 @@ fn step(stage: usize, w: &World) -> Do {
             if in_cell(w) { return Do::Talk { npc: ELENA, at: AT_ELENA, choices: &[] }; }
             if in_cellar(w) {
                 if !w.has(KEY) { return Do::Travel { at: (0, 2535, 3269), r: 1 }; }
-                return Do::OpLocLand { loc: GATE, op: 1, x: 2539, z: 9672, at: (0, 2539, 9672), land: (2540, 9672) };
+                // "You unlock the door." is a mesbox the script waits on before it opens: click it through (OpLocLand
+                // timed out ×8 at the gate, qpc2 on foot)
+                return Do::OpLocChoose { loc: GATE, op: 1, x: 2539, z: 9672, at: (0, 2539, 9672), choices: &[], land: (2540, 9672) };
             }
             if in_plague_house(w) {
                 if !w.has(KEY) { return Do::OpLoc { loc: BARREL, op: 1, at: (0, 2534, 3268), gets: Some(KEY) }; }
-                return Do::Travel { at: AT_ELENA, r: 3 };
+                // down the stairs to the gate's outside, not Elena: she's behind the locked gate (qpc2 on foot: "no path
+                // … to 0,2541,9672~3" ×10; teleport mode had jumped past it)
+                return Do::Travel { at: (0, 2539, 9672), r: 1 };
             }
             if !w.has(WARRANT) { return to_bravek(w, &["They won't listen to me!"]); }
             if !in_west(w) { return enter_west(w); }
@@ -432,7 +438,7 @@ mod tests {
         assert!(matches!(step(19, &w), Do::OpLoc { loc: BARREL, gets: Some(KEY), .. }));
         w.inv.slots[2] = Some((KEY, 1));
         w.me.pos = Some((2537, 9670, 0));
-        assert!(matches!(step(19, &w), Do::OpLocLand { loc: GATE, land: (2540, 9672), .. }));
+        assert!(matches!(step(19, &w), Do::OpLocChoose { loc: GATE, land: (2540, 9672), .. }));
         w.me.pos = Some((2540, 9672, 0));
         assert!(matches!(step(19, &w), Do::Talk { npc: ELENA, .. }));
         assert!(matches!(step(21, &w), Do::OpLocLand { loc: GATE, land: (2539, 9672), .. }));
