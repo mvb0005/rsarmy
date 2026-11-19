@@ -58,6 +58,13 @@ const SCOUTS: usize = 2;
 /// the quests confirmed so far (status JSON, tests)
 pub fn confirmed() -> HashSet<&'static str> { CONFIRMED.lock().unwrap().clone() }
 
+/// one-shot steps (finish in one trip) planned more than this many times in a row: a loop (role: `repeat`)
+const MAX_REPEAT: u32 = 12;
+fn one_shot(d: &super::Do) -> bool {
+    use super::Do::*;
+    matches!(d, Withdraw { .. } | WithdrawN { .. } | Wear { .. } | Unwield { .. } | Buy { .. } | BuyN { .. } | MakeRoom { .. })
+}
+
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
 
@@ -81,6 +88,8 @@ struct Bot {
     no_path: bool,
     /// coins were fetched for that fare (bank or treasury): the next check with the fare in hand is the retry, not a failure
     fare_fetched: bool,
+    /// the last one-shot step planned and how many times in a row (repeat guard, `loops`)
+    repeat: Option<(super::Do, u32)>,
     /// a no-path with the fare in hand: carrying food raises a sturdy bot's risk budget (webwalk Caps::risk_budget), so
     /// get PATH_FOOD first and retry once before it counts. 1 = fetching, 2 = tried with food (the STUCK reason says so)
     path_food: u8,
@@ -472,6 +481,21 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     }
                     _ => {}
                 }
+                // a one-shot step (a withdraw, a wear, an unwield, a buy, making room) planned over and over: a loop that
+                // changes the inventory each time, so neither the failure count nor the livelock check sees it. Tam and
+                // Lux Steel cycled a food withdraw for 2 h, Ora an unwield (2026-11-19)
+                if let Some(last) = run.last.clone().filter(one_shot) {
+                    match &mut b.repeat {
+                        Some((d, n)) if *d == last => *n += 1,
+                        r => *r = Some((last, 1)),
+                    }
+                    if let Some((d, n)) = b.repeat.as_ref().filter(|(_, n)| *n > MAX_REPEAT) {
+                        let why = format!("loop: {d:?} planned {n} times in a row");
+                        b.repeat = None;
+                        give_up(name, b, id, &why);
+                        continue;
+                    }
+                } else { b.repeat = None; }
                 if b.stage.is_some_and(|(_, t)| t.elapsed() > max_stage(id)) {
                     give_up(name, b, id, &format!("stage {:?} for {} min", st, max_stage(id).as_secs() / 60));
                     continue;

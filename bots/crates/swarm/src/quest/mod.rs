@@ -171,6 +171,8 @@ pub enum Do {
     UseOnLoc { obj: u16, loc: u16, at: (u8, i32, i32) },
     /// withdraw all of `obj` from a bank booth (id, x, z) on level 0
     Withdraw { obj: u16, booth: (u16, i32, i32) },
+    /// withdraw until `n` of `obj` are held (food: an exact count, never an overfilled pack)
+    WithdrawN { obj: u16, n: u32, booth: (u16, i32, i32) },
     /// buy one `obj` from `npc`'s shop (op3 Trade) at shop slot `slot`
     Buy { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize },
     /// attack `npc` (op2) near `at` until a ground `drop` shows up near us, then pick it up
@@ -835,6 +837,17 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // more than we hold: with `Has`, a bot holding 10 coins was "done" before the bank opened, never saw it, and
             // walked to the booth again every think (qshop1, fortress uniform, 2026-11-18)
             v.push(Action::Bank { booth, obj, until: Cond::AtLeast(obj, w.inv.count(obj) + 1), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::WithdrawN { obj, n, booth } => {
+            if w.inv.count(obj) >= n { return Plan::Wait; }
+            if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
+            let booth = bank::resolve(booth, w);
+            let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
+            // never more than fits, leaving one slot (a drop, a quest item)
+            let room = (w.free_slots() as u32).saturating_sub(1).max(1);
+            let target = w.inv.count(obj) + (n - w.inv.count(obj)).min(room);
+            v.push(Action::BankOps { booth, ops: vec![BankOp::WithdrawN { obj, n: target }], timeout: 60 });
             Plan::Act(v)
         }
         Do::Buy { npc, at, obj, slot } => {

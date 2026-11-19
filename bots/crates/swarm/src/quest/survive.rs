@@ -123,9 +123,11 @@ pub fn supply(w: &World, n: &Need) -> Option<Do> {
     if let Some(raw) = raw.filter(|_| food_count(w) + raw_count >= n.food || w.free_slots() == 0) {
         return Some(Do::UseOnLocAll { loc: RANGE, at: range, stand, obj: raw });
     }
-    if !w.bank_seen { return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH }); }
-    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
-    if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::Withdraw { obj: *r, booth: BOOTH }); }
+    // exact counts (Do::WithdrawN): a withdraw-all overfilled the pack and the bank rule banked it again, for 2 h
+    let short = n.food.saturating_sub(food_count(w));
+    if !w.bank_seen { return Some(Do::WithdrawN { obj: FOOD[0].0, n: w.inv.count(FOOD[0].0) + short, booth: BOOTH }); }
+    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::WithdrawN { obj: *o, n: w.inv.count(*o) + short, booth: BOOTH }); }
+    if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::WithdrawN { obj: *r, n: w.inv.count(*r) + short, booth: BOOTH }); }
     // nothing in the bank: beef from the cows (cooked once there's enough)
     if w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: cows, drop: RAW_BEEF }); }
     None
@@ -185,15 +187,16 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<
     };
     if pocket { return Some(rest(target)); }
     // 2. food in the bank (one trip; the next think eats it)
+    // a few pieces for the deficit (3): more would only ride along, and the bank rule banks food above 3 again
     if w.bank_seen {
-        if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
+        if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::WithdrawN { obj: *o, n: w.inv.count(*o) + 3, booth: BOOTH }); }
         // raw meat (not the quest's own): cooked on the range, then eaten
         if let Some((r, _)) = RAW.iter().find(|(r, _)| w.has(*r) && !reserved.contains(r)) {
             let (_, range, stand) = kitchen(w);
             return Some(Do::UseOnLocAll { loc: RANGE, at: range, stand, obj: *r });
         }
     } else {
-        return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH });
+        return Some(Do::WithdrawN { obj: FOOD[0].0, n: w.inv.count(FOOD[0].0) + 3, booth: BOOTH });
     }
     // 3. a small deficit: rest
     if target - hp <= REST_MAX { return Some(rest(target)); }
@@ -375,7 +378,7 @@ mod tests {
         assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "1 hp: rest to the cows' floor only");
         w.stats.insert(3, (30500, 3));
         w.bank.slots = vec![Some((333, 5))];
-        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Withdraw { obj: 333, .. })), "trout in the bank");
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::WithdrawN { obj: 333, n: 3, .. })), "trout in the bank");
         w.inv.slots[0] = Some((333, 1));
         assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::OpHeld { obj: 333, .. })), "carried: eat");
         assert!(!matches!(gate(&w, &walk, Some(&n), &[333]), Some(Do::OpHeld { .. })), "the quest's own food is not eaten");
@@ -395,7 +398,7 @@ mod tests {
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
         w.me.pos = Some((3222, 3218, 0));
-        assert!(matches!(supply(&w, &n), Some(Do::Withdraw { .. })), "look in the bank first");
+        assert!(matches!(supply(&w, &n), Some(Do::WithdrawN { .. })), "look in the bank first");
         w.bank_seen = true;
         assert!(matches!(supply(&w, &n), Some(Do::Kill { npc: COW, .. })), "empty bank: beef from the cows");
         w.inv.slots[0] = Some((RAW_BEEF, 1));
