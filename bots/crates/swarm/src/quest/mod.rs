@@ -278,10 +278,12 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// this main interface opens (added for hunt: the pirate message scroll, 1136)
     MainIf(u16),
     /// hitpoints back to at least this (quest::survive's gate)
-    HpAtLeast(u8) }
+    HpAtLeast(u8),
+    /// no npc of this type within r of (x, z): it wandered off (added for squire: Sir Vyvin away from his cupboard)
+    NpcGone(u16, i32, i32, i32) }
 impl Done {
     pub fn cond(self) -> Cond {
-        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n) }
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r) }
     }
 }
 
