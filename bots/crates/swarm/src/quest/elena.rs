@@ -412,8 +412,9 @@ mod tests {
         assert!(matches!(step(6, &at(2580, 3330, 0, &[])), Do::TakeAt { obj: BUCKET, .. }));
         // the dig wants the rope first, then the spade
         assert!(matches!(step(5, &at(2580, 3330, 0, &[])), Do::Talk { npc: super::super::prince::NED, .. }));
-        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1)])), Do::TakeAt { obj: SPADE, .. }));
-        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (SPADE, 1)])), Do::UseOnLocAt { obj: SPADE, .. }));
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1)])), Do::TakeAt { obj: PICTURE, .. }), "the picture before going down");
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (PICTURE, 1)])), Do::TakeAt { obj: SPADE, .. }));
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (PICTURE, 1), (SPADE, 1)])), Do::UseOnLocAt { obj: SPADE, .. }));
         // in the sewer: the rope on the grill, then Edmond
         assert!(matches!(step(7, &at(2540, 9720, 0, &[(ROPE, 1)])), Do::UseOnLocAt { obj: ROPE, loc: SEWER_PIPE, .. }));
         assert!(matches!(step(9, &at(2540, 9720, 0, &[])), Do::Talk { npc: EDMOND, at: AT_EDMOND_SEWER, .. }));

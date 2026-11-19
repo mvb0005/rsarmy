@@ -98,6 +98,10 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // test account at hp 12 and a 35-hp one both died there (qdemon3). Flee to Varrock square.
         // 15, not 10: 22 deaths at the circle (Zed, Kit, Ivo, Ned, Gus, …, 2026-11-19)
         ("demon", 3) => Some(Need { food: 15, safe: (0, 3213, 3428), pocket: |_| false }),
+        // Plague City: no fights, but Ardougne is far from everything the quest sends us for (Ned's rope in Draynor, the
+        // cure's bar in Port Sarim, its pestle in Taverley, the snape grass by Falador): "Lumbridge → Edmond: exposed 375
+        // > 330" for a 38-hp Steel without food; 6 pieces (18 heal) route it. Not inside the city's pockets.
+        ("elena", 0..=21) => Some(Need { food: 6, safe: (0, 2568, 3334), pocket: super::elena::in_pocket }),
         // Prince Ali Rescue: Joe (stage 3) and the cell door (stage 5) are in Draynor jail, whose jail guards (917,
         // level 26, max 3, aggressive, wander 11) killed Steels there 56 times by 2026-11-19 (each death lost the beers
         // and coins, then a livelock at the bartender). Food for the tick-eater; flee to Draynor bank. In the cell no
