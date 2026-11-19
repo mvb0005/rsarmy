@@ -222,6 +222,8 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     reached(name);
     crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(give, 1)], w, out, sh, ctl);
 }
+/// the Buyer's last frame in a trade window
+static LAST_WINDOW: Mutex<Option<Instant>> = Mutex::new(None);
 static WIELD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// diagnostics for a supply trade window that sits open (5 in a row closed by the 20 s watchdog with both sides idle,
@@ -293,13 +295,17 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
             if at_spot && (!exec.busy() || in_coin_trade) { crate::desk::partner_tick(name, &t, &cout, &vec![(COINS, 0)], w, out, sh, coin); return; }
         }
     } else if crate::desk::in_line(sh, &cout, name) && !crate::army::in_trade(w) { crate::desk::leave(sh, &cout, name); }
-    let trading = crate::army::in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    // (3 s after any trade window, ours or not: a declined window closes a tick before the offered ware comes back, and
+    // that one think read "nothing left to give", dropped the delivery and walked to Zeke's for another, 5 min, 2026-11-19)
+    if crate::army::in_trade(w) { *LAST_WINDOW.lock().unwrap() = Some(Instant::now()); }
+    let after_window = LAST_WINDOW.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    let trading = crate::army::in_trade(w) || after_window || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     // a delivery under way: where its orderer is now
     // nothing left to give this orderer (it's ours no more, or the order changed): drop the delivery
     let d = {
         let mut b = BOOK.lock().unwrap();
         let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some()));
-        if !ok && !crate::army::in_trade(w) { b.deliver = None; }
+        if !ok && !trading { b.deliver = None; }
         b.deliver.clone()
     };
     if let (Some(d), Some((x, z, lv))) = (d, w.pos()) {
