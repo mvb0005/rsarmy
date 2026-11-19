@@ -166,7 +166,9 @@ pub fn keep(stage: usize) -> &'static [u16] {
 pub fn keep_for(stage: usize, w: &World) -> &'static [u16] {
     // what the tombstone lets through (waterfall_can_enter_glarials_tomb: no runes, weapons, armour, arrows, wool…)
     const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY];
-    let needs_tomb = (4..8).contains(&stage) && !in_tomb(w) && !in_dungeon(w) && (!w.has(AMULET) && w.worn.count(AMULET) == 0 || !w.has(URN));
+    // inside the tomb too: with stage 4's list the take-banked-items-back rule walked qpt2 out of the tomb to fetch its
+    // runes from Draynor before it had opened the chest (live)
+    let needs_tomb = (4..8).contains(&stage) && !in_dungeon(w) && (!w.has(AMULET) && w.worn.count(AMULET) == 0 || !w.has(URN));
     if needs_tomb { TOMB_KEEP } else { keep(stage) }
 }
 
@@ -384,9 +386,12 @@ mod tests {
         // both in hand: the runes are for the pillars
         let w = at(3229, 3219, 0, &[(COINS, 500), (AMULET, 1), (URN, 1), (AIR, 6)]);
         assert!(keep_for(4, &w).contains(&AIR));
-        // inside the tomb: as before
+        // inside the tomb before the urn: still no runes (qpt2 walked out to the bank for them)
         let w = at(2540, 9811, 0, &[(AMULET, 1)]);
-        assert_eq!(keep_for(4, &w), keep(4));
+        assert!(!keep_for(4, &w).contains(&AIR));
+        // in the dungeon: stage 4's list (the pillars)
+        let w = at(2575, 9870, 0, &[(AMULET, 1)]);
+        assert_eq!(keep_for(5, &w), keep(5));
     }
 
     #[test]
