@@ -169,7 +169,10 @@ pub fn keep(stage: usize) -> &'static [u16] {
 /// with the pillar runes held, 2026-11-18)
 pub fn keep_for(stage: usize, w: &World) -> &'static [u16] {
     // what the tombstone lets through (waterfall_can_enter_glarials_tomb: no runes, weapons, armour, arrows, wool…)
-    const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY];
+    // + Golrie's key: a stage-5+ bot that lost the amulet/urn and the pebble goes back for a new pebble (Golrie re-issues
+    // it whenever none is held), and without the key on this list the bank-first rule banked it straight after the crate
+    // gave it: Ula Steel searched Golrie's crate ("and find a large key") for 120 min (2026-11-19). Keys aren't refused.
+    const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY, GOLRIE_KEY];
     // inside the tomb too: with stage 4's list the take-banked-items-back rule walked qpt2 out of the tomb to fetch its
     // runes from Draynor before it had opened the chest (live)
     if needs_tomb(stage, w) { TOMB_KEEP } else { keep(stage) }
@@ -339,6 +342,15 @@ mod tests {
         for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
         w.me.pos = Some((x, z, level));
         w
+    }
+
+    #[test]
+    fn stage5_back_for_the_pebble_keeps_golries_key() {
+        // stage 5, no amulet/urn/pebble, at Golrie's crate holding the key it just found: the key must survive the
+        // bank-first rule (Ula Steel searched the crate for 120 min while the key went to the bank each time)
+        let w = at(2548, 9566, 0, &[(COINS, 500), (GOLRIE_KEY, 1)]);
+        assert!(keep_for(5, &w).contains(&GOLRIE_KEY));
+        assert!(matches!(step(5, &w), Do::UseOnLocAt { loc: GOLRIE_GATE, .. }), "key held: on to Golrie's gate, not the crate again");
     }
 
     #[test]
