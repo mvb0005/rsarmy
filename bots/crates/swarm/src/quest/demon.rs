@@ -125,10 +125,12 @@ fn keys(w: &World) -> Do {
     // Traiborn counts on the server and takes what we carry one by one: 25 bones + coins, bucket and two keys is 29 slots,
     // so a full inventory hands over what it has, then the next load (at most two trips; one at a time took ~25 round
     // trips after a lost key reset his count to 25 again)
-    // what he still wants: the journal says "Traiborn needs N more bones" once the hunt is on (sub(28, %demonstart),
-    // demon_journal.rs2); before the first bones talk it's the full 25. Hand in as soon as we hold that many, never
-    // collect past it (qdemon3 handed 11, walked back to the chickens holding 13 and collected toward 25 again)
-    let remaining = super::journal_number(w, "traiborn needs").unwrap_or(BONES_NEEDED).max(1);
+    // what he still wants (28 - %demonstart, a varp we don't see): the journal's "Traiborn needs N more bones" where a
+    // content build has it (demon_journal.rs2 comments it out in ours), else 25 less what we handed him this session.
+    // Hand in as soon as we hold that many, never collect past it (qdemon3 handed 11, walked back to the chickens
+    // holding 13 and collected toward 25 again)
+    let remaining = super::journal_number(w, "traiborn needs")
+        .unwrap_or_else(|| BONES_NEEDED.saturating_sub(w.traiborn_given)).max(1);
     let bones = w.inv.count(BONES);
     let hand_in = bones >= remaining || (bones > 0 && w.free_slots() == 0);
     if !hand_in {
@@ -184,6 +186,10 @@ mod tests {
         assert!(matches!(step(2, &with_journal(&four, "Traiborn needs 5 more bones.")), Do::Kill { npc: CHICKEN, .. }));
         // no count in the journal yet: the full 25
         assert!(matches!(step(2, &with_journal(&five, "")), Do::Kill { npc: CHICKEN, .. }));
+        // our content's journal has no count: 20 handed this session, 5 in hand → hand in
+        let mut w = with_journal(&five, "");
+        w.traiborn_given = 20;
+        assert!(matches!(step(2, &w), Do::Talk { npc: TRAIBORN, .. }));
     }
 
     #[test]
