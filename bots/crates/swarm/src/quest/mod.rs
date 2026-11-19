@@ -282,10 +282,12 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// this main interface opens (added for hunt: the pirate message scroll, 1136)
     MainIf(u16),
     /// hitpoints back to at least this (quest::survive's gate)
-    HpAtLeast(u8) }
+    HpAtLeast(u8),
+    /// no npc of this type within r of (x, z): it wandered off (added for squire: Sir Vyvin away from his cupboard)
+    NpcGone(u16, i32, i32, i32) }
 impl Done {
     pub fn cond(self) -> Cond {
-        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n) }
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r) }
     }
 }
 
@@ -544,7 +546,10 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     };
     run.stage = Some(stage);
     // survival (quest::survive): a stage that tanks monsters gets its food first
-    let surv = survive::need(run.quest.id, stage);
+    let surv = survive::need(run.quest.id, stage)
+        // The Knight's Sword's food is for the ice dungeon: once the blurite (or the sword) is in hand it's done with
+        // (qks1 walked back to the cows holding the finished sword for want of a 10th piece, 2026-11-18)
+        .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
@@ -600,6 +605,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // dungeon, Golrie's room, Glarial's tomb): Sol Steel on the island tried to fetch a banked quest item from Draynor,
     // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
     let pocket = waterfall::in_pocket(w);
+    // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
+    // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
+    const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
+    if extra.iter().any(|o| DROP.contains(o)) {
+        let mut keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !(DROP.contains(o) && extra.contains(o))).collect();
+        keep.sort(); keep.dedup();
+        return Plan::Act(vec![Action::Drop { keep }]);
+    }
     if !extra.is_empty() && !pocket {
         let booth = bank::nearest(w);
         let Some(mut v) = to_booth(run, w, rt, booth) else {
