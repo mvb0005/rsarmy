@@ -275,6 +275,15 @@ const RUNE_LINKS: [[Link; 6]; 3] = {
     l
 };
 
+const PLACED: &str = "You place the rune on the stand.";
+const REPEAT: &str = "You remember putting that type of rune there.";
+/// The rune type to chain next on the pillars (index into RUNES), or None: every held type is proven placed.
+fn rune_type(w: &World) -> Option<usize> {
+    let held: Vec<usize> = (0..RUNES.len()).filter(|i| w.has(RUNES[*i])).collect();
+    let repeats = w.recent.iter().rev().filter(|(_, m)| m == PLACED || m == REPEAT).take_while(|(_, m)| m == REPEAT).count();
+    held.get(repeats / 6).copied()
+}
+
 fn dungeon(w: &World) -> Do {
     let has = |o| w.has(o);
     if !in_dungeon(w) {
@@ -287,7 +296,11 @@ fn dungeon(w: &World) -> Do {
     }
     if in_raised_room(w) { return Do::UseOnLocAt { obj: URN, loc: CHALICE, x: AT_CHALICE.0, z: AT_CHALICE.1, at: (0, AT_CHALICE.0, AT_CHALICE.1 + 1), r: 1, done: Done::Msg("Treasure of Baxtorian") }; }
     if in_puzzle_room(w) {
-        if let Some(i) = RUNES.iter().position(|r| has(*r)) { return Do::Chain(&RUNE_LINKS[i]); }
+        // "held = not placed yet" only holds with exactly 6 of a type: qwf1 came in with 25 air (the take-banked-items-back
+        // rule withdrew every banked air) and re-ran the air chain forever. A placement spends a rune ("You place the
+        // rune on the stand."), a repeat spends nothing ("You remember putting that type of rune there."): each trailing
+        // run of 6 repeats proves one more held type done (we always chain the first type not yet proven)
+        if let Some(i) = rune_type(w) { return Do::Chain(&RUNE_LINKS[i]); }
         return Do::UseOnLocAt { obj: AMULET, loc: STATUE, x: AT_STATUE.0, z: AT_STATUE.1, at: (0, AT_STATUE.0, AT_STATUE.1 - 1), r: 1, done: Done::Msg("ground raises") };
     }
     if !has(BAX_KEY) { return Do::OpLoc { loc: BAX_CRATE, op: 1, at: AT_BAX_CRATE, gets: Some(BAX_KEY) }; }
@@ -375,6 +388,26 @@ mod tests {
         assert!(matches!(step(6, &at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: STATUE, .. }));
         assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
         assert_eq!(step(8, &World::default()), Do::Done);
+    }
+
+    #[test]
+    fn surplus_runes_dont_loop_the_pillars() {
+        // qwf1 live: 25 air in the puzzle room; the air chain ran forever
+        let mut w = at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1), (AIR, 19), (EARTH, 6), (WATER, 6)]);
+        let chain_of = |w: &World| match step(6, w) { Do::Chain(l) => match l[0] { Link::UseOnLoc { obj, .. } => obj, _ => 0 }, d => panic!("{d:?}") };
+        for _ in 0..6 { w.recent.push_back((1, PLACED.into())); }
+        assert_eq!(chain_of(&w), AIR, "airs placed, air still held: run it again (all repeats proves it)");
+        for _ in 0..6 { w.recent.push_back((2, REPEAT.into())); }
+        assert_eq!(chain_of(&w), EARTH, "six repeats: air is done, on to earth");
+        w.inv.slots[4] = None; // earth placed and spent
+        for _ in 0..6 { w.recent.push_back((3, PLACED.into())); }
+        assert_eq!(chain_of(&w), AIR, "a placement breaks the streak: air proven again first");
+        for _ in 0..6 { w.recent.push_back((4, REPEAT.into())); }
+        assert_eq!(chain_of(&w), WATER);
+        w.inv.slots[5] = None;
+        for _ in 0..6 { w.recent.push_back((5, PLACED.into())); }
+        for _ in 0..6 { w.recent.push_back((6, REPEAT.into())); }
+        assert!(matches!(step(6, &w), Do::UseOnLocAt { loc: STATUE, .. }), "only proven air left: the statue");
     }
 
     #[test]
