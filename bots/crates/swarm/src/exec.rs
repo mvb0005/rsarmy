@@ -819,14 +819,20 @@ impl Exec {
                     }
                     Status::Running
                 } else {
-                    // the open bank has none: say so now, not after the timeout (a quest peeking at an unseen bank)
+                    // the open bank has none: done now, not a failure after the timeout. A quest looking in an unseen
+                    // bank (the pickaxe, Rune Mysteries' items) learns it's empty and re-plans (buys, asks the npc).
+                    // last_send only moves on a real click: it used to move every 1.2 s with nothing to click, so the
+                    // 1.8 s "has none" check never came and Pip Steel's look for a pickaxe timed out as a FAIL
+                    // ("bank: withdraw 1265 timed out (open true, bank has 0)", 2026-11-19)
                     if w.bank_seen && w.bank.count(*obj) == 0 && since_send >= Duration::from_millis(1800) {
                         out.close_modal();
-                        return self.fail(format!("bank: no {obj} in the bank"));
+                        return Status::Done;
                     }
                     if since_send >= Duration::from_millis(1200) {
-                        if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV); }
-                        self.st.last_send = Some(now);
+                        if let Some(slot) = w.bank.first_slot(*obj) {
+                            out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV);
+                            self.st.last_send = Some(now);
+                        }
                     }
                     Status::Running
                 }
