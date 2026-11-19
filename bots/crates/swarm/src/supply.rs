@@ -225,12 +225,14 @@ fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
 /// tripwire: the Buyer's ladder wares (inventory + its trade offer) and the desk's completed trades at the last think
 static TRIP_WIRE: Mutex<Option<(u32, u64)>> = Mutex::new(None);
 fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
-    let held: u32 = LADDER.iter().map(|x| w.inv.count(x.obj) + w.trade_mine.count(x.obj)).sum();
+    // (not around a trade window: an offered item shows in both inventory and offer for a frame, a false alarm)
+    if crate::army::in_trade(w) { *TRIP_WIRE.lock().unwrap() = None; return; }
+    let held: u32 = LADDER.iter().map(|x| w.inv.count(x.obj)).sum();
     let done = sh.lock().unwrap().desks.get("supply_out").map(|d| d.done).unwrap_or(0);
     let mut t = TRIP_WIRE.lock().unwrap();
     if let Some((h0, d0)) = *t {
         // fewer wares, and no handout completed since: lost (two mithril scimitars vanished, 2026-11-18/19)
-        if held < h0 && done == d0 {
+        if held < h0 && done == d0 && !w.recent.iter().rev().take(4).any(|(_, m)| m.contains("Accepted trade")) {
             let msgs: Vec<&str> = w.recent.iter().rev().take(6).map(|(_, m)| m.as_str()).collect();
             ev(format!("{name}: SUPPLY LOST a ware ({h0} → {held}) without a handout: exec {}, main_if {:?}, at {:?}, last msgs {:?}", exec.describe(), w.main_if, w.pos(), msgs));
         }
@@ -239,6 +241,9 @@ fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
 }
 
 pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, coin: &mut DeskCtl) {
+    // travel within web walking's danger caps: the RC army's "fast" mode (session default for non-fleet jobs) ignores
+    // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
+    exec.fast = false;
     tripwire(name, w, exec, sh);
     // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
     let cout = crate::fleet::coin_out_desk();
