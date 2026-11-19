@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, LazyLock};
+use std::time::{Duration, Instant};
 
 use crate::army::{Member, Routes, Shared};
 use crate::exec::{Action, Cond, Exec};
@@ -37,15 +38,25 @@ pub const LAW: u16 = 563;
 pub const SHRIMPS: u16 = 315;
 
 const NPC_CHICKEN: u16 = 41;
+const NPC_COW: u16 = 81;
 const NPC_BETTY: u16 = 583;
 const NPC_ZAFF: u16 = 546;
 /// the Falador farm's chicken pen (spawns 3015-3019, 3283-3294; chickens hit 0)
 const CHICKENS: (i32, i32) = (3017, 3289);
 /// Betty's rune shop, Port Sarim (port_sarim.inv magicshop: fire 0, water 1, air 2, earth 3, mind 4)
 const BETTY: (i32, i32) = (3013, 3258);
-/// Zaff's staffs, Varrock (varrock.inv staffshop: staff_of_air in slot 2, 1,500 gp)
+/// the cows beside the pen (3027-3040, 3300-3312; hit 1, 8 hp): more targets for three couriers than 7 chickens
+const COWS: (i32, i32) = (3033, 3306);
+/// Zaff's staffs, Varrock (spawn 3203,3433; zaff.rs2 opens memberstaffshop on a members world: staff_of_air in slot 3).
+/// 1,500 gp at full stock, about +30 a staff sold (shop.rs2 calc_shop_value, haggle 20): ask for a margin
 const ZAFF: (i32, i32) = (3203, 3433);
+const STAFF_SLOT: usize = 3;
 const STAFF_PRICE: u32 = 1500;
+const STAFF_COINS: u32 = 2000;
+/// Zaff stocks 2 staffs and restocks slowly: a courier whose trip there failed trains with bought air runes meanwhile
+const ZAFF_RETRY: Duration = Duration::from_secs(900);
+static ZAFF_TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+const PID_FACE: u16 = 32768;
 
 /// casts per rune batch (user: never too many runes at once)
 pub const RUNE_BATCH: u32 = 100;
@@ -57,18 +68,25 @@ const FLEE_HP: u8 = 4;
 /// Magic the couriers train to: combat 27 at hp 10 (the druids' too-strong line), and Falador Teleport on the way
 pub const MAGIC_GOAL: u8 = 50;
 
-/// A strike spell: (min level, magic-tab component, runes per cast besides air, Betty's slot of each)
-struct Spell { lvl: u8, com: u16, runes: &'static [(u16, u32, usize)] }
+/// A strike spell: (min level, magic-tab component, runes per cast besides air, Betty's slot of each, air per cast)
+struct Spell { lvl: u8, com: u16, runes: &'static [(u16, u32, usize)], air: u32 }
 const SPELLS: &[Spell] = &[
-    Spell { lvl: 13, com: 1158, runes: &[(MIND, 1, 4), (FIRE, 3, 0)] },  // fire strike, 11.5 xp
-    Spell { lvl: 9, com: 1156, runes: &[(MIND, 1, 4), (EARTH, 2, 3)] },  // earth strike, 9.5 xp
-    Spell { lvl: 5, com: 1154, runes: &[(MIND, 1, 4), (WATER, 1, 1)] },  // water strike, 7.5 xp
-    Spell { lvl: 1, com: 1152, runes: &[(MIND, 1, 4)] },                 // wind strike, 5.5 xp
+    Spell { lvl: 13, com: 1158, runes: &[(MIND, 1, 4), (FIRE, 3, 0)], air: 2 },  // fire strike, 11.5 xp
+    Spell { lvl: 9, com: 1156, runes: &[(MIND, 1, 4), (EARTH, 2, 3)], air: 1 },  // earth strike, 9.5 xp
+    Spell { lvl: 5, com: 1154, runes: &[(MIND, 1, 4), (WATER, 1, 1)], air: 1 },  // water strike, 7.5 xp
+    Spell { lvl: 1, com: 1152, runes: &[(MIND, 1, 4)], air: 1 },                 // wind strike, 5.5 xp
 ];
+const AIR_SLOT: usize = 2;
 fn spell(lvl: u8) -> &'static Spell { SPELLS.iter().find(|s| lvl >= s.lvl).unwrap_or(&SPELLS[SPELLS.len() - 1]) }
-fn casts(w: &World, sp: &Spell) -> u32 { sp.runes.iter().map(|(o, n, _)| w.inv.count(*o) / n).min().unwrap_or(0) }
-/// what a batch costs at Betty's (her price is the obj cost: air/water/earth/fire 4, mind 3)
-fn batch_price(sp: &Spell) -> u32 { sp.runes.iter().map(|(o, n, _)| RUNE_BATCH * n * if *o == MIND { 3 } else { 4 }).sum() }
+/// the runes a cast takes: the spell's own, and its air unless the staff of air is wielded
+fn needs(sp: &Spell, staff: bool) -> Vec<(u16, u32, usize)> {
+    let mut v = sp.runes.to_vec();
+    if !staff { v.push((AIR, sp.air, AIR_SLOT)); }
+    v
+}
+fn casts(w: &World, need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| w.inv.count(*o) / n).min().unwrap_or(0) }
+/// what a batch costs at Betty's (her price is the obj cost: air/water/earth/fire 4, mind 3), plus a little for drift
+fn batch_price(need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n, _)| RUNE_BATCH * n * if *o == MIND { 3 } else { 4 }).sum::<u32>() * 11 / 10 }
 
 /// what the courier is doing, for the status JSON (fleet.status → "carriers")
 #[derive(Clone, Default, serde::Serialize)]
@@ -95,26 +113,32 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
         note(m, w, "escape: low hp, no food", 0);
         let (l, x, z) = survive::refuge(w, None);
         if w.dist(x, z) > 3 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
-        return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 300 }]);
+        return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 400 }]);
     }
     if w.inv.slots.iter().flatten().any(|(o, _)| !keep().contains(o)) { return Some(vec![Action::Drop { keep: keep() }]); }
     if w.level(STAT_MAGIC) < MAGIC_GOAL { return train(m, w, rt, sh); }
     // trained: law farming and deliveries come next (docs/COURIER.md build order 2-3); hold at the bank meanwhile
+    // (a Wait that times out counts as a failure and 12 relog: WalkNear is done at once when we're there)
     note(m, w, "trained: waiting for the law-farm phase", 0);
     let (l, x, z) = survive::refuge(w, None);
-    Some(if w.dist(x, z) > 3 { vec![Action::Travel(Goal::near(l, x, z, 3))] } else { vec![Action::Wait { until: Cond::Msg("never"), timeout: 60 }] })
+    Some(if w.dist(x, z) > 3 { vec![Action::Travel(Goal::near(l, x, z, 3))] } else { vec![Action::WalkNear(x, z, 3)] })
 }
 
 /// Magic training: staff, food, a rune batch, then strike the chickens one cast at a time.
 fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    // the staff of air: wielded, else bought at Zaff's with treasury coins
-    if w.worn.count(STAFF_OF_AIR) == 0 {
-        if w.has(STAFF_OF_AIR) { note(m, w, "wielding the staff", 0); return Some(vec![Action::Wield { obj: STAFF_OF_AIR, until: Cond::Worn(STAFF_OF_AIR), timeout: 10 }]); }
-        if w.inv.count(COINS) < STAFF_PRICE { note(m, w, "coins for a staff of air", 0); return crate::fleet::want_coins(m, w, rt, sh, STAFF_PRICE + 50); }
-        note(m, w, "buying a staff of air (Zaff)", 0);
-        let v = crate::fleet::go(rt, w, ZAFF, &[], 3)?;
-        if !v.is_empty() { return Some(v); }
-        return Some(vec![Action::Shop { npc: NPC_ZAFF, sell: vec![], buy: Some((STAFF_OF_AIR, 2)), until: Cond::Has(STAFF_OF_AIR), timeout: 60 }]);
+    // the staff of air: wielded, else bought at Zaff's with treasury coins (sold out or failed: air runes meanwhile)
+    let staff = w.worn.count(STAFF_OF_AIR) > 0;
+    let tried = ZAFF_TRIED.lock().unwrap().get(&m.name).is_some_and(|t| t.elapsed() < ZAFF_RETRY);
+    if !staff && w.has(STAFF_OF_AIR) { note(m, w, "wielding the staff", 0); return Some(vec![Action::Wield { obj: STAFF_OF_AIR, until: Cond::Worn(STAFF_OF_AIR), timeout: 10 }]); }
+    if !staff && !tried {
+        if w.inv.count(COINS) < STAFF_PRICE + 200 { note(m, w, "coins for a staff of air", 0); if let Some(v) = crate::fleet::want_coins(m, w, rt, sh, STAFF_COINS) { return Some(v); } }
+        else {
+            note(m, w, "buying a staff of air (Zaff)", 0);
+            let v = crate::fleet::go(rt, w, ZAFF, &[], 3)?;
+            if !v.is_empty() { return Some(v); }
+            ZAFF_TRIED.lock().unwrap().insert(m.name.clone(), Instant::now());
+            return Some(vec![Action::Shop { npc: NPC_ZAFF, sell: vec![], buy: Some((STAFF_OF_AIR, STAFF_SLOT)), until: Cond::Has(STAFF_OF_AIR), timeout: 60 }]);
+        }
     }
     // food: never cast without it. The cooks drop their cooked shrimps at the Rimmington range: pick some up
     let food = survive::food_count(w);
@@ -127,30 +151,35 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
             .map(|(p, _)| *p).min_by_key(|(x, z)| w.dist(*x, *z));
         return Some(match shrimp {
             Some((x, z)) => vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }],
-            None => vec![Action::Wait { until: Cond::ObjNear(SHRIMPS, 6), timeout: 30 }],
+            None => vec![Action::WalkNear(wait.0, wait.1, 2)],
         });
     }
     let sp = spell(w.level(STAT_MAGIC));
-    let left = casts(w, sp);
+    let need = needs(sp, staff);
+    let left = casts(w, &need);
     // a rune batch, only when the last is spent (user: never too many runes at once)
     if left == 0 {
-        let price = batch_price(sp);
+        let price = batch_price(&need);
         if w.inv.count(COINS) < price { note(m, w, "coins for a rune batch", 0); return crate::fleet::want_coins(m, w, rt, sh, price + 20); }
         note(m, w, "buying a rune batch (Betty)", 0);
         let v = crate::fleet::go(rt, w, BETTY, &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        return Some(sp.runes.iter().map(|(o, n, slot)| Action::Shop { npc: NPC_BETTY, sell: vec![], buy: Some((*o, *slot)),
+        return Some(need.iter().map(|(o, n, slot)| Action::Shop { npc: NPC_BETTY, sell: vec![], buy: Some((*o, *slot)),
             until: Cond::AtLeast(*o, RUNE_BATCH * n), timeout: 120 }).collect());
     }
-    // cast: the nearest chicken in the pen, one cast per action (done when a mind rune is used)
-    note(m, w, &format!("training magic (spell {})", sp.com), left);
+    // cast, one per action (done when a mind rune is used): whatever is fighting us first, else the nearest chicken or
+    // cow nobody else is fighting (an npc facing another player is theirs: single combat; 0xffff faces nobody)
+    note(m, w, &format!("training magic (spell {}{})", sp.com, if staff { "" } else { ", no staff" }), left);
     let v = crate::fleet::go(rt, w, CHICKENS, &[], 5)?;
     if !v.is_empty() { return Some(v); }
     let me = w.pos().map(|p| (p.0, p.1)).unwrap_or(CHICKENS);
-    let Some(c) = w.npcs.list.iter().filter(|n| n.ntype == NPC_CHICKEN && (n.x - CHICKENS.0).abs().max((n.z - CHICKENS.1).abs()) <= 8)
-        .min_by_key(|n| ((n.x - me.0).abs().max((n.z - me.1).abs()), n.nid)) else {
-        return Some(vec![Action::Wait { until: Cond::Msg("never"), timeout: 5 }]);
-    };
+    let mine = w.pid.map(|p| p.wrapping_add(PID_FACE));
+    let near = |n: &&rs_proto::npc::Npc, c: (i32, i32)| (n.x - c.0).abs().max((n.z - c.1).abs()) <= 8;
+    let target = |n: &&rs_proto::npc::Npc| (n.ntype == NPC_CHICKEN && near(n, CHICKENS)) || (n.ntype == NPC_COW && near(n, COWS));
+    let pick = w.npcs.list.iter().filter(target).find(|n| Some(n.face) == mine)
+        .or_else(|| w.npcs.list.iter().filter(target).filter(|n| n.face == 0xffff || n.face < PID_FACE || Some(n.face) == mine)
+            .min_by_key(|n| ((n.x - me.0).abs().max((n.z - me.1).abs()), n.nid)));
+    let Some(c) = pick else { return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]) };
     Some(vec![Action::CastOnNpc { spell: sp.com, nid: c.nid, until: Cond::CountBelow(MIND, w.inv.count(MIND)), timeout: 15 }])
 }
 
@@ -188,7 +217,8 @@ mod tests {
     #[test]
     fn a_batch_is_small() {
         // fire strike: 100 mind (300 gp) + 300 fire (1,200 gp)
-        assert_eq!(batch_price(spell(13)), 1500);
-        assert!(SPELLS.iter().all(|s| s.runes.iter().all(|(_, n, _)| RUNE_BATCH * n <= 300)));
+        assert_eq!(batch_price(&needs(spell(13), true)), 1650);
+        assert_eq!(batch_price(&needs(spell(13), false)), 2530);
+        assert!(SPELLS.iter().all(|s| needs(s, false).iter().all(|(_, n, _)| RUNE_BATCH * n <= 300)));
     }
 }

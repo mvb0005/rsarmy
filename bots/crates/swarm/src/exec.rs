@@ -685,10 +685,19 @@ impl Exec {
             Action::CastOnNpc { spell, nid, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { return self.fail(format!("cast {spell} on npc #{nid}: gone or timed out")); }
-                // "You do not have enough ... to cast this spell" / "You need a magic level": no point resending
-                else if w.msg_since(self.st.msg0, "to cast this spell") || w.msg_since(self.st.msg0, "magic level") { return self.fail(format!("cast {spell}: refused (runes or level)")); }
+                // "You do not have enough ... Runes to cast this spell" (magic.rs2) or a level refusal: no point resending
+                else if w.msg_since(self.st.msg0, "to cast this spell") { return self.fail(format!("cast {spell}: refused (runes or level)")); }
+                // single combat: someone else's npc, or something else is fighting us. Fail now; the planner re-picks
+                // (it prefers the npc facing us)
+                else if w.msg_since(self.st.msg0, "Someone else is fighting that") || w.msg_since(self.st.msg0, "already under attack") || w.msg_since(self.st.msg0, "I can't reach that") {
+                    return self.fail(format!("cast {spell} on npc #{nid}: taken or unreachable"));
+                }
                 else {
-                    if since_send >= Duration::from_secs(3) { out.op_npc_t(*nid, *spell); self.st.last_send = Some(now); }
+                    if since_send >= Duration::from_secs(3) {
+                        // a level-up box (or any modal) would swallow the cast: clear it first
+                        if w.chat.is_some() || w.main_if.is_some() { out.resume(); out.close_modal(); }
+                        out.op_npc_t(*nid, *spell); self.st.last_send = Some(now);
+                    }
                     Status::Running
                 }
             }
