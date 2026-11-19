@@ -72,6 +72,10 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // Waterfall: Glarial's tomb is entered without weapons or armour (skeletons), the dungeon has fire giants (11 max,
         // every 5 ticks). Stage 3 = before the tomb, 4 = in it / on the way, 5-7 = the dungeon.
         ("waterfall", 3..=7) => Some(Need { food: 10, safe: (0, super::waterfall::FAIL.0, super::waterfall::FAIL.1), pocket: super::waterfall::in_pocket }),
+        // The Knight's Sword: the blurite rocks in the ice dungeon under Thurgo's cliff are exposed 459 (ice giants and
+        // warriors); web walking's sturdy budget 330·(hp + heal)/hp lets a 35-hp Steel in from ~16 heal carried (`webwalk
+        // route 0,3001,3144 0,3050,9566,1 --hp 35 --combat 30 --food 18` routes, 9 doesn't). 6 pieces: 18 as cooked meat.
+        ("squire", 6) => Some(Need { food: 6, safe: (0, super::squire::AT_THURGO.1, super::squire::AT_THURGO.2), pocket: super::squire::in_ice_dungeon }),
         _ => None,
     }
 }

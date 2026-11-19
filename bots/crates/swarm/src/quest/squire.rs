@@ -171,6 +171,9 @@ pub fn wants(w: &World) -> Option<(u16, u32)> {
     (have < 2).then(|| (IRON_BAR, 2 - have))
 }
 
+/// under Thurgo's cliff (the blurite rocks' dungeon): no food trip from in here (quest::survive pocket)
+pub fn in_ice_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, _)| (2990..=3080).contains(&x) && (9540..=9600).contains(&z)) }
+
 fn talk(npc: u16, at: (u8, i32, i32), choices: &'static [&'static str]) -> Do { Do::Talk { npc, at, choices } }
 
 fn step(stage: usize, w: &World) -> Do {
