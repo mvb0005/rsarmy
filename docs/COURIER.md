@@ -66,6 +66,14 @@ Rimmington range: it never casts under 3 pieces and carries 5. The tick-eater ru
 ≤ 4 hp it escapes to the nearest bank. `Action::CastOnNpc` sends OPNPCT (npc slot + spell component, e.g.
 `magic:wind_strike` 1152), one cast per action. Shops now buy 10/5/1 toward an `AtLeast` target.
 
+**Rune supply is the limit, not cast speed (measured 2026-11-18).** Betty stocks 1,000 of each rune and restocks 1 per
+10 ticks (600 an hour), and every strike takes a mind rune. So one shop feeds about 600 casts an hour between all the
+couriers. Three of them drained her fire and mind by Magic 25 (825 "out of stock" fails). The couriers now use two
+shops, Betty and Aubury in Varrock (same slots, priced 1×–6× instead of 0.1×–5.1×). A courier left short at a shop
+marks those runes there for 10 minutes. It casts any partial batch it holds first, then the best strike some shop can
+still sell a full batch of, bought at the nearest such shop. More supply, if needed later: mind runes from the RC army
+(the Mind altar), or the Magic Guild shop (Magic 66).
+
 ## Build order
 1. `Action::CastOnNpc` + magic training for the courier (gates 3–5 apply).
 2. `courier.rs`: shipments, the cycle, gates 1–4, the status JSON (`fleet.courier`: shipment, load, leg, ETA, refusals).

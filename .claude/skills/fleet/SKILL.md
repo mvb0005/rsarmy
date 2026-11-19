@@ -190,8 +190,14 @@ Design: docs/COURIER.md. Code: bots/crates/swarm/src/courier.rs. ADR in docs/DEC
 - Phase 1 trains Magic to 50: strike spells (`Action::CastOnNpc`, OPNPCT, one cast per action) on the Falador-farm
   chickens (npc 41, hit 0) and cows. The staff of air comes from Zaff (memberstaffshop **slot 3**). Zaff stocks 2,
   so a sold-out courier buys air runes for 15 min. Food is the cooks' dropped shrimps at the Rimmington range.
-- Betty's runes cost ~1 gp at full stock and up to 5.1× cost as her stock drains (default shop params). Batches are
-  budgeted at the cap, and coins come from the treasury in 4-batch lumps.
+- Runes come from two shops, Betty (Port Sarim, 0.1×–5.1× cost) and Aubury (Varrock, 1×–6×). Batches are budgeted at
+  the cap, and coins come from the treasury in 4-batch lumps. Each shop restocks only 600 runes an hour, and every strike
+  takes a mind rune. So `FAIL shop at npc 583/553: out of stock` is expected: the courier marks that rune short there for
+  10 min (courier.rs `SHORT`), casts what it holds, then buys elsewhere. Every courier at "rune shops sold out" means
+  supply is the limit (docs/COURIER.md).
+- A courier frozen in one state with no log lines: look for a lock held across a second `lock()` of the same static.
+  The crate is Rust 2021, where an `if let X = M.lock()…` guard lives to the end of the block (the BOUGHT deadlock,
+  2026-11-18). A hot reload then restarts those sessions fresh ("not ready").
 - A hot reload resets the per-courier Zaff memory, so a staffless courier walks to Zaff once more.
 - `Job::Courier` is a different role: the RC bank pipeline's note carrier.
 
