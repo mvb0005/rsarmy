@@ -97,9 +97,15 @@ fn step(stage: usize, w: &World) -> Do {
             if w.dist(AT_DELRITH.1, AT_DELRITH.2) > WIZARD_R + 2 || w.pos().is_some_and(|p| p.2 != AT_DELRITH.0) {
                 return Do::Travel { at: AT_DELRITH, r: 4 };
             }
-            if let Some(wiz) = DARK_WIZARDS.iter().copied().find(|t| w.npcs.list.iter().any(|n| n.ntype == *t
+            // only the wizards on us (facing us): clearing every wizard in the circle while they respawn every 100 ticks
+            // ate 15 food without ever reaching Delrith (qdth1, 2026-11-19); single combat only blocks Delrith while one
+            // is actually attacking us
+            let on_us = |n: &rs_proto::npc::Npc| w.pid.is_some_and(|p| n.face == p.wrapping_add(super::survive::FACE_PLAYER));
+            if let Some(wiz) = DARK_WIZARDS.iter().copied().find(|t| w.npcs.list.iter().any(|n| n.ntype == *t && on_us(n)
                 && (n.x - AT_DELRITH.1).abs().max((n.z - AT_DELRITH.2).abs()) <= WIZARD_R)) {
-                return Do::Clear { npc: wiz, at: AT_DELRITH, r: WIZARD_R };
+                // auto-retaliate fights the one on us; Clear would chase every wizard of that type in the circle
+                let _ = wiz;
+                return Do::Wait { done: Done::HpAtLeast(u8::MAX), timeout: 6 };
             }
             Do::Fight { npc: DELRITH, at: AT_DELRITH, choices: &["Carlem Aber Camerinthum Purchai Gabindo"] }
         }
@@ -195,9 +201,12 @@ mod tests {
         w.me.pos = Some((3222, 3218, 0));
         assert!(matches!(step(3, &w), Do::Travel { .. }), "walk to the circle as its own step");
         w.me.pos = Some((3229, 3366, 0));
+        w.pid = Some(9);
         let wiz = rs_proto::npc::Npc { nid: 1, ntype: 174, x: 3226, z: 3364, anim: 0xffff, anim_n: 0, face: 0xffff };
         w.npcs.list.push(wiz);
-        assert!(matches!(step(3, &w), Do::Clear { npc: 174, .. }), "the wizards first");
+        assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }), "a wizard not on us: straight to Delrith");
+        w.npcs.list[0].face = 9 + super::super::survive::FACE_PLAYER;
+        assert!(matches!(step(3, &w), Do::Wait { .. }), "a wizard on us: fight it back (auto-retaliate), not Delrith");
         w.npcs.list.clear();
         assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }));
     }

@@ -40,6 +40,8 @@ pub const RAW: &[(u16, u16)] = &[(2132, 2142) /* raw beef */, (2138, 2140) /* ra
 const RAW_BEEF: u16 = 2132;
 /// under attack at half hp with this few pieces left: flee (Eater::tick)
 pub const LOW_FOOD: u32 = 2;
+/// after a Flee, this many ticks of walking out before another (eating goes on meanwhile)
+const FLEE_HOLD: u64 = 50;
 /// Hetty's range in Rimmington (a plain `range`: the Lumbridge kitchen's cooksquestrange silently refuses anyone
 /// who hasn't finished Cook's Assistant, quest_cook.rs2 [oplocu,cooksquestrange]). 2x1 at rotation 2: approach from the west
 const RANGE: u16 = 2728;
@@ -231,6 +233,9 @@ pub struct Eater {
     last_hp: Option<u8>,
     /// the last frame our hp dropped (any source: magic from range, poison, an attacker we don't know)
     last_hit: Option<u64>,
+    /// the frame we last said Flee: the caller starts the walk out once; re-saying it every frame restarted that walk
+    /// each frame, so the bot never left (qdth1 stood at the circle "travel (0 s)" ×89 down to hp 8, 2026-11-19)
+    fled: Option<u64>,
     /// attacker nid → predicted tick of its next hit
     next_hit: HashMap<u16, u64>,
     ate: Option<u64>,
@@ -286,15 +291,18 @@ impl Eater {
         // nearly out of food at half hp under attack: leave now, with the last pieces to eat on the way out. Fleeing only at
         // zero food left Steels walking out of the ice dungeon at hp 2-6 with the warriors chasing (Ora, Bo, Wyn: 7 deaths)
         // and dying at Delrith's circle among five wizards (22 deaths, 2026-11-19)
-        if !atk.is_empty() && food_count(w) <= LOW_FOOD && (hp as u32) * 2 <= w.base_level(3) as u32 && all_max > 0 {
+        let fleeing = self.fled.is_some_and(|t| now <= t + FLEE_HOLD);
+        if !fleeing && !atk.is_empty() && food_count(w) <= LOW_FOOD && (hp as u32) * 2 <= w.base_level(3) as u32 && all_max > 0 {
             let why = format!("{} food left at hp {hp} with {} attacker(s), max {all_max}: leaving while it can still eat", food_count(w), atk.len());
             self.flee_reason = Some(why.clone());
+            self.fled = Some(now);
             return Tick::Flee(why);
         }
         // no food and a max hit could kill: leave now (not on the hit tick: walking away takes ticks)
-        if food.is_none() && danger(all_max) && !atk.is_empty() {
+        if !fleeing && food.is_none() && danger(all_max) && !atk.is_empty() {
             let why = format!("out of food at hp {hp} with {} attacker(s), max {all_max}", atk.len());
             self.flee_reason = Some(why.clone());
+            self.fled = Some(now);
             return Tick::Flee(why);
         }
         // damage we can't predict (a spell's max over the table's melee max, an unknown npc): at half hp or below and hit
@@ -310,9 +318,10 @@ impl Eater {
                 Tick::Ate
             }
             Some(_) => Tick::Idle,
-            None if !atk.is_empty() => {
+            None if !atk.is_empty() && !fleeing => {
                 let why = format!("out of food at hp {hp} with {} attacker(s), max {all_max}", atk.len());
                 self.flee_reason = Some(why.clone());
+                self.fled = Some(now);
                 Tick::Flee(why)
             }
             None => Tick::Idle,
@@ -446,7 +455,12 @@ mod tests {
         };
         let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
         // half hp (19 of 38) with 2 pieces under a giant: leave now, eating on the way, not at 0 food and hp 2
-        assert!(matches!(Eater::default().tick(&with(19, 2), &mut out), Tick::Flee(_)));
+        let mut e = Eater::default();
+        assert!(matches!(e.tick(&with(19, 2), &mut out), Tick::Flee(_)));
+        // once: the next frames walk out (re-fleeing every frame restarted the walk and the bot never left)
+        let mut w = with(19, 2);
+        w.frames = 10;
+        assert!(!matches!(e.tick(&w, &mut out), Tick::Flee(_)), "no second Flee while the walk out runs");
         // plenty of food, or above half hp: stay and fight
         assert!(!matches!(Eater::default().tick(&with(19, 5), &mut out), Tick::Flee(_)));
         assert!(!matches!(Eater::default().tick(&with(25, 2), &mut out), Tick::Flee(_)));
