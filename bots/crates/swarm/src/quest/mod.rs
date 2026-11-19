@@ -536,7 +536,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // not in inventory", Kit Steel ×2, 2026-11-18). Coins and food have their own rules; worn items aren't banked.
     if w.bank_seen && w.free_slots() > 2 {
         let food: Vec<u16> = survive::keep().collect();
-        if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o))
+        let by_spec = fetched_by_spec(run.quest.id);
+        if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o) && !by_spec.contains(o))
             .find(|o| !w.has(*o) && w.worn.count(*o) == 0 && w.bank.count(*o) > 0)
         {
             return act(run, w, rt, &q.title, Do::Withdraw { obj: o, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
@@ -852,6 +853,12 @@ pub fn loc_stages(loc: u16) -> Vec<u16> {
         hunt::BANANA_TREE_FULL => (hunt::BANANA_TREE_FULL..=hunt::BANANA_TREE_FULL + 4).collect(),
         _ => vec![loc],
     }
+}
+
+/// Kept items the quest's own steps withdraw when they need them, so the keep-list fetch leaves them in the bank:
+/// Demon Slayer's bones (Do::MakeRoom banks them to free a key slot; the fetch withdrew them at once, qdemon3)
+fn fetched_by_spec(quest_id: &str) -> &'static [u16] {
+    match quest_id { "demon" => &[demon::BONES], _ => &[] }
 }
 
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
