@@ -47,6 +47,17 @@ const COW: u16 = 81;
 /// the Falador farm cows (~100 tiles from the range)
 const AT_COWS: (u8, i32, i32) = (0, 3027, 3307);
 const BOOTH: (u16, i32, i32) = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+/// the cows north of East Ardougne (maps m41_52: 81 spawns at 2657-2672,3341-3354) and the `range` at 2642,3355 (same
+/// square): the west's kitchen. From Baxtorian Falls the Falador cows were "no safe path" without food (exposed 375 >
+/// 330 for a Steel, qwf1 live 2026-11-18); Ardougne's are 96 ticks, risk 0
+const AT_COWS_ARD: (u8, i32, i32) = (0, 2664, 3348);
+const AT_RANGE_ARD: (u8, i32, i32) = (0, 2642, 3355);
+const STAND_RANGE_ARD: (u8, i32, i32) = (0, 2643, 3355);
+/// (cows, range, its stand tile) nearest the bot, by straight line
+fn kitchen(w: &World) -> ((u8, i32, i32), (u8, i32, i32), (u8, i32, i32)) {
+    let d = |a: (u8, i32, i32)| w.dist(a.1, a.2);
+    if d(AT_COWS_ARD) < d(AT_COWS) { (AT_COWS_ARD, AT_RANGE_ARD, STAND_RANGE_ARD) } else { (AT_COWS, AT_RANGE, STAND_RANGE) }
+}
 pub const FACE_PLAYER: u16 = 32768;
 /// next normal eat accepted this many ticks after one (eat_delay = clock + 2, refused while ≥ clock)
 const EAT_COOLDOWN: u64 = 3;
@@ -91,14 +102,15 @@ pub fn supply(w: &World, n: &Need) -> Option<Do> {
     // cook what we carry once it covers the need (or the pack is full): one range trip, not one per cow
     let raw_count: u32 = RAW.iter().map(|(r, _)| w.inv.count(*r)).sum();
     let raw = RAW.iter().find(|(r, _)| w.has(*r)).map(|(r, _)| *r);
+    let (cows, range, stand) = kitchen(w);
     if let Some(raw) = raw.filter(|_| food_count(w) + raw_count >= n.food || w.free_slots() == 0) {
-        return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: raw });
+        return Some(Do::UseOnLocAll { loc: RANGE, at: range, stand, obj: raw });
     }
     if !w.bank_seen { return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH }); }
     if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
     if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::Withdraw { obj: *r, booth: BOOTH }); }
     // nothing in the bank: beef from the cows (cooked once there's enough)
-    if w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF }); }
+    if w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: cows, drop: RAW_BEEF }); }
     None
 }
 
@@ -160,7 +172,8 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<
         if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
         // raw meat (not the quest's own): cooked on the range, then eaten
         if let Some((r, _)) = RAW.iter().find(|(r, _)| w.has(*r) && !reserved.contains(r)) {
-            return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: *r });
+            let (_, range, stand) = kitchen(w);
+            return Some(Do::UseOnLocAll { loc: RANGE, at: range, stand, obj: *r });
         }
     } else {
         return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH });
@@ -168,7 +181,7 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<
     // 3. a small deficit: rest
     if target - hp <= REST_MAX { return Some(rest(target)); }
     // 4. cows (only if even that fight is safe; else rest first), enough beef for the deficit (3 hp each)
-    let n = Need { food: ((target - hp) as u32).div_ceil(3).min(10), safe: (0, AT_COWS.1, AT_COWS.2), pocket: |_| false };
+    let n = Need { food: ((target - hp) as u32).div_ceil(3).min(10), safe: kitchen(w).0, pocket: |_| false };
     match supply(w, &n) {
         // the cows themselves need a little hp: rest only up to their floor (2 minutes at 1 hp, not 18)
         Some(s) => match floor(w, &s, false) { Some(f) if hp < f => Some(rest(f)), _ => Some(s) },
@@ -285,6 +298,20 @@ mod tests {
         let id = pk.as_deref().and_then(|s| s.lines().find_map(|l| l.strip_suffix("=firegiant").and_then(|k| k.parse::<u16>().ok())));
         if let Some(id) = id { assert_eq!(combat().get(&id), Some(&(11, 5))); }
         assert!(combat().len() > 400);
+    }
+
+    #[test]
+    fn nearest_kitchen() {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.bank_seen = true;
+        let n = Need { food: 6, safe: (0, 0, 0), pocket: |_| false };
+        w.me.pos = Some((2530, 3432, 0)); // Baxtorian Falls
+        assert!(matches!(supply(&w, &n), Some(Do::Kill { at: AT_COWS_ARD, .. })), "the west: Ardougne's cows");
+        w.inv.slots[0] = Some((RAW_BEEF, 1)); for i in 1..6 { w.inv.slots[i] = Some((RAW_BEEF, 1)); }
+        assert!(matches!(supply(&w, &n), Some(Do::UseOnLocAll { at: AT_RANGE_ARD, .. })), "and its range");
+        w.me.pos = Some((3222, 3218, 0)); // Lumbridge
+        assert!(matches!(supply(&w, &n), Some(Do::UseOnLocAll { at: AT_RANGE, .. })), "the east: Rimmington");
     }
 
     #[test]

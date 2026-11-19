@@ -580,7 +580,11 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         if *obj == crate::ids::COINS { continue; }
         if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
     }
-    if !extra.is_empty() {
+    // no bank trips from inside a pocket with no walking way out (Hudon's island, the rock, the ledge, the waterfall
+    // dungeon, Golrie's room, Glarial's tomb): Sol Steel on the island tried to fetch a banked quest item from Draynor,
+    // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
+    let pocket = waterfall::in_pocket(w);
+    if !extra.is_empty() && !pocket {
         let booth = bank::nearest(w);
         let Some(mut v) = to_booth(run, w, rt, booth) else {
             return Plan::Stuck(format!("{}: no way to bank extra quest junk", q.title));
@@ -592,7 +596,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // and the other way: this quest's own items that another quest's bank-first rule banked (a Steel STUCK here does
     // the next quest, which banks them; back here it walked to Prince Ali's cell with the key in the bank: "use 2418:
     // not in inventory", Kit Steel ×2, 2026-11-18). Coins and food have their own rules; worn items aren't banked.
-    if w.bank_seen && w.free_slots() > 2 {
+    if w.bank_seen && w.free_slots() > 2 && !pocket {
         let food: Vec<u16> = survive::keep().collect();
         let by_spec = fetched_by_spec(run.quest.id);
         if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o) && !by_spec.contains(o))
@@ -842,7 +846,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             else { Plan::Act(vec![Action::Wait { until: Cond::Has(obj), timeout: 5 }]) }
         }
         Do::UseOnLocAt { obj, loc, x, z, at, r, done } => {
-            let known = crate::webwalk::graph().and_then(|g| g.loc_goal(loc, at.0, x, z)).is_some();
+            // on Hudon's island the loc's reach isn't walkable (the rock is in the river): the spec's own stand tile, by
+            // the server's pathfinding (go). qwf1 live: "no path from (0, 2512, 3481) to loc0,2512,3468", rope in hand
+            let known = !waterfall::on_island(w) && crate::webwalk::graph().and_then(|g| g.loc_goal(loc, at.0, x, z)).is_some();
             let v = if known { go_loc(run, w, rt, loc, (at.0, x, z), r) } else { go(run, w, rt, at, r) };
             let Some(mut v) = v else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", title)) };
             v.push(Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 });
@@ -1062,6 +1068,9 @@ pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32),
     let here = w.pos()?;
     if here.2 == level && w.dist(x, z) <= r { return Some(vec![]); }
     if run.teleport { return Some(vec![tele(at, r)]); }
+    // Hudon's island (Waterfall) is a raft-only pocket web walking has only 8 tiles of: "no path from (0, 2512, 3481)
+    // to 2512,3479" between two island tiles. The server pathfinds a short click there itself
+    if level == 0 && here.2 == 0 && waterfall::on_island(w) && w.dist(x, z) <= 15 { return Some(vec![Action::WalkNear(x, z, r)]); }
     let _ = rt; // the signature stays: every quest spec's planner arm calls go(run, w, rt, ..)
     // webwalk: any level, doors, stairs, boats; Failed("webwalk: …") holds the bot (the executor reports it)
     Some(vec![Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))])
