@@ -190,7 +190,9 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         // a questing Steel keeps an order (refreshing it) but places none, unless it knows its bank
         if had.is_none() && questing && !w.bank_seen { return; }
         let o = Order { obj: x.obj, owned, at: Instant::now() };
-        let give = gives(&o, |obj| bheld.contains(&obj));
+        // in the trade window our item has left the Buyer's inventory (Live): read the window then, or we stop accepting
+        // and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula: every trade closed without the load, 2026-11-19)
+        let give = gives(&o, |obj| bheld.contains(&obj) || (trading && w.trade_other.count(obj) > 0));
         b.orders.insert(name.to_string(), o);
         if give.is_some() && room { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
         (had != Some(x.obj), give)
@@ -220,7 +222,24 @@ fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
 }
 
 /// The Buyer's think (session loop): serve the desk when anyone's in line, else plan the next buy.
+/// tripwire: the Buyer's ladder wares (inventory + its trade offer) and the desk's completed trades at the last think
+static TRIP_WIRE: Mutex<Option<(u32, u64)>> = Mutex::new(None);
+fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
+    let held: u32 = LADDER.iter().map(|x| w.inv.count(x.obj) + w.trade_mine.count(x.obj)).sum();
+    let done = sh.lock().unwrap().desks.get("supply_out").map(|d| d.done).unwrap_or(0);
+    let mut t = TRIP_WIRE.lock().unwrap();
+    if let Some((h0, d0)) = *t {
+        // fewer wares, and no handout completed since: lost (two mithril scimitars vanished, 2026-11-18/19)
+        if held < h0 && done == d0 {
+            let msgs: Vec<&str> = w.recent.iter().rev().take(6).map(|(_, m)| m.as_str()).collect();
+            ev(format!("{name}: SUPPLY LOST a ware ({h0} → {held}) without a handout: exec {}, main_if {:?}, at {:?}, last msgs {:?}", exec.describe(), w.main_if, w.pos(), msgs));
+        }
+    }
+    *t = Some((held, done));
+}
+
 pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, coin: &mut DeskCtl) {
+    tripwire(name, w, exec, sh);
     // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
     let cout = crate::fleet::coin_out_desk();
     let (target, treasurer) = { let s = sh.lock().unwrap(); (s.fleet.coin_need.get(name).copied(), crate::fleet::treasurer(&s)) };
