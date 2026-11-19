@@ -237,7 +237,13 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     } else if crate::desk::in_line(sh, &cout, name) && !crate::army::in_trade(w) { crate::desk::leave(sh, &cout, name); }
     let trading = crate::army::in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     // a delivery under way: where its orderer is now
-    let d = BOOK.lock().unwrap().deliver.clone();
+    // nothing left to give this orderer (it's ours no more, or the order changed): drop the delivery
+    let d = {
+        let mut b = BOOK.lock().unwrap();
+        let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some()));
+        if !ok && !crate::army::in_trade(w) { b.deliver = None; }
+        b.deliver.clone()
+    };
     if let (Some(d), Some((x, z, lv))) = (d, w.pos()) {
         let tpos = sh.lock().unwrap().live.get(&d.to).filter(|l| l.online).and_then(|l| l.pos);
         match tpos {

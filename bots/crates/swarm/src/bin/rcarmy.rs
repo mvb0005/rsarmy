@@ -920,7 +920,13 @@ async fn main() -> Result<()> {
     let _ = swarm::recovery::SPOTS.set(spots);
     let ep = Endpoint::new(&a.host, a.port, a.web_port, &a.key).await?;
     if a.check { eprintln!("[rcarmy] preflight ok: {} routes, {} approach tiles", routes.len(), appr.len()); return Ok(()); }
-    let roster = load_roster(&a.roster, a.runners);
+    let mut roster = load_roster(&a.roster, a.runners);
+    // the roster file stores the Buyer as "Miner" (supply.rs, for older binaries): restore it from the control file before
+    // any session plans. Planned as a Miner for the first poll after a reload, Flint dropped the mithril scimitar it was
+    // delivering (the miner plan drops everything but pickaxe/talisman/essence/runes/coins, 2026-11-18).
+    if let Some(b) = std::fs::read_to_string(&a.control).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["buyer"].as_str().map(String::from)) {
+        for m in roster.iter_mut() { if m.name == b && !m.retired { m.job = Job::Buyer; } }
+    }
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
     sh.lock().unwrap().save_roster();
     { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
