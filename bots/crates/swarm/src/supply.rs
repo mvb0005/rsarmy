@@ -205,6 +205,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         (had != Some(x.obj), give)
     };
     if new { ev(format!("{name}: SUPPLY order: {} (Attack {att})", x.name)); }
+    stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, buyer holds {bheld:?}, exec {}", exec.describe()));
     // the delivery: the Buyer stands within NEAR (same floor), its turn is ours
     let Some(buyer) = buyer else { return };
     let close = bpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
@@ -218,9 +219,32 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         exec.set(vec![]); // (no close_modal: it closed trade windows as they opened)
         ev(format!("{name}: SUPPLY pausing ({}) for the Buyer's delivery", if questing { "quest" } else { "combat" }));
     }
+    reached(name);
     crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(give, 1)], w, out, sh, ctl);
 }
 static WIELD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+/// diagnostics for a supply trade window that sits open (5 in a row closed by the 20 s watchdog with both sides idle,
+/// 2026-11-19): when the window opened, whether we logged it, and when our desk tick last ran
+static STUCK: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Default::default);
+static REACHED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+fn reached(name: &str) { REACHED.lock().unwrap().insert(name.to_string(), Instant::now()); }
+fn items(i: &rs_proto::inv::Inv) -> Vec<(u16, u32)> { i.slots.iter().flatten().copied().collect() }
+fn stuck_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, extra: impl FnOnce() -> String) {
+    if !crate::army::in_trade(w) { STUCK.lock().unwrap().remove(name); return; }
+    let due = {
+        let mut m = STUCK.lock().unwrap();
+        let e = m.entry(name.to_string()).or_insert((Instant::now(), false));
+        let due = !e.1 && e.0.elapsed() > Duration::from_secs(6);
+        if due { e.1 = true; }
+        due
+    };
+    if !due { return; }
+    let desk = { let s = sh.lock().unwrap(); s.desks.get("supply_out").map(|d| format!("current {:?} load {:?} queue {}", d.current, d.load, d.queue.len())).unwrap_or_default() };
+    let r = REACHED.lock().unwrap().get(name).map(|t| t.elapsed().as_millis());
+    ev(format!("{name}: SUPPLY trade open 6 s: main_if {:?} with {:?}, mine {:?}, other {:?}, desk {desk}, desk tick {r:?} ms ago, {}",
+        w.main_if, w.texts.get(&3417), items(&w.trade_mine), items(&w.trade_other), extra()));
+}
 
 /// what the desk hands this partner: its order, when the Buyer holds one
 fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
@@ -254,6 +278,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
     exec.fast = false;
     tripwire(name, w, exec, sh);
+    stuck_note(name, w, sh, || { let b = BOOK.lock().unwrap(); format!("buyer: deliver {:?}, exec {}", b.deliver.as_ref().map(|d| (&d.to, d.obj, d.serving.map(|t| t.elapsed().as_secs()))), exec.describe()) });
     // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
     let cout = crate::fleet::coin_out_desk();
     let (target, treasurer) = { let s = sh.lock().unwrap(); (s.fleet.coin_need.get(name).copied(), crate::fleet::treasurer(&s)) };
@@ -293,6 +318,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
                 if exec.busy() && !trading && exec.label().starts_with("travel") { exec.set(vec![]); }
                 if !exec.busy() || trading {
                     BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                    reached(name);
                     crate::desk::owner_tick(name, &[&desk_at((x, z))], w, out, sh, ctl, &load_for);
                     return;
                 }
