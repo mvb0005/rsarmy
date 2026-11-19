@@ -337,6 +337,9 @@ pub fn unwielding(name: &str) -> bool {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| matches!(r.last, Some(super::Do::Unwield { .. })))
 }
 
+/// Drafted for quests (resting or not): the eater covers its walks to and from the combat sites too.
+pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) }
+
 /// This Steel's current quest id, if it's on one.
 pub fn current(name: &str) -> Option<&'static str> {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)

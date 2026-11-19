@@ -530,7 +530,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     } else if !p.is_empty() { exec.set(p); }
                 }
                 // tick eating on quest stages that tank monsters (quest::survive)
-                if questing && !on_stage { swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec); }
+                // + a drafted Steel resting between quests ("combat meanwhile"): Gus walked from Seers' back to the
+                // combat site over White Wolf Mountain with no eater and died at 2850,3495 (2026-11-19)
+                if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage { swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec); }
                 match if on_stage { Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     // a questing Steel waiting at a spawn for its respawn (quest::plan Take/TakeAt: a 5 s Wait, re-planned):
                     // not a failure. Pip Steel gave up Sheep Shearer after 6 such waits while 3 other Steels took the one
