@@ -183,6 +183,18 @@ the owner's think at the spot and `partner_tick` from the partner's.
 - A site is "unreachable" only if Lumbridge (with fares) can't reach it.
 - Only deaths while walking a route block roads.
 
+## Generic couriers (Job::Carrier, 2026-11-18)
+Design: docs/COURIER.md. Code: bots/crates/swarm/src/courier.rs. ADR in docs/DECISIONS.md.
+- Control `"fleet": {"carriers": 3}` (default 3). They're drafted from online Thieves with Thieving ≥ 46 (the Ardougne
+  druid tower's lock). Status: `.tui/rcarmy.json` → `fleet.carriers` gives phase, magic level and xp, hp, food and casts left.
+- Phase 1 trains Magic to 50: strike spells (`Action::CastOnNpc`, OPNPCT, one cast per action) on the Falador-farm
+  chickens (npc 41, hit 0) and cows. The staff of air comes from Zaff (memberstaffshop **slot 3**). Zaff stocks 2,
+  so a sold-out courier buys air runes for 15 min. Food is the cooks' dropped shrimps at the Rimmington range.
+- Betty's runes cost ~1 gp at full stock and up to 5.1× cost as her stock drains (default shop params). Batches are
+  budgeted at the cap, and coins come from the treasury in 4-batch lumps.
+- A hot reload resets the per-courier Zaff memory, so a staffless courier walks to Zaff once more.
+- `Job::Courier` is a different role: the RC bank pipeline's note carrier.
+
 ## Query history (scripts/q)
 rcarmy appends `.tui/metrics/{events,snap}-YYYYMMDD.jsonl`, and `scripts/q` ingests them into SQLite. Canned queries:
 `sites`, `jobs`, `idle`, `deaths`, `events`, `runelord`, `bot "<name>"`; anything else through `scripts/q sql "..."`
