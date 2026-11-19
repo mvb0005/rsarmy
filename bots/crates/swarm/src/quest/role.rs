@@ -40,7 +40,10 @@ const RETRY: Duration = Duration::from_secs(30 * 60);
 /// with only Imp Catcher left and its two slots taken (2026-11-18)
 const REST: Duration = Duration::from_secs(5 * 60);
 /// a stage that is a long hunt by design: Imp Catcher's four beads (5/128 a kill each, ~53 kills expected, imps teleport)
-fn max_stage(id: &str) -> Duration { match id { "imp" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
+/// and Prince Ali's stage 2, the gather: imprint + bronze bar (Rimmington mine, Falador furnace), wig (wool, dye from
+/// Aggie), paste (Port Sarim, imps' ashes), Varrock's skirt: qpa1 took ~1 h for the whole quest on foot; 17 STUCKs
+/// "stage 2 for 45 min" (2026-11-18)
+fn max_stage(id: &str) -> Duration { match id { "imp" | "prince" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
 
 /// Quests a bot has really completed: green in some drafted Steel's quest list (every account here is a bot, so a green
 /// entry is a bot's live completion). Steels take these first; the rest only get SCOUTS at a time, so a quest that was
