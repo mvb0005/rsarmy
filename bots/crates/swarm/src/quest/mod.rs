@@ -695,12 +695,19 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 w.npcs.list.iter().filter(|n| n.ntype == npc && (n.x - at.1).abs().max((n.z - at.2).abs()) <= TALK_NPC_RANGE)
                     .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z))
             });
+            // Not reachable from here: walk to a tile the server can talk from, the npc's own reach (a tile N/E/S/W of
+            // it with no wall between, like obj_reach), not "within 1", which counts across walls. Ned (3101,3258) inside
+            // his shut house: Goal::near put qbeer1 on 3102,3258 outside the east wall, the talk timed out, and the
+            // "beside it through a wall: wait" branch then kept it there (op1 npc 918 timed out 3×, 2026-11-19). Web
+            // walking opens the door on the way to the reach goal. The wait stays for when we already stand on a tile
+            // of that reach and still can't (another player or npc in the way).
             let mut v = match (cur, w.pos()) {
                 (Some(n), Some(p)) if npc_reachable(at.0, (p.0, p.1), n) => vec![],
-                (Some(n), Some(_)) if w.dist(n.0, n.1) <= 1 && !run.teleport => {
+                (Some(n), Some(p)) if !run.teleport && p.2 == at.0
+                    && crate::webwalk::graph().is_some_and(|g| npc_reach(at.0, n).reached(g, p.2, p.0, p.1)) => {
                     return Plan::Act(vec![Action::Wait { until: Cond::Msg("never"), timeout: 5 }]);
                 }
-                (Some(n), Some(_)) if !run.teleport => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, n.0, n.1, TALK_R))],
+                (Some(n), Some(_)) if !run.teleport => vec![Action::Travel(npc_reach(at.0, n))],
                 _ => match go(run, w, rt, at, TALK_R) {
                     Some(v) => v,
                     None => return Plan::Stuck(format!("{}: no way to {:?} (npc {npc})", title, at)),
@@ -1058,6 +1065,12 @@ pub fn obj_reach(level: u8, x: i32, z: i32) -> crate::webwalk::render::Goal {
     crate::webwalk::render::Goal::Loc { level, x, z, w: 1, h: 1, angle: 0, shape: -2, block_access: 0 }
 }
 
+/// The tiles a talk to an npc on `n` works from: its own reach (N/E/S/W of it, no wall between; engine OPNPC reach,
+/// shape -2), not a Chebyshev radius that counts across walls. Web walking routes there through doors.
+pub fn npc_reach(level: u8, n: (i32, i32)) -> crate::webwalk::render::Goal {
+    obj_reach(level, n.0, n.1)
+}
+
 /// Can we take the stack at `at` from where we stand (see `obj_reach`)? No map data: within 1.
 pub fn reaches_obj(w: &World, at: (u8, i32, i32)) -> bool {
     let Some((px, pz, pl)) = w.pos() else { return false };
@@ -1281,6 +1294,14 @@ mod tests {
         // "I can't reach that!" to Cy and Rex Steel. Inside, at his spawn, he's reachable; Sanfew in his room too.
         if crate::webwalk::graph().is_none() { return; }
         assert!(npc_reachable(0, (3208, 3216), (3209, 3215)), "the cook at his spawn, from inside the kitchen");
+        // Ned (3101,3258) in his Draynor house: the tile east of him is across the house wall, so it isn't his reach,
+        // and from there he isn't reachable with the door shut (qbeer1's rope talk timed out 3×, 2026-11-19); at least
+        // one of his four sides inside the house is
+        let g = crate::webwalk::graph().unwrap();
+        assert!(!npc_reach(0, (3101, 3258)).reached(g, 0, 3102, 3258), "outside the east wall is not Ned's reach");
+        assert!(!npc_reachable(0, (3102, 3258), (3101, 3258)), "nor reachable from there with the door shut");
+        assert!([(3100, 3258), (3101, 3257), (3101, 3259)].iter().any(|(x, z)| npc_reach(0, (3101, 3258)).reached(g, 0, *x, *z)),
+            "a tile inside next to him is");
         assert!(!npc_reachable(0, (3208, 3216), (3207, 3219)), "the cook outside the shut kitchen door");
         assert!(npc_reachable(1, (2897, 3425), (2899, 3427)), "Sanfew in his room");
         assert!(npc_reachable(1, (2897, 3425), (2897, 3426)), "Sanfew on his spawn, next to Zed's tile");
