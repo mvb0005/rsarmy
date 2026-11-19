@@ -839,6 +839,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::Buy { npc, at, obj, slot } => {
             if let Some(p) = coins_for(run, w, rt, title, obj, 1) { return p; }
+            // a full pack: the shop takes the coins and the item never lands ("no inventory space": Tam Steel at Bob's,
+            // 4 STUCKs, 2026-11-19). Room first (banks other quests' items, junk)
+            if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
             Plan::Act(v)
@@ -929,6 +932,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         // added for waterfall
         Do::BuyN { npc, at, obj, slot, n } => {
             if let Some(p) = coins_for(run, w, rt, title, obj, n.saturating_sub(w.inv.count(obj))) { return p; }
+            if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::AtLeast(obj, n), timeout: 90 });
             Plan::Act(v)
