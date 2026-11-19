@@ -44,6 +44,9 @@ pub const AT_PRYSIN: (u8, i32, i32) = (0, 3204, 3473);
 pub const AT_ROVIN: (u8, i32, i32) = (2, 3204, 3496);
 pub const AT_TRAIBORN: (u8, i32, i32) = (1, 3112, 3162);
 pub const AT_DELRITH: (u8, i32, i32) = (0, 3229, 3369);
+/// the dark wizards around the stone circle (npc 172 and 174, max hit 4 each, aggressive)
+pub const DARK_WIZARDS: [u16; 2] = [174, 172];
+const WIZARD_R: i32 = 6;
 /// the palace kitchen: sink2 at 3224,3494, the drain (wall decoration) at 3225,3495
 pub const AT_KITCHEN: (u8, i32, i32) = (0, 3224, 3494);
 /// where the washed-down key lands (demon_slayer.rs2: obj_add 0_50_154_25_41)
@@ -87,6 +90,12 @@ fn step(stage: usize, w: &World) -> Do {
             let worn = w.worn.count(SILVERLIGHT) > 0;
             if !worn && w.has(SILVERLIGHT) { return Do::Wear { obj: SILVERLIGHT }; }
             if !worn { return Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &[] }; } // lost it: Prysin's "need to kill" talk
+            // the stone circle's dark wizards first: they attack anyone there (single combat: "I'm already under attack!"
+            // on every click at Delrith) and five of them took qdemon3 from 35 to 0 in ~25 s, twice
+            if let Some(wiz) = DARK_WIZARDS.iter().copied().find(|t| w.npcs.list.iter().any(|n| n.ntype == *t
+                && (n.x - AT_DELRITH.1).abs().max((n.z - AT_DELRITH.2).abs()) <= WIZARD_R)) {
+                return Do::Clear { npc: wiz, at: AT_DELRITH, r: WIZARD_R };
+            }
             Do::Fight { npc: DELRITH, at: AT_DELRITH, choices: &["Carlem Aber Camerinthum Purchai Gabindo"] }
         }
         _ => Do::Done,
