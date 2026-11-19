@@ -138,6 +138,12 @@ impl Out {
         self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(x, z, run));
         self.take_obj(x, z, obj);
     }
+    /// OPOBJU = use an inventory item on a ground item (x, z, obj, useObj, useSlot, useCom), after a move click to it
+    /// (Clock Tower: a bucket of water on the red-hot black cog)
+    pub fn op_obj_u(&mut self, x: i32, z: i32, obj: u16, use_obj: u16, slot: usize, run: bool) {
+        self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(x, z, run));
+        self.send(prot::client::OPOBJU, prot::client_len::OPOBJU, &Self::p2s(&[x, z, obj as i32, use_obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
+    }
     pub fn take_obj(&mut self, x: i32, z: i32, obj: u16) { self.send(prot::client::OPOBJ3, prot::client_len::OPOBJ3, &Self::p2s(&[x, z, obj as i32])); }
     /// OPHELD1 on an inventory item ("Open" on a strange box)
     pub fn op_held1(&mut self, obj: u16, slot: usize) { self.send(prot::client::OPHELD1, prot::client_len::OPHELD1, &Self::p2s(&[obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32])); }

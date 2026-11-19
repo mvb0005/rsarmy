@@ -200,6 +200,8 @@ pub enum Do {
     UseOnHeld { obj: u16, onto: u16, done: Done },
     /// wear/wield an inventory item (e.g. ghostspeak amulet) before a dialogue step
     Wear { obj: u16 },
+    /// use a held item on a ground item at a tile (added for quest::auto's Clock Tower override: water on the hot cog)
+    UseOnObj { obj: u16, onto: u16, at: (u8, i32, i32), done: Done },
     // added for hunt: op1 a held item (read a message, dig with a spade), standing within `r` of `at` first if given
     OpHeld { obj: u16, at: Option<(u8, i32, i32)>, r: i32, done: Done },
     /// wait until `done` (or timeout)
@@ -355,6 +357,10 @@ pub const QUESTS: &[Quest] = &[
     drunkmonk::QUEST,
     squire::QUEST,
 ];
+/// the quests.json key of a quest id: "auto:<id>" (quest::auto's compiled runner, which quest::role can put in ORDER)
+/// is the same quest as "<id>"
+pub fn qkey(id: &str) -> &str { id.strip_prefix("auto:").unwrap_or(id) }
+
 pub fn quest(id: &str) -> Option<&'static Quest> {
     // "auto:<id>": the generic runner on the compiled graph (quest::auto), beside any hand spec of the same quest
     if let Some(a) = id.strip_prefix("auto:") { return auto::quest(a); }
@@ -375,7 +381,7 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
 pub fn status(w: &World) -> Vec<(&'static str, String)> {
     let Some(d) = db() else { return vec![] };
     role::ORDER.iter().map(|&id| {
-        let st = d.quests.get(id).and_then(|q| qstate(w, q.com));
+        let st = d.quests.get(qkey(id)).and_then(|q| qstate(w, q.com));
         let s = match st {
             Some(QState::Done) => "done".to_string(),
             None => "?".to_string(),
@@ -589,7 +595,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let started: Vec<u16> = role::ORDER.iter()
         .filter(|_| !exclusive)
         .filter(|id| **id != run.quest.id)
-        .filter(|id| db.quests.get(**id).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
+        .filter(|id| db.quests.get(qkey(id)).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
         .flat_map(|id| keep_items(id).iter().copied())
         // only the few-of-a-kind ones (a key, a package, a disguise): bulk that's easy to gather again goes to the bank.
         // Demon Slayer's 25 bones rode along through every other quest and filled the pack: Lux "shop: no inventory
@@ -939,6 +945,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        Do::UseOnObj { obj, onto, at, done } => {
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to obj {onto} at {at:?}", title)) };
+            v.push(Action::UseOnObj { x: at.1, z: at.2, obj: onto, use_obj: obj, until: done.cond(), timeout: 30 });
+            Plan::Act(v)
+        }
         // added for squire
         Do::Combine { obj, onto, choices, gives } => Plan::Act(vec![
             Action::UseOnHeld { obj, onto, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 15 },

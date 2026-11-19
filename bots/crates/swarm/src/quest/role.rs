@@ -107,7 +107,7 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
         b.train = None; b.train_fails = 0;
         return None;
     }
-    let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(q)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+    let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(super::qkey(q))).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
     let Some((id, label, d)) = ORDER.iter().filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
         if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
         // trained as far as the Steel can: what's left comes from the fleet (iron bars)
@@ -347,7 +347,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     if let Some(d) = super::db() {
         let mut c = CONFIRMED.lock().unwrap();
         for id in ORDER {
-            if !c.contains(id) && d.quests.get(*id).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done) {
+            if !c.contains(id) && d.quests.get(super::qkey(id)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done) {
                 c.insert(id);
                 log(format!("{name}: QUEST {id} confirmed completable (green in a Steel's quest list): the fleet takes it"));
             }
@@ -515,7 +515,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 // done means the quest list went green (or the game just said so: the colour follows within a tick or
                 // two). A spec's step saying Done while the quest is still yellow is a bug, not a completion: Waterfall's
                 // "lost the amulet, no pebble" returned Done and Ula Steel logged COMPLETE over and over (2026-11-19)
-                let green = super::db().and_then(|d| d.quests.get(id)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+                let green = super::db().and_then(|d| d.quests.get(super::qkey(id))).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
                 let said = w.recent.iter().rev().take(20).any(|(_, m)| m.to_ascii_lowercase().contains("quest complete"));
                 if !green && !said {
                     give_up(name, b, id, &format!("the spec reported done but the quest list isn't green (stage {:?})", b.run.as_ref().and_then(|r| r.stage)));
