@@ -65,6 +65,43 @@ struct Bot {
     no_path: bool,
     /// coins were fetched for that fare (bank or treasury): the next check with the fare in hand is the retry, not a failure
     fare_fetched: bool,
+    /// nothing open, a quest waiting on a skill (quest::missing): training toward it (quest::train). Run is the planner's
+    /// scratch for `act`; the label is what quest::status shows
+    train: Option<(Run, String)>,
+    train_fails: u32,
+}
+
+/// Training (nothing open, a quest only blocked by a skill: quest::train), one step. None: nothing to train, or the
+/// training failed MAX_FAILS actions in a row (then rest and fight; the next rest's end tries again).
+fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, seed: usize) -> Option<Vec<Action>> {
+    if b.train_fails >= MAX_FAILS {
+        log(format!("{name}: QUEST training stopped: {MAX_FAILS} failed actions in a row ({})", b.train.as_ref().map(|t| t.1.as_str()).unwrap_or("?")));
+        b.train = None; b.train_fails = 0;
+        return None;
+    }
+    let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(q)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+    let Some((id, label, d)) = ORDER.iter().filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
+        if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
+        return None;
+    };
+    let fresh = b.train.as_ref().is_none_or(|t| t.1.split(' ').nth(1) != label.split(' ').nth(1));
+    if fresh { log(format!("{name}: QUEST {id}: {label} (nothing else open)")); }
+    // a level gained is progress: the failure count starts over
+    if b.train.as_ref().is_some_and(|t| t.1 != label) { b.train_fails = 0; }
+    let q = super::quest(id)?;
+    let (run, l) = b.train.get_or_insert_with(|| (Run::new(q), label.clone()));
+    *l = label.clone();
+    b.seen = format!("{label}: {d:?} at {:?}", w.pos());
+    match super::act(run, w, rt, &label, d) {
+        Plan::Act(v) => Some(v),
+        Plan::Stuck(why) => { b.train_fails += 1; log(format!("{name}: QUEST {label}: {why}")); Some(vec![]) }
+        _ => Some(vec![]),
+    }
+}
+
+/// what this Steel is training now (quest::status), if anything
+pub fn training(name: &str) -> Option<String> {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.train.as_ref()).map(|t| t.1.clone())
 }
 
 /// coins a questing Steel carries before a trip that failed "no path" is tried again (boat fares are 30 each way)
@@ -231,6 +268,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     return None;
                 }
                 Pick::Rest => {
+                    // a quest only waiting on a skill: train it (every think re-picks first, so a quest that opens wins)
+                    if let Some(v) = train_step(name, b, w, rt, offset) { return Some(v); }
                     b.rest_until = Some(Instant::now() + REST);
                     log(format!("{name}: QUEST resting {} min, combat meanwhile ({} completed, {} stuck for retry, the rest full)",
                         REST.as_secs() / 60, b.done.len(), b.stuck.len()));
@@ -238,6 +277,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 }
             };
             b.rest_until = None;
+            b.train = None;
             let Some(q) = super::quest(id) else { b.done.insert(id); continue; };
             b.run = Some(Run::new(q));
             b.fails = 0;
@@ -354,6 +394,7 @@ fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
 pub fn failed(name: &str, why: &str) {
     let mut bots = BOTS.lock().unwrap();
     let Some(b) = bots.get_mut(name) else { return };
+    if b.run.is_none() && b.train.is_some() { b.train_fails += 1; return; }
     let Some(id) = b.run.as_ref().map(|r| r.quest.id) else { return };
     // one failed trip re-fails "no path" every re-plan until the fare check runs: count it once (Cy Steel's 4 repeats
     // plus the check's own count made MAX_FAILS, 2026-11-18)

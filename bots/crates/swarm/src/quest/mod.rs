@@ -208,6 +208,8 @@ pub enum Do {
     // added for waterfall
     /// buy from `npc`'s shop (op3 Trade, shop `slot`) until we carry at least `n` of `obj`
     BuyN { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize, n: u32 },
+    // added for squire's training (quest::squire::train): drop every one of these objs we hold, nothing else
+    DropAll { objs: &'static [u16] },
     Done,
 }
 
@@ -335,6 +337,14 @@ pub fn status(w: &World) -> Vec<(&'static str, String)> {
     }).collect()
 }
 
+/// What the bot can train itself toward this quest's requirements (`missing`), as (label, step); None: nothing.
+pub fn train(id: &str, w: &World, seed: usize) -> Option<(String, Do)> {
+    match id {
+        "squire" if missing(id, w).is_some() => squire::train(w, seed),
+        _ => None,
+    }
+}
+
 // ---------- the planner ----------
 
 /// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.
@@ -460,6 +470,12 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d: Do) -> Plan {
     match d {
         Do::Done => Plan::Done,
+        Do::DropAll { objs } => {
+            // exec's Drop keeps a list: everything we hold that isn't one of `objs`
+            let mut keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !objs.contains(o)).collect();
+            keep.sort(); keep.dedup();
+            Plan::Act(vec![Action::Drop { keep }])
+        }
         // added for demon
         Do::Fight { npc, at, choices } => {
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
