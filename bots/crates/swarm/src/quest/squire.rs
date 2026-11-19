@@ -97,6 +97,87 @@ pub fn missing(w: &World) -> Option<String> {
     (!why.is_empty()).then(|| format!("The Knight's Sword needs {}", why.join(", ")))
 }
 
+// ---- training toward `missing` (quest::role runs it while nothing else is open; user 2026-11-18: "every steel does
+// every quest"). The Steel closes the gaps it can itself: Mining 10 (the blurite rock) and Cooking 10 (the pie). The two
+// iron bars come from the fleet's smiths (Smithing 15 is 2,411 xp of bronze per Steel; the fleet's smelt iron at 52).
+
+/// copper/tin, one loc id per set (OpLocAny ops one id; a depleted rock's tile times out and the next think takes the
+/// next tile). bots/data/webwalk/locs.json, every set routed with `webwalk route` at Steel stats (hp 35, risk 0): Varrock
+/// west's tin, Rimmington's copper and tin, the rocks west of Falador, Al Kharid's copper. Not Varrock south-east (the
+/// fleet's Diggers work it, mine_exam_centre) and not (3300,3015) (in the desert: no path)
+const ORE_SETS: &[(u16, &[(u8, i32, i32)])] = &[
+    (2095, &[(0, 3172, 3366), (0, 3173, 3365), (0, 3173, 3366), (0, 3176, 3369)]),
+    (2090, &[(0, 2976, 3247), (0, 2977, 3247), (0, 2978, 3248), (0, 2979, 3248)]),
+    (2095, &[(0, 3181, 3375), (0, 3181, 3376), (0, 3181, 3377), (0, 3183, 3376)]),
+    (2095, &[(0, 2906, 3360), (0, 2908, 3360), (0, 2908, 3362)]),
+    (2090, &[(0, 3296, 3314), (0, 3297, 3315), (0, 3301, 3318)]),
+    (2094, &[(0, 2984, 3237), (0, 2986, 3235)]),
+];
+pub const COPPER_ORE: u16 = 436;
+pub const TIN_ORE: u16 = 438;
+const COW: u16 = 81;
+const RAW_BEEF: u16 = 2132;
+const COOKED_MEAT: u16 = 2142;
+const BURNT_MEAT: u16 = 2146;
+/// Lumbridge's cows (east of the river) for a Steel with Cook's Assistant done (the castle cook-o-matic then takes it),
+/// Falador farm's for the rest (to Hetty's Rimmington range)
+const AT_COWS_LUM: (u8, i32, i32) = (0, 3256, 3275);
+const AT_COWS_FAL: (u8, i32, i32) = (0, 3027, 3307);
+/// a trip's worth of beef before the range
+const BEEF_LOAD: u32 = 12;
+
+/// The level we train each skill to (the quest's own requirement)
+pub const TRAIN_MINING: u8 = 10;
+pub const TRAIN_COOKING: u8 = 10;
+
+/// What the Steel trains next toward the quest: (label for the status / log, the step). None: nothing it can train
+/// itself (only the iron bars are missing, or nothing is).
+pub fn train(w: &World, seed: usize) -> Option<(String, Do)> {
+    let (mining, cooking) = (w.level(STAT_MINING), w.level(STAT_COOKING));
+    if mining > 0 && mining < TRAIN_MINING {
+        let label = format!("training Mining {mining}/{TRAIN_MINING}");
+        // a full pack: drop the ore (power-mining: 66 ores from 1 to 10, no bank trips)
+        if w.free_slots() == 0 && (w.has(COPPER_ORE) || w.has(TIN_ORE)) { return Some((label, Do::DropAll { objs: &[COPPER_ORE, TIN_ORE] })); }
+        if let Some(d) = super::prince::pickaxe(w) { return Some((label, d)); }
+        let (loc, at) = ORE_SETS[seed % ORE_SETS.len()];
+        return Some((label, Do::OpLocAny { loc, op: 1, at, gives: if loc >= 2094 { TIN_ORE } else { COPPER_ORE } }));
+    }
+    let has_pie = held(w, PIE) + banked(w, PIE) > 0;
+    if cooking > 0 && cooking < TRAIN_COOKING && !has_pie {
+        let label = format!("training Cooking {cooking}/{TRAIN_COOKING}");
+        let cook_done = super::db().and_then(|d| d.quests.get("cook")).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+        let beef = w.inv.count(RAW_BEEF);
+        if beef > 0 && (beef >= BEEF_LOAD || w.free_slots() == 0) {
+            let d = if cook_done { Do::UseOnLocAll { loc: COOKOMATIC, at: AT_COOKOMATIC, stand: AT_COOKOMATIC, obj: RAW_BEEF } }
+                    else { Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: (0, AT_RANGE.1 - 1, AT_RANGE.2), obj: RAW_BEEF } };
+            return Some((label, d));
+        }
+        // cooked/burnt meat from the last trip, the cows' bones and hides, the mining's leftover ore: dropped (the xp is
+        // what we came for; qtrain1 came off the rocks with 20 tin ore and had room for 3 beef). Cooked meat goes only
+        // when the pack is full: what's left at Cooking 10 is the ice dungeon's food (quest::survive, squire stage 6)
+        const JUNK: &[u16] = &[BURNT_MEAT, 526 /* bones */, 1739 /* cowhide */, COPPER_ORE, TIN_ORE];
+        if w.free_slots() < BEEF_LOAD as usize && JUNK.iter().any(|o| w.has(*o)) { return Some((label, Do::DropAll { objs: JUNK })); }
+        if w.free_slots() <= 2 && w.has(COOKED_MEAT) { return Some((label, Do::DropAll { objs: &[COOKED_MEAT] })); }
+        return Some((label, Do::Kill { npc: COW, at: if cook_done { AT_COWS_LUM } else { AT_COWS_FAL }, drop: RAW_BEEF }));
+    }
+    // the bars are the fleet's (quest::wants), but banked ones count: look in the bank once before asking
+    let bars_short = held(w, IRON_BAR) < 2 && (mining < 15 || w.level(STAT_SMITHING) < 15);
+    if bars_short && !w.bank_seen { return Some(("checking the bank for iron bars".into(), Do::Withdraw { obj: IRON_BAR, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR })); }
+    None
+}
+
+/// The iron bars still to get from the fleet (quest::wants): only once the Steel's own training is done (Mining 10, the
+/// pie or Cooking 10, not fragile) and the bank has been seen (banked bars count).
+pub fn wants(w: &World) -> Option<(u16, u32)> {
+    if train(w, 0).is_some() || !w.bank_seen || crate::webwalk::graph::Caps::of(w).fragile { return None; }
+    if w.level(STAT_MINING) >= 15 && w.level(STAT_SMITHING) >= 15 { return None; }
+    let have = held(w, IRON_BAR) + banked(w, IRON_BAR);
+    (have < 2).then(|| (IRON_BAR, 2 - have))
+}
+
+/// under Thurgo's cliff (the blurite rocks' dungeon): no food trip from in here (quest::survive pocket)
+pub fn in_ice_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, _)| (2990..=3080).contains(&x) && (9540..=9600).contains(&z)) }
+
 fn talk(npc: u16, at: (u8, i32, i32), choices: &'static [&'static str]) -> Do { Do::Talk { npc, at, choices } }
 
 fn step(stage: usize, w: &World) -> Do {
@@ -215,6 +296,45 @@ mod tests {
         assert_eq!(missing(&w), None);
         assert!(super::super::missing("squire", &with(&[], &[])).is_some());
         assert_eq!(super::super::missing("cook", &with(&[], &[])), None);
+    }
+
+    #[test]
+    fn steel_trains_toward_the_quest() {
+        // Mining first: a pickaxe, then copper/tin (the seed picks the rock set), a full pack drops only the ore
+        let w = with(&[], &[(STAT_MINING, 2), (STAT_COOKING, 4), (STAT_SMITHING, 1)]);
+        let (l, d) = train(&w, 0).expect("trains");
+        assert!(l.contains("Mining 2/10"), "{l}");
+        assert!(matches!(d, Do::Buy { obj: crate::ids::BRONZE_PICKAXE, .. }), "{d:?}");
+        let w = with(&[(crate::ids::BRONZE_PICKAXE, 1)], &[(STAT_MINING, 2), (STAT_COOKING, 4)]);
+        assert!(matches!(train(&w, 1).unwrap().1, Do::OpLocAny { loc: 2090, gives: COPPER_ORE, .. }));
+        assert!(matches!(train(&w, 0).unwrap().1, Do::OpLocAny { loc: 2095, gives: TIN_ORE, .. }));
+        let mut full = vec![(crate::ids::BRONZE_PICKAXE, 1)];
+        full.extend(std::iter::repeat((COPPER_ORE, 1)).take(27));
+        let w = with(&full, &[(STAT_MINING, 5), (STAT_COOKING, 4)]);
+        assert!(matches!(train(&w, 0).unwrap().1, Do::DropAll { .. }));
+        // Mining 10: Cooking next. Cows for beef, a load of it to the range (no Cook's Assistant: Rimmington)
+        let w = with(&[], &[(STAT_MINING, 10), (STAT_COOKING, 4)]);
+        let (l, d) = train(&w, 0).unwrap();
+        assert!(l.contains("Cooking 4/10"), "{l}");
+        assert!(matches!(d, Do::Kill { npc: COW, drop: RAW_BEEF, .. }));
+        let beef: Vec<(u16, u32)> = std::iter::repeat((RAW_BEEF, 1)).take(BEEF_LOAD as usize).collect();
+        let w = with(&beef, &[(STAT_MINING, 10), (STAT_COOKING, 4)]);
+        assert!(matches!(train(&w, 0).unwrap().1, Do::UseOnLocAll { loc: RANGE, obj: RAW_BEEF, .. }));
+        // a banked pie: no Cooking needed. Both trained: nothing left the Steel can train (the bars come from the fleet)
+        let mut w = with(&[(PIE, 1)], &[(STAT_MINING, 10), (STAT_COOKING, 4)]);
+        w.bank_seen = true;
+        assert!(train(&w, 0).is_none());
+        let mut w = with(&[], &[(STAT_MINING, 10), (STAT_COOKING, 10), (3, 35)]);
+        assert!(matches!(train(&w, 0).unwrap().1, Do::Withdraw { obj: IRON_BAR, .. }), "an unseen bank is looked in first");
+        assert_eq!(wants(&w), None);
+        w.bank_seen = true;
+        assert!(train(&w, 0).is_none());
+        assert_eq!(wants(&w), Some((IRON_BAR, 2)), "the bars come from the fleet");
+        w.bank.slots = vec![Some((IRON_BAR, 1))];
+        assert_eq!(wants(&w), Some((IRON_BAR, 1)));
+        w.inv.slots[0] = Some((IRON_BAR, 1));
+        assert_eq!(wants(&w), None);
+        assert_eq!(missing(&w), None, "trained, two bars: the quest opens");
     }
 
     #[test]

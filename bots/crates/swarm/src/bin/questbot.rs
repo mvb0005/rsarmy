@@ -24,11 +24,15 @@ async fn main() -> Result<()> {
     // --escape: run only the Draynor Manor pocket / lever-basement escape (quest::haunted::escape_actions) until it has
     // nothing left to do (out of every pocket), logging each step; for testing quest/manor.rs live
     let mut escape = false;
+    // --train: run only quest::train for --quest (what a Steel does with nothing open: train toward the quest's
+    // requirements), printing the levels and xp/h, until there's nothing left to train
+    let mut train = false;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         if k == "--probe" { probe = true; continue; }
         if k == "--teleport" { teleport = true; continue; }
         if k == "--escape" { escape = true; continue; }
+        if k == "--train" { train = true; continue; }
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
@@ -68,6 +72,7 @@ async fn main() -> Result<()> {
     run.teleport = teleport;
     let mut last_stage = None;
     let mut next_status = Instant::now() + Duration::from_secs(10);
+    let (mut train0, mut next_rate, mut last_label): (Option<(Instant, (u32, u32))>, Instant, String) = (None, Instant::now() + Duration::from_secs(60), String::new());
     loop {
         tokio::select! {
             _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
@@ -108,6 +113,27 @@ async fn main() -> Result<()> {
             exec.set(vec![swarm::exec::Action::AcceptDesign, swarm::exec::Action::OpNpc { op: 1, ntype: swarm::ids::NPC_GUIDE,
                 until: swarm::exec::Cond::NotRegion(swarm::world::Region::TutorialIsland), timeout: 30 }]);
             exec.tick(&w, &mut ss.out);
+        } else if train {
+            // xp/h per skill since the first training step (Mining, Cooking)
+            let xp = (w.xp(swarm::ids::STAT_MINING), w.xp(7));
+            let (ts, x0) = *train0.get_or_insert((Instant::now(), xp));
+            if Instant::now() >= next_rate {
+                next_rate = Instant::now() + Duration::from_secs(60);
+                let h = ts.elapsed().as_secs_f64() / 3600.0;
+                if h > 0.0 { println!("{user}: RATE mining {} lvl {} ({:.0} xp/h) · cooking {} lvl {} ({:.0} xp/h) · {:.0} s", xp.0, w.level(swarm::ids::STAT_MINING),
+                    (xp.0 - x0.0) as f64 / h, xp.1, w.level(7), (xp.1 - x0.1) as f64 / h, ts.elapsed().as_secs_f64()); }
+            }
+            match quest::train(q.id, &w, 0) {
+                Some((label, d)) => {
+                    if label != last_label { println!("{user}: TRAIN {label} at {:?} ({} s)", w.pos(), t0.elapsed().as_secs()); last_label = label.clone(); }
+                    match quest::act(&mut run, &w, &rt, &label, d) {
+                        Plan::Act(v) => { exec.set(v); exec.tick(&w, &mut ss.out); }
+                        Plan::Stuck(e) => println!("{user}: TRAIN stuck: {e}"),
+                        _ => {}
+                    }
+                }
+                None => { println!("{user}: TRAIN nothing left to train ({} s): missing {:?}", t0.elapsed().as_secs(), quest::missing(q.id, &w)); break; }
+            }
         } else if escape {
             match swarm::quest::haunted::escape_actions(&user, &w) {
                 Some(v) => {
