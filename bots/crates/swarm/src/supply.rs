@@ -100,6 +100,8 @@ struct Book {
     deliver: Option<Delivery>,
     /// orderers we gave up delivering to for a while (unreachable, never stood still)
     skip: HashMap<String, Instant>,
+    /// the Buyer's Live.fails at the last unsafe-path skip (each failure counts once)
+    unsafe_seen: u64,
     log: Vec<String>,
 }
 /// Lock order: `Shared` before `BOOK` (the desk's load_for and the status writer run under `Shared`). Never lock `Shared`
@@ -113,15 +115,20 @@ fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX
 static BUYER_NEAR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn buyer_near() -> bool { now_ms().saturating_sub(BUYER_NEAR_MS.load(std::sync::atomic::Ordering::Relaxed)) < 3000 }
 /// orderers holding still for their delivery
-static HOLDING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+static HOLDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+const HOLD_GRACE: Duration = Duration::from_secs(20);
 /// The Buyer is delivering to us and stands close: hold still for the trade, questing or not (army::plan returns an
 /// empty plan; the session's combat tick is skipped). The Buyer's SERVE_MAX bounds it: it gives up and walks off.
 /// (A 60 s cap here that never reset left Ula standing beside Flint for 25 min without asking, 2026-11-18.)
 pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
-    let to_us = BOOK.lock().unwrap().deliver.as_ref().is_some_and(|d| d.to == name) && buyer_near();
+    let to_us = BOOK.lock().unwrap().deliver.as_ref().is_some_and(|d| d.to == name);
+    // sticky for HOLD_GRACE after the Buyer was last beside us: a one-think gap let the quest plan a step, and pausing it
+    // again closed the trade window that was just opening ("Other player declined trade", Gus, Fen, 2026-11-19)
     let mut h = HOLDING.lock().unwrap();
-    if to_us { h.insert(name.to_string()); } else { h.remove(name); }
-    to_us
+    if to_us && buyer_near() { h.insert(name.to_string(), Instant::now()); }
+    let held = to_us && h.get(name).is_some_and(|t| t.elapsed() < HOLD_GRACE);
+    if !held { h.remove(name); }
+    held
 }
 /// SUPPLY lines since the last call (the control poll puts them in the army events)
 pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
@@ -144,7 +151,7 @@ pub fn upgrade_for(att: u8, carried: Option<usize>) -> Option<&'static Ware> {
 }
 
 /// the Buyer is handing us our order right now (the session skips our combat tick)
-pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains(name) }
+pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains_key(name) }
 /// the delivery desk: wherever the Buyer stands
 fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..desk() } }
 /// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
@@ -204,9 +211,11 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let Some(give) = give else { return };
     if !(room && close && hold_for_pickup(name, w)) && !trading { return; }
     let Some((bx, bz, _)) = bpos else { return };
-    if !trading && exec.busy() {
+    // never within 3 s of a trade window (the gap between its two screens reads as "not trading")
+    let near_window = trading || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    if !near_window && exec.busy() {
         if !interruptible(exec) { return; } // a dialogue, bank or shop step finishes first
-        exec.set(vec![]); out.close_modal();
+        exec.set(vec![]); // (no close_modal: it closed trade windows as they opened)
         ev(format!("{name}: SUPPLY pausing ({}) for the Buyer's delivery", if questing { "quest" } else { "combat" }));
     }
     crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(give, 1)], w, out, sh, ctl);
@@ -383,6 +392,15 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
             b.log.push(format!("{}: SUPPLY gave up delivering to {} after {} s; skipping them {} min", m.name, d.to, DELIVER_MAX.as_secs(), SKIP_FOR.as_secs() / 60));
         }
     }
+    // the last trip to them failed as unsafe (Live.last_error, set by the session on an exec failure): skip them a while
+    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(&m.name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
+    if let (Some(d), Some((fails, true))) = (b.deliver.clone(), unsafe_now) {
+        if b.unsafe_seen != fails {
+            b.unsafe_seen = fails;
+            b.deliver = None; b.skip.insert(d.to.clone(), now + SKIP_FOR);
+            b.log.push(format!("{}: SUPPLY no safe path to {}; skipping them {} min", m.name, d.to, SKIP_FOR.as_secs() / 60));
+        }
+    }
     if b.deliver.is_none() {
         let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|n| !b.skip.contains_key(*n))
             .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = gives(o, |obj| w.inv.count(obj) > 0)?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
@@ -395,6 +413,14 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     }
     let d = b.deliver.as_mut()?;
     let (tx, tz, tl) = *live.get(&d.to)?;
+    // they went upstairs or underground (a quest dungeon): try someone else, them again in 5 min (Flint retried Eli in a
+    // dungeon at 3038,9581 for minutes: "no safe path", 2026-11-19)
+    if tl != 0 || tz >= 6400 {
+        let to = d.to.clone();
+        b.deliver = None; b.skip.insert(to.clone(), now + Duration::from_secs(300));
+        b.log.push(format!("{}: SUPPLY {to} left the surface ({tx},{tz} level {tl}); skipping them 5 min", m.name));
+        return Some(vec![]);
+    }
     if tl == me.2 && (tx - me.0).abs().max((tz - me.1).abs()) <= SERVE { return Some(vec![]); }
     d.goal = (tx, tz);
     Some(vec![Action::Travel(Goal::near(0, tx, tz, 2))])
