@@ -660,6 +660,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     if m.job == Job::Duelist && !crate::quest::role::on_ernest(&m.name) {
         if let Some(v) = crate::quest::haunted::escape_actions(&m.name, w) { return v; }
     }
+    // at the supply desk with our item in the Buyer's hands: stand for the trade, questing or not (supply::hold_for_pickup)
+    if m.job == Job::Duelist && crate::supply::hold_for_pickup(&m.name, w) { return vec![]; }
     if m.job == Job::Duelist && crate::quest::role::active(&m.name) {
         if let Some(v) = crate::body::fighter_plan(&m.name, w) { return v; }
         if let Some(v) = crate::quest::role::plan(&m.name, w, rt) { return v; }

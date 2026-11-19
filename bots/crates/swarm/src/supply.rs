@@ -52,7 +52,9 @@ pub fn desk() -> DeskSpec {
     DeskSpec { name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
 }
 /// an order not refreshed for this long is dropped (its orderer went questing, logged out, or got the item elsewhere)
-const STALE: Duration = Duration::from_secs(120);
+/// (30 min: a Steel orders during a 5-minute rest between quests and collects at a later one; 2 min dropped every order
+/// before the Buyer was back, 2026-11-18)
+const STALE: Duration = Duration::from_secs(30 * 60);
 /// coins the Buyer asks the treasury for: the base cost times this, per item (the shop's price rises as its stock
 /// drains, up to 5.1x cost with default shop params); doubled for a ware after a "not enough coins" refusal
 const COIN_FACTOR: u32 = 2;
@@ -78,6 +80,23 @@ struct Book {
 static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 
 fn ev(l: String) { BOOK.lock().unwrap().log.push(l); }
+
+fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+/// last think (epoch ms) the Buyer stood at its desk, idle or trading (stale after 3 s)
+static BUYER_HERE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn buyer_here() -> bool { now_ms().saturating_sub(BUYER_HERE_MS.load(std::sync::atomic::Ordering::Relaxed)) < 3000 }
+/// when an orderer started holding at the desk for its item (cap HOLD)
+static HOLDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+const HOLD: Duration = Duration::from_secs(90);
+/// A Steel at the desk whose item is in the Buyer's hands, the Buyer standing there: finish the trade even if its quest
+/// resumed (army::plan stands it still; the session runs fighter_tick). At most HOLD per visit. (Sol Steel walked 256
+/// ticks to the desk, arrived as its 5-minute rest ended and left with nothing, 2026-11-18.)
+pub fn hold_for_pickup(name: &str, w: &World) -> bool {
+    let here = picking(name) && buyer_here() && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= desk().radius;
+    let mut h = HOLDING.lock().unwrap();
+    if !here { h.remove(name); return false; }
+    h.entry(name.to_string()).or_insert_with(Instant::now).elapsed() < HOLD
+}
 /// SUPPLY lines since the last call (the control poll puts them in the army events)
 pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
 
@@ -165,6 +184,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     let spec = desk();
     let at_desk = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     let trading = crate::army::in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    if at_desk && (!exec.busy() || trading) { BUYER_HERE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed); }
     if at_desk && !exec.busy() && (trading || crate::desk::has_work(sh, &spec)) {
         crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &load_for);
         return;
@@ -201,7 +221,9 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
             let n = per.get(&x.obj).copied().unwrap_or(0).saturating_sub(w.inv.count(x.obj));
             (n > 0 && b.sold_out.get(&x.obj).is_none_or(|t| now >= *t)).then_some((*x, n))
         }).collect();
-        (need, b.dear.clone())
+        // serve before shopping: someone whose item we hold is on the way (Flint left for Zeke's as Sol arrived)
+        let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| w.inv.count(o.obj) > 0));
+        (if coming { vec![] } else { need }, b.dear.clone())
     };
     let Some(&(x, n)) = need.first() else {
         // nothing to buy: stand at the desk (spend the treasury's coins on nothing)
