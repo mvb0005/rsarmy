@@ -43,7 +43,10 @@ const REST: Duration = Duration::from_secs(5 * 60);
 /// and Prince Ali's stage 2, the gather: imprint + bronze bar (Rimmington mine, Falador furnace), wig (wool, dye from
 /// Aggie), paste (Port Sarim, imps' ashes), Varrock's skirt: qpa1 took ~1 h for the whole quest on foot; 17 STUCKs
 /// "stage 2 for 45 min" (2026-11-18)
-fn max_stage(id: &str) -> Duration { match id { "imp" | "prince" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
+/// + stages that gather and cook their own supplies: Demon Slayer 3 (10 food, then Delrith), Waterfall (food, runes, rope),
+/// The Knight's Sword (the redberry pie, the ice dungeon's food): "stage 3 for 45 min" for Kit and Zed, "stage 2 for 45
+/// min" for Vic, all still working (2026-11-19)
+fn max_stage(id: &str) -> Duration { match id { "imp" | "prince" | "demon" | "waterfall" | "squire" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
 
 /// Quests a bot has really completed: green in some drafted Steel's quest list (every account here is a bot, so a green
 /// entry is a bot's live completion). Steels take these first; the rest only get SCOUTS at a time, so a quest that was
