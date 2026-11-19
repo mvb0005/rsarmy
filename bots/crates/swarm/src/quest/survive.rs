@@ -130,8 +130,9 @@ pub fn floor(w: &World, d: &Do, tanks: bool) -> Option<u8> {
     tanks.then(|| (w.base_level(3) / 2).max(1))
 }
 
-/// Replace a step that would start below its safe hp with what gets the hp back (None = go ahead).
-pub fn gate(w: &World, d: &Do, surv: Option<&Need>) -> Option<Do> {
+/// Replace a step that would start below its safe hp with what gets the hp back (None = go ahead). `reserved`: the
+/// quest's own items (keep_items), never eaten or cooked here (Druidic Ritual's raw beef, Witch's Potion's cooked meat).
+pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<Do> {
     let hp = w.level(3);
     if hp == 0 { return None; } // stats not sent yet
     let need_hp = floor(w, d, surv.is_some())?;
@@ -139,7 +140,7 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>) -> Option<Do> {
     let target = need_hp.min(w.base_level(3));
     if hp >= target { return None; }
     // 1. carried food: eat one piece (out of combat: no cost)
-    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.has(*o)) {
+    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.has(*o) && !reserved.contains(o)) {
         return Some(Do::OpHeld { obj: *o, at: None, r: 0, done: Done::HpAtLeast(hp + 1) });
     }
     let pocket = surv.is_some_and(|n| (n.pocket)(w));
@@ -153,8 +154,8 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>) -> Option<Do> {
     // 2. food in the bank (one trip; the next think eats it)
     if w.bank_seen {
         if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
-        // raw meat: cooked on the range, then eaten
-        if let Some((r, _)) = RAW.iter().find(|(r, _)| w.has(*r)) {
+        // raw meat (not the quest's own): cooked on the range, then eaten
+        if let Some((r, _)) = RAW.iter().find(|(r, _)| w.has(*r) && !reserved.contains(r)) {
             return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: *r });
         }
     } else {
@@ -291,23 +292,24 @@ mod tests {
         w.stats.insert(3, (30500, 2)); // base 38, at 2 hp (Ula Steel)
         let cows = Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF };
         assert_eq!(floor(&w, &cows, false), Some(3), "a cow hits 1: start above 2");
-        assert!(matches!(gate(&w, &cows, None), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "2 hp, no food: rest a minute");
+        assert!(matches!(gate(&w, &cows, None, &[]), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "2 hp, no food: rest a minute");
         w.stats.insert(3, (30500, 3));
-        assert!(gate(&w, &cows, None).is_none(), "3 hp: the cows are safe");
+        assert!(gate(&w, &cows, None, &[]).is_none(), "3 hp: the cows are safe");
         // a stage that tanks: half of base hp; carried food is eaten first, bank food next, then the cows
         let n = need("waterfall", 5).unwrap();
         let walk = Do::Travel { at: (0, 2527, 3413), r: 3 };
-        assert!(matches!(gate(&w, &walk, Some(&n)), Some(Do::Kill { npc: COW, .. })), "16 short: beef, not 16 minutes of rest");
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Kill { npc: COW, .. })), "16 short: beef, not 16 minutes of rest");
         w.stats.insert(3, (30500, 1));
-        assert!(matches!(gate(&w, &walk, Some(&n)), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "1 hp: rest to the cows' floor only");
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "1 hp: rest to the cows' floor only");
         w.stats.insert(3, (30500, 3));
         w.bank.slots = vec![Some((333, 5))];
-        assert!(matches!(gate(&w, &walk, Some(&n)), Some(Do::Withdraw { obj: 333, .. })), "trout in the bank");
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Withdraw { obj: 333, .. })), "trout in the bank");
         w.inv.slots[0] = Some((333, 1));
-        assert!(matches!(gate(&w, &walk, Some(&n)), Some(Do::OpHeld { obj: 333, .. })), "carried: eat");
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::OpHeld { obj: 333, .. })), "carried: eat");
+        assert!(!matches!(gate(&w, &walk, Some(&n), &[333]), Some(Do::OpHeld { .. })), "the quest's own food is not eaten");
         w.stats.insert(3, (30500, 19));
-        assert!(gate(&w, &walk, Some(&n)).is_none(), "half of base: go");
-        assert!(gate(&w, &walk, None).is_none(), "no tanking stage, no fight: never gated");
+        assert!(gate(&w, &walk, Some(&n), &[]).is_none(), "half of base: go");
+        assert!(gate(&w, &walk, None, &[]).is_none(), "no tanking stage, no fight: never gated");
         // the flee goes to the nearest bank when the stage's spot is across the map
         assert_eq!(refuge(&w, Some((0, 2527, 3413))), (0, 3013, 3355));
         w.me.pos = Some((2530, 3410, 0));

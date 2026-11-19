@@ -433,10 +433,10 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
-    let d = survive::gate(w, &d, surv.as_ref()).unwrap_or(d);
-    run.last = Some(d.clone());
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
     let base = if run.quest.id == "waterfall" { waterfall::keep(stage) } else { keep_items(run.quest.id) };
+    let d = survive::gate(w, &d, surv.as_ref(), base).unwrap_or(d);
+    run.last = Some(d.clone());
     // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight
     let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).collect();
     let mut extra = vec![];
