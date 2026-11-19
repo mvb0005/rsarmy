@@ -163,11 +163,21 @@ fn step(stage: usize, w: &World) -> Do {
         // another quest had them banked by that quest's bank-first rule, and walked to the door with no key ("use 2418:
         // not in inventory", Kit Steel ×2, 2026-11-18): from the bank first, a lost key from Leela, a lost disguise made again
         5 if let Some(d) = rescue_kit(w, &has) => d,
+        // Keli respawns ("she won't stay tied up long"), and the door refuses anyone while she's within 10 of it
+        // (quest_prince.rs2 oplocu,alidoor). Tying her again works at this stage too: another rope (qpt1, live)
+        5 if w.pos().is_some_and(|p| p.1 > AT_ALIDOOR.1) && keli_near_door(w) => {
+            if !has(ROPE) { rope(w) } else { Do::UseOnNpcOnce { npc: KELI, obj: ROPE, at: AT_KELI, r: 2 } }
+        }
         5 if w.pos().is_some_and(|p| p.1 <= AT_ALIDOOR.1) => talk(PRINCE, AT_PRINCE, &[]),
         5 => Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, at: AT_DOOR_NORTH, r: 0, done: Done::Msg("You unlock the door") },
         6 => talk(HASSAN, AT_HASSAN, &[]),
         _ => Do::Done,
     }
+}
+
+/// Lady Keli within 10 tiles of the cell door (the door's own check), as far as we see npcs
+fn keli_near_door(w: &World) -> bool {
+    w.npcs.list.iter().any(|n| n.ntype == KELI && (n.x - AT_ALIDOOR.0).abs().max((n.z - AT_ALIDOOR.1).abs()) <= 10)
 }
 
 /// what the rescue carries: the key and the disguise (prince_ali.rs2 checks all four)
@@ -340,6 +350,19 @@ mod tests {
         assert!(matches!(step(4, &inv(&[(ROPE, 1)])), Do::UseOnNpcOnce { npc: KELI, obj: ROPE, .. }));
         let kit = [(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)];
         assert!(matches!(step(5, &inv(&kit)), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
+    }
+
+    #[test]
+    fn prince_keli_back_is_tied_again() {
+        let kit = [(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1), (COINS, 100)];
+        let mut w = inv(&kit);
+        w.me.pos = Some((AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0));
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 9, ntype: KELI, x: AT_ALIDOOR.0 + 3, z: AT_ALIDOOR.1 + 4, anim: 0, anim_n: 0, face: 0 });
+        assert!(matches!(step(5, &w), Do::Talk { npc: NED, .. }), "Keli back, no rope: Ned's");
+        w.inv.slots[5] = Some((ROPE, 1));
+        assert!(matches!(step(5, &w), Do::UseOnNpcOnce { npc: KELI, obj: ROPE, .. }));
+        w.npcs.list.clear();
+        assert!(matches!(step(5, &w), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
     }
 
     #[test]
