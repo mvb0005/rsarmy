@@ -229,6 +229,8 @@ pub fn refuge(w: &World, safe: Option<(u8, i32, i32)>) -> (u8, i32, i32) {
 #[derive(Default, Debug)]
 pub struct Eater {
     last_hp: Option<u8>,
+    /// the last frame our hp dropped (any source: magic from range, poison, an attacker we don't know)
+    last_hit: Option<u64>,
     /// attacker nid → predicted tick of its next hit
     next_hit: HashMap<u16, u64>,
     ate: Option<u64>,
@@ -244,7 +246,9 @@ fn attackers(w: &World) -> Vec<(u16, u32, u32)> {
     let Some(pid) = w.pid else { return vec![] };
     let mine = pid.wrapping_add(FACE_PLAYER);
     let (px, pz) = w.pos().map(|(x, z, _)| (x, z)).unwrap_or((0, 0));
-    w.npcs.list.iter().filter(|n| n.face == mine && (n.x - px).abs().max((n.z - pz).abs()) <= 3)
+    // within 10, not 3: casters attack from range (the dark wizards at Delrith's circle hit a test Steel from 35 to 5 hp
+    // from 4-6 tiles away while it never counted them and never ate, qdth1 2026-11-19)
+    w.npcs.list.iter().filter(|n| n.face == mine && (n.x - px).abs().max((n.z - pz).abs()) <= 10)
         .filter_map(|n| combat().get(&n.ntype).map(|(m, r)| (n.nid, *m, *r))).collect()
 }
 
@@ -259,6 +263,7 @@ impl Eater {
         // a hit landed this tick: those attackers' next hits are `rate` ticks on
         let hit = self.last_hp.is_some_and(|l| hp < l);
         self.last_hp = Some(hp);
+        if hit { self.last_hit = Some(now); }
         if hit {
             for (nid, _, rate) in &atk {
                 let due = self.next_hit.get(nid).copied();
@@ -292,7 +297,11 @@ impl Eater {
             self.flee_reason = Some(why.clone());
             return Tick::Flee(why);
         }
-        if !(timed || fallback) { return Tick::Idle; }
+        // damage we can't predict (a spell's max over the table's melee max, an unknown npc): at half hp or below and hit
+        // in the last 10 ticks, eat whenever the cooldown allows
+        let base = w.base_level(3) as u32;
+        let hurt = (hp as u32) * 2 <= base && self.last_hit.is_some_and(|t| now <= t + 10);
+        if !(timed || fallback || hurt) { return Tick::Idle; }
         match food {
             Some((o, slot, _)) if ready => {
                 out.op_held1(o, slot);
@@ -441,5 +450,28 @@ mod tests {
         // plenty of food, or above half hp: stay and fight
         assert!(!matches!(Eater::default().tick(&with(19, 5), &mut out), Tick::Flee(_)));
         assert!(!matches!(Eater::default().tick(&with(25, 2), &mut out), Tick::Flee(_)));
+    }
+
+    #[test]
+    fn unpredicted_damage_at_half_hp_eats() {
+        // a caster out of the table's reach (or a spell over its melee max): no attacker we model, but our hp keeps
+        // falling. At half hp or below, hit in the last 10 ticks: eat
+        let xp38 = (0..14_000_000u32).step_by(25).find(|x| crate::world::level_for_xp(*x) >= 38).unwrap();
+        let at = |hp: u8, frames: u64| {
+            let mut w = World::default();
+            w.inv.slots = vec![None; 28];
+            for i in 0..6 { w.inv.slots[i] = Some((333, 1)); }
+            w.me.pos = Some((3225, 3370, 0));
+            w.pid = Some(7);
+            w.stats.insert(3, (xp38, hp));
+            w.frames = frames;
+            w
+        };
+        let mut e = Eater::default();
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        assert_eq!(e.tick(&at(24, 9), &mut out), Tick::Idle, "above half: no eat");
+        assert_eq!(e.tick(&at(15, 10), &mut out), Tick::Ate, "hit to 15 of 38 by something unmodelled: eat");
+        let mut e = Eater::default();
+        assert_eq!(e.tick(&at(15, 9), &mut out), Tick::Idle, "low but not hit lately: no eat (the gate rests or eats)");
     }
 }
