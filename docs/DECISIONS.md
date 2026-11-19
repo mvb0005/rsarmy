@@ -542,5 +542,9 @@ ticks (40 min). First adjustment if they queue: buy the best tier in stock that 
   stats.
 - A one-shot 60 s hold on the orderer left Ula beside Flint for 25 min. The hold now lasts while the Buyer serves, and the
   Buyer gives up after 3 min beside them or 8 min in all.
+- **The Buyer died chasing orderers.** A non-fleet session runs exec in the RC army's "fast" mode, which ignores web
+  walking's danger caps. Flint died 4 times (Catherby) and dropped two mithril scimitars and ~30k coins. The Buyer now
+  travels capped, and an orderer it can't reach safely is skipped. Also, once offered, the item leaves the Buyer's Live
+  inventory, so the orderer stopped accepting: it now reads the trade window.
 - Mithril restocks 1 per 40 min against 17 orders. Until it's back, the best lower ware that's still an upgrade goes
   out instead, and each trip buys at most the shop's base stock.
