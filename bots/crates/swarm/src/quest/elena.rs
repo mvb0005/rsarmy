@@ -1,0 +1,460 @@
+//! Plague City (questlist:elena). Content: scripts/quests/quest_elena/scripts/*.rs2, areas/area_ardougne_west/scripts/
+//! {clerk,doors,manhole}.rs2, areas/area_seers/scripts/mcgrubors_wood.rs2, skill_cooking/.../cakes.rs2 (the cure).
+//!
+//! Flow: Edmond (East Ardougne) → dwellberries from McGrubor's Wood (through the loose railing) → Alrena makes the gas
+//! mask → Edmond again → 4 buckets of water on the mud patch in his garden → dig through with a spade (into the sewer) →
+//! a rope on the sewer pipe's grill → Edmond (in the sewer) pulls it off → through the pipe, mask worn, into West
+//! Ardougne → Jethick sees Elena's picture (from Edmond's house) and lends a book → the book opens the Rehnisons' door →
+//! Ted or Martha → Milli upstairs → the plague house door (the mourner explains clearance) → the clerk, then Bravek
+//! (hangover: the recipe) → the hangover cure (chocolate dust in a bucket of milk, then snape grass) → Bravek's warrant →
+//! the plague house: the key in the barrel, the stairs down, the gate, Elena → back through the manhole, the sewer and the
+//! mud pile → Edmond (complete).
+//!
+//! None of the quest's own ways in and out (the dig, the mud pile, the sewer pipe, the manhole, the railing, the
+//! Rehnisons', Bravek's and the plague house's doors) is in web walking's transport graph (quest-gated scripts), so the
+//! spec walks them itself: where the bot stands picks the next door.
+use super::{Do, Link, Quest, Until};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "elena", step };
+
+// npcs (pack/npc.pack) and their map spawns (maps/*.jm2 NPC)
+pub const EDMOND: u16 = 714;
+pub const AT_EDMOND: (u8, i32, i32) = (0, 2568, 3334);
+/// the same Edmond, down in the sewer after the dig ("Edmond follows you down the hole")
+pub const AT_EDMOND_SEWER: (u8, i32, i32) = (0, 2535, 9719);
+pub const ALRENA: u16 = 710;
+pub const AT_ALRENA: (u8, i32, i32) = (0, 2573, 3333);
+pub const JETHICK: u16 = 725;
+pub const AT_JETHICK: (u8, i32, i32) = (0, 2540, 3305);
+pub const MARTHA: u16 = 722;
+pub const AT_MARTHA: (u8, i32, i32) = (0, 2531, 3333);
+pub const MILLI: u16 = 724;
+pub const AT_MILLI: (u8, i32, i32) = (1, 2531, 3330);
+pub const CLERK: u16 = 713;
+pub const AT_CLERK: (u8, i32, i32) = (0, 2528, 3317);
+pub const BRAVEK: u16 = 711;
+pub const AT_BRAVEK: (u8, i32, i32) = (0, 2536, 3314);
+pub const ELENA: u16 = 715;
+pub const AT_ELENA: (u8, i32, i32) = (0, 2541, 9672);
+/// Jatix's herblore shop, Taverley (taverly.inv herbloreshop: stock2 pestle_and_mortar → slot 1)
+pub const JATIX: u16 = 587;
+pub const AT_JATIX: (u8, i32, i32) = (0, 2899, 3427);
+const JATIX_PESTLE_SLOT: usize = 1;
+/// Wydin's food store, Port Sarim (port_sarim.inv wydinstore: stock8 chocolate_bar → slot 7)
+const WYDIN_CHOCOLATE_SLOT: usize = 7;
+
+// objs (pack/obj.pack)
+pub const DWELLBERRIES: u16 = 2126;
+pub const GASMASK: u16 = 1506;
+pub const PICTURE: u16 = 1510;
+pub const BOOK: u16 = 1509;
+pub const NOTE: u16 = 1508;
+pub const CURE: u16 = 1504;
+pub const WARRANT: u16 = 1503;
+pub const KEY: u16 = 1507;
+pub const CHOC_MILK: u16 = 1977;
+pub const CHOC_DUST: u16 = 1975;
+pub const CHOC_BAR: u16 = 1973;
+pub const SNAPE: u16 = 231;
+pub const MILK: u16 = 1927;
+pub const BUCKET_WATER: u16 = 1929;
+pub const BUCKET: u16 = 1925;
+pub const SPADE: u16 = 952;
+pub const ROPE: u16 = 954;
+pub const PESTLE: u16 = 233;
+pub const COINS: u16 = crate::ids::COINS;
+pub const COW: u16 = 81;
+
+// locs (pack/loc.pack) at their map tiles
+pub const MUD_PATCH: u16 = 2531; // plaguemudpatch1, 2566,3331 (and 2566,3333; plaguemudpatch2 between)
+pub const AT_MUD: (i32, i32) = (2566, 3331);
+pub const MUD_PILE: u16 = 2533; // plaguemudpile in the sewer, 2561,9738
+pub const SEWER_PIPE: u16 = 2541; // plaguesewerpipe, 2530,9701
+pub const MANHOLE_CLOSED: u16 = 2543; // West Ardougne, 2529,3303
+pub const MANHOLE_OPEN: u16 = 2544;
+pub const AT_MANHOLE: (i32, i32) = (2529, 3303);
+pub const RAILING: u16 = 51; // mcgruborlooserailing, 2662,3500 (west wall of the tile: outside 2661, inside 2662)
+pub const REHNISON_DOOR: u16 = 2537; // 2531,3328, north wall of the tile: outside 2531,3328, inside 2531,3329
+pub const BRAVEK_DOOR: u16 = 2528; // 2530,3314, west wall: outside 2529,3314, inside 2530,3314
+pub const PLAGUE_DOOR: u16 = 2535; // loc_2535, 2533,3272, south wall: outside 2533,3272, inside 2533,3271
+pub const BARREL: u16 = 2530; // plaguekeybarrel, 2534,3268
+pub const GATE: u16 = 2526; // elenagateshut, 2539,9672, east wall: outside 2539,9672, inside 2540,9672
+pub const CUPBOARD_SHUT: u16 = 2524; // alrenascupboardshut, 2574,3334 (Alrena's spare mask)
+pub const CUPBOARD_OPEN: u16 = 2525;
+pub const SINK: u16 = 874; // sink2, 2617,3325: the nearest water outside West Ardougne
+pub const AT_SINK: (i32, i32) = (2617, 3325);
+
+/// where the scripts teleport us (quest_elena.constant, coords decoded)
+const SEWER_LANDING: (i32, i32) = (2562, 9737); // the dig: ^quest_elena_sewer_mud_pile_coord 0_40_152_2_9
+const GARDEN_LANDING: (i32, i32) = (2566, 3331); // the mud pile: ^quest_elena_garden_coord 0_40_52_6_3
+const WEST_LANDING: (i32, i32) = (2529, 3304); // the pipe: ^quest_elena_west_ardy_manhole_tele_coord 0_39_51_33_40
+const PIPE_LANDING: (i32, i32) = (2530, 9703); // the manhole: ^quest_elena_sewer_sewerpipe_coord 0_39_151_34_39
+
+/// ground spawns (maps/*.jm2 OBJ)
+const BERRY_SPOTS: &[(i32, i32)] = &[(2664, 3476), (2667, 3494), (2645, 3498), (2633, 3496), (2638, 3479)];
+const AT_PICTURE: (u8, i32, i32) = (0, 2576, 3334); // in Edmond's house
+const AT_SPADE: (u8, i32, i32) = (0, 2574, 3331); // in his garden
+const AT_BUCKET: (u8, i32, i32) = (0, 2616, 3255);
+const SNAPE_SPOTS: &[(i32, i32)] = &[(2906, 3297), (2907, 3295), (2917, 3274)];
+const AT_COWS: (u8, i32, i32) = (0, 2660, 3344); // north-east of East Ardougne
+
+/// What the bank-first rule keeps: the quest's items, the cure's ingredients, coins
+pub const KEEP: &[u16] = &[COINS, DWELLBERRIES, GASMASK, PICTURE, BOOK, NOTE, CURE, WARRANT, KEY, CHOC_MILK, CHOC_DUST, CHOC_BAR,
+    SNAPE, MILK, BUCKET_WATER, BUCKET, SPADE, ROPE, PESTLE];
+
+fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
+    w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
+}
+/// McGrubor's Wood, inside its fence (the railing's outside tile 2661,3500 is a notch of the fence: not inside)
+pub fn in_wood(w: &World) -> bool { within(w, 0, 2628, 2672, 3466, 3505) && w.pos().is_some_and(|(x, z, _)| (x, z) != (2661, 3500)) }
+/// the Ardougne sewer under Edmond's garden (the dig lands at 2562,9737; the pipe is at 2530,9701)
+pub fn in_sewer(w: &World) -> bool { within(w, 0, 2510, 2575, 9690, 9750) }
+/// the plague house's cellar (the stairs land at 2537,9670); the cell beyond the gate is x >= 2540
+pub fn in_cellar(w: &World) -> bool { within(w, 0, 2528, 2546, 9662, 9680) }
+pub fn in_cell(w: &World) -> bool { in_cellar(w) && w.pos().is_some_and(|(x, _, _)| x >= 2540) }
+/// the plague house's ground floor (barrel 2534,3268, stairs 2536,3268; its door at 2533,3272)
+pub fn in_plague_house(w: &World) -> bool { within(w, 0, 2532, 2539, 3264, 3271) }
+/// Bravek's office behind the clerk (its door at 2530,3314)
+pub fn in_bravek_room(w: &World) -> bool { within(w, 0, 2530, 2540, 3309, 3319) }
+/// the Rehnisons' timber house (both floors; its door at 2531,3328)
+pub fn in_rehnisons(w: &World) -> bool {
+    w.pos().is_some_and(|(x, z, l)| l <= 1 && (2525..=2535).contains(&x) && (3329..=3336).contains(&z))
+}
+/// West Ardougne inside the wall (the city east of x 2557 is East Ardougne)
+pub fn in_west(w: &World) -> bool { within(w, 0, 2440, 2557, 3256, 3345) || within(w, 1, 2525, 2535, 3329, 3336) }
+/// anywhere the bot can only leave by the quest's own ways out (web walking has none of them)
+pub fn in_pocket(w: &World) -> bool { in_wood(w) || in_sewer(w) || in_cellar(w) || in_west(w) }
+
+fn worn(w: &World, o: u16) -> bool { w.worn.count(o) > 0 }
+fn has(w: &World, o: u16) -> bool { w.has(o) || worn(w, o) }
+/// held, or (an unseen bank is looked in first) banked: the withdraw
+fn fetch(w: &World, o: u16) -> Option<Do> {
+    if has(w, o) { return None; }
+    if !w.bank_seen || w.bank.count(o) > 0 { return Some(Do::Withdraw { obj: o, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }); }
+    None
+}
+
+/// One step out of the pockets towards East Ardougne (None: already out). Order: the innermost first.
+pub fn leave(w: &World) -> Option<Do> {
+    if in_cell(w) { return Some(Do::OpLocLand { loc: GATE, op: 1, x: 2539, z: 9672, at: (0, 2540, 9672), land: (2539, 9672) }); }
+    // the stairs up are in web walking (plaguehousestairsup)
+    if in_cellar(w) { return Some(Do::Travel { at: (0, 2535, 3269), r: 1 }); }
+    if in_plague_house(w) { return Some(Do::OpLocLand { loc: PLAGUE_DOOR, op: 1, x: 2533, z: 3272, at: (0, 2533, 3271), land: (2533, 3272) }); }
+    if in_bravek_room(w) { return Some(Do::OpLocLand { loc: BRAVEK_DOOR, op: 1, x: 2530, z: 3314, at: (0, 2530, 3314), land: (2529, 3314) }); }
+    if in_rehnisons(w) {
+        if w.pos().is_some_and(|p| p.2 == 1) { return Some(Do::Travel { at: (0, 2528, 3331), r: 1 }); }
+        return Some(Do::OpLocLand { loc: REHNISON_DOOR, op: 1, x: 2531, z: 3328, at: (0, 2531, 3329), land: (2531, 3328) });
+    }
+    if in_west(w) {
+        // the manhole: open it (it shuts again after 500 ticks), then climb down
+        if w.loc_changed(AT_MANHOLE.0, AT_MANHOLE.1) == Some(MANHOLE_OPEN) {
+            return Some(Do::OpLocLand { loc: MANHOLE_OPEN, op: 1, x: AT_MANHOLE.0, z: AT_MANHOLE.1, at: (0, AT_MANHOLE.0, AT_MANHOLE.1 + 1), land: PIPE_LANDING });
+        }
+        return Some(Do::OpLocOnce { loc: MANHOLE_CLOSED, op: 1, at: (0, AT_MANHOLE.0, AT_MANHOLE.1), timeout: 4 });
+    }
+    if in_sewer(w) { return Some(Do::OpLocLand { loc: MUD_PILE, op: 1, x: 2561, z: 9738, at: (0, 2562, 9737), land: GARDEN_LANDING }); }
+    if in_wood(w) { return Some(Do::OpLocLand { loc: RAILING, op: 1, x: 2662, z: 3500, at: (0, 2662, 3500), land: (2661, 3500) }); }
+    None
+}
+
+/// Into the sewer from the east: a spade on the soft mud patch (varp >= mud_patch4)
+fn dig(w: &World) -> Do {
+    if let Some(d) = spade(w) { return d; }
+    Do::UseOnLocAt { obj: SPADE, loc: MUD_PATCH, x: AT_MUD.0, z: AT_MUD.1, at: (0, AT_MUD.0, AT_MUD.1 - 1), r: 1, done: super::Done::Near(SEWER_LANDING.0, SEWER_LANDING.1, 4) }
+}
+fn spade(w: &World) -> Option<Do> {
+    if has(w, SPADE) { return None; }
+    if let Some(d) = fetch(w, SPADE) { return Some(d); }
+    Some(Do::TakeAt { obj: SPADE, at: AT_SPADE })
+}
+
+/// Into West Ardougne (pipe opened): the mask on, then dig into the sewer and squeeze through the pipe
+fn enter_west(w: &World) -> Do {
+    if !worn(w, GASMASK) {
+        if w.has(GASMASK) { return Do::Wear { obj: GASMASK }; }
+        return mask(w);
+    }
+    if in_sewer(w) {
+        // the pipe (width 2) covers 2530,9702 itself: the script force-walks us onto it. Stand north of it (the manhole's
+        // landing): qpc2 on foot got "no path … to 0,2530,9702~0" ×12 (teleport mode had landed on it)
+        return Do::OpLocLand { loc: SEWER_PIPE, op: 1, x: 2530, z: 9701, at: (0, PIPE_LANDING.0, PIPE_LANDING.1), land: WEST_LANDING };
+    }
+    dig(w)
+}
+/// a lost mask: the bank, else Alrena's spare in the cupboard (search: open, then search)
+fn mask(w: &World) -> Do {
+    if let Some(d) = fetch(w, GASMASK) { return d; }
+    // the cupboard (2574,3334): open it (alrenascupboardshut → open), then search the open one
+    if w.loc_changed(2574, 3334) == Some(CUPBOARD_OPEN) { return Do::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: (0, 2574, 3334), gets: Some(GASMASK) }; }
+    Do::OpLocOnce { loc: CUPBOARD_SHUT, op: 1, at: (0, 2574, 3334), timeout: 4 }
+}
+
+/// The hangover cure from what we hold (East side errands): chocolate dust (a pestle on a bar) into a bucket of milk,
+/// then snape grass. Each missing piece: held, banked, else where it comes from.
+fn cure(w: &World) -> Do {
+    if w.has(CHOC_MILK) {
+        if w.has(SNAPE) { return Do::Combine { obj: SNAPE, onto: CHOC_MILK, choices: &[], gives: CURE }; }
+        if let Some(d) = fetch(w, SNAPE) { return d; }
+        return Do::Take { obj: SNAPE, spots: SNAPE_SPOTS };
+    }
+    if w.has(CHOC_DUST) && w.has(MILK) { return Do::Combine { obj: CHOC_DUST, onto: MILK, choices: &[], gives: CHOC_MILK }; }
+    if !w.has(CHOC_DUST) {
+        if let Some(d) = fetch(w, CHOC_DUST) { return d; }
+        if w.has(CHOC_BAR) && w.has(PESTLE) { return Do::Combine { obj: PESTLE, onto: CHOC_BAR, choices: &[], gives: CHOC_DUST }; }
+        if !w.has(CHOC_BAR) {
+            if let Some(d) = fetch(w, CHOC_BAR) { return d; }
+            return Do::Buy { npc: super::hunt::WYDIN, at: super::hunt::AT_WYDIN, obj: CHOC_BAR, slot: WYDIN_CHOCOLATE_SLOT };
+        }
+        if let Some(d) = fetch(w, PESTLE) { return d; }
+        return Do::Buy { npc: JATIX, at: AT_JATIX, obj: PESTLE, slot: JATIX_PESTLE_SLOT };
+    }
+    // the milk: a bucket on a cow
+    if let Some(d) = fetch(w, MILK) { return d; }
+    if w.has(BUCKET) { return Do::UseOnNpc { obj: BUCKET, npc: COW, at: AT_COWS, gives: MILK }; }
+    bucket(w)
+}
+fn bucket(w: &World) -> Do {
+    if let Some(d) = fetch(w, BUCKET) { return d; }
+    Do::TakeAt { obj: BUCKET, at: AT_BUCKET }
+}
+
+/// Stages (quests.json index = the highest journal block shown; the progress varp in brackets):
+/// 0 not started, 1 dwellberries [1], 3 back to Edmond [2], 6 water on the mud patch [3-6], 5 dig [7], 7 in the sewer:
+/// the rope on the grill [8], 9 Edmond pulls [9], 8 Jethick [10], 10 the Rehnisons (book held [20] / given [21]),
+/// 12 Milli [22], 14 the plague house door [23], 15 the clerk and Bravek [24, 25], 17 the cure [26], 19 the warrant, the
+/// key, Elena [27], 21 back to Edmond [28], 22 complete.
+fn step(stage: usize, w: &World) -> Do {
+    match stage {
+        0 => {
+            if let Some(d) = leave(w) { return d; }
+            Do::Talk { npc: EDMOND, at: AT_EDMOND, choices: &["What's happened to her?", "Can I help find her?"] }
+        }
+        1 => {
+            if !w.has(DWELLBERRIES) {
+                if in_wood(w) { return Do::Take { obj: DWELLBERRIES, spots: BERRY_SPOTS }; }
+                if let Some(d) = fetch(w, DWELLBERRIES) { return d; }
+                return Do::OpLocLand { loc: RAILING, op: 1, x: 2662, z: 3500, at: (0, 2661, 3500), land: (2662, 3500) };
+            }
+            if let Some(d) = leave(w) { return d; }
+            Do::Talk { npc: ALRENA, at: AT_ALRENA, choices: &[] }
+        }
+        2 | 3 | 4 => {
+            if let Some(d) = leave(w) { return d; }
+            Do::Talk { npc: EDMOND, at: AT_EDMOND, choices: &[] }
+        }
+        6 => {
+            if let Some(d) = leave(w) { return d; }
+            // one bucket, refilled at the sink: pour, fill, pour (4 pours)
+            if w.has(BUCKET_WATER) {
+                return Do::UseOnLocAt { obj: BUCKET_WATER, loc: MUD_PATCH, x: AT_MUD.0, z: AT_MUD.1, at: (0, AT_MUD.0, AT_MUD.1 - 1), r: 1, done: super::Done::Lacks(BUCKET_WATER) };
+            }
+            if w.has(BUCKET) {
+                return Do::UseOnLocAt { obj: BUCKET, loc: SINK, x: AT_SINK.0, z: AT_SINK.1, at: (0, AT_SINK.0, AT_SINK.1 + 1), r: 1, done: super::Done::Has(BUCKET_WATER) };
+            }
+            if let Some(d) = fetch(w, BUCKET_WATER) { return d; }
+            bucket(w)
+        }
+        5 => {
+            if in_sewer(w) { return step(7, w); }
+            if let Some(d) = leave(w) { return d; }
+            // the rope for the grill before going down (Ned, Draynor)
+            if !has(w, ROPE) {
+                if let Some(d) = fetch(w, ROPE) { return d; }
+                return Do::Talk { npc: super::prince::NED, at: super::prince::AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] };
+            }
+            // and Elena's picture for Jethick (in Edmond's house): saves a climb out of the sewer at stage 8
+            if !has(w, PICTURE) {
+                if let Some(d) = fetch(w, PICTURE) { return d; }
+                return Do::TakeAt { obj: PICTURE, at: AT_PICTURE };
+            }
+            dig(w)
+        }
+        7 => {
+            if !in_sewer(w) {
+                if let Some(d) = leave(w) { return d; }
+                if !has(w, ROPE) {
+                    if let Some(d) = fetch(w, ROPE) { return d; }
+                    return Do::Talk { npc: super::prince::NED, at: super::prince::AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] };
+                }
+                return dig(w);
+            }
+            if !w.has(ROPE) { return leave(w).unwrap_or(Do::Done); }
+            Do::UseOnLocAt { obj: ROPE, loc: SEWER_PIPE, x: 2530, z: 9701, at: (0, 2530, 9702), r: 1, done: super::Done::Lacks(ROPE) }
+        }
+        9 => {
+            if in_sewer(w) { return Do::Talk { npc: EDMOND, at: AT_EDMOND_SEWER, choices: &[] }; }
+            if let Some(d) = leave(w) { return d; }
+            dig(w)
+        }
+        8 => {
+            if !has(w, PICTURE) {
+                if let Some(d) = leave(w) { return d; }
+                if let Some(d) = fetch(w, PICTURE) { return d; }
+                return Do::TakeAt { obj: PICTURE, at: AT_PICTURE };
+            }
+            if !in_west(w) { return enter_west(w); }
+            Do::Talk { npc: JETHICK, at: AT_JETHICK, choices: &["I'm looking for a woman from East Ardougne."] }
+        }
+        10 => {
+            if !in_west(w) { return enter_west(w); }
+            if in_rehnisons(w) {
+                if w.pos().is_some_and(|p| p.2 == 1) { return Do::Travel { at: (0, 2528, 3331), r: 1 }; }
+                return Do::Talk { npc: MARTHA, at: AT_MARTHA, choices: &[] };
+            }
+            if let Some(d) = leave_building(w) { return d; }
+            // the book opens the door (Ted's chat, then he lets us in); without it the door is open to us (book given)
+            if w.has(BOOK) {
+                return Do::OpLocChoose { loc: REHNISON_DOOR, op: 1, x: 2531, z: 3328, at: (0, 2531, 3328), choices: &[], land: (2531, 3329) };
+            }
+            Do::OpLocLand { loc: REHNISON_DOOR, op: 1, x: 2531, z: 3328, at: (0, 2531, 3328), land: (2531, 3329) }
+        }
+        12 => {
+            if !in_west(w) { return enter_west(w); }
+            if in_rehnisons(w) { return Do::Talk { npc: MILLI, at: AT_MILLI, choices: &[] }; }
+            if let Some(d) = leave_building(w) { return d; }
+            Do::OpLocLand { loc: REHNISON_DOOR, op: 1, x: 2531, z: 3328, at: (0, 2531, 3328), land: (2531, 3329) }
+        }
+        14 => {
+            if !in_west(w) { return enter_west(w); }
+            if let Some(d) = leave_building(w) { return d; }
+            Do::OpLocTalk { loc: PLAGUE_DOOR, op: 1, x: 2533, z: 3272, at: (0, 2533, 3272), choices: &["But I think a kidnap victim is in here.", "I want to check anyway."] }
+        }
+        15 => {
+            if !in_west(w) { return enter_west(w); }
+            if in_bravek_room(w) { return Do::Talk { npc: BRAVEK, at: AT_BRAVEK, choices: &["This is really important though!", "Do you know what is in the cure?"] }; }
+            if let Some(d) = leave_building(w) { return d; }
+            // the clerk lets us in only while Bravek is within 7 of us (clerk.rs2 .npc_find(coord, bravek, 7)): from her
+            // west side (2527,3317) he's 9 away and nothing happens. Her east side, then the talk (no walk) and the door
+            if w.dist(2529, 3317) > 0 { return Do::Travel { at: (0, 2529, 3317), r: 0 }; }
+            Do::Chain(&[
+                Link::Talk { npc: CLERK, at: AT_CLERK, choices: &["I need permission to enter a plague house.", "This is urgent though!"] },
+                Link::OpLoc { loc: BRAVEK_DOOR, op: 1, at: (0, 2530, 3314), until: Until::Near(2530, 3314, 0) },
+            ])
+        }
+        17 => {
+            if !w.has(CURE) {
+                if let Some(d) = leave(w) { return d; }
+                return cure(w);
+            }
+            to_bravek(w, &["They won't listen to me!"])
+        }
+        19 => {
+            if in_cell(w) { return Do::Talk { npc: ELENA, at: AT_ELENA, choices: &[] }; }
+            if in_cellar(w) {
+                if !w.has(KEY) { return Do::Travel { at: (0, 2535, 3269), r: 1 }; }
+                // "You unlock the door." is a mesbox the script waits on before it opens: click it through (OpLocLand
+                // timed out ×8 at the gate, qpc2 on foot)
+                return Do::OpLocChoose { loc: GATE, op: 1, x: 2539, z: 9672, at: (0, 2539, 9672), choices: &[], land: (2540, 9672) };
+            }
+            if in_plague_house(w) {
+                if !w.has(KEY) { return Do::OpLoc { loc: BARREL, op: 1, at: (0, 2534, 3268), gets: Some(KEY) }; }
+                // down the stairs to the gate's outside, not Elena: she's behind the locked gate (qpc2 on foot: "no path
+                // … to 0,2541,9672~3" ×10; teleport mode had jumped past it)
+                return Do::Travel { at: (0, 2539, 9672), r: 1 };
+            }
+            if !w.has(WARRANT) { return to_bravek(w, &["They won't listen to me!"]); }
+            if !in_west(w) { return enter_west(w); }
+            if let Some(d) = leave_building(w) { return d; }
+            Do::OpLocChoose { loc: PLAGUE_DOOR, op: 1, x: 2533, z: 3272, at: (0, 2533, 3272), choices: &[], land: (2533, 3271) }
+        }
+        21 => {
+            if let Some(d) = leave(w) { return d; }
+            Do::Talk { npc: EDMOND, at: AT_EDMOND, choices: &[] }
+        }
+        _ => Do::Done,
+    }
+}
+
+/// Bravek, in his office (the door opens to us from the clerk's word on)
+fn to_bravek(w: &World, choices: &'static [&'static str]) -> Do {
+    if !in_west(w) { return enter_west(w); }
+    if in_bravek_room(w) { return Do::Talk { npc: BRAVEK, at: AT_BRAVEK, choices }; }
+    if let Some(d) = leave_building(w) { return d; }
+    Do::OpLocLand { loc: BRAVEK_DOOR, op: 1, x: 2530, z: 3314, at: (0, 2529, 3314), land: (2530, 3314) }
+}
+
+/// Out of any West Ardougne building to its street (not out of the city)
+fn leave_building(w: &World) -> Option<Do> {
+    if in_cell(w) || in_cellar(w) || in_plague_house(w) || in_bravek_room(w) || in_rehnisons(w) { return leave(w); }
+    None
+}
+
+/// For quest::role: a Steel on another quest still in one of these pockets (a STUCK mid-quest) leaves first
+pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    use crate::exec::{Action, Cond};
+    if !in_pocket(w) { return None; }
+    Some(match leave(w)? {
+        Do::OpLocLand { loc, op, x, z, land, .. } => vec![Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 }],
+        Do::OpLocOnce { loc, op, at, timeout } => vec![Action::OpLocOnce { op, id: loc, x: at.1, z: at.2, timeout }],
+        Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: i32, z: i32, l: u8, items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
+        w.me.pos = Some((x, z, l));
+        w.bank_seen = true;
+        w
+    }
+
+    #[test]
+    fn plague_city_walks_its_own_ways() {
+        // berries: into the wood by the railing, take them, out again, Alrena
+        assert!(matches!(step(1, &at(2610, 3330, 0, &[])), Do::OpLocLand { loc: RAILING, land: (2662, 3500), .. }));
+        assert!(matches!(step(1, &at(2650, 3490, 0, &[])), Do::Take { obj: DWELLBERRIES, .. }));
+        assert!(matches!(step(1, &at(2650, 3490, 0, &[(DWELLBERRIES, 1)])), Do::OpLocLand { loc: RAILING, land: (2661, 3500), .. }));
+        assert!(matches!(step(1, &at(2580, 3330, 0, &[(DWELLBERRIES, 1)])), Do::Talk { npc: ALRENA, .. }));
+        // water: pour, refill, bucket
+        assert!(matches!(step(6, &at(2580, 3330, 0, &[(BUCKET_WATER, 1)])), Do::UseOnLocAt { loc: MUD_PATCH, .. }));
+        assert!(matches!(step(6, &at(2580, 3330, 0, &[(BUCKET, 1)])), Do::UseOnLocAt { loc: SINK, .. }));
+        assert!(matches!(step(6, &at(2580, 3330, 0, &[])), Do::TakeAt { obj: BUCKET, .. }));
+        // the dig wants the rope first, then the spade
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[])), Do::Talk { npc: super::super::prince::NED, .. }));
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1)])), Do::TakeAt { obj: PICTURE, .. }), "the picture before going down");
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (PICTURE, 1)])), Do::TakeAt { obj: SPADE, .. }));
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (PICTURE, 1), (SPADE, 1)])), Do::UseOnLocAt { obj: SPADE, .. }));
+        // in the sewer: the rope on the grill, then Edmond
+        assert!(matches!(step(7, &at(2540, 9720, 0, &[(ROPE, 1)])), Do::UseOnLocAt { obj: ROPE, loc: SEWER_PIPE, .. }));
+        assert!(matches!(step(9, &at(2540, 9720, 0, &[])), Do::Talk { npc: EDMOND, at: AT_EDMOND_SEWER, .. }));
+        // West Ardougne: the mask on, the pipe; from the street the manhole is the way out
+        let mut w = at(2540, 9720, 0, &[(GASMASK, 1), (PICTURE, 1)]);
+        assert!(matches!(step(8, &w), Do::Wear { obj: GASMASK }));
+        w.worn.slots = vec![None; 14]; w.worn.slots[0] = Some((GASMASK, 1)); w.inv.slots[0] = None;
+        assert!(matches!(step(8, &w), Do::OpLocLand { loc: SEWER_PIPE, .. }));
+        w.me.pos = Some((2530, 3305, 0));
+        assert!(matches!(step(8, &w), Do::Talk { npc: JETHICK, .. }));
+        assert!(matches!(leave(&w), Some(Do::OpLocOnce { loc: MANHOLE_CLOSED, .. })));
+        // the plague house: barrel, cellar, gate, Elena; then out the same way
+        w.inv.slots[1] = Some((WARRANT, 1));
+        w.me.pos = Some((2535, 3269, 0));
+        assert!(matches!(step(19, &w), Do::OpLoc { loc: BARREL, gets: Some(KEY), .. }));
+        w.inv.slots[2] = Some((KEY, 1));
+        w.me.pos = Some((2537, 9670, 0));
+        assert!(matches!(step(19, &w), Do::OpLocChoose { loc: GATE, land: (2540, 9672), .. }));
+        w.me.pos = Some((2540, 9672, 0));
+        assert!(matches!(step(19, &w), Do::Talk { npc: ELENA, .. }));
+        assert!(matches!(step(21, &w), Do::OpLocLand { loc: GATE, land: (2539, 9672), .. }));
+        w.me.pos = Some((2562, 9737, 0));
+        assert!(matches!(step(21, &w), Do::OpLocLand { loc: MUD_PILE, .. }));
+        w.me.pos = Some((2566, 3331, 0));
+        assert!(matches!(step(21, &w), Do::Talk { npc: EDMOND, at: AT_EDMOND, .. }));
+        // the cure: bar, pestle, dust, milk, snape
+        let w = at(2580, 3330, 0, &[]);
+        assert!(matches!(cure(&w), Do::Buy { obj: CHOC_BAR, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_BAR, 1)])), Do::Buy { obj: PESTLE, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_BAR, 1), (PESTLE, 1)])), Do::Combine { gives: CHOC_DUST, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_DUST, 1)])), Do::TakeAt { obj: BUCKET, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_DUST, 1), (BUCKET, 1)])), Do::UseOnNpc { gives: MILK, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_DUST, 1), (MILK, 1)])), Do::Combine { gives: CHOC_MILK, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_MILK, 1)])), Do::Take { obj: SNAPE, .. }));
+        assert!(matches!(cure(&at(2580, 3330, 0, &[(CHOC_MILK, 1), (SNAPE, 1)])), Do::Combine { gives: CURE, .. }));
+    }
+}
