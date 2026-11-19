@@ -107,12 +107,38 @@ pub fn is_complete(q: &QData, stage: usize) -> bool {
 /// "needs quest complete" filter: priest's last stage merges "obtained the skull" with the complete lines.
 pub fn stage_of(q: &QData, text: &str) -> Option<usize> {
     let one_word = |l: &Vec<String>| l.len() == 1 && !l[0].contains(' ');
+    // a fragment that an earlier stage's journal also contains proves nothing: Goblin Diplomacy's stage 5 line "goblin
+    // armour to try out instead" is in stage 3's "...Blue Goblin Armour to try out instead", so stage 3 read as 5 and
+    // the Steel talked to the generals without the blue mail forever (Kit Steel livelock, 2026-11-18)
+    let earlier = |i: usize, l: &Vec<String>| q.stages[..i].iter().flat_map(|s| s.frags.iter()).any(|m| line_in(&m.join(" "), l));
     q.stages.iter().enumerate().rev()
-        .find(|(_, s)| {
+        .find(|(i, s)| {
             let all_short = s.frags.iter().all(one_word);
-            s.frags.iter().any(|l| (all_short || !one_word(l)) && line_in(text, l))
+            let all_shared = s.frags.iter().all(|l| earlier(*i, l));
+            s.frags.iter().any(|l| (all_short || !one_word(l)) && (all_shared || !earlier(*i, l)) && line_in(text, l))
         })
         .map(|(i, _)| i)
+}
+
+#[cfg(test)]
+mod stage_read_tests {
+    /// each stage's own journal lines read as that stage, not a later one that shares a line
+    #[test]
+    fn every_stage_reads_as_itself() {
+        let Some(d) = super::db() else { return };
+        let mut bad = vec![];
+        // the quests the Steels do (the rest of quests.json has no spec yet)
+        for id in super::role::ORDER {
+            let q = &d.quests[*id];
+            for (i, s) in q.stages.iter().enumerate() {
+                if s.frags.is_empty() { continue; }
+                let text: String = s.frags.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join(" ");
+                let got = super::stage_of(q, &text);
+                if got.is_some_and(|g| g > i) { bad.push(format!("{id} stage {i} reads as {got:?}")); }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
 }
 
 // ---------- quest specs ----------
