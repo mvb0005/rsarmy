@@ -316,6 +316,25 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
     }
 }
 
+/// Every quest in the Steels' rotation as this bot's quest list shows it, for the status JSON (rcarmy.json `quests`):
+/// "done", "started", "todo", "needs: …" (quest::missing / eligible), or "?" until the server sent the colour.
+pub fn status(w: &World) -> Vec<(&'static str, String)> {
+    let Some(d) = db() else { return vec![] };
+    role::ORDER.iter().map(|&id| {
+        let st = d.quests.get(id).and_then(|q| qstate(w, q.com));
+        let s = match st {
+            Some(QState::Done) => "done".to_string(),
+            None => "?".to_string(),
+            Some(s) => match missing(id, w) {
+                Some(m) => format!("needs: {m}"),
+                None if !eligible(id, w) => "needs: requirements (eligible)".to_string(),
+                None => if s == QState::InProgress { "started".into() } else { "todo".into() },
+            },
+        };
+        (id, s)
+    }).collect()
+}
+
 // ---------- the planner ----------
 
 /// One bot's run of one quest. Only `read_req` matters between thinks; everything else is re-derived.

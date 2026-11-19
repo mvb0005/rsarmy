@@ -646,6 +646,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     l.ess_held = w.inv.count(ESSENCE);
                     l.inv = w.inv.slots.iter().flatten().copied().collect();
                     l.worn = w.worn.slots.iter().flatten().copied().collect();
+                    if questing { l.quests = swarm::quest::status(&w); }
                     s.mine_xp_set(name, w.xp(STAT_MINING));
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();

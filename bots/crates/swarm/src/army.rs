@@ -131,6 +131,8 @@ pub struct Live {
     pub inv: Vec<(u16, u32)>,
     /// equipment (weapon, shield, …)
     pub worn: Vec<(u16, u32)>,
+    /// the quest list (quest::status), filled for drafted Steels only
+    pub quests: Vec<(&'static str, String)>,
 }
 
 #[derive(Default, Serialize)]
@@ -507,7 +509,7 @@ impl Shared {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
-                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid,
+                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid, "quests": l.quests.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
                 "paused": self.paused.contains(&m.name) })
         }).collect();
         let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
