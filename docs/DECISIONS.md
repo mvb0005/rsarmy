@@ -548,3 +548,10 @@ ticks (40 min). First adjustment if they queue: buy the best tier in stock that 
   inventory, so the orderer stopped accepting: it now reads the trade window.
 - Mithril restocks 1 per 40 min against 17 orders. Until it's back, the best lower ware that's still an upgrade goes
   out instead, and each trip buys at most the shop's base stock.
+- **Every delivery stalled at the confirm screen (2026-11-19, 0 handouts in an hour).** A trade has two screens, with one
+  frame between them where no window is open. On that frame the Buyer's ware sits in its offer, not its inventory, so it
+  read "nothing to give" and dropped the delivery. Its desk stopped running, and the orderer waited at the confirm screen
+  until the 20 s watchdog closed it. Then the ware came back a tick late, and the Buyer walked to Zeke's for another.
+  Found by logging both sides of a window open 6 s. Fix: the Buyer's desk runs its own trade to the end, a ware in the
+  offer counts as held, and the Buyer plans nothing for 3 s after a window. The next 4 handouts took 6–19 ticks each.
+  Lesson: **any desk owner whose job state is derived from its inventory must count `trade_mine`.**
