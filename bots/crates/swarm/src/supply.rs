@@ -131,7 +131,12 @@ pub fn pickup_plan(name: &str, w: &World) -> Option<Vec<Action>> {
 pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
     let spec = desk();
     let trading = crate::army::in_trade(w);
-    let want = upgrade_for(level(w, 0), best_carried(w)).filter(|_| w.free_slots() >= 1 || trading);
+    // stats not in yet (just logged in): everything reads level 1, and Tam and Ula ordered iron scimitars at "Attack 1"
+    // between their real mithril orders (2026-11-18)
+    if w.stats.get(&3).is_none_or(|x| x.0 == 0) { return; } // hitpoints xp: 1,154 from the start, 0 = not sent yet
+    let want = upgrade_for(level(w, 0), best_carried(w));
+    // no free slot: keep the order, but don't collect it yet
+    let room = w.free_slots() >= 1 || trading;
     let (buyer, held) = {
         let s = sh.lock().unwrap();
         let b = buyer(&s);
@@ -148,12 +153,12 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<
         let mut b = BOOK.lock().unwrap();
         let new = b.orders.get(name).is_none_or(|o| o.obj != x.obj);
         b.orders.insert(name.to_string(), Order { obj: x.obj, at: Instant::now() });
-        if held { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
+        if held && room { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
         new
     };
     if new { ev(format!("{name}: SUPPLY order: {} (Attack {})", x.name, level(w, 0))); }
     let Some(buyer) = buyer else { return };
-    if !held && !trading { crate::desk::leave(sh, &spec, name); return; }
+    if (!held || !room) && !trading { crate::desk::leave(sh, &spec, name); return; }
     let at_desk = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     if at_desk && (!exec.busy() || trading) { crate::desk::partner_tick(name, &buyer, &spec, &vec![(x.obj, 1)], w, out, sh, ctl); }
 }
