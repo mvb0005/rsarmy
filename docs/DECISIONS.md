@@ -530,3 +530,17 @@ this going and we can adjust it with lessons learned."
 **Known v1 limit.** Most Steels are past Attack 20, so most orders are mithril scimitars: Zeke restocks one per 4,000
 ticks (40 min). First adjustment if they queue: buy the best tier in stock that still beats what the orderer carries.
 **Next.** More wares and shops (armour, quest kits), Buyer circuits, the generated shop catalog (docs/COMBAT.md "Supplies").
+**Live lessons (2026-11-18/19, each a fix on main).**
+- **Delivery, not pickup (user: "Buyer delivers").** Steels quest nearly all the time, and their 5-minute rests ended
+  before any walk to Al Kharid did. The Buyer now walks to the orderer and trades where it stands, and the orderer drops
+  only a travel, walk or wait step for the trade. First two deliveries: Sol (14-tick trade), Cy (5-tick trade).
+- **Never plan the Buyer as a Miner.** The roster stores it as "Miner" for older binaries, so after a reload Flint ran
+  the miner plan for one control poll, and its junk drop threw away the mithril scimitar it was delivering. The Buyer
+  is now restored from the control file at roster load.
+- The stranded check recycled the Buyer waiting at its desk, so the Buyer is exempt.
+- A just-relogged Steel reads every level as 1 until its stats arrive, and ordered iron scimitars. Orders wait for the
+  stats.
+- A one-shot 60 s hold on the orderer left Ula beside Flint for 25 min. The hold now lasts while the Buyer serves, and the
+  Buyer gives up after 3 min beside them or 8 min in all.
+- Mithril restocks 1 per 40 min against 17 orders. Until it's back, the best lower ware that's still an upgrade goes
+  out instead, and each trip buys at most the shop's base stock.
