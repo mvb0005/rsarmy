@@ -92,6 +92,12 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // Demon Slayer: the stone circle's dark wizards (172, 174: max 4 each, five at once) and Delrith himself; a fresh
         // test account at hp 12 and a 35-hp one both died there (qdemon3). Flee to Varrock square.
         ("demon", 3) => Some(Need { food: 10, safe: (0, 3213, 3428), pocket: |_| false }),
+        // Prince Ali Rescue: Joe (stage 3) and the cell door (stage 5) are in Draynor jail, whose jail guards (917,
+        // level 26, max 3, aggressive, wander 11) killed Steels there 56 times by 2026-11-19 (each death lost the beers
+        // and coins, then a livelock at the bartender). Food for the tick-eater; flee to Draynor bank. In the cell no
+        // supply trip (its door is one-way, prince::in_cell).
+        ("prince", 3) => Some(Need { food: 6, safe: (0, 3092, 3245), pocket: |_| false }),
+        ("prince", 5) => Some(Need { food: 6, safe: (0, 3092, 3245), pocket: super::prince::in_cell }),
         _ => None,
     }
 }

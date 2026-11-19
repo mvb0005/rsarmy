@@ -137,6 +137,9 @@ pub(super) fn water(w: &World) -> Do {
 pub const KEEP: &[u16] = &[COINS, JUG_WATER, JUG_EMPTY, CLAY, SOFTCLAY, KEYPRINT, COPPER, TIN, BRONZE_BAR, KEY, PLAINWIG, BLONDWIG,
     YELLOWDYE, ONION, PINK_SKIRT, REDBERRIES, POT_FLOUR, ASHES, SKINPASTE, ROPE, BEER, PICKAXE,
     super::sheep::SHEARS, super::sheep::WOOL, super::sheep::BALL];
+/// stage 2's leftovers, banked when stage 3 needs room for the beers (the key and disguise stay: Leela, the prince)
+const GATHER_SPARE: &[u16] = &[JUG_WATER, JUG_EMPTY, CLAY, SOFTCLAY, KEYPRINT, COPPER, TIN, BRONZE_BAR, PLAINWIG, YELLOWDYE,
+    ONION, REDBERRIES, POT_FLOUR, ASHES, PICKAXE, super::sheep::SHEARS, super::sheep::WOOL, super::sheep::BALL];
 
 fn talk(npc: u16, at: (u8, i32, i32), choices: &'static [&'static str]) -> Do { Do::Talk { npc, at, choices } }
 
@@ -152,7 +155,12 @@ fn step(stage: usize, w: &World) -> Do {
         // menu none of its choices match)
         1 => talk(OSMAN, AT_OSMAN, &["What is the first thing I must do?", "Okay, I better go find some things"]),
         2 => gather(w, &has, &n),
-        // three beers: one, then two more (joe_beer)
+        // three beers: one, then two more (joe_beer). 2 coins each, and the bartender takes them even when the beer has
+        // nowhere to go: a Steel back from a death by the jail (no coins: "Oh dear, I don't seem to have enough money")
+        // or with a full pack (Lux, 28/28, "You buy a pint of beer" with none held) talked to him forever (livelock;
+        // Ora, Wyn, Pip, Tam, Lux Steel, 2026-11-19). Coins first, room first.
+        3 if n(BEER) < 3 && n(COINS) < 2 * (3 - n(BEER)) => Do::Withdraw { obj: COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR },
+        3 if n(BEER) < 3 && w.free_slots() < (3 - n(BEER)) as usize => Do::MakeRoom { slots: (3 - n(BEER)) as usize, also: GATHER_SPARE },
         3 if n(BEER) < 3 => talk(super::vampire::JOLLYBOAR_BARTENDER, super::vampire::AT_JOLLY_BOAR, &["beer please"]),
         3 => talk(JOE, AT_JOE, &["I have some beer here, fancy one?"]),
         4 if !has(ROPE) => rope(w),
@@ -370,7 +378,13 @@ mod tests {
 
     #[test]
     fn prince_endgame() {
-        assert!(matches!(step(3, &inv(&[(BEER, 1)])), Do::Talk { npc: super::super::vampire::JOLLYBOAR_BARTENDER, .. }));
+        assert!(matches!(step(3, &inv(&[(BEER, 1), (COINS, 10)])), Do::Talk { npc: super::super::vampire::JOLLYBOAR_BARTENDER, .. }));
+        // back from a death by the jail: no coins for the beers, coins first (the bartender loop, 2026-11-19)
+        assert!(matches!(step(3, &inv(&[(BEER, 1), (COINS, 3)])), Do::Withdraw { obj: COINS, .. }), "2 beers need 4 coins");
+        // a full pack: room first (stage 2's leftovers), never a beer bought into a full pack
+        let mut full = vec![(COINS, 10)];
+        full.extend(std::iter::repeat_n((CLAY, 1), 27));
+        assert!(matches!(step(3, &inv(&full)), Do::MakeRoom { slots: 3, .. }));
         assert!(matches!(step(3, &inv(&[(BEER, 1), (BEER, 1), (BEER, 1)])), Do::Talk { npc: JOE, .. }));
         assert!(matches!(step(4, &inv(&[(ROPE, 1)])), Do::UseOnNpcOnce { npc: KELI, obj: ROPE, .. }));
         let kit = [(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)];
