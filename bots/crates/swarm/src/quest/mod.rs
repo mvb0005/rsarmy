@@ -497,7 +497,15 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let d = survive::gate(w, &d, surv.as_ref(), base).unwrap_or(d);
     run.last = Some(d.clone());
     // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight
-    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).collect();
+    // + the items of every other quest this bot has started (yellow in its quest list): a Steel moves between quests
+    // (STUCK → next, the retry after 30 min), and banking a started quest's items cost a relog loop each time: Prince
+    // Ali's key and disguise, Rune Mysteries' package (the NPCs don't hand them out again while the bank has them;
+    // Ada, Bo, Ned, Ora Steel livelocked 10× each, 2026-11-18). The current quest's own list stays stage-specific.
+    let started: Vec<u16> = role::ORDER.iter()
+        .filter(|id| **id != run.quest.id)
+        .filter(|id| db.quests.get(**id).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
+        .flat_map(|id| keep_items(id).iter().copied()).collect();
+    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).chain(started).collect();
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
         // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left
