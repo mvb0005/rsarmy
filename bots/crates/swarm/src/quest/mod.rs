@@ -216,6 +216,10 @@ pub enum Do {
     // bank, what this quest doesn't keep (other quests' items come back through their keep-list fetch), then `also`
     /// (this quest's own items that may go, e.g. Demon Slayer's bones: Traiborn's step withdraws them again)
     MakeRoom { slots: usize, also: &'static [u16] },
+    // added for demon: a Talk that isn't over when the chat first closes. Traiborn takes bones one a tick with if_close
+    // and p_delay(1) between; Talk's dialogue ended at the first close, the bot walked off and that interrupted his loop
+    // after ~11 bones each time (qdemon3). Stay (sending nothing) until `until`, clicking any pages that come up
+    TalkUntil { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str], until: Until },
     Done,
 }
 
@@ -551,6 +555,15 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d: Do) -> Plan {
     match d {
         Do::Done => Plan::Done,
+        Do::TalkUntil { npc, at, choices, until } => {
+            match act(run, w, rt, title, Do::Talk { npc, at, choices }) {
+                Plan::Act(mut v) => {
+                    if let Some(Action::Dialog { until: u, .. }) = v.last_mut() { *u = until.cond(); }
+                    Plan::Act(v)
+                }
+                p => p,
+            }
+        }
         Do::MakeRoom { slots, also } => {
             if w.free_slots() >= slots { return Plan::Done; }
             let own = keep_items(run.quest.id);

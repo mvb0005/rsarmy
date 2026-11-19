@@ -9,7 +9,7 @@
 //!
 //! The manhole east of the palace isn't a webwalk transport (its landing is wherever you stand + 6400), so going down is a
 //! `Do::Locs` here; the sewer ladder back up is.
-use super::{Do, Done, LocOp, Quest};
+use super::{Do, Done, LocOp, Quest, Until};
 use crate::world::World;
 
 pub const QUEST: Quest = Quest { id: "demon", step };
@@ -138,7 +138,10 @@ fn keys(w: &World) -> Do {
         if w.bank_seen && w.bank.count(BONES) > 0 { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
         return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
     }
-    Do::Talk { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"] }
+    // stay until he has taken every bone we carry or handed the key over: his give loop closes the chat between bones
+    // (if_close, p_delay), and walking off then interrupted it after ~11 (qdemon3)
+    Do::TalkUntil { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"],
+        until: Until::LacksOrMsg(BONES, "Traiborn hands you a key") }
 }
 
 #[cfg(test)]
@@ -167,7 +170,7 @@ mod tests {
         assert!(matches!(step(2, &w), Do::Talk { npc: ROVIN, .. }));
         // both keys, full pack: no room needed (Traiborn takes the bones)
         let w = inv(&[(BONES, 25), (COINS, 10), (KEY_ROVIN, 1), (KEY_DRAIN, 1)]);
-        assert!(matches!(step(2, &w), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &w), Do::TalkUntil { npc: TRAIBORN, .. }));
     }
 
     #[test]
@@ -181,7 +184,7 @@ mod tests {
         let keys = [(KEY_ROVIN, 1), (KEY_DRAIN, 1), (COINS, 10)];
         // he still needs 5: 5 in hand → hand in; 4 → one more chicken
         let mut five = keys.to_vec(); five.push((BONES, 5));
-        assert!(matches!(step(2, &with_journal(&five, "Traiborn needs 5 more bones.")), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &with_journal(&five, "Traiborn needs 5 more bones.")), Do::TalkUntil { npc: TRAIBORN, .. }));
         let mut four = keys.to_vec(); four.push((BONES, 4));
         assert!(matches!(step(2, &with_journal(&four, "Traiborn needs 5 more bones.")), Do::Kill { npc: CHICKEN, .. }));
         // no count in the journal yet: the full 25
@@ -189,7 +192,7 @@ mod tests {
         // our content's journal has no count: 20 handed this session, 5 in hand → hand in
         let mut w = with_journal(&five, "");
         w.traiborn_given = 20;
-        assert!(matches!(step(2, &w), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &w), Do::TalkUntil { npc: TRAIBORN, .. }));
     }
 
     #[test]
@@ -205,7 +208,7 @@ mod tests {
         assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (BUCKET_WATER, 1)])), Do::UseOnLocAt { obj: BUCKET_WATER, loc: DRAIN, .. }));
         // bones for Traiborn, then Traiborn
         assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1)])), Do::Kill { npc: CHICKEN, drop: BONES, .. }));
-        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (BONES, 25)])), Do::Talk { npc: TRAIBORN, .. }));
+        assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (BONES, 25)])), Do::TalkUntil { npc: TRAIBORN, .. }));
         assert!(matches!(step(2, &inv(&[(KEY_ROVIN, 1), (KEY_DRAIN, 1), (KEY_TRAIBORN, 1)])), Do::Talk { npc: PRYSIN, .. }));
         // Silverlight: wield, then Delrith
         assert!(matches!(step(3, &inv(&[(SILVERLIGHT, 1)])), Do::Wear { obj: SILVERLIGHT }));
