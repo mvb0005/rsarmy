@@ -42,6 +42,16 @@ const REST: Duration = Duration::from_secs(5 * 60);
 /// a stage that is a long hunt by design: Imp Catcher's four beads (5/128 a kill each, ~53 kills expected, imps teleport)
 fn max_stage(id: &str) -> Duration { match id { "imp" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
 
+/// Quests a bot has really completed: green in some drafted Steel's quest list (every account here is a bot, so a green
+/// entry is a bot's live completion). Steels take these first; the rest only get SCOUTS at a time, so a quest that was
+/// never finished (new, or broken) is tested by a few while the fleet does quests known to work (user, 2026-11-18).
+/// Rebuilt from the quest lists every login sends, so it needs no file.
+static CONFIRMED: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Default::default);
+/// at most this many Steels at once on a quest nobody has completed yet
+const SCOUTS: usize = 2;
+/// the quests confirmed so far (status JSON, tests)
+pub fn confirmed() -> HashSet<&'static str> { CONFIRMED.lock().unwrap().clone() }
+
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
 
@@ -184,11 +194,16 @@ enum Pick { Quest(&'static str), Rest, Finished }
 
 /// The next quest in this bot's order (from `offset`): not completed, not given up within RETRY, not full (cap: `on` =
 /// other Steels per quest). None open: Finished once every quest is completed, else Rest.
-fn pick(b: &Bot, offset: usize, on: &HashMap<&'static str, usize>, now: Instant, ok: impl Fn(&str) -> bool) -> Pick {
+fn pick(b: &Bot, offset: usize, on: &HashMap<&'static str, usize>, now: Instant, confirmed: &HashSet<&'static str>, ok: impl Fn(&str) -> bool) -> Pick {
+    let n_on = |q: &str| on.get(q).copied().unwrap_or(0);
     let open = |q: &&'static str| !b.done.contains(q) && ok(q)
         && b.stuck.get(q).is_none_or(|t| now.duration_since(*t) >= RETRY)
-        && cap(q).is_none_or(|c| on.get(q).copied().unwrap_or(0) < c);
-    match (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]).find(open) {
+        && cap(q).is_none_or(|c| n_on(q) < c);
+    let rot = || (0..ORDER.len()).map(|k| ORDER[(offset + k) % ORDER.len()]);
+    // confirmed quests first (still spread by offset); then an unconfirmed one if it has a scout slot free
+    let first = rot().filter(|q| confirmed.contains(q)).find(|q| open(q))
+        .or_else(|| rot().filter(|q| !confirmed.contains(q)).find(|q| open(q) && n_on(q) < SCOUTS));
+    match first {
         Some(id) => Pick::Quest(id),
         None if ORDER.iter().all(|q| b.done.contains(q)) => Pick::Finished,
         None => Pick::Rest,
@@ -216,6 +231,17 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let on_waterfall = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "waterfall");
     if !on_waterfall { if let Some(v) = super::waterfall::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
+    // this Steel's quest list: every green entry is a confirmed completion
+    if let Some(d) = super::db() {
+        let mut c = CONFIRMED.lock().unwrap();
+        for id in ORDER {
+            if !c.contains(id) && d.quests.get(*id).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done) {
+                c.insert(id);
+                log(format!("{name}: QUEST {id} confirmed completable (green in a Steel's quest list): the fleet takes it"));
+            }
+        }
+    }
+    let confirmed = confirmed();
     let mut bots = BOTS.lock().unwrap();
     // how many other Steels are on each quest right now (cap)
     let mut on: HashMap<&'static str, usize> = HashMap::new();
@@ -223,7 +249,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let id = match pick(b, offset, &on, Instant::now(), |q| super::eligible(q, w) && super::missing(q, w).is_none()) {
+            let id = match pick(b, offset, &on, Instant::now(), &confirmed, |q| super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     b.finished = true;
@@ -423,26 +449,51 @@ mod tests {
     #[test]
     fn stuck_quests_are_retried_not_retired() {
         let now = Instant::now();
+        let all: HashSet<&'static str> = ORDER.iter().copied().collect();
         let none = HashMap::new();
         // everything but imp completed, imp just given up: rest (fight), not "all done"
         let rest: Vec<&'static str> = ORDER.iter().copied().filter(|q| *q != "imp").collect();
-        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now, |_| true), Pick::Rest);
+        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now, &all, |_| true), Pick::Rest);
         // after RETRY the stuck quest is open again
-        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now + RETRY + Duration::from_secs(1), |_| true), Pick::Quest("imp"));
+        assert_eq!(pick(&bot(&rest, &["imp"]), 0, &none, now + RETRY + Duration::from_secs(1), &all, |_| true), Pick::Quest("imp"));
         // all completed: finished
-        assert_eq!(pick(&bot(ORDER, &[]), 0, &none, now, |_| true), Pick::Finished);
+        assert_eq!(pick(&bot(ORDER, &[]), 0, &none, now, &all, |_| true), Pick::Finished);
     }
 
     #[test]
     fn full_cap_rests_instead_of_freezing() {
         let now = Instant::now();
+        let all: HashSet<&'static str> = ORDER.iter().copied().collect();
         let rest: Vec<&'static str> = ORDER.iter().copied().filter(|q| *q != "imp").collect();
         let mut on = HashMap::new();
         on.insert("imp", 2usize);
         // only imp left and its two slots taken: Rest (combat runs, recovery works), not an empty plan forever
-        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now, |_| true), Pick::Rest);
+        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now, &all, |_| true), Pick::Rest);
         on.insert("imp", 1);
-        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now, |_| true), Pick::Quest("imp"));
+        assert_eq!(pick(&bot(&rest, &[]), 0, &on, now, &all, |_| true), Pick::Quest("imp"));
+    }
+
+    #[test]
+    fn confirmed_quests_first_unconfirmed_only_scouts() {
+        let now = Instant::now();
+        let mut on = HashMap::new();
+        // only waterfall and squire confirmed: an offset-0 Steel skips romeojuliet (unconfirmed, scouts free) for them
+        let conf: HashSet<&'static str> = ["waterfall", "squire"].into_iter().collect();
+        let b = bot(&[], &[]);
+        let first_conf = ORDER.iter().copied().find(|q| conf.contains(q)).unwrap();
+        assert_eq!(pick(&b, 0, &on, now, &conf, |_| true), Pick::Quest(first_conf));
+        // the confirmed ones done: scout the first unconfirmed quest
+        let b = bot(&["waterfall", "squire"], &[]);
+        assert_eq!(pick(&b, 0, &on, now, &conf, |_| true), Pick::Quest(ORDER[0]));
+        // its scout slots full: the next unconfirmed one
+        on.insert(ORDER[0], SCOUTS);
+        assert_eq!(pick(&b, 0, &on, now, &conf, |_| true), Pick::Quest(ORDER[1]));
+        // every unconfirmed quest full of scouts, nothing confirmed open: rest (combat), not freeze
+        for q in ORDER { on.insert(q, SCOUTS); }
+        assert_eq!(pick(&b, 0, &on, now, &conf, |_| true), Pick::Rest);
+        // a confirmed quest has no scout limit
+        let b = bot(&["squire"], &[]);
+        assert_eq!(pick(&b, 0, &on, now, &conf, |_| true), Pick::Quest("waterfall"));
     }
 
     #[test]
