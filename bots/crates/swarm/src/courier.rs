@@ -133,6 +133,9 @@ fn keep() -> Vec<u16> {
 
 /// The courier's plan. None: no way there (fleet.rs `lost`).
 pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    // right after a login the stats haven't arrived (levels read 1): hold, or the escape below fires on hp 1 (Tia
+    // Turner, 2026-11-18). A real account never has 0 hitpoints xp (hp 10 = 1,154 xp)
+    if w.xp(STAT_HP) == 0 { return Some(vec![Action::Wait { until: Cond::HpAtLeast(2), timeout: 10 }]); }
     let food = survive::food_count(w);
     // the escape plan: out of food and low → the nearest bank, rest there (1 hp a minute) until fed or healed
     if food == 0 && w.level(STAT_HP) <= FLEE_HP {
