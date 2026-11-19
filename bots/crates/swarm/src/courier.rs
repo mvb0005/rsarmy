@@ -34,6 +34,8 @@ pub const WATER: u16 = 555;
 pub const EARTH: u16 = 557;
 pub const FIRE: u16 = 554;
 pub const MIND: u16 = 558;
+pub const CHAOS: u16 = 562;
+pub const DEATH: u16 = 560;
 pub const LAW: u16 = 563;
 pub const SHRIMPS: u16 = 315;
 
@@ -92,6 +94,13 @@ pub const MAGIC_GOAL: u8 = 50;
 /// A strike spell: (min level, magic-tab component, runes per cast besides air, Betty's slot of each, air per cast)
 struct Spell { lvl: u8, com: u16, runes: &'static [(u16, u32, usize)], air: u32 }
 const SPELLS: &[Spell] = &[
+    // chaos and death runes: their own stock at both shops (slots 6 and 7, 1,000 each), untouched by the strikes' mind
+    // runes (user, 2026-11-19: "buy more expensive runes to train faster")
+    Spell { lvl: 41, com: 1172, runes: &[(DEATH, 1, 7)], air: 3 },                // wind blast, 25.5 xp
+    Spell { lvl: 35, com: 1169, runes: &[(CHAOS, 1, 6), (FIRE, 4, 0)], air: 3 },  // fire bolt, 22.5 xp
+    Spell { lvl: 29, com: 1166, runes: &[(CHAOS, 1, 6), (EARTH, 3, 3)], air: 2 }, // earth bolt, 19.5 xp
+    Spell { lvl: 23, com: 1163, runes: &[(CHAOS, 1, 6), (WATER, 2, 1)], air: 2 }, // water bolt, 16.5 xp
+    Spell { lvl: 17, com: 1160, runes: &[(CHAOS, 1, 6)], air: 2 },                // wind bolt, 13.5 xp
     Spell { lvl: 13, com: 1158, runes: &[(MIND, 1, 4), (FIRE, 3, 0)], air: 2 },  // fire strike, 11.5 xp
     Spell { lvl: 9, com: 1156, runes: &[(MIND, 1, 4), (EARTH, 2, 3)], air: 1 },  // earth strike, 9.5 xp
     Spell { lvl: 5, com: 1154, runes: &[(MIND, 1, 4), (WATER, 1, 1)], air: 1 },  // water strike, 7.5 xp
@@ -110,8 +119,10 @@ fn casts(w: &World, need: &[(u16, u32, usize)]) -> u32 { need.iter().map(|(o, n,
 /// what a batch can cost at a shop, at worst: each rune under the base stock adds 1% of the obj cost, up to the cap
 /// (shop.rs2 calc_shop_value). Three couriers out-buy a restock (Mira Tanner: 72 mind for ~454 gp at Betty's,
 /// 2026-11-18): budget the cap
+/// runes.obj cost
+fn rune_cost(o: u16) -> u32 { match o { MIND => 3, CHAOS => 15, DEATH => 30, _ => 4 } }
 fn batch_price(need: &[(u16, u32, usize)], shop: usize) -> u32 {
-    need.iter().map(|(o, n, _)| RUNE_BATCH * n * (if *o == MIND { 3 } else { 4 }) * SHOPS[shop].worst / 10).sum::<u32>()
+    need.iter().map(|(o, n, _)| RUNE_BATCH * n * rune_cost(*o) * SHOPS[shop].worst / 10).sum::<u32>()
 }
 
 /// what the courier is doing, for the status JSON (fleet.status → "carriers")
@@ -126,7 +137,7 @@ fn note(m: &Member, w: &World, phase: &str, casts_left: u32) {
 
 /// the objs a courier keeps (anything else is dropped: bones, feathers, raw chicken)
 fn keep() -> Vec<u16> {
-    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, LAW];
+    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW];
     k.extend(survive::FOOD.iter().map(|(o, _)| *o));
     k
 }
@@ -218,7 +229,7 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
         return Some(need.iter().map(|(o, n, slot)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, *slot)),
             until: Cond::AtLeast(*o, RUNE_BATCH * n), timeout: 120 }).collect());
     }
-    // cast, one per action (done when a mind rune is used): whatever is fighting us first, else the nearest chicken or
+    // cast, one per action (done when the spell's first rune is used): whatever is fighting us first, else the nearest chicken or
     // cow nobody else is fighting (an npc facing another player is theirs: single combat; 0xffff faces nobody)
     note(m, w, &format!("training magic (spell {}{})", sp.com, if staff { "" } else { ", no staff" }), left);
     let v = crate::fleet::go(rt, w, CHICKENS, &[], 5)?;
@@ -231,7 +242,7 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
         .or_else(|| w.npcs.list.iter().filter(target).filter(|n| n.face == 0xffff || n.face < PID_FACE || Some(n.face) == mine)
             .min_by_key(|n| ((n.x - me.0).abs().max((n.z - me.1).abs()), n.nid)));
     let Some(c) = pick else { return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]) };
-    Some(vec![Action::CastOnNpc { spell: sp.com, nid: c.nid, until: Cond::CountBelow(MIND, w.inv.count(MIND)), timeout: 15 }])
+    Some(vec![Action::CastOnNpc { spell: sp.com, nid: c.nid, until: Cond::CountBelow(sp.runes[0].0, w.inv.count(sp.runes[0].0)), timeout: 15 }])
 }
 
 /// the cooks' room and the courier's waiting tile in it (fleet-sites.json: the first fishing site with a cook room)
@@ -263,7 +274,9 @@ mod tests {
         assert_eq!(spell(4).com, 1152);
         assert_eq!(spell(5).com, 1154);
         assert_eq!(spell(12).com, 1156);
-        assert_eq!(spell(40).com, 1158);
+        assert_eq!(spell(16).com, 1158);
+        assert_eq!(spell(40).com, 1169);
+        assert_eq!(spell(45).com, 1172);
     }
     #[test]
     fn a_batch_is_small() {
@@ -271,6 +284,6 @@ mod tests {
         assert_eq!(batch_price(&needs(spell(1), true), 0), 1560);
         assert_eq!(batch_price(&needs(spell(13), false), 0), 11_960);
         assert_eq!(batch_price(&needs(spell(13), true), 1), 9_150);
-        assert!(SPELLS.iter().all(|s| needs(s, false).iter().all(|(_, n, _)| RUNE_BATCH * n <= 300)));
+        assert!(SPELLS.iter().all(|s| needs(s, false).iter().all(|(_, n, _)| RUNE_BATCH * n <= 400)));
     }
 }
