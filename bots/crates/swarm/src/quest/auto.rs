@@ -169,7 +169,9 @@ fn missing_x(q: &Q, w: &World, needs: &HashMap<String, u32>, used: &Option<Strin
 /// a transition we can act on now: its trigger turned into a step
 fn act(q: &Q, w: &World, t: &T) -> Option<Do> {
     let id = t.id?;
-    let at = nearest(w, &t.at)?;
+    // a held item needs no place (opheld*: use it where we stand)
+    let here = w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 3222, 3218));
+    let at = if t.kind.starts_with("opheld") { here } else { nearest(w, &t.at)? };
     let used = t.used.as_deref().and_then(|u| obj_id(q, u));
     let done = t.msgs.last().map(|m| Done::Msg(s(&m.chars().take(40).collect::<String>()))).unwrap_or(Done::Chat);
     let op = |k: &str| k.trim_start_matches(|c: char| c.is_alphabetic()).parse::<u8>().unwrap_or(1);
@@ -219,7 +221,9 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
             if let Some(d) = get(q, w, vals, n, depth + 1) { return Some(d); }
             continue;
         }
-        let Some(at) = nearest(w, &src.at) else { continue };
+        let held = src.how.starts_with("opheld") || src.kind.as_deref().is_some_and(|k| k.starts_with("opheld"));
+        let here = w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 3222, 3218));
+        let Some(at) = (if held { Some(here) } else { nearest(w, &src.at) }) else { continue };
         let used = src.used.as_deref().and_then(|u| obj_id(q, u));
         let d = match src.how.as_str() {
             "buy" if n > 1 => Do::BuyN { npc: src.id?, at, obj: oid, slot: src.slot.unwrap_or(0), n },
@@ -278,7 +282,7 @@ pub fn step(stage: usize, w: &World) -> Do {
         g.get(0).and_then(|k| k.as_str()) != Some("lacks")
             || g.get(1).and_then(|o| o.as_str()).and_then(|o| obj_id(q, o)).is_none_or(|i| !w.has(i))
     });
-    let open: Vec<&T> = q.trans.iter().filter(|t| vals.contains(&t.frm) && t.id.is_some() && !t.at.is_empty() && lacks_ok(t)).collect();
+    let open: Vec<&T> = q.trans.iter().filter(|t| vals.contains(&t.frm) && t.id.is_some() && (!t.at.is_empty() || t.kind.starts_with("opheld")) && lacks_ok(t)).collect();
     // a counter: the same trigger with the same single need at several values of this stage (hand in one per value);
     // gather them all before going (the npc takes every one we carry in one talk)
     let reps = |t: &T| -> u32 {
