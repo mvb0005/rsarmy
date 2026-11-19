@@ -103,6 +103,8 @@ fn recipe_wool(n: u32, w: &World) -> Option<Do> {
 /// a per-quest puzzle override: Some(step) takes the stage over
 pub type Override = fn(&str, usize, &World) -> Option<Do>;
 const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog)];
+/// items an override needs kept (not banked by the bank-first rule)
+const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929])];
 
 /// Clock Tower, placing the four cogs (progress 1..=4). What the static graph can't see:
 /// - which spindles already have a cog: `%cog_bits`, but the journal lists each ("I have successfully placed the Blue
@@ -168,7 +170,12 @@ pub fn keep(id: &str) -> &'static [u16] {
     static K: LazyLock<Mutex<HashMap<String, &'static [u16]>>> = LazyLock::new(Default::default);
     let Some(q) = graph().and_then(|g| g.quests.get(id)) else { return &[] };
     let mut m = K.lock().unwrap();
-    m.entry(id.to_string()).or_insert_with(|| Box::leak(q.objs.values().flatten().copied().collect::<Vec<_>>().into_boxed_slice()))
+    m.entry(id.to_string()).or_insert_with(|| {
+        let mut v: Vec<u16> = q.objs.values().flatten().copied().collect();
+        // + what an override uses (Clock Tower's bucket: banked by the bank-first rule, withdrawn again, 25 times)
+        if let Some((_, k)) = OVERRIDE_KEEP.iter().find(|(q, _)| *q == id) { v.extend_from_slice(k); }
+        Box::leak(v.into_boxed_slice())
+    })
 }
 
 /// `&'static` strings/slices for the Do steps, leaked once each
