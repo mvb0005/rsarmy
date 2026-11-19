@@ -205,11 +205,13 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
             }
         }
     }
-    // the spell: the best one we hold runes for (partial batches left by a short shop go first), else the best one a
-    // shop can still sell a batch of
+    // the spell: the best one we hold runes for or a shop can still sell a batch of. Leftovers of a worse spell stay in
+    // the pack for when the shops run dry (Mira Tanner held 65 wind strikes, 5.5 xp, with wind blast at 25.5: 2026-11-19)
     let usable = SPELLS.iter().filter(|s| w.level(STAT_MAGIC) >= s.lvl);
-    let Some((sp, buy_at)) = usable.clone().find(|s| casts(w, &needs(s, staff)) > 0).map(|s| (s, None))
-        .or_else(|| usable.clone().find_map(|s| shop_for(w, &needs(s, staff)).map(|i| (s, Some(i))))) else {
+    let Some((sp, buy_at)) = usable.clone().find_map(|s| {
+        let need = needs(s, staff);
+        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(w, &need).map(|i| (s, Some(i))) }
+    }) else {
         note(m, w, "rune shops sold out: waiting for a restock", 0);
         return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
     };
