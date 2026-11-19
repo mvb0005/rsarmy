@@ -188,7 +188,10 @@ fn step(stage: usize, w: &World) -> Do {
 
 /// inside Prince Ali's cell (south of its door, Draynor jail)
 pub fn in_cell(w: &World) -> bool {
-    w.pos().is_some_and(|(x, z, l)| l == 0 && (3121..=3126).contains(&x) && (3239..=AT_ALIDOOR.1).contains(&z))
+    // x 3121..=3125: the cell is an 18-tile pocket reached from its door tile (webwalk route), and (3126,3243) is the
+    // jail corridor just east of it. Counting that as the cell sent a bot whose key-on-door use had timed out straight
+    // to the prince talk ("no path" to his side, the cell is locked; qbeer1, 2026-11-19)
+    w.pos().is_some_and(|(x, z, l)| l == 0 && (3121..=3125).contains(&x) && (3239..=AT_ALIDOOR.1).contains(&z))
 }
 
 /// Out of the cell: its door opens from inside with op1 (quest_prince.rs2 oploc1,alidoor) and web walking doesn't model
@@ -374,6 +377,15 @@ mod tests {
         // everything: Leela
         let w = inv(&[(COINS, 100), (KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1), (ROPE, 1)]);
         assert!(matches!(step(2, &w), Do::Talk { npc: LEELA, .. }));
+    }
+
+    #[test]
+    fn cell_is_south_of_its_door() {
+        let at = |x: i32, z: i32| { let mut w = inv(&[]); w.me.pos = Some((x, z, 0)); w };
+        assert!(in_cell(&at(3123, 3242)), "the prince's side of the door");
+        assert!(in_cell(&at(3123, 3243)), "the door tile itself is inside (qpt1)");
+        assert!(!in_cell(&at(3126, 3243)), "the corridor east of the door (qbeer1)");
+        assert!(!in_cell(&at(AT_DOOR_NORTH.1, AT_DOOR_NORTH.2)), "north of the door");
     }
 
     #[test]
