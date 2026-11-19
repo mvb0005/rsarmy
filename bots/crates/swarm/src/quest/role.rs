@@ -488,6 +488,15 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 }
             }
             Plan::Done => {
+                // done means the quest list went green (or the game just said so: the colour follows within a tick or
+                // two). A spec's step saying Done while the quest is still yellow is a bug, not a completion: Waterfall's
+                // "lost the amulet, no pebble" returned Done and Ula Steel logged COMPLETE over and over (2026-11-19)
+                let green = super::db().and_then(|d| d.quests.get(id)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+                let said = w.recent.iter().rev().take(20).any(|(_, m)| m.to_ascii_lowercase().contains("quest complete"));
+                if !green && !said {
+                    give_up(name, b, id, &format!("the spec reported done but the quest list isn't green (stage {:?})", b.run.as_ref().and_then(|r| r.stage)));
+                    continue;
+                }
                 if b.stage.is_some() { log(format!("{name}: QUEST {id} COMPLETE")); }
                 b.done.insert(id);
                 b.stuck.remove(id);

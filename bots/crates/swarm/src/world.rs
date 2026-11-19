@@ -180,7 +180,11 @@ impl World {
         let obj = b.g2();
         let v = self.objs.entry(tile).or_default();
         match op {
-            prot::server::OBJ_ADD | prot::server::OBJ_REVEAL => { let n = b.g2() as u32; v.push((obj, n)); }
+            prot::server::OBJ_ADD => { let n = b.g2() as u32; v.push((obj, n)); }
+            // a private drop turning public; its owner (`pid` = us) already has it from OBJ_ADD and must not add it again
+            // (Client.ts: `pid !== this.selfSlot`). Counting our own cow's beef twice left a ghost on the tile after the
+            // take: "take 2132 … timed out" ×6 at every cow field (Ivo and other Steels, 2026-11-19)
+            prot::server::OBJ_REVEAL => { let n = b.g2() as u32; let owner = b.g2(); if Some(owner) != self.pid { v.push((obj, n)); } }
             prot::server::OBJ_DEL => { if let Some(i) = v.iter().position(|(o, _)| *o == obj) { v.remove(i); } }
             prot::server::OBJ_COUNT => { let old = b.g2() as u32; let new = b.g2() as u32; if let Some(e) = v.iter_mut().find(|(o, n)| *o == obj && *n == old) { e.1 = new; } }
             _ => {}
@@ -334,5 +338,28 @@ mod reload_tests {
         let mut old = j.as_object().unwrap().clone();
         old.retain(|k, _| k == "me" || k == "inv");
         serde_json::from_value::<World>(serde_json::Value::Object(old)).expect("an older snapshot without the newer fields reads");
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::World;
+    use rs_proto::prot;
+    #[test]
+    fn our_own_revealed_drop_is_not_counted_twice() {
+        let mut w = World::default();
+        w.pid = Some(7);
+        let coord = (3u8 << 4) | 5; // tile (base + 3, base + 5)
+        // OBJ_ADD: the beef only we see
+        w.zone_obj(prot::server::OBJ_ADD, &[coord, 0x08, 0x54, 0, 1], (3000, 3300));
+        // 60 s later the server reveals it to everyone; the packet names us as the owner
+        w.zone_obj(prot::server::OBJ_REVEAL, &[coord, 0x08, 0x54, 0, 1, 0, 7], (3000, 3300));
+        assert_eq!(w.objs.get(&(3003, 3305)).map(|v| v.len()), Some(1), "our own drop, once");
+        // someone else's revealed drop does show
+        w.zone_obj(prot::server::OBJ_REVEAL, &[coord, 0x08, 0x54, 0, 1, 0, 9], (3000, 3300));
+        assert_eq!(w.objs.get(&(3003, 3305)).map(|v| v.len()), Some(2));
+        // our take: one OBJ_DEL, and the tile keeps only the other player's
+        w.zone_obj(prot::server::OBJ_DEL, &[coord, 0x08, 0x54], (3000, 3300));
+        assert_eq!(w.objs.get(&(3003, 3305)).map(|v| v.len()), Some(1));
     }
 }

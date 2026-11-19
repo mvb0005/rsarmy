@@ -576,7 +576,10 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // (STUCK → next, the retry after 30 min), and banking a started quest's items cost a relog loop each time: Prince
     // Ali's key and disguise, Rune Mysteries' package (the NPCs don't hand them out again while the bank has them;
     // Ada, Bo, Ned, Ora Steel livelocked 10× each, 2026-11-18). The current quest's own list stays stage-specific.
+    // (none on the way into Glarial's tomb: it refuses weapons, armour, runes, pickaxes… carried or worn)
+    let exclusive = run.quest.id == "waterfall" && waterfall::tomb_entry(stage, w);
     let started: Vec<u16> = role::ORDER.iter()
+        .filter(|_| !exclusive)
         .filter(|id| **id != run.quest.id)
         .filter(|id| db.quests.get(**id).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
         .flat_map(|id| keep_items(id).iter().copied())
