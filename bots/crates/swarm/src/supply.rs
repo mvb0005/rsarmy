@@ -73,6 +73,8 @@ struct Book {
     given: u64,
     log: Vec<String>,
 }
+/// Lock order: `Shared` before `BOOK` (the desk's load_for and the status writer run under `Shared`). Never lock `Shared`
+/// while holding `BOOK`: scope every BOOK guard before a call that can lock `sh`.
 static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 
 fn ev(l: String) { BOOK.lock().unwrap().log.push(l); }
@@ -118,19 +120,19 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<
         (b, held)
     };
     let Some(x) = want else {
-        let mut b = BOOK.lock().unwrap();
-        if b.orders.remove(name).is_some() { b.ready.remove(name); b.given += 1; drop(b); ev(format!("{name}: SUPPLY order filled (carrying the best weapon for Attack {})", level(w, 0))); }
+        let filled = { let mut b = BOOK.lock().unwrap(); let f = b.orders.remove(name).is_some(); if f { b.ready.remove(name); b.given += 1; } f };
+        if filled { ev(format!("{name}: SUPPLY order filled (carrying the best weapon for Attack {})", level(w, 0))); }
         if !trading { crate::desk::leave(sh, &spec, name); }
         return;
     };
-    {
+    let new = {
         let mut b = BOOK.lock().unwrap();
         let new = b.orders.get(name).is_none_or(|o| o.obj != x.obj);
         b.orders.insert(name.to_string(), Order { obj: x.obj, at: Instant::now() });
         if held { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
-        drop(b);
-        if new { ev(format!("{name}: SUPPLY order: {} (Attack {})", x.name, level(w, 0))); }
-    }
+        new
+    };
+    if new { ev(format!("{name}: SUPPLY order: {} (Attack {})", x.name, level(w, 0))); }
     let Some(buyer) = buyer else { return };
     if !held && !trading { crate::desk::leave(sh, &spec, name); return; }
     let at_desk = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
@@ -145,7 +147,21 @@ fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
 }
 
 /// The Buyer's think (session loop): serve the desk when anyone's in line, else plan the next buy.
-pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, coin: &mut DeskCtl) {
+    // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
+    let cout = crate::fleet::coin_out_desk();
+    let (target, treasurer) = { let s = sh.lock().unwrap(); (s.fleet.coin_need.get(name).copied(), crate::fleet::treasurer(&s)) };
+    if let Some(target) = target {
+        let in_coin_trade = crate::army::in_trade(w) && coin.seen().is_some();
+        if w.inv.count(COINS) >= target && !crate::army::in_trade(w) {
+            sh.lock().unwrap().fleet.coin_need.remove(name);
+            crate::desk::leave(sh, &cout, name);
+            ev(format!("{name}: SUPPLY coins from the treasury: holding {}", w.inv.count(COINS)));
+        } else if let Some(t) = treasurer {
+            let at_spot = w.region() == Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius;
+            if at_spot && (!exec.busy() || in_coin_trade) { crate::desk::partner_tick(name, &t, &cout, &vec![(COINS, 0)], w, out, sh, coin); return; }
+        }
+    } else if crate::desk::in_line(sh, &cout, name) && !crate::army::in_trade(w) { crate::desk::leave(sh, &cout, name); }
     let spec = desk();
     let at_desk = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     let trading = crate::army::in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));

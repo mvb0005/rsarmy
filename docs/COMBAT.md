@@ -92,7 +92,8 @@ trained skill plus 1.33 hp. Overkill earns nothing, so a kill is worth hp × 5.3
 
   The table's other sites are closed to a fresh account: Entrana bans weapons and armour, Canifis needs Priest in
   Peril, and the Hazeel cultists' hideout is unchecked. So monsters can train Defence for one 20-bot cohort. For a
-  1,000-bot fleet, Defence has to come from duels at −30%, plus quests. **This reverses the 2026-11-15 user decision "Defence is never trained" (`duel.rs`), so it's pending the user's call.**
+  1,000-bot fleet, Defence has to come from duels at −30%, plus quests. **Decided 2026-11-18** (ADR "Supplies v1"): Defence trails
+  Attack/Strength by `duel::DEF_LAG` = 10 in every combat mode.
 - The table filters out sites with heavy damage (over 400 hp/h) or kills slower than 3 minutes. The Mage Arena
   battle mages (always aggressive, Wilderness) top T30+ but absorb only 1 bot each.
 
@@ -124,7 +125,7 @@ real fights. Until then, Defence comes from monsters.
 1. Tutorial.
 2. Duel to ~15/15, then Vampire Slayer and Waterfall with a handed-over kit (Death Plateau once it has a spec): ~34/30/1.
 3. Duel Attack and Strength to ~50/50 with the best scimitar the supply line provides.
-4. Defence to ~30: monsters for the first cohort, duels at −30% at scale (pending the user's call above).
+4. Defence to ~30: it trails Attack/Strength by 10 throughout (`DEF_LAG`).
 5. Fight Arena, Witch's House and Dragon Slayer as levels allow.
 6. Frozen waste at ~50/50/45.
 
@@ -190,7 +191,10 @@ Fresh accounts should never walk to shops. Every kit, gear upgrade and food stac
 5. **Producers** for what shops can't supply at rate: smiths for mithril+ gear (a smithing job that fills the
    book), and fishers and cooks for food. They deliver to the same store.
 
-Open before building: where the hub is (Falador west today, though the Duel Arena is at Al Kharid), how many
+**v1 is live (2026-11-18, `supply.rs`):** one Buyer, Zeke's scimitar ladder for the Steels, a handout desk at the Al
+Kharid bank, and coins from the treasury. ADR "Supplies v1".
+
+Open for v2: where the hub is (Falador west today, though the Duel Arena is at Al Kharid), how many
 Buyers per circuit, and whether the quester's own shop trips (`quest::coins_for`, price table) move onto the book.
 Other sessions edit `fleet.rs`, desks and the quester, so agree the seams first.
 

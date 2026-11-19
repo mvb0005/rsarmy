@@ -509,3 +509,24 @@ at risk 0 for the courier's real caps.
 (locked_door.rs2: `$entering = false` isn't locked), and its trap does hp/10. Laws in hand: 96 (Monk's Friend, 12 Steels).
 **Consequence.** New `Action::CastOnNpc` (OPNPCT), one cast per action. Shops buy 10/5/1 toward an `AtLeast` target, for
 every shop caller. Next: the law farm, then shipments (docs/COURIER.md build order 2-3).
+
+
+## 2026-11-18: Supplies v1 (`supply.rs`, `Job::Buyer`), and the Steels train Defence
+**Context.** Training fresh accounts for the frozen-waste nature talisman farm (Defence ~45) needs gear bought for them,
+and Defence trained. The 2026-11-15 rule was "Defence is never trained" (duel.rs). docs/COMBAT.md, "Training plan from a
+fresh account", models duels against monster sites: monster sites absorb only ~15 bots for Defence, and duels are the only
+method that scales, at about -30% accuracy once partners have Defence. The user, after reading the plan: "just get a v1 of
+this going and we can adjust it with lessons learned."
+**Decision.**
+- **Defence** trails the lower of Attack/Strength by `duel::DEF_LAG` = 10. This applies in every combat mode (duels,
+  farm, guards), since they share `style_for`. Steels at Defence 1 start training it on cows at once.
+- **Supplies v1** is one demand book (a module static, refreshed by orderers, 120 s expiry), one Buyer (control
+  `"buyer": "<name>"`, like the mule) and one handout desk (`supply_out` at the Al Kharid bank, `desk::Flow::ToPartner`).
+  The first consumer is the Steels' scimitar ladder (Zeke's, Al Kharid). A Steel in combat mode orders the best scimitar
+  its Attack wields that beats what it carries, and walks to the desk only once the Buyer holds it. The Buyer takes
+  coins from the treasury's `coin_out` desk.
+- `Job::Buyer` is **written to the roster as "Miner"**. A binary from before the variant would fail to parse the whole
+  roster and start over with an empty one. The control poll re-applies it within 2 s.
+**Known v1 limit.** Most Steels are past Attack 20, so most orders are mithril scimitars: Zeke restocks one per 4,000
+ticks (40 min). First adjustment if they queue: buy the best tier in stock that still beats what the orderer carries.
+**Next.** More wares and shops (armour, quest kits), Buyer circuits, the generated shop catalog (docs/COMBAT.md "Supplies").

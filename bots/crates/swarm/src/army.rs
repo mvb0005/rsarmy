@@ -346,7 +346,10 @@ impl Shared {
         if self.events.len() > 60 { self.events.pop_front(); }
     }
     pub fn save_roster(&self) {
-        if let Ok(j) = serde_json::to_string_pretty(&self.roster) {
+        // Job::Buyer is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
+        // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
+        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer { m.job = Job::Miner; } m }).collect();
+        if let Ok(j) = serde_json::to_string_pretty(&disk) {
             let tmp = format!("{}.tmp", self.roster_path);
             if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); }
         }
