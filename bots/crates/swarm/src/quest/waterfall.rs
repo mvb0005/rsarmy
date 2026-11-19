@@ -172,9 +172,18 @@ pub fn keep_for(stage: usize, w: &World) -> &'static [u16] {
     const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY];
     // inside the tomb too: with stage 4's list the take-banked-items-back rule walked qpt2 out of the tomb to fetch its
     // runes from Draynor before it had opened the chest (live)
-    let needs_tomb = (4..8).contains(&stage) && !in_dungeon(w) && (!w.has(AMULET) && w.worn.count(AMULET) == 0 || !w.has(URN));
-    if needs_tomb { TOMB_KEEP } else { keep(stage) }
+    if needs_tomb(stage, w) { TOMB_KEEP } else { keep(stage) }
 }
+
+fn needs_tomb(stage: usize, w: &World) -> bool {
+    (4..8).contains(&stage) && !in_dungeon(w) && (!w.has(AMULET) && w.worn.count(AMULET) == 0 || !w.has(URN))
+}
+
+/// On the way into Glarial's tomb (stage 3: Golrie's pebble, then the tombstone; or back in for the amulet / urn): the
+/// bank-first rule keeps only this stage's list (+ food), not the other started quests' few-of-a-kind items. Demon
+/// Slayer's Silverlight (a slash weapon) rode along that way and the tombstone answered "But nothing happens." until
+/// Zed and Pip Steel gave up, 6 failures each (2026-11-19). The quests that own those items fetch them back themselves.
+pub fn tomb_entry(stage: usize, w: &World) -> bool { (stage == 3 && !in_tomb(w)) || needs_tomb(stage, w) }
 
 /// coins for the trip west and the shopping, from the bank (while not in a pocket)
 fn coins(w: &World) -> Option<Do> {
@@ -295,8 +304,10 @@ fn dungeon(w: &World) -> Do {
     let has = |o| w.has(o);
     if !in_dungeon(w) {
         if !(has(AMULET) || w.worn.count(AMULET) > 0) || !has(URN) {
-            // lost the amulet or the urn (a death): back to the tomb for them (the tombstone needs the pebble again)
-            if !has(PEBBLE) { return Do::Done; }
+            // lost the amulet or the urn (a death): back to the tomb for them. Without the pebble too, pebble_and_tomb
+            // fetches a new one first (Golrie's floor gives one to anyone not holding it, golrie.rs2; the chest and the
+            // coffin re-issue the amulet and urn the same way). This used to return Done: the role logged "waterfall
+            // COMPLETE" and marked it done with the quest still yellow (Ula Steel, over and over, 2026-11-19)
             return pebble_and_tomb(w);
         }
         return into_waterfall(w);
