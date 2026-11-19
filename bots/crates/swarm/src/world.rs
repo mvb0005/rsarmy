@@ -17,7 +17,11 @@ mod tuple_map {
 
 /// Everything a session knows about the game. Serializable so a hot reload can hand it to the re-exec'd process
 /// (NPC and zone updates are incremental: a fresh World on an existing connection would desync).
+/// `serde(default)`: a field added since the old binary wrote the snapshot takes its default, so a hot reload never drops
+/// sessions over a new field (1cdd6fa added `locs` without one: "resumed 0 sessions", all 487 bots relogged, 2026-11-18).
+/// The test `world_survives_a_hot_reload` checks both directions.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct World {
     pub me: LocalPlayer,
     pub inv: Inv,
@@ -66,6 +70,12 @@ pub struct World {
     /// ground items we can see: absolute (x, z) → [(obj, count)] (zone updates; counts above 65535 read as 65535)
     #[serde(with = "tuple_map")]
     pub objs: HashMap<(i32, i32), Vec<(u16, u32)>>,
+    /// locs the server changed or deleted since the map loaded (LOC_ADD_CHANGE / LOC_DEL): (x, z) → (shape, loc id,
+    /// u16::MAX = deleted). The static map is the webwalk graph's; this is only what moved, e.g. a coffin another bot
+    /// opened (Restless Ghost, loc_change for 300 ticks: Lux Steel's open-the-shut-coffin timed out, 2026-11-18)
+    /// not in the snapshot: tuple keys aren't JSON map keys (serde_json refuses them), and these are short-lived
+    #[serde(skip)]
+    pub locs: HashMap<(i32, i32), Vec<(u8, u16)>>,
     /// base tile of the zone that standalone OBJ_* packets refer to (UPDATE_ZONE_PARTIAL_FOLLOWS / FULL_FOLLOWS)
     zone_base: Option<(i32, i32)>,
     /// messages since the last drain, and a monotonic counter for "message since step start" checks
@@ -88,12 +98,16 @@ impl World {
                 self.npc_said.extend(said);
                 if self.npc_said.len() > 64 { let k = self.npc_said.len() - 64; self.npc_said.drain(..k); }
             }
-            prot::server::REBUILD_NORMAL => { let mut b = b(); let (zx, zz) = (b.g2(), b.g2()); self.me.on_rebuild(zx, zz); self.objs.clear(); }
+            prot::server::REBUILD_NORMAL => { let mut b = b(); let (zx, zz) = (b.g2(), b.g2()); self.me.on_rebuild(zx, zz); self.objs.clear(); self.locs.clear(); }
             prot::server::UPDATE_ZONE_FULL_FOLLOWS | prot::server::UPDATE_ZONE_PARTIAL_FOLLOWS | prot::server::UPDATE_ZONE_PARTIAL_ENCLOSED => {
                 let mut b = b();
                 let Some((ox, oz)) = self.me.origin() else { return };
                 let base = (ox + b.g1() as i32, oz + b.g1() as i32);
-                if opcode == prot::server::UPDATE_ZONE_FULL_FOLLOWS { self.objs.retain(|(x, z), _| !(*x >= base.0 && *x < base.0 + 8 && *z >= base.1 && *z < base.1 + 8)); }
+                if opcode == prot::server::UPDATE_ZONE_FULL_FOLLOWS {
+                    let out = |x: i32, z: i32| !(x >= base.0 && x < base.0 + 8 && z >= base.1 && z < base.1 + 8);
+                    self.objs.retain(|(x, z), _| out(*x, *z));
+                    self.locs.retain(|(x, z), _| out(*x, *z));
+                }
                 if opcode == prot::server::UPDATE_ZONE_PARTIAL_ENCLOSED {
                     // a run of zone messages, each prefixed with its own opcode
                     let rest = &body[2..];
@@ -105,9 +119,13 @@ impl World {
                             prot::server::LOC_DEL => 2, prot::server::LOC_MERGE => 14, _ => break };
                         if i + 1 + len > rest.len() { break; }
                         if matches!(op, prot::server::OBJ_ADD | prot::server::OBJ_DEL | prot::server::OBJ_COUNT | prot::server::OBJ_REVEAL) { self.zone_obj(op, &rest[i + 1..i + 1 + len], base); }
+                        if matches!(op, prot::server::LOC_ADD_CHANGE | prot::server::LOC_DEL) { self.zone_loc(op, &rest[i + 1..i + 1 + len], base); }
                         i += 1 + len;
                     }
                 } else { self.zone_base = Some(base); }
+            }
+            prot::server::LOC_ADD_CHANGE | prot::server::LOC_DEL => {
+                if let Some(base) = self.zone_base { self.zone_loc(opcode, body, base); }
             }
             prot::server::OBJ_ADD | prot::server::OBJ_DEL | prot::server::OBJ_COUNT | prot::server::OBJ_REVEAL => {
                 if let Some(base) = self.zone_base { self.zone_obj(opcode, body, base); }
@@ -162,6 +180,22 @@ impl World {
             _ => {}
         }
         if v.is_empty() { self.objs.remove(&tile); }
+    }
+
+    fn zone_loc(&mut self, op: u8, body: &[u8], base: (i32, i32)) {
+        let mut b = Buf::from(body.to_vec());
+        let c = b.g1() as i32;
+        let tile = (base.0 + ((c >> 4) & 7), base.1 + (c & 7));
+        let shape = b.g1() >> 2;
+        let id = if op == prot::server::LOC_ADD_CHANGE { b.g2() } else { u16::MAX };
+        let v = self.locs.entry(tile).or_default();
+        v.retain(|(s, _)| *s != shape);
+        v.push((shape, id));
+    }
+
+    /// the loc the server last put on this tile (changed or deleted: u16::MAX), if it changed one since the map loaded
+    pub fn loc_changed(&self, x: i32, z: i32) -> Option<u16> {
+        self.locs.get(&(x, z)).and_then(|v| v.last()).map(|(_, id)| *id)
     }
 
     /// nearest visible ground stack of any of `wanted`: (x, z, obj, count)
@@ -270,5 +304,22 @@ mod level_tests {
         w.stats.insert(3, (13_363, 30));
         assert_eq!(w.combat_level(), 34);
         assert_eq!(w.base_level(3), 30);
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::World;
+    #[test]
+    fn world_survives_a_hot_reload() {
+        // what this binary writes, it reads back
+        let mut w = World::default();
+        w.locs.insert((3249, 3192), vec![(10, 2146)]);
+        let j = serde_json::to_value(&w).expect("a World serializes (the hot reload snapshot)");
+        serde_json::from_value::<World>(j.clone()).expect("and reads back");
+        // what an older binary wrote (fields missing) still reads
+        let mut old = j.as_object().unwrap().clone();
+        old.retain(|k, _| k == "me" || k == "inv");
+        serde_json::from_value::<World>(serde_json::Value::Object(old)).expect("an older snapshot without the newer fields reads");
     }
 }

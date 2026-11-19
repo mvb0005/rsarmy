@@ -49,27 +49,150 @@ quests or Wilderness and maze runs for every runner (analysis 2026-11-15).
   Check `scripts/player/scripts/damage.rs2` for the exact rule.
 - Random events already handled fleet-wide (`army::events_observe`).
 
-## Curriculum (melee)
-Combat xp is 4 per damage dealt in the chosen skill, plus 1.33 hp. Train **Attack first to unlock weapons, then
-Strength (kill speed), then Defence**, keeping them within ~10 levels. Switch styles per the table:
+## Training plan from a fresh account (modelled 2026-11-18)
+Goal: a fleet of fighters strong enough to solo the frozen-waste ice warriors (level 57) for nature talismans. That
+needs roughly 50/50/45 in mithril or adamant. Below Defence ~30, every model run loses about one fight per kill there.
 
-| phase | levels (att/str/def) | where | monster (lvl, hp) | gear | food |
-|---|---|---|---|---|---|
-| 1 | 1→10 / 1→10 / 1→5 | Lumbridge east farm (chickens ×9 at 3200,3264), cows next door | chicken (1, 3), cow (2, 8) | starter bronze sword + wooden shield | none needed |
-| 2 | 10→20 / 10→20 / 5→15 | Lumbridge goblins (×24 at 3200,3200), cows | goblin (2, 5), cow | iron scimitar (Zeke, Al Kharid, 112 gp) | shrimp/bread |
-| 3 | 20→30 / 20→30 / 15→25 | Barbarian Village (×12 at 3072,3392), Edgeville monks (×4, 3008,3456) | barbarian (7, 14), monk (5, 15) | steel scimitar (400) + iron chain, helm, kite | trout (fished next door) |
-| 4 **talismans** | 30+ / 30+ / 25+ | Varrock guards, Edgeville guards | guard (21, 22) | steel scimitar, steel/iron armour | trout/salmon |
-| 5 | 40→ | Edgeville dungeon hill giants (body talismans + big bones) | hill giant (28, 35) | mithril scimitar (1040) | salmon |
+**The metric is per-bot xp/h × how many bots a method absorbs, plus tick ms at that count.** Model:
+`bots/tools/combat-model.py`. It uses the engine's melee formulas, every npc config, map spawns and `multiway.csv`. It is
+calibrated to the logged duels in `.tui/rcarmy.log` (1,209 duels: setup 7–11 s against 38–47 s of fighting). The model
+gives 1,334 xp/h at att/str 0–4, against 1,364 derived from the logged fight times. At ~10 it gives 4,007, against ~4,500
+derived and the ~3.3k/h per bot measured at combat 5–12 (above). Combat xp is 4 per damage in the
+trained skill plus 1.33 hp. Overkill earns nothing, so a kill is worth hp × 5.33.
 
-Phase 4 entry can be tested lower (20/20/20 with iron) by watching deaths per hour. Guards have attack 19,
-strength 18, and the bot retreats at low hp.
+| tier (att/str/def, gear) | Duel Arena, naked partner at Def 1 | duel, partner at the same Def | best monster, per bot | bots one monster site absorbs |
+|---|---|---|---|---|
+| 1/1/1, bronze sword | 1.3k | — | 2.5k (imps, 6 spawns) | 3 |
+| 10/10/1, iron scimitar | 4.0k | — | 5.3k (imps), 4.9k (cows) | 2–4 |
+| 20/20/20, steel scimitar + iron | 8.9k | 6.1k | 9.5–10k (monks, Hazeel cultists, Canifis citizens) | 1–3 |
+| 30/30/30, mithril scimitar + mithril | 11.6k | 8.0k | 12–13k (same) | 1–3 |
+| 40/40/40, adamant longsword + adamant | 15.3k | 10.7k | 16–18k (same; Al Kharid warriors are multi-combat, 65k/h for the whole site) | 1–3 |
 
-Gear cost per bot: iron set (scimitar, chainbody, full helm, kite) ~720 gp; steel set ~2,550 gp (base prices from
-the obj configs, shop prices vary with stock). 20 bots on steel = ~50k gp. The fleet holds ~33k coins now. Guards
-drop coins, and selling surplus runes to a shop is a possible gold source (to verify).
+**What the table says:**
+- **Per-bot xp/h is set by our own DPS, not by the method.** A Def-1 duel partner is as easy to hit as the weakest
+  monsters. The Duel Arena gives 80–90% of the best monster rate at the same tier. The gap is the 7–11 s of setup per duel.
+- **Monster sites saturate fast.** Respawns are 30–90 s and most sites are single-combat, so a site keeps only 1–7
+  bots busy (`absorb` in the model). A fleet would need dozens of sites, each with its own claim map and routes. The
+  Duel Arena absorbs any number of bots and needs no food or loot handling.
+- **Unmeasured: the Duel Arena's tick cost at density.** Only 20 duelists have run there. Measure `scripts/ticks.sh`
+  at 20, 50 and 100 before scaling.
+- **Food doesn't speed up duels.** Fighting is already about 80% of the time. Allowing food would make each duel last
+  longer and cut setup from ~20% of the time, a +25% ceiling. It costs about 1 food per 12 hp of extra fight, and no
+  food is a real advantage. The real levers are:
+  - weapon ladder and Strength first: the max hit goes 1 → 2 → 4 → 5 → 8 across the tiers;
+  - cutting the 7–11 s setup (`tick-perfect`);
+  - staying naked: armour only lowers the partner's accuracy.
+- **Defence trains at about −30% in duels.** Defensive style earns Defence for damage dealt, but a partner who has
+  trained Defence is 30% harder to hit. Monsters' Defence never changes, but the open low-Defence sites absorb only
+  about 15 bots in all:
+  - Edgeville monks (4 spawns);
+  - Lumbridge cows (10);
+  - goblins;
+  - the Al Kharid warriors' multi pen (9, ~65k/h for the whole site).
 
-Hill giants: the Edgeville dungeon has a brass-key door (`area_edgeville/scripts/edgeville_dungeon.rs2`). Check
-whether the giants can be reached without the key before planning phase 5.
+  The table's other sites are closed to a fresh account: Entrana bans weapons and armour, Canifis needs Priest in
+  Peril, and the Hazeel cultists' hideout is unchecked. So monsters can train Defence for one 20-bot cohort. For a
+  1,000-bot fleet, Defence has to come from duels at −30%, plus quests. **This reverses the 2026-11-15 user decision "Defence is never trained" (`duel.rs`), so it's pending the user's call.**
+- The table filters out sites with heavy damage (over 400 hp/h) or kills slower than 3 minutes. The Mage Arena
+  battle mages (always aggressive, Wilderness) top T30+ but absorb only 1 bot each.
+
+**Quests: flat xp in large lumps**, worth 5–10× grinding per hour at low levels. Front-load them so the grind starts
+at higher DPS. Combat gates come from each quest's journal and npc configs:
+
+| quest | combat xp | fight needed | kit | Steels (2026-11-18) |
+|---|---|---|---|---|
+| Vampire Slayer | 4,825 Att | Count Draynor (34) | garlic, stake, hammer | 20/20 done |
+| Waterfall Quest | 13,750 Att + 13,750 Str | none required, but Baxtorian's key crate (2589,9888) is ~8 tiles from 10 fire giants (86, aggressive below combat 172; journal: "fight level 84 giants"). None finished yet; 1 death | 6 air, earth and water runes (shops: ~1.6k/h; the mule has ~37M air), a rope (8 shops) | 4 started; `quest/waterfall.rs` |
+| Death Plateau | 3,000 Att | none (Harold's dice game needs coins) | coins | no spec |
+| Witch's House | 6,325 Hp | the experiment's four forms (19 → 53) in a row | food | no spec |
+| Fight Arena | 12,175 Att | Khazard ogre (63), Bouncer (137); General Khazard (112) | food | no spec |
+| Tree Gnome Village | 11,450 Att | Khazard warlord (112) | food | no spec |
+| The Grand Tree | 18,400 Att | Black demon (172); Agility 25 | food | no spec |
+| Dragon Slayer | 18,650 Str + **18,650 Def** | Elvarg (83: 120 hp, 70/70/70); 32 quest points | anti-dragon shield (free), ship parts, map pieces | Steels are near 27 QP |
+| Holy Grail (after Merlin's Crystal) | **15,300 Def** + 11,000 Prayer | Black Knight Titan (120), Sir Mordred (39) | Excalibur (quest) | no spec |
+| Nature Spirit (after Priest in Peril) | 2,000 Def + 2,000 Hp | ghasts | Crafting 18 | no spec |
+
+Vampire Slayer, Waterfall and Death Plateau take a fresh account to about **Attack 34 / Strength 30**, so it starts
+dueling with a mithril scimitar (Attack 20) at about 11k xp/h instead of 1.3k. None of the three is free, though:
+- Vampire Slayer is a level-34 fight; the Steels won it at roughly 15/15.
+- Waterfall's key crate sits next to the fire giants: it needs a giant-aware path or `quest::survive` food.
+- Death Plateau needs coins for Harold's dice game.
+Defence has only two large sources: Dragon Slayer and Holy Grail (34k xp, ≈ Defence 39), both behind
+real fights. Until then, Defence comes from monsters.
+
+**Proposed order for a fresh account:**
+1. Tutorial.
+2. Duel to ~15/15, then Vampire Slayer and Waterfall with a handed-over kit (Death Plateau once it has a spec): ~34/30/1.
+3. Duel Attack and Strength to ~50/50 with the best scimitar the supply line provides.
+4. Defence to ~30: monsters for the first cohort, duels at −30% at scale (pending the user's call above).
+5. Fight Arena, Witch's House and Dragon Slayer as levels allow.
+6. Frozen waste at ~50/50/45.
+
+Monster sites, the Al Kharid warriors' multi-combat pen and the old phase table's guard camp remain the fallback if
+the Duel Arena's tick cost turns out too high.
+
+## Supplies: one demand book, buyers, the Quartermaster (design, 2026-11-18)
+Fresh accounts should never walk to shops. Every kit, gear upgrade and food stack is ordered, bought by a few
+**Buyers** and handed out at one desk. This extends what exists and is not a second system:
+- `fleet.coin_need` and the Treasurer's coin_out desk;
+- the Quartermaster kit desk (notes);
+- the bar desk;
+- the shared trade engine `swarm::desk`.
+
+**Facts it rests on (content and engine):**
+- **Shop restock:** one item per `stockrate` ticks while below the stock count (`World.ts:1193`), so a shop
+  supplies about 6000/stockrate of an item per hour. Price is base × max(100, multiplier − (stock − base stock) ×
+  delta) / 1000 (`shop.rs2` `calc_shop_value`). Buying below base stock gets dearer by delta per unit. Selling into
+  overstock bottoms out at 10% of base.
+- **Supply per hour, all shops combined:**
+
+  | tier | supply |
+  |---|---|
+  | bronze | 20–120/h |
+  | iron | 15–75/h |
+  | steel | 7–30/h (steel scimitar 10/h, Al Kharid only) |
+  | mithril | 1.5–4/h (mithril scimitar 1.5/h) |
+  | adamant | 0.5–0.8/h; the platebody only at the Champions' Guild (32 QP) |
+  | rune scimitar | not sold |
+  | consumables | bread ~400/h, salmon 60/h (Ardougne), swordfish ~4/h and lobster ~5/h (Brimhaven), runes ~1.6k/h each, rope ~560/h |
+
+  **A base stock of 0 never restocks.** Restock only tops up below the base count, so these come only from what
+  players sell to the shop:
+  - kiteshields and square shields of iron, steel and mithril (Falador);
+  - amulets of strength and power (Brimhaven);
+  - the Fishing Guild's lobster, tuna and swordfish (Fishing 68 to enter anyway).
+
+  The Legends' Guild's swordfish (20 at 1 per 200 ticks, ~30/h) needs Legends' Quest. Shields and strength amulets
+  have to be smithed or crafted. The frozen-waste gear model assumed a kiteshield and an amulet of strength, so it is
+  slightly optimistic.
+
+  So shops can kit the fleet through steel. Mithril and above at fleet scale has to be **smithed**: the fleet's iron
+  smiths are at Smithing 52 and its best miner at Mining 56. The mithril scimitar needs Smithing 55 (2 bars), the
+  platebody 68.
+- **Gold:** the Treasurer holds 1.21M (thieving). Muled runes are no gold source: body and air runes have a base of
+  3–4 gp, so a shop's 10% floor pays 0. An iron kit costs ~720 gp per bot and a steel kit ~2.5k, so 1,000 steel kits are
+  ~2.5M: thieving has to keep running.
+
+**Design:**
+1. **Catalog** (generated, like the guides): `bots/data/shops.json`, built from every `.inv` (stock, stockrate), each
+   shopkeeper's multipliers and delta, its npc spawn and the nearest bank.
+2. **Demand book** in `Shared.fleet`: item → wanted count, with the requester. It generalises `coin_need` and
+   `bar_need`. Sources:
+   - quest kits, which quest specs declare (the quester's `wants` already lists them);
+   - the gear ladder: a fighter whose Attack unlocks the next scimitar orders it;
+   - food stock for fighters who fight monsters.
+3. **Buyers** (`Job::Buyer`, a few accounts): each walks a circuit of shops (Varrock swords and armour, Falador maces
+   and chains, Al Kharid scimitars and legs, Barbarian Village helms, Port Sarim runes and rope). At each shop it buys
+   what the book wants while the price stays at or under base, so no buying below base stock. It banks on the
+   circuit, and takes coins from the Treasurer through `coin_need`.
+4. **Store:** the Quartermaster at the hub bank. Buyers deposit there and trade notes in. Requesters get a
+   `ToPartner` desk load of notes and un-note at the bank. That's the Doric kit flow with any item list.
+5. **Producers** for what shops can't supply at rate: smiths for mithril+ gear (a smithing job that fills the
+   book), and fishers and cooks for food. They deliver to the same store.
+
+Open before building: where the hub is (Falador west today, though the Duel Arena is at Al Kharid), how many
+Buyers per circuit, and whether the quester's own shop trips (`quest::coins_for`, price table) move onto the book.
+Other sessions edit `fleet.rs`, desks and the quester, so agree the seams first.
 
 ## Support skills (after phase 4 works)
 - **Fishing + cooking (food):** Barbarian Village fly-fishing spots (`freshfish` at 3104,3424 and 3110,3434) next to
@@ -78,9 +201,8 @@ whether the giants can be reached without the key before planning phase 5.
 - **Smithing (gear):** bars from copper/tin/iron (the Varrock east mine is next to our existing bank route), smelted
   at a furnace, smithed at the Varrock west anvil. Platebodies give the most xp per bar (OSRS wiki: bronze ~50k
   xp/h, iron ~100k, steel ~150k). It only pays once gear demand exceeds what shops sell cheaply.
-- Quests later, only if worth automating: **Waterfall Quest** = 13,750 Attack + 13,750 Strength (≈ level 30 in both,
-  `quest_waterfall`), **Knight's Sword** = 12,725 Smithing (≈ 29, `quest_squire`, needs blurite from the ice
-  dungeon), **Vampire Slayer** = 4,825 Attack. Grinding comes first because quest automation is expensive.
+- Quests: superseded by "Training plan from a fresh account" above (2026-11-18). The quester now exists, so quest xp
+  comes first. **Knight's Sword** = 12,725 Smithing (≈ 29, `quest_squire`) feeds the smiths.
 
 ## PvP sparring (evaluated 2026-11-15)
 Fighters can train on each other in the Wilderness, which starts at z=3520 (`area_wilderness/configs/wilderness_zones.dbrow`).

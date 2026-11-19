@@ -75,6 +75,9 @@ struct Bot {
     no_path: bool,
     /// coins were fetched for that fare (bank or treasury): the next check with the fare in hand is the retry, not a failure
     fare_fetched: bool,
+    /// a no-path with the fare in hand: carrying food raises a sturdy bot's risk budget (webwalk Caps::risk_budget), so
+    /// get PATH_FOOD first and retry once before it counts. 1 = fetching, 2 = tried with food (the STUCK reason says so)
+    path_food: u8,
     /// nothing open, a quest waiting on a skill (quest::missing): training toward it (quest::train). Run is the planner's
     /// scratch for `act`; the label is what quest::status shows
     train: Option<(Run, String)>,
@@ -123,6 +126,8 @@ pub fn training(name: &str) -> Option<String> {
     BOTS.lock().unwrap().get(name).and_then(|b| b.train.as_ref()).map(|t| t.1.clone())
 }
 
+/// food a sturdy Steel fetches before retrying a trip that failed "no path" with the fare in hand
+const PATH_FOOD: u32 = 6;
 /// coins a questing Steel carries before a trip that failed "no path" is tried again (boat fares are 30 each way)
 pub const FARE_COINS: u32 = 60;
 
@@ -358,6 +363,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
             b.run = Some(Run::new(q));
             b.fails = 0;
             b.stage = None;
+            b.path_food = 0;
         }
         let run = b.run.as_mut().unwrap();
         let id = run.quest.id;
@@ -384,6 +390,17 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 return Some(v);
             }
         }
+        // food for a trip the risk budget refused (path_food 1): then the trip again
+        if b.path_food == 1 {
+            let n = super::survive::Need { food: PATH_FOOD, safe: (0, 0, 0), pocket: |_| false };
+            match super::survive::supply(w, &n) {
+                Some(d) => match super::act(run, w, rt, "food for the trip", d) {
+                    Plan::Act(v) => return Some(v),
+                    _ => { b.path_food = 2; }
+                },
+                None => { b.path_food = 2; }
+            }
+        }
         // a trip failed "no path" and we're short of a fare: coins first (bank, else the treasury), then the trip again
         if b.no_path {
             let have = w.inv.count(crate::ids::COINS);
@@ -391,8 +408,26 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 b.no_path = false;
                 // the fare just fetched: retry. Cy Steel (2026-11-18) fetched 300 from the treasury and gave up at once,
                 // "trips with no path though we carry the fare": the fare-caused failure counted as ordinary here
-                if !std::mem::take(&mut b.fare_fetched) { b.fails += 1; } // not the fare: an ordinary failure
-                if b.fails >= MAX_FAILS { give_up(name, b, id, "trips with no path though we carry the fare"); continue; }
+                let sturdy = w.base_level(3) >= crate::webwalk::graph::FRAGILE_HP;
+                if std::mem::take(&mut b.fare_fetched) {
+                    // the fare just fetched: the retry, not a failure
+                } else if b.path_food == 0 && sturdy && super::survive::food_count(w) < PATH_FOOD {
+                    // not the fare: maybe the risk budget (food raises it). Food first, then the trip again
+                    log(format!("{name}: QUEST {id} no path with the fare in hand: {PATH_FOOD} food first (raises the risk budget), then again"));
+                    b.path_food = 1;
+                    continue;
+                } else {
+                    b.fails += 1; // an ordinary failure
+                }
+                if b.fails >= MAX_FAILS {
+                    let why = if b.path_food == 2 || super::survive::food_count(w) >= PATH_FOOD {
+                        "trips with no path though we carry the fare and food (not coins, not the risk budget: a no-go box, a missing transport, or reach)"
+                    } else {
+                        "trips with no path though we carry the fare (not coins)"
+                    };
+                    give_up(name, b, id, why);
+                    continue;
+                }
             } else if w.bank_seen && w.bank.count(crate::ids::COINS) >= FARE_COINS - have {
                 log(format!("{name}: QUEST {id} no path with {have} coins: fare money from the bank"));
                 b.no_path = false;

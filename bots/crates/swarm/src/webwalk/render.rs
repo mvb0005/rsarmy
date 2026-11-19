@@ -20,7 +20,7 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 8; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door)
+pub const RENDER_VERSION: u32 = 9; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
 const ROUND_EXTRA: usize = 6;
@@ -211,6 +211,8 @@ impl Search {
         let mut found = None;
         let mut popped = 0u32;
         let area = goal_tiles(g, goal);
+        // the goal's own box doesn't block (graph.rs View::box_of)
+        let gbox = { let (gl, gx, gz) = goal.center(); dv.box_of(gl, gx, gz) };
         while let Some(std::cmp::Reverse((d, u))) = heap.pop() {
             if d > self.d(u) { continue; }
             popped += 1;
@@ -221,10 +223,10 @@ impl Search {
             // a no-go box keeps routes out, but a bot already inside one (an imp hunter chasing a teleporting imp
             // into the 2990-3027,3260-3297 box: Ula Steel "no path … 1 tiles searched", 2026-11-18) must walk out:
             // only stepping *into* a box from outside is refused
-            let in_box = dv.no_go(l, x, z);
+            let in_box = dv.no_go_but(l, x, z, gbox);
             for (dx, dz) in DIRS {
                 let (nx, nz) = (x + dx, z + dz);
-                if avoid.dead(l, nx, nz) || (!in_box && dv.no_go(l, nx, nz)) { continue; }
+                if avoid.dead(l, nx, nz) || (!in_box && dv.no_go_but(l, nx, nz, gbox)) { continue; }
                 let Some(v) = g.map.node(nx, nz, l) else { continue };
                 let mut c = STEP_MT;
                 let mut via = VIA_WALK;
@@ -251,7 +253,7 @@ impl Search {
                 if spent_u as u32 + t.coins > caps.coins { continue; }
                 let to = t.edges[e as usize].to;
                 let Some(v) = g.map.node(to.1, to.2, to.0) else { continue };
-                if dv.no_go(to.0, to.1, to.2) { continue; }
+                if dv.no_go_but(to.0, to.1, to.2, gbox) { continue; }
                 let nd = d + t.ticks * 1000 + g.spend(t) * COIN_MT;
                 if nd < self.d(v) { set(self, v, nd, u, VIA_TRANSPORT | (k << 8) | (e & 0xff), spent_u + t.coins as u16); heap.push(std::cmp::Reverse((nd, v))); }
             }

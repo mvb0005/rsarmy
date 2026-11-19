@@ -176,8 +176,19 @@ impl View {
     }
     /// inside a no-go box that holds for this bot (surface, level 0)
     #[inline]
-    pub fn no_go(&self, level: u8, x: i32, z: i32) -> bool {
-        level == 0 && z < 6400 && AVOID.iter().zip(&self.boxes).any(|((x0, z0, x1, z1), on)| *on && x >= *x0 && x <= *x1 && z >= *z0 && z <= *z1)
+    pub fn no_go(&self, level: u8, x: i32, z: i32) -> bool { self.no_go_but(level, x, z, None) }
+    /// no_go, with one box (the trip's goal box) not counted
+    #[inline]
+    pub fn no_go_but(&self, level: u8, x: i32, z: i32, skip: Option<usize>) -> bool {
+        level == 0 && z < 6400 && AVOID.iter().zip(&self.boxes).enumerate()
+            .any(|(i, ((x0, z0, x1, z1), on))| *on && Some(i) != skip && x >= *x0 && x <= *x1 && z >= *z0 && z <= *z1)
+    }
+    /// the holding box this tile is in, if any. A trip whose goal is inside a box walks into that box on purpose
+    /// (Black Knights' Fortress's door at 3016,3514 is in the fortress box: Cy and Ned Steel, hp 30-32, "no path"
+    /// forever while hp ≥ 33 Steels did the quest, 2026-11-18); its spawns still cost risk against the budget
+    pub fn box_of(&self, level: u8, x: i32, z: i32) -> Option<usize> {
+        if level != 0 || z >= 6400 { return None; }
+        AVOID.iter().zip(&self.boxes).position(|((x0, z0, x1, z1), on)| *on && x >= *x0 && x <= *x1 && z >= *z0 && z <= *z1)
     }
 }
 
@@ -505,6 +516,17 @@ mod danger_tests {
         assert!(!v.no_go(0, 3030, 3510));
         // combat 70 > 2·33 outside the wilderness: the knight doesn't attack at all
         assert_eq!(d.view(&caps(38, 70)).spawns(0, 3030, 3510), 0);
+    }
+
+    #[test]
+    fn the_goal_box_does_not_block() {
+        let d = danger(SPAWNS, Some(NPCS));
+        let v = d.view(&caps(29, 33));
+        let b = v.box_of(0, 3030, 3510);
+        assert!(b.is_some(), "the knight's box holds for hp 29");
+        assert!(!v.no_go_but(0, 3030, 3510, b), "a trip into this box isn't blocked by it");
+        assert!(v.no_go_but(0, 3030, 3510, None));
+        assert_eq!(v.box_of(0, 3100, 3300), None);
     }
 
     #[test]

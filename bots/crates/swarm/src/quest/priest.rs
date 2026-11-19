@@ -41,7 +41,9 @@ fn step(stage: usize, w: &World) -> Do {
             // (check_restlessghost_spawn); Fen, Gus, Sol and Tam talked to nobody (2026-11-18). Bots can't see which
             // coffin is there: alternate open / search, like the garlic cupboard.
             if !w.npcs.list.iter().any(|n| n.ntype == GHOST && w.dist(n.x, n.z) <= 10) {
-                if (w.frames / 40) % 2 == 0 {
+                // seen open (world.rs loc changes): search it; else alternate as before
+                let open = w.loc_changed(AT_GHOST.1, AT_GHOST.2) == Some(OPEN_GHOST_COFFIN);
+                if !open && (w.frames / 40) % 2 == 0 {
                     return Do::Chain(&[Link::OpLoc { loc: SHUT_GHOST_COFFIN, op: 1, at: AT_GHOST, until: Until::Msg("You open the coffin") }]);
                 }
                 return Do::OpLoc { loc: OPEN_GHOST_COFFIN, op: 1, at: AT_GHOST, gets: None };
@@ -59,6 +61,11 @@ fn step(stage: usize, w: &World) -> Do {
         }
         // holding it at "stage 4": the journal read predates the take (it sets obtained_skull)
         4 | 5 => {
+            // the coffin is a shared loc: another Steel's open (loc_change, 300 ticks) leaves it open, and opening the shut
+            // one then times out (Lux Steel, 2026-11-18). Open already: the skull straight in
+            if w.loc_changed(AT_GHOST.1, AT_GHOST.2) == Some(OPEN_GHOST_COFFIN) {
+                return Do::Chain(&[Link::UseOnLoc { obj: GHOST_SKULL, loc: OPEN_GHOST_COFFIN, at: AT_GHOST, until: Until::Lacks(GHOST_SKULL) }]);
+            }
             Do::Chain(&[
                 Link::OpLoc { loc: SHUT_GHOST_COFFIN, op: 1, at: AT_GHOST, until: Until::Msg("open the coffin") },
                 Link::UseOnLoc { obj: GHOST_SKULL, loc: OPEN_GHOST_COFFIN, at: AT_GHOST, until: Until::Lacks(GHOST_SKULL) },
@@ -106,7 +113,11 @@ mod tests {
         seen.bank.slots = vec![Some((GHOST_SKULL, 1))];
         assert!(matches!(step(5, &seen), Do::Withdraw { obj: GHOST_SKULL, .. }), "banked skull: withdraw it");
         assert!(matches!(step(4, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)), "holding it at stage 4: the coffin");
-        assert!(matches!(step(5, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(_)));
+        assert!(matches!(step(5, &with_inv(&[(GHOST_SKULL, 1)])), Do::Chain(l) if l.len() == 2));
+        // another bot left the coffin open: the skull straight in
+        let mut open = with_inv(&[(GHOST_SKULL, 1)]);
+        open.locs.insert((AT_GHOST.1, AT_GHOST.2), vec![(10, OPEN_GHOST_COFFIN)]);
+        assert!(matches!(step(5, &open), Do::Chain(l) if l.len() == 1));
         assert_eq!(step(6, &World::default()), Do::Done);
     }
 
