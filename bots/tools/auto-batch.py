@@ -16,7 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '../..'))
 BOTS = os.path.join(ROOT, 'bots')
 DB = '/home/mvb/rsarmy/server/engine/db.sqlite'
-CHEATS = '::setstat attack 36|::setstat strength 37|::setstat defence 30|::setstat hitpoints 38|::give coins 300'
+# questbot adds the '::' itself (with it here they went out as '::::setstat' and were silently ignored: the first
+# batch passes ran with 10 hp and 25 coins)
+CHEATS = 'setstat attack 36|setstat strength 37|setstat defence 30|setstat hitpoints 38|give coins 300'
 
 def hand_specs():
     src = open(os.path.join(BOTS, 'crates/swarm/src/quest/mod.rs')).read()
