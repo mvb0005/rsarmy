@@ -99,12 +99,17 @@ fn keys(w: &World) -> Do {
     if underground(w) {
         let there = w.objs.get(&KEY_SPOT).is_some_and(|v| v.iter().any(|(o, _)| *o == KEY_DRAIN));
         // walk to the spot (its zone shows the key on the way); standing there without it, it's gone: back up, pour again
-        if !w.has(KEY_DRAIN) && (there || w.dist(KEY_SPOT.0, KEY_SPOT.1) > 1) { return Do::Take { obj: KEY_DRAIN, spots: &[KEY_SPOT] }; }
+        // a full pack can't take it: up to make room first (keys() above ground)
+        if !w.has(KEY_DRAIN) && w.free_slots() > 0 && (there || w.dist(KEY_SPOT.0, KEY_SPOT.1) > 1) { return Do::Take { obj: KEY_DRAIN, spots: &[KEY_SPOT] }; }
         // up the sewer ladder to the manhole: a trip, no talk (Prysin's key-progress menu dragged a bot back into his key
         // menus); on the surface the next think pours again
         return Do::Locs { at: AT_MANHOLE, r: 3, steps: &[] };
     }
     if w.has(KEY_TRAIBORN) && w.has(KEY_ROVIN) && w.has(KEY_DRAIN) { return Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &[] }; }
+    // Rovin's key and the drain key need a free slot: his inv_add drops the key under a full pack and he gives it once;
+    // a take with no room times out (Lux, Mae Steel looped at 28/28, 2026-11-18). Bones may go: Traiborn's step below
+    // withdraws them again
+    if (!w.has(KEY_ROVIN) || !w.has(KEY_DRAIN)) && w.free_slots() == 0 { return Do::MakeRoom { slots: 2, also: &[BONES] }; }
     if !w.has(KEY_ROVIN) { return Do::Talk { npc: ROVIN, at: AT_ROVIN, choices: &["this is important", "There's a demon who wants"] }; }
     if !w.has(KEY_DRAIN) {
         if poured(w) { return Do::Locs { at: AT_MANHOLE, r: 1, steps: if (w.frames / 40) % 2 == 0 { DOWN_SHUT } else { DOWN_OPEN } }; }
@@ -123,7 +128,8 @@ fn keys(w: &World) -> Do {
     let bones = w.inv.count(BONES);
     let hand_in = bones >= BONES_NEEDED || (bones > 0 && w.free_slots() == 0);
     if !hand_in {
-        if bones == 0 && w.bank_seen && w.bank.count(BONES) >= BONES_NEEDED { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+        // any banked bones (MakeRoom banks them to free a key slot): withdraw them, the chickens make up the rest
+        if bones == 0 && w.bank_seen && w.bank.count(BONES) > 0 { return Do::Withdraw { obj: BONES, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
         return Do::Kill { npc: CHICKEN, at: AT_CHICKENS, drop: BONES };
     }
     Do::Talk { npc: TRAIBORN, at: AT_TRAIBORN, choices: &["key given to you by Sir Prysin", "looking after it for him", "keys knocking around", "I'll get the bones for you"] }
@@ -142,6 +148,20 @@ mod tests {
             for _ in 0..*n { w.inv.slots[i] = Some((*o, 1)); i += 1; }
         }
         w
+    }
+
+    #[test]
+    fn full_pack_makes_room_before_a_key() {
+        // 26 bones + coins + bucket = 28/28, no Rovin key: bank first (his key would drop under us)
+        let w = inv(&[(BONES, 26), (COINS, 10), (BUCKET, 1)]);
+        assert_eq!(w.free_slots(), 0);
+        assert!(matches!(step(2, &w), Do::MakeRoom { slots: 2, also } if also.contains(&BONES)));
+        // with room: Rovin
+        let w = inv(&[(BONES, 20), (COINS, 10)]);
+        assert!(matches!(step(2, &w), Do::Talk { npc: ROVIN, .. }));
+        // both keys, full pack: no room needed (Traiborn takes the bones)
+        let w = inv(&[(BONES, 25), (COINS, 10), (KEY_ROVIN, 1), (KEY_DRAIN, 1)]);
+        assert!(matches!(step(2, &w), Do::Talk { npc: TRAIBORN, .. }));
     }
 
     #[test]
