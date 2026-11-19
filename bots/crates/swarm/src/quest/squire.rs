@@ -152,8 +152,12 @@ pub fn train(w: &World, seed: usize) -> Option<(String, Do)> {
                     else { Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: (0, AT_RANGE.1 - 1, AT_RANGE.2), obj: RAW_BEEF } };
             return Some((label, d));
         }
-        // cooked/burnt meat from the last trip, and the cows' bones and hides: dropped (the xp is what we came for)
-        if w.free_slots() <= 2 { return Some((label, Do::DropAll { objs: &[COOKED_MEAT, BURNT_MEAT, 526 /* bones */, 1739 /* cowhide */] })); }
+        // cooked/burnt meat from the last trip, the cows' bones and hides, the mining's leftover ore: dropped (the xp is
+        // what we came for; qtrain1 came off the rocks with 20 tin ore and had room for 3 beef). Cooked meat goes only
+        // when the pack is full: what's left at Cooking 10 is the ice dungeon's food (quest::survive, squire stage 6)
+        const JUNK: &[u16] = &[BURNT_MEAT, 526 /* bones */, 1739 /* cowhide */, COPPER_ORE, TIN_ORE];
+        if w.free_slots() < BEEF_LOAD as usize && JUNK.iter().any(|o| w.has(*o)) { return Some((label, Do::DropAll { objs: JUNK })); }
+        if w.free_slots() <= 2 && w.has(COOKED_MEAT) { return Some((label, Do::DropAll { objs: &[COOKED_MEAT] })); }
         return Some((label, Do::Kill { npc: COW, at: if cook_done { AT_COWS_LUM } else { AT_COWS_FAL }, drop: RAW_BEEF }));
     }
     // the bars are the fleet's (quest::wants), but banked ones count: look in the bank once before asking
