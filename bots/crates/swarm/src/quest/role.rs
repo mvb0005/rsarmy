@@ -133,7 +133,7 @@ pub fn training(name: &str) -> Option<String> {
 }
 
 /// food a sturdy Steel fetches before retrying a trip that failed "no path" with the fare in hand
-const PATH_FOOD: u32 = 6;
+pub(crate) const PATH_FOOD: u32 = 6;
 /// coins a questing Steel carries before a trip that failed "no path" is tried again (boat fares are 30 each way)
 pub const FARE_COINS: u32 = 60;
 
@@ -567,13 +567,19 @@ static EATERS: LazyLock<Mutex<HashMap<String, super::survive::Eater>>> = LazyLoc
 /// Every frame for a questing Steel: tick-eat on a stage that tanks monsters. Out of food under attack → the current
 /// action is dropped and the bot travels to safety (survive::refuge); not a failed action: the gate heals it first.
 pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut crate::exec::Exec) {
-    let Some(n) = survival(name) else { return };
+    // any questing Steel carrying food tick-eats, not only on a stage that tanks: web walking's sturdy budget counts the
+    // food we carry as heal (Caps::risk_budget), so a trip it let through only because of that food has to eat it. The
+    // Knight's Sword pie-dish trip over White Wolf Mountain (exposed 411 > 330 without food) killed Steels 34 times with
+    // the food uneaten in the pack (2026-11-19)
+    let n = survival(name);
+    if n.is_none() && super::survive::food_count(w) == 0 { return; }
+    if !BOTS.lock().unwrap().get(name).is_some_and(|b| b.run.is_some()) { return; }
     let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
     if let super::survive::Tick::Flee(why) = r {
         log(format!("{name}: QUEST SURVIVAL flee: {why}"));
         // the stage's safe spot when near, else the nearest bank (survive::refuge). Not a failed action: the next plan
         // eats, banks for food or rests (survive::gate) and the fight resumes; the stage timer still bounds a loop
-        let (l, x, z) = super::survive::refuge(w, Some(n.safe));
+        let (l, x, z) = super::survive::refuge(w, n.map(|n| n.safe));
         exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(l, x, z, 3))]);
     }
 }

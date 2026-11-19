@@ -38,6 +38,8 @@ pub const FOOD: &[(u16, u8)] = &[(379, 12) /* lobster */, (373, 14) /* swordfish
 /// raw meat we can cook on a range → its cooked obj
 pub const RAW: &[(u16, u16)] = &[(2132, 2142) /* raw beef */, (2138, 2140) /* raw chicken */];
 const RAW_BEEF: u16 = 2132;
+/// under attack at half hp with this few pieces left: flee (Eater::tick)
+pub const LOW_FOOD: u32 = 2;
 /// Hetty's range in Rimmington (a plain `range`: the Lumbridge kitchen's cooksquestrange silently refuses anyone
 /// who hasn't finished Cook's Assistant, quest_cook.rs2 [oplocu,cooksquestrange]). 2x1 at rotation 2: approach from the west
 const RANGE: u16 = 2728;
@@ -88,10 +90,12 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // route 0,3001,3144 0,3050,9566,1 --hp 35 --combat 30 --food 18` routes, 9 doesn't). That was from Thurgo: from the
         // Rimmington range, where the beef is cooked, the trip is exposed 511 and 6 cooked meat (18 heal, budget 503 at hp
         // 38) were refused (qks1, 2026-11-18). 10 pieces: 30 heal, ~590 at hp 38, ~660 at hp 30.
-        ("squire", 6) => Some(Need { food: 10, safe: (0, super::squire::AT_THURGO.1, super::squire::AT_THURGO.2), pocket: super::squire::in_ice_dungeon }),
+        // 15, not 10: 7 deaths in the ice dungeon with "out of food at hp 2-6" (Ora, Bo, Wyn, Fen, Ned, 2026-11-19)
+        ("squire", 6) => Some(Need { food: 15, safe: (0, super::squire::AT_THURGO.1, super::squire::AT_THURGO.2), pocket: super::squire::in_ice_dungeon }),
         // Demon Slayer: the stone circle's dark wizards (172, 174: max 4 each, five at once) and Delrith himself; a fresh
         // test account at hp 12 and a 35-hp one both died there (qdemon3). Flee to Varrock square.
-        ("demon", 3) => Some(Need { food: 10, safe: (0, 3213, 3428), pocket: |_| false }),
+        // 15, not 10: 22 deaths at the circle (Zed, Kit, Ivo, Ned, Gus, …, 2026-11-19)
+        ("demon", 3) => Some(Need { food: 15, safe: (0, 3213, 3428), pocket: |_| false }),
         // Prince Ali Rescue: Joe (stage 3) and the cell door (stage 5) are in Draynor jail, whose jail guards (917,
         // level 26, max 3, aggressive, wander 11) killed Steels there 56 times by 2026-11-19 (each death lost the beers
         // and coins, then a livelock at the bartender). Food for the tick-eater; flee to Draynor bank. In the cell no
@@ -274,6 +278,14 @@ impl Eater {
         // doesn't cover a fire giant's 11, and a 3-tick eat cooldown fits two eats into its 5-tick swing (measured:
         // eating only on H-1 left fed bots at 2-3 hp; survivebot, 2026-11-18). The H-1 slot still lands before the hit.
         let fallback = danger(all_max) || danger(on_soonest);
+        // nearly out of food at half hp under attack: leave now, with the last pieces to eat on the way out. Fleeing only at
+        // zero food left Steels walking out of the ice dungeon at hp 2-6 with the warriors chasing (Ora, Bo, Wyn: 7 deaths)
+        // and dying at Delrith's circle among five wizards (22 deaths, 2026-11-19)
+        if !atk.is_empty() && food_count(w) <= LOW_FOOD && (hp as u32) * 2 <= w.base_level(3) as u32 && all_max > 0 {
+            let why = format!("{} food left at hp {hp} with {} attacker(s), max {all_max}: leaving while it can still eat", food_count(w), atk.len());
+            self.flee_reason = Some(why.clone());
+            return Tick::Flee(why);
+        }
         // no food and a max hit could kill: leave now (not on the hit tick: walking away takes ticks)
         if food.is_none() && danger(all_max) && !atk.is_empty() {
             let why = format!("out of food at hp {hp} with {} attacker(s), max {all_max}", atk.len());
@@ -412,5 +424,22 @@ mod tests {
         let mut e = Eater::default();
         e.tick(&giant_world(20, 9, false), &mut out);
         assert!(matches!(e.tick(&giant_world(8, 10, false), &mut out), Tick::Flee(_)), "no food, 8 ≤ 11: leave");
+    }
+
+    #[test]
+    fn nearly_out_of_food_at_half_hp_leaves_early() {
+        let xp38 = (0..14_000_000u32).step_by(25).find(|x| crate::world::level_for_xp(*x) >= 38).unwrap();
+        let with = |hp: u8, pieces: usize| {
+            let mut w = giant_world(hp, 9, false);
+            w.stats.insert(3, (xp38, hp));
+            for i in 0..pieces { w.inv.slots[i] = Some((333, 1)); }
+            w
+        };
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        // half hp (19 of 38) with 2 pieces under a giant: leave now, eating on the way, not at 0 food and hp 2
+        assert!(matches!(Eater::default().tick(&with(19, 2), &mut out), Tick::Flee(_)));
+        // plenty of food, or above half hp: stay and fight
+        assert!(!matches!(Eater::default().tick(&with(19, 5), &mut out), Tick::Flee(_)));
+        assert!(!matches!(Eater::default().tick(&with(25, 2), &mut out), Tick::Flee(_)));
     }
 }

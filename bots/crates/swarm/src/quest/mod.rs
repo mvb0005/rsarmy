@@ -604,7 +604,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // with no survival need: bank them (the low-hp gate fetches food from the bank before a fight). Never the quest's
     // own items (Witch's Potion's cooked meat).
     // (not while the low-hp gate is getting hp back: it withdraws food, and banking it again would loop)
-    if surv.is_none() && !healing && survive::food_count(w) > 3 {
+    // (above PATH_FOOD, not 3: the role fetches PATH_FOOD pieces for a trip the risk budget refused, and banking them
+    // here before the trip would loop fetch → bank → no path)
+    if surv.is_none() && !healing && survive::food_count(w) > role::PATH_FOOD {
         for (o, _) in survive::FOOD {
             if w.has(*o) && !base.contains(o) && !extra.contains(o) { extra.push(*o); }
         }
