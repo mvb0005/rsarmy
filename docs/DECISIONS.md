@@ -488,3 +488,24 @@ melee formula); handlers' `@label` jumps are followed (god mages 14 → 20, thei
 (chaos monks 8-13); the resolver no longer reads spells out of the shared combat library procs (chaos druid 4 → 2).
 **Evidence.** hp 38/cb 36: crate → gate and gate → tomb refused without food, routed with 14 heal or more (budget 451).
 
+
+## 2026-11-18: A generic courier (`Job::Carrier`), and its first phase trains Magic
+**Context.** 81,402 iron ore sat in 22 Ardougne-hub Diggers' banks while the 4 iron smiths at Falador and Varrock were
+starved (Quartermaster: 27 notes, hands out at ≥ 28). The user asked for a courier, then a **generic** one: about 3,
+farming law runes by default and delivering only in large quantities, with "0 chances with big courier loads". The rules
+for rune training: never too many runes at once, always an escape plan, always food.
+**Decision.** One role, `Job::Carrier` (courier.rs, docs/COURIER.md), planned by the fleet and drafted from the best
+Thieves (Thieving ≥ 46, the Ardougne chaos-druid tower's lock). `Job::Courier` already names the RC bank pipeline's note
+carrier; it gets folded in later rather than renamed now (the rosters serialize the name). A loaded leg must render
+at risk 0 for the courier's real caps.
+- **Teleport:** for a combat-3 thief the walk from Ardougne via Karamja is risk 56, it reaches 0 only at combat 89,
+  and Falador Teleport is 15 ticks at risk 0. So the couriers train **Magic 50**. At hp 10 that's combat 27, which the
+  druids (vislevel 13, `ranged` huntmode) ignore, and it unlocks the teleport at 37.
+- **Training:** strike spells on the Falador-farm chickens (max hit 0) and the cows beside them, with a staff of air from
+  Zaff (memberstaffshop slot 3; sold out → air runes from Betty for 15 min).
+- **The user's rules, as hard gates:** rune batches of 100 casts, bought only when the last is spent; never casting under
+  3 food (the cooks' dropped shrimps at Rimmington); the tick-eater every frame; out of food at ≤ 4 hp → the nearest bank.
+**Evidence.** Death keeps 1 note of a stack (death.rs2 `inv_moveitem … 1`). The tower door opens freely from inside
+(locked_door.rs2: `$entering = false` isn't locked), and its trap does hp/10. Laws in hand: 96 (Monk's Friend, 12 Steels).
+**Consequence.** New `Action::CastOnNpc` (OPNPCT), one cast per action. Shops buy 10/5/1 toward an `AtLeast` target, for
+every shop caller. Next: the law farm, then shipments (docs/COURIER.md build order 2-3).
