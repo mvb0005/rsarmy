@@ -7,8 +7,11 @@
 //!   Al Kharid (content alkharid.inv `scimitarshop`: bronze, iron, steel, mithril). Its coins come from the treasury
 //!   (`fleet::want_coins`). It holds what it bought at the Al Kharid bank, where it runs the handout desk
 //!   (`supply_out`, `desk::Flow::ToPartner`).
-//! - **The orderer** walks to the desk only once its item is in the Buyer's hands, takes it, and `duel.rs` wields the
-//!   best weapon it carries.
+//! - **Delivery** (user 2026-11-18, "Buyer delivers"): Steels quest almost all the time, and their 5-minute rests kept
+//!   ending before a walk to Al Kharid did. So the Buyer walks to an orderer whose item it holds and trades it there.
+//!   The orderer pauses only for the trade: an interruptible step (travel, walk, wait) is dropped, and a dialogue, bank or
+//!   shop step finishes first. The quester re-plans from its stage and inventory afterwards. The orderer wields the
+//!   scimitar on receipt.
 //!
 //! Shop facts (content `shop.rs2`, engine `World.ts` restock): Zeke restocks one item per `stockrate` ticks while below
 //! base stock: bronze 5 per 100 ticks, iron 3/200, steel 2/600, mithril 1/4000 (one every 40 min). An empty shop
@@ -60,6 +63,14 @@ const STALE: Duration = Duration::from_secs(30 * 60);
 const COIN_FACTOR: u32 = 2;
 
 struct Order { obj: u16, at: Instant }
+#[derive(Clone, Debug)]
+struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32) }
+/// a delivery that hasn't traded within this is given up, and that orderer skipped for SKIP_FOR
+const DELIVER_MAX: Duration = Duration::from_secs(8 * 60);
+const SKIP_FOR: Duration = Duration::from_secs(15 * 60);
+/// the Buyer serves from this close; the orderer holds still once the Buyer is this close
+const SERVE: i32 = 5;
+const NEAR: i32 = 12;
 #[derive(Default)]
 struct Book {
     orders: HashMap<String, Order>,
@@ -73,6 +84,10 @@ struct Book {
     ready: HashSet<String>,
     /// handed out (for the status line)
     given: u64,
+    /// the delivery under way
+    deliver: Option<Delivery>,
+    /// orderers we gave up delivering to for a while (unreachable, never stood still)
+    skip: HashMap<String, Instant>,
     log: Vec<String>,
 }
 /// Lock order: `Shared` before `BOOK` (the desk's load_for and the status writer run under `Shared`). Never lock `Shared`
@@ -82,19 +97,18 @@ static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 fn ev(l: String) { BOOK.lock().unwrap().log.push(l); }
 
 fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
-/// last think (epoch ms) the Buyer stood at its desk, idle or trading (stale after 3 s)
-static BUYER_HERE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn buyer_here() -> bool { now_ms().saturating_sub(BUYER_HERE_MS.load(std::sync::atomic::Ordering::Relaxed)) < 3000 }
-/// when an orderer started holding at the desk for its item (cap HOLD)
+/// last think (epoch ms) the Buyer stood within SERVE of its delivery target, ready to trade (stale after 3 s)
+static BUYER_NEAR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn buyer_near() -> bool { now_ms().saturating_sub(BUYER_NEAR_MS.load(std::sync::atomic::Ordering::Relaxed)) < 3000 }
+/// when an orderer started holding still for its delivery (cap HOLD)
 static HOLDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-const HOLD: Duration = Duration::from_secs(90);
-/// A Steel at the desk whose item is in the Buyer's hands, the Buyer standing there: finish the trade even if its quest
-/// resumed (army::plan stands it still; the session runs fighter_tick). At most HOLD per visit. (Sol Steel walked 256
-/// ticks to the desk, arrived as its 5-minute rest ended and left with nothing, 2026-11-18.)
-pub fn hold_for_pickup(name: &str, w: &World) -> bool {
-    let here = picking(name) && buyer_here() && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= desk().radius;
+const HOLD: Duration = Duration::from_secs(60);
+/// The Buyer is delivering to us and stands close: hold still for the trade, questing or not (army::plan returns an
+/// empty plan; the session's combat tick is skipped). At most HOLD per delivery.
+pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
+    let to_us = BOOK.lock().unwrap().deliver.as_ref().is_some_and(|d| d.to == name) && buyer_near();
     let mut h = HOLDING.lock().unwrap();
-    if !here { h.remove(name); return false; }
+    if !to_us { h.remove(name); return false; }
     h.entry(name.to_string()).or_insert_with(Instant::now).elapsed() < HOLD
 }
 /// SUPPLY lines since the last call (the control poll puts them in the army events)
@@ -117,51 +131,70 @@ pub fn upgrade_for(att: u8, carried: Option<usize>) -> Option<&'static Ware> {
     if carried.is_some_and(|c| c <= r) { None } else { Some(best) }
 }
 
-/// this fighter has an order in the Buyer's hands and is on its way (the session skips its combat tick)
-pub fn picking(name: &str) -> bool { BOOK.lock().unwrap().ready.contains(name) }
+/// the Buyer is handing us our order right now (the session skips our combat tick)
+pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains_key(name) }
+/// the delivery desk: wherever the Buyer stands
+fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..desk() } }
+/// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
+fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
 
-/// The orderer's planner hook (army::plan, Duelist in combat mode): walk to the desk when our item is ready; stand there.
-pub fn pickup_plan(name: &str, w: &World) -> Option<Vec<Action>> {
-    if !picking(name) { return None; }
-    if w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= desk().radius - 4 { return Some(vec![]); }
-    Some(vec![Action::Travel(Goal::near(0, HUB.0, HUB.1, 3))])
-}
-
-/// The orderer's think (session loop, a Steel in combat mode): keep its order on the book, and take it at the desk.
-pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
-    let spec = desk();
+/// The orderer's think (session loop, every Steel): keep its order on the book (placed in combat mode; a questing Steel
+/// only keeps one it has), take a delivery, and wield the scimitar.
+pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, questing: bool) {
     let trading = crate::army::in_trade(w);
     // stats not in yet (just logged in): everything reads level 1, and Tam and Ula ordered iron scimitars at "Attack 1"
     // between their real mithril orders (2026-11-18)
     if w.stats.get(&3).is_none_or(|x| x.0 == 0) { return; } // hitpoints xp: 1,154 from the start, 0 = not sent yet
-    let want = upgrade_for(level(w, 0), best_carried(w));
-    // no free slot: keep the order, but don't collect it yet
-    let room = w.free_slots() >= 1 || trading;
-    let (buyer, held) = {
+    let att = level(w, 0);
+    // wield a ladder scimitar we carry that beats what we wear (a delivery, or one a quest banked and gave back)
+    let worn = w.worn.slots.iter().flatten().filter_map(|(o, _)| weapon_rank(*o)).min();
+    if !trading && !exec.in_dialog() {
+        if let Some((o, slot)) = LADDER.iter().rev().filter(|x| x.att <= att).find_map(|x| w.inv.first_slot(x.obj).map(|sl| (x.obj, sl))) {
+            if worn.is_none_or(|r| weapon_rank(o).is_some_and(|ro| ro < r)) && WIELD.lock().unwrap().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                out.wield_slot(o, slot); WIELD.lock().unwrap().insert(name.to_string(), Instant::now());
+            }
+        }
+    }
+    // what we own: carried, worn, and banked (a quest banks weapons; a relogged session hasn't seen its bank yet)
+    let banked = if w.bank_seen { crate::duel::WEAPONS.iter().filter(|o| w.bank.count(**o) > 0).filter_map(|o| weapon_rank(*o)).min() } else { None };
+    let owned = [best_carried(w), banked].into_iter().flatten().min();
+    let want = upgrade_for(att, owned);
+    let (buyer, held, bpos) = {
         let s = sh.lock().unwrap();
         let b = buyer(&s);
-        let held = match (&b, want) { (Some(b), Some(x)) => s.live.get(b).map(|l| l.online && l.inv.iter().any(|(o, n)| *o == x.obj && *n > 0)).unwrap_or(false), _ => false };
-        (b, held)
+        let l = b.as_ref().and_then(|b| s.live.get(b));
+        let held = match (l, want) { (Some(l), Some(x)) => l.online && l.inv.iter().any(|(o, n)| *o == x.obj && *n > 0), _ => false };
+        (b, held, l.and_then(|l| l.pos))
     };
     let Some(x) = want else {
         let filled = { let mut b = BOOK.lock().unwrap(); let f = b.orders.remove(name).is_some(); if f { b.ready.remove(name); b.given += 1; } f };
-        if filled { ev(format!("{name}: SUPPLY order filled (carrying the best weapon for Attack {})", level(w, 0))); }
-        if !trading { crate::desk::leave(sh, &spec, name); }
+        if filled { ev(format!("{name}: SUPPLY order filled (owns the best weapon for Attack {att})")); }
         return;
     };
+    let room = w.free_slots() >= 1 || trading;
     let new = {
         let mut b = BOOK.lock().unwrap();
-        let new = b.orders.get(name).is_none_or(|o| o.obj != x.obj);
+        let had = b.orders.get(name).map(|o| o.obj);
+        // a questing Steel keeps an order (refreshing it) but places none, unless it knows its bank
+        if had.is_none() && questing && !w.bank_seen { return; }
         b.orders.insert(name.to_string(), Order { obj: x.obj, at: Instant::now() });
         if held && room { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
-        new
+        had != Some(x.obj)
     };
-    if new { ev(format!("{name}: SUPPLY order: {} (Attack {})", x.name, level(w, 0))); }
+    if new { ev(format!("{name}: SUPPLY order: {} (Attack {att})", x.name)); }
+    // the delivery: the Buyer stands within NEAR (same floor), its turn is ours
     let Some(buyer) = buyer else { return };
-    if (!held || !room) && !trading { crate::desk::leave(sh, &spec, name); return; }
-    let at_desk = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
-    if at_desk && (!exec.busy() || trading) { crate::desk::partner_tick(name, &buyer, &spec, &vec![(x.obj, 1)], w, out, sh, ctl); }
+    let close = bpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
+    if !(held && room && close && hold_for_pickup(name, w)) && !trading { return; }
+    let Some((bx, bz, _)) = bpos else { return };
+    if !trading && exec.busy() {
+        if !interruptible(exec) { return; } // a dialogue, bank or shop step finishes first
+        exec.set(vec![]); out.close_modal();
+        ev(format!("{name}: SUPPLY pausing ({}) for the Buyer's delivery", if questing { "quest" } else { "combat" }));
+    }
+    crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(x.obj, 1)], w, out, sh, ctl);
 }
+static WIELD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// what the desk hands this partner: its order, when the Buyer holds one
 fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
@@ -186,13 +219,25 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
             if at_spot && (!exec.busy() || in_coin_trade) { crate::desk::partner_tick(name, &t, &cout, &vec![(COINS, 0)], w, out, sh, coin); return; }
         }
     } else if crate::desk::in_line(sh, &cout, name) && !crate::army::in_trade(w) { crate::desk::leave(sh, &cout, name); }
-    let spec = desk();
-    let at_desk = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     let trading = crate::army::in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-    if at_desk && (!exec.busy() || trading) { BUYER_HERE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed); }
-    if at_desk && !exec.busy() && (trading || crate::desk::has_work(sh, &spec)) {
-        crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &load_for);
-        return;
+    // a delivery under way: where its orderer is now
+    let d = BOOK.lock().unwrap().deliver.clone();
+    if let (Some(d), Some((x, z, lv))) = (d, w.pos()) {
+        let tpos = sh.lock().unwrap().live.get(&d.to).filter(|l| l.online).and_then(|l| l.pos);
+        match tpos {
+            Some((tx, tz, tl)) if tl == lv && (tx - x).abs().max((tz - z).abs()) <= SERVE => {
+                // close: stop walking, serve from here
+                if exec.busy() && !trading && exec.label().starts_with("travel") { exec.set(vec![]); }
+                if !exec.busy() || trading {
+                    BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                    crate::desk::owner_tick(name, &[&desk_at((x, z))], w, out, sh, ctl, &load_for);
+                    return;
+                }
+            }
+            // the orderer walked on: re-aim the trip (a travel's goal is fixed when it starts)
+            Some((tx, tz, _)) if exec.busy() && !trading && exec.label().starts_with("travel") && (tx - d.goal.0).abs().max((tz - d.goal.1).abs()) > 10 => { exec.set(vec![]); }
+            _ => {}
+        }
     }
     if exec.busy() || trading { return; }
     if let Some(v) = buyer_plan(m, w, &exec.routes, sh) { if !v.is_empty() { exec.set(v); } }
@@ -230,6 +275,8 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| w.inv.count(o.obj) > 0));
         (if coming { vec![] } else { need }, b.dear.clone())
     };
+    // deliveries first: the orderer nearest to us whose item we hold, on the ground floor of the surface
+    if let Some(v) = deliver_plan(m, w, sh) { return Some(v); }
     let Some(&(x, n)) = need.first() else {
         // nothing to buy: stand at the desk (spend the treasury's coins on nothing)
         sh.lock().unwrap().fleet.coin_need.remove(&m.name);
@@ -260,13 +307,47 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
     Some(vec![Action::Shop { npc: ZEKE, sell: vec![], buy: Some((x.obj, x.slot)), until: Cond::AtLeast(x.obj, target), timeout: 25 }])
 }
 
+/// The next delivery step: Some(walk to the orderer) / Some(empty: there, serving); None = nothing to deliver.
+fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let now = Instant::now();
+    let me = w.pos()?;
+    let live: HashMap<String, (i32, i32, u8)> = { let s = sh.lock().unwrap(); s.live.iter().filter(|(_, l)| l.online).filter_map(|(n, l)| l.pos.map(|p| (n.clone(), p))).collect() };
+    let mut b = BOOK.lock().unwrap();
+    b.skip.retain(|_, t| now < *t);
+    // the current one: still wanted, still ours to give, not overdue
+    if let Some(d) = b.deliver.clone() {
+        let ok = b.ready.contains(&d.to) && w.inv.count(d.obj) > 0 && b.orders.get(&d.to).is_some_and(|o| o.obj == d.obj);
+        if !ok { b.deliver = None; }
+        else if now.duration_since(d.since) > DELIVER_MAX {
+            b.deliver = None; b.skip.insert(d.to.clone(), now + SKIP_FOR);
+            b.log.push(format!("{}: SUPPLY gave up delivering to {} after {} s; skipping them {} min", m.name, d.to, DELIVER_MAX.as_secs(), SKIP_FOR.as_secs() / 60));
+        }
+    }
+    if b.deliver.is_none() {
+        let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|n| !b.skip.contains_key(*n))
+            .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; (p.2 == 0 && p.1 < 6400 && w.inv.count(o.obj) > 0).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), o.obj)) })
+            .collect();
+        cands.sort();
+        let (_, to, obj) = cands.into_iter().next()?;
+        let p = live.get(&to)?;
+        b.log.push(format!("{}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", m.name, ware(obj).map(|x| x.name).unwrap_or("?"), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
+        b.deliver = Some(Delivery { to, obj, since: now, goal: (p.0, p.1) });
+    }
+    let d = b.deliver.as_mut()?;
+    let (tx, tz, tl) = *live.get(&d.to)?;
+    if tl == me.2 && (tx - me.0).abs().max((tz - me.1).abs()) <= SERVE { return Some(vec![]); }
+    d.goal = (tx, tz);
+    Some(vec![Action::Travel(Goal::near(0, tx, tz, 2))])
+}
+
 /// status JSON (army status → `supply`)
 pub fn status(s: &Shared) -> serde_json::Value {
     let b = BOOK.lock().unwrap();
     let mut orders: Vec<_> = b.orders.iter().map(|(n, o)| serde_json::json!({ "by": n, "item": ware(o.obj).map(|x| x.name).unwrap_or("?"), "ready": b.ready.contains(n) })).collect();
     orders.sort_by(|a, b| a["by"].as_str().cmp(&b["by"].as_str()));
     let held: Vec<_> = buyer(s).and_then(|n| s.live.get(&n).map(|l| LADDER.iter().filter_map(|x| { let c: u32 = l.inv.iter().filter(|(o, _)| *o == x.obj).map(|(_, n)| *n).sum(); (c > 0).then(|| serde_json::json!({ "item": x.name, "n": c })) }).collect())).unwrap_or_default();
-    serde_json::json!({ "buyer": buyer(s), "orders": orders, "held": held, "given": b.given,
+    let deliver = b.deliver.as_ref().map(|d| serde_json::json!({ "to": d.to, "item": ware(d.obj).map(|x| x.name), "for_s": d.since.elapsed().as_secs() }));
+    serde_json::json!({ "buyer": buyer(s), "orders": orders, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
         "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": ware(*o).map(|x| x.name), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
         "desk": crate::desk::status(s, &desk()) })
 }
