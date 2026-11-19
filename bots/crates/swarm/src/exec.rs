@@ -583,7 +583,12 @@ impl Exec {
                 else {
                     if since_send >= Duration::from_secs(3) {
                         match w.inv.first_slot(*obj) {
-                            Some(slot) => { out.wield_slot(*obj, slot); self.st.last_send = Some(now); }
+                            // an open interface swallows the wield too (Wyn, Zed, Ivo Steel: questjournal 8134 open,
+                            // "Wear Silverlight planned 13 times in a row", Demon Slayer stage 3, 2026-11-19): close it first
+                            Some(slot) => {
+                                if w.main_if.is_some() || w.chat.is_some() { out.close_modal(); }
+                                out.wield_slot(*obj, slot); self.st.last_send = Some(now);
+                            }
                             None => return self.fail(format!("wield {obj}: not in inventory")),
                         }
                     }

@@ -46,7 +46,15 @@ const REST: Duration = Duration::from_secs(5 * 60);
 /// + stages that gather and cook their own supplies: Demon Slayer 3 (10 food, then Delrith), Waterfall (food, runes, rope),
 /// The Knight's Sword (the redberry pie, the ice dungeon's food): "stage 3 for 45 min" for Kit and Zed, "stage 2 for 45
 /// min" for Vic, all still working (2026-11-19)
-fn max_stage(id: &str) -> Duration { match id { "imp" | "prince" | "demon" | "waterfall" | "squire" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
+/// Imp Catcher's bead hunt: 4 beads at 5/128 a kill (~53 kills), imps teleport mid-fight, at most 2 hunters; Rex Steel
+/// hunted the whole 120 min with no loop, only imps "gone or timed out" (2026-11-19): 300 min
+fn max_stage(id: &str) -> Duration {
+    match id {
+        "imp" => Duration::from_secs(300 * 60),
+        "prince" | "demon" | "waterfall" | "squire" => Duration::from_secs(120 * 60),
+        _ => MAX_STAGE,
+    }
+}
 
 /// Quests a bot has really completed: green in some drafted Steel's quest list (every account here is a bot, so a green
 /// entry is a bot's live completion). Steels take these first; the rest only get SCOUTS at a time, so a quest that was
@@ -597,7 +605,8 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     // the food uneaten in the pack (2026-11-19)
     let n = survival(name);
     if n.is_none() && super::survive::food_count(w) == 0 { return; }
-    if !BOTS.lock().unwrap().get(name).is_some_and(|b| b.run.is_some()) { return; }
+    // also with no quest run: a recovery walk back from a random event's teleport (Ora Steel, Ardougne Monastery →
+    // "walk rec_35" over White Wolf Mountain) or the gap between quests is just as deadly (DIED at 2863,3446, 2026-11-19)
     let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
     if let super::survive::Tick::Flee(why) = r {
         log(format!("{name}: QUEST SURVIVAL flee: {why}"));
