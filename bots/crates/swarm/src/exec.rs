@@ -814,7 +814,10 @@ impl Exec {
                             out.inv_button(2, *obj, slot, crate::ids::COM_SHOP_SIDE_INV);
                         } else if let Some((obj, sslot)) = buy {
                             // buy 10 / 5 / 1 (shop.rs2 inv_button4/3/2) toward an AtLeast target; 1 otherwise
-                            let need = match until { Cond::AtLeast(o, n) if o == obj => n.saturating_sub(w.inv.count(*obj)), _ => 1 };
+                            // (also inside an Any: the courier's "a batch, or whatever the shop has left")
+                            let target = match until { Cond::AtLeast(o, n) if o == obj => Some(*n),
+                                Cond::Any(v) => v.iter().find_map(|c| match c { Cond::AtLeast(o, n) if o == obj => Some(*n), _ => None }), _ => None };
+                            let need = target.map_or(1, |n| n.saturating_sub(w.inv.count(*obj)));
                             let op = if need >= 10 { 4 } else if need >= 5 { 3 } else { 2 };
                             out.inv_button(op, *obj, *sslot, crate::ids::COM_SHOP_INV);
                         }

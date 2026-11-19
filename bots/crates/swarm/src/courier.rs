@@ -62,9 +62,16 @@ static SHORT: LazyLock<Mutex<HashMap<(usize, u16), Instant>>> = LazyLock::new(De
 /// courier → (shop index, when) of its last rune purchase: still standing there after it means the shop came up short
 static BOUGHT: LazyLock<Mutex<HashMap<String, (usize, Instant)>>> = LazyLock::new(Default::default);
 fn short(shop: usize, obj: u16) -> bool { SHORT.lock().unwrap().get(&(shop, obj)).is_some_and(|t| t.elapsed() < SHORT_FOR) }
-/// the nearest shop with none of these runes marked short
-fn shop_for(w: &World, need: &[(u16, u32, usize)]) -> Option<usize> {
-    (0..SHOPS.len()).filter(|i| need.iter().all(|(o, _, _)| !short(*i, *o))).min_by_key(|i| w.dist(SHOPS[*i].at.0, SHOPS[*i].at.1))
+/// the courier's own shop if it has none of these runes marked short, else the nearest that hasn't. Couriers are spread
+/// over the shops by name order (user, 2026-11-19: all three drained Betty's together and came back with partial batches)
+fn shop_for(m: &Member, w: &World, need: &[(u16, u32, usize)]) -> Option<usize> {
+    let ok = |i: &usize| need.iter().all(|(o, _, _)| !short(*i, *o));
+    let mut names: Vec<String> = ROWS.lock().unwrap().keys().cloned().collect();
+    if !names.contains(&m.name) { names.push(m.name.clone()); }
+    names.sort();
+    let home = names.iter().position(|n| *n == m.name).unwrap_or(0) % SHOPS.len();
+    if ok(&home) { return Some(home); }
+    (0..SHOPS.len()).filter(ok).min_by_key(|i| w.dist(SHOPS[*i].at.0, SHOPS[*i].at.1))
 }
 /// the cows beside the pen (3027-3040, 3300-3312; hit 1, 8 hp): more targets for three couriers than 7 chickens
 const COWS: (i32, i32) = (3033, 3306);
@@ -214,7 +221,7 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
     let usable = SPELLS.iter().filter(|s| w.level(STAT_MAGIC) >= s.lvl);
     let Some((sp, buy_at)) = usable.clone().find_map(|s| {
         let need = needs(s, staff);
-        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(w, &need).map(|i| (s, Some(i))) }
+        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(m, w, &need).map(|i| (s, Some(i))) }
     }) else {
         note(m, w, "rune shops sold out: waiting for a restock", 0);
         return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
@@ -233,7 +240,9 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
         if !v.is_empty() { return Some(v); }
         BOUGHT.lock().unwrap().insert(m.name.clone(), (i, Instant::now()));
         return Some(need.iter().map(|(o, n, slot)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, *slot)),
-            until: Cond::AtLeast(*o, RUNE_BATCH * n), timeout: 120 }).collect());
+            // a shop that runs out ends the buy, not as a failure (12 in a row relogged Tia and Mira, 2026-11-19): the
+            // runes still under a batch are then marked short there (BOUGHT, above)
+            until: Cond::Any(vec![Cond::AtLeast(*o, RUNE_BATCH * n), Cond::Msg("The shop has run out of stock")]), timeout: 120 }).collect());
     }
     // cast, one per action (done when the spell's first rune is used): whatever is fighting us first, else the nearest chicken or
     // cow nobody else is fighting (an npc facing another player is theirs: single combat; 0xffff faces nobody)
