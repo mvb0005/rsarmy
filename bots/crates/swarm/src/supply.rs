@@ -62,7 +62,17 @@ const STALE: Duration = Duration::from_secs(30 * 60);
 /// drains, up to 5.1x cost with default shop params); doubled for a ware after a "not enough coins" refusal
 const COIN_FACTOR: u32 = 2;
 
-struct Order { obj: u16, at: Instant }
+/// an order: the tier wanted (best its Attack wields), the rank of the best weapon it owns, last refresh
+struct Order { obj: u16, owned: Option<usize>, at: Instant }
+/// The wares that satisfy an order now, best first: better than what it owns, no better than its tier. With the tier
+/// sold out (mithril: one per 40 min) a lower one that's still an upgrade goes out instead (the unarmed Cy Steel waited
+/// on mithril behind 9 others, 2026-11-18); the orderer keeps its order for the tier.
+fn acceptable(o: &Order) -> impl Iterator<Item = &'static Ware> + '_ {
+    let top = weapon_rank(o.obj);
+    LADDER.iter().rev().filter(move |x| weapon_rank(x.obj).is_some_and(|r| top.is_some_and(|t| r >= t) && o.owned.is_none_or(|ow| r < ow)))
+}
+/// what the Buyer hands this order from what it holds
+fn gives(o: &Order, has: impl Fn(u16) -> bool) -> Option<u16> { acceptable(o).find(|x| has(x.obj)).map(|x| x.obj) }
 #[derive(Clone, Debug)]
 struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32) }
 /// a delivery that hasn't traded within this is given up, and that orderer skipped for SKIP_FOR
@@ -159,11 +169,11 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let banked = if w.bank_seen { crate::duel::WEAPONS.iter().filter(|o| w.bank.count(**o) > 0).filter_map(|o| weapon_rank(*o)).min() } else { None };
     let owned = [best_carried(w), banked].into_iter().flatten().min();
     let want = upgrade_for(att, owned);
-    let (buyer, held, bpos) = {
+    let (buyer, bheld, bpos) = {
         let s = sh.lock().unwrap();
         let b = buyer(&s);
-        let l = b.as_ref().and_then(|b| s.live.get(b));
-        let held = match (l, want) { (Some(l), Some(x)) => l.online && l.inv.iter().any(|(o, n)| *o == x.obj && *n > 0), _ => false };
+        let l = b.as_ref().and_then(|b| s.live.get(b)).filter(|l| l.online);
+        let held: Vec<u16> = l.map(|l| l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect()).unwrap_or_default();
         (b, held, l.and_then(|l| l.pos))
     };
     let Some(x) = want else {
@@ -172,35 +182,39 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         return;
     };
     let room = w.free_slots() >= 1 || trading;
-    let new = {
+    let (new, give) = {
         let mut b = BOOK.lock().unwrap();
         let had = b.orders.get(name).map(|o| o.obj);
         // a questing Steel keeps an order (refreshing it) but places none, unless it knows its bank
         if had.is_none() && questing && !w.bank_seen { return; }
-        b.orders.insert(name.to_string(), Order { obj: x.obj, at: Instant::now() });
-        if held && room { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
-        had != Some(x.obj)
+        let o = Order { obj: x.obj, owned, at: Instant::now() };
+        let give = gives(&o, |obj| bheld.contains(&obj));
+        b.orders.insert(name.to_string(), o);
+        if give.is_some() && room { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
+        (had != Some(x.obj), give)
     };
     if new { ev(format!("{name}: SUPPLY order: {} (Attack {att})", x.name)); }
     // the delivery: the Buyer stands within NEAR (same floor), its turn is ours
     let Some(buyer) = buyer else { return };
     let close = bpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
-    if !(held && room && close && hold_for_pickup(name, w)) && !trading { return; }
+    let Some(give) = give else { return };
+    if !(room && close && hold_for_pickup(name, w)) && !trading { return; }
     let Some((bx, bz, _)) = bpos else { return };
     if !trading && exec.busy() {
         if !interruptible(exec) { return; } // a dialogue, bank or shop step finishes first
         exec.set(vec![]); out.close_modal();
         ev(format!("{name}: SUPPLY pausing ({}) for the Buyer's delivery", if questing { "quest" } else { "combat" }));
     }
-    crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(x.obj, 1)], w, out, sh, ctl);
+    crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(give, 1)], w, out, sh, ctl);
 }
 static WIELD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// what the desk hands this partner: its order, when the Buyer holds one
 fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
-    let obj = BOOK.lock().unwrap().orders.get(partner).map(|o| o.obj)?;
-    let b = buyer(s)?;
-    s.live.get(&b)?.inv.iter().any(|(o, n)| *o == obj && *n > 0).then(|| vec![(obj, 1)])
+    let l = s.live.get(&buyer(s)?)?;
+    let has = |obj: u16| l.inv.iter().any(|(o, n)| *o == obj && *n > 0);
+    let obj = BOOK.lock().unwrap().orders.get(partner).and_then(|o| gives(o, has))?;
+    Some(vec![(obj, 1)])
 }
 
 /// The Buyer's think (session loop): serve the desk when anyone's in line, else plan the next buy.
@@ -265,14 +279,19 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
                 if w.msg_since(seq, "You don't have enough coins") { b.dear.insert(obj); }
             }
         }
+        // each order is covered by a ware we hold (best first), else it needs the best ware in stock that satisfies it
+        let open = |obj: u16| b.sold_out.get(&obj).is_none_or(|t| now >= *t);
+        let mut have: HashMap<u16, u32> = LADDER.iter().map(|x| (x.obj, w.inv.count(x.obj))).collect();
         let mut per: HashMap<u16, u32> = HashMap::new();
-        for o in b.orders.values() { *per.entry(o.obj).or_default() += 1; }
-        let need: Vec<(Ware, u32)> = LADDER.iter().filter_map(|x| {
-            let n = per.get(&x.obj).copied().unwrap_or(0).saturating_sub(w.inv.count(x.obj));
-            (n > 0 && b.sold_out.get(&x.obj).is_none_or(|t| now >= *t)).then_some((*x, n))
-        }).collect();
+        let mut names: Vec<&String> = b.orders.keys().collect(); names.sort();
+        for n in names {
+            let o = &b.orders[n];
+            if let Some(x) = acceptable(o).find(|x| have.get(&x.obj).is_some_and(|c| *c > 0)) { *have.get_mut(&x.obj).unwrap() -= 1; continue; }
+            if let Some(x) = acceptable(o).find(|x| open(x.obj)) { *per.entry(x.obj).or_default() += 1; }
+        }
+        let need: Vec<(Ware, u32)> = LADDER.iter().filter_map(|x| per.get(&x.obj).map(|n| (*x, *n))).collect();
         // serve before shopping: someone whose item we hold is on the way (Flint left for Zeke's as Sol arrived)
-        let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| w.inv.count(o.obj) > 0));
+        let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some()));
         (if coming { vec![] } else { need }, b.dear.clone())
     };
     // deliveries first: the orderer nearest to us whose item we hold, on the ground floor of the surface
@@ -316,7 +335,7 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     b.skip.retain(|_, t| now < *t);
     // the current one: still wanted, still ours to give, not overdue
     if let Some(d) = b.deliver.clone() {
-        let ok = b.ready.contains(&d.to) && w.inv.count(d.obj) > 0 && b.orders.get(&d.to).is_some_and(|o| o.obj == d.obj);
+        let ok = b.ready.contains(&d.to) && b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some());
         if !ok { b.deliver = None; }
         else if now.duration_since(d.since) > DELIVER_MAX {
             b.deliver = None; b.skip.insert(d.to.clone(), now + SKIP_FOR);
@@ -325,7 +344,7 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     }
     if b.deliver.is_none() {
         let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|n| !b.skip.contains_key(*n))
-            .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; (p.2 == 0 && p.1 < 6400 && w.inv.count(o.obj) > 0).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), o.obj)) })
+            .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = gives(o, |obj| w.inv.count(obj) > 0)?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
             .collect();
         cands.sort();
         let (_, to, obj) = cands.into_iter().next()?;
@@ -367,6 +386,14 @@ mod tests {
         assert_eq!(upgrade_for(40, r(1329)).map(|x| x.obj), None);
         // unarmed: order one
         assert_eq!(upgrade_for(3, None).map(|x| x.obj), Some(1323));
+        // fallback: an unarmed mithril order takes steel (or iron) meanwhile; a steel owner only takes mithril
+        let o = Order { obj: 1329, owned: None, at: Instant::now() };
+        assert_eq!(gives(&o, |x| x == 1325 || x == 1323), Some(1325));
+        assert_eq!(gives(&o, |x| x == 1329 || x == 1325), Some(1329));
+        let o = Order { obj: 1329, owned: r(1325), at: Instant::now() };
+        assert_eq!(gives(&o, |x| x == 1325 || x == 1323), None);
+        let o = Order { obj: 1325, owned: r(crate::duel::BRONZE_SWORD), at: Instant::now() };
+        assert_eq!(gives(&o, |x| x == 1329), None); // never above the tier (Attack 5-19 can't wield mithril)
         // every ladder ware is a duel weapon (duel.rs wields it)
         assert!(LADDER.iter().all(|x| r(x.obj).is_some()));
     }
