@@ -162,17 +162,37 @@ fn step(stage: usize, w: &World) -> Do {
         // the prince takes key, wig, skirt and paste together (prince_ali.rs2). A Steel that went STUCK here and did
         // another quest had them banked by that quest's bank-first rule, and walked to the door with no key ("use 2418:
         // not in inventory", Kit Steel ×2, 2026-11-18): from the bank first, a lost key from Leela, a lost disguise made again
+        // in the cell: the prince if we carry everything, else out (the door opens from inside) to fetch it
+        5 if in_cell(w) && RESCUE.iter().all(|o| has(*o)) => talk(PRINCE, AT_PRINCE, &[]),
+        5 if in_cell(w) => cell_out(),
         5 if let Some(d) = rescue_kit(w, &has) => d,
         // Keli respawns ("she won't stay tied up long"), and the door refuses anyone while she's within 10 of it
         // (quest_prince.rs2 oplocu,alidoor). Tying her again works at this stage too: another rope (qpt1, live)
         5 if w.pos().is_some_and(|p| p.1 > AT_ALIDOOR.1) && keli_near_door(w) => {
             if !has(ROPE) { rope(w) } else { Do::UseOnNpcOnce { npc: KELI, obj: ROPE, at: AT_KELI, r: 2 } }
         }
-        5 if w.pos().is_some_and(|p| p.1 <= AT_ALIDOOR.1) => talk(PRINCE, AT_PRINCE, &[]),
         5 => Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, at: AT_DOOR_NORTH, r: 0, done: Done::Msg("You unlock the door") },
+        6 if in_cell(w) => cell_out(),
         6 => talk(HASSAN, AT_HASSAN, &[]),
         _ => Do::Done,
     }
+}
+
+/// inside Prince Ali's cell (south of its door, Draynor jail)
+pub fn in_cell(w: &World) -> bool {
+    w.pos().is_some_and(|(x, z, l)| l == 0 && (3121..=3126).contains(&x) && (3239..=AT_ALIDOOR.1).contains(&z))
+}
+
+/// Out of the cell: its door opens from inside with op1 (quest_prince.rs2 oploc1,alidoor) and web walking doesn't model
+/// that one-way door: after the rescue qpt1 sat inside with "no path" to Hassan (live, 2026-11-18)
+fn cell_out() -> Do {
+    Do::Locs { at: (0, AT_ALIDOOR.0, AT_ALIDOOR.1), r: 1, steps: &[super::LocOp { loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, op: 1, done: Done::Near(AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0) }] }
+}
+
+/// `cell_out` as executor actions, for a Steel in the cell on any other quest (quest::role)
+pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    if !in_cell(w) { return None; }
+    Some(vec![crate::exec::Action::OpLoc { op: 1, id: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, until: Done::Near(AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0).cond(), timeout: 30, resend: 10 }])
 }
 
 /// Lady Keli within 10 tiles of the cell door (the door's own check), as far as we see npcs
@@ -384,6 +404,12 @@ mod tests {
         w.bank_seen = true;
         assert!(matches!(step(5, &w), Do::Buy { obj: PINK_SKIRT, .. }));
         assert!(matches!(step(6, &inv(&[])), Do::Talk { npc: HASSAN, .. }));
+        // after the rescue, shut in the cell (qpt1 live): out through the door first
+        let mut w = inv(&[]); w.me.pos = Some((3123, 3243, 0));
+        assert!(matches!(step(6, &w), Do::Locs { .. }));
+        assert!(escape_actions(&w).is_some());
+        let mut kit = inv(&[(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)]); kit.me.pos = Some((3123, 3243, 0));
+        assert!(matches!(step(5, &kit), Do::Talk { npc: PRINCE, .. }));
         assert_eq!(step(7, &inv(&[])), Do::Done);
     }
 }
