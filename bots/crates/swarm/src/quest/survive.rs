@@ -118,6 +118,11 @@ pub fn supply(w: &World, n: &Need) -> Option<Do> {
     if food_count(w) >= n.food || (n.pocket)(w) { return None; }
     // cook what we carry once it covers the need (or the pack is full): one range trip, not one per cow
     let raw_count: u32 = RAW.iter().map(|(r, _)| w.inv.count(*r)).sum();
+    // only what fits (one slot left over): a pack full of the quest's own items can't take the full ration, and asking
+    // for it made room by banking the food just fetched. Mae Steel, Prince Ali 3: withdraw 3 → withdraw 1 → 28/28 →
+    // MakeRoom banks the 4 meat → withdraw… (13× per STUCK, 2026-11-19, from the bank-trip log)
+    let fits = food_count(w) + raw_count + (w.free_slots() as u32).saturating_sub(1);
+    if fits < n.food && food_count(w) >= fits { return None; }
     let raw = RAW.iter().find(|(r, _)| w.has(*r)).map(|(r, _)| *r);
     let (cows, range, stand) = kitchen(w);
     if let Some(raw) = raw.filter(|_| food_count(w) + raw_count >= n.food || w.free_slots() == 0) {
@@ -329,6 +334,26 @@ impl Eater {
             }
             None => Tick::Idle,
         }
+    }
+}
+
+#[cfg(test)]
+mod supply_fit_tests {
+    use super::*;
+    #[test]
+    fn supply_takes_only_what_fits() {
+        // Mae Steel: 24 quest items + 3 cooked meat, 1 slot free, a stage wanting 6: carry the 3, don't loop on 6
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for i in 0..24 { w.inv.slots[i] = Some((1, 1)); }
+        for i in 24..27 { w.inv.slots[i] = Some((2142, 1)); }
+        w.bank_seen = true;
+        let n = Need { food: 6, safe: (0, 0, 0), pocket: |_| false };
+        assert!(supply(&w, &n).is_none(), "{:?}", supply(&w, &n));
+        // with room it still fetches the rest
+        w.inv.slots[0] = None; w.inv.slots[1] = None; w.inv.slots[2] = None;
+        w.bank.slots = vec![Some((2142, 10))];
+        assert!(matches!(supply(&w, &n), Some(Do::WithdrawN { obj: 2142, .. })));
     }
 }
 
