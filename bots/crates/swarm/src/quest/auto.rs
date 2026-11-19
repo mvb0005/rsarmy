@@ -177,7 +177,8 @@ fn act(q: &Q, w: &World, t: &T) -> Option<Do> {
         "opnpc1" | "apnpc1" | "opnpc3" | "opnpc4" | "opnpc5" => Do::Talk { npc: id, at, choices: ss(&t.choices) },
         "opnpc2" | "ai_queue3" => Do::Clear { npc: id, at, r: 8 },
         "opnpcu" | "apnpcu" => Do::UseOnNpcOnce { npc: id, obj: used?, at, r: 8 },
-        "oplocu" | "aplocu" => Do::UseOnLocAt { obj: used?, loc: id, x: at.1, z: at.2, at, r: 1, done },
+        // UseOnLoc walks to the loc's own reach (UseOnLocAt stood on the loc's tile: Clock Tower's red pole timed out)
+        "oplocu" | "aplocu" => Do::UseOnLoc { obj: used?, loc: id, at },
         k if k.starts_with("oploc") || k == "aploc1" => Do::OpLocOnce { loc: id, op: op(k), at, timeout: 12 },
         k if k.starts_with("opobj") => Do::TakeAt { obj: id, at },
         "opheldu" => Do::UseOnHeld { obj: used?, onto: id, done },
