@@ -304,10 +304,22 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     // nothing left to give this orderer (it's ours no more, or the order changed): drop the delivery
     let d = {
         let mut b = BOOK.lock().unwrap();
-        let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some()));
+        // (what we hold counts our open offer: in the trade the ware sits there, and the frame between the two trade screens
+        // read "nothing to give", dropped the delivery, and the confirm screen waited out the 20 s watchdog with nobody
+        // accepting on our side: Ada, Ula, 2026-11-19)
+        let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) + w.trade_mine.count(obj) > 0).is_some()));
         if !ok && !trading { b.deliver = None; }
         b.deliver.clone()
     };
+    // our supply trade under way (the desk saw its window lately): the desk runs it to the end, delivery or not
+    if trading && ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+        if let Some((x, z, _)) = w.pos() {
+            BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+            reached(name);
+            crate::desk::owner_tick(name, &[&desk_at((x, z))], w, out, sh, ctl, &load_for);
+            return;
+        }
+    }
     if let (Some(d), Some((x, z, lv))) = (d, w.pos()) {
         let tpos = sh.lock().unwrap().live.get(&d.to).filter(|l| l.online).and_then(|l| l.pos);
         match tpos {
