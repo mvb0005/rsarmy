@@ -519,6 +519,20 @@ pub fn failed(name: &str, why: &str) {
     if b.fails >= MAX_FAILS { give_up(name, b, id, &format!("{MAX_FAILS} failed actions in a row, last: {why}")); }
 }
 
+/// A livelock (rcarmy's ladder: actions finishing with no change for 5 min, then 10) while questing counts as
+/// LIVELOCK_FAILS failed actions on the current quest, so a loop ends in a STUCK report and the next quest. Before, the
+/// ladder only dropped the plan or relogged: Ada, Bo, Ned, Ora Steel looped in Sedridor's basement ~10 times each over
+/// an hour with nothing in quest-stuck.jsonl (2026-11-18). Training's failure count takes it the same way.
+pub const LIVELOCK_FAILS: u32 = 3;
+pub fn livelock(name: &str, why: &str) {
+    let mut bots = BOTS.lock().unwrap();
+    let Some(b) = bots.get_mut(name) else { return };
+    if b.run.is_none() && b.train.is_some() { b.train_fails += LIVELOCK_FAILS; return; }
+    let Some(id) = b.run.as_ref().map(|r| r.quest.id) else { return };
+    b.fails += LIVELOCK_FAILS;
+    if b.fails >= MAX_FAILS { give_up(name, b, id, &format!("livelock: {why}")); }
+}
+
 /// the items this Steel's current quest needs (never dropped as junk, never banked)
 pub fn keeps(name: &str) -> &'static [u16] {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| super::keep_items(r.quest.id)).unwrap_or(&[])
@@ -577,6 +591,24 @@ mod tests {
         b.done = done.iter().copied().collect();
         b.stuck = stuck.iter().map(|q| (*q, Instant::now())).collect();
         b
+    }
+
+    #[test]
+    fn two_livelocks_make_a_stuck_quest() {
+        // a name no other test uses: BOTS is shared
+        let name = "test livelock Steel";
+        {
+            let mut bots = BOTS.lock().unwrap();
+            let b = bots.entry(name.to_string()).or_default();
+            b.run = Some(Run::new(super::super::quest("runemysteries").unwrap()));
+        }
+        livelock(name, "20 actions in 300 s with no change (exec dialogue)");
+        assert!(BOTS.lock().unwrap()[name].run.is_some(), "one livelock: keep trying");
+        livelock(name, "no progress for 600 s (exec dialogue)");
+        let bots = BOTS.lock().unwrap();
+        let b = &bots[name];
+        assert!(b.run.is_none() && b.stuck.contains_key("runemysteries"), "the second: STUCK, next quest");
+        assert_eq!(MAX_FAILS, 2 * LIVELOCK_FAILS);
     }
 
     #[test]

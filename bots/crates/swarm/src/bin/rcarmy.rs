@@ -325,6 +325,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Some(d) if d >= Duration::from_secs(600) && ll_stage < 2 => {
                         ll_stage = 2;
                         let again = { let mut s = sh.lock().unwrap(); let again = s.livelock_relogs.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)); if !again { s.livelock_relogs.insert(name.to_string(), Instant::now()); } again };
+                        if job == Job::Duelist && swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("no progress for {} s (exec {}, {:?} at {:?})", d.as_secs(), exec.describe(), w.region(), w.pos())); }
                         if again {
                             let m = format!("{name}: LIVELOCK HELP: no progress for {} s again within an hour (exec {}, {:?} at {:?}); not relogging", d.as_secs(), exec.describe(), w.region(), w.pos());
                             sh.lock().unwrap().event(m.clone()); army::show_say(&m, "error");
@@ -337,6 +338,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Some(d) if d >= Duration::from_secs(300) && ll_stage < 1 => {
                         ll_stage = 1;
                         sh.lock().unwrap().event(format!("{name}: LIVELOCK: {} actions finished in {} s with no change in position/inventory/xp (exec {}); dropping the plan", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe()));
+                        if job == Job::Duelist && swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("{} actions in {} s with no change (exec {}, at {:?})", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe(), w.pos())); }
                         if !army::in_trade(&w) { exec.set(vec![]); }
                     }
                     _ => {}
