@@ -159,11 +159,41 @@ fn step(stage: usize, w: &World) -> Do {
         4 => Do::UseOnNpcOnce { npc: KELI, obj: ROPE, at: AT_KELI, r: 2 },
         // from the north the key opens the cell and walks us in (open_and_close_metal_gate2), then the prince
         // inside the cell (south of the door): pos is (x, z, level)
+        // the prince takes key, wig, skirt and paste together (prince_ali.rs2). A Steel that went STUCK here and did
+        // another quest had them banked by that quest's bank-first rule, and walked to the door with no key ("use 2418:
+        // not in inventory", Kit Steel ×2, 2026-11-18): from the bank first, a lost key from Leela, a lost disguise made again
+        5 if let Some(d) = rescue_kit(w, &has) => d,
         5 if w.pos().is_some_and(|p| p.1 <= AT_ALIDOOR.1) => talk(PRINCE, AT_PRINCE, &[]),
         5 => Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, at: AT_DOOR_NORTH, r: 0, done: Done::Msg("You unlock the door") },
         6 => talk(HASSAN, AT_HASSAN, &[]),
         _ => Do::Done,
     }
+}
+
+/// what the rescue carries: the key and the disguise (prince_ali.rs2 checks all four)
+const RESCUE: [u16; 4] = [KEY, BLONDWIG, PINK_SKIRT, SKINPASTE];
+/// cost of a replacement key from Leela (leela.rs2 leela_help: when none is held or banked)
+const LEELA_KEY_COINS: u32 = 15;
+
+/// Stage 5's missing rescue items, or None when all four are held. The bank first (unseen counts as maybe: the booth
+/// opens and shows it); a key in neither from Leela; a wig, skirt or paste in neither made again as in stage 2.
+fn rescue_kit(w: &World, has: &dyn Fn(u16) -> bool) -> Option<Do> {
+    let missing: Vec<u16> = RESCUE.iter().copied().filter(|o| !has(*o)).collect();
+    let &first = missing.first()?;
+    let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+    if let Some(&o) = missing.iter().find(|o| !w.bank_seen || w.bank.count(**o) > 0) {
+        // unseen: one look (Withdraw opens the bank); seen with it: fetch it
+        if !w.bank_seen || w.bank.count(o) > 0 { return Some(Do::Withdraw { obj: o, booth }); }
+    }
+    if first == KEY {
+        if w.inv.count(COINS) < LEELA_KEY_COINS {
+            return Some(Do::Withdraw { obj: COINS, booth });
+        }
+        return Some(talk(LEELA, AT_LEELA, &[]));
+    }
+    // the disguise: stage 2's gatherer makes whatever is missing (it has the key, so it goes straight to the wig/skirt/paste)
+    let n = |o: u16| w.inv.count(o);
+    Some(gather(w, has, &n))
 }
 
 fn coins(w: &World) -> Option<Do> {
@@ -308,7 +338,28 @@ mod tests {
         assert!(matches!(step(3, &inv(&[(BEER, 1)])), Do::Talk { npc: super::super::vampire::JOLLYBOAR_BARTENDER, .. }));
         assert!(matches!(step(3, &inv(&[(BEER, 1), (BEER, 1), (BEER, 1)])), Do::Talk { npc: JOE, .. }));
         assert!(matches!(step(4, &inv(&[(ROPE, 1)])), Do::UseOnNpcOnce { npc: KELI, obj: ROPE, .. }));
-        assert!(matches!(step(5, &inv(&[(KEY, 1)])), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
+        let kit = [(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)];
+        assert!(matches!(step(5, &inv(&kit)), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
+    }
+
+    #[test]
+    fn prince_rescue_fetches_its_kit() {
+        // Kit Steel: the rescue items banked by another quest's bank-first rule
+        let mut w = inv(&[(COINS, 100), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)]);
+        assert!(matches!(step(5, &w), Do::Withdraw { obj: KEY, .. }), "bank unseen: look there first");
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((KEY, 1))];
+        assert!(matches!(step(5, &w), Do::Withdraw { obj: KEY, .. }), "banked: fetch it");
+        // lost: Leela sells another for 15
+        w.bank.slots = vec![];
+        assert!(matches!(step(5, &w), Do::Talk { npc: LEELA, .. }));
+        let mut w = inv(&[(COINS, 3), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)]);
+        w.bank_seen = true;
+        assert!(matches!(step(5, &w), Do::Withdraw { obj: COINS, .. }), "not 15 coins: the bank first");
+        // the skirt lost: Thessalia's again (stage 2's gatherer)
+        let mut w = inv(&[(COINS, 100), (KEY, 1), (BLONDWIG, 1), (SKINPASTE, 1)]);
+        w.bank_seen = true;
+        assert!(matches!(step(5, &w), Do::Buy { obj: PINK_SKIRT, .. }));
         assert!(matches!(step(6, &inv(&[])), Do::Talk { npc: HASSAN, .. }));
         assert_eq!(step(7, &inv(&[])), Do::Done);
     }

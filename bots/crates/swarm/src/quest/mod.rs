@@ -474,6 +474,17 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         v.push(Action::BankOps { booth, ops, timeout: 90 });
         return Plan::Act(v);
     }
+    // and the other way: this quest's own items that another quest's bank-first rule banked (a Steel STUCK here does
+    // the next quest, which banks them; back here it walked to Prince Ali's cell with the key in the bank: "use 2418:
+    // not in inventory", Kit Steel ×2, 2026-11-18). Coins and food have their own rules; worn items aren't banked.
+    if w.bank_seen && w.free_slots() > 2 {
+        let food: Vec<u16> = survive::keep().collect();
+        if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o))
+            .find(|o| !w.has(*o) && w.worn.count(*o) == 0 && w.bank.count(*o) > 0)
+        {
+            return act(run, w, rt, &q.title, Do::Withdraw { obj: o, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
+        }
+    }
     act(run, w, rt, &q.title, d)
 }
 
