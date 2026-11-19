@@ -542,7 +542,10 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     };
     run.stage = Some(stage);
     // survival (quest::survive): a stage that tanks monsters gets its food first
-    let surv = survive::need(run.quest.id, stage);
+    let surv = survive::need(run.quest.id, stage)
+        // The Knight's Sword's food is for the ice dungeon: once the blurite (or the sword) is in hand it's done with
+        // (qks1 walked back to the cows holding the finished sword for want of a 10th piece, 2026-11-18)
+        .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
