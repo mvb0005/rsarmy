@@ -770,7 +770,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             else { Plan::Act(vec![Action::Wait { until: Cond::Has(obj), timeout: 5 }]) }
         }
         Do::UseOnLocAt { obj, loc, x, z, at, r, done } => {
-            let known = crate::webwalk::graph().and_then(|g| g.loc_goal(loc, at.0, x, z)).is_some();
+            // on Hudon's island the loc's reach isn't walkable (the rock is in the river): the spec's own stand tile, by
+            // the server's pathfinding (go). qwf1 live: "no path from (0, 2512, 3481) to loc0,2512,3468", rope in hand
+            let known = !waterfall::on_island(w) && crate::webwalk::graph().and_then(|g| g.loc_goal(loc, at.0, x, z)).is_some();
             let v = if known { go_loc(run, w, rt, loc, (at.0, x, z), r) } else { go(run, w, rt, at, r) };
             let Some(mut v) = v else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", title)) };
             v.push(Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 });
@@ -954,9 +956,6 @@ pub fn journal_number(w: &World, before: &str) -> Option<u32> {
 /// "I can't reach that!" forever (2026-11-18). An unknown loc (older map data) or teleport mode: `go` as before.
 pub fn go_loc(run: &Run, w: &World, rt: &HashMap<String, Route>, loc: u16, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
     if run.teleport { return go(run, w, rt, at, r); }
-    // on Hudon's island the loc's reach (the rock is in the river) isn't walkable: the spec's own stand tile, by the
-    // server's pathfinding (go). qwf1 live: "no path from (0, 2512, 3481) to loc0,2512,3468" with the rope in hand
-    if waterfall::on_island(w) { return go(run, w, rt, at, r); }
     let Some(g) = crate::webwalk::graph() else { return go(run, w, rt, at, r) };
     let Some(goal) = g.loc_goal(loc, at.0, at.1, at.2) else { return go(run, w, rt, at, r) };
     let (px, pz, pl) = w.pos()?;
