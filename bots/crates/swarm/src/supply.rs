@@ -33,17 +33,17 @@ use crate::world::{Region, World};
 
 /// one item a shop sells: its shop slot, base cost (obj config), Attack to wield it, restock ticks per item
 #[derive(Clone, Copy, Debug)]
-pub struct Ware { pub obj: u16, pub name: &'static str, pub slot: usize, pub cost: u32, pub att: u8, pub restock: u32 }
+pub struct Ware { pub obj: u16, pub name: &'static str, pub slot: usize, pub cost: u32, pub att: u8, pub restock: u32, pub stock: u32 }
 
 /// Zeke, Al Kharid (pack/npc.pack 541, spawn 3288,3190)
 pub const ZEKE: u16 = 541;
 pub const ZEKE_AT: (i32, i32) = (3288, 3190);
 /// Zeke's scimitars, worst first (alkharid.inv scimitarshop; costs skill_combat/configs/melee/scimitars.obj)
 pub const LADDER: [Ware; 4] = [
-    Ware { obj: 1321, name: "bronze scimitar", slot: 0, cost: 32, att: 1, restock: 100 },
-    Ware { obj: 1323, name: "iron scimitar", slot: 1, cost: 112, att: 1, restock: 200 },
-    Ware { obj: 1325, name: "steel scimitar", slot: 2, cost: 400, att: 5, restock: 600 },
-    Ware { obj: 1329, name: "mithril scimitar", slot: 3, cost: 1040, att: 20, restock: 4000 },
+    Ware { obj: 1321, name: "bronze scimitar", slot: 0, cost: 32, att: 1, restock: 100, stock: 5 },
+    Ware { obj: 1323, name: "iron scimitar", slot: 1, cost: 112, att: 1, restock: 200, stock: 3 },
+    Ware { obj: 1325, name: "steel scimitar", slot: 2, cost: 400, att: 5, restock: 600, stock: 2 },
+    Ware { obj: 1329, name: "mithril scimitar", slot: 3, cost: 1040, att: 20, restock: 4000, stock: 1 },
 ];
 pub fn ware(obj: u16) -> Option<&'static Ware> { LADDER.iter().find(|w| w.obj == obj) }
 
@@ -310,7 +310,8 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         return Some(vec![Action::BankOps { booth: BOOTH, ops: junk.into_iter().map(crate::exec::BankOp::DepositAll).collect(), timeout: 45 }]);
     }
     // the inventory: one slot per scimitar, and the coin stack
-    let n = n.min(w.free_slots().saturating_sub(1) as u32);
+    // and no more than the shop's base stock per trip (coins for 17 mithril scimitars when Zeke holds 1, 2026-11-18)
+    let n = n.min(w.free_slots().saturating_sub(1) as u32).min(x.stock);
     if n == 0 { return Some(vec![]); }
     let factor = if trip.contains(&x.obj) { COIN_FACTOR * 3 } else { COIN_FACTOR };
     let budget = x.cost * factor * n + 50;
