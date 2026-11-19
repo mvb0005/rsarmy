@@ -51,7 +51,8 @@ pub const AT_HOPPER: (u8, i32, i32) = (2, 3166, 3307);
 pub const AT_LEVER: (u8, i32, i32) = (2, 3166, 3305);
 pub const AT_BIN: (u8, i32, i32) = (0, 3166, 3307);
 
-const MILL: &[Link] = &[
+/// grain into the Lumbridge mill hopper, the lever, the flour into a pot (also quest::auto's pot-of-flour recipe)
+pub const MILL: &[Link] = &[
     Link::UseOnLoc { obj: GRAIN, loc: HOPPER, at: AT_HOPPER, until: Until::Lacks(GRAIN) },
     Link::OpLoc { loc: LEVER, op: 1, at: AT_LEVER, until: Until::Msg("grain slides down") },
     Link::OpLoc { loc: BIN_FULL, op: 1, at: AT_BIN, until: Until::Has(FLOUR) },

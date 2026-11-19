@@ -321,6 +321,7 @@ pub mod haunted;
 pub mod manor;
 pub mod romeojuliet;
 pub mod role;
+pub mod auto;
 pub mod waterfall;
 pub mod survive;
 pub mod bank;
@@ -363,7 +364,11 @@ pub const QUESTS: &[Quest] = &[
     murder::QUEST,
     squire::QUEST,
 ];
-pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
+pub fn quest(id: &str) -> Option<&'static Quest> {
+    // "auto:<id>": the generic runner on the compiled graph (quest::auto), beside any hand spec of the same quest
+    if let Some(a) = id.strip_prefix("auto:") { return auto::quest(a); }
+    QUESTS.iter().find(|q| q.id == id)
+}
 
 /// What this bot still lacks to take this quest at all (stat levels and the items those levels would make), or None.
 /// quest::role skips such a quest without marking it stuck, and takes it once the bot qualifies (added for squire).
@@ -566,6 +571,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         // The Knight's Sword's food is for the ice dungeon: once the blurite (or the sword) is in hand it's done with
         // (qks1 walked back to the cows holding the finished sword for want of a 10th piece, 2026-11-18)
         .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
+    auto::set_current(run.quest.id);
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
@@ -1082,7 +1088,8 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
-        _ => &[],
+        // an auto quest (quest::auto): every obj its compiled graph knows
+        _ => auto::keep(quest_id),
     }
 }
 
