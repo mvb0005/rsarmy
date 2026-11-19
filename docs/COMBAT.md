@@ -55,8 +55,9 @@ needs roughly 50/50/45 in mithril or adamant. Below Defence ~30, every model run
 
 **The metric is per-bot xp/h × how many bots a method absorbs, plus tick ms at that count.** Model:
 `bots/tools/combat-model.py`. It uses the engine's melee formulas, every npc config, map spawns and `multiway.csv`. It is
-calibrated to the logged duels in `.tui/rcarmy.log` (1,209 duels: setup 7–11 s against 38–47 s of fighting; model
-1,334 xp/h against 1,364 measured at att/str 0–4, and 4,007 against ~4,500 at ~10). Combat xp is 4 per damage in the
+calibrated to the logged duels in `.tui/rcarmy.log` (1,209 duels: setup 7–11 s against 38–47 s of fighting). The model
+gives 1,334 xp/h at att/str 0–4, against 1,364 derived from the logged fight times. At ~10 it gives 4,007, against ~4,500
+derived and the ~3.3k/h per bot measured at combat 5–12 (above). Combat xp is 4 per damage in the
 trained skill plus 1.33 hp. Overkill earns nothing, so a kill is worth hp × 5.33.
 
 | tier (att/str/def, gear) | Duel Arena, naked partner at Def 1 | duel, partner at the same Def | best monster, per bot | bots one monster site absorbs |
@@ -81,9 +82,17 @@ trained skill plus 1.33 hp. Overkill earns nothing, so a kill is worth hp × 5.3
   - weapon ladder and Strength first: the max hit goes 1 → 2 → 4 → 5 → 8 across the tiers;
   - cutting the 7–11 s setup (`tick-perfect`);
   - staying naked: armour only lowers the partner's accuracy.
-- **Defence trains badly in duels.** Defensive style earns Defence for damage dealt, but a partner who has trained
-  Defence is 30% harder to hit. Train Attack and Strength in duels against Def-1 partners. Get Defence from quests
-  and from monsters, whose Defence never changes.
+- **Defence trains at about −30% in duels.** Defensive style earns Defence for damage dealt, but a partner who has
+  trained Defence is 30% harder to hit. Monsters' Defence never changes, but the open low-Defence sites absorb only
+  about 15 bots in all:
+  - Edgeville monks (4 spawns);
+  - Lumbridge cows (10);
+  - goblins;
+  - the Al Kharid warriors' multi pen (9, ~65k/h for the whole site).
+
+  The table's other sites are closed to a fresh account: Entrana bans weapons and armour, Canifis needs Priest in
+  Peril, and the Hazeel cultists' hideout is unchecked. So monsters can train Defence for one 20-bot cohort. For a
+  1,000-bot fleet, Defence has to come from duels at −30%, plus quests. **This reverses the 2026-11-15 user decision "Defence is never trained" (`duel.rs`), so it's pending the user's call.**
 - The table filters out sites with heavy damage (over 400 hp/h) or kills slower than 3 minutes. The Mage Arena
   battle mages (always aggressive, Wilderness) top T30+ but absorb only 1 bot each.
 
@@ -93,7 +102,7 @@ at higher DPS. Combat gates come from each quest's journal and npc configs:
 | quest | combat xp | fight needed | kit | Steels (2026-11-18) |
 |---|---|---|---|---|
 | Vampire Slayer | 4,825 Att | Count Draynor (34) | garlic, stake, hammer | 20/20 done |
-| Waterfall Quest | 13,750 Att + 13,750 Str | none on our route (the journal warns of level 84 giants) | 6 air, earth and water runes (shops: ~1.6k/h; the mule has ~37M air), a rope (8 shops) | 4 started; `quest/waterfall.rs` |
+| Waterfall Quest | 13,750 Att + 13,750 Str | none required, but Baxtorian's key crate (2589,9888) is ~8 tiles from 10 fire giants (86, aggressive below combat 172; journal: "fight level 84 giants"). None finished yet; 1 death | 6 air, earth and water runes (shops: ~1.6k/h; the mule has ~37M air), a rope (8 shops) | 4 started; `quest/waterfall.rs` |
 | Death Plateau | 3,000 Att | none (Harold's dice game needs coins) | coins | no spec |
 | Witch's House | 6,325 Hp | the experiment's four forms (19 → 53) in a row | food | no spec |
 | Fight Arena | 12,175 Att | Khazard ogre (63), Bouncer (137); General Khazard (112) | food | no spec |
@@ -103,16 +112,19 @@ at higher DPS. Combat gates come from each quest's journal and npc configs:
 | Holy Grail (after Merlin's Crystal) | **15,300 Def** + 11,000 Prayer | Black Knight Titan (120), Sir Mordred (39) | Excalibur (quest) | no spec |
 | Nature Spirit (after Priest in Peril) | 2,000 Def + 2,000 Hp | ghasts | Crafting 18 | no spec |
 
-The no-fight quests alone (Vampire Slayer, Waterfall, Death Plateau) take a fresh account to about **Attack 34 /
-Strength 30**, so it starts dueling with a mithril scimitar (Attack 20) at about 11k xp/h instead of 1.3k.
+Vampire Slayer, Waterfall and Death Plateau take a fresh account to about **Attack 34 / Strength 30**, so it starts
+dueling with a mithril scimitar (Attack 20) at about 11k xp/h instead of 1.3k. None of the three is free, though:
+- Vampire Slayer is a level-34 fight; the Steels won it at roughly 15/15.
+- Waterfall's key crate sits next to the fire giants: it needs a giant-aware path or `quest::survive` food.
+- Death Plateau needs coins for Harold's dice game.
 Defence has only two large sources: Dragon Slayer and Holy Grail (34k xp, ≈ Defence 39), both behind
 real fights. Until then, Defence comes from monsters.
 
 **Proposed order for a fresh account:**
 1. Tutorial.
-2. Vampire Slayer and Waterfall with a handed-over kit (Death Plateau once it has a spec): ~34/30/1.
+2. Duel to ~15/15, then Vampire Slayer and Waterfall with a handed-over kit (Death Plateau once it has a spec): ~34/30/1.
 3. Duel Attack and Strength to ~50/50 with the best scimitar the supply line provides.
-4. Defence on monsters to ~30 (monks or Hazeel cultists at T30: ~40 hp/h of food).
+4. Defence to ~30: monsters for the first cohort, duels at −30% at scale (pending the user's call above).
 5. Fight Arena, Witch's House and Dragon Slayer as levels allow.
 6. Frozen waste at ~50/50/45.
 
@@ -137,12 +149,22 @@ Fresh accounts should never walk to shops. Every kit, gear upgrade and food stac
   | tier | supply |
   |---|---|
   | bronze | 20–120/h |
-  | iron | 15–75/h (iron kiteshield 4/h) |
-  | steel | 4–30/h (steel scimitar 10/h, Al Kharid only) |
+  | iron | 15–75/h |
+  | steel | 7–30/h (steel scimitar 10/h, Al Kharid only) |
   | mithril | 1.5–4/h (mithril scimitar 1.5/h) |
-  | adamant | 0.5–0.8/h; the platebody only at the Champions' Guild |
+  | adamant | 0.5–0.8/h; the platebody only at the Champions' Guild (32 QP) |
   | rune scimitar | not sold |
-  | quest consumables | bread ~400/h, salmon 60/h, swordfish 36/h, lobster 7/h, runes ~1.6k/h each, rope ~560/h |
+  | consumables | bread ~400/h, salmon 60/h (Ardougne), swordfish ~4/h and lobster ~5/h (Brimhaven), runes ~1.6k/h each, rope ~560/h |
+
+  **A base stock of 0 never restocks.** Restock only tops up below the base count, so these come only from what
+  players sell to the shop:
+  - kiteshields and square shields of iron, steel and mithril (Falador);
+  - amulets of strength and power (Brimhaven);
+  - the Fishing Guild's lobster, tuna and swordfish (Fishing 68 to enter anyway).
+
+  The Legends' Guild's swordfish (20 at 1 per 200 ticks, ~30/h) needs Legends' Quest. Shields and strength amulets
+  have to be smithed or crafted. The frozen-waste gear model assumed a kiteshield and an amulet of strength, so it is
+  slightly optimistic.
 
   So shops can kit the fleet through steel. Mithril and above at fleet scale has to be **smithed**: the fleet's iron
   smiths are at Smithing 52 and its best miner at Mining 56. The mithril scimitar needs Smithing 55 (2 bars), the
