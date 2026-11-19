@@ -310,6 +310,15 @@ const transports: Transport[] = [];
 const skipped: unknown[] = [];
 const MOVE_OPS = /^(climb|climb-up|climb-down|walk-up|walk-down|go-up|go-down|enter|exit|leave|cross|squeeze-through|crawl-through|jump|jump-over|jump-across|climb-over|climb-through|walk-across|walk-through|pass|go-through|board|descend|ascend|swing-on|balance|use|open)$/;
 const parsed = new Map<string, { text: string; file: string } | null>();
+// Ship gangplanks, off the deck (general_use/scripts/gangplank.rs2 [oploc1,_gangplank_disembark]): p_teleport one tile
+// along the plank, p_delay(0), then p_telejump two more and a level down. The engine's teleport moves `coord` at once
+// (PathingEntity.teleport), so the landing is 3 tiles out from where the player stood: x -3·d for west/east, z +3·d for
+// north/south, with d = +1 for west/north and -1 for east/south (~gangplank_dir_mod). parseLanding can't read the
+// calc() chain. Without these a bot left on a deck (failed plank click, relog or reload mid-voyage) has no path off.
+function gangplankLand(angle: number): Land {
+    const d = angle === 0 || angle === 1 ? 1 : -1;
+    return { rel: angle === 0 || angle === 2 ? [-3 * d, -1, 0] : [0, -1, 3 * d] };
+}
 for (const l of locs) {
     const t = LocType.get(l.id);
     const ops: (string | null)[] = t.op ?? [];
@@ -323,7 +332,7 @@ for (const l of locs) {
         if (!parsed.has(key)) parsed.set(key, blockOf(key));
         const b = parsed.get(key);
         if (!b) continue;
-        const land = parseLanding(b.text, l);
+        const land = name === '_gangplank_disembark' ? gangplankLand(l.angle) : parseLanding(b.text, l);
         if (!land) continue;
         const { req, unread } = parseReqs(b.text);
         const id = `${key}@${l.x},${l.z},${l.level}`;
