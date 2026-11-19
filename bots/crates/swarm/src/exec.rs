@@ -771,6 +771,10 @@ impl Exec {
                 Status::Running
             }
             Action::Wait { until, timeout } => {
+                // waiting is standing still with nothing open: a normal `queue` script (a quest's completion: Waterfall's
+                // reward after the chalice) only runs without a modal, and the quest planner's journal re-read kept one
+                // open every think (qwf1 live: urn poured, the reward never came, journal reopened forever)
+                if w.main_if.is_some() && w.chat.is_none() { out.close_modal(); }
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail("wait timed out".into()); }
                 else { Status::Running }

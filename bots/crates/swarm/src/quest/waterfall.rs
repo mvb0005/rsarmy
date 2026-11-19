@@ -34,6 +34,10 @@ pub const GOLRIE_KEY: u16 = 293;
 pub const PEBBLE: u16 = 294;
 pub const AMULET: u16 = 295;
 pub const URN: u16 = 296;
+/// glarials_urn_empty_waterfall_quest: what the chalice hands back (quest_waterfall.rs2 [oplocu,baxtorian_chalice…])
+const URN_EMPTY: u16 = 297;
+/// the reward's diamond (waterfall_quest_complete adds 2)
+const DIAMOND: u16 = 1601;
 pub const BAX_KEY: u16 = 298;
 pub const ROPE: u16 = 954;
 pub const AIR: u16 = 556;
@@ -199,6 +203,9 @@ fn step(stage: usize, w: &World) -> Do {
         3 => pebble_and_tomb(w),
         4 => tomb(w),
         5 | 6 => dungeon(w),
+        // the urn poured (the empty urn back): the reward is a queued script that runs once nothing is open; wait for it
+        // (the diamond) with the journal closed, or the re-read journal blocks it forever (qwf1 live)
+        7 if has(URN_EMPTY) && !has(URN) => Do::Wait { done: Done::Has(DIAMOND), timeout: 20 },
         7 if in_raised_room(w) => Do::UseOnLocAt { obj: URN, loc: CHALICE, x: AT_CHALICE.0, z: AT_CHALICE.1, at: (0, AT_CHALICE.0, AT_CHALICE.1 + 1), r: 1, done: Done::Msg("Treasure of Baxtorian") },
         // washed out after the floor rose: back in; the key on the puzzle door now lifts us to the raised room
         7 => dungeon(w),
@@ -387,6 +394,8 @@ mod tests {
         }
         assert!(matches!(step(6, &at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: STATUE, .. }));
         assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
+        // poured: wait for the queued reward with nothing open (qwf1 live: the journal re-read blocked it)
+        assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN_EMPTY, 1)])), Do::Wait { done: Done::Has(DIAMOND), .. }));
         assert_eq!(step(8, &World::default()), Do::Done);
     }
 
