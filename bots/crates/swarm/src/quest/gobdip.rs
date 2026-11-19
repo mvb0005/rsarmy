@@ -141,5 +141,13 @@ mod tests {
         let q = &super::super::db().unwrap().quests["gobdip"];
         assert_eq!(q.stages.len(), 7);
         assert!(super::super::is_complete(q, 6));
+        // the journal's own last lines per stage (gobdip_journal.rs2, normalized): stages 3 and 4 must not read as 5
+        let n = super::super::norm;
+        let s3 = n("I gave some Orange Goblin Armour to General Wartface and General Bentnoze, but they didn't like it. They asked me to bring them some Blue Goblin Armour to try out instead.");
+        assert_eq!(super::super::stage_of(q, &s3), Some(3), "{s3}");
+        let s4 = n("I gave some Blue Goblin Armour to General Wartface and General Bentnoze, but they didn't like it. They asked me to bring them some of their original Brown Goblin Armour to try out instead.");
+        assert_eq!(super::super::stage_of(q, &format!("{s3} {s4}")), Some(4));
+        let s5 = n("They asked me to bring them some of their original Brown Goblin Armour to try out instead. I gave General Wartface and General Bentnoze some of their original Brown Goblin Armour. I should see if they liked the Brown Goblin Armour.");
+        assert_eq!(super::super::stage_of(q, &format!("{s3} {s5}")), Some(5));
     }
 }
