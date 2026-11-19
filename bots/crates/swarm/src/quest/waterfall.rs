@@ -160,6 +160,16 @@ pub fn keep(stage: usize) -> &'static [u16] {
     }
 }
 
+/// `keep` for this bot now: a stage-4-or-later bot going back into the tomb (outside it, short of the amulet or the urn)
+/// keeps stage 3's list, so the bank-first rule banks the runes the tombstone refuses ("But nothing happens.", qpt2 live
+/// with the pillar runes held, 2026-11-18)
+pub fn keep_for(stage: usize, w: &World) -> &'static [u16] {
+    // what the tombstone lets through (waterfall_can_enter_glarials_tomb: no runes, weapons, armour, arrows, wool…)
+    const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY];
+    let needs_tomb = (4..8).contains(&stage) && !in_tomb(w) && !in_dungeon(w) && (!w.has(AMULET) && w.worn.count(AMULET) == 0 || !w.has(URN));
+    if needs_tomb { TOMB_KEEP } else { keep(stage) }
+}
+
 /// coins for the trip west and the shopping, from the bank (while not in a pocket)
 fn coins(w: &World) -> Option<Do> {
     if in_dungeon(w) || in_golrie_room(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) { return None; }
@@ -363,6 +373,20 @@ mod tests {
         assert!(matches!(step(6, &at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: STATUE, .. }));
         assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
         assert_eq!(step(8, &World::default()), Do::Done);
+    }
+
+    #[test]
+    fn back_to_the_tomb_without_runes() {
+        // stage 4, outside, short of the urn: runes aren't kept (the tombstone refuses them), the amulet is
+        let w = at(3229, 3219, 0, &[(COINS, 500), (PEBBLE, 1), (AMULET, 1), (AIR, 6)]);
+        assert!(!keep_for(4, &w).contains(&AIR));
+        assert!(keep_for(4, &w).contains(&AMULET));
+        // both in hand: the runes are for the pillars
+        let w = at(3229, 3219, 0, &[(COINS, 500), (AMULET, 1), (URN, 1), (AIR, 6)]);
+        assert!(keep_for(4, &w).contains(&AIR));
+        // inside the tomb: as before
+        let w = at(2540, 9811, 0, &[(AMULET, 1)]);
+        assert_eq!(keep_for(4, &w), keep(4));
     }
 
     #[test]
