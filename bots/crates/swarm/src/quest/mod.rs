@@ -586,6 +586,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // dungeon, Golrie's room, Glarial's tomb): Sol Steel on the island tried to fetch a banked quest item from Draynor,
     // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
     let pocket = waterfall::in_pocket(w);
+    // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
+    // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
+    const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
+    if extra.iter().any(|o| DROP.contains(o)) {
+        let mut keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !(DROP.contains(o) && extra.contains(o))).collect();
+        keep.sort(); keep.dedup();
+        return Plan::Act(vec![Action::Drop { keep }]);
+    }
     if !extra.is_empty() && !pocket {
         let booth = bank::nearest(w);
         let Some(mut v) = to_booth(run, w, rt, booth) else {
