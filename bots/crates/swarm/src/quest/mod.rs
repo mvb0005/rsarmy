@@ -842,6 +842,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         Do::WithdrawN { obj, n, booth } => {
             if w.inv.count(obj) >= n { return Plan::Wait; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
+            // a full pack: the bank op ends at once with nothing withdrawn and the same plan comes back (Mae Steel,
+            // 28/28 with 7 goblin mails: "WithdrawN 2142 planned 13 times in a row", 2026-11-19). Room first
+            if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 2, also: &[] }); }
             let booth = bank::resolve(booth, w);
             let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
             // never more than fits, leaving one slot (a drop, a quest item)
