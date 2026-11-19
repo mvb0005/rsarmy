@@ -192,6 +192,10 @@ pub enum Do {
     // added for haunted
     /// pick up the ground spawn of `obj` at (level, x, z), any floor; wait beside it for the respawn
     TakeAt { obj: u16, at: (u8, i32, i32) },
+    // added for fluffs
+    /// op the `npc` of this type standing nearest `at` (several of one type, one of them right: Gertrude's Cat's six
+    /// kitten crates are npcs); done when `gives` is held or the message `msg` comes after the op
+    OpNpcNear { npc: u16, op: u8, at: (u8, i32, i32), gives: u16, msg: &'static str },
     // added for haunted
     /// stand within `r` of `at`, use held `obj` on loc `loc` at (x, z); finished by `done`
     UseOnLocAt { obj: u16, loc: u16, x: i32, z: i32, at: (u8, i32, i32), r: i32, done: Done },
@@ -295,12 +299,14 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     AnyMsg(&'static [&'static str]),
     /// we hold the first obj, or no longer hold the second (added for murder: comparing a suspect's print with the
     /// unknown one either matches, giving the killer's print, or destroys the suspect's print)
-    HasOrLacks(u16, u16) }
+    HasOrLacks(u16, u16),
+    /// standing on this level (added for fluffs: a ladder that lands on the same x, z one floor down prints nothing)
+    Level(u8) }
 impl Done {
     pub fn cond(self) -> Cond {
         match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r),
             Done::HasOrLacks(a, b) => Cond::Any(vec![Cond::Has(a), Cond::Lacks(b)]),
-            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()) }
+            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()), Done::Level(l) => Cond::Level(l) }
     }
 }
 
@@ -342,6 +348,7 @@ pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
 pub mod murder;
+pub mod fluffs;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -356,6 +363,7 @@ pub const QUESTS: &[Quest] = &[
     imp::QUEST,
     hunt::QUEST,
     prince::QUEST,
+    fluffs::QUEST,
     gobdip::QUEST,
     demon::QUEST,
     fortress::QUEST,
@@ -935,6 +943,23 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         // added for haunted
+        // added for fluffs
+        Do::OpNpcNear { npc, op, at, gives, msg } => {
+            let near = |n: &&rs_proto::npc::Npc| (n.x - at.1).abs().max((n.z - at.2).abs());
+            let target = w.npcs.list.iter().filter(|n| n.ntype == npc).min_by_key(near).filter(|n| near(n) <= 1).map(|n| n.nid);
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
+            match target {
+                Some(nid) if v.is_empty() || w.dist(at.1, at.2) <= 2 => {
+                    v.clear();
+                    // a find shows a box first and adds the obj only once it's clicked past (kittens_mew: ~mesbox("You find
+                    // a kitten!") then inv_add): qgc2 re-searched the right crate forever. A box ends the op; click it
+                    v.push(Action::OpNpcId { op, nid, until: Cond::Any(vec![Cond::Has(gives), Cond::Msg(msg), Cond::ChatOpen]), timeout: 20 });
+                    v.push(Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 15 });
+                }
+                _ => {}
+            }
+            Plan::Act(v)
+        }
         Do::TakeAt { obj, at } => {
             // to where the server lets us take it (`obj_reach`: its tile or a wall-free side), then take it or wait
             // there for the respawn. Within 1 isn't enough: a spawn behind an npc in a 1-tile corridor (the closet
@@ -1060,6 +1085,7 @@ fn fetched_by_spec(quest_id: &str) -> &'static [u16] {
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
         "prince" => prince::KEEP,
+        "fluffs" => fluffs::KEEP,
         "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
         "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN, crate::ids::COINS], // coins: the store bucket
@@ -1226,6 +1252,30 @@ pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32),
     // Hudon's island (Waterfall) is a raft-only pocket web walking has only 8 tiles of: "no path from (0, 2512, 3481)
     // to 2512,3479" between two island tiles. The server pathfinds a short click there itself
     if level == 0 && here.2 == 0 && waterfall::on_island(w) && w.dist(x, z) <= 15 { return Some(vec![Action::WalkNear(x, z, r)]); }
+    // Gertrude's Cat: the broken fence lands us on its own tile, which web walking snaps to the outside ("no path from
+    // (0, 3304, 3492)" with qgc1 on 3305,3493). One step into the yard first; from there it routes (upstairs too)
+    if (here.0, here.1, here.2) == (fluffs::FENCE_AT.0, fluffs::FENCE_AT.1, 0) && (level != 0 || z > fluffs::FENCE_AT.1) {
+        let off = (fluffs::FENCE_AT.0, fluffs::FENCE_AT.1 + 2);
+        let mut v = vec![Action::WalkTo(off.0, off.1)];
+        // all the way, so the step's own action (a use on Fluffs upstairs) runs on arrival, not one tile in
+        let (dest, dr) = if level == 1 { (fluffs::LADDER_FOOT, 0) } else { ((x, z), r) };
+        if let Some(hops) = fluffs::yard_path(off, dest, dr) { v.extend(hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz))); }
+        if level == 1 { v.push(Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))); }
+        return Some(v);
+    }
+    // the yard's ground floor: hop around the kitten crates (fluffs::yard_hop), the server's click path ignores them
+    if level == 0 && here.2 == 0 && fluffs::in_mill(w) && (3290..=3320).contains(&x) && (3493..=3520).contains(&z) {
+        if let Some(hops) = fluffs::yard_path((here.0, here.1), (x, z), r) { return Some(hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz)).collect()); }
+    }
+    // up to the mill's upper floor from the yard: to the ladder's foot by the same crate-free path, then web walking
+    // climbs (a click from elsewhere in the yard could stop at a crate on the way)
+    if level == 1 && here.2 == 0 && fluffs::in_mill(w) && (here.0, here.1) != fluffs::LADDER_FOOT {
+        if let Some(hops) = fluffs::yard_path((here.0, here.1), fluffs::LADDER_FOOT, 0) {
+            let mut v: Vec<Action> = hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz)).collect();
+            v.push(Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r)));
+            return Some(v);
+        }
+    }
     let _ = rt; // the signature stays: every quest spec's planner arm calls go(run, w, rt, ..)
     // webwalk: any level, doors, stairs, boats; Failed("webwalk: …") holds the bot (the executor reports it)
     Some(vec![Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))])
