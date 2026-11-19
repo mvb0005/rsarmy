@@ -181,21 +181,21 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
         });
     }
     // came up short at the shop we just bought at (still standing there): mark the runes under a batch there
-    if let Some((i, t)) = BOUGHT.lock().unwrap().get(&m.name).copied() {
+    // (take, not get: a guard in an `if let` scrutinee lives to the block's end, and a second lock() would deadlock)
+    let bought = BOUGHT.lock().unwrap().remove(&m.name);
+    if let Some((i, t)) = bought {
         if t.elapsed() < Duration::from_secs(120) && w.dist(SHOPS[i].at.0, SHOPS[i].at.1) <= 6 {
             let sp = SPELLS.iter().find(|s| w.level(STAT_MAGIC) >= s.lvl).unwrap_or(&SPELLS[SPELLS.len() - 1]);
             for (o, n, _) in needs(sp, staff) {
                 if w.inv.count(o) < RUNE_BATCH * n { SHORT.lock().unwrap().insert((i, o), Instant::now()); }
             }
         }
-        BOUGHT.lock().unwrap().remove(&m.name);
     }
-    // the spell: the best one we hold runes for, or that a shop can still sell a batch of
+    // the spell: the best one we hold runes for (partial batches left by a short shop go first), else the best one a
+    // shop can still sell a batch of
     let usable = SPELLS.iter().filter(|s| w.level(STAT_MAGIC) >= s.lvl);
-    let Some((sp, buy_at)) = usable.clone().find_map(|s| {
-        let need = needs(s, staff);
-        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(w, &need).map(|i| (s, Some(i))) }
-    }) else {
+    let Some((sp, buy_at)) = usable.clone().find(|s| casts(w, &needs(s, staff)) > 0).map(|s| (s, None))
+        .or_else(|| usable.clone().find_map(|s| shop_for(w, &needs(s, staff)).map(|i| (s, Some(i))))) else {
         note(m, w, "rune shops sold out: waiting for a restock", 0);
         return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
     };
