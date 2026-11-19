@@ -371,10 +371,15 @@ class Walker:
                 self.walk(nd[2], ctx.copy(), trig)
             elif nd[0] == 'switch':
                 expr = nd[1]
+                inline = pchoice(expr) if '~p_choice' in expr else None  # switch_int(~p_choice3("a", 1, ...))
                 for labels, arm in nd[2]:
                     a = ctx.copy()
                     m = re.fullmatch(r'\$(\w+)', expr)
-                    if m and m[1] in a.opts:
+                    if inline is not None:
+                        for l in labels:
+                            t = inline.get(l)
+                            if t: a.choices.append(t)
+                    elif m and m[1] in a.opts:
                         for l in labels:
                             t = a.opts[m[1]].get(l)
                             if t: a.choices.append(t)
@@ -462,6 +467,11 @@ def q_allows(cond, positive, qvar, val, v):
 def stage_values(cond, qvar, val, domain):
     if cond == 'otherwise': return None
     cond = re.sub(r'\s*\[-?\d+\]', '', cond)  # gen-guides' " [value]" annotations
+    # a switch case list "%q = ^a, ^b, ^c" (gen-guides writes case labels that way): any of them
+    m = re.fullmatch(r'%(\w+)\s*=\s*((?:-?\d+|\^\w+)(?:\s*,\s*(?:-?\d+|\^\w+))+)', cond.strip())
+    if m:
+        vs = [val(x) for x in m[2].split(',')]
+        return [v for v in domain if v in vs]
     return [v for v in domain if q_allows(cond, True, qvar, val, v)]
 
 # ------------------------------------------------------------------ main
@@ -514,6 +524,9 @@ def main():
         covered = set()
         for st in q['stages']:
             sv = stage_values(st['cond'], qvar, w.val, domain)
+            # the journal is an if / else-if chain: a value an earlier stage matched isn't this one's
+            # (Sheep Shearer's stage 1 "%sheep < 22" would otherwise include 0, the not-started stage)
+            if sv is not None: sv = [v for v in sv if v not in covered]
             stages.append(sv); covered |= set(sv or [])
         # 'otherwise' = whatever the earlier stages didn't cover (in domain)
         stages = [sv if sv is not None else [v for v in domain if v not in covered] for sv in stages]

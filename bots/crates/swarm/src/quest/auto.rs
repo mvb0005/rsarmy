@@ -79,7 +79,16 @@ fn graph() -> Option<&'static Graph> {
 /// Recipes: items made through an interface button (spinning, the mill's hopper) the static graph can't follow from a
 /// handler. obj name → (want n, World) → the next step toward holding n, or None to fall back to the graph's sources.
 pub type Recipe = fn(u32, &World) -> Option<Do>;
-const RECIPES: &[(&str, Recipe)] = &[("ball_of_wool", recipe_wool)];
+const RECIPES: &[(&str, Recipe)] = &[("ball_of_wool", recipe_wool), ("pot_flour", recipe_flour)];
+
+/// a pot, grain from the wheat field, the Lumbridge mill (quest::cook's MILL chain)
+fn recipe_flour(n: u32, w: &World) -> Option<Do> {
+    use super::cook::*;
+    if w.inv.count(FLOUR) >= n { return None; }
+    if !w.has(POT) { return Some(Do::Take { obj: POT, spots: POT_SPOTS }); }
+    if !w.has(GRAIN) { return Some(Do::OpLocAny { loc: WHEAT, op: 2, at: WHEAT_AT, gives: GRAIN }); }
+    Some(Do::Chain(MILL))
+}
 
 /// shears → shear the sheep → spin at the Lumbridge castle wheel (quest::sheep's batch without the hand-in)
 fn recipe_wool(n: u32, w: &World) -> Option<Do> {
@@ -194,7 +203,7 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
     let dist = |s: &Src| s.at.iter().map(|(l, x, z)| (x - me.0).abs().max((z - me.1).abs()) + if *l as i32 != me.2 as i32 { 30 } else { 0 })
         .min().unwrap_or(100_000);
     let rank = |s: &Src| dist(s) + match s.how.as_str() {
-        "quest" => 0, "buy" => if w.inv.count(crate::ids::COINS) >= 30 { 10 } else { 400 }, "take" => 20, "kill" => 120,
+        "quest" => 0, "buy" => 30, "take" => 20, "kill" => 150,
         _ if s.used.is_some() => 40, _ => 60,
     };
     let mut order: Vec<&Src> = srcs.iter()
@@ -236,6 +245,24 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
     None
 }
 
+/// (quest, stage) → how often each step was planned at it: a step planned over and over without the stage moving is
+/// failing (Clock Tower's red-hot black cog: "take timed out" forever while three other cogs waited), so after
+/// TRIES it's skipped for a while and the next candidate gets a turn
+static TRIED: LazyLock<Mutex<HashMap<(String, usize), (std::time::Instant, HashMap<String, u32>)>>> = LazyLock::new(Default::default);
+const TRIES: u32 = 8;
+const RESET: std::time::Duration = std::time::Duration::from_secs(600);
+fn tried(id: &str, stage: usize, d: &Do) -> u32 {
+    let k = format!("{d:?}");
+    TRIED.lock().unwrap().get(&(id.to_string(), stage)).and_then(|(_, m)| m.get(&k).copied()).unwrap_or(0)
+}
+fn note(id: &str, stage: usize, d: Do) -> Do {
+    let mut m = TRIED.lock().unwrap();
+    let e = m.entry((id.to_string(), stage)).or_insert_with(|| (std::time::Instant::now(), HashMap::new()));
+    if e.0.elapsed() > RESET { *e = (std::time::Instant::now(), HashMap::new()); }
+    *e.1.entry(format!("{d:?}")).or_default() += 1;
+    d
+}
+
 /// The step for this stage of an auto quest (the quest id comes from `set_current`).
 pub fn step(stage: usize, w: &World) -> Do {
     let id = CURRENT.with(|c| *c.borrow());
@@ -260,11 +287,14 @@ pub fn step(stage: usize, w: &World) -> Do {
     let mut cands: Vec<(&T, Vec<String>, u32)> = open.iter().map(|t| { let k = reps(t); (*t, missing_x(q, w, &t.needs, &t.used, k), k) }).collect();
     // fewest missing items first; then the shortest dialogue (a longer path is usually a detour)
     cands.sort_by_key(|(t, m, _)| (m.len(), t.choices.len()));
-    for (t, m, k) in &cands {
-        if m.is_empty() {
-            if let Some(d) = act(q, w, t) { return d; }
-        } else if let Some(d) = m.iter().find_map(|o| get_n(q, w, vals, o, t.needs.get(o).copied().unwrap_or(1) * k, 0)) {
-            return d;
+    // two passes: skip steps that keep failing at this stage; if every candidate does, take the first anyway
+    for pass in 0..2 {
+        for (t, m, k) in &cands {
+            let d = if m.is_empty() { act(q, w, t) }
+                else { m.iter().filter_map(|o| get_n(q, w, vals, o, t.needs.get(o).copied().unwrap_or(1) * k, 0)).find(|d| pass == 1 || tried(id, stage, d) < TRIES) };
+            if let Some(d) = d {
+                if pass == 1 || tried(id, stage, &d) < TRIES { return note(id, stage, d); }
+            }
         }
     }
     wait
