@@ -86,12 +86,24 @@ pub fn at_spot(w: &World) -> bool {
 /// inside the guard camp: the whole pack walked off to the tower, 2026-11-16)
 static CAME_DOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
 
+/// the gangplanks off docked ships (loc, x, z; all on level 1, to level 0), from bots/data/webwalk/transports.json
+/// (`[oploc1,_gangplank_disembark]`): Brimhaven, Ardougne, from Entrana, Musa Point (sarim ship), Port Sarim (karamja
+/// ship), to Entrana
+const DECK_PLANKS: [(u16, i32, i32); 6] = [(2086, 2683, 3269), (2088, 2774, 3234), (2415, 2834, 3333), (2082, 2956, 3144), (2084, 3031, 3217), (2413, 3048, 3232)];
+
 pub fn plan(name: &str, job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
     if !lost(job, w) { return None; }
     let (x, z, l) = w.pos()?;
     let ug = z >= 6400;
     if let Some(b) = on_deck(w) {
         return Some(Ok(vec![Action::OpLoc { op: 1, id: b.plank.0, x: b.plank.1, z: b.plank.2, until: Cond::Level(0), timeout: 30, resend: 6 }]));
+    }
+    // any docked ship's deck (level 1): its gangplank (the webwalk transports' disembark ops). A relog mid-voyage lands
+    // on the deck, and Flint (the Buyer) sat on the Musa Point deck relogging for an hour: "no known way down", 2026-11-19
+    if l == 1 {
+        if let Some(&(id, px, pz)) = DECK_PLANKS.iter().filter(|p| w.dist(p.1, p.2) <= 12).min_by_key(|p| w.dist(p.1, p.2)) {
+            return Some(Ok(vec![Action::OpLoc { op: 1, id, x: px, z: pz, until: Cond::Level(0), timeout: 30, resend: 6 }]));
+        }
     }
     if let Some(b) = on_karamja(w) {
         if w.inv.count(COINS) < FARE { return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS)))); }
