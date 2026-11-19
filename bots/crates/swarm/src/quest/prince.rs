@@ -159,11 +159,71 @@ fn step(stage: usize, w: &World) -> Do {
         4 => Do::UseOnNpcOnce { npc: KELI, obj: ROPE, at: AT_KELI, r: 2 },
         // from the north the key opens the cell and walks us in (open_and_close_metal_gate2), then the prince
         // inside the cell (south of the door): pos is (x, z, level)
-        5 if w.pos().is_some_and(|p| p.1 <= AT_ALIDOOR.1) => talk(PRINCE, AT_PRINCE, &[]),
+        // the prince takes key, wig, skirt and paste together (prince_ali.rs2). A Steel that went STUCK here and did
+        // another quest had them banked by that quest's bank-first rule, and walked to the door with no key ("use 2418:
+        // not in inventory", Kit Steel ×2, 2026-11-18): from the bank first, a lost key from Leela, a lost disguise made again
+        // in the cell: the prince if we carry everything, else out (the door opens from inside) to fetch it
+        5 if in_cell(w) && RESCUE.iter().all(|o| has(*o)) => talk(PRINCE, AT_PRINCE, &[]),
+        5 if in_cell(w) => cell_out(),
+        5 if let Some(d) = rescue_kit(w, &has) => d,
+        // Keli respawns ("she won't stay tied up long"), and the door refuses anyone while she's within 10 of it
+        // (quest_prince.rs2 oplocu,alidoor). Tying her again works at this stage too: another rope (qpt1, live)
+        5 if w.pos().is_some_and(|p| p.1 > AT_ALIDOOR.1) && keli_near_door(w) => {
+            if !has(ROPE) { rope(w) } else { Do::UseOnNpcOnce { npc: KELI, obj: ROPE, at: AT_KELI, r: 2 } }
+        }
         5 => Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, at: AT_DOOR_NORTH, r: 0, done: Done::Msg("You unlock the door") },
+        6 if in_cell(w) => cell_out(),
         6 => talk(HASSAN, AT_HASSAN, &[]),
         _ => Do::Done,
     }
+}
+
+/// inside Prince Ali's cell (south of its door, Draynor jail)
+pub fn in_cell(w: &World) -> bool {
+    w.pos().is_some_and(|(x, z, l)| l == 0 && (3121..=3126).contains(&x) && (3239..=AT_ALIDOOR.1).contains(&z))
+}
+
+/// Out of the cell: its door opens from inside with op1 (quest_prince.rs2 oploc1,alidoor) and web walking doesn't model
+/// that one-way door: after the rescue qpt1 sat inside with "no path" to Hassan (live, 2026-11-18)
+fn cell_out() -> Do {
+    Do::Locs { at: (0, AT_ALIDOOR.0, AT_ALIDOOR.1), r: 1, steps: &[super::LocOp { loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, op: 1, done: Done::Near(AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0) }] }
+}
+
+/// `cell_out` as executor actions, for a Steel in the cell on any other quest (quest::role)
+pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    if !in_cell(w) { return None; }
+    Some(vec![crate::exec::Action::OpLoc { op: 1, id: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, until: Done::Near(AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0).cond(), timeout: 30, resend: 10 }])
+}
+
+/// Lady Keli within 10 tiles of the cell door (the door's own check), as far as we see npcs
+fn keli_near_door(w: &World) -> bool {
+    w.npcs.list.iter().any(|n| n.ntype == KELI && (n.x - AT_ALIDOOR.0).abs().max((n.z - AT_ALIDOOR.1).abs()) <= 10)
+}
+
+/// what the rescue carries: the key and the disguise (prince_ali.rs2 checks all four)
+const RESCUE: [u16; 4] = [KEY, BLONDWIG, PINK_SKIRT, SKINPASTE];
+/// cost of a replacement key from Leela (leela.rs2 leela_help: when none is held or banked)
+const LEELA_KEY_COINS: u32 = 15;
+
+/// Stage 5's missing rescue items, or None when all four are held. The bank first (unseen counts as maybe: the booth
+/// opens and shows it); a key in neither from Leela; a wig, skirt or paste in neither made again as in stage 2.
+fn rescue_kit(w: &World, has: &dyn Fn(u16) -> bool) -> Option<Do> {
+    let missing: Vec<u16> = RESCUE.iter().copied().filter(|o| !has(*o)).collect();
+    let &first = missing.first()?;
+    let booth = crate::ids::LOC_BANK_BOOTH_DRAYNOR;
+    if let Some(&o) = missing.iter().find(|o| !w.bank_seen || w.bank.count(**o) > 0) {
+        // unseen: one look (Withdraw opens the bank); seen with it: fetch it
+        if !w.bank_seen || w.bank.count(o) > 0 { return Some(Do::Withdraw { obj: o, booth }); }
+    }
+    if first == KEY {
+        if w.inv.count(COINS) < LEELA_KEY_COINS {
+            return Some(Do::Withdraw { obj: COINS, booth });
+        }
+        return Some(talk(LEELA, AT_LEELA, &[]));
+    }
+    // the disguise: stage 2's gatherer makes whatever is missing (it has the key, so it goes straight to the wig/skirt/paste)
+    let n = |o: u16| w.inv.count(o);
+    Some(gather(w, has, &n))
 }
 
 fn coins(w: &World) -> Option<Do> {
@@ -308,8 +368,48 @@ mod tests {
         assert!(matches!(step(3, &inv(&[(BEER, 1)])), Do::Talk { npc: super::super::vampire::JOLLYBOAR_BARTENDER, .. }));
         assert!(matches!(step(3, &inv(&[(BEER, 1), (BEER, 1), (BEER, 1)])), Do::Talk { npc: JOE, .. }));
         assert!(matches!(step(4, &inv(&[(ROPE, 1)])), Do::UseOnNpcOnce { npc: KELI, obj: ROPE, .. }));
-        assert!(matches!(step(5, &inv(&[(KEY, 1)])), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
+        let kit = [(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)];
+        assert!(matches!(step(5, &inv(&kit)), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
+    }
+
+    #[test]
+    fn prince_keli_back_is_tied_again() {
+        let kit = [(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1), (COINS, 100)];
+        let mut w = inv(&kit);
+        w.me.pos = Some((AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0));
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 9, ntype: KELI, x: AT_ALIDOOR.0 + 3, z: AT_ALIDOOR.1 + 4, anim: 0, anim_n: 0, face: 0 });
+        assert!(matches!(step(5, &w), Do::Talk { npc: NED, .. }), "Keli back, no rope: Ned's");
+        w.inv.slots[5] = Some((ROPE, 1));
+        assert!(matches!(step(5, &w), Do::UseOnNpcOnce { npc: KELI, obj: ROPE, .. }));
+        w.npcs.list.clear();
+        assert!(matches!(step(5, &w), Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, .. }));
+    }
+
+    #[test]
+    fn prince_rescue_fetches_its_kit() {
+        // Kit Steel: the rescue items banked by another quest's bank-first rule
+        let mut w = inv(&[(COINS, 100), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)]);
+        assert!(matches!(step(5, &w), Do::Withdraw { obj: KEY, .. }), "bank unseen: look there first");
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((KEY, 1))];
+        assert!(matches!(step(5, &w), Do::Withdraw { obj: KEY, .. }), "banked: fetch it");
+        // lost: Leela sells another for 15
+        w.bank.slots = vec![];
+        assert!(matches!(step(5, &w), Do::Talk { npc: LEELA, .. }));
+        let mut w = inv(&[(COINS, 3), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)]);
+        w.bank_seen = true;
+        assert!(matches!(step(5, &w), Do::Withdraw { obj: COINS, .. }), "not 15 coins: the bank first");
+        // the skirt lost: Thessalia's again (stage 2's gatherer)
+        let mut w = inv(&[(COINS, 100), (KEY, 1), (BLONDWIG, 1), (SKINPASTE, 1)]);
+        w.bank_seen = true;
+        assert!(matches!(step(5, &w), Do::Buy { obj: PINK_SKIRT, .. }));
         assert!(matches!(step(6, &inv(&[])), Do::Talk { npc: HASSAN, .. }));
+        // after the rescue, shut in the cell (qpt1 live): out through the door first
+        let mut w = inv(&[]); w.me.pos = Some((3123, 3243, 0));
+        assert!(matches!(step(6, &w), Do::Locs { .. }));
+        assert!(escape_actions(&w).is_some());
+        let mut kit = inv(&[(KEY, 1), (BLONDWIG, 1), (PINK_SKIRT, 1), (SKINPASTE, 1)]); kit.me.pos = Some((3123, 3243, 0));
+        assert!(matches!(step(5, &kit), Do::Talk { npc: PRINCE, .. }));
         assert_eq!(step(7, &inv(&[])), Do::Done);
     }
 }

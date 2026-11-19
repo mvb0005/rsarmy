@@ -483,7 +483,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
-    let base = if run.quest.id == "waterfall" { waterfall::keep(stage) } else { keep_items(run.quest.id) };
+    let base = if run.quest.id == "waterfall" { waterfall::keep_for(stage, w) } else { keep_items(run.quest.id) };
     let d = survive::gate(w, &d, surv.as_ref(), base).unwrap_or(d);
     run.last = Some(d.clone());
     // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight
@@ -506,6 +506,17 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         let ops = extra.into_iter().map(BankOp::DepositAll).collect::<Vec<_>>();
         v.push(Action::BankOps { booth, ops, timeout: 90 });
         return Plan::Act(v);
+    }
+    // and the other way: this quest's own items that another quest's bank-first rule banked (a Steel STUCK here does
+    // the next quest, which banks them; back here it walked to Prince Ali's cell with the key in the bank: "use 2418:
+    // not in inventory", Kit Steel ×2, 2026-11-18). Coins and food have their own rules; worn items aren't banked.
+    if w.bank_seen && w.free_slots() > 2 {
+        let food: Vec<u16> = survive::keep().collect();
+        if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o))
+            .find(|o| !w.has(*o) && w.worn.count(*o) == 0 && w.bank.count(*o) > 0)
+        {
+            return act(run, w, rt, &q.title, Do::Withdraw { obj: o, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
+        }
     }
     act(run, w, rt, &q.title, d)
 }

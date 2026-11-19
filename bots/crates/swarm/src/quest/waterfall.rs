@@ -160,6 +160,18 @@ pub fn keep(stage: usize) -> &'static [u16] {
     }
 }
 
+/// `keep` for this bot now: a stage-4-or-later bot going back into the tomb (outside it, short of the amulet or the urn)
+/// keeps stage 3's list, so the bank-first rule banks the runes the tombstone refuses ("But nothing happens.", qpt2 live
+/// with the pillar runes held, 2026-11-18)
+pub fn keep_for(stage: usize, w: &World) -> &'static [u16] {
+    // what the tombstone lets through (waterfall_can_enter_glarials_tomb: no runes, weapons, armour, arrows, wool…)
+    const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY];
+    // inside the tomb too: with stage 4's list the take-banked-items-back rule walked qpt2 out of the tomb to fetch its
+    // runes from Draynor before it had opened the chest (live)
+    let needs_tomb = (4..8).contains(&stage) && !in_dungeon(w) && (!w.has(AMULET) && w.worn.count(AMULET) == 0 || !w.has(URN));
+    if needs_tomb { TOMB_KEEP } else { keep(stage) }
+}
+
 /// coins for the trip west and the shopping, from the bank (while not in a pocket)
 fn coins(w: &World) -> Option<Do> {
     if in_dungeon(w) || in_golrie_room(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) { return None; }
@@ -212,6 +224,10 @@ fn pebble_and_tomb(w: &World) -> Do {
 
 fn tomb(w: &World) -> Do {
     let has = |o| w.has(o);
+    // outside the tomb still short of the amulet or the urn: back in through the tombstone (web walking has no way in,
+    // the pebble is the only entrance). Ula and Sol Steel, back in Lumbridge after a flee, travelled to the chest
+    // "with no path" from there (2026-11-18)
+    if (!has(AMULET) || !has(URN)) && !in_tomb(w) { return pebble_and_tomb(w); }
     if !has(AMULET) {
         // the chest opens silently: alternate opening the shut one and searching the open one (another bot may have
         // left it open), like the garlic cupboard
@@ -334,6 +350,9 @@ mod tests {
         assert!(matches!(step(3, &armed), Do::Unwield { obj: 1277 }), "weapons off before the tomb");
         assert!(matches!(step(3, &at(2555, 3440, 0, &[(COINS, 500), (PEBBLE, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, .. }));
         assert!(matches!(step(4, &at(2540, 9811, 0, &[(AMULET, 1)])), Do::OpLoc { loc: COFFIN, .. }));
+        // Ula/Sol Steel: stage 4 back in Lumbridge with neither: in through the tombstone (the only way in)
+        assert!(matches!(step(4, &at(3229, 3219, 0, &[(COINS, 500), (PEBBLE, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, obj: PEBBLE, .. }));
+        assert!(matches!(step(4, &at(3229, 3219, 0, &[(COINS, 500), (PEBBLE, 1), (AMULET, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, .. }), "the urn too");
         let full = [(COINS, 500), (AMULET, 1), (URN, 1)];
         assert!(matches!(step(4, &at(2530, 3420, 0, &full)), Do::Talk { npc: NED, .. }), "a rope");
         let roped = [(COINS, 500), (AMULET, 1), (URN, 1), (ROPE, 1)];
@@ -356,6 +375,23 @@ mod tests {
         assert!(matches!(step(6, &at(2566, 9905, 0, &[(AMULET, 1), (URN, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: STATUE, .. }));
         assert!(matches!(step(7, &at(2603, 9914, 0, &[(URN, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
         assert_eq!(step(8, &World::default()), Do::Done);
+    }
+
+    #[test]
+    fn back_to_the_tomb_without_runes() {
+        // stage 4, outside, short of the urn: runes aren't kept (the tombstone refuses them), the amulet is
+        let w = at(3229, 3219, 0, &[(COINS, 500), (PEBBLE, 1), (AMULET, 1), (AIR, 6)]);
+        assert!(!keep_for(4, &w).contains(&AIR));
+        assert!(keep_for(4, &w).contains(&AMULET));
+        // both in hand: the runes are for the pillars
+        let w = at(3229, 3219, 0, &[(COINS, 500), (AMULET, 1), (URN, 1), (AIR, 6)]);
+        assert!(keep_for(4, &w).contains(&AIR));
+        // inside the tomb before the urn: still no runes (qpt2 walked out to the bank for them)
+        let w = at(2540, 9811, 0, &[(AMULET, 1)]);
+        assert!(!keep_for(4, &w).contains(&AIR));
+        // in the dungeon: stage 4's list (the pillars)
+        let w = at(2575, 9870, 0, &[(AMULET, 1)]);
+        assert_eq!(keep_for(5, &w), keep(5));
     }
 
     #[test]

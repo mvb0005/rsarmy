@@ -322,6 +322,9 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     // the same for the Waterfall Quest's pockets (island, rock, ledge, Golrie's room, the dungeon)
     let on_waterfall = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "waterfall");
     if !on_waterfall { if let Some(v) = super::waterfall::escape_actions(w) { return Some(v); } }
+    // and Prince Ali's cell (its door opens from inside only; web walking can't leave it)
+    let on_prince = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "prince");
+    if !on_prince { if let Some(v) = super::prince::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {
