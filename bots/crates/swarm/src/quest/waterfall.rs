@@ -212,6 +212,10 @@ fn pebble_and_tomb(w: &World) -> Do {
 
 fn tomb(w: &World) -> Do {
     let has = |o| w.has(o);
+    // outside the tomb still short of the amulet or the urn: back in through the tombstone (web walking has no way in,
+    // the pebble is the only entrance). Ula and Sol Steel, back in Lumbridge after a flee, travelled to the chest
+    // "with no path" from there (2026-11-18)
+    if (!has(AMULET) || !has(URN)) && !in_tomb(w) { return pebble_and_tomb(w); }
     if !has(AMULET) {
         // the chest opens silently: alternate opening the shut one and searching the open one (another bot may have
         // left it open), like the garlic cupboard
@@ -334,6 +338,9 @@ mod tests {
         assert!(matches!(step(3, &armed), Do::Unwield { obj: 1277 }), "weapons off before the tomb");
         assert!(matches!(step(3, &at(2555, 3440, 0, &[(COINS, 500), (PEBBLE, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, .. }));
         assert!(matches!(step(4, &at(2540, 9811, 0, &[(AMULET, 1)])), Do::OpLoc { loc: COFFIN, .. }));
+        // Ula/Sol Steel: stage 4 back in Lumbridge with neither: in through the tombstone (the only way in)
+        assert!(matches!(step(4, &at(3229, 3219, 0, &[(COINS, 500), (PEBBLE, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, obj: PEBBLE, .. }));
+        assert!(matches!(step(4, &at(3229, 3219, 0, &[(COINS, 500), (PEBBLE, 1), (AMULET, 1)])), Do::UseOnLocAt { loc: TOMBSTONE, .. }), "the urn too");
         let full = [(COINS, 500), (AMULET, 1), (URN, 1)];
         assert!(matches!(step(4, &at(2530, 3420, 0, &full)), Do::Talk { npc: NED, .. }), "a rope");
         let roped = [(COINS, 500), (AMULET, 1), (URN, 1), (ROPE, 1)];
