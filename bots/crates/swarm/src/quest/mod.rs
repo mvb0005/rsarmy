@@ -364,6 +364,26 @@ pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_a
 pub(crate) static SHOP_OUT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
+mod room_tests {
+    /// Kit Steel's pack at Prince Ali stage 5: a full pack banks its most numerous spare to withdraw the key
+    #[test]
+    fn full_pack_makes_room_for_a_withdraw() {
+        let mut w = crate::world::World::default();
+        w.inv.slots = vec![None; 28];
+        let mut i = 0;
+        for (o, n) in [(2142u16, 9), (288, 8), (1951, 6), (1265, 4), (crate::ids::COINS, 1)] {
+            for _ in 0..n { if i < 28 { w.inv.slots[i] = Some((o, 1)); i += 1; } }
+        }
+        assert_eq!(w.free_slots(), 0);
+        assert_eq!(super::room_for_withdraw(&w, super::prince::KEY), Some(2142), "the 9 cooked meat");
+        // all singletons: nothing obviously spare
+        let mut w1 = crate::world::World::default();
+        w1.inv.slots = (0..28u16).map(|k| Some((1000 + k, 1))).collect();
+        assert_eq!(super::room_for_withdraw(&w1, super::prince::KEY), None);
+    }
+}
+
+#[cfg(test)]
 mod shop_out_tests {
     /// an empty Bob: training skips Mining for Cooking (no pickaxe to buy), and the bars wait for the Mining
     #[test]
@@ -715,6 +735,15 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // the spec's Draynor means "a bank": the nearest by web-walking ETA (quest::bank)
             let booth = bank::resolve(booth, w);
             let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
+            // a full pack can't take it (coins stack onto held coins): room first, by banking the most numerous other
+            // obj we hold two or more of (food, berries, spare pickaxes: all fetched or bought again when needed). Kit
+            // Steel at stage 5 of Prince Ali, 28/28 (9 meat, 8 goblin mail, 6 redberries, 4 pickaxes): "withdraw 2418
+            // timed out (open true, bank has 1)" ×6, STUCK (2026-11-18)
+            if w.free_slots() == 0 && !(obj == crate::ids::COINS && w.has(obj)) {
+                if let Some(x) = room_for_withdraw(w, obj) {
+                    v.push(Action::BankOps { booth, ops: vec![BankOp::DepositAll(x)], timeout: 30 });
+                }
+            }
             // more than we hold: with `Has`, a bot holding 10 coins was "done" before the bank opened, never saw it, and
             // walked to the booth again every think (qshop1, fortress uniform, 2026-11-18)
             v.push(Action::Bank { booth, obj, until: Cond::AtLeast(obj, w.inv.count(obj) + 1), timeout: 60 });
@@ -982,6 +1011,16 @@ pub fn go_loc(run: &Run, w: &World, rt: &HashMap<String, Route>, loc: u16, at: (
     let (px, pz, pl) = w.pos()?;
     if goal.reached(g, pl, px, pz) { return Some(vec![]); }
     Some(vec![Action::Travel(goal)])
+}
+
+/// What to bank to make room for withdrawing `obj` into a full pack: the most numerous other obj held two or more of
+/// (never coins, never `obj`); None if every obj is held once (nothing obviously spare).
+pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
+    let mut counts: HashMap<u16, u32> = HashMap::new();
+    for (o, _) in w.inv.slots.iter().flatten() {
+        if *o != obj && *o != crate::ids::COINS && !NO_BANK.contains(o) { *counts.entry(*o).or_default() += 1; }
+    }
+    counts.into_iter().filter(|(_, n)| *n >= 2).max_by_key(|(o, n)| (*n, std::cmp::Reverse(*o))).map(|(o, _)| o)
 }
 
 /// To a bank booth: Draynor as before (east of its booth, within 3); any other booth by its loc reach.
