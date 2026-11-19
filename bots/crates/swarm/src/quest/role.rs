@@ -518,6 +518,13 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     give_up(name, b, id, &format!("stage {:?} for {} min", st, max_stage(id).as_secs() / 60));
                     continue;
                 }
+                // every quest bank trip in the log: Mae Steel looped a food WithdrawN 13× with a full pack and nothing
+                // showed what each trip did (2026-11-19)
+                for a in &v {
+                    if let Action::BankOps { ops, .. } = a {
+                        log(format!("{name}: QUEST {id} bank: {ops:?} (inv {}/28, food {})", w.inv.used(), super::survive::food_count(w)));
+                    }
+                }
                 return Some(v);
             }
             Plan::Wait => return Some(vec![]),
