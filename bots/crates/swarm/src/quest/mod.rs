@@ -352,11 +352,20 @@ pub fn note_failure(why: &str) {
 /// this shop ran out within SHOP_OUT_FOR (restocks are slow: skip it meanwhile)
 pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < SHOP_OUT_FOR) }
 
+/// tests that read or write SHOP_OUT (Bob's stock) hold this: marking Bob empty raced squire's
+/// steel_trains_toward_the_quest, which then saw "Cooking" instead of the pickaxe buy (1 run in 5)
+#[cfg(test)]
+pub(crate) static SHOP_OUT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod shop_out_tests {
     /// an empty Bob: training skips Mining for Cooking (no pickaxe to buy), and the bars wait for the Mining
     #[test]
     fn empty_pickaxe_shop_moves_training_on() {
+        let _g = super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        struct Restock;
+        impl Drop for Restock { fn drop(&mut self) { super::SHOP_OUT.lock().unwrap().remove(&519); } }
+        let _r = Restock;
         use crate::world::World;
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
