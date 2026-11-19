@@ -494,6 +494,13 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
     let base = if run.quest.id == "waterfall" { waterfall::keep_for(stage, w) } else { keep_items(run.quest.id) };
+    // Demon Slayer's bones are for Traiborn (stage 2) only: at stage 0 a pack of 28 bones left no slot for Aris's coin
+    // (Ivo Steel "no free slot for coins", 2026-11-18)
+    let demon_keep: Vec<u16>;
+    let base: &[u16] = if run.quest.id == "demon" && stage != 2 {
+        demon_keep = base.iter().copied().filter(|o| *o != demon::BONES).collect();
+        &demon_keep
+    } else { base };
     let d = survive::gate(w, &d, surv.as_ref(), base).unwrap_or(d);
     run.last = Some(d.clone());
     // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight
@@ -504,7 +511,12 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let started: Vec<u16> = role::ORDER.iter()
         .filter(|id| **id != run.quest.id)
         .filter(|id| db.quests.get(**id).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
-        .flat_map(|id| keep_items(id).iter().copied()).collect();
+        .flat_map(|id| keep_items(id).iter().copied())
+        // only the few-of-a-kind ones (a key, a package, a disguise): bulk that's easy to gather again goes to the bank.
+        // Demon Slayer's 25 bones rode along through every other quest and filled the pack: Lux "shop: no inventory
+        // space", Ivo "no free slot for coins" (28 bones), 2026-11-18. Demon Slayer re-withdraws banked bones itself.
+        .filter(|o| w.inv.count(*o) <= 2)
+        .collect();
     let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).chain(started).collect();
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
