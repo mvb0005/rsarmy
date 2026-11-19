@@ -339,6 +339,39 @@ pub fn status(w: &World) -> Vec<(&'static str, String)> {
     }).collect()
 }
 
+/// shop npc → when an exec Shop last failed "out of stock" (Bob's 5 bronze pickaxes against 20 training Steels)
+static SHOP_OUT: std::sync::LazyLock<std::sync::Mutex<HashMap<u16, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+const SHOP_OUT_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// note an executor failure "shop at npc N: out of stock"
+pub fn note_failure(why: &str) {
+    if let Some(n) = why.strip_prefix("shop at npc ").and_then(|r| r.strip_suffix(": out of stock")).and_then(|n| n.parse::<u16>().ok()) {
+        SHOP_OUT.lock().unwrap().insert(n, std::time::Instant::now());
+    }
+}
+/// this shop ran out within SHOP_OUT_FOR (restocks are slow: skip it meanwhile)
+pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < SHOP_OUT_FOR) }
+
+#[cfg(test)]
+mod shop_out_tests {
+    /// an empty Bob: training skips Mining for Cooking (no pickaxe to buy), and the bars wait for the Mining
+    #[test]
+    fn empty_pickaxe_shop_moves_training_on() {
+        use crate::world::World;
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.bank_seen = true;
+        let lvl = |l: u8| (0..14_000_000u32).step_by(25).find(|x| crate::world::level_for_xp(*x) >= l).unwrap_or(0);
+        for (s, l) in [(crate::ids::STAT_MINING, 2u8), (7, 4), (3, 35)] { w.stats.insert(s, (lvl(l), l)); }
+        assert!(matches!(super::squire::train(&w, 0), Some((_, super::Do::Buy { .. }))));
+        super::note_failure("shop at npc 519: out of stock");
+        assert!(super::shop_out(519) && !super::shop_out(520));
+        let (l, _) = super::squire::train(&w, 0).expect("cooking instead");
+        assert!(l.contains("Cooking"), "{l}");
+        w.stats.insert(7, (lvl(10), 10));
+        assert_eq!(super::squire::wants(&w), None, "no bars while Mining is short");
+    }
+}
+
 /// What the bot can train itself toward this quest's requirements (`missing`), as (label, step); None: nothing.
 pub fn train(id: &str, w: &World, seed: usize) -> Option<(String, Do)> {
     match id {

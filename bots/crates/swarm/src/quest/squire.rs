@@ -134,11 +134,14 @@ pub const TRAIN_COOKING: u8 = 10;
 /// itself (only the iron bars are missing, or nothing is).
 pub fn train(w: &World, seed: usize) -> Option<(String, Do)> {
     let (mining, cooking) = (w.level(STAT_MINING), w.level(STAT_COOKING));
-    if mining > 0 && mining < TRAIN_MINING {
+    // no pickaxe and Bob is out of them (5 in stock, 20 Steels): Cooking meanwhile, Mining once he has restocked
+    let pick = super::prince::pickaxe(w);
+    let bob_out = matches!(pick, Some(Do::Buy { npc, .. }) if super::shop_out(npc));
+    if mining > 0 && mining < TRAIN_MINING && !bob_out {
         let label = format!("training Mining {mining}/{TRAIN_MINING}");
         // a full pack: drop the ore (power-mining: 66 ores from 1 to 10, no bank trips)
         if w.free_slots() == 0 && (w.has(COPPER_ORE) || w.has(TIN_ORE)) { return Some((label, Do::DropAll { objs: &[COPPER_ORE, TIN_ORE] })); }
-        if let Some(d) = super::prince::pickaxe(w) { return Some((label, d)); }
+        if let Some(d) = pick { return Some((label, d)); }
         let (loc, at) = ORE_SETS[seed % ORE_SETS.len()];
         return Some((label, Do::OpLocAny { loc, op: 1, at, gives: if loc >= 2094 { TIN_ORE } else { COPPER_ORE } }));
     }
@@ -170,6 +173,8 @@ pub fn train(w: &World, seed: usize) -> Option<(String, Do)> {
 /// pie or Cooking 10, not fragile) and the bank has been seen (banked bars count).
 pub fn wants(w: &World) -> Option<(u16, u32)> {
     if train(w, 0).is_some() || !w.bank_seen || crate::webwalk::graph::Caps::of(w).fragile { return None; }
+    // (training paused, e.g. no pickaxe in Bob's shop: the bars wait for the Mining)
+    if w.level(STAT_MINING) < TRAIN_MINING || (w.level(STAT_COOKING) < TRAIN_COOKING && held(w, PIE) + banked(w, PIE) == 0) { return None; }
     if w.level(STAT_MINING) >= 15 && w.level(STAT_SMITHING) >= 15 { return None; }
     let have = held(w, IRON_BAR) + banked(w, IRON_BAR);
     (have < 2).then(|| (IRON_BAR, 2 - have))

@@ -27,6 +27,10 @@ async fn main() -> Result<()> {
     // --train: run only quest::train for --quest (what a Steel does with nothing open: train toward the quest's
     // requirements), printing the levels and xp/h, until there's nothing left to train
     let mut train = false;
+    // --shop NPC:OBJ:SLOT:N: buy N of OBJ (shop slot SLOT) from the nearest NPC with exec's Action::Shop, one at a time,
+    // printing each outcome (a stock-out or a full pack must fail fast), then log out
+    let mut shop: Option<Vec<u32>> = None;
+    let mut bought = 0u32;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         if k == "--probe" { probe = true; continue; }
@@ -38,6 +42,7 @@ async fn main() -> Result<()> {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?, "--user" => user = v()?,
             "--pass" => pass = v()?,
             "--quest" => qid = v()?,
+            "--shop" => shop = Some(v()?.split(':').map(|x| x.parse::<u32>()).collect::<Result<Vec<_>, _>>()?),
             "--tele" => tele = Some(v()?.split(',').map(|x| x.trim().parse::<i32>()).collect::<Result<Vec<_>, _>>()?),
             "--cheats" => cheats = v()?.split('|').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
             _ => anyhow::bail!("unknown arg {k}"),
@@ -113,6 +118,26 @@ async fn main() -> Result<()> {
             exec.set(vec![swarm::exec::Action::AcceptDesign, swarm::exec::Action::OpNpc { op: 1, ntype: swarm::ids::NPC_GUIDE,
                 until: swarm::exec::Cond::NotRegion(swarm::world::Region::TutorialIsland), timeout: 30 }]);
             exec.tick(&w, &mut ss.out);
+        } else if let Some(sp) = &shop {
+            let (npc, obj, slot, n) = (sp[0] as u16, sp[1] as u16, sp[2] as usize, sp[3]);
+            if bought >= n { println!("{user}: SHOP finished, holding {} ({} s)", w.inv.count(obj), t0.elapsed().as_secs()); break; }
+            let have = w.inv.count(obj);
+            exec.set(vec![swarm::exec::Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: swarm::exec::Cond::AtLeast(obj, have + 1), timeout: 60 }]);
+            let t = Instant::now();
+            // run this one buy to its end here (the loop above only ticks on frames)
+            loop {
+                let r = ss.stream.read(&mut rbuf).await?; anyhow::ensure!(r > 0, "server closed the connection");
+                ss.frames.push(&rbuf[..r]);
+                while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); }
+                let before = ss.out.buf.len();
+                let st = exec.tick(&w, &mut ss.out);
+                if ss.out.buf.len() > before { ss.flush().await?; }
+                match st {
+                    Status::Failed(e) => { println!("{user}: SHOP buy {} failed after {:.1} s: {e}", bought + 1, t.elapsed().as_secs_f64()); bought = n; break; }
+                    Status::Done => { bought += 1; println!("{user}: SHOP bought {bought} ({:.1} s), holding {}", t.elapsed().as_secs_f64(), w.inv.count(obj)); break; }
+                    _ => {}
+                }
+            }
         } else if train {
             // xp/h per skill since the first training step (Mining, Cooking)
             let xp = (w.xp(swarm::ids::STAT_MINING), w.xp(7));

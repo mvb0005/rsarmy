@@ -505,7 +505,9 @@ fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
 pub fn failed(name: &str, why: &str) {
     let mut bots = BOTS.lock().unwrap();
     let Some(b) = bots.get_mut(name) else { return };
-    if b.run.is_none() && b.train.is_some() { b.train_fails += 1; return; }
+    super::note_failure(why);
+    // (an empty shop isn't the training's fault: train() moves on to the next skill while the shop restocks)
+    if b.run.is_none() && b.train.is_some() { if !why.ends_with("out of stock") { b.train_fails += 1; } return; }
     let Some(id) = b.run.as_ref().map(|r| r.quest.id) else { return };
     // one failed trip re-fails "no path" every re-plan until the fare check runs: count it once (Cy Steel's 4 repeats
     // plus the check's own count made MAX_FAILS, 2026-11-18)

@@ -621,12 +621,22 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             swarm::quest::role::bars_done(name);
                             let mut s = sh.lock().unwrap();
                             s.fleet.bar_need.remove(name);
+                            swarm::fleet::bar_event(&mut s, name, format!("paid: holding {have}"));
                             s.event(format!("{name}: QUEST iron bars from the fleet: holding {have}"));
                             drop(s);
                             swarm::desk::leave(sh, &spec, name);
                         } else {
-                            let keeper = { let mut s = sh.lock().unwrap(); s.fleet.bar_need.insert(name.to_string(), target); swarm::fleet::bar_keeper(&s) };
                             let at_spot = w.region() == swarm::world::Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
+                            let keeper = {
+                                let mut s = sh.lock().unwrap();
+                                s.fleet.bar_need.insert(name.to_string(), target);
+                                let k = swarm::fleet::bar_keeper(&s);
+                                if k != s.fleet.bar_keeper { let msg = format!("keeper is now {}", k.as_deref().unwrap_or("nobody (no iron smith with bars)")); swarm::fleet::bar_event(&mut s, "desk", msg); }
+                                s.fleet.bar_keeper = k.clone();
+                                let st = format!("registered for {target} (holding {have}), keeper {}, {}", k.as_deref().unwrap_or("none"), if at_spot { "waiting at the desk" } else { "on the way" });
+                                swarm::fleet::bar_event(&mut s, name, st);
+                                k
+                            };
                             if let Some(keeper) = keeper {
                                 if at_spot && (!exec.busy() || trading) { swarm::desk::partner_tick(name, &keeper, &spec, &vec![(swarm::fleet::IRON_BAR, 0)], &w, &mut ss.out, sh, &mut qbar); }
                             }

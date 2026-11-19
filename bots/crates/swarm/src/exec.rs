@@ -781,6 +781,10 @@ impl Exec {
                 else if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc} timed out (open {open})")); }
                 // refused for coins: no point clicking on until the timeout (the quest planner fetches coins next)
                 else if w.msg_since(self.st.msg0, "You don't have enough coins") { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc}: not enough coins ({} held)", w.inv.count(crate::ids::COINS))); }
+                // the shop's other refusals (shop.rs2 buy_item): say so now, not after the timeout (Fen Steel clicked Bob's
+                // empty pickaxe slot for 60 s, six times over, 2026-11-18)
+                else if w.msg_since(self.st.msg0, "The shop has run out of stock") { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc}: out of stock")); }
+                else if w.msg_since(self.st.msg0, "You don't have enough inventory space") { if open { out.close_modal(); } return self.fail(format!("shop at npc {npc}: no inventory space")); }
                 else if !open {
                     if since_send >= Duration::from_secs(5) && still >= Duration::from_millis(1200) && w.chat.is_none() {
                         if let Some(n) = w.npcs.list.iter().filter(|n| n.ntype == *npc).min_by_key(|n| w.dist(n.x, n.z)) { out.op_npc(3, n.nid); self.st.last_send = Some(now); }

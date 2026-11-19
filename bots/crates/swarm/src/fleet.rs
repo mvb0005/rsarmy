@@ -8,7 +8,7 @@
 //! Doric twice (start, then hand-over). Every other fleet bot works a woodcut/mine/fish site (least loaded first), and is
 //! drafted for Doric while quester slots are free and kits are in stock.
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -153,6 +153,10 @@ pub struct FleetState {
     /// iron bars a questing Steel is collecting at the bar desk (The Knight's Sword: quest::role bar_ask): name → bars it
     /// must hold. Re-registered every think by the Steel at the desk (a hot reload rebuilds Shared)
     pub bar_need: HashMap<String, u32>,
+    /// the bar keeper picked (sticky: the Steels' partner block stores bar_keeper()'s answer), and smiths found with no
+    /// bars held or banked → when (skipped as keeper for BAR_DRY)
+    pub bar_keeper: Option<String>,
+    pub bar_dry: HashMap<String, Instant>,
     cook_check: Option<(Instant, u64, u32)>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
     pub fish_line: VecDeque<String>,
@@ -437,7 +441,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
         "carriers": carriers,
         "carriers_target": f.carriers,
-        "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s),
+        "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
@@ -1355,9 +1359,25 @@ pub const BAR_SPOT: (i32, i32) = (2945, 3372);
 pub fn bar_out_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { name: "bar_out", flow: crate::desk::Flow::ToPartner, at: BAR_SPOT, radius: 20, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
-/// the iron smith that keeps bars for the Steels: the first by name with Smithing >= 15
+/// a smith with no bars (held or banked) isn't picked again for this long
+const BAR_DRY: Duration = Duration::from_secs(10 * 60);
+/// The iron smith that keeps bars for the Steels. The pick sticks while that smith qualifies and isn't dry; otherwise
+/// the iron smith holding the most bars (ties: first by name). The first-by-name rule picked Nia Fisher, who held none
+/// and smelted on, while Una Wright carried 15 and Zed Sawyer 10; no Steel was ever paid (2026-11-18).
 pub fn bar_keeper(s: &Shared) -> Option<String> {
-    s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && s.fleet.stats.get(&m.name).is_some_and(|x| x.0[5] >= 15)).map(|m| m.name.clone()).min()
+    let smith = |n: &str| s.roster.iter().any(|m| m.name == n && m.job == Job::Smith && !m.retired) && s.fleet.stats.get(n).is_some_and(|x| x.0[5] >= 15);
+    let dry = |n: &str| bars_of(s, n) == 0 && s.fleet.bar_dry.get(n).is_some_and(|t| t.elapsed() < BAR_DRY);
+    if let Some(k) = &s.fleet.bar_keeper { if smith(k) && !dry(k) { return Some(k.clone()); } }
+    s.roster.iter().filter(|m| smith(&m.name) && !dry(&m.name))
+        .max_by(|a, b| bars_of(s, &a.name).cmp(&bars_of(s, &b.name)).then_with(|| b.name.cmp(&a.name)))
+        .map(|m| m.name.clone())
+}
+/// The bar desk's step log: one army event per change of a bot's state (registered, keeper picked, fetching, on the
+/// way, at the desk, dry, paid), so a desk that never pays shows where it stops
+static BAR_STATE: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+pub fn bar_event(s: &mut Shared, who: &str, state: String) {
+    let mut m = BAR_STATE.lock().unwrap();
+    if m.get(who) != Some(&state) { s.event(format!("bar desk: {who}: {state}")); m.insert(who.to_string(), state); }
 }
 fn bars_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == IRON_BAR).map(|(_, n)| *n).sum()).unwrap_or(0) }
 /// bars still owed to the Steels in line (what they registered, less what they hold)
@@ -1376,12 +1396,23 @@ fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> O
     let banked = if w.bank_seen { w.bank.count(IRON_BAR) } else { 1 };
     if held >= demand.min(2) || (held > 0 && banked == 0) {
         // empty: at the spot, the desk takes over (think: keeping → at_desk)
-        return go(rt, w, BAR_SPOT, &[], 2);
+        let v = go(rt, w, BAR_SPOT, &[], 2);
+        let st = if v.as_ref().is_some_and(|v| v.is_empty()) { "keeper at the desk" } else { "keeper on the way to the desk" };
+        bar_event(&mut sh.lock().unwrap(), &m.name, format!("{st} (holding {held}, owed {demand})"));
+        return v;
     }
-    if banked == 0 { return None; }
+    if banked == 0 {
+        // nothing to give: the next keeper is someone with bars (bar_keeper), not us smelting on
+        let mut s = sh.lock().unwrap();
+        s.fleet.bar_dry.insert(m.name.clone(), Instant::now());
+        bar_event(&mut s, &m.name, format!("dry (holding {held}, none banked): another keeper"));
+        return None;
+    }
+    bar_event(&mut sh.lock().unwrap(), &m.name, format!("keeper fetching bars from the bank (holding {held}, owed {demand})"));
     let v = to_qm(rt, w)?;
     if !v.is_empty() { return Some(v); }
-    Some(vec![Action::BankOps { booth: sites().booth(), ops: vec![BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: 1 }], timeout: 60 }])
+    // (the ore a smelter carries in first: a pack full of it has no room for bars)
+    Some(vec![Action::BankOps { booth: sites().booth(), ops: vec![BankOp::DepositAll(IRON), BankOp::DepositAll(CERT_IRON), BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: 1 }], timeout: 60 }])
 }
 
 // ---------------------------------------------------------------- better pickaxes (Nurmof, the Dwarven Mine)
@@ -2042,6 +2073,32 @@ mod bar_desk_tests {
         s.live.get_mut("Ada Steel").unwrap().inv.push((IRON_BAR, 1));
         assert_eq!(bar_load(&s, &spec, "Ada Steel"), None, "paid: nothing more");
         assert_eq!(bar_demand(&s), 0);
+    }
+
+    /// the keeper is the iron smith holding the most bars, the pick sticks, and a dry smith (none held or banked) is
+    /// passed over (live: Nia Fisher was picked with none while Una Wright held 15, 2026-11-18)
+    #[test]
+    fn keeper_has_the_bars() {
+        let mut s = Shared::default();
+        for n in ["Nia Fisher", "Una Wright", "Zed Sawyer"] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, doric: false });
+            s.fleet.stats.insert(n.into(), ([1, 1, 43, 1, 1, 53], [0; 6]));
+        }
+        s.live.insert("Una Wright".into(), Live { inv: vec![(IRON_BAR, 1); 15], ..Default::default() });
+        s.live.insert("Zed Sawyer".into(), Live { inv: vec![(IRON_BAR, 1); 10], ..Default::default() });
+        assert_eq!(bar_keeper(&s).as_deref(), Some("Una Wright"), "most bars held");
+        // sticky: Una hands bars out and drops below Zed, still the keeper
+        s.fleet.bar_keeper = Some("Una Wright".into());
+        s.live.get_mut("Una Wright").unwrap().inv.truncate(4);
+        assert_eq!(bar_keeper(&s).as_deref(), Some("Una Wright"));
+        // out of bars, nothing banked: dry, Zed next
+        s.live.get_mut("Una Wright").unwrap().inv.clear();
+        s.fleet.bar_dry.insert("Una Wright".into(), Instant::now());
+        assert_eq!(bar_keeper(&s).as_deref(), Some("Zed Sawyer"));
+        // a stale pick of a dry smith (Nia) isn't kept
+        s.fleet.bar_keeper = Some("Nia Fisher".into());
+        s.fleet.bar_dry.insert("Nia Fisher".into(), Instant::now());
+        assert_eq!(bar_keeper(&s).as_deref(), Some("Zed Sawyer"));
     }
 }
 
