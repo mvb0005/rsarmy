@@ -553,7 +553,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         demon_keep = base.iter().copied().filter(|o| *o != demon::BONES).collect();
         &demon_keep
     } else { base };
-    let d = survive::gate(w, &d, surv.as_ref(), base).unwrap_or(d);
+    let gated = survive::gate(w, &d, surv.as_ref(), base);
+    let healing = gated.is_some();
+    let d = gated.unwrap_or(d);
     run.last = Some(d.clone());
     // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight
     // + the items of every other quest this bot has started (yellow in its quest list): a Steel moves between quests
@@ -579,6 +581,16 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         // "no path" (web walking plans a boat only when we can pay it; Ned, Lux Steel, Pirate's Treasure, 2026-11-18)
         if *obj == crate::ids::COINS { continue; }
         if !keep.contains(obj) && !extra.contains(obj) { extra.push(*obj); }
+    }
+    // food only rides along where the stage needs it: 8–10 cooked meat on every quest filled Gus's, Kit's and Tam's packs
+    // in Prince Ali ("shop: no inventory space", a clay rock timing out at 28/28, 2026-11-18). Over 3 pieces on a stage
+    // with no survival need: bank them (the low-hp gate fetches food from the bank before a fight). Never the quest's
+    // own items (Witch's Potion's cooked meat).
+    // (not while the low-hp gate is getting hp back: it withdraws food, and banking it again would loop)
+    if surv.is_none() && !healing && survive::food_count(w) > 3 {
+        for (o, _) in survive::FOOD {
+            if w.has(*o) && !base.contains(o) && !extra.contains(o) { extra.push(*o); }
+        }
     }
     // no bank trips from inside a pocket with no walking way out (Hudon's island, the rock, the ledge, the waterfall
     // dungeon, Golrie's room, Glarial's tomb): Sol Steel on the island tried to fetch a banked quest item from Draynor,
