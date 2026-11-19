@@ -10,6 +10,11 @@ parallel ones).
   (Smithing 52–53) are starved: the Quartermaster holds 27 notes and hands out at ≥ 28.
 - Web walking now plans boats and teleport spells, with tick ETAs and a risk number per trip.
 
+## Fleet shape (user, 2026-11-18)
+About **3 couriers** (`Job::Carrier`, control `"fleet": {"carriers": 3}`), drafted from the best Thieves (Thieving
+≥ 46, for the druid tower's lock). **By default they farm law runes.** They deliver only when a shipment has a
+**large** batch waiting (`min_load`), and the whole batch goes on a risk-0 leg.
+
 ## Model
 A **shipment** is a standing order:
 
@@ -20,6 +25,7 @@ A **shipment** is a standing order:
 | `from` | a pickup: a **desk** the courier owns at a spot (sources queue and hand in, `desk::Flow::ToOwner`), or the courier's own bank |
 | `to` | a dropoff: the receiver's desk (the Quartermaster's, with the courier as partner), or the courier's own bank |
 | `want` | when the receiver needs more (Quartermaster stock under N) |
+| `min_load` | a shipment goes only once this much is waiting: deliveries are bulk (user) |
 | `max_load` | the most the courier carries in one trip (the user's "0 chances with big loads") |
 
 The courier cycle: pick the most-needed shipment whose source has stock, then Travel to the pickup and collect up to
@@ -51,10 +57,14 @@ So the first courier teleports. Laws: **96 held** (8 each on 12 Steels, Monk's F
 chaos-druid tower: 7/128 drops of 2 laws (about 1 per 9 kills), druids level 13 that ignore combat > 26, a Thieving 46
 lockpick door that opens freely from inside, and a trap that does hp/10.
 
-## Courier abilities (training)
-A courier with no shipment it can do safely trains toward one: Magic 37 first (strike spells on
-Falador-farm chickens; runes from Betty at Port Sarim, ≤ 100 at a time; food from Wydin's). This needs a new
-`Action::CastOnNpc` (OPNPCT: npc slot + spell component, e.g. `magic:wind_strike` 1152).
+## Courier abilities (training), built: courier.rs
+A new courier trains to **Magic 50**. That's combat 27 at hp 10 (world.rs combat_level), which the druids ignore, and
+it unlocks Falador Teleport on the way. It uses strike spells on the Falador-farm chickens (max hit 0) with a staff of
+air from Zaff (1,500 gp, treasury coins), so the only runes it buys are the spell's others, from Betty in Port Sarim.
+A batch is 100 casts (≤ 300 of any rune), bought only when the last is spent. Food is the cooks' dropped shrimps at the
+Rimmington range: it never casts under 3 pieces and carries 5. The tick-eater runs every frame, and out of food at
+≤ 4 hp it escapes to the nearest bank. `Action::CastOnNpc` sends OPNPCT (npc slot + spell component, e.g.
+`magic:wind_strike` 1152), one cast per action. Shops now buy 10/5/1 toward an `AtLeast` target.
 
 ## Build order
 1. `Action::CastOnNpc` + magic training for the courier (gates 3–5 apply).

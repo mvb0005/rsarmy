@@ -145,6 +145,8 @@ pub struct FleetState {
     pub smiths: usize,
     /// Haulers per iron site (control "fleet.haulers")
     pub haulers: usize,
+    /// generic couriers to keep (control "fleet.carriers", courier.rs), drafted from the best Thieves
+    pub carriers: usize,
     /// coins a worker is collecting at the treasury (a pickaxe purchase): name → the total it must hold. The desk gives
     /// the shortfall at the pick, and the worker is out of line once it holds the total (never paid twice)
     pub coin_need: HashMap<String, u32>,
@@ -311,6 +313,19 @@ fn rebalance(s: &mut Shared) {
             s.event(format!("{n}: smith over target ({}) → site work", s.fleet.smiths)); assign_job(s, &n); moves += 1;
         }
     }
+    // the generic couriers (courier.rs, user 2026-11-18: "3ish", a thief): the online Thieves with the best thieving,
+    // at least 46 (the Ardougne chaos-druid tower's lock, the couriers' law farm)
+    while count(s, Job::Carrier) < s.fleet.carriers && moves < 4 {
+        let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && skill_level(s, &m.name, "thieve") >= 46)
+            .max_by_key(|m| (skill_level(s, &m.name, "thieve"), m.name.clone())).map(|m| m.name.clone());
+        let Some(n) = best else { break };
+        if let Some(mm) = member_mut(s, &n) { mm.job = Job::Carrier; mm.site = None; }
+        s.event(format!("{n}: thief → Carrier (generic courier: Magic {} first, docs/COURIER.md)", crate::courier::MAGIC_GOAL)); s.save_roster(); moves += 1;
+    }
+    while count(s, Job::Carrier) > s.fleet.carriers && moves < 4 {
+        let Some(n) = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired).map(|m| m.name.clone()).min() else { break };
+        s.event(format!("{n}: carrier over target ({}) → site work", s.fleet.carriers)); assign_job(s, &n); moves += 1;
+    }
     // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
     if let Some(site) = cook_site() {
         scale_cooks(s);
@@ -413,12 +428,15 @@ pub fn status(s: &Shared) -> serde_json::Value {
             "state": l.map(|l| l.state.clone()).unwrap_or_default(), "pos": l.and_then(|l| l.pos), "levels": lv, "xp": x,
             "inv": l.map(|l| l.inv.clone()).unwrap_or_default(), "worn": l.map(|l| l.worn.clone()).unwrap_or_default(), "fails": l.map(|l| l.fails).unwrap_or(0), "last_error": l.map(|l| l.last_error.clone()).unwrap_or_default() })
     }).collect();
+    let carriers: HashMap<String, crate::courier::Row> = { let r = crate::courier::rows(); members.iter().filter(|m| m.job == Job::Carrier).map(|m| (m.name.clone(), r.get(&m.name).cloned().unwrap_or_default())).collect() };
     serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site, "doric_done": f.doric_done,
         "target": { "size": f.size, "gatherers": f.gatherers, "questers": f.questers },
         "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
+        "carriers": carriers,
+        "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
@@ -459,7 +477,7 @@ fn at(w: &World, dest: (i32, i32), arrive: i32) -> bool {
 /// Go to `dest` (arrived within `arrive`): one Action::Travel for the whole trip (web walking: doors, stairs, boats,
 /// teleports; user 2026-11-17: the whole fleet at once, trial and error at scale). None = no safe way (the render
 /// failed: no path under MAX_RISK, or fares it can't pay): the caller holds and calls for help.
-fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
+pub(crate) fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arrive: i32) -> Option<Vec<Action>> {
     if at(w, dest, arrive) { return Some(vec![]); }
     let goal = Goal::near(0, dest.0, dest.1, arrive);
     match ww(w, &goal) {
@@ -707,6 +725,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         }
         Job::Smith => smith_plan(m, w, rt, rot, sh).unwrap_or_else(|| lost("the smithy")),
         Job::Hauler => hauler_plan(m, w, rt).unwrap_or_else(|| lost("its iron site")),
+        Job::Carrier => crate::courier::plan(m, w, rt, sh).unwrap_or_else(|| lost("its courier trip")),
         Job::Treasurer => {
             let Some(c) = treasury_spot() else { return vec![] };
             // our own coins on the floor (a death drops the stack where we fell): back in the purse first
@@ -1438,7 +1457,7 @@ fn mark_tool_out(npc: u16, tool: u16) -> bool {
 /// Short of `target` coins: register it with the treasury and go there (think's coin desk tops us up to `target`).
 /// None = we have enough (the need is cleared), or the treasury can't pay it now (coins_unpayable), or we gave up
 /// waiting there lately (COIN_RETRY).
-fn want_coins(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, target: u32) -> Option<Vec<Action>> {
+pub(crate) fn want_coins(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, target: u32) -> Option<Vec<Action>> {
     let have = w.inv.count(COINS);
     let mut s = sh.lock().unwrap();
     if have >= target { s.fleet.coin_need.remove(&m.name); return None; }
@@ -1793,6 +1812,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         exec.set(vec![]);
     }
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
+    // a courier eats every frame and escapes when it can't (courier.rs: the user's food/escape rules)
+    if m.job == Job::Carrier { crate::courier::tick(name, w, out, exec, sh); }
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
         sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;

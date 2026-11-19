@@ -93,6 +93,8 @@ pub enum Action {
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
     /// op a specific npc (by index): random-event npcs that call *our* name
     OpNpcId { op: u8, nid: u16, until: Cond, timeout: u64 },
+    /// cast a spell (its magic-tab component) on this npc; resent every 3 s until `until` (a rune used up: one cast)
+    CastOnNpc { spell: u16, nid: u16, until: Cond, timeout: u64 },
     /// click through chat; when a choice box is open pick the first option containing one of `choices`
     Dialog { choices: Vec<&'static str>, until: Cond, timeout: u64 },
     Drop { keep: Vec<u16> },
@@ -141,7 +143,7 @@ impl Action {
     pub fn kind(&self) -> &'static str {
         match self {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
-            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
+            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
@@ -158,6 +160,7 @@ impl Action {
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
             Action::OpNpcId { op, nid, .. } => format!("event: op{op} npc #{nid}"),
+            Action::CastOnNpc { spell, nid, .. } => format!("cast {spell} on npc #{nid}"),
             Action::UseOnNpc { ntype, obj, .. } => format!("use {obj} on npc {ntype}"),
             Action::TakeObj { x, z, obj, .. } => format!("take {obj} at {x},{z}"),
             Action::Dialog { .. } => "dialogue".into(),
@@ -341,7 +344,7 @@ impl Exec {
     /// wrapper force-fails it ("wedged"), so no arm bug can leave a bot busy forever.
     fn deadline(&self, a: &Action) -> Duration {
         let s = match a {
-            Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::UseOnNpc { timeout, .. }
+            Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
             | Action::UseOnHeld { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. } => *timeout,
@@ -679,6 +682,16 @@ impl Exec {
                     Status::Running
                 }
             }
+            Action::CastOnNpc { spell, nid, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { return self.fail(format!("cast {spell} on npc #{nid}: gone or timed out")); }
+                // "You do not have enough ... to cast this spell" / "You need a magic level": no point resending
+                else if w.msg_since(self.st.msg0, "to cast this spell") || w.msg_since(self.st.msg0, "magic level") { return self.fail(format!("cast {spell}: refused (runes or level)")); }
+                else {
+                    if since_send >= Duration::from_secs(3) { out.op_npc_t(*nid, *spell); self.st.last_send = Some(now); }
+                    Status::Running
+                }
+            }
             Action::TakeObj { x, z, obj, timeout } => {
                 // done when the tile has none left, or when one landed in our inventory: a take picks up one item, and a
                 // Digger's dropped ore is a pile of them on one tile. Waiting for the tile to empty re-clicked every 3 s
@@ -765,7 +778,12 @@ impl Exec {
                     if since_send >= Duration::from_millis(800) {
                         if let Some((slot, Some((obj, _)))) = w.inv.slots.iter().enumerate().find(|(_, s)| matches!(s, Some((o, _)) if sell.contains(o))) {
                             out.inv_button(2, *obj, slot, crate::ids::COM_SHOP_SIDE_INV);
-                        } else if let Some((obj, sslot)) = buy { out.inv_button(2, *obj, *sslot, crate::ids::COM_SHOP_INV); }
+                        } else if let Some((obj, sslot)) = buy {
+                            // buy 10 / 5 / 1 (shop.rs2 inv_button4/3/2) toward an AtLeast target; 1 otherwise
+                            let need = match until { Cond::AtLeast(o, n) if o == obj => n.saturating_sub(w.inv.count(*obj)), _ => 1 };
+                            let op = if need >= 10 { 4 } else if need >= 5 { 3 } else { 2 };
+                            out.inv_button(op, *obj, *sslot, crate::ids::COM_SHOP_INV);
+                        }
                         self.st.last_send = Some(now);
                     }
                     Status::Running
