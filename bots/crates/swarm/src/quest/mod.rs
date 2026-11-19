@@ -260,6 +260,9 @@ pub enum Link {
     OpLoc { loc: u16, op: u8, at: (u8, i32, i32), until: Until },
     /// talk to the npc near `at` and click through (added for hunt: Luthas before and after the crate)
     Talk { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str] },
+    /// op a loc whose answer is a chat (a mesbox, a "take it?" choice), then click it through picking `choices`
+    /// (added for murder: the poison places' searches, the flypaper sacks, the silver items' barrels)
+    OpLocTalk { loc: u16, op: u8, at: (u8, i32, i32), choices: &'static [&'static str] },
 }
 
 // added for cook: what completes a link
@@ -289,10 +292,14 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     NpcGone(u16, i32, i32, i32),
     /// any of these messages (added for prince: the cell door's "You unlock the door" or its refusal while Keli is
     /// near, which used to wait out the whole timeout under the jail guards' hits)
-    AnyMsg(&'static [&'static str]) }
+    AnyMsg(&'static [&'static str]),
+    /// we hold the first obj, or no longer hold the second (added for murder: comparing a suspect's print with the
+    /// unknown one either matches, giving the killer's print, or destroys the suspect's print)
+    HasOrLacks(u16, u16) }
 impl Done {
     pub fn cond(self) -> Cond {
         match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r),
+            Done::HasOrLacks(a, b) => Cond::Any(vec![Cond::Has(a), Cond::Lacks(b)]),
             Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()) }
     }
 }
@@ -333,6 +340,7 @@ pub mod squire;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
+pub mod murder;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -352,6 +360,7 @@ pub const QUESTS: &[Quest] = &[
     fortress::QUEST,
     waterfall::QUEST,
     drunkmonk::QUEST,
+    murder::QUEST,
     squire::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
@@ -786,6 +795,10 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                     // one use per resend (6 s): packing ten bananas needs more than 20 s
                     Link::UseOnLoc { obj, loc, at, until } => (at, 3, Some(loc), vec![Action::UseOnLoc { id: loc, x: at.1, z: at.2, obj, until: until.cond(), timeout: 20 + 8 * w.inv.count(obj) as u64 }]),
                     Link::OpLoc { loc, op, at, until } => (at, 3, Some(loc), vec![Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: until.cond(), timeout: 20, resend: 4 }]),
+                    Link::OpLocTalk { loc, op, at, choices } => (at, 3, Some(loc), vec![
+                        Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: Cond::ChatOpen, timeout: 20, resend: 4 },
+                        Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 },
+                    ]),
                     Link::Talk { npc, at, choices } => (at, TALK_R, None, vec![
                         Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 30 },
                         Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 90 },
@@ -1059,6 +1072,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "demon" => demon::KEEP,
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
+        "murder" => murder::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
