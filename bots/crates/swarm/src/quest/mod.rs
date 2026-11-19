@@ -868,6 +868,24 @@ pub fn loc_stages(loc: u16) -> Vec<u16> {
     }
 }
 
+/// Quest progress the server never shows the client, kept per account across relogs. Hot reloads carry it in World
+/// (serde); a relog starts a fresh World, so rcarmy saves it here every questing tick and restores it at login.
+/// Today: Traiborn's bones (%demonstart isn't transmitted, the journal's "needs N more" is commented out in our
+/// content, his dialogue only says "I still need more"). A process restart loses it: collecting falls back to 25.
+pub mod carry {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    use crate::world::World;
+    static C: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+    pub fn save(name: &str, w: &World) {
+        let mut c = C.lock().unwrap();
+        if c.get(name).copied().unwrap_or(0) != w.traiborn_given { c.insert(name.to_string(), w.traiborn_given); }
+    }
+    pub fn restore(name: &str, w: &mut World) {
+        if let Some(n) = C.lock().unwrap().get(name).copied() { w.traiborn_given = n; }
+    }
+}
+
 /// Kept items the quest's own steps withdraw when they need them, so the keep-list fetch leaves them in the bank:
 /// Demon Slayer's bones (Do::MakeRoom banks them to free a key slot; the fetch withdrew them at once, qdemon3)
 fn fetched_by_spec(quest_id: &str) -> &'static [u16] {

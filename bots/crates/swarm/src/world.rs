@@ -321,8 +321,15 @@ mod reload_tests {
         // what this binary writes, it reads back
         let mut w = World::default();
         w.locs.insert((3249, 3192), vec![(10, 2146)]);
+        w.traiborn_given = 17;
         let j = serde_json::to_value(&w).expect("a World serializes (the hot reload snapshot)");
-        serde_json::from_value::<World>(j.clone()).expect("and reads back");
+        let back = serde_json::from_value::<World>(j.clone()).expect("and reads back");
+        assert_eq!(back.traiborn_given, 17, "Traiborn's bones count survives a hot reload");
+        // and a relog (fresh World): quest::carry
+        crate::quest::carry::save("reload-test-bot", &w);
+        let mut fresh = World::default();
+        crate::quest::carry::restore("reload-test-bot", &mut fresh);
+        assert_eq!(fresh.traiborn_given, 17, "and a relog");
         // what an older binary wrote (fields missing) still reads
         let mut old = j.as_object().unwrap().clone();
         old.retain(|k, _| k == "me" || k == "inv");
