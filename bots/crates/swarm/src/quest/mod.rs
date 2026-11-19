@@ -210,6 +210,12 @@ pub enum Do {
     BuyN { npc: u16, at: (u8, i32, i32), obj: u16, slot: usize, n: u32 },
     // added for squire's training (quest::squire::train): drop every one of these objs we hold, nothing else
     DropAll { objs: &'static [u16] },
+    // added for demon: free `slots` inventory slots before a step that gives an item. A full pack loses the item: an
+    // npc's inv_add drops the overflow under us (Captain Rovin's key, given once), a take times out (the drain key).
+    // Lux and Mae Steel looped on Rovin at 28/28 (24 bones + other quests' items, 2026-11-18). Banks, at the nearest
+    // bank, what this quest doesn't keep (other quests' items come back through their keep-list fetch), then `also`
+    /// (this quest's own items that may go, e.g. Demon Slayer's bones: Traiborn's step withdraws them again)
+    MakeRoom { slots: usize, also: &'static [u16] },
     Done,
 }
 
@@ -542,7 +548,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // not in inventory", Kit Steel ×2, 2026-11-18). Coins and food have their own rules; worn items aren't banked.
     if w.bank_seen && w.free_slots() > 2 {
         let food: Vec<u16> = survive::keep().collect();
-        if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o))
+        let by_spec = fetched_by_spec(run.quest.id);
+        if let Some(o) = base.iter().copied().filter(|o| *o != crate::ids::COINS && !food.contains(o) && !by_spec.contains(o))
             .find(|o| !w.has(*o) && w.worn.count(*o) == 0 && w.bank.count(*o) > 0)
         {
             return act(run, w, rt, &q.title, Do::Withdraw { obj: o, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
@@ -556,6 +563,20 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d: Do) -> Plan {
     match d {
         Do::Done => Plan::Done,
+        Do::MakeRoom { slots, also } => {
+            if w.free_slots() >= slots { return Plan::Done; }
+            let own = keep_items(run.quest.id);
+            let mut objs: Vec<u16> = vec![];
+            for (o, _) in w.inv.slots.iter().flatten() {
+                if *o == crate::ids::COINS || NO_BANK.contains(o) || objs.contains(o) { continue; }
+                if !own.contains(o) || also.contains(o) { objs.push(*o); }
+            }
+            if objs.is_empty() { return Plan::Stuck(format!("{}: inventory full of this quest's own items", title)); }
+            let booth = bank::nearest(w);
+            let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank to make room", title)) };
+            v.push(Action::BankOps { booth, ops: objs.into_iter().map(BankOp::DepositAll).collect(), timeout: 90 });
+            Plan::Act(v)
+        }
         Do::DropAll { objs } => {
             // exec's Drop keeps a list: everything we hold that isn't one of `objs`
             let mut keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !objs.contains(o)).collect();
@@ -844,6 +865,12 @@ pub fn loc_stages(loc: u16) -> Vec<u16> {
         hunt::BANANA_TREE_FULL => (hunt::BANANA_TREE_FULL..=hunt::BANANA_TREE_FULL + 4).collect(),
         _ => vec![loc],
     }
+}
+
+/// Kept items the quest's own steps withdraw when they need them, so the keep-list fetch leaves them in the bank:
+/// Demon Slayer's bones (Do::MakeRoom banks them to free a key slot; the fetch withdrew them at once, qdemon3)
+fn fetched_by_spec(quest_id: &str) -> &'static [u16] {
+    match quest_id { "demon" => &[demon::BONES], _ => &[] }
 }
 
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
