@@ -499,6 +499,7 @@ fn coins_for(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str,
         None => {}
     }
     if coins >= need { return None; }
+    if !run.teleport { if let Some(v) = room_trip(w, crate::ids::COINS) { return Some(Plan::Act(v)); } }
     // an unseen bank (after a login) is looked in first: Action::Bank fails at once when it has none, and then it's seen
     if !w.bank_seen || w.bank.count(crate::ids::COINS) >= need - coins {
         let booth = bank::nearest(w);
@@ -804,6 +805,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         Do::Withdraw { obj, booth } => {
+            if !run.teleport { if let Some(v) = room_trip(w, obj) { return Plan::Act(v); } }
             // coins: the treasury tops us up (Tam, Ivo, Gus Steel ran dry on Prince Ali / Pirate's Treasure, 2026-11-18)
             if obj == crate::ids::COINS && w.bank_seen && w.bank.count(obj) == 0 { return Plan::NeedCoins; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
@@ -1117,11 +1119,33 @@ pub fn go_loc(run: &Run, w: &World, rt: &HashMap<String, Route>, loc: u16, at: (
 /// What to bank to make room for withdrawing `obj` into a full pack: the most numerous other obj held two or more of
 /// (never coins, never `obj`); None if every obj is held once (nothing obviously spare).
 pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
+    // junk first, even one piece: burnt meat, bones, cowhide (the cows' leftovers from a survival food run)
+    const JUNK: &[u16] = &[2146 /* burnt meat */, 526 /* bones */, 1739 /* cowhide */];
+    if let Some(o) = JUNK.iter().copied().find(|o| *o != obj && w.has(*o)) { return Some(o); }
     let mut counts: HashMap<u16, u32> = HashMap::new();
     for (o, _) in w.inv.slots.iter().flatten() {
         if *o != obj && *o != crate::ids::COINS && !NO_BANK.contains(o) { *counts.entry(*o).or_default() += 1; }
     }
     counts.into_iter().filter(|(_, n)| *n >= 2).max_by_key(|(o, n)| (*n, std::cmp::Reverse(*o))).map(|(o, _)| o)
+}
+
+/// A full pack and none of `obj` held (coins stack onto held coins): to the nearest bank and deposit what
+/// room_for_withdraw picks, before any withdraw or coin grant. Mae Steel's survival food run (cooking beef) filled her
+/// pack; the coin withdraw found an empty bank, the treasury refused ("no free slot for coins"), 6 STUCKs in a row
+/// (Prince Ali, Goblin Diplomacy stage 3, 2026-11-19). None: room already, or nothing obviously spare.
+pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
+    if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
+    let x = room_for_withdraw(w, obj)?;
+    let booth = bank::nearest(w);
+    let (px, pz, pl) = w.pos()?;
+    let goal = crate::webwalk::graph().and_then(|g| g.loc_goal(booth.0, 0, booth.1, booth.2).map(|goal| (g, goal)));
+    let mut v = match goal {
+        Some((g, goal)) if goal.reached(g, pl, px, pz) => vec![],
+        Some((_, goal)) => vec![Action::Travel(goal)],
+        None => vec![Action::Travel(crate::webwalk::render::Goal::near(0, booth.1 + 1, booth.2, 3))],
+    };
+    v.push(Action::BankOps { booth, ops: vec![BankOp::DepositAll(x)], timeout: 30 });
+    Some(v)
 }
 
 /// To a bank booth: Draynor as before (east of its booth, within 3); any other booth by its loc reach.
@@ -1285,6 +1309,24 @@ mod tests {
         for (x, z) in [(3225, 3294), (3226, 3294), (3225, 3295), (3225, 3293)] { println!("  from {x},{z}: {}  flags {:#x}", bucket.reached(g, 0, x, z), g.map.get(x, z, 0)); }
         println!("  3224,3294 flags {:#x}", g.map.get(3224, 3294, 0));
         assert!(!bucket.reached(g, 0, 3224, 3294), "the Steels' tile is across a wall");
+    }
+
+    #[test]
+    fn full_pack_makes_room_before_coins() {
+        // Mae Steel: 28/28 of cooked and burnt meat after a survival food run, no coins: the treasury refused "no free
+        // slot for coins" (2026-11-19). Room first, burnt meat before the food
+        let mut w = World::default();
+        w.me.pos = Some((3093, 3243, 0));
+        w.inv.slots = vec![Some((2142, 1)); 28];
+        w.inv.slots[5] = Some((2146, 1));
+        let v = room_trip(&w, crate::ids::COINS).expect("full pack, no coins: room first");
+        assert!(matches!(v.last(), Some(Action::BankOps { ops, .. }) if matches!(ops.as_slice(), [BankOp::DepositAll(2146)])));
+        // coins held: they stack, no room needed
+        w.inv.slots[0] = Some((crate::ids::COINS, 5));
+        assert!(room_trip(&w, crate::ids::COINS).is_none());
+        // a free slot: no trip
+        w.inv.slots[0] = None;
+        assert!(room_trip(&w, crate::ids::COINS).is_none());
     }
 
     #[test]

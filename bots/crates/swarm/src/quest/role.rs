@@ -247,6 +247,8 @@ fn bar_trip(name: &str, w: &World) -> Option<Vec<Action>> {
 /// to the treasury (the coin desk runs in the session once we stand there)
 fn coin_trip(name: &str, w: &World) -> Option<Vec<Action>> {
     let (x, z) = crate::fleet::treasury_spot()?;
+    // the desk can't pay into a full pack ("no free slot for coins", Mae Steel ×6, 2026-11-19): room first
+    if let Some(v) = super::room_trip(w, crate::ids::COINS) { return Some(v); }
     COIN_ASK.lock().unwrap().entry(name.to_string()).or_insert(QUEST_COINS);
     // anywhere inside the coin desk counts as there, as for fleet workers (fleet.rs at_treasury: radius 25). At "≤ 3" a
     // Steel nudged off the spot (the danger guard stepping away from a pickpocketed man, a random event) planned the
