@@ -389,7 +389,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         || swarm::farm::in_pen(&w); // farm mode: the Lumbridge pens (the Draynor bank is in the list above)
                     // the body ferry route (Edgeville bank ↔ ruins via Barbarian Village) is work too
                     let work = work || [(3086, 3459), (3071, 3423)].iter().any(|p| w.dist(p.0, p.1) <= 20);
-                    if job != Job::Crafter && !questing && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
+                    // the Buyer (supply.rs) waits at its desk for orders: never stranded (Flint was recycled at 3272,3166, 2026-11-18)
+                    if job != Job::Crafter && job != Job::Buyer && !questing && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         // a ferry carries a body talisman the duelists fought for: retiring it threw 12 of 39 away
                         // (2026-11-17). Re-plan instead.
                         if job == Job::BankFerry { sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning (ferries aren't retired)")); exec.set(vec![]); }
