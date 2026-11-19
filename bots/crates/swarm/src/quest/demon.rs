@@ -92,6 +92,11 @@ fn step(stage: usize, w: &World) -> Do {
             if !worn { return Do::Talk { npc: PRYSIN, at: AT_PRYSIN, choices: &[] }; } // lost it: Prysin's "need to kill" talk
             // the stone circle's dark wizards first: they attack anyone there (single combat: "I'm already under attack!"
             // on every click at Delrith) and five of them took qdemon3 from 35 to 0 in ~25 s, twice
+            // to the circle first as a step of its own: planned from afar, travel + attack went in one plan before any
+            // wizard was in view, and the attack on Delrith ran with five of them on us (qdemon3, run 9)
+            if w.dist(AT_DELRITH.1, AT_DELRITH.2) > WIZARD_R + 2 || w.pos().is_some_and(|p| p.2 != AT_DELRITH.0) {
+                return Do::Travel { at: AT_DELRITH, r: 4 };
+            }
             if let Some(wiz) = DARK_WIZARDS.iter().copied().find(|t| w.npcs.list.iter().any(|n| n.ntype == *t
                 && (n.x - AT_DELRITH.1).abs().max((n.z - AT_DELRITH.2).abs()) <= WIZARD_R)) {
                 return Do::Clear { npc: wiz, at: AT_DELRITH, r: WIZARD_R };
@@ -183,6 +188,21 @@ mod tests {
     }
 
     #[test]
+    fn delrith_after_the_circle_is_clear() {
+        let mut w = inv(&[]);
+        w.worn.slots = vec![None; 14];
+        w.worn.slots[3] = Some((SILVERLIGHT, 1));
+        w.me.pos = Some((3222, 3218, 0));
+        assert!(matches!(step(3, &w), Do::Travel { .. }), "walk to the circle as its own step");
+        w.me.pos = Some((3229, 3366, 0));
+        let wiz = rs_proto::npc::Npc { nid: 1, ntype: 174, x: 3226, z: 3364, anim: 0xffff, anim_n: 0, face: 0xffff };
+        w.npcs.list.push(wiz);
+        assert!(matches!(step(3, &w), Do::Clear { npc: 174, .. }), "the wizards first");
+        w.npcs.list.clear();
+        assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }));
+    }
+
+    #[test]
     fn traiborn_gets_only_the_bones_he_still_needs() {
         let Some(db) = super::super::db() else { return };
         let with_journal = |items: &[(u16, u32)], text: &str| {
@@ -224,6 +244,7 @@ mod tests {
         let mut w = World::default();
         w.worn.slots = vec![None; 14];
         w.worn.slots[3] = Some((SILVERLIGHT, 1));
+        w.me.pos = Some((AT_DELRITH.1, AT_DELRITH.2 - 2, 0)); // at the circle (far away: walk there first)
         assert!(matches!(step(3, &w), Do::Fight { npc: DELRITH, .. }));
         assert_eq!(step(4, &World::default()), Do::Done);
     }
