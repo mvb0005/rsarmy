@@ -179,7 +179,11 @@ fn step(stage: usize, w: &World) -> Do {
         5 if w.pos().is_some_and(|p| p.1 > AT_ALIDOOR.1) && keli_near_door(w) => {
             if !has(ROPE) { rope(w) } else { Do::UseOnNpcOnce { npc: KELI, obj: ROPE, at: AT_KELI, r: 2 } }
         }
-        5 => Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, at: AT_DOOR_NORTH, r: 0, done: Done::Msg("You unlock the door") },
+        // done on the unlock, or at once on the door's refusal while Keli is within 10 of it ("You'd better get rid of
+        // Lady Keli before trying to go through there."): the next plan sees her and ties her again. Waiting that out
+        // under the jail guards' hits took qbeer1 from 25 to 14 hp (2026-11-19)
+        5 => Do::UseOnLocAt { obj: KEY, loc: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, at: AT_DOOR_NORTH, r: 0,
+            done: Done::AnyMsg(&["You unlock the door", "get rid of Lady Keli"]) },
         6 if in_cell(w) => cell_out(),
         6 => talk(HASSAN, AT_HASSAN, &[]),
         _ => Do::Done,
