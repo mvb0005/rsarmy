@@ -311,7 +311,10 @@ fn dungeon(w: &World) -> Do {
             // fetches a new one first (Golrie's floor gives one to anyone not holding it, golrie.rs2; the chest and the
             // coffin re-issue the amulet and urn the same way). This used to return Done: the role logged "waterfall
             // COMPLETE" and marked it done with the quest still yellow (Ula Steel, over and over, 2026-11-19)
-            return pebble_and_tomb(w);
+            // tomb(), not pebble_and_tomb(): inside the tomb that one still says "pebble on the tombstone", so qkm1 climbed
+            // down and straight back up 23 times (live, 2026-11-19). tomb() searches the chest/coffin when in it and goes
+            // through the tombstone (pebble first) when not.
+            return tomb(w);
         }
         return into_waterfall(w);
     }
@@ -351,6 +354,9 @@ mod tests {
         let w = at(2548, 9566, 0, &[(COINS, 500), (GOLRIE_KEY, 1)]);
         assert!(keep_for(5, &w).contains(&GOLRIE_KEY));
         assert!(matches!(step(5, &w), Do::UseOnLocAt { loc: GOLRIE_GATE, .. }), "key held: on to Golrie's gate, not the crate again");
+        // in the tomb with the new pebble (just climbed down at 2554,9844): the chest, not back up to the tombstone
+        let w = at(2554, 9844, 0, &[(COINS, 500), (PEBBLE, 1)]);
+        assert!(matches!(step(5, &w), Do::OpLocOnce { loc: CHEST_SHUT, .. } | Do::OpLoc { loc: CHEST_OPEN, .. }), "{:?}", step(5, &w));
     }
 
     #[test]
