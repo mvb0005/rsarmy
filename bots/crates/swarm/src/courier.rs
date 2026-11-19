@@ -78,6 +78,10 @@ const STAFF_COINS: u32 = 2000;
 const ZAFF_RETRY: Duration = Duration::from_secs(900);
 static ZAFF_TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 const PID_FACE: u16 = 32768;
+/// courier → (npc, magic xp) of its last cast; (courier, npc) → when a cast on it gained nothing
+static TRIED: LazyLock<Mutex<HashMap<String, (u16, u32)>>> = LazyLock::new(Default::default);
+static SKIP: LazyLock<Mutex<HashMap<(String, u16), Instant>>> = LazyLock::new(Default::default);
+const SKIP_FOR: Duration = Duration::from_secs(30);
 
 /// casts per rune batch (user: never too many runes at once)
 pub const RUNE_BATCH: u32 = 100;
@@ -205,11 +209,13 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
             }
         }
     }
-    // the spell: the best one we hold runes for (partial batches left by a short shop go first), else the best one a
-    // shop can still sell a batch of
+    // the spell: the best one we hold runes for or a shop can still sell a batch of. Leftovers of a worse spell stay in
+    // the pack for when the shops run dry (Mira Tanner held 65 wind strikes, 5.5 xp, with wind blast at 25.5: 2026-11-19)
     let usable = SPELLS.iter().filter(|s| w.level(STAT_MAGIC) >= s.lvl);
-    let Some((sp, buy_at)) = usable.clone().find(|s| casts(w, &needs(s, staff)) > 0).map(|s| (s, None))
-        .or_else(|| usable.clone().find_map(|s| shop_for(w, &needs(s, staff)).map(|i| (s, Some(i))))) else {
+    let Some((sp, buy_at)) = usable.clone().find_map(|s| {
+        let need = needs(s, staff);
+        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(w, &need).map(|i| (s, Some(i))) }
+    }) else {
         note(m, w, "rune shops sold out: waiting for a restock", 0);
         return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
     };
@@ -238,10 +244,18 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
     let mine = w.pid.map(|p| p.wrapping_add(PID_FACE));
     let near = |n: &&rs_proto::npc::Npc, c: (i32, i32)| (n.x - c.0).abs().max((n.z - c.1).abs()) <= 8;
     let target = |n: &&rs_proto::npc::Npc| (n.ntype == NPC_CHICKEN && near(n, CHICKENS)) || (n.ntype == NPC_COW && near(n, COWS));
-    let pick = w.npcs.list.iter().filter(target).find(|n| Some(n.face) == mine)
-        .or_else(|| w.npcs.list.iter().filter(target).filter(|n| n.face == 0xffff || n.face < PID_FACE || Some(n.face) == mine)
+    // a cast that gained no xp failed (taken, or out of sight across the pen fence): skip that npc a while. Three
+    // couriers kept re-trying the same two (#457/#458 "taken or unreachable", 2026-11-19)
+    {
+        let mut tried = TRIED.lock().unwrap();
+        if let Some((nid, xp)) = tried.remove(&m.name) { if w.xp(STAT_MAGIC) == xp { SKIP.lock().unwrap().insert((m.name.clone(), nid), Instant::now()); } }
+    }
+    let skip = |n: &&rs_proto::npc::Npc| SKIP.lock().unwrap().get(&(m.name.clone(), n.nid)).is_some_and(|t| t.elapsed() < SKIP_FOR);
+    let pick = w.npcs.list.iter().filter(target).filter(|n| !skip(n)).find(|n| Some(n.face) == mine)
+        .or_else(|| w.npcs.list.iter().filter(target).filter(|n| !skip(n)).filter(|n| n.face == 0xffff || n.face < PID_FACE || Some(n.face) == mine)
             .min_by_key(|n| ((n.x - me.0).abs().max((n.z - me.1).abs()), n.nid)));
     let Some(c) = pick else { return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]) };
+    TRIED.lock().unwrap().insert(m.name.clone(), (c.nid, w.xp(STAT_MAGIC)));
     Some(vec![Action::CastOnNpc { spell: sp.com, nid: c.nid, until: Cond::CountBelow(sp.runes[0].0, w.inv.count(sp.runes[0].0)), timeout: 15 }])
 }
 
