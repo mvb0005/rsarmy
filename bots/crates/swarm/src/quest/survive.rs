@@ -28,7 +28,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::Do;
+use super::{Do, Done};
 use crate::net::Out;
 use crate::world::World;
 
@@ -96,6 +96,101 @@ pub fn supply(w: &World, n: &Need) -> Option<Do> {
     // nothing in the bank: beef from the cows (cooked once there's enough)
     if w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF }); }
     None
+}
+
+// ---------- the low-hp gate (every quest) ----------
+//
+// Ula Steel (Waterfall, 2026-11-18) fled "out of food at hp 2", and the very next plan sent her back into a fight (the
+// cows for food) at 2 hp. The gate runs on every quest's step: a step that fights, or any step on a stage that tanks
+// (`need`), starts only above a safe hp. Below it, in order: eat carried food (out of combat it's free), bank food,
+// rest when the deficit is small, else cows → beef → the range (a cow hits 1, so that fight's floor is low).
+// hp regenerates 1 per 100 ticks (stat.rs2 [timer,health_regen], settimer 100): resting 5 hp is 5 minutes, already about
+// what a cow run costs, so a larger deficit goes for food.
+
+/// the most hp worth resting back (1 per minute) instead of fetching food
+pub const REST_MAX: u8 = 5;
+/// max hit assumed for an npc missing from npc_combat.json
+const UNKNOWN_MAX: u32 = 4;
+
+/// The npc a step fights, if it does.
+fn fights(d: &Do) -> Option<u16> {
+    match *d {
+        Do::Kill { npc, .. } | Do::KillAny { npc, .. } | Do::Clear { npc, .. } | Do::Fight { npc, .. } => Some(npc),
+        _ => None,
+    }
+}
+
+/// The hp a step needs to start: a fight needs more than two of its target's max hits (one attacker expected; the
+/// tick-eater covers the rest when we carry food); any other step on a stage that tanks needs half our base hp.
+pub fn floor(w: &World, d: &Do, tanks: bool) -> Option<u8> {
+    if let Some(npc) = fights(d) {
+        let max = combat().get(&npc).map(|(m, _)| *m).unwrap_or(UNKNOWN_MAX);
+        return Some((2 * max + 1).min(u8::MAX as u32) as u8);
+    }
+    tanks.then(|| (w.base_level(3) / 2).max(1))
+}
+
+/// Replace a step that would start below its safe hp with what gets the hp back (None = go ahead). `reserved`: the
+/// quest's own items (keep_items), never eaten or cooked here (Druidic Ritual's raw beef, Witch's Potion's cooked meat).
+pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<Do> {
+    let hp = w.level(3);
+    if hp == 0 { return None; } // stats not sent yet
+    let need_hp = floor(w, d, surv.is_some())?;
+    // a floor above our full hp (a fight we can never start safely): food is the only way; the tick-eater covers it
+    let target = need_hp.min(w.base_level(3));
+    if hp >= target { return None; }
+    // 1. carried food: eat one piece (out of combat: no cost)
+    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.has(*o) && !reserved.contains(o)) {
+        return Some(Do::OpHeld { obj: *o, at: None, r: 0, done: Done::HpAtLeast(hp + 1) });
+    }
+    let pocket = surv.is_some_and(|n| (n.pocket)(w));
+    // resting under attack is no rest: away first (the quest's safe spot when near, else the nearest bank)
+    let rest = |to: u8| if attackers(w).is_empty() {
+        Do::Wait { done: Done::HpAtLeast(to), timeout: to.saturating_sub(hp) as u64 * 60 + 30 }
+    } else {
+        Do::Travel { at: refuge(w, surv.map(|n| n.safe)), r: 3 }
+    };
+    if pocket { return Some(rest(target)); }
+    // 2. food in the bank (one trip; the next think eats it)
+    if w.bank_seen {
+        if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::Withdraw { obj: *o, booth: BOOTH }); }
+        // raw meat (not the quest's own): cooked on the range, then eaten
+        if let Some((r, _)) = RAW.iter().find(|(r, _)| w.has(*r) && !reserved.contains(r)) {
+            return Some(Do::UseOnLocAll { loc: RANGE, at: AT_RANGE, stand: STAND_RANGE, obj: *r });
+        }
+    } else {
+        return Some(Do::Withdraw { obj: FOOD[0].0, booth: BOOTH });
+    }
+    // 3. a small deficit: rest
+    if target - hp <= REST_MAX { return Some(rest(target)); }
+    // 4. cows (only if even that fight is safe; else rest first), enough beef for the deficit (3 hp each)
+    let n = Need { food: ((target - hp) as u32).div_ceil(3).min(10), safe: (0, AT_COWS.1, AT_COWS.2), pocket: |_| false };
+    match supply(w, &n) {
+        // the cows themselves need a little hp: rest only up to their floor (2 minutes at 1 hp, not 18)
+        Some(s) => match floor(w, &s, false) { Some(f) if hp < f => Some(rest(f)), _ => Some(s) },
+        None => Some(rest(target)),
+    }
+}
+
+/// Somewhere to flee to: the stage's safe spot when it's near, else the nearest bank (walking 500 tiles across the
+/// map at 2 hp to the Waterfall's spot from the Falador cows was its own danger: Ula Steel, 2026-11-18).
+pub fn refuge(w: &World, safe: Option<(u8, i32, i32)>) -> (u8, i32, i32) {
+    const NEAR: i32 = 40;
+    const BANKS: &[(i32, i32)] = &[(3222, 3218) /* Lumbridge castle */, (3092, 3245) /* Draynor */, (2946, 3368) /* Falador W */,
+        (3013, 3355) /* Falador E */, (3185, 3436) /* Varrock W */, (3253, 3420) /* Varrock E */, (3269, 3167) /* Al Kharid */,
+        (3094, 3492) /* Edgeville */, (2957, 3214) /* Rimmington */, (2809, 3440) /* Catherby */, (2725, 3491) /* Seers */,
+        (2655, 3283) /* Ardougne */];
+    let nearest = |x: i32, z: i32| -> (u8, i32, i32) {
+        let (bx, bz) = BANKS.iter().copied().min_by_key(|(bx, bz)| (bx - x).abs().max((bz - z).abs())).unwrap();
+        (0, bx, bz)
+    };
+    let Some((x, z, l)) = w.pos() else { return safe.unwrap_or((0, 3222, 3218)) };
+    let Some(safe) = safe else { return nearest(x, z) };
+    if l == safe.0 && w.dist(safe.1, safe.2) <= NEAR { return safe; }
+    if z >= 6400 || l != 0 { return safe; } // underground / upstairs: the quest's own way out
+    let b = nearest(x, z);
+    let d = |p: (u8, i32, i32)| (p.1 - x).abs().max((p.2 - z).abs());
+    if d(b) < d(safe) { b } else { safe }
 }
 
 /// Per-bot eating state (frames are ticks: w.frames counts PLAYER_INFO).
@@ -186,6 +281,39 @@ mod tests {
         let id = pk.as_deref().and_then(|s| s.lines().find_map(|l| l.strip_suffix("=firegiant").and_then(|k| k.parse::<u16>().ok())));
         if let Some(id) = id { assert_eq!(combat().get(&id), Some(&(11, 5))); }
         assert!(combat().len() > 400);
+    }
+
+    #[test]
+    fn low_hp_gate() {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((3027, 3307, 0));
+        w.bank_seen = true;
+        w.stats.insert(3, (30500, 2)); // base 38, at 2 hp (Ula Steel)
+        let cows = Do::Kill { npc: COW, at: AT_COWS, drop: RAW_BEEF };
+        assert_eq!(floor(&w, &cows, false), Some(3), "a cow hits 1: start above 2");
+        assert!(matches!(gate(&w, &cows, None, &[]), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "2 hp, no food: rest a minute");
+        w.stats.insert(3, (30500, 3));
+        assert!(gate(&w, &cows, None, &[]).is_none(), "3 hp: the cows are safe");
+        // a stage that tanks: half of base hp; carried food is eaten first, bank food next, then the cows
+        let n = need("waterfall", 5).unwrap();
+        let walk = Do::Travel { at: (0, 2527, 3413), r: 3 };
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Kill { npc: COW, .. })), "16 short: beef, not 16 minutes of rest");
+        w.stats.insert(3, (30500, 1));
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Wait { done: Done::HpAtLeast(3), .. })), "1 hp: rest to the cows' floor only");
+        w.stats.insert(3, (30500, 3));
+        w.bank.slots = vec![Some((333, 5))];
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::Withdraw { obj: 333, .. })), "trout in the bank");
+        w.inv.slots[0] = Some((333, 1));
+        assert!(matches!(gate(&w, &walk, Some(&n), &[]), Some(Do::OpHeld { obj: 333, .. })), "carried: eat");
+        assert!(!matches!(gate(&w, &walk, Some(&n), &[333]), Some(Do::OpHeld { .. })), "the quest's own food is not eaten");
+        w.stats.insert(3, (30500, 19));
+        assert!(gate(&w, &walk, Some(&n), &[]).is_none(), "half of base: go");
+        assert!(gate(&w, &walk, None, &[]).is_none(), "no tanking stage, no fight: never gated");
+        // the flee goes to the nearest bank when the stage's spot is across the map
+        assert_eq!(refuge(&w, Some((0, 2527, 3413))), (0, 3013, 3355));
+        w.me.pos = Some((2530, 3410, 0));
+        assert_eq!(refuge(&w, Some((0, 2527, 3413))), (0, 2527, 3413));
     }
 
     #[test]

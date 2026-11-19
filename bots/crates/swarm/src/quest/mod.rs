@@ -242,10 +242,12 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// a chat opens (a search that talks: `~chatplayer`): `Do::Locs` then clicks it through
     Chat,
     /// this main interface opens (added for hunt: the pirate message scroll, 1136)
-    MainIf(u16) }
+    MainIf(u16),
+    /// hitpoints back to at least this (quest::survive's gate)
+    HpAtLeast(u8) }
 impl Done {
     pub fn cond(self) -> Cond {
-        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i) }
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n) }
     }
 }
 
@@ -429,10 +431,14 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // survival (quest::survive): a stage that tanks monsters gets its food first
     let surv = survive::need(run.quest.id, stage);
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
-    run.last = Some(d.clone());
+    // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
+    // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
     let base = if run.quest.id == "waterfall" { waterfall::keep(stage) } else { keep_items(run.quest.id) };
-    let keep: Vec<u16> = base.iter().copied().chain(surv.iter().flat_map(|_| survive::keep())).collect();
+    let d = survive::gate(w, &d, surv.as_ref(), base).unwrap_or(d);
+    run.last = Some(d.clone());
+    // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight
+    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).collect();
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
         // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left

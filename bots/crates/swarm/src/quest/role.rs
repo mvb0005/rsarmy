@@ -403,14 +403,16 @@ pub fn survival(name: &str) -> Option<super::survive::Need> {
 static EATERS: LazyLock<Mutex<HashMap<String, super::survive::Eater>>> = LazyLock::new(Default::default);
 
 /// Every frame for a questing Steel: tick-eat on a stage that tanks monsters. Out of food under attack → the current
-/// action is dropped, the bot travels to the stage's safe spot, and it counts as a failed action (not a death).
+/// action is dropped and the bot travels to safety (survive::refuge); not a failed action: the gate heals it first.
 pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut crate::exec::Exec) {
     let Some(n) = survival(name) else { return };
     let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
     if let super::survive::Tick::Flee(why) = r {
         log(format!("{name}: QUEST SURVIVAL flee: {why}"));
-        exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(n.safe.0, n.safe.1, n.safe.2, 3))]);
-        failed(name, &format!("survival: {why}"));
+        // the stage's safe spot when near, else the nearest bank (survive::refuge). Not a failed action: the next plan
+        // eats, banks for food or rests (survive::gate) and the fight resumes; the stage timer still bounds a loop
+        let (l, x, z) = super::survive::refuge(w, Some(n.safe));
+        exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(l, x, z, 3))]);
     }
 }
 
