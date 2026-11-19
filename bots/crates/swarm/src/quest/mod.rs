@@ -609,7 +609,9 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // no bank trips from inside a pocket with no walking way out (Hudon's island, the rock, the ledge, the waterfall
     // dungeon, Golrie's room, Glarial's tomb): Sol Steel on the island tried to fetch a banked quest item from Draynor,
     // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
-    let pocket = waterfall::in_pocket(w);
+    // + Prince Ali's cell (its door opens only from inside, prince::cell_out): after the rescue qbeer1 tried to bank food
+    // from there, "no path … (18 tiles searched)" (2026-11-19)
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -1139,6 +1141,8 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 /// (Prince Ali, Goblin Diplomacy stage 3, 2026-11-19). None: room already, or nothing obviously spare.
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
+    // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
+    if waterfall::in_pocket(w) || prince::in_cell(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;
