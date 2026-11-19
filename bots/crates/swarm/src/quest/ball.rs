@@ -1,0 +1,348 @@
+//! Witch's House (questlist:ball). Content: quest_ball (quest_ball.rs2, witch.rs2, witches_experiement.rs2,
+//! witches_diary.rs2) + area_taverly boy.rs2.
+//!
+//! The boy north of Taverley → the key under the potted plant → the front door → the cellar (the shock gate needs
+//! leather gloves worn) → the magnet in the cupboard → cheese in the porch's mouse hole, the magnet on the mouse → the
+//! back door opens → (the diary upstairs: read now, the witch's catch no longer resets the quest) → the garden (Nora T.
+//! Hagg patrols z 3463 between x 2904 and 2930 and catches anyone within 3 tiles in line of sight: teleported out, the
+//! shed key and the ball taken) → the shed key in the fountain → the shed → the shapeshifter's four forms (levels 19, 30,
+//! 42, 53; max hits 2-5) → the ball → back through the house → the boy.
+//!
+//! The house, its cellar and the garden are pockets behind quest-locked doors: web walking routes inside each, and the
+//! doors, the ladder and the gate are explicit steps here.
+use super::{Do, Done, LocOp, Quest};
+use crate::world::World;
+
+pub const QUEST: Quest = Quest { id: "ball", step };
+
+pub const BOY: u16 = 895;
+pub const WITCH: u16 = 896;
+/// the shapeshifter's forms: glob, spider, bear, wolf (each one's death spawns the next)
+pub const SHAPES: [u16; 4] = [897, 898, 899, 900];
+pub const MOUSE: u16 = 901;
+
+pub const BALL: u16 = 2407;
+pub const DIARY: u16 = 2408;
+pub const DOORKEY: u16 = 2409;
+pub const MAGNET: u16 = 2410;
+pub const SHEDKEY: u16 = 2411;
+pub const CHEESE: u16 = 1985;
+pub const GLOVES: u16 = 1059;
+
+const POT: u16 = 2867;
+const FRONT_DOOR: u16 = 2861;
+const CELLAR_DOWN: u16 = 1754;
+const CELLAR_UP: u16 = 1755;
+/// the shock gate's right leaf (2902,9873); bare hands get a shock and stay put
+const GATE: u16 = 2866;
+const CUPBOARD_SHUT: u16 = 2868;
+const CUPBOARD_OPEN: u16 = 2869;
+const MOUSE_HOLE: u16 = 2870;
+const BACK_DOOR: u16 = 2862;
+const FOUNTAIN: u16 = 2864;
+const SHED_DOOR: u16 = 2863;
+
+pub const AT_BOY: (u8, i32, i32) = (0, 2928, 3456);
+const AT_POT: (u8, i32, i32) = (0, 2900, 3474);
+/// outside the front door (the door is in the house's west wall at 2901,3473)
+const OUT_FRONT: (u8, i32, i32) = (0, 2900, 3473);
+const IN_FRONT: (i32, i32) = (2901, 3473);
+/// the porch with the mouse hole (inzone 0_45_54_21_10..23_11) and the back door south of it
+const PORCH: (u8, i32, i32) = (0, 2902, 3466);
+const OUT_BACK: (i32, i32) = (2901, 3465);
+const AT_FOUNTAIN: (u8, i32, i32) = (0, 2909, 3470);
+/// outside the shed door (2934,3463); inside is east of it
+const OUT_SHED: (u8, i32, i32) = (0, 2933, 3463);
+const IN_SHED: (i32, i32) = (2935, 3463);
+const AT_BALL: (u8, i32, i32) = (0, 2935, 3460);
+/// Thessalia's clothes shop sells leather gloves (varrock.inv clotheshop stock3 → slot 2); Wydin sells cheese (stock9)
+const GLOVES_SLOT: usize = 2;
+const CHEESE_SLOT: usize = 8;
+
+/// Items this quest keeps through the bank rule.
+pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY];
+
+fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
+    w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
+}
+/// inside the house: the rooms, the porch, upstairs
+pub fn in_house(w: &World) -> bool {
+    within(w, 0, 2901, 2907, 3468, 3477) || within(w, 0, 2901, 2903, 3466, 3467) || within(w, 1, 2899, 2908, 3465, 3477)
+}
+pub fn in_cellar(w: &World) -> bool { within(w, 0, 2890, 2915, 9865, 9885) }
+/// the cellar west of the shock gate (the cupboard side)
+fn past_gate(w: &World) -> bool { within(w, 0, 2890, 2902, 9865, 9885) }
+pub fn in_shed(w: &World) -> bool { within(w, 0, 2935, 2939, 3459, 3467) }
+pub fn in_garden(w: &World) -> bool {
+    !in_house(w) && (within(w, 0, 2901, 2933, 3460, 3467) || within(w, 0, 2908, 2912, 3466, 3475))
+}
+/// anywhere behind the locked doors: no supply trips from here (quest::survive Need.pocket)
+pub fn in_property(w: &World) -> bool { in_house(w) || in_cellar(w) || in_garden(w) || in_shed(w) }
+
+/// Read the diary this session: its pages' text stays in the client's text components (relog: read again, harmless)
+fn diary_read(w: &World) -> bool { w.texts.values().any(|t| t.contains("Pentember")) }
+
+/// The garden is a hedge maze with three lanes: Nora T. Hagg's corridor (she patrols z 3463 between x 2904 and 2930), a
+/// south lane (z 3460) behind the hedge row z 3461, an upper lane (z 3466) behind the row z 3465. She catches anyone
+/// within 3 tiles she can see (witch.rs2: huntall radius 3 + lineofsight, but a hedge right between the rows hides us),
+/// so a lane tile is exposed only at a gap in its hedge row. Trips hop from cover to cover, and a hop goes only while
+/// every exposed tile on it is clear of her by the hop's own duration (she walks a tile a tick, we run two).
+/// south lane: the hedge row z 3461 covers these x (the map's hedge locs)
+const COVER_SOUTH: &[i32] = &[2902, 2903, 2907, 2908, 2909, 2915, 2916, 2917, 2923, 2924, 2925, 2929, 2930, 2931, 2932];
+/// upper lane: the hedge row z 3465 covers these x
+const COVER_NORTH: &[i32] = &[2902, 2903, 2904, 2905, 2906, 2907, 2908, 2909, 2911, 2912, 2913, 2914, 2919, 2920, 2921, 2926, 2927, 2928, 2932];
+/// back door → down the lane west of the hedges → the south lane east → the strip outside the shed door
+const LANE_SOUTH: &[(i32, i32)] = &[(2901, 3465), (2901, 3464), (2901, 3462), (2901, 3460), (2903, 3460), (2908, 3460),
+    (2916, 3460), (2924, 3460), (2931, 3460), (2933, 3460), (2933, 3463)];
+/// outside the shed door → the upper lane west → the fountain's lawn
+const LANE_NORTH: &[(i32, i32)] = &[(2933, 3463), (2933, 3466), (2927, 3466), (2920, 3466), (2913, 3466), (2912, 3467), (2910, 3469)];
+
+fn exposed(x: i32, z: i32) -> bool {
+    if z <= 3460 { return !COVER_SOUTH.contains(&x); }
+    if z == 3466 { return !COVER_NORTH.contains(&x); }
+    z < 3466 // the corridor, the west lane, the strip; the lawn (z ≥ 3467) is out of her reach
+}
+/// every exposed tile from `from` to `to` (a straight hop) clear of the witch by 3 + the hop's ticks + slack
+fn hop_clear(w: &World, from: (i32, i32), to: (i32, i32)) -> bool {
+    let len = (to.0 - from.0).abs().max((to.1 - from.1).abs());
+    let margin = 3 + (len + 1) / 2 + 3;
+    let witches: Vec<(i32, i32)> = w.npcs.list.iter().filter(|n| n.ntype == WITCH).map(|n| (n.x, n.z)).collect();
+    (0..=len).all(|i| {
+        let t = if len == 0 { to } else { (from.0 + (to.0 - from.0) * i / len, from.1 + (to.1 - from.1) * i / len) };
+        !exposed(t.0, t.1) || witches.iter().all(|wt| (wt.0 - t.0).abs().max((wt.1 - t.1).abs()) > margin)
+    })
+}
+/// the witch far from one tile we'll stand on (the shed door's strip, the back door)
+fn witch_clear(w: &World, at: (i32, i32)) -> bool { hop_clear(w, at, at) }
+/// behind cover, a moment (a timed-out wait isn't a failure)
+fn wait_witch() -> Do { Do::Wait { done: Done::NpcGone(WITCH, 2917, 3463, 40), timeout: 2 } }
+/// the next hop along `path` toward its end (reversed: toward its start), or None once at the end
+fn path_step(w: &World, path: &[(i32, i32)], reverse: bool) -> Option<Do> {
+    let (x, z, _) = w.pos()?;
+    let pts: Vec<(i32, i32)> = if reverse { path.iter().rev().copied().collect() } else { path.to_vec() };
+    let d = |p: (i32, i32)| (p.0 - x).abs().max((p.1 - z).abs());
+    let here = (0..pts.len()).min_by_key(|i| (d(pts[*i]), usize::MAX - *i))?;
+    let next = if d(pts[here]) == 0 { here + 1 } else { here };
+    let to = *pts.get(next)?;
+    Some(if hop_clear(w, (x, z), to) { Do::Travel { at: (0, to.0, to.1), r: 0 } } else { wait_witch() })
+}
+/// the garden trips
+fn to_shed(w: &World) -> Option<Do> {
+    // from the lawn side: the upper lane back east; from the back door side: the south lane
+    if w.pos().is_some_and(|p| p.1 >= 3466 || (p.0 >= 2908 && p.1 >= 3465)) { path_step(w, LANE_NORTH, true) } else { path_step(w, LANE_SOUTH, false) }
+}
+fn to_fountain(w: &World) -> Option<Do> {
+    if w.pos().is_some_and(|p| p.0 == 2933 || p.1 >= 3466) { path_step(w, LANE_NORTH, false) } else { path_step(w, LANE_SOUTH, false) }
+}
+fn to_back_door(w: &World) -> Option<Do> {
+    if w.pos().is_some_and(|p| p.1 >= 3466 && p.0 >= 2908) { return path_step(w, LANE_NORTH, true); }
+    path_step(w, LANE_SOUTH, true)
+}
+
+fn enter_house(w: &World) -> Do {
+    if !w.has(DOORKEY) { return Do::OpLoc { loc: POT, op: 1, at: AT_POT, gets: None }; }
+    Do::OpLocLand { loc: FRONT_DOOR, op: 1, x: 2901, z: 3473, at: OUT_FRONT, land: IN_FRONT }
+}
+fn leave_house() -> Do { Do::OpLocLand { loc: FRONT_DOOR, op: 1, x: 2901, z: 3473, at: (0, IN_FRONT.0, IN_FRONT.1), land: (OUT_FRONT.1, OUT_FRONT.2) } }
+fn cellar_down() -> Do {
+    Do::Locs { at: (0, 2906, 3476), r: 0, steps: &[LocOp { loc: CELLAR_DOWN, x: 2907, z: 3476, op: 1, done: Done::Near(2907, 9876, 4) }] }
+}
+fn cellar_up() -> Do {
+    Do::Locs { at: (0, 2907, 9877), r: 1, steps: &[LocOp { loc: CELLAR_UP, x: 2907, z: 9876, op: 1, done: Done::Near(2907, 3475, 3) }] }
+}
+/// through the shock gate either way (gloves worn), done on the far side
+fn through_gate(w: &World) -> Do {
+    if past_gate(w) {
+        Do::Locs { at: (0, 2902, 9873), r: 0, steps: &[LocOp { loc: GATE, x: 2902, z: 9873, op: 1, done: Done::Near(2904, 9873, 1) }] }
+    } else {
+        Do::Locs { at: (0, 2903, 9873), r: 0, steps: &[LocOp { loc: GATE, x: 2902, z: 9873, op: 1, done: Done::Near(2901, 9873, 1) }] }
+    }
+}
+/// down the stairs: web walking knows them (the trip up for the diary was its own), the top's op1 alone didn't move us
+fn upstairs_down() -> Do { Do::Travel { at: (0, 2904, 3471), r: 2 } }
+/// out of the porch into the garden, or back in
+fn back_door_out(w: &World) -> Do {
+    if !witch_clear(w, OUT_BACK) { return wait_witch(); }
+    Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2901, z: 3465, at: (0, 2901, 3466), land: OUT_BACK }
+}
+fn back_door_in() -> Do { Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2901, z: 3465, at: (0, OUT_BACK.0, OUT_BACK.1), land: (2901, 3466) } }
+
+/// The way out of the house or the cellar for a Steel on any other quest (quest::role): the front door always lets us
+/// leave, the ladder always climbs. The garden and the shed only open by quest stage.
+pub fn escape(w: &World) -> Option<Do> {
+    if in_cellar(w) { return Some(if past_gate(w) { through_gate(w) } else { cellar_up() }); }
+    if w.pos().is_some_and(|p| p.2 == 1) && in_house(w) { return Some(upstairs_down()); }
+    if in_house(w) { return Some(leave_house()); }
+    None
+}
+pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    use crate::exec::Action;
+    Some(match escape(w)? {
+        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
+        Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
+        // the front door from inside: one op, done outside
+        Do::OpLocLand { loc, op, x, z, land, .. } => vec![Action::OpLoc { op, id: loc, x, z, until: crate::exec::Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 }],
+        _ => return None,
+    })
+}
+
+/// Stages (quests.json): 0 not started, 1 started, 2 found the magnet, 3 back door unlocked (varp 3, or 5 once the diary
+/// is read), 4 the shapeshifter dead, 5 complete.
+fn step(stage: usize, w: &World) -> Do {
+    let gloves_on = w.worn.count(GLOVES) > 0;
+    match stage {
+        0 => Do::Talk { npc: BOY, at: AT_BOY, choices: &["What's the matter?", "Ok, I'll see what I can do."] },
+        1 | 2 => {
+            // supplies first, from outside: leather gloves (worn for the gate), cheese for the mouse
+            if !in_property(w) {
+                if !gloves_on {
+                    if w.has(GLOVES) { return Do::Wear { obj: GLOVES }; }
+                    return Do::Buy { npc: super::hunt::THESSALIA, at: super::hunt::AT_THESSALIA, obj: GLOVES, slot: GLOVES_SLOT };
+                }
+                if !w.has(CHEESE) { return Do::BuyN { npc: super::hunt::WYDIN, at: super::hunt::AT_WYDIN, obj: CHEESE, slot: CHEESE_SLOT, n: 2 }; }
+                return enter_house(w);
+            }
+            if in_garden(w) || in_shed(w) { return back_door_in(); }
+            if stage == 1 {
+                if !gloves_on {
+                    if w.has(GLOVES) { return Do::Wear { obj: GLOVES }; }
+                    return escape(w).unwrap_or_else(leave_house);
+                }
+                if in_cellar(w) {
+                    if !past_gate(w) { return through_gate(w); }
+                    // the shut cupboard's op1 swaps it for the open one (500 ticks, no message); the open one's op1 gives
+                    // the magnet. Another bot may have left it open.
+                    if w.loc_changed(2898, 9873) == Some(CUPBOARD_OPEN) {
+                        return Do::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: (0, 2898, 9873), gets: None };
+                    }
+                    return Do::OpLocOnce { loc: CUPBOARD_SHUT, op: 1, at: (0, 2898, 9873), timeout: 3 };
+                }
+                if w.pos().is_some_and(|p| p.2 == 1) { return upstairs_down(); }
+                return cellar_down();
+            }
+            // stage 2: the magnet onto the mouse, which the cheese lures out of the porch's hole
+            if in_cellar(w) { return if past_gate(w) { through_gate(w) } else { cellar_up() }; }
+            if w.pos().is_some_and(|p| p.2 == 1) { return upstairs_down(); }
+            if !w.has(MAGNET) {
+                // lost (banked by another quest's rule, or a relog): the cupboard again
+                return cellar_down();
+            }
+            if !w.has(CHEESE) { return leave_house(); }
+            if w.npcs.list.iter().any(|n| n.ntype == MOUSE && (n.x - 2903).abs() <= 2 && (n.z - 3466).abs() <= 2) {
+                return Do::UseOnNpcOnce { npc: MOUSE, obj: MAGNET, at: PORCH, r: 2 };
+            }
+            Do::UseOnLocAt { obj: CHEESE, loc: MOUSE_HOLE, x: 2903, z: 3466, at: PORCH, r: 0, done: Done::Chat }
+        }
+        3 => {
+            if !in_property(w) { return enter_house(w); }
+            if in_cellar(w) { return if past_gate(w) { through_gate(w) } else { cellar_up() }; }
+            if in_house(w) {
+                // the diary first: read after the door unlocks, the witch's catch no longer resets the quest
+                if !diary_read(w) {
+                    if !w.has(DIARY) { return Do::TakeAt { obj: DIARY, at: (1, 2900, 3473) }; }
+                    return Do::OpHeld { obj: DIARY, at: None, r: 0, done: Done::MainIf(837) };
+                }
+                if w.pos().is_some_and(|p| p.2 == 1) { return upstairs_down(); }
+                return if w.dist(PORCH.1, PORCH.2) > 1 { Do::Travel { at: PORCH, r: 0 } } else { back_door_out(w) };
+            }
+            if in_shed(w) {
+                if let Some(t) = SHAPES.iter().find(|t| w.npcs.list.iter().any(|n| n.ntype == **t)) {
+                    return Do::Clear { npc: *t, at: (0, 2936, 3463), r: 8 };
+                }
+                // no shapeshifter yet: reaching for the ball calls it
+                return Do::TakeAt { obj: BALL, at: AT_BALL };
+            }
+            // the garden
+            if !w.has(SHEDKEY) {
+                if w.dist(AT_FOUNTAIN.1, AT_FOUNTAIN.2) > 2 { if let Some(d) = to_fountain(w) { return d; } }
+                return Do::OpLoc { loc: FOUNTAIN, op: 2, at: AT_FOUNTAIN, gets: None };
+            }
+            if w.dist(OUT_SHED.1, OUT_SHED.2) > 0 { if let Some(d) = to_shed(w) { return d; } }
+            if !witch_clear(w, (OUT_SHED.1, OUT_SHED.2)) { return wait_witch(); }
+            Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, x: 2934, z: 3463, at: OUT_SHED, r: 0, done: Done::Near(IN_SHED.0, IN_SHED.1, 1) }
+        }
+        4 => {
+            let has_ball = w.has(BALL);
+            if in_shed(w) {
+                if !has_ball { return Do::TakeAt { obj: BALL, at: AT_BALL }; }
+                return Do::Locs { at: (0, IN_SHED.0, IN_SHED.1), r: 0, steps: &[LocOp { loc: SHED_DOOR, x: 2934, z: 3463, op: 1, done: Done::Near(OUT_SHED.1, OUT_SHED.2, 0) }] };
+            }
+            if in_garden(w) {
+                if !has_ball {
+                    if w.dist(OUT_SHED.1, OUT_SHED.2) > 0 { if let Some(d) = to_shed(w) { return d; } }
+                    return Do::OpLocLand { loc: SHED_DOOR, op: 1, x: 2934, z: 3463, at: OUT_SHED, land: IN_SHED };
+                }
+                if w.dist(OUT_BACK.0, OUT_BACK.1) > 0 { if let Some(d) = to_back_door(w) { return d; } }
+                return back_door_in();
+            }
+            if in_cellar(w) { return if past_gate(w) { through_gate(w) } else { cellar_up() }; }
+            if in_house(w) {
+                if w.pos().is_some_and(|p| p.2 == 1) { return upstairs_down(); }
+                if has_ball { return leave_house(); }
+                return if w.dist(PORCH.1, PORCH.2) > 1 { Do::Travel { at: PORCH, r: 0 } } else { back_door_out(w) };
+            }
+            if has_ball { return Do::Talk { npc: BOY, at: AT_BOY, choices: &[] }; }
+            enter_house(w)
+        }
+        _ => Do::Done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: i32, z: i32, l: u8) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((x, z, l));
+        w
+    }
+
+    #[test]
+    fn zones() {
+        assert!(in_house(&at(2904, 3472, 0)) && in_house(&at(2902, 3466, 0)) && in_house(&at(2900, 3473, 1)));
+        assert!(!in_property(&at(2900, 3473, 0)), "outside the front door");
+        assert!(in_cellar(&at(2907, 9877, 0)) && past_gate(&at(2898, 9873, 0)) && !past_gate(&at(2903, 9873, 0)));
+        assert!(in_garden(&at(2901, 3464, 0)) && in_garden(&at(2910, 3470, 0)) && in_garden(&at(2933, 3463, 0)));
+        assert!(in_shed(&at(2935, 3463, 0)) && !in_garden(&at(2935, 3463, 0)));
+    }
+
+    #[test]
+    fn stage_one_gathers_outside_first() {
+        let w = at(3220, 3218, 0);
+        assert!(matches!(step(1, &w), Do::Buy { obj: GLOVES, .. }), "gloves first");
+        let mut w = at(3220, 3218, 0);
+        w.worn.slots = vec![None; 14];
+        w.worn.slots[9] = Some((GLOVES, 1));
+        assert!(matches!(step(1, &w), Do::BuyN { obj: CHEESE, .. }));
+        w.inv.slots[0] = Some((CHEESE, 1));
+        assert!(matches!(step(1, &w), Do::OpLoc { loc: POT, .. }), "then the key under the pot");
+        w.inv.slots[1] = Some((DOORKEY, 1));
+        assert!(matches!(step(1, &w), Do::OpLocLand { loc: FRONT_DOOR, .. }));
+    }
+
+    #[test]
+    fn garden_hops_wait_for_the_witch() {
+        let witch = |x: i32, z: i32| rs_proto::npc::Npc { nid: 1, ntype: WITCH, x, z, anim: 0xffff, anim_n: 0, face: 0xffff };
+        // on the south lane at cover (2908,3460); the next hop to (2916,3460) crosses the gap 2910-2914
+        let mut w = at(2908, 3460, 0);
+        w.npcs.list.push(witch(2912, 3463));
+        assert!(matches!(to_shed(&w), Some(Do::Wait { .. })), "she's right over the gap: wait behind the hedge");
+        w.npcs.list[0].x = 2928;
+        assert!(matches!(to_shed(&w), Some(Do::Travel { at: (0, 2916, 3460), .. })), "she's far east: hop");
+        // a hop along cover only is never held
+        let mut w = at(2915, 3460, 0);
+        w.npcs.list.push(witch(2916, 3463));
+        assert!(matches!(path_step(&w, &[(2915, 3460), (2917, 3460)], false), Some(Do::Travel { .. })));
+        // the lawn is out of her reach; the trip to the fountain ends there
+        let w = at(2910, 3469, 0);
+        assert!(to_fountain(&w).is_none());
+    }
+
+    #[test]
+    fn spec_is_registered() {
+        assert!(super::super::quest("ball").is_some());
+        assert!(super::super::role::ORDER.contains(&"ball"));
+    }
+}

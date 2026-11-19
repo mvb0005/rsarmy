@@ -289,11 +289,13 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     NpcGone(u16, i32, i32, i32),
     /// any of these messages (added for prince: the cell door's "You unlock the door" or its refusal while Keli is
     /// near, which used to wait out the whole timeout under the jail guards' hits)
-    AnyMsg(&'static [&'static str]) }
+    AnyMsg(&'static [&'static str]),
+    /// standing on this level (added for ball: stairs down, where Near alone already holds upstairs)
+    Level(u8) }
 impl Done {
     pub fn cond(self) -> Cond {
         match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r),
-            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()) }
+            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()), Done::Level(l) => Cond::Level(l) }
     }
 }
 
@@ -333,6 +335,7 @@ pub mod squire;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
+pub mod ball;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -352,6 +355,7 @@ pub const QUESTS: &[Quest] = &[
     fortress::QUEST,
     waterfall::QUEST,
     drunkmonk::QUEST,
+    ball::QUEST,
     squire::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> { QUESTS.iter().find(|q| q.id == id) }
@@ -1052,6 +1056,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "demon" => demon::KEEP,
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
+        "ball" => ball::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],

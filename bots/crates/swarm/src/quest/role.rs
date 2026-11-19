@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "ball"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -339,6 +339,9 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     // the same for the Waterfall Quest's pockets (island, rock, ledge, Golrie's room, the dungeon)
     let on_waterfall = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "waterfall");
     if !on_waterfall { if let Some(v) = super::waterfall::escape_actions(w) { return Some(v); } }
+    // and out of the Witch's House or its cellar (a relog or a STUCK left the Steel in there on another quest)
+    let on_ball = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "ball");
+    if !on_ball { if let Some(v) = super::ball::escape_actions(w) { return Some(v); } }
     // and Prince Ali's cell (its door opens from inside only; web walking can't leave it)
     let on_prince = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "prince");
     if !on_prince { if let Some(v) = super::prince::escape_actions(w) { return Some(v); } }
