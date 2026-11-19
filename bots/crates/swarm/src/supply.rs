@@ -74,9 +74,11 @@ fn acceptable(o: &Order) -> impl Iterator<Item = &'static Ware> + '_ {
 /// what the Buyer hands this order from what it holds
 fn gives(o: &Order, has: impl Fn(u16) -> bool) -> Option<u16> { acceptable(o).find(|x| has(x.obj)).map(|x| x.obj) }
 #[derive(Clone, Debug)]
-struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32) }
+struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32), serving: Option<Instant> }
 /// a delivery that hasn't traded within this is given up, and that orderer skipped for SKIP_FOR
 const DELIVER_MAX: Duration = Duration::from_secs(8 * 60);
+/// standing beside the orderer this long without the trade landing: give up (Flint stood 25 min beside Ula, 2026-11-18)
+const SERVE_MAX: Duration = Duration::from_secs(3 * 60);
 const SKIP_FOR: Duration = Duration::from_secs(15 * 60);
 /// the Buyer serves from this close; the orderer holds still once the Buyer is this close
 const SERVE: i32 = 5;
@@ -110,16 +112,16 @@ fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX
 /// last think (epoch ms) the Buyer stood within SERVE of its delivery target, ready to trade (stale after 3 s)
 static BUYER_NEAR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn buyer_near() -> bool { now_ms().saturating_sub(BUYER_NEAR_MS.load(std::sync::atomic::Ordering::Relaxed)) < 3000 }
-/// when an orderer started holding still for its delivery (cap HOLD)
-static HOLDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-const HOLD: Duration = Duration::from_secs(60);
+/// orderers holding still for their delivery
+static HOLDING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 /// The Buyer is delivering to us and stands close: hold still for the trade, questing or not (army::plan returns an
-/// empty plan; the session's combat tick is skipped). At most HOLD per delivery.
+/// empty plan; the session's combat tick is skipped). The Buyer's SERVE_MAX bounds it: it gives up and walks off.
+/// (A 60 s cap here that never reset left Ula standing beside Flint for 25 min without asking, 2026-11-18.)
 pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
     let to_us = BOOK.lock().unwrap().deliver.as_ref().is_some_and(|d| d.to == name) && buyer_near();
     let mut h = HOLDING.lock().unwrap();
-    if !to_us { h.remove(name); return false; }
-    h.entry(name.to_string()).or_insert_with(Instant::now).elapsed() < HOLD
+    if to_us { h.insert(name.to_string()); } else { h.remove(name); }
+    to_us
 }
 /// SUPPLY lines since the last call (the control poll puts them in the army events)
 pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
@@ -142,7 +144,7 @@ pub fn upgrade_for(att: u8, carried: Option<usize>) -> Option<&'static Ware> {
 }
 
 /// the Buyer is handing us our order right now (the session skips our combat tick)
-pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains_key(name) }
+pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains(name) }
 /// the delivery desk: wherever the Buyer stands
 fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..desk() } }
 /// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
@@ -240,6 +242,14 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
         let tpos = sh.lock().unwrap().live.get(&d.to).filter(|l| l.online).and_then(|l| l.pos);
         match tpos {
             Some((tx, tz, tl)) if tl == lv && (tx - x).abs().max((tz - z).abs()) <= SERVE => {
+                // overdue (beside them SERVE_MAX, or DELIVER_MAX in all): give up, skip them a while, walk on
+                let serving = { let mut b = BOOK.lock().unwrap(); b.deliver.as_mut().map(|d| *d.serving.get_or_insert_with(Instant::now)).unwrap_or_else(Instant::now) };
+                if !trading && (serving.elapsed() > SERVE_MAX || d.since.elapsed() > DELIVER_MAX) {
+                    { let mut b = BOOK.lock().unwrap(); b.deliver = None; b.skip.insert(d.to.clone(), Instant::now() + SKIP_FOR); }
+                    ev(format!("{name}: SUPPLY gave up delivering to {} (beside them {} s, {} s in all); skipping them {} min", d.to, serving.elapsed().as_secs(), d.since.elapsed().as_secs(), SKIP_FOR.as_secs() / 60));
+                    crate::desk::leave(sh, &desk(), &d.to);
+                    return;
+                }
                 // close: stop walking, serve from here
                 if exec.busy() && !trading && exec.label().starts_with("travel") { exec.set(vec![]); }
                 if !exec.busy() || trading {
@@ -351,7 +361,7 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
         let (_, to, obj) = cands.into_iter().next()?;
         let p = live.get(&to)?;
         b.log.push(format!("{}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", m.name, ware(obj).map(|x| x.name).unwrap_or("?"), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
-        b.deliver = Some(Delivery { to, obj, since: now, goal: (p.0, p.1) });
+        b.deliver = Some(Delivery { to, obj, since: now, goal: (p.0, p.1), serving: None });
     }
     let d = b.deliver.as_mut()?;
     let (tx, tz, tl) = *live.get(&d.to)?;
