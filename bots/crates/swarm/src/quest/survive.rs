@@ -101,6 +101,9 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // Plague City: no fights, but Ardougne is far from everything the quest sends us for (Ned's rope in Draynor, the
         // cure's bar in Port Sarim, its pestle in Taverley, the snape grass by Falador): "Lumbridge → Edmond: exposed 375
         // > 330" for a 38-hp Steel without food; 6 pieces (18 heal) route it. Not inside the city's pockets.
+        // Stage 17's snape grass (its only spawns, 2906,3297 and around) is exposed 603: 6 pieces give 503, 12 (36 heal)
+        // ~642 (qpc2 on foot: "no safe path to 0,2906,3297~6: exposed 603 > 503" ×14)
+        ("elena", 17) => Some(Need { food: 12, safe: (0, 2568, 3334), pocket: super::elena::in_pocket }),
         ("elena", 0..=21) => Some(Need { food: 6, safe: (0, 2568, 3334), pocket: super::elena::in_pocket }),
         // Prince Ali Rescue: Joe (stage 3) and the cell door (stage 5) are in Draynor jail, whose jail guards (917,
         // level 26, max 3, aggressive, wander 11) killed Steels there 56 times by 2026-11-19 (each death lost the beers
