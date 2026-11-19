@@ -180,6 +180,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut duel = swarm::duel::DuelCtl::default();
     let mut qcoin = swarm::desk::DeskCtl::default(); // a questing Steel collecting coins at the treasury (quest::role)
     let mut qbar = swarm::desk::DeskCtl::default(); // a questing Steel collecting iron bars at the bar desk (quest::role)
+    let mut qsup = swarm::desk::DeskCtl::default(); // the supply desk (supply.rs): the Buyer's owner side, or a fighter taking its order
     let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
@@ -458,6 +459,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::HideRunner { let owner = swarm::farm::hide_owner(&sh.lock().unwrap()); if owner.as_deref() == Some(name) { swarm::desk::heard_request(sh, &[&swarm::farm::HIDE_DESK], who, w.frames); } }
                         if job == Job::Mule { sh.lock().unwrap().mule_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::Buyer { swarm::desk::heard_request(sh, &[&swarm::supply::desk()], who, w.frames); }
                         if swarm::body::is_collector(name) { sh.lock().unwrap().collect_q.req = Some((who.to_string(), Instant::now())); }
                         if swarm::body::stage_owner().as_deref() == Some(name) { sh.lock().unwrap().stage_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
@@ -633,9 +635,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         swarm::desk::leave(sh, &swarm::fleet::bar_out_desk(), name);
                     }
                 }
+                // supplies (supply.rs): a Steel in its combat mode keeps its weapon order on the book and takes it at the desk;
+                // the Buyer buys and hands out
+                if job == Job::Duelist && !questing && !on_stage && !talisman_job { swarm::supply::fighter_tick(name, &w, &mut ss.out, &exec, sh, &mut qsup); }
+                if job == Job::Buyer && !on_stage && rec.is_none() { swarm::supply::buyer_tick(name, &member, &w, &mut ss.out, &mut exec, sh, &mut qsup); }
                 // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every
                 // hide trade, "I can't reach that!", 2026-11-17)
-                if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !talisman_job && !hide_job && !(swarm::farm::on() && trade_recent) && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 // the staging ferry: no withdrawal now (a full inventory can't take the note), then receive it like a desk
@@ -784,7 +790,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     // "unretire": [names]: bring retired members back (e.g. ferries wrongly retired as stranded with a body talisman in
     // their bank, 2026-11-17). They return as miners; a miner with a talisman in its bank is promoted to ferry.
     if let Some(list) = v["unretire"].as_array() {
@@ -809,6 +815,20 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             if back { s.spawn_q.push(n.clone()); }
             s.save_roster();
             s.event(format!("control: mule → {n}{}", if back { " (unretired)" } else { "" }));
+        }
+    }
+    // "buyer": name → that account becomes the Buyer (supply.rs), like the mule; the previous Buyer goes back to mining
+    if let Some(n) = v["buyer"].as_str() {
+        if s.roster.iter().any(|m| m.name == n && (m.job != Job::Buyer || m.retired)) {
+            let n = n.to_string();
+            let mut back = false;
+            for m in s.roster.iter_mut() {
+                if m.name == n { back = m.retired; m.retired = false; m.job = Job::Buyer; }
+                else if m.job == Job::Buyer { m.job = Job::Miner; }
+            }
+            if back { s.spawn_q.push(n.clone()); }
+            s.save_roster();
+            s.event(format!("control: buyer → {n}{}", if back { " (unretired)" } else { "" }));
         }
     }
     // the curriculum fleet (docs/CURRICULUM.md): "fleet": {"size": N, "gatherers": G, "questers": Q}; grows one per poll
@@ -847,6 +867,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if swarm::quest::role::TARGET.swap(sq, std::sync::atomic::Ordering::Relaxed) != sq { s.event(format!("control: steel quests → {sq}")); }
     swarm::quest::role::refresh(&s);
     for l in swarm::quest::role::events() { s.event(l); }
+    for l in swarm::supply::events() { s.event(l); }
     // body talisman logistics (body.rs): "body_talismans": "collect" | "stage" | off, "talisman_collector": name
     let bp = match v["body_talismans"].as_str() { Some("collect") => swarm::body::COLLECT, Some("stage") => swarm::body::STAGE, _ => swarm::body::OFF };
     let bc = v["talisman_collector"].as_str().map(String::from);
@@ -859,7 +880,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }
     // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
-    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && !m.job.is_fleet() && !m.retired).count() < runners {
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && !m.job.is_fleet() && !m.retired).count() < runners {
         let n = s.enlist();
         s.event(format!("control: runners → {runners}; enlisting {n}"));
     }

@@ -23,6 +23,7 @@ pub mod prof;
 pub mod routes;
 pub mod sched;
 pub mod site;
+pub mod supply;
 pub mod travel;
 pub mod webwalk;
 pub mod world;

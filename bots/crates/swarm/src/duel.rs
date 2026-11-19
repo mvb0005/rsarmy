@@ -1,7 +1,8 @@
 //! Combat family ("<Given> Steel", docs/COMBAT.md): melee training by dueling each other in the Duel Arena.
 //! Both duelists are reset to full stats after every duel (content minigames/game_duelarena/scripts/
 //! duel_arena_finish.rs2 `~duel_reset_all` → `~stat_reset_all`), so fighting to the death costs no food and no items.
-//! Defence is never trained (user decision 2026-11-15): both sides keep 1 defence and no armour, so hits land often.
+//! Defence was never trained (user decision 2026-11-15); since 2026-11-18 it trails attack/strength by `DEF_LAG` (docs/COMBAT.md
+//! training plan: duels are the only method that scales, Defence there costs the partner ~30% accuracy). No armour.
 //!
 //! Flow (duel_arena.rs2): both send OPPLAYER1 (challenge) at once → the second op opens duel_select_type for both →
 //! both click accept → duel_confirm → both accept → teleported into a fight arena, 4-tick countdown → OPPLAYER2
@@ -213,9 +214,18 @@ fn wield(w: &World, out: &mut Out, c: &mut DuelCtl) -> Option<u16> {
     }
     weapon
 }
-/// train the lower of attack/strength (strength on ties: max hit is what speeds kills); never defence
-fn style_for(att: u8, str_: u8, weapon: Option<u16>) -> u16 {
+/// Defence trails the lower of attack/strength by this many levels (docs/COMBAT.md training plan, 2026-11-18: Defence
+/// trains in duels at about -30% accuracy for the partner, the only method that scales; replaces "never defence")
+pub const DEF_LAG: u8 = 10;
+/// defensive style buttons (player_attackstyles.rs2: set_attackstyle(n) → the weapon's style table; stab swords
+/// accurate/aggressive/defensive = stab0..2, scimitars accurate/aggressive/controlled/defensive = hack0..3)
+const COM_STAB_DEFENSIVE: u16 = 2284;
+const COM_HACK_DEFENSIVE: u16 = 2430;
+/// train the lower of attack/strength (strength on ties: max hit is what speeds kills), and defence once it trails
+/// that by more than DEF_LAG
+fn style_for(att: u8, str_: u8, def: u8, weapon: Option<u16>) -> u16 {
     let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
+    if def.saturating_add(DEF_LAG) < att.min(str_) { return if slash { COM_HACK_DEFENSIVE } else { COM_STAB_DEFENSIVE }; }
     match (str_ <= att, slash) { (true, false) => COM_STAB_AGGRESSIVE, (false, false) => COM_STAB_ACCURATE, (true, true) => COM_HACK_AGGRESSIVE, (false, true) => COM_HACK_ACCURATE }
 }
 
@@ -242,7 +252,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         sh.lock().unwrap().duel.unpair(name);
         crate::guards::hold_off(name);
         let weapon = wield(w, out, c);
-        let want = style_for(att, str_, weapon);
+        let want = style_for(att, str_, def, weapon);
         if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
         let hp_now = w.stats.get(&HITPOINTS).map(|x| x.1).unwrap_or(hp);
         return crate::farm::tick(name, w, out, c, hp_now, hp);
@@ -251,7 +261,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     if crate::guards::on() && !in_fight_arena(w) {
         sh.lock().unwrap().duel.unpair(name);
         let weapon = wield(w, out, c);
-        let want = style_for(att, str_, weapon);
+        let want = style_for(att, str_, def, weapon);
         if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
         let hp_now = w.stats.get(&HITPOINTS).map(|x| x.1).unwrap_or(hp);
         if !crate::guards::in_camp(w) && w.main_if.is_none() { crate::guards::travel_tick(name, w, out, sh, c); }
@@ -271,7 +281,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         if !c.was_fighting { c.fight_at = Some(Instant::now()); c.was_fighting = true; c.style = None; }
         if c.opponent.is_none() { c.opponent = window_opponent(w).or_else(|| sh.lock().unwrap().duel.partner(name)); }
         // train the lower of attack/strength (strength on ties: max hit is what speeds kills); never defence
-        let want = style_for(att, str_, weapon);
+        let want = style_for(att, str_, def, weapon);
         if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
         // keep attacking: re-send "Fight" when nothing happened for a while (countdown, a dropped op)
         // the opponent from the duel screen, not the board: a stale board entry must never leave a duel unfought

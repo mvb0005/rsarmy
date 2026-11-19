@@ -35,7 +35,8 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** the treasury at the Lumbridge thieving spot: thieves hand in coins, workers collect what a purchase needs (fleet.rs, swarm::desk) */ Treasurer,
     /** farm mode (farm.rs): holds the hide desk in the Lumbridge cow field, walks full loads to the Draynor bank */ HideRunner,
     /** one account (mule.rs, user 2026-11-17): stands at the BankFerries' bank and takes their runes and coins */ Mule,
-    /** the generic courier (courier.rs, docs/COURIER.md): farms law runes by default, delivers items in bulk */ Carrier }
+    /** the generic courier (courier.rs, docs/COURIER.md): farms law runes by default, delivers items in bulk */ Carrier,
+    /** supplies (supply.rs, docs/COMBAT.md): buys what the demand book wants at shops and hands it out at its desk */ Buyer }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -529,7 +530,7 @@ impl Shared {
             })
         };
         serde_json::json!({
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -688,6 +689,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     };
     // farm mode (farm.rs): fighters walk to their pen (banking the guard loot on the way out); hide runners loop desk ↔ Draynor
     if m.job == Job::HideRunner { return crate::farm::runner_plan(w, rt); }
+    // the Buyer (supply.rs) plans in its role tick (it needs the treasury: Shared)
+    if m.job == Job::Buyer { return vec![]; }
+    // a fighter whose ordered weapon is in the Buyer's hands: to the supply desk first (supply.rs)
+    if m.job == Job::Duelist { if let Some(v) = crate::supply::pickup_plan(&m.name, w) { return v; } }
     if m.job == Job::Duelist && crate::farm::on() {
         if let Some(v) = crate::body::fighter_plan(&m.name, w) { return v; }
         return crate::farm::fighter_plan(&m.name, w, rt);
@@ -812,7 +817,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN) || awaiting_talisman()
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist | Job::HideRunner | Job::Mule => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
