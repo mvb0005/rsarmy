@@ -682,6 +682,10 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 if *o == crate::ids::COINS || NO_BANK.contains(o) || objs.contains(o) { continue; }
                 if !own.contains(o) || also.contains(o) { objs.push(*o); }
             }
+            // food last: a food withdraw into a full pack made room by banking the very food it was fetching, then fetched
+            // it again ("WithdrawN 2142 planned 13 times" for Mae, Lux, Ula Steel, 2026-11-19)
+            let food = |o: &u16| survive::FOOD.iter().any(|(f, _)| f == o) || survive::RAW.iter().any(|(r, _)| r == o);
+            if objs.iter().any(|o| !food(o)) { objs.retain(|o| !food(o)); }
             if objs.is_empty() { return Plan::Stuck(format!("{}: inventory full of this quest's own items", title)); }
             let booth = bank::nearest(w);
             let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank to make room", title)) };

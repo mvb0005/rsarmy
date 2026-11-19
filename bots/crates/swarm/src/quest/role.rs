@@ -332,6 +332,11 @@ pub fn on_ernest(name: &str) -> bool {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
 }
 
+/// This Steel's quest is taking its gear off right now (its last planned step is an Unwield: Waterfall before the tomb).
+pub fn unwielding(name: &str) -> bool {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| matches!(r.last, Some(super::Do::Unwield { .. })))
+}
+
 /// This Steel's current quest id, if it's on one.
 pub fn current(name: &str) -> Option<&'static str> {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)
