@@ -261,6 +261,11 @@ fn step(stage: usize, w: &World) -> Do {
                 if let Some(d) = fetch(w, ROPE) { return d; }
                 return Do::Talk { npc: super::prince::NED, at: super::prince::AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] };
             }
+            // and Elena's picture for Jethick (in Edmond's house): saves a climb out of the sewer at stage 8
+            if !has(w, PICTURE) {
+                if let Some(d) = fetch(w, PICTURE) { return d; }
+                return Do::TakeAt { obj: PICTURE, at: AT_PICTURE };
+            }
             dig(w)
         }
         7 => {
@@ -317,6 +322,9 @@ fn step(stage: usize, w: &World) -> Do {
             if !in_west(w) { return enter_west(w); }
             if in_bravek_room(w) { return Do::Talk { npc: BRAVEK, at: AT_BRAVEK, choices: &["This is really important though!", "Do you know what is in the cure?"] }; }
             if let Some(d) = leave_building(w) { return d; }
+            // the clerk lets us in only while Bravek is within 7 of us (clerk.rs2 .npc_find(coord, bravek, 7)): from her
+            // west side (2527,3317) he's 9 away and nothing happens. Her east side, then the talk (no walk) and the door
+            if w.dist(2529, 3317) > 0 { return Do::Travel { at: (0, 2529, 3317), r: 0 }; }
             Do::Chain(&[
                 Link::Talk { npc: CLERK, at: AT_CLERK, choices: &["I need permission to enter a plague house.", "This is urgent though!"] },
                 Link::OpLoc { loc: BRAVEK_DOOR, op: 1, at: (0, 2530, 3314), until: Until::Near(2530, 3314, 0) },
