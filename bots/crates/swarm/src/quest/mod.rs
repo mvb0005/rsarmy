@@ -954,6 +954,9 @@ pub fn journal_number(w: &World, before: &str) -> Option<u32> {
 /// "I can't reach that!" forever (2026-11-18). An unknown loc (older map data) or teleport mode: `go` as before.
 pub fn go_loc(run: &Run, w: &World, rt: &HashMap<String, Route>, loc: u16, at: (u8, i32, i32), r: i32) -> Option<Vec<Action>> {
     if run.teleport { return go(run, w, rt, at, r); }
+    // on Hudon's island the loc's reach (the rock is in the river) isn't walkable: the spec's own stand tile, by the
+    // server's pathfinding (go). qwf1 live: "no path from (0, 2512, 3481) to loc0,2512,3468" with the rope in hand
+    if waterfall::on_island(w) { return go(run, w, rt, at, r); }
     let Some(g) = crate::webwalk::graph() else { return go(run, w, rt, at, r) };
     let Some(goal) = g.loc_goal(loc, at.0, at.1, at.2) else { return go(run, w, rt, at, r) };
     let (px, pz, pl) = w.pos()?;
