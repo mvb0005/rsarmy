@@ -284,10 +284,14 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// hitpoints back to at least this (quest::survive's gate)
     HpAtLeast(u8),
     /// no npc of this type within r of (x, z): it wandered off (added for squire: Sir Vyvin away from his cupboard)
-    NpcGone(u16, i32, i32, i32) }
+    NpcGone(u16, i32, i32, i32),
+    /// any of these messages (added for prince: the cell door's "You unlock the door" or its refusal while Keli is
+    /// near, which used to wait out the whole timeout under the jail guards' hits)
+    AnyMsg(&'static [&'static str]) }
 impl Done {
     pub fn cond(self) -> Cond {
-        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r) }
+        match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r),
+            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()) }
     }
 }
 
