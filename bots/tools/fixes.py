@@ -15,6 +15,7 @@ A fix is assumed to work when it ships. `check` gives each open fix a verdict fr
   CONFIRMED  quest scope: a "<quest> COMPLETE" since and no such incident; job/bot scope: ≥ 60 min of activity
              in scope since and no such incident
   PENDING    not enough evidence yet;  STALE  still PENDING after 24 h
+  NOT-LIVE   no reload resumed (and no army start) since the fix: the running binary doesn't have it yet
 Ledger: .tui/fixes.jsonl (append-only; `close` appends a verdict line).
 """
 import argparse, importlib.util, json, re, sys, time
@@ -101,7 +102,10 @@ def main():
                 if e["class"] not in ("new", "other") and T.klass(msg[m.end():] if m else msg) == e["class"]: hits.append(msg[:300])
             done = 1 if active and active - since >= 3600 and not hits else 0
         age = (now - e["t"]) / 3600
-        verdict = "REGRESSED" if hits else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING"
+        # live only once a reload resumed (or the army started) after the fix: a refused reload kept the old binary
+        # running while three fixes counted as shipped (2026-11-19)
+        live = db.execute("SELECT min(t) FROM events WHERE t >= ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (e["t"],)).fetchone()[0]
+        verdict = "NOT-LIVE" if not live else "REGRESSED" if hits else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING"
         print(f"{verdict:9} {e['sha'][:8]} {e['scope']:18} [{e['class']}] {age:4.1f} h  incidents since: {len(hits)}  — expect: {e['expect'][:90]}")
         if hits:
             print(f"   debug brief: scope {e['scope']}, fix {e['sha'][:8]} ({e['class']}) did not hold: {len(hits)} since; newest: {hits[-1]}")

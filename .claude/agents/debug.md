@@ -23,7 +23,8 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
    - **a. Small fix** (a few lines, the cause proven by a log line or a content file): fix it in your own worktree
      (`git worktree add .claude/worktrees/<branch> -b <branch>`), `cd bots && cargo test --release -p swarm --lib`,
      then ship: in `/home/mvb/rsarmy` check `git branch --show-current` and `git status --short`, `git pull --ff-only`,
-     merge, push, `scripts/rcarmy.sh reload`. Record it:
+     merge, push, `scripts/rcarmy.sh reload`. It must exit 0 and print `hot reload: resumed`; exit 2 means REFUSED (the old
+     binary still runs). Then say so in your report and don't retry in a loop: the orchestrator handles it. Record it:
      `bots/tools/fixes.py add --scope job:<Job>|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by debug`.
      For a regression, also `fixes.py close <old sha> --verdict regressed`.
    - **b. Instrument:** ship one log line at the decision point that separates the hypotheses, recorded with

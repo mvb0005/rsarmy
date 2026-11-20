@@ -29,7 +29,7 @@ and a cheap debugger picks up any regression. Your time goes into the next quest
 - **Unit tests are the gate:** a test per new step branch, and the every-stage-reads-as-itself test for a new quest.
   `cd bots && cargo test --release -p swarm --lib`.
 - **Ship:** follow the skill's Ship steps (merge, push, `scripts/gen-webwalk.sh` if you changed the graph generator or
-  renderer, `scripts/rcarmy.sh reload`), then record the fix:
+  renderer, `scripts/rcarmy.sh reload`; exit 0 with `hot reload: resumed`, else report it NOT LIVE), then record the fix:
   `bots/tools/fixes.py add --scope quest:<id> --sha <merge sha> --class <class> --expect "<what the Steels will do now>" --by quester`.
   `--class` is the failures.md class you fixed (`new` for a new quest). Make `--expect` checkable: "no more <class>
   STUCKs at stage N", "<id> COMPLETE".

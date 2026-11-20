@@ -76,3 +76,7 @@ triage clusters them; **debug the headline class, not the tail.**
 - `LIKE '%COMPLETE%'` in sqlite is case-insensitive and matched "completed": use `GLOB` (2026-11-19).
 - Desk lines carry the partner's name, not the owner's: triage attributes them to the partner (2026-11-19).
 - Run the tools from a worktree and they still read the main checkout's `.tui` (resolved via git).
+- A refused hot reload left three "shipped" fixes off the live binary; `rcarmy.sh reload` now exits 2 on REFUSED and
+  3 when unconfirmed, and `fixes.py check` reads NOT-LIVE until a reload resumes after the fix (2026-11-19).
+- `rcarmy.sh reload` used to print the newest *old* "hot reload" line, so a refusal looked like this reload's result,
+  and a later request could look ignored (2026-11-19).

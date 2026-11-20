@@ -47,11 +47,18 @@ case "${1:-status}" in
   reload)
     alive || { echo "not running (use start)"; exit 1; }
     cargo build --release -q --manifest-path bots/Cargo.toml -p swarm --bin rcarmy
-    before=$(grep -c "hot reload: resumed" "$LOG" || true)
+    start=$(wc -l < "$LOG")
     set_ctl reload true
-    # done when the new process logs that it resumed (sessions hand over at their next quiet moment, <= 15 s)
-    for _ in $(seq 1 90); do [[ $(grep -c "hot reload: resumed" "$LOG" || true) -gt $before ]] && break; sleep 1; done
-    grep "hot reload" "$LOG" | tail -2
+    # done when the new process logs that it resumed (sessions hand over at their next quiet moment, <= 15 s), or the
+    # old one refused it. Only lines after our request count: an old REFUSED line was once read as this reload's result.
+    verdict=""
+    for _ in $(seq 1 170); do
+      verdict=$(tail -n +"$((start + 1))" "$LOG" | grep -a -m1 -E "hot reload: resumed|hot reload REFUSED" || true)
+      [[ -n "$verdict" ]] && break; sleep 1
+    done
+    if [[ "$verdict" == *resumed* ]]; then echo "$verdict"; exit 0; fi
+    if [[ -n "$verdict" ]]; then echo "$verdict" | cut -c1-300; echo "RELOAD REFUSED: still running the old binary" >&2; exit 2; fi
+    echo "RELOAD NOT CONFIRMED after 170 s (is the army frozen? scripts/rcarmy-health.py)" >&2; exit 3
     ;;
   stop)
     if ! alive; then echo "not running"; rm -f "$PIDF"; exit 0; fi
