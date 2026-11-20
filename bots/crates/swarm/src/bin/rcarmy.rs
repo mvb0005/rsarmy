@@ -690,7 +690,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let mut s = sh.lock().unwrap();
                     let l = s.live.entry(name.into()).or_default();
                     l.online = true;
-                    l.state = if exec.busy() { exec.label() } else if let Some(why) = &help_hold { format!("HELP: {why}") } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
+                    let state = if exec.busy() { exec.label() } else if let Some(why) = &help_hold { format!("HELP: {why}") } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
+                    if state != l.state || l.since == 0 { l.since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0); }
+                    l.state = state;
+                    l.task = if questing { swarm::quest::role::current(name).unwrap_or("").to_string() } else { String::new() };
+                    l.hp = w.stats.get(&3).map(|x| (x.1, swarm::duel::base_level(x.0))).unwrap_or((0, 0));
+                    l.main_if = w.main_if;
+                    l.last_msgs = w.recent.iter().rev().take(3).rev().map(|(_, m)| m.chars().take(120).collect()).collect();
                     l.region = format!("{:?}", w.region());
                     l.pos = w.pos(); l.pid = w.pid; l.run_energy = w.run_energy; l.mining_lvl = w.level(STAT_MINING);
                     l.ess_held = w.inv.count(ESSENCE);

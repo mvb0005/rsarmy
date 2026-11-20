@@ -135,6 +135,16 @@ pub struct Live {
     pub worn: Vec<(u16, u32)>,
     /// the quest list (quest::status), filled for drafted Steels only
     pub quests: Vec<(&'static str, String)>,
+    // ---- the unified status record (the `roster` list in rcarmy.json; triage, watchdog and spectate read it)
+    /// epoch s when `state` last changed: how long the bot has been on its current step
+    pub since: u64,
+    /// what the job is about right now beyond the exec step: the quest being done, else empty (the site is on Member)
+    pub task: String,
+    /// hitpoints (current, base)
+    pub hp: (u8, u8),
+    pub main_if: Option<u16>,
+    /// the last few game messages (newest last)
+    pub last_msgs: Vec<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -517,6 +527,15 @@ impl Shared {
                 "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid, "quests": l.quests.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
                 "paused": self.paused.contains(&m.name) })
         }).collect();
+        // one record per bot, every job, one schema (debuggability: triage, the watchdog and spectate read this)
+        let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let roster: Vec<serde_json::Value> = self.roster.iter().filter(|m| !m.retired).map(|m| {
+            let l = self.live.get(&m.name).cloned().unwrap_or_default();
+            serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "task": l.task,
+                "state": l.state, "for_s": if l.since > 0 { epoch.saturating_sub(l.since) } else { 0 }, "online": l.online,
+                "paused": self.paused.contains(&m.name), "region": l.region, "pos": l.pos, "hp": [l.hp.0, l.hp.1],
+                "main_if": l.main_if, "fails": l.fails, "last_error": l.last_error, "last_msgs": l.last_msgs })
+        }).collect();
         let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
         let rand_json: Vec<serde_json::Value> = self.rand_events.iter().map(|(nid, e)| serde_json::json!({
             "nid": nid, "type": e.ntype, "owner": e.owner, "how": e.how, "pos": [e.pos.0, e.pos.1], "trying": e.trying.as_ref().map(|t| t.0.clone()), "not_owners": e.not_owners.len(), "age_s": e.first.elapsed().as_secs() })).collect();
@@ -560,6 +579,7 @@ impl Shared {
             },
             "trade": { "current": self.trade.current, "queue": self.trade.queue },
             "bots": bots,
+            "roster": roster,
             "events": self.events,
         })
     }
