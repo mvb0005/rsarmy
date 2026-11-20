@@ -3,6 +3,7 @@
 pub mod army;
 pub mod locks;
 pub mod kube_bots;
+pub mod keeper;
 pub mod courier;
 pub mod body;
 pub mod duel;

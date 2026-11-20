@@ -81,6 +81,18 @@ pub fn owner() -> String {
     if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() { std::env::var("HOSTNAME").unwrap_or_else(|_| "pod".into()) } else { "host".into() }
 }
 
+/// Is our own pod being deleted (deletionTimestamp set)? None outside a pod or when the API can't say. A SIGTERM
+/// without a deletion is a container restart (a deploy: `kubectl set image` on the pod): hand the sessions to the
+/// keeper instead of logging out (keeper.rs).
+pub async fn pod_deleting() -> Option<bool> {
+    if std::env::var("KUBERNETES_SERVICE_HOST").is_err() { return None; }
+    let name = std::env::var("HOSTNAME").ok()?;
+    let c = client().await.ok()?;
+    let pods: Api<k8s_openapi::api::core::v1::Pod> = Api::namespaced(c, NAMESPACE);
+    let p = tokio::time::timeout(Duration::from_secs(5), pods.get(&name)).await.ok()?.ok()?;
+    Some(p.metadata.deletion_timestamp.is_some())
+}
+
 pub fn api(c: &Client) -> Api<Bot> { Api::namespaced(c.clone(), NAMESPACE) }
 
 /// The label selector for a process's groups.

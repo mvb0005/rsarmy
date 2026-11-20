@@ -749,6 +749,16 @@ async fn hot_reload(sh: &Arc<Mutex<Shared>>, a: &Args) -> Result<()> {
     }
     let fds: Vec<i32> = snaps.iter().filter_map(|s| s["fd"].as_i64().map(|f| f as i32)).collect();
     let pending: Vec<String> = sh.lock().unwrap().in_session.iter().cloned().collect();
+    if HANDOVER.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Some(kp) = swarm::keeper::path() {
+            let items: Vec<(String, i32)> = snaps.iter().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["fd"].as_i64()? as i32))).collect();
+            match swarm::keeper::put(&kp, &items) {
+                Ok(n) => { eprintln!("[rcarmy] handover: {n} sessions to the keeper after {:.1} s; {} not ready (they relog): {:?}; exiting", t0.elapsed().as_secs_f32(), pending.len(), pending); std::process::exit(0); }
+                Err(e) => eprintln!("[rcarmy] handover to the keeper FAILED ({e:#}): exiting anyway; the new container logs everyone in fresh"),
+            }
+            std::process::exit(1);
+        }
+    }
     eprintln!("[rcarmy] hot reload: {} sessions handed over after {:.1} s; {} not ready (restarted fresh): {:?}; exec", fds.len(), t0.elapsed().as_secs_f32(), pending.len(), pending);
     let mut args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|x| x == "--resume") { args.drain(i..(i + 2).min(args.len())); }
@@ -789,6 +799,8 @@ fn spawn_bot(args: (String, Endpoint, Arc<Mutex<Shared>>, Arc<HashMap<String, Ro
 }
 
 /// A reload request waits here until the rebuilt binary passes `--check`; only then do sessions hand over.
+/// SIGTERM in the pod, not a deletion: hot_reload hands the sockets to the keeper instead of re-executing
+static HANDOVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static KUBE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RELOAD_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -949,7 +961,25 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
-    let a = args()?;
+    let mut a = args()?;
+    // sessions the keeper holds for us (the previous container handed them over on a deploy): resume them
+    if let (Some(kp), None) = (swarm::keeper::path(), &a.resume) {
+        match swarm::keeper::take(&kp) {
+            Ok(got) if !got.is_empty() => {
+                let path = ".tui/rcarmy-resume.json";
+                let snaps: Vec<serde_json::Value> = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                let fds: std::collections::HashMap<String, i32> = got.into_iter().map(|(n, f)| { use std::os::fd::IntoRawFd; (n, f.into_raw_fd()) }).collect();
+                let snaps: Vec<serde_json::Value> = snaps.into_iter().filter_map(|mut s| {
+                    let fd = *fds.get(s["name"].as_str()?)?; s["fd"] = fd.into(); Some(s)
+                }).collect();
+                eprintln!("[rcarmy] keeper: took {} sockets, {} with a snapshot to resume", fds.len(), snaps.len());
+                std::fs::write(path, serde_json::to_vec(&snaps)?)?;
+                a.resume = Some(path.into());
+            }
+            Ok(_) => eprintln!("[rcarmy] keeper: holding nothing; fresh logins"),
+            Err(e) => eprintln!("[rcarmy] keeper: not reachable ({e:#}); fresh logins"),
+        }
+    }
     // the RC routes plus the fleet's (bots/data/fleet-routes.json, `scripts/gen-routes.sh fleet`; names start with f_)
     let fleet_routes = a.routes.replace("routes.json", "fleet-routes.json");
     let mut rt = routes::load(&a.routes)?; rt.extend(routes::load(&fleet_routes)?);
@@ -1013,7 +1043,17 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
             tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
-            let mut s = sh.lock().unwrap(); s.shutdown = true; s.event("signal: shutdown; logging everyone out".into());
+            // in the swarm pod with a keeper: a container restart (a deploy) hands the sessions to the keeper; only a
+            // pod deletion (or no keeper, or no answer) logs everyone out (keeper.rs, docs/BOTS.md)
+            let handover = match swarm::keeper::path() {
+                Some(_) => swarm::kube_bots::pod_deleting().await == Some(false),
+                None => false,
+            };
+            let mut s = sh.lock().unwrap();
+            if handover && !s.reload {
+                HANDOVER.store(true, std::sync::atomic::Ordering::SeqCst);
+                s.reload = true; s.event("signal: container restart (deploy): handing the sessions to the keeper".into());
+            } else { s.shutdown = true; s.event("signal: shutdown; logging everyone out".into()); }
         });
     }
     // staggered logins (fresh registrations bcrypt synchronously on the login server)

@@ -17,6 +17,10 @@ rules:
   - apiGroups: [""]
     resources: [events]
     verbs: [create, patch]
+  # its own pod: on SIGTERM, a deletion logs everyone out, a container restart (a deploy) hands over to the keeper
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

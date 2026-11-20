@@ -5,7 +5,9 @@
 #   scripts/swarm.sh apply         apply the swarm manifest only (StatefulSet; replicas stay as they are)
 #   scripts/swarm.sh cutover       host army → pod: stop the host army (all bots log out), seed the pod's volume with
 #                                  its state, start the pod (replicas 1). One owner per account throughout.
-#   scripts/swarm.sh deploy [sha]  roll the pod to rsarmy/swarm:<sha> (every bot relogs: ~2 logins per 2 s)
+#   scripts/swarm.sh deploy [sha]  rsarmy/swarm:<sha> into the running pod WITHOUT logouts (only the rcarmy and feed
+#                                  containers restart; the keeper sidecar holds the sockets across it)
+#   scripts/swarm.sh recreate      apply a template change (keeper, volumes, args) by deleting the pod: every bot relogs
 #   scripts/swarm.sh status | logs [n] | exec <cmd…> | stop
 # Always context rsarmy (the current context is the user's MTG cluster).
 set -euo pipefail
@@ -71,10 +73,32 @@ cutover() {
 }
 
 deploy() {
+  # without logouts: patch the running pod's rcarmy and feed images; the kubelet restarts only those containers, the
+  # old rcarmy hands its sockets to the keeper on SIGTERM, the new one takes them back and resumes (keeper.rs)
   local sha=${1:-$(git rev-parse --short=12 main)}
   dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
-  k set image sts/swarm "rcarmy=rsarmy/swarm:$sha"
-  k rollout status sts/swarm --timeout=300s
+  local img="rsarmy/swarm:$sha"
+  k patch sts swarm --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"$img\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/1/image\",\"value\":\"$img\"}]" >/dev/null
+  local before; before=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
+  k set image pod/swarm-0 "rcarmy=$img" "feed=$img" >/dev/null
+  echo "deploying $img: rcarmy restarts in place (restarts $before → …)"
+  for _ in $(seq 1 90); do
+    sleep 2
+    local now img_now ready
+    now=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
+    ready=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}')
+    img_now=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}')
+    if [[ "$now" != "$before" && "$ready" == "true" && "$img_now" == *"$sha"* ]]; then break; fi
+  done
+  sleep 5
+  k logs swarm-0 -c rcarmy --previous 2>/dev/null | grep -aE "handover|signal:" | tail -2
+  k logs swarm-0 -c rcarmy | grep -aE "keeper:|hot reload: resumed|army up" | head -3
+}
+
+recreate() {
+  # a template change that deploy can't make (the keeper, volumes, args): delete the pod. Every bot relogs.
+  k apply -f infra/k8s/base/swarm.yaml && k apply -f infra/k8s/base/bot-rbac.yaml
+  k delete pod swarm-0 && k rollout status sts/swarm --timeout=180s
 }
 
 case "${1:-}" in
@@ -83,6 +107,7 @@ case "${1:-}" in
   seed) seed ;;
   cutover) cutover ;;
   deploy) shift; deploy "$@" ;;
+  recreate) recreate ;;
   status) k get sts,pods -l app=swarm -o wide; k get sts swarm -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' ;;
   logs) k logs swarm-0 --tail "${2:-50}" ;;
   exec) shift; k exec swarm-0 -- "$@" ;;

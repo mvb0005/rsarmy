@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "rcarmy"
 path = "src/bin/rcarmy.rs"
 
+[[bin]]
+name = "keeper"
+path = "src/bin/keeper.rs"
+
 [dependencies]
 rs-proto = { path = "../rs-proto" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal", "process"] }

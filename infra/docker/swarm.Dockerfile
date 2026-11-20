@@ -11,14 +11,14 @@ ARG RSARMY_SHA=unknown
 ENV RSARMY_SHA=${RSARMY_SHA}
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/bots/target,id=swarm-target \
-    cargo build --release -p swarm --bin rcarmy && cp target/release/rcarmy /usr/local/bin/rcarmy
+    cargo build --release -p swarm --bin rcarmy --bin keeper && cp target/release/rcarmy target/release/keeper /usr/local/bin/
 
 FROM debian:bookworm-slim
 # python3: the triage tools run inside the pod (kubectl exec swarm-0 -- python3 bots/tools/triage.py)
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
 # the baked paths are "<CARGO_MANIFEST_DIR>/../../data/…": ".." only resolves through a directory that exists
 RUN mkdir -p /app/bots/crates/swarm
-COPY --from=build /usr/local/bin/rcarmy /app/bots/target/release/rcarmy
+COPY --from=build /usr/local/bin/rcarmy /usr/local/bin/keeper /app/bots/target/release/
 COPY bots/data /app/bots/data
 COPY bots/keys /app/bots/keys
 COPY bots/tools /app/bots/tools
