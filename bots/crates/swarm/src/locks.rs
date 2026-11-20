@@ -68,3 +68,15 @@ pub fn watch(sh: Arc<Mutex<Shared>>) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    /// The lock-order rule as a test, so every `cargo test` gate enforces it: no `Shared` lock while a module static's
+    /// guard is alive (bots/tools/lock-order.py; the 15-minute army freeze, 2026-11-19). Skipped without python3.
+    #[test]
+    fn no_shared_lock_under_a_module_static() {
+        let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/lock-order.py");
+        let Ok(out) = std::process::Command::new("python3").arg(tool).output() else { eprintln!("python3 missing: skipped"); return };
+        assert!(out.status.success(), "lock-order violations:\n{}", String::from_utf8_lossy(&out.stdout));
+    }
+}

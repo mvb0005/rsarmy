@@ -330,6 +330,7 @@ pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<M
         let hides = w.inv.count(COW_HIDE);
         let mut seen = HIDES_SEEN.lock().unwrap();
         let prev = seen.insert(name.to_string(), hides).unwrap_or(hides);
+        drop(seen); // lock order: never Shared with a module static held (bots/tools/lock-order.py)
         if hides == 0 && prev > 0 && w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) <= 6 {
             { let mut st = STATS.lock().unwrap(); st.hides_banked += prev as u64; st.trips += 1; }
             sh.lock().unwrap().event(format!("{name}: FARM banked {prev} cow hides at Draynor")); // in the log: survives reloads

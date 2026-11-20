@@ -73,6 +73,10 @@ triage clusters them; **debug the headline class, not the tail.**
 - **Make `--expect` checkable** from incidents: "no recover-help for job:Buyer", "<quest> COMPLETE".
 
 ## Pitfalls (dated)
+- **Lock order: `Shared` first, never with a module static held.** The army froze 15 min on an ABBA between supply
+  `BOOK` and `Shared` (2026-11-19). `bots/tools/lock-order.py` checks it, and `cargo test` runs it
+  (`locks::tests`). A freeze now logs `FREEZE: … locks held throughout: [..]` (the pair) and exits after 180 s for a
+  supervised restart; triage shows those lines.
 - `LIKE '%COMPLETE%'` in sqlite is case-insensitive and matched "completed": use `GLOB` (2026-11-19).
 - Desk lines carry the partner's name, not the owner's: triage attributes them to the partner (2026-11-19).
 - Run the tools from a worktree and they still read the main checkout's `.tui` (resolved via git).
