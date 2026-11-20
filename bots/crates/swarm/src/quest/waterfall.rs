@@ -165,7 +165,16 @@ pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
         }
     }
     Some(match escape(w)? {
-        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
+        // web-walk to the steps' spot first, as the quest runner's Do::Locs does (go): the bare op left the server's own
+        // pathing to cross the dungeon, and it can't open door 1516 on the way to Baxtorian's door: Ula Steel, "I can't
+        // reach that!" from 2568,9891 (2026-11-20)
+        Do::Locs { at, r, steps } => {
+            let (l, x, z) = pos(w);
+            let mut v = vec![];
+            if l != at.0 || (x - at.1).abs().max((z - at.2).abs()) > r { v.push(Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))); }
+            v.extend(steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }));
+            v
+        }
         _ => return None,
     })
 }

@@ -448,8 +448,10 @@ for (const b of BOATS) {
 const BAXTORIAN_KEY = 298;
 const WATERFALL: { id: string; name: string; loc: [number, number, number, number]; stand: [number, number]; land: L3; useobj?: number; ticks: number }[] = [
     { id: 'raised-out', name: 'Waterfall raised room door (out)', loc: [2002, 2604, 9900, 1], stand: [2604, 9901], land: [0, 2566, 9901], ticks: 4 },
-    { id: 'south-door-out', name: 'Waterfall south door (Baxtorian key, out)', loc: [2002, 2568, 9893, 0], stand: [2568, 9894], land: [0, 2568, 9892], useobj: BAXTORIAN_KEY, ticks: 3 },
-    { id: 'south-door-in', name: 'Waterfall south door (Baxtorian key, in)', loc: [2002, 2568, 9893, 0], stand: [2568, 9892], land: [0, 2568, 9894], useobj: BAXTORIAN_KEY, ticks: 3 },
+    // (the door is on the north edge of its own tile: the key from the north steps onto the door tile, already south of
+    // the wall; the key from that tile steps through to the north. waterfall.rs escape_actions, live 2026-11-19)
+    { id: 'south-door-out', name: 'Waterfall south door (Baxtorian key, out)', loc: [2002, 2568, 9893, 0], stand: [2568, 9894], land: [0, 2568, 9893], useobj: BAXTORIAN_KEY, ticks: 3 },
+    { id: 'south-door-in', name: 'Waterfall south door (Baxtorian key, in)', loc: [2002, 2568, 9893, 0], stand: [2568, 9893], land: [0, 2568, 9894], useobj: BAXTORIAN_KEY, ticks: 3 },
     { id: 'dungeon-door-out', name: 'Waterfall dungeon door (to the ledge)', loc: [2000, 2575, 9861, 1], stand: [2575, 9862], land: [0, 2511, 3463], ticks: 2 },
     { id: 'ledge-barrel', name: 'Waterfall ledge barrel (to the riverside)', loc: [2022, 2512, 3463, 1], stand: [2511, 3463], land: [0, 2527, 3413], ticks: 3 },
 ];
