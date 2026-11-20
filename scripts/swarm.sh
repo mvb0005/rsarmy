@@ -85,9 +85,9 @@ deploy() {
   # hands its sockets to the keeper on SIGTERM, the new one takes them back and resumes (keeper.rs). The server logs a
   # player out after 100 ticks (~60-70 s) with no bytes from it, so the whole gap must stay well under that: rcarmy
   # alone first (the feed sidecar held a restart 60 s once, logging all 486 out, 2026-11-19), the feed afterwards.
-  local sha=${1:-$(git rev-parse --short=12 main)}
+  local sha=${1:-$(git rev-parse --short=12 main)} t0; t0=$(date +%s)
   dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
-  local img="rsarmy/swarm:$sha"
+  local img="rsarmy/swarm:$sha" t1; t1=$(date +%s)
   # every swarm StatefulSet's template gets the new image (OnDelete: no restart). Only $STS's running pod is forced
   # onto it now; the others take it the next time their pod is recreated (a container crash restarts the pod's own
   # current image, not the template's: `status` shows the drift)
@@ -109,7 +109,7 @@ deploy() {
     img_now=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}')
     if [[ "$now" != "$before" && "$ready" == "true" && "$img_now" == *"$sha"* ]]; then break; fi
   done
-  sleep 5
+  sleep 2
   local sig res
   sig=$(k logs $POD -c rcarmy --previous --timestamps 2>/dev/null | grep -a "signal: container restart" | tail -1 | cut -d' ' -f1)
   res=$(k logs $POD -c rcarmy --timestamps | grep -a "hot reload: resumed" | head -1 | cut -d' ' -f1)
@@ -121,6 +121,7 @@ deploy() {
   # (grep -c exits 1 on a count of 0: with set -e/pipefail that silently ended deploy here, skipping the feed update)
   local lo; lo=$(k logs $POD -c rcarmy | grep -ac "server sent LOGOUT" || true)
   echo "server LOGOUTs since the resume: $lo"
+  echo "timing: image $((t1 - t0)) s, rollout $(( $(date +%s) - t1 )) s"
   # then the feed, if this pod has one (no sessions in it)
   if [[ -n "$feed" ]]; then k set image pod/$POD "feed=$img" >/dev/null; fi
 }
