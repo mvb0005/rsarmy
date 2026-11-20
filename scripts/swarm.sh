@@ -97,8 +97,13 @@ deploy() {
 
 recreate() {
   # a template change that deploy can't make (the keeper, volumes, args): delete the pod. Every bot relogs.
-  k apply -f infra/k8s/base/swarm.yaml && k apply -f infra/k8s/base/bot-rbac.yaml
-  k delete pod swarm-0 && k rollout status sts/swarm --timeout=180s
+  # Each step must succeed before the pod goes (an apply rejected mid-&&-chain once deleted it anyway, 2026-11-19).
+  k apply -f infra/k8s/base/bot-rbac.yaml
+  k apply -f infra/k8s/base/swarm.yaml
+  local strat init; strat=$(k get sts swarm -o jsonpath='{.spec.updateStrategy.type}'); init=$(k get sts swarm -o jsonpath='{.spec.template.spec.initContainers[*].name}')
+  [[ "$strat" == OnDelete && "$init" == *keeper* ]] || { echo "template not updated (strategy $strat, init '$init'); pod left alone" >&2; return 1; }
+  k delete pod swarm-0
+  k rollout status sts/swarm --timeout=180s
 }
 
 case "${1:-}" in
