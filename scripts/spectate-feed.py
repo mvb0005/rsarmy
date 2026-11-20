@@ -182,6 +182,9 @@ def push_paths(print_only=False):
 
 
 def run(interval):
+    # PID 1 in a container has no default SIGTERM action: without this the kubelet waited the full 60 s grace and
+    # SIGKILLed the feed, which held up the rcarmy restart past the server's no-response logout (2026-11-19)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     last_err = None
     last_paths_err = None
     while True:

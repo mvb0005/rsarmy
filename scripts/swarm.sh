@@ -73,26 +73,38 @@ cutover() {
 }
 
 deploy() {
-  # without logouts: patch the running pod's rcarmy and feed images; the kubelet restarts only those containers, the
-  # old rcarmy hands its sockets to the keeper on SIGTERM, the new one takes them back and resumes (keeper.rs)
+  # without logouts: patch the running pod's rcarmy image; the kubelet restarts only that container, the old rcarmy
+  # hands its sockets to the keeper on SIGTERM, the new one takes them back and resumes (keeper.rs). The server logs a
+  # player out after 100 ticks (~60-70 s) with no bytes from it, so the whole gap must stay well under that: rcarmy
+  # alone first (the feed sidecar held a restart 60 s once, logging all 486 out, 2026-11-19), the feed afterwards.
   local sha=${1:-$(git rev-parse --short=12 main)}
   dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
   local img="rsarmy/swarm:$sha"
   k patch sts swarm --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"$img\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/1/image\",\"value\":\"$img\"}]" >/dev/null
   local before; before=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
-  k set image pod/swarm-0 "rcarmy=$img" "feed=$img" >/dev/null
+  k set image pod/swarm-0 "rcarmy=$img" >/dev/null
   echo "deploying $img: rcarmy restarts in place (restarts $before → …)"
   for _ in $(seq 1 90); do
     sleep 2
-    local now img_now ready
+    local now ready img_now
     now=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
     ready=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}')
     img_now=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}')
     if [[ "$now" != "$before" && "$ready" == "true" && "$img_now" == *"$sha"* ]]; then break; fi
   done
   sleep 5
-  k logs swarm-0 -c rcarmy --previous 2>/dev/null | grep -aE "handover|signal:" | tail -2
-  k logs swarm-0 -c rcarmy | grep -aE "keeper:|hot reload: resumed|army up" | head -3
+  local sig res
+  sig=$(k logs swarm-0 -c rcarmy --previous --timestamps 2>/dev/null | grep -a "signal: container restart" | tail -1 | cut -d' ' -f1)
+  res=$(k logs swarm-0 -c rcarmy --timestamps | grep -a "hot reload: resumed" | head -1 | cut -d' ' -f1)
+  k logs swarm-0 -c rcarmy --previous 2>/dev/null | grep -aE "handover" | tail -1
+  k logs swarm-0 -c rcarmy | grep -aE "keeper:|hot reload: resumed" | head -2
+  if [[ -n "$sig" && -n "$res" ]]; then
+    echo "silent gap: $(( $(date -d "$res" +%s) - $(date -d "$sig" +%s) )) s (the server's no-response logout is ~60-70 s)"
+  fi
+  local lo; lo=$(k logs swarm-0 -c rcarmy | grep -ac "server sent LOGOUT")
+  echo "server LOGOUTs since the resume: $lo"
+  # then the feed (no sessions in it)
+  k set image pod/swarm-0 "feed=$img" >/dev/null
 }
 
 recreate() {
