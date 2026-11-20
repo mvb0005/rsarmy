@@ -112,6 +112,7 @@ pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9850, 9925) }
 pub fn in_puzzle_room(w: &World) -> bool { within(w, 0, 2558, 2573, 9902, 9918) }
 pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9902, 9918) }
 /// between the two key doors (north of the south door, south of the puzzle door)
+fn on_south_door_tile(w: &World) -> bool { pos(w) == (0, AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1) }
 fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
 /// Golrie's locked room (north of his gate)
 pub fn in_golrie_room(w: &World) -> bool { within(w, 0, 2508, 2522, 9576, 9590) }
@@ -131,7 +132,7 @@ pub fn escape(w: &World) -> Option<Do> {
     if in_raised_room(w) {
         return Some(Do::Locs { at: (0, AT_RAISED_DOOR.0, AT_RAISED_DOOR.1 + 1), r: 1, steps: &[LocOp { loc: KEY_DOOR, x: AT_RAISED_DOOR.0, z: AT_RAISED_DOOR.1, op: 1, done: Done::Near(AT_PUZZLE_DOOR.0, AT_PUZZLE_DOOR.1, 3) }] });
     }
-    if in_dungeon(w) && !in_puzzle_room(w) && !in_raised_room(w) && !between_doors(w) {
+    if in_dungeon(w) && !in_puzzle_room(w) && !in_raised_room(w) && !between_doors(w) && !on_south_door_tile(w) {
         return Some(Do::Locs { at: (0, AT_BAX_DOOR.0, AT_BAX_DOOR.1 + 1), r: 3, steps: &[LocOp { loc: BAX_DOOR, x: AT_BAX_DOOR.0, z: AT_BAX_DOOR.1, op: 1, done: Done::Near(2511, 3463, 2) }] });
     }
     None
@@ -142,8 +143,22 @@ pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
     use crate::exec::Action;
     // between the two key doors (the teleport above lands here): the south door is locked on both sides for op1, so the key
     // opens it (a Steel past stage 5 still carries it; without it, nothing here helps)
-    if between_doors(w) && w.has(BAX_KEY) {
-        return Some(vec![Action::UseOnLoc { id: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, obj: BAX_KEY, until: Done::Near(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 - 2, 1).cond(), timeout: 30 }]);
+    // the key from the north side only steps ONTO the door tile (open_and_close_door: entering = standing on the door's row,
+    // so from 9894 dest = the door tile) and the wall is gone for 3 ticks; the bot must walk south at once. It used to wait
+    // for Near(2568,9891) with no walk, stood on the tile with the wall back, and "can't reach" Baxtorian's door forever
+    // (z 9893 isn't between_doors, so escape() sent it to the ledge door: 85 incidents, 2026-11-19)
+    if w.has(BAX_KEY) {
+        let (l, x, z) = pos(w);
+        if l == 0 && x == AT_SOUTH_DOOR.0 && z == AT_SOUTH_DOOR.1 {
+            // on the tile with the wall back: the key from here steps through to the north (between the doors)
+            return Some(vec![Action::UseOnLoc { id: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, obj: BAX_KEY, until: Done::Near(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 + 1, 0).cond(), timeout: 20 }]);
+        }
+        if between_doors(w) {
+            return Some(vec![
+                Action::UseOnLoc { id: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, obj: BAX_KEY, until: Done::Near(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1, 0).cond(), timeout: 30 },
+                Action::WalkTo(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 - 2),
+            ]);
+        }
     }
     Some(match escape(w)? {
         Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
@@ -484,5 +499,8 @@ mod tests {
         }
         assert!(escape(&at(3222, 3218, 0, &[])).is_none());
         assert!(escape_actions(&at(2566, 9898, 0, &[(BAX_KEY, 1)])).is_some());
+        assert_eq!(escape_actions(&at(2566, 9898, 0, &[(BAX_KEY, 1)])).unwrap().len(), 2);
+        assert_eq!(escape_actions(&at(2568, 9893, 0, &[(BAX_KEY, 1)])).unwrap().len(), 1);
+        assert!(escape_actions(&at(2568, 9893, 0, &[])).is_none());
     }
 }
