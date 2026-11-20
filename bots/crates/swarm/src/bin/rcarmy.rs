@@ -574,8 +574,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         (s.bank_owner.is_some(), s.roster.iter().filter(|m| m.job == Job::BankFerry && s.live.get(&m.name).is_some_and(|l| l.online)).count()) };
                     army::FERRIES_ONLINE.store(ferries, std::sync::atomic::Ordering::Relaxed);
                     army::TALISMAN_DEBT.store(sh.lock().unwrap().talisman_debt.is_some(), std::sync::atomic::Ordering::Relaxed);
-                    { let s = sh.lock().unwrap(); let mode = if s.job_count(Job::Courier) == 0 { 0 } else if s.var_owner.is_some() { 2 } else { 1 };
-                      army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
+                    // (COURIER_MODE is set by the status writer every second, crafter online or not: see there)
                     army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
                 }
                 if swarm::body::collector().as_deref() == Some(name) { army::COLLECTOR_NOTES.store(w.inv.count(swarm::ids::CERT_BODY_TALISMAN) + w.trade_mine.count(swarm::ids::CERT_BODY_TALISMAN), std::sync::atomic::Ordering::Relaxed); }
@@ -1065,6 +1064,11 @@ async fn main() -> Result<()> {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 n += 1;
                 if n % 2 == 0 { read_control(&control, &sh, runners); }
+                // where miners take their notes (0 = no couriers: the site bank; 1/2 = Varrock, to the courier). Set here,
+                // every second, not in the crafter's loop: with the crafter offline (he logs in last: 12 min after the
+                // split) the default 0 sent ~60 miners to Edgeville with their notes (2026-11-19)
+                { let s = sh.lock().unwrap(); let mode = if s.job_count(Job::Courier) == 0 { 0 } else if s.var_owner.is_some() { 2 } else { 1 };
+                  army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
                 let j = sh.lock().unwrap().status_json();
                 let tmp = format!("{status}.tmp");
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &status); }
