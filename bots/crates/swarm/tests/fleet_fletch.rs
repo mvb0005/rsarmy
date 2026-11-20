@@ -9,6 +9,8 @@ fn site_of(tier: usize) -> String {
 }
 
 fn bot(s: &mut Shared, name: &str, site: &str, wc: u8, fletch: Option<u8>) {
+    // (fletch_swaps saves the roster: keep it out of the source tree)
+    s.roster_path = std::env::temp_dir().join("fleet_fletch_roster.json").to_string_lossy().into_owned();
     s.roster.push(Member { name: name.into(), job: Job::Woodcutter, stage: 0, retired: false, site: Some(site.into()), doric: true });
     s.live.insert(name.into(), Live { online: true, ..Default::default() });
     s.fleet.stats.insert(name.into(), ([wc, 1, 1, 1, 1, 1], [0; 6]));
