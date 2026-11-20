@@ -16,8 +16,14 @@ pub type Key = (u16, i32, i32);
 /// and each new click renews it)
 pub const TTL: Duration = Duration::from_secs(45);
 
+/// how long a bot leaves a resource it couldn't reach ("I can't reach that!": a tree walled in by the dead forest)
+pub const REFUSED_FOR: Duration = Duration::from_secs(600);
+
 #[derive(Default)]
-pub struct Claims { by_bot: HashMap<String, (Key, Instant)> }
+pub struct Claims { by_bot: HashMap<String, (Key, Instant)>,
+    /// (bot, resource) → when the server said it can't reach it: that bot skips it for REFUSED_FOR. Nearest-first picking
+    /// kept a bot on its nearest tree, behind a fence, forever (Draynor Manor at 0 xp/h after the claims, 2026-11-20)
+    refused: HashMap<(String, Key), Instant> }
 
 /// one candidate: the resource, its distance from the bot, and whether it can be worked now (a felled tree or an empty
 /// rock can't, but may be claimed to wait for its respawn)
@@ -30,6 +36,14 @@ impl Claims {
     }
     pub fn claim(&mut self, who: &str, key: Key) { self.by_bot.insert(who.to_string(), (key, Instant::now())); }
     pub fn release(&mut self, who: &str) { self.by_bot.remove(who); }
+    /// `who` can't reach `key`: drop its claim there and leave it to the others
+    pub fn refuse(&mut self, who: &str, key: Key) {
+        if self.held(who) == Some(key) { self.release(who); }
+        self.refused.insert((who.to_string(), key), Instant::now());
+    }
+    pub fn refused(&self, who: &str, key: Key) -> bool {
+        self.refused.get(&(who.to_string(), key)).is_some_and(|t| t.elapsed() < REFUSED_FOR)
+    }
     /// what `who` holds now, if live
     pub fn held(&self, who: &str) -> Option<Key> { self.by_bot.get(who).filter(|(_, t)| t.elapsed() < TTL).map(|(k, _)| *k) }
     pub fn live(&self) -> usize { self.by_bot.values().filter(|(_, t)| t.elapsed() < TTL).count() }
@@ -40,7 +54,10 @@ impl Claims {
     /// caller falls back to its own choice, unclaimed.
     pub fn pick(&mut self, who: &str, cands: &[Cand], per: usize) -> Option<Key> {
         self.by_bot.retain(|_, (_, t)| t.elapsed() < TTL * 4); // forget the long dead
-        let room = |c: &&Cand| self.taken(c.key, who) < per.max(1);
+        self.refused.retain(|_, t| t.elapsed() < REFUSED_FOR);
+        let ok: Vec<&Cand> = cands.iter().filter(|c| !self.refused(who, c.key)).collect();
+        let cands = ok;
+        let room = |c: &&&Cand| self.taken(c.key, who) < per.max(1);
         let mine = self.held(who);
         // keep ours while it's workable (a willow gives a whole load: don't hop off it after each log)
         let keep = mine.and_then(|k| cands.iter().find(|c| c.key == k && c.up)).map(|c| c.key);
@@ -78,6 +95,17 @@ mod tests {
         assert_eq!(cl.pick("Bo", &oaks, 2), Some((1276, 1, 0)));
         assert_eq!(cl.pick("Cy", &oaks, 2), Some((1276, 2, 0)));
         assert_eq!(cl.taken((1276, 1, 0), ""), 2);
+    }
+
+    /// a tree the bot can't reach is left to the others, for that bot only
+    #[test]
+    fn refused_for_that_bot() {
+        let mut cl = Claims::default();
+        let trees = [c(1, 1, true), c(2, 6, true)];
+        assert_eq!(cl.pick("Ada", &trees, 1), Some((1276, 1, 0)));
+        cl.refuse("Ada", (1276, 1, 0));
+        assert_eq!(cl.pick("Ada", &trees, 1), Some((1276, 2, 0)), "the next one, not the fenced nearest again");
+        assert_eq!(cl.pick("Bo", &trees, 1), Some((1276, 1, 0)), "Bo may still reach it");
     }
 
     /// a felled tree is left for a standing one; a released claim frees the tree

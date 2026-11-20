@@ -2034,7 +2034,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
             if let Some(Action::OpLoc { id, x, z, .. }) = exec.current.clone() {
-                { let mut s = sh.lock().unwrap(); if s.fleet.mark_unreachable((id, x, z), name) { s.event(format!("{name}: loc {id} at {x},{z} unreachable for {UNREACH_BOTS} bots; skipped fleet-wide for {} min", UNREACH_FOR.as_secs() / 60)); } }
+                { let mut s = sh.lock().unwrap(); s.fleet.claims.refuse(name, (id, x, z)); if s.fleet.mark_unreachable((id, x, z), name) { s.event(format!("{name}: loc {id} at {x},{z} unreachable for {UNREACH_BOTS} bots; skipped fleet-wide for {} min", UNREACH_FOR.as_secs() / 60)); } }
                 // and drop the click now (the server ended the interaction): the next plan takes another loc instead
                 // of resending this one until the timeout. Our own home rock: given up on now, for this bot
                 if resource_loc(id, x, z) { exec.set(vec![]); }
