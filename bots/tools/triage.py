@@ -66,7 +66,8 @@ CLASSES = [
 ]
 # from the status roster, not the event stream: an online bot on one step far too long (no FAIL line at all: the
 # supply trade sat at its confirm screen until a 20 s watchdog, the Buyer walked to Zeke's for 5 min, 2026-11-19)
-CLASSES += [("stalled", 3, r"^$"), ("help-hold", 4, r"^$")]
+CLASSES += [("stalled", 3, r"^$"), ("help-hold", 4, r"^$"), ("no-progress", 3, r"^$")]
+NO_PROGRESS_S = 1200  # online and busy, but no xp and no inventory change for 20 min
 SEV = {k: s for k, s, _ in CLASSES}
 # owners that stand by design (desks, the crafter): never "stalled"
 STANDING = {"Crafter", "Quartermaster", "Treasurer", "Mule", "Cook"}
@@ -177,7 +178,10 @@ def main():
             if a.job and r["job"].lower() != a.job.lower(): continue
             if a.bot and a.bot.lower() not in r["name"].lower(): continue
             state, fs = r.get("state", ""), r.get("for_s", 0)
-            k = "help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT) else None
+            idle = r.get("idle_s", 0)
+            k = ("help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT)
+                 else "no-progress" if idle > NO_PROGRESS_S else None)
+            if k == "no-progress": state, fs = f"no xp or items for {idle // 60} min, now: {state}", idle
             if not k or (a.cls and k != a.cls): continue
             place = ("quest " + r["task"]) if r.get("task") else (r.get("site") or r.get("region") or "")
             g = groups[(r["job"], k, place, norm(f"{state} for {fs // 60} min"))]

@@ -145,6 +145,11 @@ pub struct Live {
     pub main_if: Option<u16>,
     /// the last few game messages (newest last)
     pub last_msgs: Vec<String>,
+    /// epoch s of the last progress: any xp gained or any inventory change (a bot that keeps busy but gets nowhere,
+    /// walking in circles or re-planning one step, never logs a FAIL: this is how triage sees it)
+    pub progress: u64,
+    pub xp_sum: u64,
+    pub inv_sig: u64,
 }
 
 #[derive(Default, Serialize)]
@@ -534,7 +539,8 @@ impl Shared {
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "task": l.task,
                 "state": l.state, "for_s": if l.since > 0 { epoch.saturating_sub(l.since) } else { 0 }, "online": l.online,
                 "paused": self.paused.contains(&m.name), "region": l.region, "pos": l.pos, "hp": [l.hp.0, l.hp.1],
-                "main_if": l.main_if, "fails": l.fails, "last_error": l.last_error, "last_msgs": l.last_msgs })
+                "main_if": l.main_if, "fails": l.fails, "last_error": l.last_error, "last_msgs": l.last_msgs,
+                "idle_s": if l.progress > 0 { epoch.saturating_sub(l.progress) } else { 0 } })
         }).collect();
         let mine_lvls: Vec<u8> = { let mut v: Vec<u8> = self.roster.iter().filter(|m| !m.retired).filter_map(|m| self.live.get(&m.name)).map(|l| l.mining_lvl).filter(|&x| x > 0).collect(); v.sort(); v };
         let rand_json: Vec<serde_json::Value> = self.rand_events.iter().map(|(nid, e)| serde_json::json!({

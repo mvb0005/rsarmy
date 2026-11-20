@@ -119,9 +119,26 @@ def triage():
         out = subprocess.run([sys.executable, os.path.join(ROOT, "bots", "tools", "triage.py"), "--json", "--since", "30", "--top", "10"],
                              capture_output=True, text=True, timeout=60).stdout
         _triage["data"] = json.loads(out) if out.startswith("{") else {"down": out.strip()[:200]}
+        tui_card(_triage["data"])
     except Exception as e:
         _triage["data"] = {"error": str(e)[:200]}
     return _triage["data"]
+
+
+def tui_card(t):
+    """The status TUI's live triage card (scripts/show card triage-live), refreshed with each triage run."""
+    if t.get("down") or t.get("error"):
+        md = f"## Triage (live)\n**{t.get('down') or t.get('error')}**\n"
+    else:
+        rows = [f"{c['rank']}. **[{c['class']}]** {c['job']} @ {c['place'] or '-'}: {len(c['bots'])} bots"
+                + (f" (+{', '.join(c['also'])})" if c['also'] else "") + f"\n   {c['detail'][:90]}" for c in (t.get("clusters") or [])[:6]]
+        md = f"## Triage (live, last {t.get('since_min')} min)\n" + ("\n".join(rows) or "no incidents") + \
+             f"\n\n_{time.strftime('%H:%M:%S')} · bots/tools/triage.py --brief 3 for details_\n"
+    try:
+        subprocess.run([os.path.join(ROOT, "scripts", "show"), "card", "triage-live"], input=md, text=True, timeout=10,
+                       capture_output=True)
+    except Exception:
+        pass
 
 
 def push_once(print_only=False):

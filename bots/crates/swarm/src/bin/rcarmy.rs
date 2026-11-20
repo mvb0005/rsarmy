@@ -700,6 +700,15 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     l.task = task;
                     l.hp = w.stats.get(&3).map(|x| (x.1, swarm::duel::base_level(x.0))).unwrap_or((0, 0));
                     l.main_if = w.main_if;
+                    {
+                        let xp: u64 = w.stats.values().map(|x| x.0 as u64).sum();
+                        let sig = w.inv.slots.iter().enumerate().fold(1469598103934665603u64, |h, (i, s)| {
+                            let v = s.map(|(o, n)| ((o as u64) << 32) | n as u64).unwrap_or(0) ^ ((i as u64) << 56);
+                            (h ^ v).wrapping_mul(1099511628211)
+                        });
+                        if xp != l.xp_sum || sig != l.inv_sig || l.progress == 0 { l.progress = swarm::army::epoch(); }
+                        l.xp_sum = xp; l.inv_sig = sig;
+                    }
                     l.last_msgs = w.recent.iter().rev().take(3).rev().map(|(_, m)| m.chars().take(120).collect()).collect();
                     l.region = format!("{:?}", w.region());
                     l.pos = w.pos(); l.pid = w.pid; l.run_energy = w.run_energy; l.mining_lvl = w.level(STAT_MINING);
