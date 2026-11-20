@@ -1,6 +1,6 @@
 ---
 name: quest
-description: Add, fix and ship quests in the generic quester (bots/crates/swarm/src/quest/, the Steels' quest role in rcarmy). Covers the spec shape, the Do primitives, ship-then-verify (the fix ledger bots/tools/fixes.py, checked by the cheap watchdog; see the triage skill), triage of live STUCK reports with bots/tools/quest-stuck.py, the failure catalog, and the quester / quest-watchdog / quest-debug agent loop. Use it whenever the user says "add quest X", "implement a quest", "why is <Steel> stuck on <quest>", "quest STUCK", "the Steels are idle", "fix the quester", "make every Steel do every quest", or before spawning any quest agent (use the `quester` / `watchdog` / `debug` agents, never forks).
+description: Add, fix and ship quests in the generic quester (bots/crates/swarm/src/quest/, the Steels' quest role in rcarmy). Covers the spec shape, the Do primitives, ship-then-verify (the fix ledger bots/tools/fixes.py, checked by the cheap watchdog; see the triage skill), triage of live STUCK reports with bots/tools/quest-stuck.py, the failure catalog, and the quester / watchdog / debug agent loop. Use it whenever the user says "add quest X", "implement a quest", "why is <Steel> stuck on <quest>", "quest STUCK", "the Steels are idle", "fix the quester", "make every Steel do every quest", or before spawning any quest agent (use the `quester` / `watchdog` / `debug` agents, never forks).
 ---
 
 # Quests: add, fix, test, ship
