@@ -1,6 +1,6 @@
 ---
 name: quest
-description: Add, fix, test and ship quests in the generic quester (bots/crates/swarm/src/quest/, the Steels' quest role in rcarmy). Covers the spec shape, the Do primitives, the test ladder (unit → questbot teleport → questbot on foot with Steel stats → live), triage of live STUCK reports with bots/tools/quest-stuck.py, the failure catalog, and shipping. Use it whenever the user says "add quest X", "implement a quest", "why is <Steel> stuck on <quest>", "quest STUCK", "the Steels are idle", "fix the quester", "make every Steel do every quest", or before spawning any quest agent (use the `quester` / `quest-watch` agents, not forks).
+description: Add, fix and ship quests in the generic quester (bots/crates/swarm/src/quest/, the Steels' quest role in rcarmy). Covers the spec shape, the Do primitives, ship-then-verify (the fix ledger bots/tools/quest-fixes.py, checked by a cheap watchdog), triage of live STUCK reports with bots/tools/quest-stuck.py, the failure catalog, and the quester / quest-watchdog / quest-debug agent loop. Use it whenever the user says "add quest X", "implement a quest", "why is <Steel> stuck on <quest>", "quest STUCK", "the Steels are idle", "fix the quester", "make every Steel do every quest", or before spawning any quest agent (use the `quester` / `quest-watchdog` / `quest-debug` agents, never forks).
 ---
 
 # Quests: add, fix, test, ship
@@ -37,24 +37,26 @@ into ten classes, and most new failures are a known class at a new spot.
 4. **Unit tests:** steps per stage, plus the test that every stage's journal reads as itself.
    `cd bots && cargo test --release -p swarm --lib`.
 
-## Test ladder (each rung must pass before the next)
-The local world comes from the `engine-local-boot` skill (ports 53594 / 18888). Never run cheats against the
-cluster: questbot refuses port 43594.
+## Validation: assume it works, the watchdog checks
+Questers and debuggers **don't validate live.** A change ships once its unit tests pass, with a ledger entry saying
+what should change. A cheap watchdog then checks every entry against what the Steels actually do, and a cheap
+debugger takes any miss. Live validation inside the quester was most of the 2.1 G tokens: 90–170 calls per fix,
+mostly waiting and re-reading (2026-11-18/19).
 ```
-B=bots/target/release/questbot   # cargo build --release -p swarm first
-$B --port 53594 --web-port 18888 --user q<id>1 --quest <id> --probe         # stage + next step, then log out
-$B --port 53594 --web-port 18888 --user q<id>1 --quest <id> --teleport \
-   --cheats "setstat attack 36|setstat strength 37|setstat hitpoints 38|give coins 300"   # logic only
-$B --port 53594 --web-port 18888 --user q<id>2 --quest <id> \
-   --cheats "setstat attack 36|setstat strength 37|setstat hitpoints 38|give coins 300"   # ON FOOT: the real test
+bots/tools/quest-fixes.py add --quest <id> --sha <sha> --class <class> --expect "<checkable>" --by <agent>   # at ship
+bots/tools/quest-fixes.py check            # CONFIRMED / REGRESSED (+ debug brief) / PENDING / STALE per open fix
+bots/tools/quest-fixes.py close <sha> --verdict confirmed|regressed|superseded
 ```
-- `--teleport` needs staff level ≥ 2 on the local db: `python3 -c "import sqlite3;c=sqlite3.connect('server/engine/db.sqlite');c.execute(\"UPDATE account SET staffmodlevel=2 WHERE username='q<id>1'\");c.commit()"`.
-- Success signal: `q<id>2: <id> COMPLETE (<s> s)`. **A teleport pass is not done:** Waterfall, Cook and Demon Slayer
-  passed teleport and then failed on foot.
-- Steel stats (attack 36, strength 37, hp 38, ~300 coins, no item cheats) or it isn't a Steel test. A fresh 10-hp
-  account died 249 times at the goblin village.
-- Many accounts: `scripts/questbot-batch.sh --quest <id> --users a,b --jobs 2`.
-- Price risky legs offline first: `bots/target/release/webwalk route L,X,Z L,X,Z --hp 38 --combat 33 --coins 300`.
+- Verdicts: **REGRESSED** = a same-quest, same-class STUCK after the ship (+10 min for the reload); **CONFIRMED** = a
+  `<id> COMPLETE` since and no such STUCK; **PENDING** = no Steel got there yet; **STALE** after 24 h.
+- `--class` is the failures.md class (`new` for a new quest or an instrumentation line). `--expect` must be
+  checkable from the logs: "no <class> STUCKs at stage N", "<id> COMPLETE".
+- Still allowed before shipping, because they cost seconds: unit tests, `questbot --probe` (stage read and next
+  step), and `bots/target/release/webwalk route L,X,Z L,X,Z --hp 38 --combat 33 --coins 300` for a risky leg.
+- Local full runs (`questbot` with or without `--teleport`, on the local world from the `engine-local-boot` skill,
+  ports 53594 / 18888, Steel stats via `--cheats "setstat attack 36|setstat strength 37|setstat hitpoints 38|give coins 300"`)
+  are for a human, or a quester whose brief explicitly asks for one. A teleport pass isn't an on-foot pass (Waterfall,
+  Cook and Demon Slayer passed teleport and failed on foot).
 
 ## Triage live STUCKs (rcarmy, the 20 Steels)
 ```
@@ -68,22 +70,26 @@ hour of theorising (2026-11-19).
 
 ## Ship
 Work in a worktree on its own branch (the shared checkout is used by other sessions).
-1. Unit tests pass, and the on-foot rung passed (or say plainly what wasn't run live).
+1. Unit tests pass (and `--probe` reads the stage right, for a new quest).
 2. In `/home/mvb/rsarmy`: `git branch --show-current` (main), `git status --short` (a reload ships everyone's
    uncommitted code), `git pull --ff-only`, `git merge <branch>`, `git push`.
 3. If the change touched `gen-webwalk.mts` or the renderer (`GEN_VERSION`, `RENDER_VERSION`), run
    `scripts/gen-webwalk.sh` first and tell the webwalk session.
 4. `scripts/rcarmy.sh reload`. Success signal: `hot reload: resumed N sessions`.
-5. Verify within minutes: `bots/tools/quest-stuck.py --since 15 --quest <id>`, and grep for `<id> COMPLETE`.
-   Never reload while another agent's live check is mid-run: ask first.
+5. Record it in the ledger (`quest-fixes.py add`) and stop. The watchdog verifies.
 
-## Agents (use these, not forks)
-- `quester` (`.claude/agents/quester.md`): one quest, or one STUCK class, end to end. Brief: the quest id, the
-  symptom with one example report line, the branch name.
-- `quest-watch` (`.claude/agents/quest-watch.md`, cheaper model, read-only): watches the live Steels and reports
-  new STUCK groups and deaths. It never edits.
-- **At most 3 questers at once.** They share one live army, one log and one reload path. A fork inherits the
-  parent's whole context: 50 forks re-read 2.1 G tokens on 2026-11-18/19, against about 50k per call for a fresh agent.
+## Agents and the loop (use these, never forks)
+| Agent | Model | Does |
+|---|---|---|
+| `quester` | opus | one new quest or one fix: spec, unit tests, ship, ledger. No live validation |
+| `quest-watchdog` | haiku, read-only | `quest-fixes.py check` + `quest-stuck.py` + deaths + stuck bots → at most 5 debug briefs |
+| `quest-debug` | sonnet | one brief: a small fix, or one diagnostic log line, shipped with a ledger entry; else a handoff diagnosis for a quester |
+
+Subagents can't spawn subagents, so **the orchestrating session runs the loop:** `/loop 30m` → spawn
+`quest-watchdog` → for each BRIEF spawn `quest-debug` (at most 3 at once) → for each handoff spawn a `quester`.
+Between passes the orchestrator spawns questers for new quests. Each agent gets a few-line brief and starts at
+about 50k tokens. A fork starts with the parent's whole context (median 517k; 50 forks re-read 2.1 G tokens,
+2026-11-18/19).
 
 ## Pitfalls (dated)
 - The bank-first rule of one quest banked another quest's key and disguise. Every quest withdraws its own

@@ -86,11 +86,13 @@ stall during an event as a quest bug. A refused strange plant is remembered for 
   the bar desk keeper with no bars.
 
 ## 10. process (how the work itself went wrong)
-- **Teleport passes, on foot fails.** `--teleport` tests quest logic only. A quest isn't done until a Steel-stat
-  account (attack 36, strength 37, hp 38, ~300 coins, no item cheats) finishes it **on foot**.
-- **"Unit-tested only" fixes piled up** on 30+ unmerged branches. Ship one fix, see it live, then the next.
-- **Live ≠ local.** Local runs lack the fleet (desks, treasury) and other bots (shared spawns, open coffins).
-- **Idle watchers.** A subagent left waiting on a monitor wakes up only to say "that was the old watcher". Stop
-  your watches when the run ends.
+- **Teleport passes, on foot fails.** `--teleport` tests quest logic only. A quest is done when the live Steels
+  complete it (the ledger's CONFIRMED), not when a local run passes.
+- **Unmerged fixes piled up** on 30+ branches, each waiting for its own live check. Now: merge, reload, ledger
+  entry, move on. The watchdog finds the ones that didn't hold.
+- **Live ≠ local.** Local runs lack the fleet (desks, treasury) and other bots (shared spawns, open coffins), which
+  is another reason the live Steels are the test.
+- **Idle watchers.** A subagent left waiting on a monitor wakes up only to say "that was the old watcher". Agents
+  don't watch any more; the watchdog runs on the orchestrator's timer.
 - **Expensive context.** 50 forked subagents started at a median 517k tokens of inherited context: 2.1 G tokens
-  re-read (2026-11-18/19). Use the `quester` agent (fresh, briefed) instead of a fork.
+  re-read (2026-11-18/19). Use the `quester` / `quest-debug` agents (fresh, briefed) instead of forks.

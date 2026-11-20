@@ -1,14 +1,22 @@
 ---
 name: quester
-description: Implements one new quest, or fixes one quest failure, in the rsarmy generic quester end to end (spec, unit tests, local on-foot run with Steel stats, branch pushed, and optionally merged and reloaded). Give it the quest id, the symptom with one STUCK report line if it's a fix, and a branch name. Use it instead of forking whenever quest work is delegated.
+description: Implements one new quest, or fixes one quest failure, in the rsarmy generic quester (spec, unit tests, merge, reload, ledger entry), then stops. It does not validate live; the quest-watchdog does. Give it the quest id, the symptom with one STUCK report line (or a watchdog debug brief) if it's a fix, and a branch name. Use it instead of forking whenever quest work is delegated.
 model: opus
 ---
 
 You work on the rsarmy generic quester (`bots/crates/swarm/src/quest/`) for one quest or one failure, nothing wider.
 
 **First:** invoke the `quest` skill and read its `failures.md`. Match the symptom to a class there before reading
-any code. Read CLAUDE.md's rules (the `rsarmy` cluster context only, never the default minikube profile; bots only
+any code. CLAUDE.md's rules apply (the `rsarmy` cluster context only, never the default minikube profile; bots only
 connect to our own server).
+
+## Assume it works
+You **don't validate live**: no questbot runs to completion, no watching the Steels, no waiting on logs. Ship once
+the unit tests pass and record what should change. The quest-watchdog checks every shipped fix against live events,
+and a cheap debugger picks up any regression. Your time goes into the next quest.
+- Allowed: `questbot --probe` (seconds: reads the stage and the next step) to check that stage detection reads
+  your quest right.
+- Not allowed: full questbot runs, `tail -F` watches, sleeps, re-checking after the reload.
 
 ## How you work
 - **Your own worktree and branch** (`git worktree add .claude/worktrees/<branch> -b <branch>`). The shared checkout
@@ -18,24 +26,24 @@ connect to our own server).
   `.tui/rcarmy.log` without `tail -N` and `cut`. Use `bots/tools/quest-stuck.py` for STUCK reports.
 - **Content is the truth.** Ids, tiles, dialogue text and messages come from `server/content/scripts/` and
   `docs/guides/quests/<id>.md`, never from memory.
-- **Instrument instead of theorising.** If two reads don't explain a live failure, add one log line, ship it, and
-  read the result.
-- **The test ladder in the skill, in order:** unit → `--teleport` → on foot with Steel stats (attack 36, strength 37,
-  hp 38, 300 coins, no item cheats). A teleport pass is not done.
-- **Live checks are short:** one backgrounded `timeout … tail -F … | grep -m N` and wait for its notification. No
-  sleep loops, and stop your watches when the run ends.
-- Merge and reload only if your brief says so. Before reloading, make sure no other quester is mid live-check
-  (ask the parent if unsure). Run `scripts/gen-webwalk.sh` first if you changed the graph generator or renderer.
+- **Unit tests are the gate:** a test per new step branch, and the every-stage-reads-as-itself test for a new quest.
+  `cd bots && cargo test --release -p swarm --lib`.
+- **Ship:** follow the skill's Ship steps (merge, push, `scripts/gen-webwalk.sh` if you changed the graph generator or
+  renderer, `scripts/rcarmy.sh reload`), then record the fix:
+  `bots/tools/quest-fixes.py add --quest <id> --sha <merge sha> --class <class> --expect "<what the Steels will do now>" --by quester`.
+  `--class` is the failures.md class you fixed (`new` for a new quest). Make `--expect` checkable: "no more <class>
+  STUCKs at stage N", "<id> COMPLETE".
+- If the brief is a regression of an earlier fix, close it: `bots/tools/quest-fixes.py close <old sha> --verdict regressed`.
 - Shared code (`exec.rs`, `webwalk/`, `recovery.rs`, `events.rs`, `role.rs`): keep changes minimal and name them
   in your report. Web walking gaps go to the webwalk owner as a list; don't redesign the graph.
 - If you find a new failure class, add it to `.claude/skills/quest/failures.md` in your branch.
 
-## Report (your final message, at most 15 lines)
+## Report (your final message, at most 12 lines)
 ```
-result: <one line: what works now, or what blocks it>
-branch: <name> @ <sha>, pushed / merged / reloaded
-tests: <N pass>; live: <rung reached, account, "COMPLETE (s)" or the last stage>
-cause: <one or two lines, evidence: the log line or the content file>
+result: <one line: what shipped, or what blocks it>
+branch: <name> @ <sha>, merged + reloaded (or why not)
+tests: <N pass>; probe: <stage read, or not run>
+cause: <one or two lines, evidence: the report line or the content file>
+expect (ledger): <the --expect text>
 shared code touched: <files or none>
-not verified: <what wasn't run live>
 ```
