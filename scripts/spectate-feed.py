@@ -64,8 +64,22 @@ def summarize(d):
             "error": b.get("last_error") or "",
             "skills": dict(zip(FLEET_SKILLS, b.get("levels") or [])),
         }
+    # the unified status record (rcarmy.json roster, every job): what the bot is doing, for how long, and what it last saw
+    for r in d.get("roster") or []:
+        b = bots.setdefault(r["name"], {"group": "fleet" if r.get("site") else "rc", "job": r.get("job")})
+        b.update({"task": r.get("task") or "", "site": r.get("site") or "", "state": r.get("state"),
+                  "for_s": r.get("for_s"), "hp": r.get("hp"), "main_if": r.get("main_if"),
+                  "msgs": r.get("last_msgs") or [], "online": r.get("online"), "fails": r.get("fails"),
+                  "error": r.get("last_error") or b.get("error") or ""})
+    # triage (bots/tools/triage.py, cached TRIAGE_EVERY s): the ranked incident clusters, and each bot's worst one
+    tri = triage()
+    for c in tri.get("clusters") or []:
+        for n in c["bots"]:
+            if n in bots and "incident" not in bots[n]:
+                bots[n]["incident"] = {"rank": c["rank"], "class": c["class"], "sev": c["sev"]}
     ess = d.get("ess_flow") or {}
     return {
+        "triage": tri,
         "updated": d.get("updated"),
         "started": d.get("started"),
         "rc": {
@@ -92,6 +106,22 @@ def summarize(d):
         "events": (d.get("events") or [])[-20:],
         "bots": bots,
     }
+
+
+TRIAGE_EVERY = 60
+_triage = {"at": 0, "data": {}}
+def triage():
+    """triage.py --json, at most every TRIAGE_EVERY s (it reads the metrics db: a few seconds)."""
+    if time.time() - _triage["at"] < TRIAGE_EVERY:
+        return _triage["data"]
+    _triage["at"] = time.time()
+    try:
+        out = subprocess.run([sys.executable, os.path.join(ROOT, "bots", "tools", "triage.py"), "--json", "--since", "30", "--top", "10"],
+                             capture_output=True, text=True, timeout=60).stdout
+        _triage["data"] = json.loads(out) if out.startswith("{") else {"down": out.strip()[:200]}
+    except Exception as e:
+        _triage["data"] = {"error": str(e)[:200]}
+    return _triage["data"]
 
 
 def push_once(print_only=False):
