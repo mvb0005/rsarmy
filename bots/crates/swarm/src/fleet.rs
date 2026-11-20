@@ -593,7 +593,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     // anywhere (stairs, ladders, boats), so the job's own trip brings it back; only the random-event stages (maze,
     // mime) are left to events.rs. Without webwalk data: the old recovery hops.
     if crate::webwalk::service::Service::get().is_none() {
-        match crate::recovery::plan(&m.name, m.job, w) {
+        match crate::recovery::plan(&m.name, m.job, w, rt) {
             Some(Ok(v)) => return v,
             Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }],
             None => {}

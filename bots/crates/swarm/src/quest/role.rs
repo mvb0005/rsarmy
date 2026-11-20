@@ -187,6 +187,22 @@ fn earn_karamja_fare(w: &World) -> super::Do {
     ])
 }
 
+/// The fare chore as actions, for any job (recovery.rs: a Miner a random event left on Karamja with no coins sailed
+/// nowhere and relogged forever, 2026-11-19). A full pack is emptied first (10 bananas need 10 slots; coins stay).
+pub fn karamja_fare_actions(w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
+    use super::hunt::BANANA;
+    if w.inv.count(BANANA) < 10 && w.free_slots() < 10 {
+        let mut keep = vec![crate::ids::COINS, BANANA];
+        keep.sort(); keep.dedup();
+        return Some(vec![Action::Drop { keep }]);
+    }
+    let mut run = Run::new(&super::QUESTS[0]);
+    match super::act(&mut run, w, rt, "the Karamja fare", earn_karamja_fare(w)) {
+        Plan::Act(v) if !v.is_empty() => Some(v),
+        _ => None,
+    }
+}
+
 /// The observed state for a STUCK report: stage, step, where we stand, what's open, the last game messages.
 fn observe(run: &Run, w: &World) -> String {
     let msgs: Vec<&str> = w.recent.iter().rev().take(4).map(|(_, m)| m.as_str()).collect();
