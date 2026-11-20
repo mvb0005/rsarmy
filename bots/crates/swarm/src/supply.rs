@@ -434,6 +434,9 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     let now = Instant::now();
     let me = w.pos()?;
     let live: HashMap<String, (i32, i32, u8)> = { let s = sh.lock().unwrap(); s.live.iter().filter(|(_, l)| l.online).filter_map(|(n, l)| l.pos.map(|p| (n.clone(), p))).collect() };
+    // read under Shared BEFORE taking BOOK: Shared then BOOK is the order (status() runs under Shared). Locking Shared with BOOK held
+    // deadlocked the whole army against the status writer (all 4 workers parked, rcarmy.json stale 15 min, 2026-11-19 16:33)
+    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(&m.name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
     let mut b = BOOK.lock().unwrap();
     b.skip.retain(|_, t| now < *t);
     // the current one: still wanted, still ours to give, not overdue
@@ -446,7 +449,6 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
         }
     }
     // the last trip to them failed as unsafe (Live.last_error, set by the session on an exec failure): skip them a while
-    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(&m.name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
     if let (Some(d), Some((fails, true))) = (b.deliver.clone(), unsafe_now) {
         if b.unsafe_seen != fails {
             b.unsafe_seen = fails;
