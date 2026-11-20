@@ -695,7 +695,10 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::MakeRoom { slots, also } => {
             if w.free_slots() >= slots { return Plan::Done; }
-            let own = keep_items(run.quest.id);
+            // waterfall's keep list is stage-specific: the static list lacks Golrie's key, so making room for the Unwield
+            // banked the key, the bank-first rule withdrew it again, and the pack stayed full ("loop: Unwield planned 13
+            // times", Ula Steel, 28/28, 2026-11-19)
+            let own = if run.quest.id == "waterfall" { waterfall::keep_for(run.stage.unwrap_or(0), w) } else { keep_items(run.quest.id) };
             let mut objs: Vec<u16> = vec![];
             for (o, _) in w.inv.slots.iter().flatten() {
                 if *o == crate::ids::COINS || NO_BANK.contains(o) || objs.contains(o) { continue; }
