@@ -59,4 +59,15 @@ Lessons:
    becomes group-aware: a fix is live for a group when the sha running there contains the commit.
 3b. **Deploys without logouts (done 2026-11-19):** a keeper sidecar holds the sockets across an rcarmy container restart
    (src/keeper.rs, bin/keeper.rs). StatefulSet `OnDelete`; `scripts/swarm.sh deploy` patches the running pod's images.
+3c. **The RC group in its own pod (done 2026-11-19):** StatefulSet `swarm-rc` (`--groups rc`, own keeper and state
+   volume); `swarm` keeps fleet, steels and supply. `scripts/swarm.sh split-rc` did the cutover:
+   - the HideRunners' Bots moved to `steels` (they serve the Steels' cow farm);
+   - swarm-rc's volume was seeded from swarm-0;
+   - swarm dropped rc live (`"groups"` in its control file: its 120 rc bots logged out in about 9 s);
+   - then swarm-rc logged them in, crafter last.
+   Result: 29 of 30 trades at "close 2t · cycle 8t", and the crafter at 150k xp/h. The other 364 bots stayed logged in
+   throughout, through a keeper deploy.
+   Open:
+   - swarm-rc has no spectate feed: one army blob per world, so the crafter's numbers are missing from spectate.
+   - The cross-group links (Carrier coins from the Treasurer, the body-talisman collector) need the coordinator.
 4. **Coordinator for the cross-group links, then fleet, steels and supply pods; retire the host process.**

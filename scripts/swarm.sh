@@ -120,7 +120,8 @@ recreate() {
   local strat init; strat=$(k get sts $STS -o jsonpath='{.spec.updateStrategy.type}'); init=$(k get sts $STS -o jsonpath='{.spec.template.spec.initContainers[*].name}')
   [[ "$strat" == OnDelete && "$init" == *keeper* ]] || { echo "template not updated (strategy $strat, init '$init'); pod left alone" >&2; return 1; }
   k delete pod $POD
-  k rollout status sts/$STS --timeout=180s
+  for _ in $(seq 1 60); do k get pod $POD >/dev/null 2>&1 && break; sleep 2; done
+  k wait --for=condition=Ready pod/$POD --timeout=180s
 }
 
 split_rc() {
@@ -154,7 +155,9 @@ print(sum(1 for r in d['roster'] if r['online'] and r['job'] in rc))")
   [[ "$left" == 0 ]] || { echo "rc bots still online in swarm after 3 min: not creating swarm-rc" >&2; return 1; }
   echo "4. create swarm-rc"
   k apply -f infra/k8s/base/swarm-rc.yaml
-  k rollout status sts/swarm-rc --timeout=180s
+  # (rollout status doesn't work with OnDelete)
+  for _ in $(seq 1 60); do k get pod swarm-rc-0 >/dev/null 2>&1 && break; sleep 2; done
+  k wait --for=condition=Ready pod/swarm-rc-0 --timeout=180s
   rm -rf "$t"
 }
 

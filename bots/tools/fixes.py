@@ -19,12 +19,19 @@ A fix is assumed to work when it ships. `check` gives each open fix a verdict fr
 Ledger: .tui/fixes.jsonl (append-only; `close` appends a verdict line).
 """
 
-# the army runs in the swarm-0 pod (scripts/swarm.sh): run this tool there, on the pod's state, unless we are the pod
+# the army runs in swarm pods (scripts/swarm.sh: swarm-0, swarm-rc-0): run this tool in each, on its state, unless we
+# are a pod; each pod's output under a header
 import os as _os, subprocess as _sp, sys as _sys
-if not _os.environ.get("RSARMY_IN_POD") and _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pod", "swarm-0", "-o",
-        "jsonpath={.status.phase}"], capture_output=True, text=True).stdout == "Running":
-    _os.execvp("kubectl", ["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", "swarm-0", "-c", "rcarmy", "--", "python3",
-                           "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
+if not _os.environ.get("RSARMY_IN_POD"):
+    _pods = [p for p in _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pods", "-o",
+             "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"], capture_output=True, text=True).stdout.split()
+             if p.startswith("swarm-") and p.endswith("-0")]
+    if _pods:
+        for _p in _pods:
+            print(f"===== {_p}", flush=True)
+            _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", _p, "-c", "rcarmy", "--", "python3",
+                     "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
+        _sys.exit(0)
 
 import argparse, importlib.util, json, re, sys, time
 from pathlib import Path

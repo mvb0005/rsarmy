@@ -9,6 +9,9 @@ Design and rationale: docs/DECISIONS.md, "RC army design". Code: `bots/crates/sw
 `bots/crates/swarm/src/bin/rcarmy.rs`. Map data: `bots/data/routes.json` (from `scripts/gen-routes.sh`).
 
 ## Run it: the swarm pod (since 2026-11-19)
+**Two pods:** `swarm-rc` runs the RC group (crafter, runners, ferries, miners, bank ferries, couriers, mule); `swarm`
+runs fleet, steels and supply. Act on the RC pod with `SWARM=swarm-rc scripts/swarm.sh …` (deploy, logs, exec,
+status). The tools (triage, fixes, quest-stuck) run in every swarm pod, one section each.
 The army runs in the cluster as StatefulSet `swarm` (pod `swarm-0`: containers `rcarmy` and the spectate `feed`
 sidecar), from images tagged with the git sha (docs/BOTS.md). Its roster is the `Bot` CRDs: `kubectl --context rsarmy
 -n rsarmy get bots`. State lives on the pod's volume (`/app/.tui`), not on the host.
