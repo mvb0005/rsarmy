@@ -5,8 +5,9 @@
 #   scripts/swarm.sh apply         apply the swarm manifest only (StatefulSet; replicas stay as they are)
 #   scripts/swarm.sh cutover       host army → pod: stop the host army (all bots log out), seed the pod's volume with
 #                                  its state, start the pod (replicas 1). One owner per account throughout.
-#   scripts/swarm.sh deploy [sha]  rsarmy/swarm:<sha> into the running pod WITHOUT logouts (only the rcarmy and feed
-#                                  containers restart; the keeper sidecar holds the sockets across it)
+#   scripts/swarm.sh deploy [sha]  rsarmy/swarm:<sha> into $SWARM's running pod WITHOUT logouts (only its rcarmy and
+#                                  feed containers restart; the keeper holds the sockets). Every other swarm StatefulSet
+#                                  only gets it in its template: it takes it when its pod is next recreated.
 #   scripts/swarm.sh recreate      apply a template change (keeper, volumes, args) by deleting the pod: every bot relogs
 #   scripts/swarm.sh split-rc       the RC group into its own pod swarm-rc (rc bots relog there, crafter last)
 #   scripts/swarm.sh status | logs [n] | exec <cmd…> | stop
@@ -84,8 +85,16 @@ deploy() {
   local sha=${1:-$(git rev-parse --short=12 main)}
   dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
   local img="rsarmy/swarm:$sha"
-  local feed; feed=$(k get sts "$STS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="feed")].name}')
-  k set image "sts/$STS" "rcarmy=$img" ${feed:+"feed=$img"} >/dev/null
+  # every swarm StatefulSet's template gets the new image (OnDelete: no restart). Only $STS's running pod is forced
+  # onto it now; the others take it the next time their pod is recreated (a container crash restarts the pod's own
+  # current image, not the template's: `status` shows the drift)
+  local s f feed
+  for s in $(k get sts -o name | sed 's#statefulset.apps/##' | grep '^swarm'); do
+    f=$(k get sts "$s" -o jsonpath='{.spec.template.spec.containers[?(@.name=="feed")].name}')
+    k set image "sts/$s" "rcarmy=$img" ${f:+"feed=$img"} >/dev/null
+    [[ "$s" == "$STS" ]] && feed=$f
+    [[ "$s" != "$STS" ]] && echo "$s: template → $sha (its pod keeps $(k get pod "$s-0" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}' 2>/dev/null | sed 's#.*:##') until it's recreated)"
+  done
   local before; before=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
   k set image pod/$POD "rcarmy=$img" >/dev/null
   echo "deploying $img: rcarmy restarts in place (restarts $before → …)"
@@ -168,7 +177,14 @@ case "${1:-}" in
   cutover) cutover ;;
   deploy) shift; deploy "$@" ;;
   recreate) recreate ;;
-  status) k get sts,pods -l app=$STS -o wide; k get sts $STS -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' ;;
+  status)
+    printf "%-10s %-16s %-16s %s\n" STATEFULSET "POD RUNS" TEMPLATE "READY/RESTARTS"
+    for s in $(k get sts -o name | sed 's#statefulset.apps/##' | grep '^swarm'); do
+      printf "%-10s %-16s %-16s %s\n" "$s" \
+        "$(k get pod "$s-0" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}' 2>/dev/null | sed 's#.*:##')" \
+        "$(k get sts "$s" -o jsonpath='{.spec.template.spec.containers[?(@.name=="rcarmy")].image}' | sed 's#.*:##')" \
+        "$(k get pod "$s-0" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}/{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}' 2>/dev/null)"
+    done ;;
   logs) k logs $POD -c rcarmy --tail "${2:-50}" ;;
   exec) shift; k exec $POD -c rcarmy -- "$@" ;;
   stop) k scale sts $STS --replicas=0 ;;
