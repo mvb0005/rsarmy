@@ -366,8 +366,8 @@ impl Shared {
     pub fn save_roster(&self) {
         // Job::Buyer is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
         // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
-        // Job::Cutler likewise as "Woodcutter": rebalance drafts the woodcutter holding the most knives back (fleet.rs).
-        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer { m.job = Job::Miner; } if m.job == Job::Cutler { m.job = Job::Woodcutter; } m }).collect();
+        // Job::Cutler likewise, as a Woodcutter at site "cutler" (no such site): fleet.rs think turns it back into the Cutler.
+        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer { m.job = Job::Miner; } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
         if let Ok(j) = serde_json::to_string_pretty(&disk) {
             let tmp = format!("{}.tmp", self.roster_path);
             if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); }
@@ -562,6 +562,14 @@ impl Shared {
             })
         };
         serde_json::json!({
+            // the bank pipeline's roles and queues (Wren Chert held 117k notes at Varrock for an hour while no ferry
+            // held the bank desk, 2026-11-20: these were invisible)
+            "pipeline": {
+                "bank_owner": self.bank_owner, "fal_courier": self.fal_courier, "var_owner": self.var_owner, "courier_transit": self.courier_transit,
+                "bank_q": {"current": self.bank_q.current, "queue": self.bank_q.queue},
+                "courier_q": {"current": self.courier_q.current, "queue": self.courier_q.queue},
+                "var_q": {"current": self.var_q.current, "queue": self.var_q.queue.len()},
+            },
             "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "body": crate::body::json(&self.live), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
@@ -1226,6 +1234,16 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     {
         let mut s = sh.lock().unwrap();
         if s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_none() && !in_trade(w) && (exec.busy() || !idle_at_bank) { s.bank_owner = None; }
+        // the owner never plans (rcarmy.rs `rescuing`), so an owner pulled off the bank (a random event) stood there for
+        // good while its partner stayed current: no ferry took notes, the Edgeville courier kept its 2.6k, and the
+        // Varrock courier never set off (it held 117k notes, Runelord at 5k xp/h for an hour, 2026-11-20). Off the bank
+        // and out of a trade: give the desk up, partner and all
+        let off_bank = w.region() != Region::Surface || w.dist(bank.0, bank.1) > 6;
+        if s.bank_owner.as_deref() == Some(name) && off_bank && !in_trade(w) && !tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+            let partner = s.bank_q.current.take();
+            s.bank_owner = None;
+            s.event(format!("{name}: off the bank at {:?} holding the miners' desk (partner {partner:?}); releasing it", w.pos()));
+        }
     }
     if exec.busy() { return; }
     if to_mule { runner_trade(name, w, out, sh, tc, Desk::Mule); return; }
