@@ -35,6 +35,13 @@ drift).
 - The engine force-logs out a player after 100 ticks without a byte from it (~60–70 s), so the silent gap must stay
   short. `deploy` prints it (1–11 s measured) and any server LOGOUTs (0 since the feed fix).
 - Lost on a deploy: in-flight exec plans, trade queues and desk owners, all rebuilt within seconds.
+- **Deploy time (2026-11-19):** about 40 s in all.
+  - Image: 16 s, from cargo profile `deploy` (no LTO, incremental, cached target dir). It was 79 s under `release`; a
+    cold build is ~120 s.
+  - Rollout: ~25 s, mostly the handover waiting for every session's quiet moment (up to ~15 s while trades finish).
+  - `deploy` prints both.
+- **Courier mode** (where miners take their notes) is set every second by the status writer. In the crafter's loop
+  it defaulted to "no couriers" while he was offline, and sent ~60 miners to Edgeville.
 
 **Login order matters:** the crafter logs in last. The engine reads players in login order, and the 8-tick trade
 cycle needs Runelord read after his givers (tick-perfect skill). Deploys keep the order, since no one relogs; a full
