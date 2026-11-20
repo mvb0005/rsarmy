@@ -62,6 +62,8 @@ triage clusters them; **debug the headline class, not the tail.**
    ships a small fix or one diagnostic log line, each with a ledger entry, or writes a handoff.
 3. For each handoff spawn **`quester`** (opus) for quest work, or a general-purpose agent with the handoff for
    anything else.
+   Start it with one command in the orchestrating session:
+   `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; when a debug agent reports a REFUSED or unconfirmed reload, rerun scripts/rcarmy.sh reload once and confirm "hot reload: resumed"; give handoffs to a quester (quests) or a general agent; reply with one line per brief: what was done.`
 4. Never fork for this: a fork starts with the parent's whole context (50 forks re-read 2.1 G tokens, 2026-11-18/19).
 
 ## Rules for everyone in the loop
