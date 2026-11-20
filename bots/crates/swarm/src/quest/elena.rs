@@ -135,6 +135,18 @@ fn fetch(w: &World, o: u16) -> Option<Do> {
     None
 }
 
+/// Ned's rope price (area_draynor/ned.rs2 ned_rope: `inv_total(inv, coins) < 15` → mesbox "You don't have enough coins
+/// to buy any rope!" and the dialogue ends with no rope)
+const ROPE_COINS: u32 = 15;
+
+/// A rope for the grill: the bank's, else Ned's for 15 coins, coins first. Zed Steel talked to Ned 20 times with 0
+/// coins (livelock at stage 5, 2026-11-20). Withdraw coins plans the treasury (Plan::NeedCoins) once the bank has none.
+fn rope(w: &World) -> Do {
+    if let Some(d) = fetch(w, ROPE) { return d; }
+    if w.inv.count(COINS) < ROPE_COINS { return Do::Withdraw { obj: COINS, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
+    Do::Talk { npc: super::prince::NED, at: super::prince::AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] }
+}
+
 /// One step out of the pockets towards East Ardougne (None: already out). Order: the innermost first.
 pub fn leave(w: &World) -> Option<Do> {
     if in_cell(w) { return Some(Do::OpLocLand { loc: GATE, op: 1, x: 2539, z: 9672, at: (0, 2540, 9672), land: (2539, 9672) }); }
@@ -259,10 +271,7 @@ fn step(stage: usize, w: &World) -> Do {
             if in_sewer(w) { return step(7, w); }
             if let Some(d) = leave(w) { return d; }
             // the rope for the grill before going down (Ned, Draynor)
-            if !has(w, ROPE) {
-                if let Some(d) = fetch(w, ROPE) { return d; }
-                return Do::Talk { npc: super::prince::NED, at: super::prince::AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] };
-            }
+            if !has(w, ROPE) { return rope(w); }
             // and Elena's picture for Jethick (in Edmond's house): saves a climb out of the sewer at stage 8
             if !has(w, PICTURE) {
                 if let Some(d) = fetch(w, PICTURE) { return d; }
@@ -273,10 +282,7 @@ fn step(stage: usize, w: &World) -> Do {
         7 => {
             if !in_sewer(w) {
                 if let Some(d) = leave(w) { return d; }
-                if !has(w, ROPE) {
-                    if let Some(d) = fetch(w, ROPE) { return d; }
-                    return Do::Talk { npc: super::prince::NED, at: super::prince::AT_NED, choices: &["Yes, I would like some rope.", "Okay, please sell me some rope."] };
-                }
+                if !has(w, ROPE) { return rope(w); }
                 return dig(w);
             }
             if !w.has(ROPE) { return leave(w).unwrap_or(Do::Done); }
@@ -417,7 +423,11 @@ mod tests {
         assert!(matches!(step(6, &at(2580, 3330, 0, &[(BUCKET, 1)])), Do::UseOnLocAt { loc: SINK, .. }));
         assert!(matches!(step(6, &at(2580, 3330, 0, &[])), Do::TakeAt { obj: BUCKET, .. }));
         // the dig wants the rope first, then the spade
-        assert!(matches!(step(5, &at(2580, 3330, 0, &[])), Do::Talk { npc: super::super::prince::NED, .. }));
+        // no rope and under 15 coins: coins first (Zed Steel, 2026-11-20), then Ned
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[])), Do::Withdraw { obj: COINS, .. }));
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(COINS, 14)])), Do::Withdraw { obj: COINS, .. }));
+        assert!(matches!(step(5, &at(2580, 3330, 0, &[(COINS, 15)])), Do::Talk { npc: super::super::prince::NED, .. }));
+        assert!(matches!(step(7, &at(2580, 3330, 0, &[])), Do::Withdraw { obj: COINS, .. }), "stage 7 above ground too");
         assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1)])), Do::TakeAt { obj: PICTURE, .. }), "the picture before going down");
         assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (PICTURE, 1)])), Do::TakeAt { obj: SPADE, .. }));
         assert!(matches!(step(5, &at(2580, 3330, 0, &[(ROPE, 1), (PICTURE, 1), (SPADE, 1)])), Do::UseOnLocAt { obj: SPADE, .. }));
