@@ -121,7 +121,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `mbp-access-test` | prove MBP reachability over Tailscale before choosing exposure |
 | `checkpoint` | close out work: verify, roadmap, ADR, TUI card, MTG check, commit |
 | `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
-| `rc-army` | run / monitor / tune / debug the runecrafting bot army (`scripts/rcarmy.sh`, TUI `r` view, failure catalog) |
+| `rc-army` | run / monitor / tune / debug the bot army: the swarm pods (`scripts/swarm.sh`: deploys without logouts, ctl/state/logs), the RC group, failure catalog |
 | `fleet` | run / grow / debug the curriculum fleet inside rcarmy: Quartermaster desk, gatherers, Doric questers, wide interim jobs |
 | `webwalk` | go anywhere: regenerate the map data, render/inspect a trip and its ETA, test one on the local world, use `Action::Travel`, debug TRAVEL lines |
 | `quest` | add / fix / ship quests in the generic quester; quest STUCK reports (`bots/tools/quest-stuck.py`); quest failure catalog |
@@ -132,8 +132,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 and docker commands that could reach the MTG profile. Add the explicit target; don't work around the hook. Tests:
 `python3 .claude/hooks/test_guard_cluster.py`. Update them together with the hook.
 
-## Status TUI (show the user what you built)
-The user may have `scripts/tui` open next to this session (see `overseer/tui/README.md`). When you
-finish something worth seeing (a benchmark, a new pod, or a working bot), post it there:
-`scripts/show card <slug> <<'EOF' … EOF` (markdown, with ```` ```bar ````/```` ```spark ```` charts) and
-`scripts/show say "msg" ok`. Keep cards factual: real numbers only.
+## Status TUI (no longer maintained)
+The user dropped the status TUI (2026-11-19): don't post `scripts/show` cards. Show results in the reply, with real
+numbers. The live views are the spectate dashboard (`http://mvb-desktop:8899/`), `kubectl --context rsarmy -n rsarmy
+get bots`, and `bots/tools/triage.py`.

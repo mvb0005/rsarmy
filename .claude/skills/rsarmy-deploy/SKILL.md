@@ -18,7 +18,7 @@ Prefer it over hand-rolled kubectl so every deploy goes through the same checks.
 | Only the spectate dashboard / map (`overseer/web/**`, `server/webclient/src/mapview/**`) | `scripts/spectate-web.sh` | Its own pod (8899). Builds and rolls **only** `spectate-web`; world-0 keeps running (the script checks its pod uid). No peer coordination needed. |
 | Only `infra/k8s/**` (manifests, `engine.env`) | `SKIP_BUILD=1 scripts/up.sh` | Skips the ~65 s build. configMapGenerator hashes the name, so env changes roll pods automatically. |
 | The bot army's code (`bots/**`) | `scripts/swarm.sh image && SWARM=<swarm\|swarm-rc> scripts/swarm.sh deploy` | Not this skill: the swarm pods (docs/BOTS.md, rc-army skill). No logouts; up.sh never touches them. |
-| `infra/k8s/base/swarm*.yaml`, `bot-crd.yaml`, `bot-rbac.yaml` | `scripts/swarm.sh recreate` (swarm pods); `kubectl --context rsarmy apply -f` for the CRD/RBAC | up.sh applies the CRD and RBAC too (kustomization), but not the swarm StatefulSets. |
+| `infra/k8s/base/swarm.yaml`, `infra/k8s/base/swarm-rc.yaml`, `bot-crd.yaml`, `bot-rbac.yaml` | `scripts/swarm.sh recreate` (swarm pods); `kubectl --context rsarmy apply -f` for the CRD/RBAC | up.sh applies the CRD and RBAC too (kustomization), but not the swarm StatefulSets. |
 | `--ports`, CPU/memory/disk of the cluster | Not this skill: use `/rsarmy-recreate` | Those flags only apply at cluster creation. |
 
 Run it in the background with a log, since a cold build can take minutes:
