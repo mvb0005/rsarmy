@@ -30,6 +30,9 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
      For a regression, also `fixes.py close <old sha> --verdict regressed`.
    - **b. Instrument:** ship one log line at the decision point that separates the hypotheses, recorded with
      `--class new --expect "next <class> incident shows <field>"`.
+   - Before c: **search the whole crate for code that already solves this situation for another job**
+     (`grep -rn -i "<place or npc or item>" bots/crates/swarm/src`). The Karamja fare had a working banana-job routine in
+     quest/role.rs for Steels while recovery left Miners stranded (2026-11-19). Reusing it is usually outcome a.
    - **c. Hand off:** the fix is bigger (a new primitive, a web walking or engine change, several jobs): write the
      diagnosis for a `quester` (quests) or a general agent. Don't start it.
 
