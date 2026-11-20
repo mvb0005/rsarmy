@@ -842,6 +842,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
+    // "webwalk": "host:port" → renders, the shared cache and live trips from the webwalk service pod ("" = local)
+    if let Some(ww) = v["webwalk"].as_str() { swarm::webwalk::remote::use_addr(ww); }
     // the Bot CRDs (kube_bots.rs): "kube": true in the control file starts the controller in a running army (a hot
     // reload keeps the process's args, so a new flag couldn't reach it); a Bot's spec.paused pauses, spec.job re-jobs
     if v["kube"] == true && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) {

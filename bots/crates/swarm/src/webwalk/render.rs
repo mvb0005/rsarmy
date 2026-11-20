@@ -130,7 +130,7 @@ impl Render {
 }
 
 /// Dynamic layers the renderer must respect (learned: deaths, failures). Cheap to clone per request.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Avoid {
     /// tiles (level 0) within `DEATH_R` of `DEATHS_BLOCK` recent deaths: no-go
     pub deaths: Vec<(i32, i32)>,

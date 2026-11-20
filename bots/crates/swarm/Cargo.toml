@@ -20,6 +20,10 @@ path = "src/bin/rcarmy.rs"
 name = "keeper"
 path = "src/bin/keeper.rs"
 
+[[bin]]
+name = "webwalkd"
+path = "src/bin/webwalkd.rs"
+
 [dependencies]
 rs-proto = { path = "../rs-proto" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal", "process"] }

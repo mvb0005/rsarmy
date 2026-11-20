@@ -96,6 +96,11 @@ pub mod paint {
             if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
             let tmp = format!("{path}.tmp");
             if std::fs::write(&tmp, v.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+            // and to the webwalk service, which merges every pod's trips for the spectate map
+            if let Some(r) = crate::webwalk::remote::active() {
+                let src = std::env::var("HOSTNAME").unwrap_or_else(|_| format!("pid{}", std::process::id()));
+                r.fire(serde_json::json!({ "op": "paint", "source": src, "paint": v }));
+            }
         });
     }
 }

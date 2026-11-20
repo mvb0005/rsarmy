@@ -9,6 +9,7 @@
 #                                  feed containers restart; the keeper holds the sockets). Every other swarm StatefulSet
 #                                  only gets it in its template: it takes it when its pod is next recreated.
 #   scripts/swarm.sh recreate      apply a template change (keeper, volumes, args) by deleting the pod: every bot relogs
+#   scripts/swarm.sh webwalk-apply | webwalk-seed | webwalk-deploy [sha] | webwalk-info   the web-walking service pod
 #   scripts/swarm.sh split-rc       the RC group into its own pod swarm-rc (rc bots relog there, crafter last)
 #   scripts/swarm.sh ctl ['{"runners": 80}']   print the pod's control file, or merge JSON into it (polled every 2 s)
 #   scripts/swarm.sh state [file]   print a file of the pod's state (default rcarmy.json; quest-stuck.jsonl, fixes.jsonl…)
@@ -191,6 +192,12 @@ case "${1:-}" in
   exec) shift; k exec $POD -c rcarmy -- "$@" ;;
   stop) k scale sts $STS --replicas=0 ;;
   split-rc) split_rc ;;
+  # the web-walking service (infra/k8s/base/webwalk.yaml): apply / seed its cache from the host / roll it to an image
+  webwalk-apply) k apply -f infra/k8s/base/webwalk.yaml ;;
+  webwalk-seed) k exec -i webwalk-0 -- sh -c 'cat >> /cache/cache.jsonl' < bots/data/webwalk/cache.jsonl && k delete pod webwalk-0 && echo "seeded; restarting to load it" ;;
+  webwalk-deploy) shift; sha=${1:-$(git rev-parse --short=12 main)}; dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
+    k set image sts/webwalk "webwalkd=rsarmy/swarm:$sha" && k rollout status sts/webwalk --timeout=120s ;;
+  webwalk-info) k exec webwalk-0 -- python3 -c "import socket,json; s=socket.create_connection(('127.0.0.1',7070)); f=s.makefile('rw'); f.write(json.dumps({'op':'info'})+'\\n'); f.flush(); print(f.readline().strip())" ;;
   # the pod's control file (/app/.tui/rcarmy-control.json, polled every 2 s): merge a JSON object into it, or print it
   ctl) shift
     if [[ $# -eq 0 ]]; then k exec $POD -c rcarmy -- cat /app/.tui/rcarmy-control.json

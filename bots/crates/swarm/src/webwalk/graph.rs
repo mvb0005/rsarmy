@@ -70,7 +70,8 @@ pub struct Transport {
 pub const FRAGILE_HP: u8 = 25;
 
 /// What a bot can use (from its World): checked against transport requirements, and hashed into the cache key.
-#[derive(Clone, Debug, Default)]
+/// (Serialized: the webwalk service renders from it, webwalk/remote.rs.)
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Caps {
     pub coins: u32,
     pub items: HashMap<u16, u32>,

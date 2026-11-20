@@ -77,7 +77,10 @@ pub fn avoid_key(a: &Avoid) -> u64 {
     h.finish()
 }
 
-fn cache_path() -> PathBuf { super::data_dir().join("cache.jsonl") }
+/// the persisted cache: $RSARMY_WEBWALK_CACHE (the webwalk pod's volume), else next to the data
+fn cache_path() -> PathBuf {
+    std::env::var("RSARMY_WEBWALK_CACHE").map(PathBuf::from).unwrap_or_else(|_| super::data_dir().join("cache.jsonl"))
+}
 
 impl Service {
     /// The process-wide service (None without webwalk data)
@@ -144,6 +147,8 @@ impl Service {
     /// A trip from `from` to `goal` for a bot with `caps`: cached (exact, or joined), else rendered in the background.
     pub fn lookup(&self, from: (u8, i32, i32), goal: &Goal, caps: &Caps, avoid: &Avoid) -> Lookup {
         let key = Key { from, goal: goal.key(), caps: caps_key(self.g, caps), avoid: avoid_key(avoid) };
+        // the shared service (its own pod, webwalk/remote.rs) when this process uses one and it answers
+        if let Some(r) = super::remote::active() { if let Some(l) = r.lookup(&key, from, goal, caps, avoid) { return l; } }
         {
             let mut i = self.inner.lock().unwrap();
             if let Some(r) = i.ready.get(&key).cloned() { i.hits += 1; return Lookup::Ready(r); }
@@ -198,6 +203,7 @@ impl Service {
 
     /// Record a finished trip (measured ticks) for the ETA and the cache's stats
     pub fn measured(&self, key: &str, ticks: u64, ok: bool) {
+        if let Some(r) = super::remote::active() { r.fire(serde_json::json!({ "op": "measured", "key": key, "ticks": ticks, "ok": ok })); }
         let mut i = self.inner.lock().unwrap();
         let s = i.stats.entry(key.to_string()).or_default();
         if ok { s.n += 1; s.ticks += ticks; } else { s.fails += 1; }

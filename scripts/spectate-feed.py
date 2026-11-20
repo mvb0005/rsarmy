@@ -160,6 +160,13 @@ def push_once(print_only=False):
 
 
 def push_paths(print_only=False):
+    # the webwalk service pushes every army's trips itself once the army uses it ("webwalk" in the control file):
+    # pushing ours too would overwrite the merged map with one pod's trips
+    try:
+        if not print_only and json.load(open(os.path.join(TUI, "rcarmy-control.json"))).get("webwalk"):
+            return
+    except (OSError, ValueError):
+        pass
     import glob
     paths, bots, now = {}, [], time.time()
     for fn in glob.glob(os.path.join(TUI, "webwalk-paths-*.json")):
