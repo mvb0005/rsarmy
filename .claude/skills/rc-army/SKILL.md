@@ -15,11 +15,16 @@ sidecar), from images tagged with the git sha (docs/BOTS.md). Its roster is the 
 ```bash
 scripts/swarm.sh status                  # pods + running image sha
 scripts/swarm.sh logs 200                # the army log (kubectl logs swarm-0 -c rcarmy)
-scripts/swarm.sh image && scripts/swarm.sh deploy   # release main: every bot relogs (~40/min, ~12 min for 490)
+scripts/swarm.sh image && scripts/swarm.sh deploy   # release main WITHOUT logouts (keeper sidecar, below)
+scripts/swarm.sh recreate                # template changes (keeper, volumes, args): deletes the pod, every bot relogs
 scripts/swarm.sh exec python3 bots/tools/triage.py  # tools on the pod's state (they also proxy there by themselves)
 kubectl --context rsarmy -n rsarmy patch bot <name> --type merge -p '{"spec":{"paused":true}}'   # pause one bot
 ```
-Deploys are a release train (once per triage cycle), not per fix: there is no hot reload in the pod.
+**Deploys keep every bot logged in.** A `keeper` native sidecar holds the bots' sockets while only the `rcarmy` container
+restarts on the new image (same pod, same network namespace). On SIGTERM rcarmy reads its pod: no deletionTimestamp
+means a deploy, so it snapshots each session (the hot reload's code) and hands the sockets to the keeper (SCM_RIGHTS);
+the new container takes them and resumes. A pod deletion logs everyone out. The keeper drops anything nobody collects
+within 10 min. Verified 2026-11-19 with 3 test bots: handover, keeper, resume, still chopping; deletion = clean logout.
 `scripts/rcarmy.sh start` refuses to run a host army while the pod runs (two processes would log every account in twice).
 
 ## Run it on the host (the old way: dev only, with the swarm scaled to 0)

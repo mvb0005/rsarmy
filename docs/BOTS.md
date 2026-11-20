@@ -57,4 +57,6 @@ Lessons:
    at a commit, and the image is tagged with the sha. A `swarm-rc` StatefulSet runs `--group rc`, and a host collector
    pulls its status and events into `.tui/` so the triage tools and the spectator keep working. Ship-then-verify
    becomes group-aware: a fix is live for a group when the sha running there contains the commit.
+3b. **Deploys without logouts (done 2026-11-19):** a keeper sidecar holds the sockets across an rcarmy container restart
+   (src/keeper.rs, bin/keeper.rs). StatefulSet `OnDelete`; `scripts/swarm.sh deploy` patches the running pod's images.
 4. **Coordinator for the cross-group links, then fleet, steels and supply pods; retire the host process.**

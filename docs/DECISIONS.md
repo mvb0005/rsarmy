@@ -605,3 +605,23 @@ socket each. Live data (positions, desks, trades) stays out of the API server. `
 bot. Bot objects come from an import tool, not kustomize. The kube client is pinned to context `rsarmy`; the current
 context is the MTG cluster. Phases and the group links: docs/BOTS.md.
 **Reverse.** Moderate: the host process still runs from the roster file without `--kube`.
+
+## 2026-11-19: Deploys without logouts: a keeper sidecar holds the sockets
+**Context.** In the pod, every deploy was a rollout: ~490 relogs at ~40/min (12 min offline), so fixes waited for a
+release train. A TCP connection can't move between pods (the old pod's network namespace goes with it).
+**Decision (the user's idea).** Containers in one pod share a network namespace, and a pod's container image is
+mutable in place: the kubelet restarts only that container. So a tiny `keeper` native sidecar holds the sockets while
+only `rcarmy` is replaced.
+- On SIGTERM, rcarmy reads its own pod. A deletionTimestamp means log out. Otherwise it snapshots each session, as the
+  hot reload does, and passes the sockets to the keeper (SCM_RIGHTS over a seqpacket socket on an emptyDir).
+- The new container takes them and resumes.
+- The StatefulSet is `OnDelete`, and `swarm.sh deploy` patches the pod.
+
+Verified with three test bots: the handover, the resume, and that they kept chopping; a pod deletion is a clean logout.
+**Gotchas.**
+- An apply that also changes `updateStrategy` is rejected while `rollingUpdate` is set. Patch the strategy first.
+- An apply with `replicas: 0` scaled the army down and deleted the running pod. Replicas are no longer in the manifest.
+- A test army enlisted live accounts (Woodcutters don't count as runners); the login server refused them. That's an
+  argument for per-group namespaces and credentials.
+
+**Reverse.** Keep `rcarmy` without RSARMY_KEEPER: SIGTERM then logs everyone out, as before.
