@@ -555,6 +555,10 @@ ticks (40 min). First adjustment if they queue: buy the best tier in stock that 
   Found by logging both sides of a window open 6 s. Fix: the Buyer's desk runs its own trade to the end, a ware in the
   offer counts as held, and the Buyer plans nothing for 3 s after a window. The next 4 handouts took 6–19 ticks each.
   Lesson: **any desk owner whose job state is derived from its inventory must count `trade_mine`.**
+- **The army froze for 15 min (2026-11-19 16:33).** `deliver_plan` read `Shared` while holding `BOOK` (added in
+  de42d13 for the unsafe-path skip). The 1 Hz status writer holds `Shared` and calls `supply::status`, which locks
+  `BOOK`. That's an ABBA deadlock: all 4 tokio workers parked, CPU 0, `rcarmy.json` stale. Fixed in 91f9208 (read
+  `Shared` first), found by the `debug` agent. The lock-order comment at `BOOK` was already right; the code broke it.
 
 ## 2026-11-19: Debuggability first: one status record, one triage, ship then verify
 
@@ -585,7 +589,7 @@ mule, `quest::role`, supply) alone until the common record shows where they real
 - fisher deaths are unpicked triffid events (instrumented).
 
 All three reloads were then REFUSED (preflight /crc timeouts), yet counted as shipped. Hence `rcarmy.sh reload` now
-exits 2 or 3 and the ledger has NOT-LIVE. The army also froze for 15 min (every session parked); it was restarted and
-the cause is being debugged.
+exits 2 or 3 and the ledger has NOT-LIVE. The army also froze for 15 min (every session parked): an ABBA deadlock in supply.rs
+(`BOOK` then `Shared`), fixed in 91f9208 (see the Supplies ADR).
 
 **Reverse.** Low cost: the tools and agents are additive, and the roster record is extra JSON.
