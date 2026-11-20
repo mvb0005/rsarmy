@@ -8,11 +8,15 @@
 #   scripts/swarm.sh deploy [sha]  rsarmy/swarm:<sha> into the running pod WITHOUT logouts (only the rcarmy and feed
 #                                  containers restart; the keeper sidecar holds the sockets across it)
 #   scripts/swarm.sh recreate      apply a template change (keeper, volumes, args) by deleting the pod: every bot relogs
+#   scripts/swarm.sh split-rc       the RC group into its own pod swarm-rc (rc bots relog there, crafter last)
 #   scripts/swarm.sh status | logs [n] | exec <cmd…> | stop
+#   SWARM=swarm-rc scripts/swarm.sh …   act on the RC pod instead of swarm
 # Always context rsarmy (the current context is the user's MTG cluster).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 k() { kubectl --context rsarmy -n rsarmy "$@"; }
+# which StatefulSet: SWARM=swarm (fleet, steels, supply) or SWARM=swarm-rc (the RC group)
+STS=${SWARM:-swarm}; POD=$STS-0; MANIFEST=infra/k8s/base/$STS.yaml
 dock() { (eval "$(minikube -p rsarmy docker-env --shell bash)"; docker "$@"); }
 
 image() {
@@ -28,18 +32,18 @@ image() {
   echo "built rsarmy/swarm:$sha"
 }
 
-apply() { k apply -f infra/k8s/base/swarm.yaml; }
+apply() { k apply -f "$MANIFEST"; }
 
 seed_pod() {
   # a throwaway pod on the swarm-0 volume (the StatefulSet adopts a PVC named state-swarm-0)
-  k get pvc state-swarm-0 >/dev/null 2>&1 || k apply -f - <<'EOF'
+  k get pvc "state-$POD" >/dev/null 2>&1 || k apply -f - <<EOF
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: state-swarm-0, labels: {app: swarm}}
+metadata: {name: state-$POD, labels: {app: $STS}}
 spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 8Gi}}}
 EOF
   k delete pod swarm-seed --ignore-not-found --wait=true >/dev/null
-  k run swarm-seed --image=debian:bookworm-slim --restart=Never --overrides='{"spec":{"volumes":[{"name":"s","persistentVolumeClaim":{"claimName":"state-swarm-0"}}],"containers":[{"name":"swarm-seed","image":"debian:bookworm-slim","command":["sleep","600"],"volumeMounts":[{"name":"s","mountPath":"/state"}]}]}}' >/dev/null
+  k run swarm-seed --image=debian:bookworm-slim --restart=Never --overrides='{"spec":{"volumes":[{"name":"s","persistentVolumeClaim":{"claimName":"'"state-$POD"'"}}],"containers":[{"name":"swarm-seed","image":"debian:bookworm-slim","command":["sleep","600"],"volumeMounts":[{"name":"s","mountPath":"/state"}]}]}}' >/dev/null
   k wait --for=condition=Ready pod/swarm-seed --timeout=120s >/dev/null
 }
 
@@ -61,15 +65,15 @@ seed() {
 
 cutover() {
   apply
-  if [[ "$(k get sts swarm -o jsonpath='{.spec.replicas}')" != "0" ]]; then echo "the swarm pod already runs; nothing to cut over"; return 1; fi
+  if [[ "$(k get sts $STS -o jsonpath='{.spec.replicas}')" != "0" ]]; then echo "the swarm pod already runs; nothing to cut over"; return 1; fi
   echo "stopping the host army and its spectate feed (every bot logs out)…"
   scripts/rcarmy.sh stop
   python3 scripts/spectate-feed.py stop || true
   seed
   # the host roster's accounts may linger as "logged in" for a moment on the login server: the pod's login loop retries
-  k scale sts swarm --replicas=1
-  k rollout status sts/swarm --timeout=180s
-  echo "swarm-0 up; logs: scripts/swarm.sh logs"
+  k scale sts $STS --replicas=1
+  k rollout status sts/$STS --timeout=180s
+  echo "$POD up; logs: scripts/swarm.sh logs"
 }
 
 deploy() {
@@ -80,42 +84,78 @@ deploy() {
   local sha=${1:-$(git rev-parse --short=12 main)}
   dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
   local img="rsarmy/swarm:$sha"
-  k patch sts swarm --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"$img\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/1/image\",\"value\":\"$img\"}]" >/dev/null
-  local before; before=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
-  k set image pod/swarm-0 "rcarmy=$img" >/dev/null
+  local feed; feed=$(k get sts "$STS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="feed")].name}')
+  k set image "sts/$STS" "rcarmy=$img" ${feed:+"feed=$img"} >/dev/null
+  local before; before=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
+  k set image pod/$POD "rcarmy=$img" >/dev/null
   echo "deploying $img: rcarmy restarts in place (restarts $before → …)"
   for _ in $(seq 1 90); do
     sleep 2
     local now ready img_now
-    now=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
-    ready=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}')
-    img_now=$(k get pod swarm-0 -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}')
+    now=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
+    ready=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}')
+    img_now=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}')
     if [[ "$now" != "$before" && "$ready" == "true" && "$img_now" == *"$sha"* ]]; then break; fi
   done
   sleep 5
   local sig res
-  sig=$(k logs swarm-0 -c rcarmy --previous --timestamps 2>/dev/null | grep -a "signal: container restart" | tail -1 | cut -d' ' -f1)
-  res=$(k logs swarm-0 -c rcarmy --timestamps | grep -a "hot reload: resumed" | head -1 | cut -d' ' -f1)
-  k logs swarm-0 -c rcarmy --previous 2>/dev/null | grep -aE "handover" | tail -1
-  k logs swarm-0 -c rcarmy | grep -aE "keeper:|hot reload: resumed" | head -2
+  sig=$(k logs $POD -c rcarmy --previous --timestamps 2>/dev/null | grep -a "signal: container restart" | tail -1 | cut -d' ' -f1)
+  res=$(k logs $POD -c rcarmy --timestamps | grep -a "hot reload: resumed" | head -1 | cut -d' ' -f1)
+  k logs $POD -c rcarmy --previous 2>/dev/null | grep -aE "handover" | tail -1
+  k logs $POD -c rcarmy | grep -aE "keeper:|hot reload: resumed" | head -2
   if [[ -n "$sig" && -n "$res" ]]; then
     echo "silent gap: $(( $(date -d "$res" +%s) - $(date -d "$sig" +%s) )) s (the server's no-response logout is ~60-70 s)"
   fi
-  local lo; lo=$(k logs swarm-0 -c rcarmy | grep -ac "server sent LOGOUT")
+  local lo; lo=$(k logs $POD -c rcarmy | grep -ac "server sent LOGOUT")
   echo "server LOGOUTs since the resume: $lo"
-  # then the feed (no sessions in it)
-  k set image pod/swarm-0 "feed=$img" >/dev/null
+  # then the feed, if this pod has one (no sessions in it)
+  if [[ -n "$feed" ]]; then k set image pod/$POD "feed=$img" >/dev/null; fi
 }
 
 recreate() {
   # a template change that deploy can't make (the keeper, volumes, args): delete the pod. Every bot relogs.
   # Each step must succeed before the pod goes (an apply rejected mid-&&-chain once deleted it anyway, 2026-11-19).
   k apply -f infra/k8s/base/bot-rbac.yaml
-  k apply -f infra/k8s/base/swarm.yaml
-  local strat init; strat=$(k get sts swarm -o jsonpath='{.spec.updateStrategy.type}'); init=$(k get sts swarm -o jsonpath='{.spec.template.spec.initContainers[*].name}')
+  k apply -f "$MANIFEST"
+  local strat init; strat=$(k get sts $STS -o jsonpath='{.spec.updateStrategy.type}'); init=$(k get sts $STS -o jsonpath='{.spec.template.spec.initContainers[*].name}')
   [[ "$strat" == OnDelete && "$init" == *keeper* ]] || { echo "template not updated (strategy $strat, init '$init'); pod left alone" >&2; return 1; }
-  k delete pod swarm-0
-  k rollout status sts/swarm --timeout=180s
+  k delete pod $POD
+  k rollout status sts/$STS --timeout=180s
+}
+
+split_rc() {
+  # the RC group from swarm (all groups) into its own pod swarm-rc. Order keeps one owner per account: seed swarm-rc's
+  # volume, tell swarm to drop rc (its rc bots log out), wait, then create swarm-rc (it logs them in, crafter last).
+  local src=swarm-0 t; t=$(mktemp -d)
+  k get sts swarm-rc >/dev/null 2>&1 && { echo "swarm-rc exists already" >&2; return 1; }
+  echo "1. HideRunners serve the Steels' farm: their Bots move to group steels"
+  for b in $(k get bots -l rsarmy.dev/job=hiderunner -o name); do
+    k patch "$b" --type=merge -p '{"metadata":{"labels":{"rsarmy.dev/group":"steels"}},"spec":{"group":"steels"}}' >/dev/null
+  done
+  echo "2. seed swarm-rc's volume from $src (control: groups rc)"
+  mkdir -p "$t/s"
+  k exec $src -c rcarmy -- sh -c 'cd /app/.tui && tar -cf - --exclude=./metrics --exclude=./rcarmy-resume.json --exclude="*.tmp" --exclude=./triage.json --exclude="./webwalk-paths-*" .' | tar -x -C "$t/s"
+  python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['groups']=['rc']; d['kube']=True; d.pop('kube_groups', None); d['reload']=None; d['shutdown']=None; json.dump(d, open(p,'w'), indent=2)" "$t/s/rcarmy-control.json"
+  STS=swarm-rc POD=swarm-rc-0 seed_pod
+  tar -C "$t/s" -cf - . | k exec -i swarm-seed -- tar -C /state -xf -
+  k exec swarm-seed -- sh -c 'ls /state | wc -l; grep -o "\"groups\": \[[^]]*\]" /state/rcarmy-control.json'
+  k delete pod swarm-seed --wait=false >/dev/null
+  echo "3. swarm drops rc (its rc bots log out)"
+  k exec $src -c rcarmy -- python3 -c "import json; p='/app/.tui/rcarmy-control.json'; d=json.load(open(p)); d['groups']=['fleet','steels','supply']; json.dump(d, open(p,'w'), indent=2)"
+  local left=x
+  for _ in $(seq 1 60); do
+    sleep 3
+    left=$(k exec $src -c rcarmy -- python3 -c "
+import json; d=json.load(open('/app/.tui/rcarmy.json'))
+rc={'Crafter','Runner','Ferry','Miner','BankFerry','Courier','Mule'}
+print(sum(1 for r in d['roster'] if r['online'] and r['job'] in rc))")
+    echo "   rc bots still online in swarm: $left"; [[ "$left" == 0 ]] && break
+  done
+  [[ "$left" == 0 ]] || { echo "rc bots still online in swarm after 3 min: not creating swarm-rc" >&2; return 1; }
+  echo "4. create swarm-rc"
+  k apply -f infra/k8s/base/swarm-rc.yaml
+  k rollout status sts/swarm-rc --timeout=180s
+  rm -rf "$t"
 }
 
 case "${1:-}" in
@@ -125,9 +165,10 @@ case "${1:-}" in
   cutover) cutover ;;
   deploy) shift; deploy "$@" ;;
   recreate) recreate ;;
-  status) k get sts,pods -l app=swarm -o wide; k get sts swarm -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' ;;
-  logs) k logs swarm-0 --tail "${2:-50}" ;;
-  exec) shift; k exec swarm-0 -- "$@" ;;
-  stop) k scale sts swarm --replicas=0 ;;
+  status) k get sts,pods -l app=$STS -o wide; k get sts $STS -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' ;;
+  logs) k logs $POD -c rcarmy --tail "${2:-50}" ;;
+  exec) shift; k exec $POD -c rcarmy -- "$@" ;;
+  stop) k scale sts $STS --replicas=0 ;;
+  split-rc) split_rc ;;
   *) sed -n 2,11p "$0"; exit 1 ;;
 esac

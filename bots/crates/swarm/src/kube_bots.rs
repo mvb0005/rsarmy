@@ -175,11 +175,17 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
         loop {
             if last_list.elapsed() >= Duration::from_secs(10) {
                 last_list = Instant::now();
-                match list(&c, &groups).await {
-                    Ok(bots) => {
+                // every group's Bots: ours drive paused/job/status; the others' accounts are foreign (never logged in here)
+                let all = ["rc", "fleet", "steels", "supply"].map(String::from).to_vec();
+                match list(&c, &all).await {
+                    Ok(every) => {
                         let mut s = sh.lock().unwrap();
                         let first = s.kube.is_none();
-                        let k = s.kube.get_or_insert_with(Default::default);
+                        let k = s.kube.get_or_insert_with(|| KubeView { groups: groups.clone(), ..Default::default() });
+                        k.group_of = every.iter().map(|(a, b)| (a.clone(), b.spec.group.clone())).collect();
+                        let mine: HashSet<String> = k.groups.iter().cloned().collect();
+                        k.foreign = every.iter().filter(|(_, b)| !mine.contains(&b.spec.group)).map(|(a, _)| a.clone()).collect();
+                        let bots: HashMap<String, Bot> = every.into_iter().filter(|(_, b)| mine.contains(&b.spec.group)).collect();
                         k.paused = bots.values().filter(|b| b.spec.paused).map(|b| b.spec.account.clone()).collect();
                         k.jobs = bots.values().filter_map(|b| job_of(&b.spec.job).map(|j| (b.spec.account.clone(), j))).collect();
                         // edge-triggered: what the spec said when we started is not an order (the fleet re-jobs bots by
@@ -188,7 +194,8 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                         k.accounts = bots.keys().cloned().collect();
                         let npaused = k.paused.len();
                         names = bots.iter().map(|(a, b)| (a.clone(), b.metadata.name.clone().unwrap_or_default())).collect();
-                        if first { s.event(format!("kube: controller for groups {groups:?}: {} Bots ({npaused} paused), owner {owner}", bots.len())); }
+                        let (gs, nforeign) = (k.groups.clone(), k.foreign.len());
+                        if first { s.event(format!("kube: controller for groups {gs:?}: {} Bots ({npaused} paused), {nforeign} foreign (other groups: never logged in here), owner {owner}", bots.len())); }
                     }
                     Err(e) => eprintln!("[rcarmy] kube: {e:#}"),
                 }
@@ -239,6 +246,12 @@ pub struct KubeView {
     pub accounts: HashSet<String>,
     /// spec.job as last acted on: a job is applied only when the spec changes (a person edited it)
     pub seen: HashMap<String, Job>,
+    /// the groups this process runs (from --groups / "kube_groups"; the control file's "groups" changes it live)
+    pub groups: Vec<String>,
+    /// every Bot's group, by account
+    pub group_of: HashMap<String, String>,
+    /// accounts whose Bot is in another group: logged out and never logged in here (one owner per account)
+    pub foreign: HashSet<String>,
 }
 
 #[cfg(test)]

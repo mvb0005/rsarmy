@@ -851,7 +851,21 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         swarm::kube_bots::spawn(sh.clone(), groups, swarm::kube_bots::owner(), ".tui/triage.json".into());
     }
     if let Some(k) = s.kube.as_mut() {
+        // "groups": [..] moves this process's groups live: bots of a dropped group log out (paused) and stay out
+        let mut moved = None;
+        if let Some(gs) = v["groups"].as_array() {
+            let gs: Vec<String> = gs.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+            if !gs.is_empty() && gs != k.groups {
+                let mine: std::collections::HashSet<String> = gs.iter().cloned().collect();
+                k.foreign = k.group_of.iter().filter(|(_, g)| !mine.contains(*g)).map(|(a, _)| a.clone()).collect();
+                moved = Some(format!("control: groups {:?} → {gs:?} ({} foreign accounts)", k.groups, k.foreign.len()));
+                k.groups = gs;
+            }
+        }
+        if let Some(l) = moved { s.event(l); }
+        let k = s.kube.as_mut().unwrap();
         paused.extend(k.paused.iter().cloned());
+        paused.extend(k.foreign.iter().cloned());
         // edge-triggered: only a spec.job that changed since we last looked is an order
         let edited: Vec<(String, Job)> = k.jobs.iter().filter(|(a, j)| k.seen.get(*a) != Some(*j)).map(|(a, j)| (a.clone(), *j)).collect();
         for (a, j) in &edited { k.seen.insert(a.clone(), *j); }
@@ -1078,6 +1092,14 @@ async fn main() -> Result<()> {
             handles.push(spawn_bot((name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));
         }
         sh.lock().unwrap().event(format!("hot reload: resumed {} sessions on their existing connections", resumed.len()));
+    }
+    // with kube: no fresh login before the first Bot list (another group's pod may own an account in the roster file).
+    // After the resume: resumed sessions are ours by definition and must not wait (the server's no-response logout)
+    if KUBE_ON.load(std::sync::atomic::Ordering::SeqCst) {
+        let t = Instant::now();
+        while sh.lock().unwrap().kube.is_none() && t.elapsed() < Duration::from_secs(90) { tokio::time::sleep(Duration::from_millis(500)).await; }
+        if sh.lock().unwrap().kube.is_none() { anyhow::bail!("kube: no Bot list in 90 s; refusing to log in without knowing which accounts are ours"); }
+        read_control(&a.control, &sh, a.runners);
     }
     for m in roster.iter().filter(|m| !m.retired && !resumed.contains(&m.name)) {
         if sh.lock().unwrap().shutdown { break; }
