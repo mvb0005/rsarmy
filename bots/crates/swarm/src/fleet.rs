@@ -210,6 +210,8 @@ pub struct FleetState {
     pub cutlers: usize,
     /// woodcutters on their way to the knife desk → when they set out: at most the Cutler's stock go at once
     pub knife_claims: HashMap<String, Instant>,
+    /// which bot works which tree/rock (swarm::claims): gather_op skips a full one
+    pub claims: crate::claims::Claims,
 }
 const UNREACH_BOTS: usize = 2;
 const UNREACH_FOR: Duration = Duration::from_secs(1200);
@@ -753,7 +755,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // the neediest ore's rocks; after repeated misses (depleted or contested), any rock we can mine
             let pick: Vec<[i32; 3]> = if rot.fails < 4 { s.gather.locs.iter().filter(|l| rock_of(want[0].1).contains(&(l[0] as u16))).cloned().collect() }
                 else { s.gather.locs.iter().filter(|l| want.iter().any(|(_, o)| rock_of(*o).contains(&(l[0] as u16)))).cloned().collect() };
-            gather_op(w, &pick, rot)
+            gather_op(w, &pick, rot, Some((&m.name, sh, 1)))
         }
         Job::Thief => {
             // Pickpocket men/women by the Lumbridge respawn: 8 xp + 3 coins at ~70% at level 1. A failure costs 1 HP
@@ -881,6 +883,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
                 Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(0), timeout: 600 }],
                 _ => {
+                    let per = site.cap.div_ceil(site.locs.len().max(1)).max(1);
                     let (bad, home) = { let s = sh.lock().unwrap(); (s.fleet.unreachable(), if m.job == Job::Digger { home_rank(&s, &site.name, &m.name) } else { None }) };
                     let mut locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
                     // every loc marked: try them all rather than plan nothing (~20 willow_rimmington workers stood
@@ -902,9 +905,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                         (None, Some((r, n))) => {
                             let others: Vec<[i32; 3]> = locs.iter().filter(|l| **l != r).cloned().collect();
                             let spare: Vec<[i32; 3]> = others.iter().filter(|l| site.locs.iter().position(|x| x == *l).is_some_and(|j| j >= n)).cloned().collect();
-                            gather_op(w, if !spare.is_empty() { &spare } else if !others.is_empty() { &others } else { &locs }, rot)
+                            gather_op(w, if !spare.is_empty() { &spare } else if !others.is_empty() { &others } else { &locs }, rot, Some((&m.name, sh, per)))
                         }
-                        _ => gather_op(w, &locs, rot),
+                        _ => gather_op(w, &locs, rot, Some((&m.name, sh, per))),
                     }
                 }
             }
@@ -1029,11 +1032,26 @@ fn resource_loc(id: u16, x: i32, z: i32) -> bool {
 }
 
 /// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
-fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
+/// The next tree/rock: claimed through swarm::claims when `claim` names the bot, the site's Shared and how many bots a
+/// resource feeds; else (or when every one is full) one of the 3 nearest standing ones.
+fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot, claim: Option<(&str, &Arc<Mutex<Shared>>, usize)>) -> Vec<Action> {
     if locs.is_empty() { return vec![]; }
-    // every bot walks the whole site from its own start (seed = name hash): with "the 8 nearest" all of a site's bots
-    // fought over the same 8 trees by the center while the other 22 stood (2026-11-17 audit)
-    let p = &locs[(rot.i + rot.seed) % locs.len()];
+    // a felled tree or an empty rock is a different loc id (World::loc_changed). Walking the site's list in order
+    // (2026-11-17, against "the 8 nearest" crowding) sent every normal-tree cutter across Draynor Manor's 30 trees after
+    // each log, onto stumps and trees others were chopping: 500-1,400 xp/h, half at 0, "wander aimlessly" (2026-11-20)
+    let standing = |l: &[i32; 3]| w.loc_changed(l[1], l[2]).is_none_or(|id| id == l[0] as u16);
+    let picked = claim.and_then(|(who, sh, per)| {
+        let cands: Vec<crate::claims::Cand> = locs.iter().map(|l| crate::claims::Cand { key: (l[0] as u16, l[1], l[2]), dist: w.dist(l[1], l[2]), up: standing(l) }).collect();
+        sh.lock().unwrap().fleet.claims.pick(who, &cands, per)
+    });
+    let p: [i32; 3] = match picked {
+        Some(k) => [k.0 as i32, k.1, k.2],
+        None => {
+            let mut up: Vec<&[i32; 3]> = locs.iter().filter(|l| standing(l)).collect();
+            if up.is_empty() { *locs.iter().min_by_key(|l| w.dist(l[1], l[2])).unwrap() }
+            else { up.sort_by_key(|l| w.dist(l[1], l[2])); *up[(rot.seed + rot.i) % up.len().min(3)] }
+        }
+    };
     rot.i += 1;
     let free = w.free_slots();
     vec![Action::OpLoc { op: 1, id: p[0] as u16, x: p[1], z: p[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
@@ -1388,7 +1406,7 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     let bad = sh.lock().unwrap().fleet.unreachable();
     let locs: Vec<[i32; 3]> = mine.locs.iter().filter(|l| rocks.contains(&(l[0] as u16)) && !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
     if locs.is_empty() { return Some(vec![Action::WalkNear(c.0, c.1, 3)]); }
-    Some(gather_op(w, &locs, rot))
+    Some(gather_op(w, &locs, rot, Some((&m.name, sh, 1))))
 }
 
 /// The anvil menu ("Make 10" of our best item) and, if it ever opens, the furnace's ("Smelt 10" bronze); once per 1.2 s
