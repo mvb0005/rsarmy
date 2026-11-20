@@ -17,6 +17,7 @@ bots/tools/triage.py --brief 3            # + debug briefs: newest example and t
 bots/tools/triage.py --job Fisher --since 30 | --bot Flint | --class relog-loop | --json
 bots/tools/triage.py --since 1015 --until 780   # replay a past window
 bots/tools/fixes.py add --scope job:Buyer|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by <agent>
+bots/tools/fixes.py add … --at X,Z[,R]    # a fix for a place: any bad incident near it is a regression
 bots/tools/fixes.py check                 # REGRESSED (+ brief) / CONFIRMED / PENDING / STALE per open fix
 bots/tools/fixes.py close <sha> --verdict confirmed|regressed|superseded
 bots/tools/quest-stuck.py --quest <id>    # the quester's STUCK reports, with stage and step (quest skill)

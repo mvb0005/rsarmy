@@ -26,6 +26,7 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
      merge, push, `scripts/rcarmy.sh reload`. It must exit 0 and print `hot reload: resumed`; exit 2 means REFUSED (the old
      binary still runs). Then say so in your report and don't retry in a loop: the orchestrator handles it. Record it:
      `bots/tools/fixes.py add --scope job:<Job>|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by debug`.
+     A fix for a place (a pocket, a door, a spot) also takes `--at X,Z[,R]`: then any bad incident near it counts.
      For a regression, also `fixes.py close <old sha> --verdict regressed`.
    - **b. Instrument:** ship one log line at the decision point that separates the hypotheses, recorded with
      `--class new --expect "next <class> incident shows <field>"`.

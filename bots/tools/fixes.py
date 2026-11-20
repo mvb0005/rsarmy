@@ -57,6 +57,9 @@ def main():
     p = sub.add_parser("add")
     for f in ("--scope", "--sha", "--class", "--expect"): p.add_argument(f, required=True)
     p.add_argument("--by", default="")
+    p.add_argument("--at", default="", help="X,Z[,R]: also REGRESSED by any severity ≥ 2 incident of a bot within R (16) "
+                   "tiles of X,Z, whatever its job or class (pockets, doors, spots: the Waterfall chalice room fix was filed "
+                   "as quest:waterfall recover-help while its regression showed as Duelist relog-loop and reach, 2026-11-19)")
     p = sub.add_parser("check"); p.add_argument("--grace", type=float, default=10); p.add_argument("--all", action="store_true")
     p = sub.add_parser("close"); p.add_argument("sha"); p.add_argument("--verdict", required=True, choices=["confirmed", "regressed", "superseded"]); p.add_argument("--note", default="")
     a = ap.parse_args()
@@ -67,6 +70,9 @@ def main():
         known = [k for k, _, _ in T.CLASSES] + [k for k, _ in QCLASSES] + ["new", "other"]
         if cls not in known: sys.exit(f"--class must be one of {sorted(set(known))}")
         e = {"t": int(time.time()), "scope": a.scope, "sha": a.sha, "class": cls, "expect": a.expect, "by": a.by}
+        if a.at:
+            xs = [int(v) for v in a.at.split(",")]
+            e["at"] = [xs[0], xs[1], xs[2] if len(xs) > 2 else 16]
         with open(LEDGER, "a") as f: f.write(json.dumps(e) + "\n")
         print("recorded:", json.dumps(e)); return
     if a.cmd == "close":
@@ -101,6 +107,16 @@ def main():
                 active = max(active, t)
                 if e["class"] not in ("new", "other") and T.klass(msg[m.end():] if m else msg) == e["class"]: hits.append(msg[:300])
             done = 1 if active and active - since >= 3600 and not hits else 0
+        if e.get("at"):
+            ax, az, ar = e["at"]
+            # each bot's latest position since the fix (snapshots, once a minute) near the spot
+            near = {n for n, x, z in db.execute("SELECT name, x, y FROM snap WHERE t >= ? GROUP BY name HAVING t = max(t)", (since,))
+                    if x is not None and abs(x - ax) <= ar and abs(z - az) <= ar}
+            for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t >= ?", (since,)):
+                m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
+                if who in near:
+                    k = T.klass(msg[m.end():] if m else msg)
+                    if k and T.SEV.get(k, 0) >= 2: hits.append(f"[{k} near {ax},{az}] {msg[:260]}")
         age = (now - e["t"]) / 3600
         # live only once a reload resumed (or the army started) after the fix: a refused reload kept the old binary
         # running while three fixes counted as shipped (2026-11-19)

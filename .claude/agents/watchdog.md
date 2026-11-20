@@ -16,7 +16,7 @@ for reading only. You can't spawn agents: your briefs go back to the session tha
    that an open (PENDING) fix in step 2 already covers with the same scope and class, unless the fix is older than its
    grace and the cluster is newer: then it's a regression.
 4. Pick at most 5 briefs: regressions first, then clusters by rank. Severity ≥ 2 or ≥ 3 bots; never wait, login or
-   target-gone on their own.
+   target-gone on their own; skip a cluster whose newest incident is more than 15 min old (it stopped).
 
 ## Report (nothing else)
 ```

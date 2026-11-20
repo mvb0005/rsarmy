@@ -127,9 +127,11 @@ def main():
     db = load_db()
     # job and site per bot (latest snapshot in the window, else latest ever)
     jobs = {}
-    for name, job, site, region in db.execute(
-            "SELECT name, job, site, region FROM snap WHERE t <= ? GROUP BY name HAVING t = max(t)", (t1,)):
-        jobs[name] = (job or "?", site or region or "")
+    for name, job, site, region, x, z in db.execute(
+            "SELECT name, job, site, region, x, y FROM snap WHERE t <= ? GROUP BY name HAVING t = max(t)", (t1,)):
+        # no site: the region plus a coarse 16-tile square, so "Elsewhere" says where (one pocket, one cluster)
+        where = site or (f"{region or '?'} ~{x // 16 * 16},{z // 16 * 16}" if x and z else region or "")
+        jobs[name] = (job or "?", where)
     # quiet periods: 3 min after a reload / start
     quiet = [t for (t,) in db.execute("SELECT t FROM events WHERE t BETWEEN ? AND ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (t0 - 180, t1))]
     in_quiet = lambda t: any(0 <= t - q < 180 for q in quiet)
@@ -194,7 +196,13 @@ def main():
     clusters = []
     for key, g in ranked:
         for c in clusters:
-            if c["job"] == key[0] and len(c["bots"] & g["bots"]) / len(c["bots"] | g["bots"]) >= 0.6:
+            head = c["groups"][0][0]
+            # same job and mostly the same bots (one root, many symptoms), or the same class at the same place across
+            # jobs (both sides of one desk: Fisher and Cook trade-watchdogs at the fish desk)
+            same_bots = c["job"] == key[0] and len(c["bots"] & g["bots"]) / len(c["bots"] | g["bots"]) >= 0.6
+            same_spot = head[1] == key[1] and head[2] and head[2] == key[2]
+            if same_bots or same_spot:
+                if c["job"] != key[0] and key[0] not in c["job"].split("+"): c["job"] += "+" + key[0]
                 c["groups"].append((key, g)); c["bots"] |= g["bots"]; break
         else:
             clusters.append({"job": key[0], "bots": set(g["bots"]), "groups": [(key, g)]})
@@ -207,7 +215,8 @@ def main():
             out.append({"rank": i + 1, "class": k, "sev": SEV[k], "job": j, "place": p, "detail": d,
                         "also": sorted({k2 for (_, k2, _, _), _ in c["groups"][1:]}), "bots": sorted(c["bots"]),
                         "n": sum(g2["n"] for _, g2 in c["groups"]), "score": round(score(c), 1),
-                        "newest": g["newest"][2][:240], "newest_bot": g["newest"][1], "newest_t": int(g["newest"][0])})
+                        "newest": g["newest"][2][:240], "newest_bot": g["newest"][1], "newest_t": int(g["newest"][0]),
+                        "age_min": int((now - max(g2["newest"][0] for _, g2 in c["groups"])) / 60)})
         print(json.dumps({"t": int(now), "since_min": a.since, "clusters": out})); return
 
     span = f"{a.since:g}–{a.until:g} min ago" if a.until else f"last {a.since:g} min"
@@ -221,7 +230,8 @@ def main():
     for i, c in enumerate(clusters[:a.top]):
         (j, k, p, d), g = c["groups"][0]
         bots = sorted(c["bots"])
-        print(f"{i+1:2}. [{k}] {j} @ {p or '-'}: {len(bots)} bots  {d}")
+        newest = max(g2["newest"][0] for _, g2 in c["groups"])
+        print(f"{i+1:2}. [{k}] {c['job']} @ {p or '-'}: {len(bots)} bots, newest {int((now - newest) / 60)} min ago  {d}")
         for (j2, k2, p2, d2), g2 in c["groups"][1:4]:
             print(f"      + [{k2}] {len(g2['bots'])} bots, {g2['n']}×  {d2[:70]}")
         if len(c["groups"]) > 4: print(f"      + {len(c['groups']) - 4} more groups")
