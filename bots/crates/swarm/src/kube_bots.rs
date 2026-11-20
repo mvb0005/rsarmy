@@ -63,6 +63,8 @@ pub fn kubeconfig_options() -> kube::config::KubeConfigOptions {
 
 /// A client for the rsarmy cluster: in-cluster inside a pod, else the user's kubeconfig at context `rsarmy`.
 pub async fn client() -> Result<Client> {
+    // rustls can't pick between the crypto providers its dependents enable: name one (a panic killed the controller task)
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let mut cfg = if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() {
         Config::incluster().context("in-cluster kube config")?
     } else {
@@ -232,6 +234,20 @@ mod tests {
         assert_eq!(job_of("nope"), None);
         assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339(1795133391), "2026-11-20T00:09:51Z");
+    }
+
+    /// against the live rsarmy cluster (cargo test -- --ignored): the client connects, lists the Bots, and writes one
+    /// status (a probe Bot's)
+    #[tokio::test]
+    #[ignore]
+    async fn live_list_and_status() {
+        let c = client().await.expect("client");
+        let bots = list(&c, &["supply".into()]).await.expect("list");
+        let flint = bots.get("Flint").expect("Flint's Bot");
+        assert_eq!(flint.spec.job, "Buyer");
+        let name = flint.metadata.name.clone().unwrap();
+        let p = serde_json::json!({ "status": { "updated": rfc3339(crate::army::epoch()) } });
+        api(&c).patch_status(&name, &PatchParams::default(), &Patch::Merge(&p)).await.expect("status patch");
     }
 
     #[test]
