@@ -59,7 +59,7 @@ pub const DESK: (i32, i32) = COWS.camp;
 /// its turn desk::partner_tick walks it to the runner before it asks. (The legacy army desk let a fighter ask from
 /// where it stood: the server drops an op on a player outside the 15-tile view (OpPlayerHandler, rsbuf.hasPlayer), so
 /// a fighter at the field's south end asked forever and was never heard; 2,930 timeouts to 91 trades, 2026-11-17.)
-pub const HIDE_DESK: DeskSpec = DeskSpec { name: "hides", flow: Flow::ToOwner, at: DESK, radius: 26, timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
+pub const HIDE_DESK: DeskSpec = DeskSpec { level: 0, name: "hides", flow: Flow::ToOwner, at: DESK, radius: 26, timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
 
 /// a cow fighter carries at most this many hides (it stops looting them), and hands them over from GIVE_AT. A runner
 /// heads to the bank once it has fewer free slots than HIDE_CAP, so any fighter's load always fits.

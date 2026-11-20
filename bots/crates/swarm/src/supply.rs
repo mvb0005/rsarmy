@@ -52,7 +52,7 @@ pub const HUB: (i32, i32) = (3270, 3167);
 /// the booth beside it (pack/loc.pack 2213 bankbooth, m51_49.jm2)
 pub const BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 3268, 3167);
 pub fn desk() -> DeskSpec {
-    DeskSpec { name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
+    DeskSpec { level: 0, name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
 }
 /// an order not refreshed for this long is dropped (its orderer went questing, logged out, or got the item elsewhere)
 /// (30 min: a Steel orders during a 5-minute rest between quests and collects at a later one; 2 min dropped every order

@@ -11,6 +11,7 @@
 #   scripts/swarm.sh recreate      apply a template change (keeper, volumes, args) by deleting the pod: every bot relogs
 #   scripts/swarm.sh webwalk-apply | webwalk-seed | webwalk-deploy [sha] | webwalk-info   the web-walking service pod
 #   scripts/swarm.sh split-rc       the RC group into its own pod swarm-rc (rc bots relog there, crafter last)
+#   scripts/swarm.sh split wood     the Woodcutters and the Cutler into group wood, pod swarm-wood (they relog there once)
 #   scripts/swarm.sh ctl ['{"runners": 80}']   print the pod's control file, or merge JSON into it (polled every 2 s)
 #   scripts/swarm.sh state [file]   print a file of the pod's state (default rcarmy.json; quest-stuck.jsonl, fixes.jsonl…)
 #   scripts/swarm.sh status | logs [n] | exec <cmd…> | stop
@@ -19,7 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 k() { kubectl --context rsarmy -n rsarmy "$@"; }
-# which StatefulSet: SWARM=swarm (fleet, steels, supply) or SWARM=swarm-rc (the RC group)
+# which StatefulSet: SWARM=swarm (fleet, steels, supply), SWARM=swarm-rc (the RC group) or SWARM=swarm-wood (woodcutters)
 STS=${SWARM:-swarm}; POD=$STS-0; MANIFEST=infra/k8s/base/$STS.yaml
 dock() { (eval "$(minikube -p rsarmy docker-env --shell bash)"; docker "$@"); }
 
@@ -175,6 +176,60 @@ print(sum(1 for r in d['roster'] if r['online'] and r['job'] in rc))")
   rm -rf "$t"
 }
 
+split_group() {
+  # move a set of jobs out of swarm into their own group and pod swarm-<group> (split-rc's procedure, generalized,
+  # 2026-11-20). Order keeps one owner per account: seed the new pod's volume, relabel the accounts' Bots (swarm sees them
+  # as foreign and logs them out), wait until none is online there, then create the pod (it logs them in).
+  local group=${1:?usage: split <group>} src=swarm-0 t jobs dst_ctl src_ctl
+  case "$group" in
+    # the woodcutters (fletching): Woodcutters and the knife Cutler; swarm stops dealing wc sites
+    wood) jobs="Woodcutter,Cutler"
+          dst_ctl="d['groups']=['wood']; f=d.setdefault('fleet',{}); f['mode']='wood'"
+          src_ctl="f=d.setdefault('fleet',{}); f['mode']='nowood'; fs=d.setdefault('feed_sources',[]); u='http://swarm-wood-status:9300/status'; fs.append(u) if u not in fs else None" ;;
+    *) echo "unknown group $group (known: wood)" >&2; return 1 ;;
+  esac
+  local sts=swarm-$group pod=swarm-$group-0
+  k get sts "$sts" >/dev/null 2>&1 && { echo "$sts exists already" >&2; return 1; }
+  t=$(mktemp -d)
+  # (the CRD's group enum must list the group, and swarm must run a binary that lists it: kube_bots.rs `all`)
+  k apply -f infra/k8s/base/bot-crd.yaml >/dev/null
+  echo "1. the accounts with jobs $jobs in $src"
+  k exec $src -c rcarmy -- python3 -c "
+import json; d=json.load(open('/app/.tui/rcarmy.json')); jobs=set('$jobs'.split(','))
+print('\n'.join(r['name'] for r in d['roster'] if r['job'] in jobs))" > "$t/accounts"
+  echo "   $(wc -l < "$t/accounts") accounts"; [[ -s "$t/accounts" ]] || { echo "none: nothing to split" >&2; return 1; }
+  echo "2. seed $sts's volume from $src (control: $dst_ctl)"
+  mkdir -p "$t/s"
+  k exec $src -c rcarmy -- sh -c 'cd /app/.tui && tar -cf - --exclude=./metrics --exclude=./rcarmy-resume.json --exclude="*.tmp" --exclude=./triage.json --exclude="./webwalk-paths-*" .' | tar -x -C "$t/s"
+  python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['kube']=True; d.pop('kube_groups', None); d['reload']=None; d['shutdown']=None; d.pop('feed_sources', None); $dst_ctl; json.dump(d, open(p,'w'), indent=2)" "$t/s/rcarmy-control.json"
+  STS=$sts POD=$pod seed_pod
+  tar -C "$t/s" -cf - . | k exec -i swarm-seed -- tar -C /state -xf -
+  k exec swarm-seed -- sh -c 'echo "$(ls /state | wc -l) files"'
+  k delete pod swarm-seed --wait=false >/dev/null
+  echo "3. relabel their Bots to group $group (swarm logs them out as foreign)"
+  while read -r a; do
+    b=$(echo "$a" | tr 'A-Z ' 'a-z-')
+    k patch "bot/$b" --type=merge -p '{"metadata":{"labels":{"rsarmy.dev/group":"'"$group"'"}},"spec":{"group":"'"$group"'"}}' >/dev/null || echo "   no Bot $b ($a)" >&2
+  done < "$t/accounts"
+  local left=x
+  for _ in $(seq 1 60); do
+    sleep 3
+    left=$(k exec -i $src -c rcarmy -- python3 -c "
+import json; d=json.load(open('/app/.tui/rcarmy.json')); a=set(open('/dev/stdin').read().split('\n'))
+print(sum(1 for r in d['roster'] if r['online'] and r['name'] in a))" < "$t/accounts")
+    echo "   still online in $src: $left"; [[ "$left" == 0 ]] && break
+  done
+  [[ "$left" == 0 ]] || { echo "accounts still online in $src after 3 min: not creating $sts" >&2; return 1; }
+  echo "4. $src: $src_ctl"
+  k exec $src -c rcarmy -- python3 -c "import json; p='/app/.tui/rcarmy-control.json'; d=json.load(open(p)); $src_ctl; json.dump(d, open(p,'w'), indent=2)"
+  echo "5. create $sts"
+  k apply -f infra/k8s/base/swarm-status.yaml >/dev/null
+  k apply -f "infra/k8s/base/$sts.yaml"
+  for _ in $(seq 1 60); do k get pod "$pod" >/dev/null 2>&1 && break; sleep 2; done
+  k wait --for=condition=Ready "pod/$pod" --timeout=180s
+  rm -rf "$t"
+}
+
 case "${1:-}" in
   image) shift; image "$@" ;;
   apply) apply ;;
@@ -194,6 +249,7 @@ case "${1:-}" in
   exec) shift; k exec $POD -c rcarmy -- "$@" ;;
   stop) k scale sts $STS --replicas=0 ;;
   split-rc) split_rc ;;
+  split) shift; split_group "$@" ;;
   # the web-walking service (infra/k8s/base/webwalk.yaml): apply / seed its cache from the host / roll it to an image
   webwalk-apply) k apply -f infra/k8s/base/webwalk.yaml ;;
   webwalk-seed) k exec -i webwalk-0 -- sh -c 'cat >> /cache/cache.jsonl' < bots/data/webwalk/cache.jsonl && k delete pod webwalk-0 && echo "seeded; restarting to load it" ;;

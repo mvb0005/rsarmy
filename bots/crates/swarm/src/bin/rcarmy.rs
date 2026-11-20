@@ -24,7 +24,7 @@ struct Args { kube: bool, groups: Vec<String>, resume: Option<String>, check: bo
 
 fn args() -> Result<Args> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut a = Args { kube: false, groups: ["rc", "fleet", "steels", "supply"].map(String::from).to_vec(), resume: None, check: false, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
+    let mut a = Args { kube: false, groups: ["rc", "fleet", "steels", "supply", "wood"].map(String::from).to_vec(), resume: None, check: false, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
         roster: format!("{root}/data/rcarmy-roster.json"), status: format!("{root}/../.tui/rcarmy.json"),
         control: format!("{root}/../.tui/rcarmy-control.json"), routes: format!("{root}/data/routes.json"), key: format!("{root}/keys/login-rsa.json") };
     let mut it = std::env::args().skip(1);
@@ -851,7 +851,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // reload keeps the process's args, so a new flag couldn't reach it); a Bot's spec.paused pauses, spec.job re-jobs
     if v["kube"] == true && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let groups: Vec<String> = v["kube_groups"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-            .unwrap_or_else(|| ["rc", "fleet", "steels", "supply"].map(String::from).to_vec());
+            .unwrap_or_else(|| ["rc", "fleet", "steels", "supply", "wood"].map(String::from).to_vec());
         s.event(format!("control: kube controller on for {groups:?} (sha {})", swarm::locks::SHA));
         swarm::kube_bots::spawn(sh.clone(), groups, swarm::kube_bots::owner(), ".tui/triage.json".into());
     }
@@ -943,6 +943,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let fcu = f["cutlers"].as_u64().unwrap_or(1) as usize;
     if fcu != s.fleet.cutlers { s.event(format!("control: fleet cutlers {fcu}")); s.fleet.cutlers = fcu; }
     if (fc, fm) != (s.fleet.cooks, s.fleet.cooks_max) { s.event(format!("control: fleet cooks {fc}..{fm}")); s.fleet.cooks = fc; s.fleet.cooks_max = fm; }
+    // "mode": "wood" (woodcutters and the Cutler only) | "nowood" (everything else) | absent (all): fleet.rs FleetMode
+    let fmo = swarm::fleet::FleetMode::parse(f["mode"].as_str().unwrap_or("all"));
+    if fmo != s.fleet.mode { s.event(format!("control: fleet mode {fmo:?}")); s.fleet.mode = fmo; }
     swarm::fleet::enlist(&mut s);
     swarm::fleet::draft(&mut s);
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
