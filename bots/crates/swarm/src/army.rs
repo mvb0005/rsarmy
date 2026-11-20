@@ -1810,8 +1810,16 @@ pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut c
             let pid = n.face - 32768;
             s.live.iter().find(|(_, l)| l.online && l.pid == Some(pid)).map(|(k, _)| k.clone()).or_else(|| Some(format!("player#{pid}")))
         } else { None };
+        let (opos, odist): (Option<(i32, i32)>, Option<i32>) = face_owner.as_ref().and_then(|o| s.live.get(o)).and_then(|l| l.pos).map(|(x, z, _)| ((x, z), (x - pos.0).abs().max((z - pos.1).abs()))).unzip();
+        let online = s.live.values().filter(|l| l.online).count();
         let e = s.rand_events.entry(n.nid).or_insert(RandEvent { ntype: n.ntype, owner: None, how: "", pos, first: now, seen: now, trying: None, not_owners: vec![] });
         e.pos = pos; e.seen = now;
+        if e.ntype == crate::events::NPC_PLANT && n.ntype != crate::events::NPC_PLANT {
+            // a plant nobody picked in time: who was the owner, how far, did it ever get its turn (instrumentation, 2026-11-19)
+            found.push(format!("triffid #{} turned hostile {} s after first seen; owner {:?} at {:?} (dist {:?}), not_owners {}, last trier {:?}, online bots {online}",
+                n.nid, e.first.elapsed().as_secs(), face_owner, opos, odist, e.not_owners.len(), e.trying.as_ref().map(|t| t.0.clone())));
+            e.ntype = n.ntype;
+        }
         if e.owner.is_none() { if let Some(o) = face_owner { e.owner = Some(o); e.how = "faces them"; found.push(format!("#{} ({}) at {},{}: {} ({}; seen by {name})", n.nid, n.ntype, pos.0, pos.1, e.owner.clone().unwrap(), e.how)); } }
     }
     // an event npc calling a bot by name
