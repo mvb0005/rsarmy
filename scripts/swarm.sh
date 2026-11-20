@@ -118,7 +118,8 @@ deploy() {
   if [[ -n "$sig" && -n "$res" ]]; then
     echo "silent gap: $(( $(date -d "$res" +%s) - $(date -d "$sig" +%s) )) s (the server's no-response logout is ~60-70 s)"
   fi
-  local lo; lo=$(k logs $POD -c rcarmy | grep -ac "server sent LOGOUT")
+  # (grep -c exits 1 on a count of 0: with set -e/pipefail that silently ended deploy here, skipping the feed update)
+  local lo; lo=$(k logs $POD -c rcarmy | grep -ac "server sent LOGOUT" || true)
   echo "server LOGOUTs since the resume: $lo"
   # then the feed, if this pod has one (no sessions in it)
   if [[ -n "$feed" ]]; then k set image pod/$POD "feed=$img" >/dev/null; fi
