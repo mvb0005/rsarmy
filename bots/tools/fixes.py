@@ -89,9 +89,18 @@ def main():
             except ValueError: pass
     db = T.load_db(); now = time.time()
     jobs = {n: j for n, j in db.execute("SELECT name, job FROM snap GROUP BY name HAVING t = max(t)")}
+    import subprocess
+    def committed(sha, fallback):
+        # the commit's own time: an entry added after the reload that shipped it still counts as live (548b1c2 read
+        # NOT-LIVE though the reload before its ledger line carried it, 2026-11-19)
+        try: return int(subprocess.run(["git", "-C", str(T.ROOT), "show", "-s", "--format=%ct", sha], capture_output=True, text=True, check=True).stdout.strip())
+        except Exception: return fallback
     for e in sorted(todo, key=lambda e: e["t"]):
         kind, _, what = e["scope"].partition(":")
-        since = e["t"] + a.grace * 60
+        c_t = min(committed(e["sha"], e["t"]), e["t"])
+        # live from the first reload (or army start) after the commit; incidents count from then (+ grace)
+        live = db.execute("SELECT min(t) FROM events WHERE t >= ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (c_t,)).fetchone()[0]
+        since = (live or now) + a.grace * 60
         hits, done, active = [], 0, 0
         if kind == "quest":
             hits = [f"{s.get('bot')}: {str(s.get('why'))[:220]} | seen: {str(s.get('seen'))[:220]}" for s in stucks
@@ -118,9 +127,7 @@ def main():
                     k = T.klass(msg[m.end():] if m else msg)
                     if k and T.SEV.get(k, 0) >= 2: hits.append(f"[{k} near {ax},{az}] {msg[:260]}")
         age = (now - e["t"]) / 3600
-        # live only once a reload resumed (or the army started) after the fix: a refused reload kept the old binary
-        # running while three fixes counted as shipped (2026-11-19)
-        live = db.execute("SELECT min(t) FROM events WHERE t >= ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (e["t"],)).fetchone()[0]
+        # (live: a refused reload kept the old binary running while three fixes counted as shipped, 2026-11-19)
         verdict = "NOT-LIVE" if not live else "REGRESSED" if hits else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING"
         print(f"{verdict:9} {e['sha'][:8]} {e['scope']:18} [{e['class']}] {age:4.1f} h  incidents since: {len(hits)}  — expect: {e['expect'][:90]}")
         if hits:
