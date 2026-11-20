@@ -110,7 +110,10 @@ pub fn on_ledge(w: &World) -> bool { within(w, 0, 2508, 2514, 3460, 3464) }
 /// the waterfall dungeon (Baxtorian's home), puzzle and raised rooms included
 pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9850, 9925) }
 pub fn in_puzzle_room(w: &World) -> bool { within(w, 0, 2558, 2573, 9902, 9918) }
-pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9902, 9918) }
+/// from z 9901: the door (2604,9900) is a wall on its tile's north edge, and the key's teleport lands on 2604,9901
+/// (^waterfall_raised_room_door_coord = 0_40_154_44_45). From 9902 the Steels on the landing tile read as "dungeon",
+/// went for Baxtorian's door (unreachable from here) and relogged on "op1 loc 2000" timeouts (Cy, Zed, 2026-11-20)
+pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9901, 9918) }
 /// between the two key doors (north of the south door, south of the puzzle door)
 fn on_south_door_tile(w: &World) -> bool { pos(w) == (0, AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1) }
 fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
@@ -124,7 +127,8 @@ pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2566, 9800, 9852) }
 /// The way out of a waterfall pocket, for a Steel on any other quest (quest::role) or this quest's own steps.
 pub fn escape(w: &World) -> Option<Do> {
     if on_island(w) { return Some(swim_off()); }
-    if at_rock(w) || on_ledge(w) { return Some(slip_off()); }
+    if at_rock(w) { return Some(slip_off()); }
+    if on_ledge(w) { return Some(barrel_off()); }
     if in_golrie_room(w) { return Some(golrie_out()); }
     // the raised (chalice) room is a closed pocket: op1 on its door from inside (not on the door's line, z 9901) teleports
     // to the puzzle door (baxtorian_door_2, x > 2600 → ^waterfall_original_room_door_coord). Every finished Steel sat here
@@ -173,6 +177,14 @@ fn swim_off() -> Do {
 fn slip_off() -> Do {
     // op1 on the overhanging tree: "You slip and tumble over the water fall." → FAIL, 8 damage
     Do::Locs { at: (0, 2512, 3466), r: 3, steps: &[LocOp { loc: TREE, x: AT_TREE.0, z: AT_TREE.1, op: 1, done: Done::Near(FAIL.0, FAIL.1, 3) }] }
+}
+/// The ledge (2510-2512,3463, bridged tiles) can't reach the tree: it stands at 2512,3465 behind the blocked row 3464, so
+/// op1 on it timed out forever (12 Steels relogging at 2511,3463, 2026-11-20). The ledge's own way out is the barrel on
+/// it (barrel_waterfall_quest, 2512,3463, map m39_54 "1 16 7" on a bridge tile): "The barrel falls of the ledge." → FAIL
+const BARREL: u16 = 2022;
+const AT_BARREL: (i32, i32) = (2512, 3463);
+fn barrel_off() -> Do {
+    Do::Locs { at: (0, AT_BARREL.0 - 1, AT_BARREL.1), r: 1, steps: &[LocOp { loc: BARREL, x: AT_BARREL.0, z: AT_BARREL.1, op: 1, done: Done::Near(FAIL.0, FAIL.1, 3) }] }
 }
 fn golrie_out() -> Do {
     // from inside the gate's op1 just opens it and walks us out (waterfall_golrie_door, not outside)
@@ -502,5 +514,19 @@ mod tests {
         assert_eq!(escape_actions(&at(2566, 9898, 0, &[(BAX_KEY, 1)])).unwrap().len(), 2);
         assert_eq!(escape_actions(&at(2568, 9893, 0, &[(BAX_KEY, 1)])).unwrap().len(), 1);
         assert!(escape_actions(&at(2568, 9893, 0, &[])).is_none());
+    }
+
+    #[test]
+    fn ledge_exits_by_the_barrel_and_the_raised_landing_by_its_door() {
+        // the ledge can't reach the tree (op1 loc 2020 timed out for 12 Steels): the barrel on the ledge
+        let a = escape_actions(&at(2511, 3463, 0, &[])).unwrap();
+        assert!(matches!(a.as_slice(), [crate::exec::Action::OpLoc { id: BARREL, x: 2512, z: 3463, .. }]));
+        // the rock still slips off by the tree
+        assert!(matches!(escape(&at(2513, 3468, 0, &[])), Some(Do::Locs { steps: [LocOp { loc: TREE, .. }], .. })));
+        // the key's teleport lands on 2604,9901: the raised room's door, not Baxtorian's (op1 loc 2000 timed out)
+        let a = escape_actions(&at(2604, 9901, 0, &[])).unwrap();
+        assert!(matches!(a.as_slice(), [crate::exec::Action::OpLoc { id: KEY_DOOR, x: 2604, z: 9900, .. }]));
+        // and a Steel on the quest itself uses the urn on the chalice from there
+        assert!(matches!(dungeon(&at(2604, 9901, 0, &[(URN, 1), (AMULET, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
     }
 }

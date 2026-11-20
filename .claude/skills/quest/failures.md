@@ -33,6 +33,10 @@ The engine's reach rules are stricter than "within 1 tile":
 - **Locs:** some locs accept only one side (Blue Moon chest: north only). Every loc step walks to a tile the server
   accepts (`fix-locreach`). Some need an exact stand tile (the Plague City pipe, the ladder's approach tile).
 - **Wrong coordinates:** check the spawn in the map files (the ghost skull is at 3120,9567, not 9565).
+- **A pocket box one tile short:** a teleport lands just outside the box that names the room, so the escape picks
+  another room's door it can't reach (Waterfall raised room: the key lands on 2604,9901, the box began at 9902). Check
+  every box against the script's `p_teleport` targets. Likewise the Waterfall ledge can't reach the tree (blocked row
+  between): its exit is the barrel on the ledge (2026-11-20).
 - **Blocking:** the bot can block the npc it needs (Sir Vyvin beside the only cupboard search tile: wait on the
   room's west side). Shared spots need spreading (imp spots: `IMP_SPOTS`, rotated every ~3 min).
 - **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
