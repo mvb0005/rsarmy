@@ -149,7 +149,9 @@ def main():
         if d: place = "desk " + d.group(1); who = d.group(2)
         if not who: continue
         if who in paused: continue
-        if k in ("relog-loop", "login", "wait", "wedged") and in_quiet(t): continue
+        # a hot reload resets the desks' partners mid-trade: their windows sit until a watchdog closes them (fish desk,
+        # 10 bots in one burst, 2026-11-19), so those count as reload noise like the relogs
+        if k in ("relog-loop", "login", "wait", "wedged", "trade-watchdog", "ui-stuck", "desk-fail") and in_quiet(t): continue
         job, site = jobs.get(who, ("?", ""))
         if a.job and job.lower() != a.job.lower(): continue
         if a.bot and a.bot.lower() not in who.lower(): continue
