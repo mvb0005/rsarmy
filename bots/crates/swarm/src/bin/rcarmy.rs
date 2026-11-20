@@ -1032,6 +1032,27 @@ async fn main() -> Result<()> {
     // status writer + control poller + periodic summary line
     {
         swarm::locks::watch(sh.clone());
+        // the status over HTTP (GET /status on :9300, Services swarm-status / swarm-rc-status): the spectate feed in
+        // swarm-0 merges every army pod's status, so the RC pod's crafter stats reach the dashboard too
+        {
+            let path = a.status.clone();
+            tokio::spawn(async move {
+                let Ok(l) = tokio::net::TcpListener::bind("0.0.0.0:9300").await else { eprintln!("[rcarmy] status server: port 9300 busy"); return };
+                loop {
+                    let Ok((mut c, _)) = l.accept().await else { continue };
+                    let path = path.clone();
+                    tokio::spawn(async move {
+                        use tokio::io::AsyncWriteExt;
+                        let mut buf = [0u8; 1024];
+                        let _ = tokio::time::timeout(Duration::from_secs(2), c.read(&mut buf)).await;
+                        let body = tokio::task::spawn_blocking(move || std::fs::read(&path)).await.ok().and_then(|r| r.ok()).unwrap_or_else(|| b"{}".to_vec());
+                        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        let _ = c.write_all(head.as_bytes()).await;
+                        let _ = c.write_all(&body).await;
+                    });
+                }
+            });
+        }
         let sh = sh.clone();
         let (status, control, runners) = (a.status.clone(), a.control.clone(), a.runners);
         tokio::spawn(async move {

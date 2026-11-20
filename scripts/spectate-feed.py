@@ -145,9 +145,35 @@ def tui_card(t):
         pass
 
 
-def push_once(print_only=False):
+def merged_status():
+    """This pod's status, merged with the other army pods' (the control file's "feed_sources": URLs of their
+    GET /status, e.g. http://swarm-rc-status:9300/status). Bot lists are combined; the crafter's sections (main, trade,
+    mining, ess_flow, body) come from the pod that runs the crafter."""
     with open(STATUS) as f:
-        payload = summarize(json.load(f))
+        d = json.load(f)
+    try:
+        sources = json.load(open(os.path.join(TUI, "rcarmy-control.json"))).get("feed_sources") or []
+    except (OSError, ValueError):
+        sources = []
+    for url in sources:
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                o = json.load(r)
+        except Exception:
+            continue
+        for k in ("bots", "roster", "events", "rand_events"):
+            d[k] = (d.get(k) or []) + (o.get(k) or [])
+        crafter_here = any(b.get("job") == "Crafter" and b.get("online") for b in d.get("bots") or [] if b not in (o.get("bots") or []))
+        crafter_there = any(b.get("job") == "Crafter" and b.get("online") for b in o.get("bots") or [])
+        if crafter_there and not crafter_here:
+            for k in ("main", "trade", "mining", "ess_flow", "body"):
+                if o.get(k) is not None: d[k] = o[k]
+        d["updated"] = min(d.get("updated") or 0, o.get("updated") or 0) or d.get("updated")
+    return d
+
+
+def push_once(print_only=False):
+    payload = summarize(merged_status())
     body = json.dumps(payload, separators=(",", ":")).encode()
     if print_only:
         print(json.dumps(payload, indent=1)[:4000])
