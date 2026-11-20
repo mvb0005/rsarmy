@@ -624,4 +624,12 @@ Verified with three test bots: the handover, the resume, and that they kept chop
 - A test army enlisted live accounts (Woodcutters don't count as runners); the login server refused them. That's an
   argument for per-group namespaces and credentials.
 
+**Live result.**
+- The first live deploy handed all 486 over, but the server logged every one out. The feed sidecar, as PID 1, ignored
+  SIGTERM and held the restart for its whole 60 s grace, so the silent gap was 76 s. The engine's TIMEOUT_NO_RESPONSE
+  is 100 ticks, about 71 s at today's tick rate.
+- Fixed: the feed exits on SIGTERM, and deploy restarts rcarmy alone, then the feed.
+- Second live deploy (704a11d): 473 sessions handed over in 3.1 s, all resumed, a silent gap of 4 s, and 0 LOGOUTs.
+  World players went from 464 to 486 while the earlier relog finished.
+
 **Reverse.** Keep `rcarmy` without RSARMY_KEEPER: SIGTERM then logs everyone out, as before.
