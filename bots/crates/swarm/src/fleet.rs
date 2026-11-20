@@ -1846,8 +1846,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a courier eats every frame and escapes when it can't (courier.rs: the user's food/escape rules)
     if m.job == Job::Carrier { crate::courier::tick(name, w, out, exec, sh); }
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
-    if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
-        sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
+    if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
+      // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s
+      let orphan = match m.job {
+        Job::Fisher => { let s = sh.lock().unwrap(); serving(&s, name).is_none() }
+        Job::Cook => { let s = sh.lock().unwrap(); s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) }
+        _ => false };
+      let lim = if orphan { 5 } else { 20 };
+      if t.elapsed() > Duration::from_secs(lim) {
+        sh.lock().unwrap().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
     else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
