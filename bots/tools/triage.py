@@ -63,6 +63,14 @@ CLASSES = [
     ("target-gone",    0.1, r"gone or timed out|taken or unreachable"),
     ("fail-other",     1,   r"FAIL "),
 ]
+# from the status roster, not the event stream: an online bot on one step far too long (no FAIL line at all: the
+# supply trade sat at its confirm screen until a 20 s watchdog, the Buyer walked to Zeke's for 5 min, 2026-11-19)
+CLASSES += [("stalled", 3, r"^$"), ("help-hold", 4, r"^$")]
+SEV = {k: s for k, s, _ in CLASSES}
+# owners that stand by design (desks, the crafter): never "stalled"
+STANDING = {"Crafter", "Quartermaster", "Treasurer", "Mule", "Cook"}
+STALL_S = {"thinking": 300}      # idle planner; any other step: STALL_DEFAULT
+STALL_DEFAULT = 900
 CLASS_RE = [(k, s, re.compile(p)) for k, s, p in CLASSES]
 SEV = {k: s for k, s, _ in CLASSES}
 NAME = re.compile(r"^((?:TRAVEL |RATE )?[A-Z][\w']*(?: [A-Z][\w']*)?): ")
@@ -151,6 +159,21 @@ def main():
             if t0 <= e.get("t", 0) <= t1: seen[(e.get("quest"), e.get("bot"))] = e
     except FileNotFoundError: pass
 
+    # stalls from the live roster (only for a window that ends now)
+    roster = {r["name"]: r for r in st.get("roster", [])}
+    if a.until == 0:
+        for r in roster.values():
+            if not r.get("online") or r.get("paused") or r["job"] in STANDING: continue
+            if a.job and r["job"].lower() != a.job.lower(): continue
+            if a.bot and a.bot.lower() not in r["name"].lower(): continue
+            state, fs = r.get("state", ""), r.get("for_s", 0)
+            k = "help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT) else None
+            if not k or (a.cls and k != a.cls): continue
+            place = ("quest " + r["task"]) if r.get("task") else (r.get("site") or r.get("region") or "")
+            g = groups[(r["job"], k, place, norm(f"{state} for {fs // 60} min"))]
+            g["n"] += 1; g["bots"].add(r["name"])
+            g["newest"] = max(g["newest"], (now, r["name"], f"{r['name']}: {state} for {fs} s at {r.get('pos')}, hp {r.get('hp')}, main_if {r.get('main_if')}, msgs {r.get('last_msgs')}"))
+
     ranked = sorted(groups.items(), key=lambda kv: -(SEV[kv[0][1]] * len(kv[1]["bots"]) + 0.01 * kv[1]["n"]))
     # one root often shows as several classes on the same bots (no path → too many failures → relog → login
     # failed): cluster groups of one job whose bot sets overlap (Jaccard ≥ 0.6); the cluster ranks by its worst group
@@ -192,6 +215,10 @@ def main():
         if qm and (qm.group(1), who) in seen:
             e = seen[(qm.group(1), who)]
             print(f"  seen: {str(e.get('seen'))[:400]}")
+        r = roster.get(who)
+        if r:
+            print(f"  now: {r.get('state')} for {r.get('for_s')} s, online {r.get('online')}, at {r.get('pos')} ({r.get('region')}), hp {r.get('hp')}, main_if {r.get('main_if')}, fails {r.get('fails')}, task {r.get('task') or '-'}, site {r.get('site') or '-'}")
+            print(f"  last msgs: {r.get('last_msgs')}")
         print(f"  {who}'s last events before it:")
         for (tt, mm) in reversed(db.execute("SELECT t, msg FROM events WHERE t <= ? AND (bot = ? OR msg GLOB ?) ORDER BY t DESC LIMIT 8",
                                            (t, who, f"*{who}*")).fetchall()):
