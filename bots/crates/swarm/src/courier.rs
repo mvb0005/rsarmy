@@ -9,7 +9,8 @@
 //! staff of air from Zaff (no air runes), other runes from Betty in Port Sarim.
 //!
 //! The user's rules for anything training with runes (2026-11-18), as hard gates here:
-//! - never take too many runes at once: a batch is RUNE_BATCH casts, bought only when the last is spent;
+//! - never take too many runes at once: on the farm (chickens hit 0) the user lifted this for training (2026-11-19:
+//!   "buy the whole rune stock"); a visit buys what finishing Magic 50 needs. Trips that carry runes stay small;
 //! - always have food: no casting under FOOD_MIN pieces; the cooks' dropped shrimps at the Rimmington range;
 //! - always have an escape plan: the tick-eater runs every frame (think), and out of food at low hp → the nearest bank.
 
@@ -59,13 +60,32 @@ const SHOPS: &[RuneShop] = &[
 const SHORT_FOR: Duration = Duration::from_secs(600);
 /// (shop index, obj) → when a courier left it short of a batch
 static SHORT: LazyLock<Mutex<HashMap<(usize, u16), Instant>>> = LazyLock::new(Default::default);
-/// courier → (shop index, when) of its last rune purchase: still standing there after it means the shop came up short
-static BOUGHT: LazyLock<Mutex<HashMap<String, (usize, Instant)>>> = LazyLock::new(Default::default);
+/// courier → (shop index, when it arrived, the spells whose runes it has bought this visit, the last buy's targets)
+static VISIT: LazyLock<Mutex<HashMap<String, (usize, Instant, Vec<u16>, Vec<(u16, u32)>)>>> = LazyLock::new(Default::default);
+/// the most of one rune bought toward a target (a shop stocks 1,000-2,000)
+const MAX_HELD: u32 = 2000;
+/// magic xp for level 50 (MAGIC_GOAL)
+const GOAL_XP: u32 = 101_333;
+fn xp_left(w: &World) -> u32 { GOAL_XP.saturating_sub(w.xp(STAT_MAGIC)) }
+fn usable(w: &World) -> impl Iterator<Item = &'static Spell> + Clone + '_ { SPELLS.iter().filter(move |s| w.level(STAT_MAGIC) >= s.lvl) }
+/// the xp the runes we hold are worth, cast best spell first (spells share runes: chaos, fire)
+fn held_xp(w: &World, staff: bool) -> u32 {
+    let mut inv: HashMap<u16, u32> = HashMap::new();
+    for o in [AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH] { inv.insert(o, w.inv.count(o)); }
+    let mut xp = 0;
+    for s in usable(w) {
+        let need = needs(s, staff);
+        let k = need.iter().map(|(o, n, _)| inv[o] / n).min().unwrap_or(0);
+        for (o, n, _) in &need { *inv.get_mut(o).unwrap() -= k * n; }
+        xp += k * s.xp10 / 10;
+    }
+    xp
+}
 fn short(shop: usize, obj: u16) -> bool { SHORT.lock().unwrap().get(&(shop, obj)).is_some_and(|t| t.elapsed() < SHORT_FOR) }
 /// the courier's own shop if it has none of these runes marked short, else the nearest that hasn't. Couriers are spread
 /// over the shops by name order (user, 2026-11-19: all three drained Betty's together and came back with partial batches)
-fn shop_for(m: &Member, w: &World, need: &[(u16, u32, usize)]) -> Option<usize> {
-    let ok = |i: &usize| need.iter().all(|(o, _, _)| !short(*i, *o));
+fn shop_for(m: &Member, w: &World, staff: bool) -> Option<usize> {
+    let ok = |i: &usize| usable(w).any(|s| needs(s, staff).iter().all(|(o, _, _)| !short(*i, *o)));
     let mut names: Vec<String> = ROWS.lock().unwrap().keys().cloned().collect();
     if !names.contains(&m.name) { names.push(m.name.clone()); }
     names.sort();
@@ -92,8 +112,6 @@ const SKIP_FOR: Duration = Duration::from_secs(30);
 
 /// casts per rune batch (user: never too many runes at once)
 pub const RUNE_BATCH: u32 = 100;
-/// rune batches' coins fetched per treasury trip
-const COIN_BATCHES: u32 = 4;
 /// food pieces to carry, and the least to cast with
 const FOOD_CARRY: u32 = 5;
 const FOOD_MIN: u32 = 3;
@@ -103,19 +121,19 @@ const FLEE_HP: u8 = 4;
 pub const MAGIC_GOAL: u8 = 50;
 
 /// A strike spell: (min level, magic-tab component, runes per cast besides air, Betty's slot of each, air per cast)
-struct Spell { lvl: u8, com: u16, runes: &'static [(u16, u32, usize)], air: u32 }
+struct Spell { lvl: u8, com: u16, runes: &'static [(u16, u32, usize)], air: u32, xp10: u32 }
 const SPELLS: &[Spell] = &[
     // chaos and death runes: their own stock at both shops (slots 6 and 7, 1,000 each), untouched by the strikes' mind
     // runes (user, 2026-11-19: "buy more expensive runes to train faster")
-    Spell { lvl: 41, com: 1172, runes: &[(DEATH, 1, 7)], air: 3 },                // wind blast, 25.5 xp
-    Spell { lvl: 35, com: 1169, runes: &[(CHAOS, 1, 6), (FIRE, 4, 0)], air: 3 },  // fire bolt, 22.5 xp
-    Spell { lvl: 29, com: 1166, runes: &[(CHAOS, 1, 6), (EARTH, 3, 3)], air: 2 }, // earth bolt, 19.5 xp
-    Spell { lvl: 23, com: 1163, runes: &[(CHAOS, 1, 6), (WATER, 2, 1)], air: 2 }, // water bolt, 16.5 xp
-    Spell { lvl: 17, com: 1160, runes: &[(CHAOS, 1, 6)], air: 2 },                // wind bolt, 13.5 xp
-    Spell { lvl: 13, com: 1158, runes: &[(MIND, 1, 4), (FIRE, 3, 0)], air: 2 },  // fire strike, 11.5 xp
-    Spell { lvl: 9, com: 1156, runes: &[(MIND, 1, 4), (EARTH, 2, 3)], air: 1 },  // earth strike, 9.5 xp
-    Spell { lvl: 5, com: 1154, runes: &[(MIND, 1, 4), (WATER, 1, 1)], air: 1 },  // water strike, 7.5 xp
-    Spell { lvl: 1, com: 1152, runes: &[(MIND, 1, 4)], air: 1 },                 // wind strike, 5.5 xp
+    Spell { lvl: 41, com: 1172, runes: &[(DEATH, 1, 7)], xp10: 255, air: 3 },                // wind blast, 25.5 xp
+    Spell { lvl: 35, com: 1169, runes: &[(CHAOS, 1, 6), (FIRE, 4, 0)], xp10: 225, air: 3 },  // fire bolt, 22.5 xp
+    Spell { lvl: 29, com: 1166, runes: &[(CHAOS, 1, 6), (EARTH, 3, 3)], xp10: 195, air: 2 }, // earth bolt, 19.5 xp
+    Spell { lvl: 23, com: 1163, runes: &[(CHAOS, 1, 6), (WATER, 2, 1)], xp10: 165, air: 2 }, // water bolt, 16.5 xp
+    Spell { lvl: 17, com: 1160, runes: &[(CHAOS, 1, 6)], xp10: 135, air: 2 },                // wind bolt, 13.5 xp
+    Spell { lvl: 13, com: 1158, runes: &[(MIND, 1, 4), (FIRE, 3, 0)], xp10: 115, air: 2 },  // fire strike, 11.5 xp
+    Spell { lvl: 9, com: 1156, runes: &[(MIND, 1, 4), (EARTH, 2, 3)], xp10: 95, air: 1 },  // earth strike, 9.5 xp
+    Spell { lvl: 5, com: 1154, runes: &[(MIND, 1, 4), (WATER, 1, 1)], xp10: 75, air: 1 },  // water strike, 7.5 xp
+    Spell { lvl: 1, com: 1152, runes: &[(MIND, 1, 4)], xp10: 55, air: 1 },                 // wind strike, 5.5 xp
 ];
 const AIR_SLOT: usize = 2;
 #[cfg(test)]
@@ -205,45 +223,51 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
             None => vec![Action::WalkNear(wait.0, wait.1, 2)],
         });
     }
-    // came up short at the shop we just bought at (still standing there): mark the runes under a batch there
-    // (take, not get: a guard in an `if let` scrutinee lives to the block's end, and a second lock() would deadlock)
-    let bought = BOUGHT.lock().unwrap().remove(&m.name);
-    if let Some((i, t)) = bought {
-        if t.elapsed() < Duration::from_secs(120) && w.dist(SHOPS[i].at.0, SHOPS[i].at.1) <= 6 {
-            let sp = SPELLS.iter().find(|s| w.level(STAT_MAGIC) >= s.lvl).unwrap_or(&SPELLS[SPELLS.len() - 1]);
-            for (o, n, _) in needs(sp, staff) {
-                if w.inv.count(o) < RUNE_BATCH * n { SHORT.lock().unwrap().insert((i, o), Instant::now()); }
+    // the shop visit (user, 2026-11-19: "fall back to worse spells as we can, and buy the whole rune stock"): at the
+    // shop, spell by spell best first, buy its runes until what we hold covers the xp left to MAGIC_GOAL or the shop
+    // runs out; a rune it didn't fill is short there for a while. Then cast down the list, back only when nothing is left
+    let visit = VISIT.lock().unwrap().get(&m.name).cloned();
+    if let Some((i, t, tried, targets)) = visit {
+        let shop = &SHOPS[i];
+        if t.elapsed() < Duration::from_secs(600) && w.dist(shop.at.0, shop.at.1) <= 6 {
+            // runes the last spell's buy didn't fill: short here
+            for (o, n) in &targets { if w.inv.count(*o) < *n { SHORT.lock().unwrap().insert((i, *o), Instant::now()); } }
+            let left_xp = xp_left(w);
+            let next = usable(w).find(|s| !tried.contains(&s.com) && needs(s, staff).iter().all(|(o, _, _)| !short(i, *o)));
+            if let (Some(sp), true) = (next, held_xp(w, staff) < left_xp) {
+                let want = (left_xp - held_xp(w, staff)) * 10 / sp.xp10 + 5;
+                let need = needs(sp, staff);
+                let tg: Vec<(u16, u32)> = need.iter().map(|(o, n, _)| (*o, (w.inv.count(*o) + want * n).min(MAX_HELD))).collect();
+                VISIT.lock().unwrap().entry(m.name.clone()).and_modify(|v| { v.2.push(sp.com); v.3 = tg.clone(); });
+                note(m, w, &format!("buying runes (spell {}, npc {}, {} casts)", sp.com, shop.npc, want), 0);
+                return Some(need.iter().zip(&tg).map(|((o, _, slot), (_, target))| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, *slot)),
+                    // the shop running out ends the buy, not as a failure (12 in a row relogged Tia and Mira, 2026-11-19)
+                    until: Cond::Any(vec![Cond::AtLeast(*o, *target), Cond::Msg("The shop has run out of stock")]),
+                    timeout: 180 }).collect());
             }
         }
+        VISIT.lock().unwrap().remove(&m.name);
     }
-    // the spell: the best one we hold runes for or a shop can still sell a batch of. Leftovers of a worse spell stay in
-    // the pack for when the shops run dry (Mira Tanner held 65 wind strikes, 5.5 xp, with wind blast at 25.5: 2026-11-19)
-    let usable = SPELLS.iter().filter(|s| w.level(STAT_MAGIC) >= s.lvl);
-    let Some((sp, buy_at)) = usable.clone().find_map(|s| {
-        let need = needs(s, staff);
-        if casts(w, &need) > 0 { Some((s, None)) } else { shop_for(m, w, &need).map(|i| (s, Some(i))) }
-    }) else {
-        note(m, w, "rune shops sold out: waiting for a restock", 0);
-        return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
-    };
-    let need = needs(sp, staff);
-    let left = casts(w, &need);
-    // a rune batch, only when the last is spent (user: never too many runes at once)
-    if let Some(i) = buy_at {
-        let price = batch_price(&need, i);
-        // coins for COIN_BATCHES batches per treasury trip (the walk to Lumbridge and back cost more than a batch of
-        // casts, 2026-11-18); the runes themselves stay one batch at a time
-        if w.inv.count(COINS) < price { note(m, w, "coins for rune batches", 0); return crate::fleet::want_coins(m, w, rt, sh, price * COIN_BATCHES); }
+    // cast the best spell we hold runes for, down the list
+    let castable = usable(w).find(|s| casts(w, &needs(s, staff)) > 0);
+    let Some(sp) = castable else {
+        let Some(i) = shop_for(m, w, staff) else {
+            note(m, w, "rune shops sold out: waiting for a restock", 0);
+            return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]);
+        };
+        // coins for the best spell's runes to the goal at this shop's worst price (bounded): the treasury trip is long
+        let best = usable(w).next().unwrap_or(&SPELLS[SPELLS.len() - 1]);
+        let casts_left = (xp_left(w) * 10 / best.xp10 + 5).min(MAX_HELD);
+        let budget = (batch_price(&needs(best, staff), i) * casts_left / RUNE_BATCH).clamp(10_000, 150_000);
+        if w.inv.count(COINS) < budget / 2 { note(m, w, "coins for runes", 0); return crate::fleet::want_coins(m, w, rt, sh, budget); }
         let shop = &SHOPS[i];
-        note(m, w, &format!("buying a rune batch (spell {}, npc {})", sp.com, shop.npc), 0);
+        note(m, w, &format!("to the rune shop (npc {})", shop.npc), 0);
         let v = crate::fleet::go(rt, w, shop.at, &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        BOUGHT.lock().unwrap().insert(m.name.clone(), (i, Instant::now()));
-        return Some(need.iter().map(|(o, n, slot)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, *slot)),
-            // a shop that runs out ends the buy, not as a failure (12 in a row relogged Tia and Mira, 2026-11-19): the
-            // runes still under a batch are then marked short there (BOUGHT, above)
-            until: Cond::Any(vec![Cond::AtLeast(*o, RUNE_BATCH * n), Cond::Msg("The shop has run out of stock")]), timeout: 120 }).collect());
-    }
+        VISIT.lock().unwrap().insert(m.name.clone(), (i, Instant::now(), vec![], vec![]));
+        return Some(vec![Action::WalkNear(shop.at.0, shop.at.1, 3)]);
+    };
+    let left = casts(w, &needs(sp, staff));
     // cast, one per action (done when the spell's first rune is used): whatever is fighting us first, else the nearest chicken or
     // cow nobody else is fighting (an npc facing another player is theirs: single combat; 0xffff faces nobody)
     note(m, w, &format!("training magic (spell {}{})", sp.com, if staff { "" } else { ", no staff" }), left);
