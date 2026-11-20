@@ -43,8 +43,12 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
 - Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.
-- Spectate: `http://mvb-desktop:8899/`. Its feed runs only in `swarm` for now (one army blob per world), so the
-  crafter's numbers are missing there.
+- Spectate: `http://mvb-desktop:8899/`.
+  - The feed sidecar in `swarm-0` merges every army pod's status: each rcarmy serves `GET /status` on :9300 (Services
+    `swarm-status`, `swarm-rc-status`), listed in swarm's control file as `feed_sources`. The crafter's sections come
+    from the pod that runs him.
+  - Live trips come from the webwalk service.
+  - The triage panel still covers `swarm-0` only.
 - **Mule** (`swarm/src/mule.rs`): control `"mule": "<name>"` makes that roster member the mule (it's unretired if needed). It
   holds `Desk::Mule` at the site bank. A BankFerry there with no essence hands over its runes and coins, and empties banked
   stock of ≥ 1000 once. Trades log `<ferry> → mule: N runes/coins`. The first drain costs Runelord ~10% xp/h for ~10 min

@@ -68,9 +68,11 @@ Lessons:
    Result: 29 of 30 trades at "close 2t · cycle 8t", and the crafter at 150k xp/h. The other 364 bots stayed logged in
    throughout, through a keeper deploy.
    Open:
-   - swarm-rc has no spectate feed: one army blob per world, so the crafter's numbers are missing from spectate.
    - The cross-group links (Carrier coins from the Treasurer, the body-talisman collector) need the coordinator.
 3d. **Web walking as a service (done 2026-11-19):** StatefulSet `webwalk` (`webwalkd`). One renderer, a shared cache
    kept across deploys, and every army's live trips merged for the spectate map; before this, the rc pod's trips were
    missing from the map. Map and renderer updates deploy that pod alone.
+3e. **Spectate stats from every pod (done 2026-11-19):** rcarmy serves `GET /status` (:9300; Services `swarm-status`,
+   `swarm-rc-status`). The feed in swarm-0 merges the control file's `feed_sources`, so the crafter's stats are back
+   on the dashboard.
 4. **Coordinator for the cross-group links, then fleet, steels and supply pods; retire the host process.**
