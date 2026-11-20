@@ -687,13 +687,17 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Ferry); // hauler → ferry
                 }
                 {
+                    // quest-role reads first: they take the role's own locks, never under `Shared` (army froze with
+                    // every session parked 8 min after the roster record shipped, 2026-11-19; cause unproven)
+                    let task = if questing { swarm::quest::role::current(name).unwrap_or("").to_string() } else { String::new() };
+                    let training = if questing { swarm::quest::role::training(name) } else { None };
                     let mut s = sh.lock().unwrap();
                     let l = s.live.entry(name.into()).or_default();
                     l.online = true;
                     let state = if exec.busy() { exec.label() } else if let Some(why) = &help_hold { format!("HELP: {why}") } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
                     if state != l.state || l.since == 0 { l.since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0); }
                     l.state = state;
-                    l.task = if questing { swarm::quest::role::current(name).unwrap_or("").to_string() } else { String::new() };
+                    l.task = task;
                     l.hp = w.stats.get(&3).map(|x| (x.1, swarm::duel::base_level(x.0))).unwrap_or((0, 0));
                     l.main_if = w.main_if;
                     l.last_msgs = w.recent.iter().rev().take(3).rev().map(|(_, m)| m.chars().take(120).collect()).collect();
@@ -702,7 +706,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     l.ess_held = w.inv.count(ESSENCE);
                     l.inv = w.inv.slots.iter().flatten().copied().collect();
                     l.worn = w.worn.slots.iter().flatten().copied().collect();
-                    if questing { swarm::quest::carry::save(name, &w); l.quests = swarm::quest::status(&w); if let Some(t) = swarm::quest::role::training(name) { l.quests.push(("_training", t)); } }
+                    if questing { swarm::quest::carry::save(name, &w); l.quests = swarm::quest::status(&w); if let Some(t) = training { l.quests.push(("_training", t)); } }
                     s.mine_xp_set(name, w.xp(STAT_MINING));
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();
