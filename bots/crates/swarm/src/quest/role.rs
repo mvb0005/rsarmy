@@ -158,7 +158,7 @@ pub const FARE_COINS: u32 = 60;
 /// + Musa Point: recovery's spots only know the Brimhaven officer, so a Steel at Luthas's plantation (2942,3151) wasn't
 /// "on Karamja", never earned its fare, and failed every quest with "no path" (Vic Steel, 2026-11-18). Officers from the
 /// maps' NPC sections (customs_officer: 2772,3231 Brimhaven; 2953,3147 Musa Point).
-fn on_karamja(w: &World) -> bool {
+pub fn on_karamja(w: &World) -> bool {
     const OFFICERS: [(i32, i32); 2] = [(2772, 3231), (2953, 3147)];
     // + the island's south and middle as a box (x 2740..=2990, z 2870..=3195; the mainland's Rimmington/Port Sarim are
     // z ≥ 3200): Vic Steel at (2909,3157), 44 from the Musa Point officer, wasn't "on Karamja" and walked into "no path"

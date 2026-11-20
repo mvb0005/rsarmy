@@ -56,6 +56,10 @@ fn on_deck(w: &World) -> Option<&'static Boat> {
     spots().iter().filter_map(|s| s.boat.as_ref()).find(|b| w.pos().is_some_and(|p| p.2 == b.deck.0) && w.dist(b.deck.1, b.deck.2) <= 12)
 }
 
+/// Anywhere on Karamja (quest::role's box + Musa Point) without the fare: webwalk plans no boat it can't pay, so every trip
+/// fails "no path" (Miners/BankFerry at 2906,3163, 47 from the Musa officer, outside on_karamja's 40: 3600+ fails, 2026-11-20)
+fn broke_on_karamja(w: &World) -> bool { crate::quest::role::on_karamja(w) && w.inv.count(COINS) < FARE }
+
 /// Is this bot somewhere only a teleport puts it? (The planner hands it to `plan` below.)
 pub fn lost(job: Job, w: &World) -> bool {
     match w.region() {
@@ -64,7 +68,7 @@ pub fn lost(job: Job, w: &World) -> bool {
         Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
         // a fleet bot on Karamja is crossing it on purpose (nav.rs boats: Musa Point → Brimhaven for Ardougne); nav plans
         // its way on from anywhere there, so recovery's "ship home from the nearest officer" would send it back
-        Region::Surface => on_karamja(w).is_some() && !job.is_fleet(),
+        Region::Surface => !job.is_fleet() && (on_karamja(w).is_some() || broke_on_karamja(w)),
         _ => false,
     }
 }
@@ -104,6 +108,10 @@ pub fn plan(name: &str, job: Job, w: &World, rt: &std::collections::HashMap<Stri
         if let Some(&(id, px, pz)) = DECK_PLANKS.iter().filter(|p| w.dist(p.1, p.2) <= 12).min_by_key(|p| w.dist(p.1, p.2)) {
             return Some(Ok(vec![Action::OpLoc { op: 1, id, x: px, z: pz, until: Cond::Level(0), timeout: 30, resend: 6 }]));
         }
+    }
+    if on_karamja(w).is_none() && broke_on_karamja(w) {
+        if let Some(v) = crate::quest::role::karamja_fare_actions(w, rt) { return Some(Ok(v)); }
+        return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS))));
     }
     if let Some(b) = on_karamja(w) {
         if w.inv.count(COINS) < FARE {
