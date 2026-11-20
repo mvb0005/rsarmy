@@ -23,13 +23,14 @@ and a cheap debugger picks up any regression. Your time goes into the next quest
   `/home/mvb/rsarmy` belongs to everyone: there you only check the branch and status, pull, merge, push and reload,
   and you never `commit -a`.
 - **Read narrowly.** `grep -n` first, then 20–40 line windows, piped through `cut -c1-250`. Never grep
-  `.tui/rcarmy.log` without `tail -N` and `cut`. Use `bots/tools/quest-stuck.py` for STUCK reports.
+  the army log (`scripts/swarm.sh logs N`) without `tail -N` and `cut`. Use `bots/tools/quest-stuck.py` for STUCK reports.
 - **Content is the truth.** Ids, tiles, dialogue text and messages come from `server/content/scripts/` and
   `docs/guides/quests/<id>.md`, never from memory.
 - **Unit tests are the gate:** a test per new step branch, and the every-stage-reads-as-itself test for a new quest.
   `cd bots && cargo test --release -p swarm --lib`.
-- **Ship:** follow the skill's Ship steps (merge, push, `scripts/gen-webwalk.sh` if you changed the graph generator or
-  renderer, `scripts/rcarmy.sh reload`; exit 0 with `hot reload: resumed`, else report it NOT LIVE), then record the fix:
+- **Ship:** merge and push (`scripts/gen-webwalk.sh` first if you changed the graph generator or renderer, and say so:
+  the image carries that data). Don't deploy: the orchestrator's release train deploys main once per cycle
+  (`scripts/swarm.sh deploy`; a deploy relogs every bot). Then record the fix:
   `bots/tools/fixes.py add --scope quest:<id> --sha <merge sha> --class <class> --expect "<what the Steels will do now>" --by quester`.
   `--class` is the failures.md class you fixed (`new` for a new quest). Make `--expect` checkable: "no more <class>
   STUCKs at stage N", "<id> COMPLETE".

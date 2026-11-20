@@ -63,11 +63,16 @@ triage clusters them; **debug the headline class, not the tail.**
 3. For each handoff spawn **`quester`** (opus) for quest work, or a general-purpose agent with the handoff for
    anything else.
    Start it with one command in the orchestrating session:
-   `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; when a debug agent reports a REFUSED or unconfirmed reload, rerun scripts/rcarmy.sh reload once and confirm "hot reload: resumed"; give handoffs to a quester (quests) or a general agent; reply with one line per brief: what was done.`
+   `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; give handoffs to a quester (quests) or a general agent; when they are done, if main has commits the running army doesn't (scripts/swarm.sh status shows the image sha), run scripts/swarm.sh deploy once (the release train: every bot relogs, ~8 min); reply with one line per brief.`
 4. Never fork for this: a fork starts with the parent's whole context (50 forks re-read 2.1 G tokens, 2026-11-18/19).
 
+## Where the army runs
+The army is the `swarm-0` pod (StatefulSet `swarm`, `scripts/swarm.sh`; docs/BOTS.md). `triage.py`, `fixes.py` and
+`quest-stuck.py` re-run themselves inside it when it runs, on its state. The log is `scripts/swarm.sh logs 200`, not
+`.tui/rcarmy.log`. Releases are images tagged with the git sha: `scripts/swarm.sh deploy` (the release train).
+
 ## Rules for everyone in the loop
-- **Read narrowly:** triage and fixes first, then `grep -a "<Bot>: " .tui/rcarmy.log | tail -40 | cut -c1-250`,
+- **Read narrowly:** triage and fixes first, then `scripts/swarm.sh logs 5000 | grep -a "<Bot>: " | tail -40 | cut -c1-250`,
   then `grep -n` and a 20–40 line window of code. Never cat the log.
 - **Instrument instead of theorising:** if two reads don't prove a cause, ship one log line at the decision point
   that separates the hypotheses (the supply-trade stall was found in one cycle this way, 2026-11-19).

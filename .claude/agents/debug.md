@@ -14,7 +14,7 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
    the known fix that should have covered it, if any.
 2. **Evidence, cheaply, in this order:**
    - `bots/tools/triage.py --bot "<Bot>" --since 120 --brief 1`
-   - `grep -a "<Bot>: " .tui/rcarmy.log | tail -40 | cut -c1-250`
+   - `scripts/swarm.sh logs 5000 | grep -a "<Bot>: " | tail -40 | cut -c1-250`
    - `grep -n` for the failing message's text in `bots/crates/swarm/src`, then a 30-line window
    - the content scripts (`server/content/scripts/`) for any id, tile or message.
 
@@ -23,8 +23,8 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
    - **a. Small fix** (a few lines, the cause proven by a log line or a content file): fix it in your own worktree
      (`git worktree add .claude/worktrees/<branch> -b <branch>`), `cd bots && cargo test --release -p swarm --lib`,
      then ship: in `/home/mvb/rsarmy` check `git branch --show-current` and `git status --short`, `git pull --ff-only`,
-     merge, push, `scripts/rcarmy.sh reload`. It must exit 0 and print `hot reload: resumed`; exit 2 means REFUSED (the old
-     binary still runs). Then say so in your report and don't retry in a loop: the orchestrator handles it. Record it:
+     merge, push. **Don't deploy:** the army runs in the swarm-0 pod and a deploy relogs every bot (~8 min), so the
+     orchestrator deploys main once per cycle (the release train, `scripts/swarm.sh deploy`). Record it:
      `bots/tools/fixes.py add --scope job:<Job>|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by debug`.
      A fix for a place (a pocket, a door, a spot) also takes `--at X,Z[,R]`: then any bad incident near it counts.
      For a regression, also `fixes.py close <old sha> --verdict regressed`.
