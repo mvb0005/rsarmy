@@ -124,7 +124,8 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `rc-army` | run / monitor / tune / debug the runecrafting bot army (`scripts/rcarmy.sh`, TUI `r` view, failure catalog) |
 | `fleet` | run / grow / debug the curriculum fleet inside rcarmy: Quartermaster desk, gatherers, Doric questers, wide interim jobs |
 | `webwalk` | go anywhere: regenerate the map data, render/inspect a trip and its ETA, test one on the local world, use `Action::Travel`, debug TRAVEL lines |
-| `quest` | add / fix / ship quests in the generic quester; ship-then-verify via the fix ledger (`bots/tools/quest-fixes.py`); triage live STUCKs (`bots/tools/quest-stuck.py`); failure catalog. Delegate with the `quester` / `quest-watchdog` / `quest-debug` agents (`.claude/agents/`), never forks |
+| `quest` | add / fix / ship quests in the generic quester; quest STUCK reports (`bots/tools/quest-stuck.py`); quest failure catalog |
+| `triage` | what's broken across every job: `bots/tools/triage.py` (ranked incident clusters + debug briefs), the fix ledger `bots/tools/fixes.py` (ship, then verify live), and the `watchdog` / `debug` / `quester` agents (`.claude/agents/`), never forks |
 | `tick-perfect` | minimize the server ticks of any bot interaction: engine tick order, delays, dropped ops, login order, frame-counted timing, TT traces + RATE lines |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl

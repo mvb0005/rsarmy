@@ -1,6 +1,6 @@
 ---
 name: quest
-description: Add, fix and ship quests in the generic quester (bots/crates/swarm/src/quest/, the Steels' quest role in rcarmy). Covers the spec shape, the Do primitives, ship-then-verify (the fix ledger bots/tools/quest-fixes.py, checked by a cheap watchdog), triage of live STUCK reports with bots/tools/quest-stuck.py, the failure catalog, and the quester / quest-watchdog / quest-debug agent loop. Use it whenever the user says "add quest X", "implement a quest", "why is <Steel> stuck on <quest>", "quest STUCK", "the Steels are idle", "fix the quester", "make every Steel do every quest", or before spawning any quest agent (use the `quester` / `quest-watchdog` / `quest-debug` agents, never forks).
+description: Add, fix and ship quests in the generic quester (bots/crates/swarm/src/quest/, the Steels' quest role in rcarmy). Covers the spec shape, the Do primitives, ship-then-verify (the fix ledger bots/tools/fixes.py, checked by the cheap watchdog; see the triage skill), triage of live STUCK reports with bots/tools/quest-stuck.py, the failure catalog, and the quester / quest-watchdog / quest-debug agent loop. Use it whenever the user says "add quest X", "implement a quest", "why is <Steel> stuck on <quest>", "quest STUCK", "the Steels are idle", "fix the quester", "make every Steel do every quest", or before spawning any quest agent (use the `quester` / `watchdog` / `debug` agents, never forks).
 ---
 
 # Quests: add, fix, test, ship
@@ -43,9 +43,9 @@ what should change. A cheap watchdog then checks every entry against what the St
 debugger takes any miss. Live validation inside the quester was most of the 2.1 G tokens: 90–170 calls per fix,
 mostly waiting and re-reading (2026-11-18/19).
 ```
-bots/tools/quest-fixes.py add --quest <id> --sha <sha> --class <class> --expect "<checkable>" --by <agent>   # at ship
-bots/tools/quest-fixes.py check            # CONFIRMED / REGRESSED (+ debug brief) / PENDING / STALE per open fix
-bots/tools/quest-fixes.py close <sha> --verdict confirmed|regressed|superseded
+bots/tools/fixes.py add --scope quest:<id> --sha <sha> --class <class> --expect "<checkable>" --by <agent>   # at ship
+bots/tools/fixes.py check            # CONFIRMED / REGRESSED (+ debug brief) / PENDING / STALE per open fix
+bots/tools/fixes.py close <sha> --verdict confirmed|regressed|superseded
 ```
 - Verdicts: **REGRESSED** = a same-quest, same-class STUCK after the ship (+10 min for the reload); **CONFIRMED** = a
   `<id> COMPLETE` since and no such STUCK; **PENDING** = no Steel got there yet; **STALE** after 24 h.
@@ -76,20 +76,12 @@ Work in a worktree on its own branch (the shared checkout is used by other sessi
 3. If the change touched `gen-webwalk.mts` or the renderer (`GEN_VERSION`, `RENDER_VERSION`), run
    `scripts/gen-webwalk.sh` first and tell the webwalk session.
 4. `scripts/rcarmy.sh reload`. Success signal: `hot reload: resumed N sessions`.
-5. Record it in the ledger (`quest-fixes.py add`) and stop. The watchdog verifies.
+5. Record it in the ledger (`fixes.py add --scope quest:<id>`) and stop. The watchdog verifies.
 
-## Agents and the loop (use these, never forks)
-| Agent | Model | Does |
-|---|---|---|
-| `quester` | opus | one new quest or one fix: spec, unit tests, ship, ledger. No live validation |
-| `quest-watchdog` | haiku, read-only | `quest-fixes.py check` + `quest-stuck.py` + deaths + stuck bots → at most 5 debug briefs |
-| `quest-debug` | sonnet | one brief: a small fix, or one diagnostic log line, shipped with a ledger entry; else a handoff diagnosis for a quester |
-
-Subagents can't spawn subagents, so **the orchestrating session runs the loop:** `/loop 30m` → spawn
-`quest-watchdog` → for each BRIEF spawn `quest-debug` (at most 3 at once) → for each handoff spawn a `quester`.
-Between passes the orchestrator spawns questers for new quests. Each agent gets a few-line brief and starts at
-about 50k tokens. A fork starts with the parent's whole context (median 517k; 50 forks re-read 2.1 G tokens,
-2026-11-18/19).
+## Agents and the loop (never forks)
+The loop is the same for every job: see the `triage` skill. For quests: `watchdog` (haiku, read-only) finds the
+regressions and clusters, `debug` (sonnet) takes one brief and loads this skill for quest briefs, and `quester`
+(opus) does new quests and the handoffs too big for `debug`. At most 3 at once. Each agent gets a few-line brief.
 
 ## Pitfalls (dated)
 - The bank-first rule of one quest banked another quest's key and disguise. Every quest withdraws its own

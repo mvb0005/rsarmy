@@ -95,4 +95,4 @@ stall during an event as a quest bug. A refused strange plant is remembered for 
 - **Idle watchers.** A subagent left waiting on a monitor wakes up only to say "that was the old watcher". Agents
   don't watch any more; the watchdog runs on the orchestrator's timer.
 - **Expensive context.** 50 forked subagents started at a median 517k tokens of inherited context: 2.1 G tokens
-  re-read (2026-11-18/19). Use the `quester` / `quest-debug` agents (fresh, briefed) instead of forks.
+  re-read (2026-11-18/19). Use the `quester` / `debug` agents (fresh, briefed) instead of forks.

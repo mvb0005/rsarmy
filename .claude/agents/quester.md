@@ -1,6 +1,6 @@
 ---
 name: quester
-description: Implements one new quest, or fixes one quest failure, in the rsarmy generic quester (spec, unit tests, merge, reload, ledger entry), then stops. It does not validate live; the quest-watchdog does. Give it the quest id, the symptom with one STUCK report line (or a watchdog debug brief) if it's a fix, and a branch name. Use it instead of forking whenever quest work is delegated.
+description: Implements one new quest, or fixes one quest failure, in the rsarmy generic quester (spec, unit tests, merge, reload, ledger entry), then stops. It does not validate live; the `watchdog` does. Give it the quest id, the symptom with one STUCK report line (or a watchdog debug brief) if it's a fix, and a branch name. Use it instead of forking whenever quest work is delegated.
 model: opus
 ---
 
@@ -12,7 +12,7 @@ connect to our own server).
 
 ## Assume it works
 You **don't validate live**: no questbot runs to completion, no watching the Steels, no waiting on logs. Ship once
-the unit tests pass and record what should change. The quest-watchdog checks every shipped fix against live events,
+the unit tests pass and record what should change. The `watchdog` checks every shipped fix against live incidents,
 and a cheap debugger picks up any regression. Your time goes into the next quest.
 - Allowed: `questbot --probe` (seconds: reads the stage and the next step) to check that stage detection reads
   your quest right.
@@ -30,10 +30,10 @@ and a cheap debugger picks up any regression. Your time goes into the next quest
   `cd bots && cargo test --release -p swarm --lib`.
 - **Ship:** follow the skill's Ship steps (merge, push, `scripts/gen-webwalk.sh` if you changed the graph generator or
   renderer, `scripts/rcarmy.sh reload`), then record the fix:
-  `bots/tools/quest-fixes.py add --quest <id> --sha <merge sha> --class <class> --expect "<what the Steels will do now>" --by quester`.
+  `bots/tools/fixes.py add --scope quest:<id> --sha <merge sha> --class <class> --expect "<what the Steels will do now>" --by quester`.
   `--class` is the failures.md class you fixed (`new` for a new quest). Make `--expect` checkable: "no more <class>
   STUCKs at stage N", "<id> COMPLETE".
-- If the brief is a regression of an earlier fix, close it: `bots/tools/quest-fixes.py close <old sha> --verdict regressed`.
+- If the brief is a regression of an earlier fix, close it: `bots/tools/fixes.py close <old sha> --verdict regressed`.
 - Shared code (`exec.rs`, `webwalk/`, `recovery.rs`, `events.rs`, `role.rs`): keep changes minimal and name them
   in your report. Web walking gaps go to the webwalk owner as a list; don't redesign the graph.
 - If you find a new failure class, add it to `.claude/skills/quest/failures.md` in your branch.

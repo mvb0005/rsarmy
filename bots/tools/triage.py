@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Unified triage for every rcarmy job: incidents grouped, ranked, and briefed for a debugger.
+
+    bots/tools/triage.py [--since MIN] [--until MIN_AGO] [--job JOB] [--bot NAME] [--class CLASS] [--top N]
+                         [--brief N] [--json]
+
+Reads what rcarmy already records (no new logging needed):
+- the metrics events (`scripts/q`'s metrics.db, ingested here first): every event line, timestamped;
+- the per-bot snapshots in the same db: each bot's job and site;
+- `.tui/quest-stuck.jsonl`: the quester's STUCK reports (stage, step, last messages);
+- `.tui/rcarmy-control.json`: paused bots (never reported).
+
+Each failure line becomes an incident with a **class** (CLASSES below, severity-weighted). Incidents are grouped by
+job × class × place (site / quest / desk) × the normalised detail, then ranked by severity × distinct bots, so ten
+bots hitting one wall outrank one bot hitting it ten thousand times. Benign noise (a combat target that died first)
+weighs almost nothing. `--brief N` prints the top N groups as debug briefs: the newest example plus that bot's last
+events, which is the first evidence a debugger would otherwise pull by hand.
+
+Suppressed: paused bots; the first 3 minutes after a hot reload or army start (relogs and logins); everything when
+the status file is stale (the army is down: one line says so).
+
+Replay a past window with --since/--until, e.g. `--since 1500 --until 1300`.
+"""
+import argparse, collections, importlib.util, json, re, sqlite3, sys, time
+from pathlib import Path
+
+import subprocess
+def main_checkout():
+    # .tui lives in the main checkout only (gitignored): resolve it from a worktree too
+    here = Path(__file__).resolve().parents[2]
+    if not (here / ".git").exists() and not (here / "bots").exists(): here = Path("/home/mvb/rsarmy")
+    try:
+        common = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        return Path(common).parent
+    except Exception:
+        return here
+ROOT = main_checkout()
+TUI = ROOT / ".tui"
+
+# (class, severity, regex on the message after the "Name: " prefix); first match wins. Severity: 5 = lost items, a
+# death or a bot that can't recover; 3 = a bot stuck in a loop; 1 = slow; 0.1 = benign noise.
+CLASSES = [
+    ("supply-lost",    5,   r"SUPPLY LOST"),
+    ("death",          5,   r"DIED|Oh dear you are dead"),
+    ("recover-help",   5,   r"RECOVER HELP"),
+    ("relog-loop",     4,   r"session ended: too many failures"),
+    ("wedged",         4,   r"FAIL wedged"),
+    ("quest-stuck",    3,   r"QUEST \S+ STUCK"),
+    ("livelock",       3,   r"livelock"),
+    ("trade-watchdog", 3,   r"watchdog: trade window open"),
+    ("ui-stuck",       2,   r"watchdog: interface"),
+    ("desk-fail",      2,   r"closed without the load|timed out \(\d+ s\)"),
+    ("path-unsafe",    2,   r"no safe path"),
+    ("path",           2,   r"webwalk: no path|webwalk: leg|leg \d+ to .* timed out"),
+    ("bank",           2,   r"bank: |the bank has no"),
+    ("shop",           1,   r"shop at npc"),
+    ("dialogue",       2,   r"dialogue (timed out|options did not match)"),
+    ("reach",          1.5, r"op\d (loc|npc) \d+.*timed out|take \d+ at|use \d+ on|walk near .* timed out"),
+    ("stranded",       2,   r"stranded"),
+    ("wait",           0.5, r"FAIL wait timed out"),
+    ("login",          0.5, r"login failed"),
+    ("target-gone",    0.1, r"gone or timed out|taken or unreachable"),
+    ("fail-other",     1,   r"FAIL "),
+]
+CLASS_RE = [(k, s, re.compile(p)) for k, s, p in CLASSES]
+SEV = {k: s for k, s, _ in CLASSES}
+NAME = re.compile(r"^((?:TRAVEL |RATE )?[A-Z][\w']*(?: [A-Z][\w']*)?): ")
+DESK = re.compile(r"desk (\S+): (?:trade with )?([A-Z][\w']*(?: [A-Z][\w']*)?)")
+
+def klass(msg):
+    for k, s, r in CLASS_RE:
+        if r.search(msg): return k
+    return None
+
+def norm(s, n=80):
+    s = re.sub(r"\d+", "N", s)
+    s = re.sub(r"'[^']*'", "'S'", s)
+    return s[:n]
+
+def load_db():
+    spec = importlib.util.spec_from_file_location("q", Path(__file__).resolve().parent / "q.py")
+    q = importlib.util.module_from_spec(spec); spec.loader.exec_module(q)
+    # the metrics live in the main checkout's .tui, wherever this copy of the tools runs from
+    q.DIR = str(TUI / "metrics"); q.DB = str(TUI / "metrics" / "metrics.db")
+    db = sqlite3.connect(q.DB); db.executescript(q.SCHEMA); q.ingest(db)
+    return db
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--since", type=float, default=60, help="window start, minutes ago (default 60)")
+    ap.add_argument("--until", type=float, default=0, help="window end, minutes ago (default now)")
+    ap.add_argument("--job"); ap.add_argument("--bot"); ap.add_argument("--class", dest="cls")
+    ap.add_argument("--top", type=int, default=12); ap.add_argument("--brief", type=int, default=0)
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    now = time.time(); t0 = now - a.since * 60; t1 = now - a.until * 60
+
+    # the army itself
+    try:
+        st = json.load(open(TUI / "rcarmy.json")); age = now - st.get("updated", 0)
+    except Exception: st, age = {}, 1e9
+    if a.until == 0 and age > 120:
+        print(f"ARMY DOWN: status file {int(age)} s old; nothing else is meaningful"); return
+    try: paused = set(json.load(open(TUI / "rcarmy-control.json")).get("paused") or [])
+    except Exception: paused = set()
+
+    db = load_db()
+    # job and site per bot (latest snapshot in the window, else latest ever)
+    jobs = {}
+    for name, job, site, region in db.execute(
+            "SELECT name, job, site, region FROM snap WHERE t <= ? GROUP BY name HAVING t = max(t)", (t1,)):
+        jobs[name] = (job or "?", site or region or "")
+    # quiet periods: 3 min after a reload / start
+    quiet = [t for (t,) in db.execute("SELECT t FROM events WHERE t BETWEEN ? AND ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (t0 - 180, t1))]
+    in_quiet = lambda t: any(0 <= t - q < 180 for q in quiet)
+
+    groups = collections.defaultdict(lambda: {"n": 0, "bots": set(), "newest": (0, "", "")})
+    for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t BETWEEN ? AND ?", (t0, t1)):
+        body = msg
+        m = NAME.match(msg)
+        who = bot
+        if m: who = m.group(1).replace("TRAVEL ", "").replace("RATE ", ""); body = msg[m.end():]
+        k = klass(body)
+        if not k: continue
+        place = ""
+        d = DESK.search(msg)
+        if d: place = "desk " + d.group(1); who = d.group(2)
+        if not who: continue
+        if who in paused: continue
+        if k in ("relog-loop", "login", "wait", "wedged") and in_quiet(t): continue
+        job, site = jobs.get(who, ("?", ""))
+        if a.job and job.lower() != a.job.lower(): continue
+        if a.bot and a.bot.lower() not in who.lower(): continue
+        if a.cls and k != a.cls: continue
+        qm = re.search(r"QUEST (\S+) STUCK", body)
+        if qm: place = "quest " + qm.group(1)
+        if not place: place = site
+        detail = norm(re.sub(r"^.*?FAIL ", "", body))
+        if k == "quest-stuck": detail = norm(body.split("Why:", 1)[-1].strip())
+        g = groups[(job, k, place, detail)]
+        g["n"] += 1; g["bots"].add(who)
+        if t >= g["newest"][0]: g["newest"] = (t, who, msg)
+
+    # quester STUCK reports carry the rich "seen" blob: attach the newest per (quest, bot)
+    seen = {}
+    try:
+        for l in open(TUI / "quest-stuck.jsonl", errors="ignore"):
+            try: e = json.loads(l)
+            except ValueError: continue
+            if t0 <= e.get("t", 0) <= t1: seen[(e.get("quest"), e.get("bot"))] = e
+    except FileNotFoundError: pass
+
+    ranked = sorted(groups.items(), key=lambda kv: -(SEV[kv[0][1]] * len(kv[1]["bots"]) + 0.01 * kv[1]["n"]))
+    # one root often shows as several classes on the same bots (no path → too many failures → relog → login
+    # failed): cluster groups of one job whose bot sets overlap (Jaccard ≥ 0.6); the cluster ranks by its worst group
+    clusters = []
+    for key, g in ranked:
+        for c in clusters:
+            if c["job"] == key[0] and len(c["bots"] & g["bots"]) / len(c["bots"] | g["bots"]) >= 0.6:
+                c["groups"].append((key, g)); c["bots"] |= g["bots"]; break
+        else:
+            clusters.append({"job": key[0], "bots": set(g["bots"]), "groups": [(key, g)]})
+    score = lambda c: max(SEV[k[1]] * len(g["bots"]) for k, g in c["groups"])
+    clusters.sort(key=lambda c: -score(c))
+    if a.json:
+        print(json.dumps([{"job": j, "class": k, "place": p, "detail": d, "n": g["n"], "bots": sorted(g["bots"]),
+                           "score": round(SEV[k] * len(g["bots"]), 1), "newest": g["newest"][2][:300]}
+                          for (j, k, p, d), g in [c["groups"][0] for c in clusters[:a.top]]], indent=1)); return
+
+    span = f"{a.since:g}–{a.until:g} min ago" if a.until else f"last {a.since:g} min"
+    tot = collections.Counter()
+    for (j, k, p, d), g in groups.items(): tot[k] += len(g["bots"])
+    print(f"triage, {span}: {sum(g['n'] for g in groups.values())} incidents in {len(groups)} groups"
+          + (f"; {len(paused)} paused bots skipped" if paused else "") + (f"; {len(quiet)} reload quiet periods" if quiet else ""))
+    print("bots affected by class:", ", ".join(f"{k} {v}" for k, v in tot.most_common()))
+    print()
+    for i, c in enumerate(clusters[:a.top]):
+        (j, k, p, d), g = c["groups"][0]
+        bots = sorted(c["bots"])
+        print(f"{i+1:2}. [{k}] {j} @ {p or '-'}: {len(bots)} bots  {d}")
+        for (j2, k2, p2, d2), g2 in c["groups"][1:4]:
+            print(f"      + [{k2}] {len(g2['bots'])} bots, {g2['n']}×  {d2[:70]}")
+        if len(c["groups"]) > 4: print(f"      + {len(c['groups']) - 4} more groups")
+        print(f"      {', '.join(bots[:8])}{' …' if len(bots) > 8 else ''}")
+    for i, c in enumerate(clusters[:a.brief]):
+        (j, k, p, d), g = c["groups"][0]
+        t, who, msg = g["newest"]
+        print(f"\nBRIEF {i+1}: job {j} | class {k} | place {p or '-'} | {len(c['bots'])} bots, {g['n']} incidents | also: {', '.join(sorted({k2 for (_, k2, _, _), _ in c['groups'][1:]})) or '-'} | newest {int((now - t) / 60)} min ago, {who}")
+        print(f"  newest: {msg[:300]}")
+        qm = re.match(r"quest (\S+)", p)
+        if qm and (qm.group(1), who) in seen:
+            e = seen[(qm.group(1), who)]
+            print(f"  seen: {str(e.get('seen'))[:400]}")
+        print(f"  {who}'s last events before it:")
+        for (tt, mm) in reversed(db.execute("SELECT t, msg FROM events WHERE t <= ? AND (bot = ? OR msg GLOB ?) ORDER BY t DESC LIMIT 8",
+                                           (t, who, f"*{who}*")).fetchall()):
+            print(f"    -{int((t - tt))}s {mm[:200]}")
+
+if __name__ == "__main__":
+    main()
