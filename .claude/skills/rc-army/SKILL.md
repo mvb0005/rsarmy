@@ -8,7 +8,21 @@ description: Run, monitor, tune and debug the runecrafting bot army (bots/crates
 Design and rationale: docs/DECISIONS.md, "RC army design". Code: `bots/crates/swarm/src/{army,exec,world,net,routes}.rs`,
 `bots/crates/swarm/src/bin/rcarmy.rs`. Map data: `bots/data/routes.json` (from `scripts/gen-routes.sh`).
 
-## Run it (detached, auto-restart, graceful stop)
+## Run it: the swarm pod (since 2026-11-19)
+The army runs in the cluster as StatefulSet `swarm` (pod `swarm-0`: containers `rcarmy` and the spectate `feed`
+sidecar), from images tagged with the git sha (docs/BOTS.md). Its roster is the `Bot` CRDs: `kubectl --context rsarmy
+-n rsarmy get bots`. State lives on the pod's volume (`/app/.tui`), not on the host.
+```bash
+scripts/swarm.sh status                  # pods + running image sha
+scripts/swarm.sh logs 200                # the army log (kubectl logs swarm-0 -c rcarmy)
+scripts/swarm.sh image && scripts/swarm.sh deploy   # release main: every bot relogs (~40/min, ~12 min for 490)
+scripts/swarm.sh exec python3 bots/tools/triage.py  # tools on the pod's state (they also proxy there by themselves)
+kubectl --context rsarmy -n rsarmy patch bot <name> --type merge -p '{"spec":{"paused":true}}'   # pause one bot
+```
+Deploys are a release train (once per triage cycle), not per fix: there is no hot reload in the pod.
+`scripts/rcarmy.sh start` refuses to run a host army while the pod runs (two processes would log every account in twice).
+
+## Run it on the host (the old way: dev only, with the swarm scaled to 0)
 ```bash
 scripts/rcarmy.sh start 45     # builds if needed; supervisor pid in .tui/rcarmy.pid, log .tui/rcarmy.log
 scripts/rcarmy.sh status       # main account RC level / xp / runes / xp/h, bots online

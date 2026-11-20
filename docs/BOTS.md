@@ -42,6 +42,9 @@ Progress (2026-11-19): phases 1–2 done. Today 490 Bots are live, all owned by 
 host process (`"kube": true` in the control file). The in-cluster path was checked: a throwaway pod as ServiceAccount
 `swarm` listed the Bots and patched a status (`kube_bots::tests::live_list_and_status`, run with `--ignored`). RBAC
 allows list, watch, patch and status patch on bots, and creating events; it does not allow create, delete or pods.
+**Phase 3a done (2026-11-19 19:12):** the whole army runs as pod `swarm-0` (image `rsarmy/swarm:737f59f9adef`), with
+the host army stopped and its state seeded. Logins took about 40 a minute. In the image, the baked `../../data` paths
+need `/app/bots/crates/swarm` to exist: strace found it.
 Lessons:
 - rustls needs an explicit crypto provider: without one, the controller task panicked silently.
 - `spec.job` must be edge-triggered. The fleet re-jobs bots by itself, so the spec isn't the truth.
