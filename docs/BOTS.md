@@ -70,4 +70,7 @@ Lessons:
    Open:
    - swarm-rc has no spectate feed: one army blob per world, so the crafter's numbers are missing from spectate.
    - The cross-group links (Carrier coins from the Treasurer, the body-talisman collector) need the coordinator.
+3d. **Web walking as a service (done 2026-11-19):** StatefulSet `webwalk` (`webwalkd`). One renderer, a shared cache
+   kept across deploys, and every army's live trips merged for the spectate map; before this, the rc pod's trips were
+   missing from the map. Map and renderer updates deploy that pod alone.
 4. **Coordinator for the cross-group links, then fleet, steels and supply pods; retire the host process.**

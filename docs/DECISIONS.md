@@ -633,3 +633,20 @@ Verified with three test bots: the handover, the resume, and that they kept chop
   World players went from 464 to 486 while the earlier relog finished.
 
 **Reverse.** Keep `rcarmy` without RSARMY_KEEPER: SIGTERM then logs everyone out, as before.
+
+## 2026-11-19: Web walking as a service pod
+**Context.** Each army pod rendered its own trips. The cache sat in the container's filesystem, so every deploy
+emptied it, and each pod learned separately. Map or renderer updates needed every army redeployed. The spectate map
+only got `swarm`'s trips. The user's reasons for extracting it: easy updates, a shared cache, and spectate.
+Measured first: walking cost about 2 ms/s of CPU per pod, and big searches already ran off the session tasks, so CPU
+was not a reason.
+**Decision.** `webwalkd` (StatefulSet `webwalk`, port 7070) owns rendering, the cache on its own volume, the ETA
+history, and the live trips, which it merges and posts to spectate-web.
+- The armies keep a read-only graph to execute steps with (`can_travel`, caps), and look trips up through a memo plus
+  worker threads (`webwalk/remote.rs`): a think never waits.
+- Unreachable means they render locally for 30 s, so a walker rollout never stops a bot.
+- They're switched on by the control file's "webwalk" key, not an env var, so it was a zero-logout change.
+
+Result: the pod uses 58 MiB; the cache was seeded from the host (9,364 current renders kept, 7,894 stale dropped);
+the first minute served 53 hits and 354 joins against 8 renders; the spectate map shows 36 trips, 21 of them rc bots.
+**Reverse.** Set "webwalk" to "" in the control files: the armies render locally again.

@@ -17,9 +17,20 @@ It's gitignored and stamped with the engine and content SHAs. It also rewrites t
 (`bots/crates/swarm/tests/data/webwalk-golden.json`). The file is unchanged unless the commits changed; commit it if they did.
 Check with `cd bots && cargo test --release -p swarm --test webwalk_golden --test webwalk_routes -- --include-ignored` (the route tests are ignored by default: slow in debug).
 Both must pass. "SKIPPED: no … collision.bin" means you didn't generate the data.
-**The live bots use the data baked into their image.** `scripts/swarm.sh image` copies `bots/data/webwalk/` from the
-shared checkout (`/home/mvb/rsarmy`) into the image, so regenerate it there, then rebuild and deploy both pods:
-`scripts/swarm.sh image && scripts/swarm.sh deploy && SWARM=swarm-rc scripts/swarm.sh deploy` (no logouts).
+**The live bots render through the webwalk service pod** (StatefulSet `webwalk`, `webwalkd`,
+`src/webwalk/remote.rs`, since 2026-11-19).
+- **One renderer and one shared cache**, on its volume (`/cache/cache.jsonl`, kept across deploys). It also holds the
+  ETA history and every army's live trips, and pushes the merged trips to the spectate map.
+- **The armies keep a graph to execute trips with,** and ask the service: a memo plus worker threads, so a think never
+  waits. They're switched on by `"webwalk": "webwalk:7070"` in their control file. If the service is unreachable they
+  render locally for 30 s, so a walker rollout never stops a bot.
+- **Map data or renderer change:** regenerate in the shared checkout (`/home/mvb/rsarmy`; the image copies
+  `bots/data/webwalk/` from there), then `scripts/swarm.sh image && scripts/swarm.sh webwalk-deploy`, which deploys
+  that pod alone. The armies' own graphs, which they use only to execute steps, take the new data on their next deploy.
+- **Inspect it:** `scripts/swarm.sh webwalk-info` (cached, renders, hits, joins, paints per pod).
+- **Seed the cache from the host:** `scripts/swarm.sh webwalk-seed` (renders of another graph version drop at load).
+- **Measured 2026-11-19:** the pod uses 58 MiB, the cache was seeded with 9,364 renders, and the first minute served 53
+  hits and 354 joins against 8 renders.
 
 ## 2. Render a trip (no bot, no server)
 ```bash
