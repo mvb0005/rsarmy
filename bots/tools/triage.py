@@ -187,9 +187,14 @@ def main():
     score = lambda c: max(SEV[k[1]] * len(g["bots"]) for k, g in c["groups"])
     clusters.sort(key=lambda c: -score(c))
     if a.json:
-        print(json.dumps([{"job": j, "class": k, "place": p, "detail": d, "n": g["n"], "bots": sorted(g["bots"]),
-                           "score": round(SEV[k] * len(g["bots"]), 1), "newest": g["newest"][2][:300]}
-                          for (j, k, p, d), g in [c["groups"][0] for c in clusters[:a.top]]], indent=1)); return
+        out = []
+        for i, c in enumerate(clusters[:a.top]):
+            (j, k, p, d), g = c["groups"][0]
+            out.append({"rank": i + 1, "class": k, "sev": SEV[k], "job": j, "place": p, "detail": d,
+                        "also": sorted({k2 for (_, k2, _, _), _ in c["groups"][1:]}), "bots": sorted(c["bots"]),
+                        "n": sum(g2["n"] for _, g2 in c["groups"]), "score": round(score(c), 1),
+                        "newest": g["newest"][2][:240], "newest_bot": g["newest"][1], "newest_t": int(g["newest"][0])})
+        print(json.dumps({"t": int(now), "since_min": a.since, "clusters": out})); return
 
     span = f"{a.since:g}–{a.until:g} min ago" if a.until else f"last {a.since:g} min"
     tot = collections.Counter()
