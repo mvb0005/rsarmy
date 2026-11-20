@@ -555,3 +555,37 @@ ticks (40 min). First adjustment if they queue: buy the best tier in stock that 
   Found by logging both sides of a window open 6 s. Fix: the Buyer's desk runs its own trade to the end, a ware in the
   offer counts as held, and the Buyer plans nothing for 3 s after a window. The next 4 handouts took 6–19 ticks each.
   Lesson: **any desk owner whose job state is derived from its inventory must count `trade_mine`.**
+
+## 2026-11-19: Debuggability first: one status record, one triage, ship then verify
+
+**Context.** About 25 jobs report failures in their own ways: quest STUCK lines, desk RATE lines, FAIL lines,
+watchdog lines, HELP holds, per-module JSON. Debugging meant reading code and logs by hand. Validation inside each
+agent (90–170 calls per fix, often forked from a large parent) used 2.1 G of 4.7 G tokens in two days. The user asked
+for a unified job system, a unified watchdog, automated targeted triage, a debugger for all tasks, and a better
+spectator, before going further.
+
+**Decision.** Unify the *reporting* interface first, and leave the planners (`army::plan`, `fleet::plan`, courier,
+mule, `quest::role`, supply) alone until the common record shows where they really differ.
+- **One status record per bot, every job:** `rcarmy.json` `roster`, with job, site, task, state, `for_s`, hp,
+  main_if, pos, fails, last_error and last msgs (`Live`, filled where every session already updates its status).
+- **One triage:** `bots/tools/triage.py` classifies every metrics event, plus stalls from the roster, into
+  severity-weighted classes. It groups them by job × class × place, clusters groups that share bots (one root, many
+  symptoms), ranks by severity × distinct bots, and writes debug briefs with the bot's last events and live record.
+  It suppresses paused bots and reload windows.
+- **Ship, then verify:** agents ship on unit tests and record the expectation in `bots/tools/fixes.py` (scopes
+  quest/job/bot). The verdicts are NOT-LIVE, REGRESSED, CONFIRMED, PENDING and STALE.
+- **Agents:** `watchdog` (haiku, read-only) → `debug` (sonnet, one brief: fix, instrument or hand off) → `quester`
+  (opus). The orchestrating session runs the loop; no forks. Skill: `triage`.
+- **Spectator:** the feed carries the record and the clusters; the page gets a "triage 4" view, an incident panel,
+  badges and the live record.
+
+**First live run (same day).** The watchdog pass cost about 52k tokens. Three debuggers cost about 70–85k each:
+- the Steels' "Wizards' Tower basement" was really Waterfall's chalice room, a closed pocket (fixed);
+- Waterfall MakeRoom banked Golrie's key (fixed);
+- fisher deaths are unpicked triffid events (instrumented).
+
+All three reloads were then REFUSED (preflight /crc timeouts), yet counted as shipped. Hence `rcarmy.sh reload` now
+exits 2 or 3 and the ledger has NOT-LIVE. The army also froze for 15 min (every session parked); it was restarted and
+the cause is being debugged.
+
+**Reverse.** Low cost: the tools and agents are additive, and the roster record is extra JSON.
