@@ -227,6 +227,14 @@ fn needs_tomb(stage: usize, w: &World) -> bool {
 /// Zed and Pip Steel gave up, 6 failures each (2026-11-19). The quests that own those items fetch them back themselves.
 pub fn tomb_entry(stage: usize, w: &World) -> bool { (stage == 3 && !in_tomb(w)) || needs_tomb(stage, w) }
 
+/// The gear stays off from the Unwield to the tombstone: the steps after it (the bank trip for the unwielded scimitar,
+/// the walk to the tombstone) aren't Unwields, so supply's "wield the best scimitar we carry" put it straight back on
+/// before the deposit; the deposit found nothing, the spec unwielded again: Ula Steel, "bank: [DepositAll(1329)]" ×730
+/// at Varrock west bank (2026-11-20). Same condition as `pebble_and_tomb`'s Unwield (pebble held, out of Golrie's room).
+pub fn gear_off(stage: usize, w: &World) -> bool {
+    tomb_entry(stage, w) && !in_tomb(w) && w.has(PEBBLE) && !in_golrie_room(w) && !on_island(w)
+}
+
 /// coins for the trip west and the shopping, from the bank (while not in a pocket)
 fn coins(w: &World) -> Option<Do> {
     if in_dungeon(w) || in_golrie_room(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) { return None; }
@@ -416,6 +424,29 @@ mod tests {
             if let Link::UseOnLoc { obj, at, .. } = l { seen.insert((*obj, at.1, at.2)); }
         }
         assert_eq!(seen.len(), 18);
+    }
+
+    #[test]
+    fn gear_stays_off_to_the_tombstone() {
+        // Ula Steel at Varrock west bank, stage 5, the urn lost: the scimitar unwielded for the bank trip must not go back
+        // on before the deposit (supply re-wielded it: "bank: [DepositAll(1329)]" x730, 2026-11-20)
+        let unarmed = at(3185, 3438, 0, &[(COINS, 3073), (PEBBLE, 1), (GOLRIE_KEY, 1), (1329, 1)]);
+        assert!(gear_off(5, &unarmed), "on the way to the tomb: keep it off");
+        assert!(matches!(step(5, &unarmed), Do::UseOnLocAt { loc: TOMBSTONE, .. }), "the spec's own step isn't an Unwield");
+        let mut run = super::super::Run::new(super::super::quest("waterfall").unwrap());
+        run.stage = Some(5);
+        run.last = Some(step(5, &unarmed));
+        assert!(super::super::role::gear_off(&run, &unarmed), "so the role still says unwielding (supply leaves it off)");
+        run.stage = Some(3);
+        assert!(super::super::role::gear_off(&run, &unarmed), "stage 3 with the pebble too");
+        // not before the pebble (Golrie's dungeon), not inside the tomb, not with the amulet and urn (fire giants next)
+        assert!(!gear_off(3, &at(3185, 3438, 0, &[(COINS, 500)])));
+        assert!(!gear_off(5, &at(2540, 9811, 0, &[(PEBBLE, 1)])));
+        let done = at(3185, 3438, 0, &[(COINS, 500), (PEBBLE, 1), (AMULET, 1), (URN, 1)]);
+        assert!(!gear_off(5, &done));
+        run.stage = Some(5);
+        run.last = Some(step(5, &done));
+        assert!(!super::super::role::gear_off(&run, &done));
     }
 
     #[test]

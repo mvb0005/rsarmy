@@ -355,9 +355,15 @@ pub fn on_ernest(name: &str) -> bool {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
 }
 
-/// This Steel's quest is taking its gear off right now (its last planned step is an Unwield: Waterfall before the tomb).
-pub fn unwielding(name: &str) -> bool {
-    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| matches!(r.last, Some(super::Do::Unwield { .. })))
+/// This Steel's quest is taking its gear off right now (its last planned step is an Unwield), or keeps it off on the way
+/// to Glarial's tomb (`waterfall::gear_off`: the bank trip after the Unwield isn't one).
+pub fn unwielding(name: &str, w: &World) -> bool {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| gear_off(r, w))
+}
+
+pub(super) fn gear_off(r: &super::Run, w: &World) -> bool {
+    matches!(r.last, Some(super::Do::Unwield { .. }))
+        || (r.quest.id == "waterfall" && r.stage.is_some_and(|s| super::waterfall::gear_off(s, w)))
 }
 
 /// Drafted for quests (resting or not): the eater covers its walks to and from the combat sites too.

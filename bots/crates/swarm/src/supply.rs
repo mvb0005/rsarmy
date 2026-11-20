@@ -175,7 +175,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // Waterfall takes weapons off for Glarial's tomb and Baxtorian's dungeon: re-wielding the best scimitar undid the
     // quest's Unwield ("loop: Unwield 1329 planned 13 times", Sol Steel, who then died in the dungeon, 2026-11-19)
     // only while the quest's step is that Unwield: after the tomb the scimitar comes back on for the fire giants
-    let quest_weapon = quest_weapon || (questing && crate::quest::role::unwielding(name));
+    let quest_weapon = quest_weapon || (questing && crate::quest::role::unwielding(name, w));
     if !trading && !exec.in_dialog() && !quest_weapon {
         if let Some((o, slot)) = LADDER.iter().rev().filter(|x| x.att <= att).find_map(|x| w.inv.first_slot(x.obj).map(|sl| (x.obj, sl))) {
             if worn.is_none_or(|r| weapon_rank(o).is_some_and(|ro| ro < r)) && WIELD.lock().unwrap().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {

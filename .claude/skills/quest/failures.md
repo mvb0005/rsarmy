@@ -57,6 +57,10 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
 - **False COMPLETE:** done only when the quest list is green or the game said "Quest complete".
 - **Wrong sub-step for the place:** `dungeon()` called `pebble_and_tomb()` inside the tomb (23 climbs).
 - **Re-buying:** a second rum after a reload, 4 bronze pickaxes. Check what's done before buying.
+- **Another runtime undoes the step:** supply re-wields the best scimitar it carries. A guard keyed to "the last step
+  is an Unwield" drops on the bank trip that follows, so Waterfall's Unwield and DepositAll alternated forever (Ula
+  Steel, "bank: [DepositAll(1329)]" ×730; the alternation also beats the repeat guard). Key such guards to the state
+  (`waterfall::gear_off`), not the last step.
 
 ## 5. bank-missing: "the bank has no N" (51, 6%)
 Another quest's bank-first rule banked this quest's item (Prince Ali's key and disguise, Golrie's key), or it was
