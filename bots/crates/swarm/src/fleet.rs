@@ -54,6 +54,28 @@ const COOK_LINE: usize = 2;
 const COOK_WAIT: Duration = Duration::from_secs(120);
 pub const STAT_THIEVING: u8 = 17;
 pub const STAT_SMITHING: u8 = 13;
+pub const STAT_FLETCHING: u8 = 9;
+// ---- fletching (user, 2026-11-20): woodcutters fletch their logs. Only normal logs make arrow shafts (cut_logs.dbrow:
+// 15 a log, Fletching 1); oak and willow logs make bows only (oak shortbow 20 / longbow 25, willow 35 / 40)
+pub const KNIFE: u16 = 946;
+pub const ARROW_SHAFT: u16 = 52;
+pub const LOGS: u16 = 1511;
+pub const OAK_LOGS: u16 = 1521;
+pub const WILLOW_LOGS: u16 = 1519;
+/// the make-menus (chat.rs2 skill_multi3 for normal logs: shafts / shortbow / longbow; skill_multi2 for oak and willow:
+/// shortbow / longbow) and their Make X buttons (pack/interface.pack)
+const IF_MULTI3: u16 = 8880;
+const MULTI3_MAKEX_SHAFTS: u16 = 8886;
+const IF_MULTI2: u16 = 8866;
+const MULTI2_MAKEX_SHORT: u16 = 8871;
+const MULTI2_MAKEX_LONG: u16 = 8875;
+/// the only knife spawn near the woodcutting sites: upstairs in a Varrock house (m50_53 OBJ, 1 18 26; respawn 100 ticks
+/// scaled by the player count, ~50 s at 500 players). The Cutler stands on it and hands the knives out there.
+pub const KNIFE_SPOT: (u8, i32, i32) = (1, 3218, 3418);
+/// shafts a woodcutter carries before it banks them (they stack in one slot; a death drops them)
+const SHAFT_BANK: u32 = 3000;
+/// the knives the Cutler keeps in stock (one slot each)
+const KNIFE_STOCK: u32 = 24;
 pub const HAMMER: u16 = 2347;
 pub const BRONZE_BAR: u16 = 2349;
 /// the furnace's bar menu (smelting.if, a chat interface) and its "Smelt 10" bronze button (smelting:com_13)
@@ -77,7 +99,7 @@ pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPE
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
-pub const KEEP: [u16; 10] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275];
+pub const KEEP: [u16; 12] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT];
 
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
@@ -170,6 +192,12 @@ pub struct FleetState {
     pub unreachable: HashMap<(u16, i32, i32), Vec<(String, Instant)>>,
     /// deaths since start, keyed "<site or job> / <nearest npc type or ?>"
     pub deaths: HashMap<String, u64>,
+    /// per bot: Fletching level (stat 9), once the server has sent it
+    pub fletch: HashMap<String, u8>,
+    /// knife collectors to keep (control "fleet.cutlers", default 1)
+    pub cutlers: usize,
+    /// woodcutters on their way to the knife desk → when they set out: at most the Cutler's stock go at once
+    pub knife_claims: HashMap<String, Instant>,
 }
 const UNREACH_BOTS: usize = 2;
 const UNREACH_FOR: Duration = Duration::from_secs(1200);
@@ -281,6 +309,21 @@ fn rebalance(s: &mut Shared) {
         s.event(format!("{n}: gatherer over target ({}) → site work", s.fleet.gatherers));
         assign_job(s, &n); moves += 1;
     }
+    // the knife collector (fletching): the online Woodcutter holding the most knives (the roster saves a Cutler as a
+    // Woodcutter, so a restart drafts the same one back with its stock), else one off the oaks/willows with the least Fletching
+    while count(s, Job::Cutler) < s.fleet.cutlers && moves < 4 {
+        let crew = |m: &Member| m.site.as_deref().and_then(|n| sites().site(n)).is_none_or(|x| wc_tier(&x) == 0);
+        let pick = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
+            .min_by_key(|m| (std::cmp::Reverse(knives_of(s, &m.name).min(2)), crew(m), s.fleet.fletch.get(&m.name).copied().unwrap_or(1), m.name.clone())).map(|m| m.name.clone());
+        let Some(n) = pick else { break };
+        if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cutler; mm.site = None; }
+        s.event(format!("{n}: woodcutter → Cutler (the knife desk at the Varrock spawn)")); s.save_roster(); moves += 1;
+    }
+    while count(s, Job::Cutler) > s.fleet.cutlers && moves < 4 {
+        let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cutler && !m.retired).map(|m| m.name.clone()).max() else { break };
+        s.event(format!("{n}: cutler over target ({}) → site work", s.fleet.cutlers)); assign_job(s, &n); moves += 1;
+    }
+    fletch_swaps(s, &mut moves);
     // a Hauler per iron site that has Diggers (user, 2026-11-17: "make sure they are staffed, with a courier"), drafted
     // from online Woodcutters (the most crowded job)
     // over the target (0 by default now: the iron Diggers bank their own ore): back to site work
@@ -357,7 +400,8 @@ fn rebalance(s: &mut Shared) {
         let Some(b) = best_site(s, &name) else { continue };
         if b.name == cur || site_load(s, &b.name, &name) >= b.cap { continue; }
         let over = site_load(s, &cur, "") > c.cap;
-        let promoted = b.min > c.min && b.skill == c.skill;
+        // (woodcutters move up a band by Fletching instead: fletch_swaps)
+        let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc";
         if !(over || promoted) { continue; }
         // the bronze smiths live on this mine's dropped copper/tin: keep 10 Diggers here until every smith has 15
         let smithy_mine = sites().smithy.as_ref().is_some_and(|sm| sm.mine == cur);
@@ -440,6 +484,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
         "carriers": carriers,
+        "fletching": fletch_status(s),
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
@@ -729,6 +774,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         }
         Job::Smith => smith_plan(m, w, rt, rot, sh).unwrap_or_else(|| lost("the smithy")),
         Job::Hauler => hauler_plan(m, w, rt).unwrap_or_else(|| lost("its iron site")),
+        Job::Cutler => cutler_plan(w),
         Job::Carrier => crate::courier::plan(m, w, rt, sh).unwrap_or_else(|| lost("its courier trip")),
         Job::Treasurer => {
             let Some(c) = treasury_spot() else { return vec![] };
@@ -776,6 +822,13 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
+            if m.job == Job::Woodcutter {
+                if let Some(v) = knife_trip(m, w, &site, sh) { return v; }
+                // shafts stack, but a death drops them: bank them now and then
+                if w.inv.count(ARROW_SHAFT) >= SHAFT_BANK {
+                    match nearest_bank(rt, w) { Some(Ok(b)) => return vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(ARROW_SHAFT)], timeout: 60 }], Some(Err(trip)) => return trip, None => {} }
+                }
+            }
             // a better pickaxe (user, 2026-11-17): mainland Diggers whose level allows one buy it from Nurmof
             if m.job == Job::Digger && w.pos().is_some_and(|p| p.0 >= 2970) {
                 if let Some(v) = pickaxe_trip(m, w, rt, rot, sh) { return v; }
@@ -794,7 +847,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 }
             }
             // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
-            if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
+            if w.free_slots() == 0 {
+                // a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
+                if m.job == Job::Woodcutter { if let Some(a) = fletch_action(w) { return vec![a]; } }
+                return vec![Action::Drop { keep: KEEP.to_vec() }];
+            }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
             let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
@@ -1324,6 +1381,135 @@ fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
     }
 }
 
+// ---------------------------------------------------------------- fletching (user, 2026-11-20)
+// Woodcutters fletch a full load before they'd drop it: normal logs into arrow shafts, oak and willow logs into the best
+// bow their level allows (the bows are then dropped; the shafts stack and are kept). The normal-tree sites are the shaft
+// crew: a crew member moves up to the oaks only when an oak cutter with less Fletching takes its place (fletch_swaps), so
+// the crew levels in turn and the normal trees always make shafts. Knives come from the Cutler's desk on the Varrock spawn.
+
+/// a woodcut site's tree tier by its Woodcutting gate: 0 normal trees, 1 oaks, 2 willows
+pub fn wc_tier(site: &Site) -> usize { match site.min { 0..=14 => 0, 15..=29 => 1, _ => 2 } }
+/// Fletching each tier's logs need (shafts from 1; an oak shortbow at 20, a willow shortbow at 35) and the Woodcutting
+/// each tier's trees need
+pub const FLETCH_AT: [u8; 3] = [1, 20, 35];
+pub const WC_AT: [u8; 3] = [1, 15, 30];
+/// what to make of `log` at Fletching `lvl`: (make-menu, its Make X button). None: nothing yet (the logs are dropped)
+pub fn fletch_pick(log: u16, lvl: u8) -> Option<(u16, u16)> {
+    match log {
+        LOGS => Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)),
+        OAK_LOGS if lvl >= 25 => Some((IF_MULTI2, MULTI2_MAKEX_LONG)),
+        OAK_LOGS if lvl >= 20 => Some((IF_MULTI2, MULTI2_MAKEX_SHORT)),
+        WILLOW_LOGS if lvl >= 40 => Some((IF_MULTI2, MULTI2_MAKEX_LONG)),
+        WILLOW_LOGS if lvl >= 35 => Some((IF_MULTI2, MULTI2_MAKEX_SHORT)),
+        _ => None,
+    }
+}
+/// the fletch step for a full load, if we hold a knife and logs our level can use
+fn fletch_action(w: &World) -> Option<Action> {
+    if !w.has(KNIFE) || !w.stats.contains_key(&STAT_FLETCHING) { return None; }
+    let lvl = w.level(STAT_FLETCHING);
+    [LOGS, OAK_LOGS, WILLOW_LOGS].into_iter().filter(|l| w.has(*l))
+        .find_map(|l| fletch_pick(l, lvl).map(|(menu, button)| Action::Fletch { knife: KNIFE, log: l, menu, button, timeout: 150 }))
+}
+pub fn knife_desk() -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { name: "knife_out", flow: crate::desk::Flow::ToPartner, at: (KNIFE_SPOT.1, KNIFE_SPOT.2), radius: 4, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+}
+pub fn cutler(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Cutler && !m.retired).map(|m| m.name.clone()) }
+fn knives_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == KNIFE).map(|(_, n)| *n).sum()).unwrap_or(0) }
+fn at_knife_spot(w: &World) -> bool { w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 3 }
+/// one knife to a woodcutter holding none, while the Cutler holds one
+fn knife_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    (knives_of(s, partner) == 0 && knives_of(s, &cutler(s)?) > 0).then(|| vec![(KNIFE, 1)])
+}
+/// a woodcutter at a site whose logs its Fletching can use, without a knife (a death keeps only 3 items)
+fn wants_knife(m: &Member, w: &World, site: &Site) -> bool {
+    m.job == Job::Woodcutter && !w.has(KNIFE) && w.stats.contains_key(&STAT_FLETCHING) && w.level(STAT_FLETCHING) >= FLETCH_AT[wc_tier(site)]
+}
+/// claims last this long (a trip from Rimmington and the wait in line)
+const KNIFE_CLAIM: Duration = Duration::from_secs(20 * 60);
+/// The way to the knife desk for a woodcutter that wants one, while the Cutler has stock for it: at most the Cutler's
+/// stock set out at once (the rest keep cutting and dropping, and ask again next think). Empty: at the desk (think runs it).
+fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let mut s = sh.lock().unwrap();
+    s.fleet.knife_claims.retain(|_, t| t.elapsed() < KNIFE_CLAIM);
+    if !wants_knife(m, w, site) { s.fleet.knife_claims.remove(&m.name); return None; }
+    let c = cutler(&s)?;
+    if !s.fleet.knife_claims.contains_key(&m.name) {
+        if s.fleet.knife_claims.len() as u32 >= knives_of(&s, &c) { return None; }
+        s.fleet.knife_claims.insert(m.name.clone(), Instant::now());
+        let k = knives_of(&s, &c); s.event(format!("{}: fetching a knife from {c} ({k} in stock)", m.name));
+    }
+    drop(s);
+    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "fetching a knife".into();
+    if at_knife_spot(w) { return Some(vec![]); }
+    Some(vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 2))])
+}
+/// The Cutler: anything but knives and coins out, then stand on the spawn and take each knife as it appears (up to
+/// KNIFE_STOCK). Between knives it stands (empty plan); think runs its desk when someone is in line.
+fn cutler_plan(w: &World) -> Vec<Action> {
+    if w.inv.slots.iter().flatten().any(|(o, _)| !matches!(*o, KNIFE | COINS | AXE)) { return vec![Action::Drop { keep: vec![KNIFE, COINS, AXE] }]; }
+    if !(w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 1) {
+        return vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 0))];
+    }
+    let (x, z) = (KNIFE_SPOT.1, KNIFE_SPOT.2);
+    if w.inv.count(KNIFE) < KNIFE_STOCK && w.free_slots() > 0 && w.objs.get(&(x, z)).is_some_and(|v| v.iter().any(|(o, _)| *o == KNIFE)) {
+        return vec![Action::TakeObj { x, z, obj: KNIFE, timeout: 10 }];
+    }
+    vec![]
+}
+/// The fletching tiers' cutover (user, 2026-11-20: "44 bots at first making shafts until they can do oaks, then as those
+/// level up we bring one of the other woodcutters over"): a bot one tier down with the Fletching (and Woodcutting) for the
+/// next tier trades sites with the bot up there with the least Fletching below that tier's need. Loads stay put, the lower
+/// tier stays staffed (once everyone has the level nobody swaps, and the normal trees keep making shafts). One swap per
+/// tier boundary per rebalance.
+fn fletch_swaps(s: &mut Shared, moves: &mut usize) {
+    let online = |s: &Shared, n: &str| s.live.get(n).is_some_and(|l| l.online);
+    for lo in 0..2usize {
+        if *moves + 2 > 4 { return; }
+        let need = FLETCH_AT[lo + 1];
+        let tier_of = |m: &Member| m.site.as_deref().and_then(|n| sites().site(n)).filter(|x| x.kind == "wc").map(|x| wc_tier(&x));
+        let woodcutters: Vec<(String, String, usize, Option<u8>, u8)> = s.roster.iter()
+            .filter(|m| m.job == Job::Woodcutter && !m.retired && online(s, &m.name))
+            .filter_map(|m| Some((m.name.clone(), m.site.clone()?, tier_of(m)?, s.fleet.fletch.get(&m.name).copied(), skill_level(s, &m.name, "wc"))))
+            .collect();
+        let up = woodcutters.iter().filter(|(_, _, t, f, wc)| *t == lo && f.is_some_and(|f| f >= need) && *wc >= WC_AT[lo + 1])
+            .max_by_key(|(n, _, _, f, _)| (*f, std::cmp::Reverse(n.clone())));
+        let down = woodcutters.iter().filter(|(_, _, t, f, _)| *t == lo + 1 && f.unwrap_or(1) < need)
+            .min_by_key(|(n, _, _, f, _)| (f.unwrap_or(1), n.clone()));
+        let (Some(u), Some(d)) = (up.cloned(), down.cloned()) else { continue };
+        if let Some(mm) = member_mut(s, &u.0) { mm.site = Some(d.1.clone()); }
+        if let Some(mm) = member_mut(s, &d.0) { mm.site = Some(u.1.clone()); }
+        s.event(format!("fletching: {} (Fletching {}) {} → {}; {} (Fletching {}) {} → {}", u.0, u.3.unwrap_or(0), u.1, d.1, d.0, d.3.unwrap_or(1), d.1, u.1));
+        s.save_roster(); *moves += 2;
+    }
+}
+
+/// status JSON: woodcutters per tier, how many hold a knife and fletch, Fletching levels, shafts held, the Cutler's stock
+fn fletch_status(s: &Shared) -> serde_json::Value {
+    let mut tiers = [[0u32; 3]; 3]; // per tier: woodcutters, with a knife, able to fletch there
+    let mut levels = std::collections::BTreeMap::<u8, u32>::new();
+    let mut shafts = 0u32;
+    for m in s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired) {
+        let Some(t) = m.site.as_deref().and_then(|n| sites().site(n)).filter(|x| x.kind == "wc").map(|x| wc_tier(&x)) else { continue };
+        let f = s.fleet.fletch.get(&m.name).copied().unwrap_or(1);
+        tiers[t][0] += 1;
+        if knives_of(s, &m.name) > 0 { tiers[t][1] += 1; if f >= FLETCH_AT[t] { tiers[t][2] += 1; } }
+        *levels.entry(f / 5 * 5).or_default() += 1;
+        shafts += s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == ARROW_SHAFT).map(|(_, n)| *n).sum::<u32>()).unwrap_or(0);
+    }
+    let c = cutler(s);
+    let tiers: Vec<serde_json::Value> = ["normal", "oak", "willow"].iter().zip(tiers).map(|(n, t)| serde_json::json!({"tier": n, "woodcutters": t[0], "knives": t[1], "fletching": t[2]})).collect();
+    serde_json::json!({
+        "tiers": tiers,
+        "levels_by_5": levels, "shafts_held": shafts,
+        "cutler": c, "knives_in_stock": c.as_deref().map(|c| knives_of(s, c)).unwrap_or(0), "claims": s.fleet.knife_claims.len(),
+        "desk": crate::desk::status(s, &knife_desk()),
+    })
+}
+
+#[doc(hidden)]
+pub fn fletch_swaps_for_test(s: &mut Shared, moves: &mut usize) { fletch_swaps(s, moves) }
+
 // ---------------------------------------------------------------- the treasury (Job::Treasurer, swarm::desk)
 /// a thief hands in its coins once it holds this many (deaths drop the stack where it fell: don't carry a fortune)
 const THEFT_BATCH: u32 = 2000;
@@ -1776,6 +1962,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Cutler { crate::desk::heard_request(sh, &[&knife_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster {
             sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now()));
             crate::desk::heard_request(sh, &[&qm_iron_desk()], who, w.frames);
@@ -1857,7 +2044,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         sh.lock().unwrap().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
-    else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
+    else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && !exec.label().starts_with("fletch") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
         sh.lock().unwrap().event(format!("{name}: watchdog: interface {:?}/{:?} stuck 30 s; closing", w.main_if, w.chat));
         out.resume(); out.close_modal(); w.main_if = None; w.chat = None; ss.ui_seen = (None, None, Instant::now());
     }
@@ -1959,6 +2146,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         bar_keeper(&s).as_deref() == Some(name) && (in_trade(w) || (bar_demand(&s) > 0 && w.inv.count(IRON_BAR) > 0))
     } && w.dist(BAR_SPOT.0, BAR_SPOT.1) <= 3 && w.region() == Region::Surface;
     if keeping && !exec.busy() { at_desk = true; }
+    // the knife desk (fletching): the Cutler on the spawn while someone is in line; a woodcutter that came for a knife
+    let kdesk = knife_desk();
+    let cutling = m.job == Job::Cutler && at_knife_spot(w) && (window_recent || crate::desk::has_work(sh, &kdesk));
+    if cutling && !exec.busy() { at_desk = true; }
+    let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || (!w.has(KNIFE) && sh.lock().unwrap().fleet.knife_claims.contains_key(name)));
+    if knife_partner && !exec.busy() { at_desk = true; }
+    else if !window_recent && m.job == Job::Woodcutter && crate::desk::in_line(sh, &kdesk, name) { crate::desk::leave(sh, &kdesk, name); }
     let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
@@ -2030,6 +2224,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
+    else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
+    else if knife_partner && at_desk {
+        let c = cutler(&sh.lock().unwrap());
+        if let Some(c) = c { crate::desk::partner_tick(name, &c, &kdesk, &vec![(KNIFE, 0)], w, out, sh, &mut ss.dctl); }
+    }
     else if let (Some((spec, load)), true) = (&coin_role, at_desk) {
         // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
         let t = treasurer(&sh.lock().unwrap());
@@ -2052,6 +2251,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING), w.level(STAT_SMITHING)];
         let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING), w.xp(STAT_SMITHING)];
         s.fleet.stats.insert(name.to_string(), (lv, xp));
+        if w.stats.contains_key(&STAT_FLETCHING) { s.fleet.fletch.insert(name.to_string(), w.level(STAT_FLETCHING)); }
     }
     None
 }
@@ -2135,4 +2335,37 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, COIN_WAITS);
     crate::held!(v, TOOL_OUT);
     crate::held!(v, BAR_STATE);
+}
+
+#[cfg(test)]
+mod fletch_tests {
+    use super::*;
+    use crate::army::Live;
+
+    /// normal logs always make shafts; oak and willow make the best bow the level allows, or nothing yet
+    #[test]
+    fn products_by_level() {
+        assert_eq!(fletch_pick(LOGS, 1), Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)));
+        assert_eq!(fletch_pick(LOGS, 60), Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)), "the shaft crew stays on shafts");
+        assert_eq!(fletch_pick(OAK_LOGS, 19), None);
+        assert_eq!(fletch_pick(OAK_LOGS, 20), Some((IF_MULTI2, MULTI2_MAKEX_SHORT)));
+        assert_eq!(fletch_pick(OAK_LOGS, 25), Some((IF_MULTI2, MULTI2_MAKEX_LONG)));
+        assert_eq!(fletch_pick(WILLOW_LOGS, 34), None);
+        assert_eq!(fletch_pick(WILLOW_LOGS, 35), Some((IF_MULTI2, MULTI2_MAKEX_SHORT)));
+        assert_eq!(fletch_pick(WILLOW_LOGS, 40), Some((IF_MULTI2, MULTI2_MAKEX_LONG)));
+        assert!(KEEP.contains(&KNIFE) && KEEP.contains(&ARROW_SHAFT), "never dropped or banked as junk");
+    }
+
+    /// one knife, only to a woodcutter holding none, only while the Cutler holds one
+    #[test]
+    fn knife_load_one_each() {
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Ada Cutler".into(), job: Job::Cutler, stage: 0, retired: false, site: None, doric: false });
+        let spec = knife_desk();
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "the Cutler holds none");
+        s.live.insert("Ada Cutler".into(), Live { inv: vec![(KNIFE, 1); 3], ..Default::default() });
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), Some(vec![(KNIFE, 1)]));
+        s.live.insert("Bo Hewer".into(), Live { inv: vec![(KNIFE, 1)], ..Default::default() });
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "already has one");
+    }
 }

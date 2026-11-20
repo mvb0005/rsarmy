@@ -36,11 +36,12 @@ pub enum Job { Crafter, Runner, /** holds a talisman, waits outside the ruins, c
     /** farm mode (farm.rs): holds the hide desk in the Lumbridge cow field, walks full loads to the Draynor bank */ HideRunner,
     /** one account (mule.rs, user 2026-11-17): stands at the BankFerries' bank and takes their runes and coins */ Mule,
     /** the generic courier (courier.rs, docs/COURIER.md): farms law runes by default, delivers items in bulk */ Carrier,
-    /** supplies (supply.rs, docs/COMBAT.md): buys what the demand book wants at shops and hands it out at its desk */ Buyer }
+    /** supplies (supply.rs, docs/COMBAT.md): buys what the demand book wants at shops and hands it out at its desk */ Buyer,
+    /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
-    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier) }
+    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
@@ -365,7 +366,8 @@ impl Shared {
     pub fn save_roster(&self) {
         // Job::Buyer is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
         // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
-        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer { m.job = Job::Miner; } m }).collect();
+        // Job::Cutler likewise as "Woodcutter": rebalance drafts the woodcutter holding the most knives back (fleet.rs).
+        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer { m.job = Job::Miner; } if m.job == Job::Cutler { m.job = Job::Woodcutter; } m }).collect();
         if let Ok(j) = serde_json::to_string_pretty(&disk) {
             let tmp = format!("{}.tmp", self.roster_path);
             if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); }
@@ -850,7 +852,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
-        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier => vec![],
+        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Ferry | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
