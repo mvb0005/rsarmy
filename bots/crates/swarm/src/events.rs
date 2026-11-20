@@ -119,7 +119,7 @@ pub struct EventCtl {
 /// event rewards with no use to the army: dropped so loads stay full (drunken dwarf, old man gift, triffid)
 pub const JUNK: [u16; 5] = [1971 /* kebab */, 1917 /* beer */, 1969 /* spinach roll */, 405 /* casket */, OBJ_TRIFFID_FRUIT];
 pub const OBJ_GENIE_LAMP: u16 = 2528;
-const IF_XPLAMP: u16 = 2808;
+pub const IF_XPLAMP: u16 = 2808;
 const XPLAMP_RUNECRAFT: u16 = 2823;
 const XPLAMP_MINING: u16 = 2824;
 const XPLAMP_CONFIRM: u16 = 2831;
