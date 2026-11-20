@@ -1,0 +1,96 @@
+# Quest failure catalog
+
+Sources: the 907 live STUCK reports in `.tui/quest-stuck.jsonl` (2026-11-18/19, 21 quests, 20 Steels), and the final
+reports of the 50 quest subagents (new quests and fixes). Classes match `bots/tools/quest-stuck.py`. Each entry gives
+the symptom, the real causes found so far, and the primitive or rule that already fixes it. **Check here before
+debugging:** most new STUCKs are a known class at a new spot.
+
+## 1. path: "webwalk: no path" / "no safe path" (473 of 907, 52%)
+Usually not web walking's fault. Find which of these it is before touching the graph:
+- **A transition the graph doesn't have:** manholes, digs, pipes, mud piles, custom quest doors, the Draynor
+  bookcase and lever basement, closets left by using the key again, Hudon's island (8 tiles), cell doors that open
+  only from inside. Fix: the spec walks it itself (`Do::OpLoc*`, `Link` chains, `Do::Locs`), plus an escape for a
+  Steel left inside (`haunted::escape_actions`, `elena::escape_actions`, called first from `role.rs`). Tell the
+  webwalk owner the list; don't wait for them.
+- **Danger caps:** exposure over the cap (Waterfall crate→gate 375 against a 330 cap), "combat < 40 is fragile",
+  a no-go box that contains the quest's own door (fortress), a bot that chased an imp into a no-go box. Fixes so far:
+  carried food raises the budget (`survive::need`), a trip's goal box doesn't block that trip, and a bot can always
+  walk *out* of a no-go box. Price the leg with the Steel's own profile before deciding:
+  `bots/target/release/webwalk route L,X,Z L,X,Z --hp 38 --combat 33 --coins 300` (`--sturdy` drops the caps).
+- **Coins:** boat fares (30 each way; 60 to go west). Fetch the fare first; count a no-path failure once, and don't
+  count the retry after fetching coins. Without coins anywhere the bot sits on Travel: report it, don't wait.
+- **Off the surface:** relogged mid-voyage on a ship deck, upstairs, or in a dungeon. Recovery knows the gangplanks
+  (`recovery::DECK_PLANKS`, 2026-11-19); add other ways down there, not in the quest.
+- **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
+  run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
+
+## 2. reach/op: "opN npc/loc … timed out", "take … timed out", "I can't reach that!" (164, 18%)
+The engine's reach rules are stricter than "within 1 tile":
+- **Objects:** take from the obj's own tile or the 4 orthogonal neighbours with no wall between (`quest::obj_reach`).
+  "Within 1" picked the far side of the Ernest poison wall and the cook's coop wall.
+- **Npcs:** talk from a tile beside the npc with no wall between (Ned's wall). Wandering npcs walk through doors that
+  then shut (the Lumbridge cook): talk straight away if reachable, else walk to their current tile.
+- **Locs:** some locs accept only one side (Blue Moon chest: north only). Every loc step walks to a tile the server
+  accepts (`fix-locreach`). Some need an exact stand tile (the Plague City pipe, the ladder's approach tile).
+- **Wrong coordinates:** check the spawn in the map files (the ghost skull is at 3120,9567, not 9565).
+- **Blocking:** the bot can block the npc it needs (Sir Vyvin beside the only cupboard search tile: wait on the
+  room's west side). Shared spots need spreading (imp spots: `IMP_SPOTS`, rotated every ~3 min).
+- **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
+  coffin open. The world model tracks loc changes: target the current id.
+
+## 3. stage-cap: "stage N for 45 min" (104, 11%)
+`MAX_STAGE` is 45 min. A long gather stage needs its own cap (Prince Ali and Imp Catcher get 120 min). Otherwise it's
+a silent loop the repeat guard didn't catch: read the `seen` field for the step it was on.
+
+## 4. loop / livelock (59, 7%)
+The repeat guard gives up after a one-shot step is planned 12 times in a row. Known causes:
+- **Full pack:** withdraw-all overfills, the full pack sends the food back to the bank, repeat. Withdraw exactly
+  what's short (`Do::WithdrawN`), capped at free slots − 1. Make room before a key step (`Do::MakeRoom`), because a
+  key dropped to the floor from a full pack may be given only once (Rovin).
+- **The journal reads the wrong stage:** a one-word fragment ("ashes") or a line that an earlier stage also contains
+  (Goblin Diplomacy). `stage_of` ignores both now. A test checks every stage of every quest reads as itself: extend
+  it for a new quest.
+- **False COMPLETE:** done only when the quest list is green or the game said "Quest complete".
+- **Wrong sub-step for the place:** `dungeon()` called `pebble_and_tomb()` inside the tomb (23 climbs).
+- **Re-buying:** a second rum after a reload, 4 bronze pickaxes. Check what's done before buying.
+
+## 5. bank-missing: "the bank has no N" (51, 6%)
+Another quest's bank-first rule banked this quest's item (Prince Ali's key and disguise, Golrie's key), or it was
+used. Every quest withdraws its own keep-list items back (`keep_items`); the stage must also re-get a lost item (buy
+Leela's key, a new pebble from Golrie) rather than fail.
+
+## 6. dialogue and interfaces (10 + part of "other")
+- A message box must be clicked past before the next step: cupboard search, cellar gate, "You find a kitten!".
+- A loc that prints nothing on op must end on something else (`Done::Level`, `Done::NpcGone`, an item).
+- An interface left open blocks the next one: re-reading the journal blocked the reward; Wield/Unwield close
+  interfaces first. Never close a trade window.
+- The chat closing once isn't the end: Traiborn's bone loop needs `Do::TalkUntil`.
+
+## 7. survival and combat (deaths: White Wolf Mountain 34, Delrith 22, ice dungeon 7)
+Tick-eat whenever carrying food; count attackers within 10 tiles (wizards cast from range); flee once, at half hp
+with 2 food; no fight below 2× the target's max hit (`survive::gate`); give a dangerous stage enough food
+(`survive::need`). Target contention: `exec::attack_target` (attacker first, then nearest unfought), and fight back
+the attacker on "I'm already under attack!". A fresh 10-hp account isn't a Steel: test with Steel stats.
+
+## 8. random events
+The mime, strange box and strange plant interrupt questbot runs (only rcarmy handles events). Don't read a questbot
+stall during an event as a quest bug. A refused strange plant is remembered for 5 min.
+
+## 9. role and scheduling (the "idle Steels")
+- Frozen: every open quest's slots taken, yet the bot still counted as questing, so combat and recovery skipped it.
+  It rests 5 min, not questing, then looks again.
+- Retired early: "all done" must mean all completed; a stuck quest is retried after 30 min.
+- Requirements: `quest::missing` skips a quest the bot can't do yet (skills, quest points, combat 40 for the
+  fortress) without marking it stuck.
+- Shared resources run out: Bob's 5 pickaxes (shop stops on "out of stock"), the coin desk's 3-tile radius (now 20),
+  the bar desk keeper with no bars.
+
+## 10. process (how the work itself went wrong)
+- **Teleport passes, on foot fails.** `--teleport` tests quest logic only. A quest isn't done until a Steel-stat
+  account (attack 36, strength 37, hp 38, ~300 coins, no item cheats) finishes it **on foot**.
+- **"Unit-tested only" fixes piled up** on 30+ unmerged branches. Ship one fix, see it live, then the next.
+- **Live ≠ local.** Local runs lack the fleet (desks, treasury) and other bots (shared spawns, open coffins).
+- **Idle watchers.** A subagent left waiting on a monitor wakes up only to say "that was the old watcher". Stop
+  your watches when the run ends.
+- **Expensive context.** 50 forked subagents started at a median 517k tokens of inherited context: 2.1 G tokens
+  re-read (2026-11-18/19). Use the `quester` agent (fresh, briefed) instead of a fork.
