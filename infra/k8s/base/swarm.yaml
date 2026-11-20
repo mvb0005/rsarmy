@@ -1,0 +1,36 @@
+# The bot army in the cluster (docs/BOTS.md, phase 3a: the whole army as one pod, ported as-is). The Bots
+# (rsarmy.dev/v1) are its roster's desired state (--kube, ServiceAccount swarm). Releases are images tagged with the
+# git sha (scripts/swarm.sh image|deploy). A rollout logs every bot out and back in: about 2 logins per 2 s, because
+# every login runs bcrypt on the login server.
+# replicas: 0 until scripts/swarm.sh cutover has stopped the host army (one owner per account).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: swarm}
+spec:
+  serviceName: swarm
+  replicas: 0
+  selector: {matchLabels: {app: swarm}}
+  template:
+    metadata: {labels: {app: swarm}}
+    spec:
+      serviceAccountName: swarm
+      # its bots must log out before a new pod logs them in: give the shutdown (logout) time to finish
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: rcarmy
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube,
+                 --roster, /app/.tui/rcarmy-roster.json]
+          env:
+            - {name: RUST_BACKTRACE, value: "1"}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+  volumeClaimTemplates:
+    - metadata: {name: state}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 8Gi}}

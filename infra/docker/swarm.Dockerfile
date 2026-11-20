@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1.6
+# The bot army (rcarmy) as an image (docs/BOTS.md). Built by scripts/swarm.sh from a clean `git archive` of one commit
+# (plus the generated web-walking data, which git ignores), so the image is that commit and nothing else.
+# The binary bakes its data paths at compile time (CARGO_MANIFEST_DIR): building at /app/bots and shipping the data at
+# /app/bots keeps them right. Runtime state (.tui/: status, control, metrics, roster, resume) is the pod's volume at
+# /app/.tui (WORKDIR /app).
+FROM rust:1.96-bookworm AS build
+WORKDIR /app/bots
+COPY bots/ /app/bots/
+ARG RSARMY_SHA=unknown
+ENV RSARMY_SHA=${RSARMY_SHA}
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/bots/target,id=swarm-target \
+    cargo build --release -p swarm --bin rcarmy && cp target/release/rcarmy /usr/local/bin/rcarmy
+
+FROM debian:bookworm-slim
+# python3: the triage tools run inside the pod (kubectl exec swarm-0 -- python3 bots/tools/triage.py)
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/bin/rcarmy /app/bots/target/release/rcarmy
+COPY bots/data /app/bots/data
+COPY bots/keys /app/bots/keys
+COPY bots/tools /app/bots/tools
+ARG RSARMY_SHA=unknown
+LABEL rsarmy.sha=${RSARMY_SHA}
+WORKDIR /app
+ENTRYPOINT ["/app/bots/target/release/rcarmy"]
