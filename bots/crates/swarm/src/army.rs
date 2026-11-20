@@ -268,6 +268,8 @@ pub struct TradeQ { pub queue: VecDeque<String>, pub current: Option<String>, pu
 
 #[derive(Default)]
 pub struct Shared {
+    /// the Bot CRDs of this process's groups (kube_bots.rs, `--kube`): None without kube or before the first list
+    pub kube: Option<crate::kube_bots::KubeView>,
     /// the curriculum fleet's desk and counters (swarm::fleet)
     pub fleet: crate::fleet::FleetState,
     /// every desk on the shared trade engine (swarm::desk), by desk name

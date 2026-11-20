@@ -20,17 +20,19 @@ use tokio::io::AsyncReadExt;
 
 const PASS: &str = "rsarmy-rc";
 
-struct Args { resume: Option<String>, check: bool, runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
+struct Args { kube: bool, groups: Vec<String>, resume: Option<String>, check: bool, runners: usize, host: String, port: u16, web_port: u16, roster: String, status: String, control: String, routes: String, key: String }
 
 fn args() -> Result<Args> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut a = Args { resume: None, check: false, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
+    let mut a = Args { kube: false, groups: ["rc", "fleet", "steels", "supply"].map(String::from).to_vec(), resume: None, check: false, runners: 6, host: "127.0.0.1".into(), port: 43594, web_port: 8888,
         roster: format!("{root}/data/rcarmy-roster.json"), status: format!("{root}/../.tui/rcarmy.json"),
         control: format!("{root}/../.tui/rcarmy-control.json"), routes: format!("{root}/data/routes.json"), key: format!("{root}/keys/login-rsa.json") };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
+            // the Bot CRDs (kube_bots.rs) as the roster's desired state for these groups (docs/BOTS.md)
+            "--kube" => a.kube = true, "--groups" => a.groups = v()?.split(',').map(String::from).collect(),
             "--resume" => a.resume = Some(v()?), "--check" => a.check = true, "--runners" => a.runners = v()?.parse()?, "--host" => a.host = v()?, "--port" => a.port = v()?.parse()?,
             "--web-port" => a.web_port = v()?.parse()?, "--roster" => a.roster = v()?, "--status" => a.status = v()?, "--control" => a.control = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
@@ -787,6 +789,7 @@ fn spawn_bot(args: (String, Endpoint, Arc<Mutex<Shared>>, Arc<HashMap<String, Ro
 }
 
 /// A reload request waits here until the rebuilt binary passes `--check`; only then do sessions hand over.
+static KUBE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RELOAD_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Run the rebuilt binary with `--check`: everything main does before resuming sessions (routes, sites, key, /crc).
@@ -827,6 +830,23 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
+    // the Bot CRDs (kube_bots.rs): "kube": true in the control file starts the controller in a running army (a hot
+    // reload keeps the process's args, so a new flag couldn't reach it); a Bot's spec.paused pauses, spec.job re-jobs
+    if v["kube"] == true && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let groups: Vec<String> = v["kube_groups"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_else(|| ["rc", "fleet", "steels", "supply"].map(String::from).to_vec());
+        s.event(format!("control: kube controller on for {groups:?} (sha {})", swarm::locks::SHA));
+        swarm::kube_bots::spawn(sh.clone(), groups, "host".into(), ".tui/triage.json".into());
+    }
+    if let Some(k) = &s.kube {
+        paused.extend(k.paused.iter().cloned());
+        let changes: Vec<(String, Job, Job)> = s.roster.iter().filter(|m| !m.retired)
+            .filter_map(|m| k.jobs.get(&m.name).filter(|j| **j != m.job).map(|j| (m.name.clone(), m.job, *j))).collect();
+        for (n, from, to) in changes {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = to; }
+            s.event(format!("kube: {n} job {from:?} → {to:?} (Bot spec)"));
+        }
+    }
     for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     // "unretire": [names]: bring retired members back (e.g. ferries wrongly retired as stranded with a body talisman in
     // their bank, 2026-11-17). They return as miners; a miner with a talisman in its bank is promoted to ferry.
@@ -956,8 +976,9 @@ async fn main() -> Result<()> {
       // one-time: the standalone fleet binary's roster joins this one (2026-11-16)
       let imported = swarm::fleet::import_legacy(&mut s, &a.roster.replace("rcarmy-roster.json", "fleet-roster.json")); s.spawn_q.extend(imported); }
     swarm::metrics::init(&a.status);
+    if a.kube && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) { swarm::kube_bots::spawn(sh.clone(), a.groups.clone(), "host".into(), ".tui/triage.json".into()); }
     read_control(&a.control, &sh, a.runners);
-    sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles", roster.len(), a.runners, routes.len(), appr.len()));
+    sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles, sha {}{}", roster.len(), a.runners, routes.len(), appr.len(), swarm::locks::SHA, if a.kube { format!(", kube groups {:?}", a.groups) } else { String::new() }));
 
     // status writer + control poller + periodic summary line
     {

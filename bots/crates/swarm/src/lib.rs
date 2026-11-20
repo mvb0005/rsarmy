@@ -2,6 +2,7 @@
 //! Binaries: `rsbot` (single bot / simple swarm, src/main.rs) and `rcarmy` (src/bin/rcarmy.rs).
 pub mod army;
 pub mod locks;
+pub mod kube_bots;
 pub mod courier;
 pub mod body;
 pub mod duel;

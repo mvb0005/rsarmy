@@ -11,6 +11,8 @@ use crate::army::Shared;
 
 /// epoch s of the last status write (bin/rcarmy.rs status writer)
 pub static HEARTBEAT: AtomicU64 = AtomicU64::new(0);
+/// the binary's git sha (build.rs), with "-dirty" when built from uncommitted code
+pub const SHA: &str = env!("RSARMY_SHA");
 pub fn beat() { HEARTBEAT.store(crate::army::epoch(), Relaxed); }
 
 /// stale after this long: report

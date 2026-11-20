@@ -120,6 +120,10 @@ def triage():
                              capture_output=True, text=True, timeout=60).stdout
         _triage["data"] = json.loads(out) if out.startswith("{") else {"down": out.strip()[:200]}
         tui_card(_triage["data"])
+        # for the Bot controller (bots/crates/swarm/src/kube_bots.rs): each bot's incident goes into its status
+        tmp = os.path.join(TUI, "triage.json.tmp")
+        with open(tmp, "w") as f: json.dump(_triage["data"], f)
+        os.replace(tmp, os.path.join(TUI, "triage.json"))
     except Exception as e:
         _triage["data"] = {"error": str(e)[:200]}
     return _triage["data"]
