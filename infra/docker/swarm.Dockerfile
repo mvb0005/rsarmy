@@ -9,9 +9,11 @@ WORKDIR /app/bots
 COPY bots/ /app/bots/
 ARG RSARMY_SHA=unknown
 ENV RSARMY_SHA=${RSARMY_SHA}
+# profile `deploy` (bots/Cargo.toml): incremental and no LTO, so with the cached target dir a small change rebuilds in
+# seconds (a one-file change took 62 s under `release`, 3.5 s under `deploy`, 2026-11-19)
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/bots/target,id=swarm-target \
-    cargo build --release -p swarm --bin rcarmy --bin keeper --bin webwalkd && cp target/release/rcarmy target/release/keeper target/release/webwalkd /usr/local/bin/
+    cargo build --profile deploy -p swarm --bin rcarmy --bin keeper --bin webwalkd && cp target/deploy/rcarmy target/deploy/keeper target/deploy/webwalkd /usr/local/bin/
 
 FROM debian:bookworm-slim
 # python3: the triage tools run inside the pod (kubectl exec swarm-0 -- python3 bots/tools/triage.py)
