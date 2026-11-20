@@ -107,6 +107,12 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   each knife, and hands one per woodcutter at desk `knife_out` (level 1). It's saved as a Woodcutter at site
   "cutler" and restored on load. Status: `state` → `fleet.fletching` (tiers with knives, shafts held, stock, claims).
 - Never send a client op while a fletch batch runs: any op closes the modal and clears the weak queue.
+- **Trees, not sites (2026-11-20):** woodcutters work tier catalogs `trees_normal` / `trees_oak` / `trees_willow`
+  (`spread: true`): every tree webwalk can walk next to from the spawn with risk ≤ 120, Wilderness included
+  (`gen-fleet-sites.py tree_tier`, ~10 min: one `webwalk route` per tree, 12 at a time). Each bot claims the nearest free
+  tree (`swarm::claims`: 1 per normal tree, 2 per oak/willow; "I can't reach that!" hides it from that bot for 10 min)
+  and web-walks to it when it's over 14 tiles away. Measured right after: normal 7.0k, oak 11.3k, willow 14.1k xp/h per
+  bot, none at 0 (the sites before: 0.5-3k normal, 4-12k oak/willow).
 
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
