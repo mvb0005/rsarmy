@@ -91,7 +91,7 @@ static CAME_DOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap
 /// ship), to Entrana
 const DECK_PLANKS: [(u16, i32, i32); 6] = [(2086, 2683, 3269), (2088, 2774, 3234), (2415, 2834, 3333), (2082, 2956, 3144), (2084, 3031, 3217), (2413, 3048, 3232)];
 
-pub fn plan(name: &str, job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
+pub fn plan(name: &str, job: Job, w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<Result<Vec<Action>, String>> {
     if !lost(job, w) { return None; }
     let (x, z, l) = w.pos()?;
     let ug = z >= 6400;
@@ -106,7 +106,11 @@ pub fn plan(name: &str, job: Job, w: &World) -> Option<Result<Vec<Action>, Strin
         }
     }
     if let Some(b) = on_karamja(w) {
-        if w.inv.count(COINS) < FARE { return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS)))); }
+        if w.inv.count(COINS) < FARE {
+            // earn it at Luthas (10 bananas → the crate → 30 coins), as the questing Steels do
+            if let Some(v) = crate::quest::role::karamja_fare_actions(w, rt) { return Some(Ok(v)); }
+            return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS))));
+        }
         let mut v = vec![];
         if w.dist(b.officer.0, b.officer.1) > 3 { v.push(Action::Route(b.route.clone())); }
         v.push(Action::OpNpc { op: 1, ntype: b.npc, until: Cond::ChatOpen, timeout: 30 });
@@ -149,3 +153,35 @@ fn on_work_route(rt: &std::collections::HashMap<String, crate::routes::Route>, p
 
 /// Recovery ground routes (they all end at the Wizards' Tower ladder room)
 pub fn ground_routes() -> impl Iterator<Item = &'static str> { spots().iter().filter_map(|s| s.ground.as_deref()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn karamja(items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        let mut i = 0;
+        for (o, n) in items {
+            if *o == COINS { w.inv.slots[i] = Some((*o, *n)); i += 1; continue; }
+            for _ in 0..*n { w.inv.slots[i] = Some((*o, 1)); i += 1; }
+        }
+        w.me.pos = Some((2772, 3235, 0)); // Brimhaven
+        w
+    }
+
+    #[test]
+    fn broke_on_karamja_earns_the_fare() {
+        let _ = SPOTS.set(load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/routes.json")));
+        let rt = Default::default();
+        // no coins, empty pack: the banana job (not Err)
+        let r = plan("T", Job::Miner, &karamja(&[]), &rt).expect("lost on Karamja");
+        assert!(r.is_ok(), "{r:?}");
+        // a full pack of ore: drop it first (keeps coins/bananas)
+        let r = plan("T", Job::Miner, &karamja(&[(440, 28)]), &rt).unwrap().unwrap();
+        assert!(matches!(r.as_slice(), [Action::Drop { .. }]), "{r:?}");
+        // the fare in hand: the boat
+        let r = plan("T", Job::Miner, &karamja(&[(COINS, 30)]), &rt).unwrap().unwrap();
+        assert!(r.iter().any(|a| matches!(a, Action::OpNpc { .. })), "{r:?}");
+    }
+}

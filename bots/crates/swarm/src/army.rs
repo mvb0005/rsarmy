@@ -693,7 +693,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         if let Some(v) = crate::quest::role::plan(&m.name, w, rt) { return v; }
     }
     // teleported somewhere (a failed random event, docs/RECOVERY.md): get down and back to the mainland first
-    match crate::recovery::plan(&m.name, m.job, w) {
+    match crate::recovery::plan(&m.name, m.job, w, rt) {
         Some(Ok(v)) => return v,
         Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }], // the session logs RECOVER HELP
         None => {}
