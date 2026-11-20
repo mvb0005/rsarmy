@@ -125,6 +125,9 @@ def main():
             f.seek(0, 2); f.seek(max(0, f.tell() - 8_000_000))
             freezes = [l.decode(errors="ignore").strip() for l in f if b"FREEZE" in l][-6:]
     except OSError: pass
+    try:  # the swarm pod: the freeze watcher's own file (its log is stdout)
+        freezes += [l.strip() for l in open(TUI / "freeze.log", errors="ignore") if now - float(l.split()[0]) < a.since * 60][-6:]
+    except (OSError, ValueError, IndexError): pass
     if a.until == 0 and age > 120:
         print(f"ARMY DOWN: status file {int(age)} s old; nothing else is meaningful")
         for l in freezes: print("  " + l[:300])

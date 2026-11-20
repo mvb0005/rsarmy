@@ -60,7 +60,10 @@ pub fn watch(sh: Arc<Mutex<Shared>>) {
             }
             let held = always.unwrap_or_default();
             if !reported || stale >= ABORT_S {
-                eprintln!("[rcarmy] FREEZE: status not written for {stale} s; locks held throughout: {held:?} (a deadlock is a pair here: find the code taking them in opposite orders)");
+                let line = format!("[rcarmy] FREEZE: status not written for {stale} s; locks held throughout: {held:?} (a deadlock is a pair here: find the code taking them in opposite orders)");
+                eprintln!("{line}");
+                // also to a file: in the swarm pod the log is stdout only, and triage reads this
+                let _ = std::fs::OpenOptions::new().create(true).append(true).open(".tui/freeze.log").and_then(|mut f| { use std::io::Write; writeln!(f, "{} {line}", crate::army::epoch()) });
                 reported = true;
             }
             if stale >= ABORT_S {
