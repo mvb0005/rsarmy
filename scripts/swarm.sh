@@ -138,7 +138,7 @@ split_rc() {
   python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['groups']=['rc']; d['kube']=True; d.pop('kube_groups', None); d['reload']=None; d['shutdown']=None; json.dump(d, open(p,'w'), indent=2)" "$t/s/rcarmy-control.json"
   STS=swarm-rc POD=swarm-rc-0 seed_pod
   tar -C "$t/s" -cf - . | k exec -i swarm-seed -- tar -C /state -xf -
-  k exec swarm-seed -- sh -c 'ls /state | wc -l; grep -o "\"groups\": \[[^]]*\]" /state/rcarmy-control.json'
+  k exec swarm-seed -- sh -c 'echo "$(ls /state | wc -l) files"; grep -c rc /state/rcarmy-control.json || true'
   k delete pod swarm-seed --wait=false >/dev/null
   echo "3. swarm drops rc (its rc bots log out)"
   k exec $src -c rcarmy -- python3 -c "import json; p='/app/.tui/rcarmy-control.json'; d=json.load(open(p)); d['groups']=['fleet','steels','supply']; json.dump(d, open(p,'w'), indent=2)"
