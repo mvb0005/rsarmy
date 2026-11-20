@@ -369,7 +369,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 {
                     use swarm::recovery;
                     let jumped = matches!((rec_prev, w.pos()), (Some((ax, az, al)), Some((x, z, l))) if al == 0 && l == 0 && (ax - x).abs().max((az - z).abs()) > 40) && recovery::at_spot(&w);
-                    let lost = (recovery::lost(job, &w) && !questing) || exec.label().starts_with("walk rec_");
+                    // (not mid web-walk: a trip's boat leg stands on the ship's deck, level 1 at sea, and recovery took Ula Steel
+                    // off the Ardougne → Brimhaven deck back to Ardougne, round and round, 2026-11-20; a trip that fails re-plans)
+                    let lost = (recovery::lost(job, &w) && !questing && !exec.traveling()) || exec.label().starts_with("walk rec_");
                     if (lost || jumped) && rec.is_none() {
                         let (x, z, l) = w.pos().unwrap_or_default();
                         let from = recovery::nearest_spot(&w).map(|s| s.name.clone()).unwrap_or_else(|| "?".into());
