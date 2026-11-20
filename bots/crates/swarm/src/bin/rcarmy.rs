@@ -838,10 +838,13 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         s.event(format!("control: kube controller on for {groups:?} (sha {})", swarm::locks::SHA));
         swarm::kube_bots::spawn(sh.clone(), groups, "host".into(), ".tui/triage.json".into());
     }
-    if let Some(k) = &s.kube {
+    if let Some(k) = s.kube.as_mut() {
         paused.extend(k.paused.iter().cloned());
-        let changes: Vec<(String, Job, Job)> = s.roster.iter().filter(|m| !m.retired)
-            .filter_map(|m| k.jobs.get(&m.name).filter(|j| **j != m.job).map(|j| (m.name.clone(), m.job, *j))).collect();
+        // edge-triggered: only a spec.job that changed since we last looked is an order
+        let edited: Vec<(String, Job)> = k.jobs.iter().filter(|(a, j)| k.seen.get(*a) != Some(*j)).map(|(a, j)| (a.clone(), *j)).collect();
+        for (a, j) in &edited { k.seen.insert(a.clone(), *j); }
+        let changes: Vec<(String, Job, Job)> = edited.into_iter()
+            .filter_map(|(n, to)| s.roster.iter().find(|m| m.name == n && !m.retired && m.job != to).map(|m| (n.clone(), m.job, to))).collect();
         for (n, from, to) in changes {
             if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = to; }
             s.event(format!("kube: {n} job {from:?} → {to:?} (Bot spec)"));

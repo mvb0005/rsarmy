@@ -18,6 +18,7 @@ spec:
         - {name: Account, type: string, jsonPath: .spec.account}
         - {name: Group, type: string, jsonPath: .spec.group}
         - {name: Job, type: string, jsonPath: .spec.job}
+        - {name: Running, type: string, jsonPath: .status.job}
         - {name: Paused, type: boolean, jsonPath: .spec.paused}
         - {name: Phase, type: string, jsonPath: .status.phase}
         - {name: Task, type: string, jsonPath: .status.task, priority: 1}
@@ -45,7 +46,8 @@ spec:
               properties:
                 owner: {type: string, description: "the process running it now (host:pid or pod name); one owner per bot"}
                 sha: {type: string, description: "the binary's git sha"}
-                phase: {type: string, description: "Online / Offline / Paused / Busy / Idle / Stuck"}
+                phase: {type: string, description: "Offline / Paused / Busy / Idle / Stuck"}
+                job: {type: string, description: "the job it is running now (the fleet re-jobs bots; spec.job is the last request)"}
                 task: {type: string}
                 state: {type: string}
                 since: {type: string, format: date-time}

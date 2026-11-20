@@ -42,6 +42,8 @@ pub struct BotStatus {
     #[serde(skip_serializing_if = "Option::is_none")] pub owner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub sha: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub phase: Option<String>,
+    /// the job it is actually running (the fleet re-jobs bots by itself; spec.job is what a person last asked for)
+    #[serde(skip_serializing_if = "Option::is_none")] pub job: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub task: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub since: Option<String>,
@@ -101,13 +103,13 @@ fn rfc3339(epoch: u64) -> String {
 
 /// The status summary for one bot from its live record (and its triage incident, if any). `updated` is left out:
 /// the writer sets it, so it doesn't count as a change.
-pub fn summary(l: &crate::army::Live, paused: bool, incident: Option<&Incident>, owner: &str) -> BotStatus {
+pub fn summary(l: &crate::army::Live, job: Job, paused: bool, incident: Option<&Incident>, owner: &str) -> BotStatus {
     let now = crate::army::epoch();
     let idle = if l.progress > 0 { now.saturating_sub(l.progress) } else { 0 };
     let phase = if paused { "Paused" } else if !l.online { "Offline" } else if l.state.starts_with("HELP") { "Stuck" }
         else if idle > 1200 { "Idle" } else { "Busy" };
     BotStatus {
-        owner: Some(owner.to_string()), sha: Some(crate::locks::SHA.to_string()), phase: Some(phase.into()),
+        owner: Some(owner.to_string()), sha: Some(crate::locks::SHA.to_string()), phase: Some(phase.into()), job: Some(format!("{job:?}")),
         task: (!l.task.is_empty()).then(|| l.task.clone()),
         state: Some(l.state.chars().take(80).collect()),
         since: (l.since > 0).then(|| rfc3339(l.since)),
@@ -117,8 +119,8 @@ pub fn summary(l: &crate::army::Live, paused: bool, incident: Option<&Incident>,
 }
 
 /// The bits of a summary that, when they change, justify a write (not the ever-changing numbers).
-fn key(s: &BotStatus) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone())
+fn key(s: &BotStatus) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) {
+    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone())
 }
 
 /// incidents per bot from the spectate feed's last triage run (.tui/triage.json, written each minute)
@@ -150,7 +152,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             }
         };
         let api = api(&c);
-        let mut written: HashMap<String, (Instant, (Option<String>, Option<String>, Option<String>, Option<String>))> = HashMap::new();
+        let mut written: HashMap<String, (Instant, (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>))> = HashMap::new();
         let mut last_list = Instant::now() - Duration::from_secs(60);
         let mut names: HashMap<String, String> = HashMap::new(); // account → Bot name
         loop {
@@ -163,6 +165,9 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                         let k = s.kube.get_or_insert_with(Default::default);
                         k.paused = bots.values().filter(|b| b.spec.paused).map(|b| b.spec.account.clone()).collect();
                         k.jobs = bots.values().filter_map(|b| job_of(&b.spec.job).map(|j| (b.spec.account.clone(), j))).collect();
+                        // edge-triggered: what the spec said when we started is not an order (the fleet re-jobs bots by
+                        // itself; level-triggered, the controller flipped Eli Delver Fisher↔Cook every few seconds)
+                        if first { k.seen = k.jobs.clone(); }
                         k.accounts = bots.keys().cloned().collect();
                         let npaused = k.paused.len();
                         names = bots.iter().map(|(a, b)| (a.clone(), b.metadata.name.clone().unwrap_or_default())).collect();
@@ -178,7 +183,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                 s.roster.iter().filter(|m| !m.retired && names.contains_key(&m.name)).filter_map(|m| {
                     let l = s.live.get(&m.name)?;
                     let paused = s.paused.contains(&m.name);
-                    let st = summary(l, paused, inc.get(&m.name), &owner);
+                    let st = summary(l, m.job, paused, inc.get(&m.name), &owner);
                     let k = key(&st);
                     let due = written.get(&m.name).is_none_or(|(t, k0)| *k0 != k && t.elapsed() >= STATUS_MIN);
                     due.then(|| (m.name.clone(), st))
@@ -215,6 +220,8 @@ pub struct KubeView {
     pub jobs: HashMap<String, Job>,
     /// every account with a Bot in our groups
     pub accounts: HashSet<String>,
+    /// spec.job as last acted on: a job is applied only when the spec changes (a person edited it)
+    pub seen: HashMap<String, Job>,
 }
 
 #[cfg(test)]
