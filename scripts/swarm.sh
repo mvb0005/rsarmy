@@ -16,7 +16,7 @@ dock() { (eval "$(minikube -p rsarmy docker-env --shell bash)"; docker "$@"); }
 image() {
   local sha=${1:-$(git rev-parse --short=12 main)}
   local ctx; ctx=$(mktemp -d)
-  trap 'rm -rf "$ctx"' RETURN
+  trap "rm -rf '$ctx'" RETURN
   git archive "$sha" bots infra/docker/swarm.Dockerfile scripts/spectate-feed.py scripts/rcarmy-health.py | tar -x -C "$ctx"
   # generated, gitignored, needed at runtime: the web-walking graph (scripts/gen-webwalk.sh)
   mkdir -p "$ctx/bots/data/webwalk" && cp -r bots/data/webwalk/. "$ctx/bots/data/webwalk/"
@@ -44,7 +44,7 @@ EOF
 seed() {
   # the host army's state the pod continues from: roster, control (kube on), counters, quest carry, metrics history
   seed_pod
-  local t; t=$(mktemp -d); trap 'rm -rf "$t"' RETURN
+  local t; t=$(mktemp -d); trap "rm -rf '$t'" RETURN
   cp bots/data/rcarmy-roster.json "$t/rcarmy-roster.json"
   python3 -c "import json,sys; d=json.load(open('.tui/rcarmy-control.json')); d['kube']=True; d['reload']=None; d['shutdown']=None; json.dump(d, open(sys.argv[1],'w'), indent=2)" "$t/rcarmy-control.json"
   # (not metrics/: 2 GB of history; the pod starts its own, the host keeps the old one for replays)

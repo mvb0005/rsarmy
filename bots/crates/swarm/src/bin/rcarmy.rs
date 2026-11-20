@@ -836,7 +836,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         let groups: Vec<String> = v["kube_groups"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
             .unwrap_or_else(|| ["rc", "fleet", "steels", "supply"].map(String::from).to_vec());
         s.event(format!("control: kube controller on for {groups:?} (sha {})", swarm::locks::SHA));
-        swarm::kube_bots::spawn(sh.clone(), groups, "host".into(), ".tui/triage.json".into());
+        swarm::kube_bots::spawn(sh.clone(), groups, swarm::kube_bots::owner(), ".tui/triage.json".into());
     }
     if let Some(k) = s.kube.as_mut() {
         paused.extend(k.paused.iter().cloned());
@@ -979,7 +979,7 @@ async fn main() -> Result<()> {
       // one-time: the standalone fleet binary's roster joins this one (2026-11-16)
       let imported = swarm::fleet::import_legacy(&mut s, &a.roster.replace("rcarmy-roster.json", "fleet-roster.json")); s.spawn_q.extend(imported); }
     swarm::metrics::init(&a.status);
-    if a.kube && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) { swarm::kube_bots::spawn(sh.clone(), a.groups.clone(), "host".into(), ".tui/triage.json".into()); }
+    if a.kube && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) { swarm::kube_bots::spawn(sh.clone(), a.groups.clone(), swarm::kube_bots::owner(), ".tui/triage.json".into()); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles, sha {}{}", roster.len(), a.runners, routes.len(), appr.len(), swarm::locks::SHA, if a.kube { format!(", kube groups {:?}", a.groups) } else { String::new() }));
 

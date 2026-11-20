@@ -76,6 +76,11 @@ pub async fn client() -> Result<Client> {
     Client::try_from(cfg).context("kube client")
 }
 
+/// who runs the bots: the pod's name inside the cluster (swarm-0), else "host"
+pub fn owner() -> String {
+    if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() { std::env::var("HOSTNAME").unwrap_or_else(|_| "pod".into()) } else { "host".into() }
+}
+
 pub fn api(c: &Client) -> Api<Bot> { Api::namespaced(c.clone(), NAMESPACE) }
 
 /// The label selector for a process's groups.
