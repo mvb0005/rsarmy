@@ -11,7 +11,7 @@ wants software released through Kubernetes, and each routine in its own pod so g
 - **`Bot` (rsarmy.dev/v1, namespaced `rsarmy`)**, one per account. The spec holds the desired state; the status is a
   throttled summary written by whichever process runs it.
   - `metadata.name`: the account in lowercase DNS form (`ada-steel`); `spec.account`: the real name (`Ada Steel`).
-  - labels: `rsarmy.dev/group` (rc | fleet | steels | supply), `rsarmy.dev/job`.
+  - labels: `rsarmy.dev/group` (rc | fleet | steels | supply | wood), `rsarmy.dev/job`.
   - `spec`: `account`, `job`, `group`, `site?`, `paused`.
   - `status` (subresource): `owner` (the process running it), `phase`, `task`, `state`, `since`, `idleSeconds`, `hp`,
     `position`, `fails`, `lastError`, `lastIncident`, `sha`.
@@ -31,7 +31,8 @@ uses the current context, which is the user's MTG cluster (`minikube`); a unit t
 | group | jobs | links to other groups |
 |---|---|---|
 | rc | Crafter, Runner, Ferry, Miner, BankFerry, Courier, Mule, HideRunner | mostly internal (crafter, ferry, bank, courier, mule desks) |
-| fleet | Quartermaster, Gatherer, Quester, Woodcutter, Digger, Fisher, Thief, Cook, Smith, Treasurer, Carrier | owns coin_out / bar_out, used by steels and supply |
+| fleet | Quartermaster, Gatherer, Quester, Digger, Fisher, Thief, Cook, Smith, Treasurer, Carrier | owns coin_out / bar_out, used by steels and supply |
+| wood | Woodcutter, Cutler (fletching) | none: knives from its own Cutler; a lost axe is bought from the bank or by pickpocketing (the Treasurer is in fleet) |
 | steels | Duelist (combat and quests) | coins and bars from fleet; scimitars from supply; body talismans to the rc collector |
 | supply | Buyer | coins from fleet; delivers to steels |
 Cross-group links need a coordinator before the groups split (phase 4). To audit before the rc cutover: rescue/help
@@ -75,4 +76,9 @@ Lessons:
 3e. **Spectate stats from every pod (done 2026-11-19):** rcarmy serves `GET /status` (:9300; Services `swarm-status`,
    `swarm-rc-status`). The feed in swarm-0 merges the control file's `feed_sources`, so the crafter's stats are back
    on the dashboard.
+3f. **The woodcutters in their own pod (2026-11-20):** StatefulSet `swarm-wood` (`--groups wood`, control
+   `fleet.mode: "wood"`); swarm runs `fleet.mode: "nowood"` (never deals a wc site). `scripts/swarm.sh split wood`
+   is split-rc generalized: accounts by live job (Woodcutter, Cutler), seed the volume, relabel their Bots (swarm logs
+   them out as foreign), wait, apply the pod. Every pod's roster file still lists every group's accounts, so FleetMode
+   also keeps the wood process from drafting or re-jobbing accounts it doesn't own.
 4. **Coordinator for the cross-group links, then fleet, steels and supply pods; retire the host process.**

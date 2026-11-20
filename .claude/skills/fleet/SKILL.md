@@ -96,6 +96,18 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
     reach" though it's reachable from the other (wc_varrock_2's x 3214 trees). It needs an `_approach` entry. Draynor
     Manor's dead forest walls in trees (wc_draynor_manor 11/30, wc_draynor_manor_2 17/30 from its arrival side).
 
+## Fletching and the wood pod (2026-11-20)
+- The woodcutters run in pod **`swarm-wood`** (group `wood`, control `fleet.mode: "wood"`; swarm runs `"nowood"`):
+  `SWARM=swarm-wood scripts/swarm.sh logs|state|ctl|deploy`. Created by `scripts/swarm.sh split wood`.
+- A full load is fletched first (`Action::Fletch`): normal logs → 15 arrow shafts (kept, banked at 3000); oak/willow →
+  the best bow the level allows (dropped). Only normal logs make shafts in this content.
+- The 44 on normal trees are the shaft crew. `fletch_swaps` moves a woodcutter up a tier only by Fletching (20 oak, 35
+  willow), one-for-one with the lowest Fletching up there; Woodcutting level no longer promotes.
+- Knives: the **Cutler** (control `fleet.cutlers`, default 1) stands on the Varrock spawn upstairs (1,3218,3418), takes
+  each knife, and hands one per woodcutter at desk `knife_out` (level 1). It's saved as a Woodcutter at site
+  "cutler" and restored on load. Status: `state` → `fleet.fletching` (tiers with knives, shafts held, stock, claims).
+- Never send a client op while a fletch batch runs: any op closes the modal and clears the weak queue.
+
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
 couriers) is in `reference.md` next to this file. Read the section for the job you're touching before changing it.

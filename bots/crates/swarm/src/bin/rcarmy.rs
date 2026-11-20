@@ -1141,7 +1141,10 @@ async fn main() -> Result<()> {
     for m in roster.iter().filter(|m| !m.retired && !resumed.contains(&m.name)) {
         if sh.lock().unwrap().shutdown { break; }
         handles.push(spawn_bot((m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // a paused account (another group's: every pod's roster file lists them all) never logs in: no stagger. The new
+        // wood pod's 105 woodcutters waited behind 385 foreign accounts at 1.5 s each, ~13 min (2026-11-20)
+        let paused = { let s = sh.lock().unwrap(); s.paused.contains(&m.name) || s.parked.contains(&m.name) };
+        if !paused { tokio::time::sleep(Duration::from_millis(1500)).await; }
         reload_gate(&sh, &a).await;
         if sh.lock().unwrap().reload { break; }
     }

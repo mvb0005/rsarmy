@@ -650,3 +650,32 @@ history, and the live trips, which it merges and posts to spectate-web.
 Result: the pod uses 58 MiB; the cache was seeded from the host (9,364 current renders kept, 7,894 stale dropped);
 the first minute served 53 hits and 354 joins against 8 renders; the spectate map shows 36 trips, 21 of them rc bots.
 **Reverse.** Set "webwalk" to "" in the control files: the armies render locally again.
+
+## 2026-11-20: Woodcutters fletch; the shaft crew moves up one-for-one; woodcutters in their own pod
+**Context.** The user wanted woodcutters to make arrow shafts with their logs, dropping down to the log tier their
+Fletching needs. In rev 274's content (cut_logs.dbrow) only normal logs make shafts (15 a log); oak and willow make
+bows only (shortbow 20/35, longbow 25/40). The normal-tree sites feed about 44 bots of 106 woodcutters. The only knife
+near the sites is one ground spawn upstairs in Varrock (~50 s respawn).
+**Decision (user's choices).**
+- A full load is fletched before it would be dropped (`Action::Fletch`: knife on logs, Make X, the count, then silence:
+  any client op closes the modal and clears the weak queue that runs the batch). Shafts stack and are kept (banked at
+  3000); bows are dropped.
+- The 44 on normal trees are the shaft crew. Woodcutting level no longer promotes a woodcutter; `fletch_swaps` does:
+  a bot with the next tier's Fletching (20 oak, 35 willow) and Woodcutting trades sites with the bot up there with the
+  least Fletching below it. Loads never change, and once nobody lower is left the normal trees keep making shafts.
+- One Cutler (`Job::Cutler`, control `fleet.cutlers`) stands on the spawn and hands knives out at `knife_out`, the first
+  upstairs desk (`DeskSpec.level`). At most its stock in woodcutters set out at once (claims).
+- The woodcutters run in pod `swarm-wood` (group `wood`, `fleet.mode`). They relogged once at the split.
+**Surprises.** desk::near only served level 0; a Cutler saved as a siteless Woodcutter was dealt a fishing site on the
+first reload (now saved at site "cutler" and restored by think); World.chat stays set after a make-menu pick, so the
+step compares `chat_seq` to see a fresh menu.
+**Reverse.** `fleet.cutlers: 0` stops knives (bots drop logs as before); `scripts/swarm.sh` has no unsplit: relabel the
+wood Bots to fleet, delete swarm-wood, set swarm's fleet.mode to "all".
+
+## 2026-11-20: A displaced bank-desk owner releases the desk
+**Context.** Runelord fell from ~145k to 5k xp/h for about an hour. Gwen Scoria claimed the miners' desk at Edgeville
+at 18:03:55; a genie event at 18:04:09 left her 14 tiles off the bank. The desk owner never plans (rcarmy.rs
+`rescuing`), and it releases the desk only with no partner current, so she held it for good: no ferry took notes, the
+Edgeville courier kept 2.6k (over COURIER_LOW), and Wren Chert, the Varrock courier, collected 120k notes without leaving.
+**Decision.** An owner off the bank (> 6 tiles or not on the surface) and out of a trade gives the desk and its partner
+up. The status JSON now has `pipeline` (bank owner, couriers, queues): the stuck role was invisible before.

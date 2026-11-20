@@ -11,6 +11,7 @@ Design and rationale: docs/DECISIONS.md, "RC army design". Code: `bots/crates/sw
 ## Where it runs (since 2026-11-19): two pods in the cluster
 - **`swarm-rc`** (pod `swarm-rc-0`): the RC group: crafter, runners, ferries, miners, bank ferries, couriers, mule.
 - **`swarm`** (pod `swarm-0`): fleet, steels and supply, plus the spectate `feed` sidecar.
+- **`swarm-wood`** (pod `swarm-wood-0`, 2026-11-20): the Woodcutters and the knife Cutler (fleet skill).
 
 Each pod has a `keeper` sidecar and a state volume at `/app/.tui`. The roster's desired state is the `Bot` CRDs
 (`kubectl --context rsarmy -n rsarmy get bots -l rsarmy.dev/group=rc`), and images are tagged with the git sha
@@ -101,6 +102,7 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
 | ~460 bots stuck on code 5 after a world restart (8 → 16 → 5) | every bot relogged at once; the login server's bcrypt (~10–15/s) fell behind, the world gave up after 10 s (code 8), then the late success marked `logged_in` for a dropped socket | `LOGIN_GATE` in rcarmy.rs (2 in flight, 500 ms apart, 30 s timeout, jitter, 2026-11-17); then clear stale rows for *offline* roster bots only (`/rsarmy-db`) |
 | Runelord sees every `:tradereq:` but never answers; "trade with X timed out; requeueing" loop, no xp after a world restart | `main.f_xp` (frame of the last craft) survives the relog, but frames restart at 0 per session, so the "craft delay over" check (`frames >= f_xp + 4`) stays false | `delay_over` treats `frames < f_xp` as stale (2026-11-16). |
+| Runelord ~5k xp/h for an hour, ferries "thinking" at the site bank, the Varrock courier holding 100k+ notes (2026-11-20) | the bank-desk owner was pulled off the bank by a random event; an owner never plans and released only with no partner current | an owner > 6 tiles off the bank releases desk and partner ("releasing it"); check `pipeline` in `state` first |
 | farm: every cow fighter stands still, no kills | it keeps clicking a hide pile that never lands (stale obj / unreachable without a message) | `farm::tick` skips a loot tile after 10 s without the item arriving |
 | hide trade reaches the confirm screen, then the giver "I can't reach that!" and it closes | the fight loop ran in the one frame between the two trade screens and sent an attack | no `duel::tick` within 3 s of a trade window in farm mode |
 | "PANIC: Hides desk … failed 3x" although hides moved | `desk_tick` success = the owner's *essence* rising (`desk_trade_done` callers per item) | (legacy desk) a new army desk needs its own item check; the hide desk is now on `swarm::desk` (item delta + "Accepted trade.") |
