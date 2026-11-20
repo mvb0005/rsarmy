@@ -38,6 +38,15 @@ Cross-group links need a coordinator before the groups split (phase 4). To audit
 holds, random-event ownership, the talisman collector, and coin desks used by rc jobs.
 
 ## Phases
+Progress (2026-11-19): phases 1–2 done. Today 490 Bots are live, all owned by `host`, and status is written by the
+host process (`"kube": true` in the control file). The in-cluster path was checked: a throwaway pod as ServiceAccount
+`swarm` listed the Bots and patched a status (`kube_bots::tests::live_list_and_status`, run with `--ignored`). RBAC
+allows list, watch, patch and status patch on bots, and creating events; it does not allow create, delete or pods.
+Lessons:
+- rustls needs an explicit crypto provider: without one, the controller task panicked silently.
+- `spec.job` must be edge-triggered. The fleet re-jobs bots by itself, so the spec isn't the truth.
+- build.rs must watch the branch ref to bake the right sha.
+
 1. **CRD, RBAC, import, kube client pinned to rsarmy.** `kubectl get bots` works.
 2. **The host process is the first controller:** its roster comes from the `Bot`s (`--kube`), spec changes apply
    live, and status is written back. Hot reload still works for fast fixes.
