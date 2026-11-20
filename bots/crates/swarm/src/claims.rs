@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 pub type Key = (u16, i32, i32);
 /// how long a claim holds without being renewed (a normal tree takes a few seconds a log; an oak or willow load ~1 min,
 /// and each new click renews it)
-pub const TTL: Duration = Duration::from_secs(45);
+/// and a web walk to a far tree (fleet.rs gather_op)
+pub const TTL: Duration = Duration::from_secs(120);
 
 /// how long a bot leaves a resource it couldn't reach ("I can't reach that!": a tree walled in by the dead forest)
 pub const REFUSED_FOR: Duration = Duration::from_secs(600);
@@ -57,7 +58,9 @@ impl Claims {
         self.refused.retain(|_, t| t.elapsed() < REFUSED_FOR);
         let ok: Vec<&Cand> = cands.iter().filter(|c| !self.refused(who, c.key)).collect();
         let cands = ok;
-        let room = |c: &&&Cand| self.taken(c.key, who) < per.max(1);
+        let mut counts: HashMap<Key, usize> = HashMap::new();
+        for (n, (k, t)) in &self.by_bot { if n.as_str() != who && t.elapsed() < TTL { *counts.entry(*k).or_default() += 1; } }
+        let room = |c: &&&Cand| counts.get(&c.key).copied().unwrap_or(0) < per.max(1);
         let mine = self.held(who);
         // keep ours while it's workable (a willow gives a whole load: don't hop off it after each log)
         let keep = mine.and_then(|k| cands.iter().find(|c| c.key == k && c.up)).map(|c| c.key);

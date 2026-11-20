@@ -107,6 +107,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize,
     /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
     #[serde(default)] pub skill: String, #[serde(default)] pub min: u8,
+    /// a tier of trees anywhere (gen-fleet-sites.py tree_tier, user 2026-11-20): no centre to walk to; each bot claims the
+    /// nearest free tree from where it stands and web-walks to it (gather_op)
+    #[serde(default)] pub spread: bool,
     /// a tool shop next to the site [npc, shop slot, x, z] and a bank booth [loc, x, z]: retool there (fleet.rs retool)
     #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]>,
     /// npc types worked at the site (thieving: men and women)
@@ -840,7 +843,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
             // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first. (Not gated on reachable():
             // once the failed lookup's cache expires it reads Pending, i.e. reachable, and the doomed trip ran again.)
-            if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+            // (not a tree tier: its "centre" is only the spawn, and its trees are all reachable on foot)
+            if !site.spread && site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
@@ -876,8 +880,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
-            let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
-            if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
+            if !site.spread {
+                let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
+                if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
+            }
             match m.job {
                 // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
                 // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
@@ -1041,7 +1047,9 @@ fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot, claim: Option<(&str, &
     // each log, onto stumps and trees others were chopping: 500-1,400 xp/h, half at 0, "wander aimlessly" (2026-11-20)
     let standing = |l: &[i32; 3]| w.loc_changed(l[1], l[2]).is_none_or(|id| id == l[0] as u16);
     let picked = claim.and_then(|(who, sh, per)| {
-        let cands: Vec<crate::claims::Cand> = locs.iter().map(|l| crate::claims::Cand { key: (l[0] as u16, l[1], l[2]), dist: w.dist(l[1], l[2]), up: standing(l) }).collect();
+        // (a tier catalog holds thousands: the nearest 200 are plenty)
+        let mut cands: Vec<crate::claims::Cand> = locs.iter().map(|l| crate::claims::Cand { key: (l[0] as u16, l[1], l[2]), dist: w.dist(l[1], l[2]), up: standing(l) }).collect();
+        if cands.len() > 200 { cands.select_nth_unstable_by_key(200, |c| c.dist); cands.truncate(200); }
         sh.lock().unwrap().fleet.claims.pick(who, &cands, per)
     });
     let p: [i32; 3] = match picked {
@@ -1053,6 +1061,8 @@ fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot, claim: Option<(&str, &
         }
     };
     rot.i += 1;
+    // a claimed tree out of sight (a tier catalog spans the map): web-walk next to it first; the click there finishes it
+    if w.dist(p[1], p[2]) > 14 { return vec![Action::Travel(Goal::near(0, p[1], p[2], 1))]; }
     let free = w.free_slots();
     vec![Action::OpLoc { op: 1, id: p[0] as u16, x: p[1], z: p[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
 }
@@ -2068,6 +2078,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             && cutler(&s).is_none() && s.fleet.cutlers > 0 {
             if let Some(mm) = member_mut(&mut s, name) { mm.job = Job::Cutler; mm.site = None; }
             s.event(format!("{name}: back to Cutler ({} knives)", w.inv.count(KNIFE))); s.save_roster();
+            drop(s); exec.set(vec![]); return None;
+        }
+        // the tree sites became tree tiers (gen-fleet-sites.py tree_tier, 2026-11-20): keep each woodcutter's tier, so the
+        // shaft crew stays the shaft crew
+        let tier = m.site.as_deref().and_then(|o| if o.starts_with("wc_") { Some("trees_normal") } else if o.starts_with("oak_") { Some("trees_oak") } else if o.starts_with("willow_") { Some("trees_willow") } else { None });
+        if let Some(t) = tier.filter(|t| m.job == Job::Woodcutter && sites().site(t).is_some()) {
+            if let Some(mm) = member_mut(&mut s, name) { mm.site = Some(t.to_string()); }
+            s.event(format!("{name}: site {:?} → {t}", m.site)); s.save_roster();
             drop(s); exec.set(vec![]); return None;
         }
         s.event(format!("{name}: site {:?} no longer exists; reassigning", m.site));

@@ -58,3 +58,28 @@ fn swap_needs_the_woodcutting() {
     fleet::fletch_swaps_for_test(&mut s, &mut moves);
     assert_eq!(moves, 0, "Woodcutting 14 can't cut oaks");
 }
+
+/// tree tiers (user, 2026-11-20: "assign the bot to trees, sites are less important"): two woodcutters standing in one
+/// place claim two different normal trees; one far from every tree web-walks to its claimed tree first
+#[test]
+fn tier_woodcutters_claim_their_own_trees() {
+    load();
+    let rt: std::collections::HashMap<String, swarm::routes::Route> = Default::default();
+    let mut s = Shared::default();
+    s.roster_path = std::env::temp_dir().join("fleet_fletch_tiers.json").to_string_lossy().into_owned();
+    let t = fleet::sites().site("trees_normal").unwrap().locs[0];
+    let mk = |n: &str| Member { name: n.into(), job: Job::Woodcutter, stage: swarm::army::stage::DONE, retired: false, site: Some("trees_normal".into()), doric: true };
+    let (a, b) = (mk("Ada Hewer"), mk("Bo Hewer"));
+    s.roster = vec![a.clone(), b.clone()];
+    let sh = std::sync::Arc::new(std::sync::Mutex::new(s));
+    let w = |x: i32, z: i32| { let mut w = swarm::world::World::default(); w.me.pos = Some((x, z, 0)); w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((fleet::AXE, 1)); w.stats.insert(fleet::STAT_WOODCUTTING, (0, 10)); w.stats.insert(fleet::STAT_FISHING, (0, 1)); w };
+    let target = |p: &[swarm::exec::Action]| match p.first() { Some(swarm::exec::Action::OpLoc { x, z, .. }) => Some((*x, *z)), _ => None };
+    let pa = fleet::plan(&a, &w(t[1] + 1, t[2]), &rt, &mut fleet::Rot::default(), &sh);
+    let pb = fleet::plan(&b, &w(t[1] + 1, t[2]), &rt, &mut fleet::Rot::default(), &sh);
+    assert!(target(&pa).is_some() && target(&pb).is_some(), "{pa:?} / {pb:?}");
+    assert_ne!(target(&pa), target(&pb), "one bot per normal tree");
+    // far from any tree (the middle of the Lumbridge castle courtyard is ~?): whatever it claims, a far one is walked to
+    let pc = fleet::plan(&mk("Cy Hewer"), &w(3210, 3215), &rt, &mut fleet::Rot::default(), &sh);
+    assert!(matches!(pc.first(), Some(swarm::exec::Action::OpLoc { .. }) | Some(swarm::exec::Action::Travel(_))), "{pc:?}");
+}

@@ -109,7 +109,7 @@ fn site_with_every_loc_marked_tries_them_all() {
 #[test]
 fn broke_woodcutter_without_axe_earns_the_price() {
     let rt = routes();
-    let site = "wc_rimmington";
+    let site = "trees_normal";
     let m = member("E Cutter", Job::Woodcutter, site);
     let sh = shared(vec![m.clone()], "axe");
     let mut w = bot(center(site), &[(fleet::STAT_WOODCUTTING, 14)], &[(494, 1)]);

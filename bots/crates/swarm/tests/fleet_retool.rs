@@ -69,7 +69,7 @@ fn exec(rt: &HashMap<String, Route>) -> Exec { Exec::new(Arc::new(rt.clone()), A
 #[test]
 fn broke_worker_asks_the_treasury() {
     let rt = routes();
-    let kai = member("Kai Tanner", Job::Woodcutter, "wc_cooks_guild");
+    let kai = member("Kai Tanner", Job::Woodcutter, "trees_normal");
     let sh = shared(10_000, true, &kai);
     // 12 coins at the Draynor booth. Before: "bank: withdraw 995", done before the bank opened, every think for 30+ min
     let p = plan(&kai, &bot(DRAYNOR, &[(COINS, 12)]), &rt, &sh);
@@ -95,7 +95,7 @@ fn paid_worker_walks_to_the_shop_with_its_coins() {
     assert!(!p.is_empty() && !banks(&p), "Lumbridge → Gerrant's: {:?}", labels(&p));
     assert_eq!(need(&sh, "Pip Delver"), None, "off the treasury's book once paid");
     // withdrew its price at Draynor: straight to Bob's with it
-    let ned = member("Ned Mason", Job::Woodcutter, "wc_draynor_manor_2");
+    let ned = member("Ned Mason", Job::Woodcutter, "trees_normal");
     let sh = shared(10_000, true, &ned);
     let p = plan(&ned, &bot(DRAYNOR, &[(COINS, 18), (1511, 1)]), &rt, &sh);
     assert!(!p.is_empty() && !banks(&p), "Draynor → Bob's: {:?}", labels(&p));
@@ -123,7 +123,7 @@ fn full_pack_makes_room_first() {
     }
     assert_eq!(labels(&plan(&eli, &bot(BOB, &inv[..3]), &rt, &sh)), ["shop at npc 519"]);
     // a full pack holding no coins can't be paid either: room first (banked), then the treasury
-    let rex = member("Rex Smith", Job::Woodcutter, "willow_rimmington");
+    let rex = member("Rex Smith", Job::Woodcutter, "trees_willow");
     let sh = shared(10_000, true, &rex);
     let logs: Vec<(u16, u32)> = std::iter::repeat_n((1519, 1), 28).collect();
     let p = plan(&rex, &bot(TREASURY, &logs), &rt, &sh);
@@ -135,7 +135,7 @@ fn full_pack_makes_room_first() {
 fn no_treasury_coins_falls_back_and_never_idles() {
     let rt = routes();
     for (name, treasury, online) in [("Wyn Dyer", 0, true), ("Nia Dyer", 10_000, false)] {
-        let m = member(name, Job::Woodcutter, "oak_dig_site");
+        let m = member(name, Job::Woodcutter, "trees_oak");
         let sh = shared(treasury, online, &m);
         // empty treasury or Treasurer offline: our bank, opened for real (done once the coins are out or it shows none)
         let p = plan(&m, &bot(DRAYNOR, &[(COINS, 8)]), &rt, &sh);
@@ -168,7 +168,7 @@ fn coin_desk_lets_go_of_an_unpayable_worker() {
     { let s = sh.lock().unwrap(); assert_eq!(s.fleet.coin_need.get("Juno Baker"), None); assert_ne!(s.live["Juno Baker"].state, "at the desk"); }
     assert!(ex.busy(), "plan() ran again (it banks the ore)");
     // a worker the treasury can pay stays in line
-    let vic = member("Vic Cooper", Job::Woodcutter, "willow_market");
+    let vic = member("Vic Cooper", Job::Woodcutter, "trees_willow");
     let sh = shared(10_000, true, &vic);
     sh.lock().unwrap().fleet.coin_need.insert("Vic Cooper".into(), 18);
     let mut w = bot((3225, 3222), &[(COINS, 3)]);
