@@ -17,6 +17,9 @@ It's gitignored and stamped with the engine and content SHAs. It also rewrites t
 (`bots/crates/swarm/tests/data/webwalk-golden.json`). The file is unchanged unless the commits changed; commit it if they did.
 Check with `cd bots && cargo test --release -p swarm --test webwalk_golden --test webwalk_routes -- --include-ignored` (the route tests are ignored by default: slow in debug).
 Both must pass. "SKIPPED: no … collision.bin" means you didn't generate the data.
+**The live bots use the data baked into their image.** `scripts/swarm.sh image` copies `bots/data/webwalk/` from the
+shared checkout (`/home/mvb/rsarmy`) into the image, so regenerate it there, then rebuild and deploy both pods:
+`scripts/swarm.sh image && scripts/swarm.sh deploy && SWARM=swarm-rc scripts/swarm.sh deploy` (no logouts).
 
 ## 2. Render a trip (no bot, no server)
 ```bash

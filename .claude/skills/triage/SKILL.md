@@ -8,7 +8,7 @@ description: Find, rank and debug what's going wrong across every rcarmy job (RC
 **Ship, then verify.** Agents that change code don't validate live: they ship once unit tests pass and record the
 expected effect in the fix ledger. A cheap watchdog compares live incidents with the ledger, and cheap debuggers take
 each miss (user, 2026-11-19). Everything reads what rcarmy already records: the metrics events and snapshots
-(`scripts/q`), `.tui/quest-stuck.jsonl`, `.tui/rcarmy.json` and `.tui/rcarmy-control.json`.
+(`scripts/q`), `quest-stuck.jsonl`, `rcarmy.json` and `rcarmy-control.json`, in each swarm pod's state (`/app/.tui`).
 
 ## Tools
 ```
@@ -23,7 +23,7 @@ bots/tools/fixes.py close <sha> --verdict confirmed|regressed|superseded
 bots/tools/quest-stuck.py --quest <id>    # the quester's STUCK reports, with stage and step (quest skill)
 scripts/rcarmy-health.py                  # one line: OK or ALERT (army down, stale status, crafter idle, …)
 ```
-Suppressed by design: paused bots, the 3 minutes after a hot reload (relogs and logins), and everything when the
+Suppressed by design: paused bots, the 3 minutes after a deploy's resume or an army start (relogs and logins), and everything when the
 status file is stale (triage prints `ARMY DOWN` and nothing else).
 One root usually shows as several classes on the same bots (no path → too many failures → relog → login failed).
 triage clusters them; **debug the headline class, not the tail.**
@@ -63,21 +63,23 @@ triage clusters them; **debug the headline class, not the tail.**
 3. For each handoff spawn **`quester`** (opus) for quest work, or a general-purpose agent with the handoff for
    anything else.
    Start it with one command in the orchestrating session:
-   `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; give handoffs to a quester (quests) or a general agent; when they are done, if main has commits the running army doesn't (scripts/swarm.sh status shows the image sha), run scripts/swarm.sh deploy once (the release train: every bot relogs, ~8 min); reply with one line per brief.`
+   `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; give handoffs to a quester (quests) or a general agent; reply with one line per brief.` (Agents deploy their own fixes: deploys log no one out.)
 4. Never fork for this: a fork starts with the parent's whole context (50 forks re-read 2.1 G tokens, 2026-11-18/19).
 
 ## Where the army runs
-The army is the `swarm-0` pod (StatefulSet `swarm`, `scripts/swarm.sh`; docs/BOTS.md). `triage.py`, `fixes.py` and
-`quest-stuck.py` re-run themselves inside it when it runs, on its state. The log is `scripts/swarm.sh logs 200`, not
-`.tui/rcarmy.log`. Releases are images tagged with the git sha: `scripts/swarm.sh deploy` (the release train).
+The army runs in two pods: `swarm-rc` (the RC group) and `swarm` (fleet, steels, supply); `scripts/swarm.sh`,
+docs/BOTS.md. `triage.py`, `fixes.py` and `quest-stuck.py` run in every swarm pod on its state, one section each;
+`SWARM=swarm-rc …` limits them to one pod. Logs: `SWARM=<sts> scripts/swarm.sh logs 200`.
 
 ## Rules for everyone in the loop
 - **Read narrowly:** triage and fixes first, then `scripts/swarm.sh logs 5000 | grep -a "<Bot>: " | tail -40 | cut -c1-250`,
   then `grep -n` and a 20–40 line window of code. Never cat the log.
 - **Instrument instead of theorising:** if two reads don't prove a cause, ship one log line at the decision point
   that separates the hypotheses (the supply-trade stall was found in one cycle this way, 2026-11-19).
-- **Ship** from your own worktree; in the shared checkout only check the branch and status, pull, merge, push and
-  `scripts/rcarmy.sh reload`. Then `fixes.py add` and stop.
+- **Ship** from your own worktree; in the shared checkout only check the branch and status, pull, merge, push, then
+  deploy to the pod that runs the group: `scripts/swarm.sh image && SWARM=swarm-rc scripts/swarm.sh deploy` for an
+  rc job, `SWARM=swarm` otherwise. Deploys keep every bot logged in; `deploy` prints the silent gap and LOGOUTs (must
+  be 0). Then `SWARM=<that pod> bots/tools/fixes.py add …` and stop.
 - **Make `--expect` checkable** from incidents: "no recover-help for job:Buyer", "<quest> COMPLETE".
 
 ## Pitfalls (dated)
@@ -88,7 +90,6 @@ The army is the `swarm-0` pod (StatefulSet `swarm`, `scripts/swarm.sh`; docs/BOT
 - `LIKE '%COMPLETE%'` in sqlite is case-insensitive and matched "completed": use `GLOB` (2026-11-19).
 - Desk lines carry the partner's name, not the owner's: triage attributes them to the partner (2026-11-19).
 - Run the tools from a worktree and they still read the main checkout's `.tui` (resolved via git).
-- A refused hot reload left three "shipped" fixes off the live binary; `rcarmy.sh reload` now exits 2 on REFUSED and
-  3 when unconfirmed, and `fixes.py check` reads NOT-LIVE until a reload resumes after the fix (2026-11-19).
-- `rcarmy.sh reload` used to print the newest *old* "hot reload" line, so a refusal looked like this reload's result,
-  and a later request could look ignored (2026-11-19).
+- A refused reload once left three "shipped" fixes off the live binary: `fixes.py check` reads NOT-LIVE until a
+  resume ("hot reload: resumed", printed by every keeper deploy) or an army start follows the fix (2026-11-19).
+- A fix filed without `SWARM` lands in every pod's ledger; the pod without that group never confirms it (2026-11-19).

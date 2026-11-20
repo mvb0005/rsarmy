@@ -8,13 +8,13 @@ characters, so a triage pass costs a screenful instead of a log grep. The reason
 failure catalog (.claude/skills/quest/failures.md).
 """
 
-# the army runs in swarm pods (scripts/swarm.sh: swarm-0, swarm-rc-0): run this tool in each, on its state, unless we
-# are a pod; each pod's output under a header
+# the army runs in swarm pods (scripts/swarm.sh: swarm-0, swarm-rc-0): run this tool in each (or only $SWARM's, e.g.
+# SWARM=swarm-rc), on its state, unless we are a pod; each pod's output under a header
 import os as _os, subprocess as _sp, sys as _sys
 if not _os.environ.get("RSARMY_IN_POD"):
     _pods = [p for p in _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pods", "-o",
              "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"], capture_output=True, text=True).stdout.split()
-             if p.startswith("swarm-") and p.endswith("-0")]
+             if p.startswith("swarm-") and p.endswith("-0") and p == _os.environ.get("SWARM", p[:-2]) + "-0"]
     if _pods:
         for _p in _pods:
             print(f"===== {_p}", flush=True)

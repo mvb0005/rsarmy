@@ -23,9 +23,10 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
    - **a. Small fix** (a few lines, the cause proven by a log line or a content file): fix it in your own worktree
      (`git worktree add .claude/worktrees/<branch> -b <branch>`), `cd bots && cargo test --release -p swarm --lib`,
      then ship: in `/home/mvb/rsarmy` check `git branch --show-current` and `git status --short`, `git pull --ff-only`,
-     merge, push. **Don't deploy:** the army runs in the swarm-0 pod and a deploy relogs every bot (~8 min), so the
-     orchestrator deploys main once per cycle (the release train, `scripts/swarm.sh deploy`). Record it:
-     `bots/tools/fixes.py add --scope job:<Job>|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by debug`.
+     merge, push, then deploy to the pod that runs the brief's group: `scripts/swarm.sh image`, then
+     `SWARM=swarm-rc scripts/swarm.sh deploy` for an rc job (Crafter, Runner, Ferry, Miner, BankFerry, Courier, Mule),
+     `scripts/swarm.sh deploy` otherwise. Deploys keep every bot logged in; the output must show 0 server LOGOUTs (say so
+     if not). Record it in that pod's ledger: `SWARM=<swarm|swarm-rc> bots/tools/fixes.py add --scope job:<Job>|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by debug`.
      A fix for a place (a pocket, a door, a spot) also takes `--at X,Z[,R]`: then any bad incident near it counts.
      For a regression, also `fixes.py close <old sha> --verdict regressed`.
    - **b. Instrument:** ship one log line at the decision point that separates the hypotheses, recorded with

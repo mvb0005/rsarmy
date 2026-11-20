@@ -10,6 +10,8 @@
 #                                  only gets it in its template: it takes it when its pod is next recreated.
 #   scripts/swarm.sh recreate      apply a template change (keeper, volumes, args) by deleting the pod: every bot relogs
 #   scripts/swarm.sh split-rc       the RC group into its own pod swarm-rc (rc bots relog there, crafter last)
+#   scripts/swarm.sh ctl ['{"runners": 80}']   print the pod's control file, or merge JSON into it (polled every 2 s)
+#   scripts/swarm.sh state [file]   print a file of the pod's state (default rcarmy.json; quest-stuck.jsonl, fixes.jsonl…)
 #   scripts/swarm.sh status | logs [n] | exec <cmd…> | stop
 #   SWARM=swarm-rc scripts/swarm.sh …   act on the RC pod instead of swarm
 # Always context rsarmy (the current context is the user's MTG cluster).
@@ -189,5 +191,11 @@ case "${1:-}" in
   exec) shift; k exec $POD -c rcarmy -- "$@" ;;
   stop) k scale sts $STS --replicas=0 ;;
   split-rc) split_rc ;;
+  # the pod's control file (/app/.tui/rcarmy-control.json, polled every 2 s): merge a JSON object into it, or print it
+  ctl) shift
+    if [[ $# -eq 0 ]]; then k exec $POD -c rcarmy -- cat /app/.tui/rcarmy-control.json
+    else k exec $POD -c rcarmy -- python3 -c "import json,sys; p='/app/.tui/rcarmy-control.json'; d=json.load(open(p)); d.update(json.loads(sys.argv[1])); json.dump(d, open(p,'w'), indent=2); print(json.dumps(json.loads(sys.argv[1])))" "$1"; fi ;;
+  # any file of the pod's state (/app/.tui/<file>), e.g. rcarmy.json, quest-stuck.jsonl, fixes.jsonl
+  state) shift; k exec $POD -c rcarmy -- cat "/app/.tui/${1:-rcarmy.json}" ;;
   *) sed -n 2,11p "$0"; exit 1 ;;
 esac

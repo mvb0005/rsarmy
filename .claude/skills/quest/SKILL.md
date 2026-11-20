@@ -64,19 +64,20 @@ bots/tools/quest-stuck.py --since 60                    # by class, by quest, to
 bots/tools/quest-stuck.py --quest prince --examples 3   # one quest
 ```
 Then match the class in `failures.md`. Confirm with one targeted grep, cut and tailed:
-`grep -a "<Bot> Steel: " .tui/rcarmy.log | tail -40 | cut -c1-250`. If two reads don't explain it, **add a log line
+`scripts/swarm.sh logs 5000 | grep -a "<Bot> Steel: " | tail -40 | cut -c1-250`. If two reads don't explain it, **add a log line
 and ship that** instead of reading more code: one diagnostic line found the supply-trade bug in one cycle after an
 hour of theorising (2026-11-19).
 
 ## Ship
 Work in a worktree on its own branch (the shared checkout is used by other sessions).
 1. Unit tests pass (and `--probe` reads the stage right, for a new quest).
-2. In `/home/mvb/rsarmy`: `git branch --show-current` (main), `git status --short` (a reload ships everyone's
-   uncommitted code), `git pull --ff-only`, `git merge <branch>`, `git push`.
+2. In `/home/mvb/rsarmy`: `git branch --show-current` (main), `git status --short`, `git pull --ff-only`,
+   `git merge <branch>`, `git push`. (Images are built from the commit, so uncommitted files never ship.)
 3. If the change touched `gen-webwalk.mts` or the renderer (`GEN_VERSION`, `RENDER_VERSION`), run
    `scripts/gen-webwalk.sh` first and tell the webwalk session.
-4. `scripts/rcarmy.sh reload`. Success signal: `hot reload: resumed N sessions`.
-5. Record it in the ledger (`fixes.py add --scope quest:<id>`) and stop. The watchdog verifies.
+4. `scripts/swarm.sh image && scripts/swarm.sh deploy` (the Steels run in the `swarm` pod). Success signal: `hot
+   reload: resumed N sessions` and `server LOGOUTs since the resume: 0`; nobody logs out.
+5. Record it in the ledger (`SWARM=swarm bots/tools/fixes.py add --scope quest:<id>`) and stop. The watchdog verifies.
 
 ## Agents and the loop (never forks)
 The loop is the same for every job: see the `triage` skill. For quests: `watchdog` (haiku, read-only) finds the
