@@ -678,7 +678,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) && sh.lock().unwrap().var_owner.is_some() {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Varrock); // miner → Varrock courier
                 }
-                else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::FAL_BANK.0, army::FAL_BANK.1) <= 4
+                // at the CURRENT site's bank (Edgeville for body runes): miner_plan sends note carriers to site().bank, but this
+                // hook checked the Falador (air) bank, so ~60 miners stood at Edgeville with their notes from the body
+                // cutover on, and the crafter lived on the bank stock until it ran down (2026-11-19)
+                else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface
+                    && { let b = swarm::site::site().bank; w.dist(b.0, b.1) <= 4 }
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) {
                     if sh.lock().unwrap().bank_owner.is_some() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Bank); } // miner → bank desk
                 }
