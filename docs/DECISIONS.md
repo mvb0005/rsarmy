@@ -593,3 +593,15 @@ exits 2 or 3 and the ledger has NOT-LIVE. The army also froze for 15 min (every 
 (`BOOK` then `Shared`), fixed in 91f9208 (see the Supplies ADR).
 
 **Reverse.** Low cost: the tools and agents are additive, and the roster record is extra JSON.
+
+## 2026-11-19: Bots are Kubernetes resources
+**Context.** The bot army was a host process outside the cluster (against CLAUDE.md's "done = runs in the cluster"),
+with its roster and control in JSON files, and every change shipped to all ~490 bots at once by hot reload. The user
+wants releases through Kubernetes, each routine in its own pod, and asked whether the bots could be Kubernetes resources.
+**Decision.** Use a `Bot` custom resource (rsarmy.dev/v1) per account: the spec is the desired state (job, group,
+paused, site), and the status is a throttled summary. Group processes (`rc`, `fleet`, `steels`, `supply`) act as
+controllers over their label. Not pod-per-bot: that's ~490 pods against the kubelet's 110 per node, for one TCP
+socket each. Live data (positions, desks, trades) stays out of the API server. `status.owner` gives one owner per
+bot. Bot objects come from an import tool, not kustomize. The kube client is pinned to context `rsarmy`; the current
+context is the MTG cluster. Phases and the group links: docs/BOTS.md.
+**Reverse.** Moderate: the host process still runs from the roster file without `--kube`.

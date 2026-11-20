@@ -1,0 +1,48 @@
+# Bots as Kubernetes resources
+
+Status: in progress (2026-11-19). ADR: docs/DECISIONS.md "2026-11-19: Bots are Kubernetes resources".
+
+## Why
+The bot army ran as one host process (`scripts/rcarmy.sh`, a bash supervisor loop), outside the cluster, with its
+roster in a JSON file and its control in another. Every change shipped to every bot at once by hot reload. The user
+wants software released through Kubernetes, and each routine in its own pod so groups update separately.
+
+## Model
+- **`Bot` (rsarmy.dev/v1, namespaced `rsarmy`)**, one per account. The spec holds the desired state; the status is a
+  throttled summary written by whichever process runs it.
+  - `metadata.name`: the account in lowercase DNS form (`ada-steel`); `spec.account`: the real name (`Ada Steel`).
+  - labels: `rsarmy.dev/group` (rc | fleet | steels | supply), `rsarmy.dev/job`.
+  - `spec`: `account`, `job`, `group`, `site?`, `paused`.
+  - `status` (subresource): `owner` (the process running it), `phase`, `task`, `state`, `since`, `idleSeconds`, `hp`,
+    `position`, `fails`, `lastError`, `lastIncident`, `sha`.
+- **Group processes are controllers.** Each lists and watches the `Bot`s carrying its group label: its roster is the
+  CRD. A spec change (paused, job) applies live. Status is written only when phase, task or incident changes, and at
+  most every 30 s per bot. Positions every tick, desk queues and trades stay in memory, never in the API server.
+- **One owner per bot.** `status.owner` names the process running it. A process logs a bot in only if it owns it (or
+  the owner is gone), and on handover the old owner logs out first and clears `owner`.
+- **Bot objects are not in kustomize.** CRD, RBAC and workloads live in `infra/k8s`; the `Bot`s are created by
+  `bots/tools/bots-import.py` and then edited with kubectl. A deploy never resets jobs.
+
+## Safety
+The Kubernetes client is built for context `rsarmy` explicitly (kubeconfig) or from the in-cluster config. It never
+uses the current context, which is the user's MTG cluster (`minikube`); a unit test enforces it.
+
+## Groups and the links between them
+| group | jobs | links to other groups |
+|---|---|---|
+| rc | Crafter, Runner, Ferry, Miner, BankFerry, Courier, Mule, HideRunner | mostly internal (crafter, ferry, bank, courier, mule desks) |
+| fleet | Quartermaster, Gatherer, Quester, Woodcutter, Digger, Fisher, Thief, Cook, Smith, Treasurer, Carrier | owns coin_out / bar_out, used by steels and supply |
+| steels | Duelist (combat and quests) | coins and bars from fleet; scimitars from supply; body talismans to the rc collector |
+| supply | Buyer | coins from fleet; delivers to steels |
+Cross-group links need a coordinator before the groups split (phase 4). To audit before the rc cutover: rescue/help
+holds, random-event ownership, the talisman collector, and coin desks used by rc jobs.
+
+## Phases
+1. **CRD, RBAC, import, kube client pinned to rsarmy.** `kubectl get bots` works.
+2. **The host process is the first controller:** its roster comes from the `Bot`s (`--kube`), spec changes apply
+   live, and status is written back. Hot reload still works for fast fixes.
+3. **Image and the rc pod:** `RSARMY_ROOT` replaces the compile-time paths. Releases are built from a clean worktree
+   at a commit, and the image is tagged with the sha. A `swarm-rc` StatefulSet runs `--group rc`, and a host collector
+   pulls its status and events into `.tui/` so the triage tools and the spectator keep working. Ship-then-verify
+   becomes group-aware: a fix is live for a group when the sha running there contains the commit.
+4. **Coordinator for the cross-group links, then fleet, steels and supply pods; retire the host process.**
