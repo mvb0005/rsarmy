@@ -72,6 +72,7 @@ const BAX_CRATE: u16 = 1999;
 const AT_BAX_CRATE: (u8, i32, i32) = (0, 2589, 9888);
 const KEY_DOOR: u16 = 2002;
 const AT_SOUTH_DOOR: (i32, i32) = (2568, 9893);
+const AT_RAISED_DOOR: (i32, i32) = (2604, 9900);
 const AT_PUZZLE_DOOR: (i32, i32) = (2566, 9901);
 const PILLAR: u16 = 2004;
 const STATUE: u16 = 2006;
@@ -124,6 +125,12 @@ pub fn escape(w: &World) -> Option<Do> {
     if on_island(w) { return Some(swim_off()); }
     if at_rock(w) || on_ledge(w) { return Some(slip_off()); }
     if in_golrie_room(w) { return Some(golrie_out()); }
+    // the raised (chalice) room is a closed pocket: op1 on its door from inside (not on the door's line, z 9901) teleports
+    // to the puzzle door (baxtorian_door_2, x > 2600 → ^waterfall_original_room_door_coord). Every finished Steel sat here
+    // relogging: "no path from (0, 2602, 9910)" (2026-11-19)
+    if in_raised_room(w) {
+        return Some(Do::Locs { at: (0, AT_RAISED_DOOR.0, AT_RAISED_DOOR.1 + 1), r: 1, steps: &[LocOp { loc: KEY_DOOR, x: AT_RAISED_DOOR.0, z: AT_RAISED_DOOR.1, op: 1, done: Done::Near(AT_PUZZLE_DOOR.0, AT_PUZZLE_DOOR.1, 3) }] });
+    }
     if in_dungeon(w) && !in_puzzle_room(w) && !in_raised_room(w) && !between_doors(w) {
         return Some(Do::Locs { at: (0, AT_BAX_DOOR.0, AT_BAX_DOOR.1 + 1), r: 3, steps: &[LocOp { loc: BAX_DOOR, x: AT_BAX_DOOR.0, z: AT_BAX_DOOR.1, op: 1, done: Done::Near(2511, 3463, 2) }] });
     }
@@ -133,6 +140,11 @@ pub fn escape(w: &World) -> Option<Do> {
 /// `escape` as executor actions (quest::role runs it whatever quest the bot is on)
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
     use crate::exec::Action;
+    // between the two key doors (the teleport above lands here): the south door is locked on both sides for op1, so the key
+    // opens it (a Steel past stage 5 still carries it; without it, nothing here helps)
+    if between_doors(w) && w.has(BAX_KEY) {
+        return Some(vec![Action::UseOnLoc { id: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, obj: BAX_KEY, until: Done::Near(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 - 2, 1).cond(), timeout: 30 }]);
+    }
     Some(match escape(w)? {
         Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
         _ => return None,
@@ -467,9 +479,10 @@ mod tests {
 
     #[test]
     fn every_pocket_has_an_exit() {
-        for (x, z) in [(2512, 3481), (2513, 3468), (2511, 3463), (2515, 9580), (2580, 9870)] {
+        for (x, z) in [(2512, 3481), (2513, 3468), (2511, 3463), (2515, 9580), (2580, 9870), (2602, 9910)] {
             assert!(escape(&at(x, z, 0, &[])).is_some(), "{x},{z}");
         }
         assert!(escape(&at(3222, 3218, 0, &[])).is_none());
+        assert!(escape_actions(&at(2566, 9898, 0, &[(BAX_KEY, 1)])).is_some());
     }
 }
