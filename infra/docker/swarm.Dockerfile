@@ -16,6 +16,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian:bookworm-slim
 # python3: the triage tools run inside the pod (kubectl exec swarm-0 -- python3 bots/tools/triage.py)
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+# the baked paths are "<CARGO_MANIFEST_DIR>/../../data/…": ".." only resolves through a directory that exists
+RUN mkdir -p /app/bots/crates/swarm
 COPY --from=build /usr/local/bin/rcarmy /app/bots/target/release/rcarmy
 COPY bots/data /app/bots/data
 COPY bots/keys /app/bots/keys
