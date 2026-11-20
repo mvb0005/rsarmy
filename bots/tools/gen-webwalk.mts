@@ -439,7 +439,7 @@ for (const b of BOATS) {
 // then the jump: the first click at the landing counts 4 ticks after the button). Landing: map_findsquare radius 2.
 const ifIds = new Map<string, number>();
 for (const line of fs.readFileSync(path.join(root, 'server/content/pack/interface.pack'), 'utf8').split('\n')) { const m = line.match(/^(\d+)=(.+)$/); if (m) ifIds.set(m[2], +m[1]); }
-const QUEST_SPELL: Record<string, [string, string]> = { ardougne_teleport: ['elenaquest', 'elena_complete'], watchtower_teleport: ['itwatchtower', 'itwatchtower_complete'], trollheim_teleport: ['eadgar_quest', 'eadgar_complete'] };
+const QUEST_SPELL: Record<string, [string, string]> = { ardougne_teleport: ['elenaquest', 'elena_complete_read_scroll'], watchtower_teleport: ['itwatchtower', 'itwatchtower_complete'], trollheim_teleport: ['eadgar_quest', 'eadgar_complete'] };
 for (const blk of fs.readFileSync(path.join(scriptsDir, 'skill_magic/configs/magic_spells.dbrow'), 'utf8').split(/^(?=\[)/m)) {
     if (!blk.startsWith('[magic_spell_teleport_')) continue;
     const f = (k: string) => blk.match(new RegExp(`^data=${k},(.*)$`, 'm'))?.[1];

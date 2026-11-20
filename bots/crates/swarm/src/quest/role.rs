@@ -213,6 +213,13 @@ fn observe(run: &Run, w: &World) -> String {
 /// drafted Steels → their start offset in ORDER (sorted-name index): spread over the quests, so each quest's bugs show
 /// on two bots at once instead of the whole family hitting the first quest's (user, 2026-11-18)
 static DRAFT: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+/// Guest questers: a bot of another job doing one quest through this role (a courier's Plague City for Ardougne Teleport,
+/// courier.rs). Not re-dealt by `refresh`; the owner adds and removes it.
+static GUESTS: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
+/// `name` does quest `id` through this role from now on (rcarmy's session hooks follow `active`)
+pub fn guest(name: &str, id: &'static str) { GUESTS.lock().unwrap().insert(name.to_string(), id); }
+pub fn unguest(name: &str) { GUESTS.lock().unwrap().remove(name); }
+fn guest_of(name: &str) -> Option<&'static str> { GUESTS.lock().unwrap().get(name).copied() }
 static BOTS: LazyLock<Mutex<HashMap<String, Bot>>> = LazyLock::new(Default::default);
 /// lines for the army event log, drained by `events`
 static LOG: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
@@ -317,7 +324,7 @@ pub fn refresh(s: &Shared) {
 
 /// This Steel is questing now (the session skips its combat ticks, recovery and the stranded check).
 pub fn active(name: &str) -> bool {
-    DRAFT.lock().unwrap().contains_key(name)
+    (DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some())
         && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
 }
 
@@ -354,7 +361,7 @@ pub fn unwielding(name: &str) -> bool {
 }
 
 /// Drafted for quests (resting or not): the eater covers its walks to and from the combat sites too.
-pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) }
+pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some() }
 
 /// This Steel's current quest id, if it's on one.
 pub fn current(name: &str) -> Option<&'static str> {
@@ -404,7 +411,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let id = match pick(b, offset, &on, Instant::now(), &confirmed, |q| super::eligible(q, w) && super::missing(q, w).is_none()) {
+            let only = guest_of(name);
+            let id = match pick(b, offset, &on, Instant::now(), &confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     b.finished = true;

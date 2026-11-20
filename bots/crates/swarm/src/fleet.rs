@@ -2059,7 +2059,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     // a courier eats every frame and escapes when it can't (courier.rs: the user's food/escape rules)
-    if m.job == Job::Carrier { crate::courier::tick(name, w, out, exec, sh); }
+    // (questing as a guest, the quest role's survival tick eats instead: rcarmy runs it for every active quester)
+    if m.job == Job::Carrier && !crate::quest::role::active(name) { crate::courier::tick(name, w, out, exec, sh); }
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
       // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s

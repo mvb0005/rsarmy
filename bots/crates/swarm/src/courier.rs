@@ -64,8 +64,8 @@ static SHORT: LazyLock<Mutex<HashMap<(usize, u16), Instant>>> = LazyLock::new(De
 static VISIT: LazyLock<Mutex<HashMap<String, (usize, Instant, Vec<u16>, Vec<(u16, u32)>)>>> = LazyLock::new(Default::default);
 /// the most of one rune bought toward a target (a shop stocks 1,000-2,000)
 const MAX_HELD: u32 = 2000;
-/// magic xp for level 50 (MAGIC_GOAL)
-const GOAL_XP: u32 = 101_333;
+/// magic xp for MAGIC_GOAL (51)
+const GOAL_XP: u32 = 111_945;
 fn xp_left(w: &World) -> u32 { GOAL_XP.saturating_sub(w.xp(STAT_MAGIC)) }
 fn usable(w: &World) -> impl Iterator<Item = &'static Spell> + Clone + '_ { SPELLS.iter().filter(move |s| w.level(STAT_MAGIC) >= s.lvl) }
 /// the xp the runes we hold are worth, cast best spell first (spells share runes: chaos, fire)
@@ -117,8 +117,11 @@ const FOOD_CARRY: u32 = 5;
 const FOOD_MIN: u32 = 3;
 /// out of food at this hp or less: off to the nearest bank (the escape plan)
 const FLEE_HP: u8 = 4;
-/// Magic the couriers train to: combat 27 at hp 10 (the druids' too-strong line), and Falador Teleport on the way
-pub const MAGIC_GOAL: u8 = 50;
+/// Magic the couriers train to: Ardougne Teleport (51, with Plague City done: user, 2026-11-20); Falador Teleport (37)
+/// and combat > 26 (the druids' too-strong line) come on the way. Nothing past 51 opens travel until Watchtower (58, a quest)
+pub const MAGIC_GOAL: u8 = 51;
+/// the quest that unlocks Ardougne Teleport (magic_spells.dbrow: elenaquest), done through the quest role as a guest
+const ARDY_QUEST: &str = "elena";
 
 /// A strike spell: (min level, magic-tab component, runes per cast besides air, Betty's slot of each, air per cast)
 struct Spell { lvl: u8, com: u16, runes: &'static [(u16, u32, usize)], air: u32, xp10: u32 }
@@ -166,9 +169,43 @@ fn note(m: &Member, w: &World, phase: &str, casts_left: u32) {
 
 /// the objs a courier keeps (anything else is dropped: bones, feathers, raw chicken)
 fn keep() -> Vec<u16> {
-    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW];
+    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW, ARDY_SCROLL];
     k.extend(survive::FOOD.iter().map(|(o, _)| *o));
     k
+}
+
+/// Plague City's reward scroll (ardougnescroll): reading it sets %elenaquest = 30, the real gate on Ardougne Teleport
+/// (teleport.rs2). The server never sends that varp, so the courier records it (swarm::known) for web walking.
+const ARDY_SCROLL: u16 = 1505;
+const VARP_ELENA: u16 = 165;
+const ELENA_READ: i32 = 30;
+static READING: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+fn read_scroll(m: &Member, w: &World) -> Option<Vec<Action>> {
+    if crate::known::get(&m.name, VARP_ELENA).unwrap_or(0) >= ELENA_READ { return None; }
+    // read it (the op's done when the scroll is gone: memorised, or burnt because it was read before)
+    let was_reading = READING.lock().unwrap().remove(&m.name);
+    if was_reading && !w.has(ARDY_SCROLL) {
+        crate::known::set(&m.name, VARP_ELENA, ELENA_READ);
+        note(m, w, "read the Ardougne Teleport scroll", 0);
+        return None;
+    }
+    if w.has(ARDY_SCROLL) {
+        READING.lock().unwrap().insert(m.name.clone());
+        note(m, w, "reading the Ardougne Teleport scroll", 0);
+        return Some(vec![Action::OpHeld { obj: ARDY_SCROLL, until: Cond::Lacks(ARDY_SCROLL), timeout: 10 }]);
+    }
+    // none held: Edmond hands out another while it's unread (edmond.rs2; if it's in the bank he only says so)
+    note(m, w, "a new Ardougne Teleport scroll from Edmond", 0);
+    let (l, x, z) = crate::quest::elena::AT_EDMOND;
+    if w.dist(x, z) > 6 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
+    Some(vec![Action::OpNpc { op: 1, ntype: crate::quest::elena::EDMOND, until: Cond::ChatOpen, timeout: 20 },
+        Action::Dialog { choices: vec!["Do you have any more of those scrolls?"], until: Cond::Has(ARDY_SCROLL), timeout: 30 }])
+}
+
+/// this quest is green in our quest list; None until the server has sent the list
+fn quest_done(w: &World, id: &str) -> Option<bool> {
+    let d = crate::quest::db()?;
+    crate::quest::qstate(w, d.quests.get(id)?.com).map(|s| s == crate::quest::QState::Done)
 }
 
 /// The courier's plan. None: no way there (fleet.rs `lost`).
@@ -183,6 +220,22 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
         let (l, x, z) = survive::refuge(w, None);
         if w.dist(x, z) > 3 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
         return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 400 }]);
+    }
+    // Plague City (Ardougne Teleport), as a guest of the quest role: it keeps its own items, eats and escapes (rcarmy's
+    // questing hooks follow role::active), so nothing below runs meanwhile
+    if w.level(STAT_MAGIC) >= MAGIC_GOAL {
+        if let Some(done) = quest_done(w, ARDY_QUEST) {
+            if !done {
+                crate::quest::role::guest(&m.name, ARDY_QUEST);
+                note(m, w, "Plague City (Ardougne Teleport)", 0);
+                if let Some(v) = crate::quest::role::plan(&m.name, w, rt) { return Some(v); }
+                // resting after a stuck retry: hold at the bank, the role picks it up again
+                let (l, x, z) = survive::refuge(w, None);
+                return Some(if w.dist(x, z) > 3 { vec![Action::Travel(Goal::near(l, x, z, 3))] } else { vec![Action::WalkNear(x, z, 3)] });
+            }
+            crate::quest::role::unguest(&m.name);
+            if let Some(v) = read_scroll(m, w) { return Some(v); }
+        }
     }
     if w.inv.slots.iter().flatten().any(|(o, _)| !keep().contains(o)) { return Some(vec![Action::Drop { keep: keep() }]); }
     if w.level(STAT_MAGIC) < MAGIC_GOAL { return train(m, w, rt, sh); }

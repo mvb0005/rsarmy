@@ -18,7 +18,8 @@ pub struct Door { pub id: u16, pub level: u8, pub x: i32, pub z: i32, pub kind: 
 pub struct Req {
     /// (stat id, level)
     pub stat: Vec<(u8, u8)>,
-    /// (varp id, minimum value, transmitted to the client: a bot can only know transmitted varps)
+    /// (varp id, minimum value, transmitted to the client: a bot can only know transmitted varps, or ones it learned
+    /// itself: swarm::known, e.g. a courier that read the Plague City scroll)
     pub varp: Vec<(u16, i32, bool)>,
     /// (obj, count) carried
     pub items: Vec<(u16, u32)>,
@@ -95,7 +96,7 @@ impl Caps {
     /// Requirements a transport needs to be usable at all (fares are checked cumulatively by the renderer)
     pub fn meets(&self, r: &Req) -> bool {
         r.stat.iter().all(|(s, l)| self.level(*s) >= *l)
-            && r.varp.iter().all(|(v, min, tx)| *tx && self.varps.get(v).copied().unwrap_or(0) >= *min)
+            && r.varp.iter().all(|(v, min, tx)| (*tx || self.varps.contains_key(v)) && self.varps.get(v).copied().unwrap_or(0) >= *min)
             && r.items.iter().all(|(o, n)| self.has(*o, *n))
             && (r.any_of.is_empty() || r.any_of.iter().any(|o| self.has(*o, 1)))
             && self.level(MAGIC) >= r.magic

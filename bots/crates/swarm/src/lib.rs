@@ -5,6 +5,7 @@ pub mod locks;
 pub mod kube_bots;
 pub mod keeper;
 pub mod courier;
+pub mod known;
 pub mod body;
 pub mod duel;
 pub mod guards;

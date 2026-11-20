@@ -139,6 +139,7 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         // quest counts the server never shows us (Traiborn's bones) carry over a relog (swarm::quest::carry)
         let mut w0 = World::default();
         swarm::quest::carry::restore(&name, &mut w0);
+        swarm::known::apply(&name, &mut w0);
         let end = session(&name, Session::new(stream, enc, dec), w0, &sh, routes.clone(), appr.clone()).await;
         sh.lock().unwrap().in_session.remove(&name);
         if end == "reloading" { return; }
@@ -330,7 +331,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Some(d) if d >= Duration::from_secs(600) && ll_stage < 2 => {
                         ll_stage = 2;
                         let again = { let mut s = sh.lock().unwrap(); let again = s.livelock_relogs.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)); if !again { s.livelock_relogs.insert(name.to_string(), Instant::now()); } again };
-                        if job == Job::Duelist && swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("no progress for {} s (exec {}, {:?} at {:?})", d.as_secs(), exec.describe(), w.region(), w.pos())); }
+                        if swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("no progress for {} s (exec {}, {:?} at {:?})", d.as_secs(), exec.describe(), w.region(), w.pos())); }
                         if again {
                             let m = format!("{name}: LIVELOCK HELP: no progress for {} s again within an hour (exec {}, {:?} at {:?}); not relogging", d.as_secs(), exec.describe(), w.region(), w.pos());
                             sh.lock().unwrap().event(m.clone()); army::show_say(&m, "error");
@@ -343,7 +344,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Some(d) if d >= Duration::from_secs(300) && ll_stage < 1 => {
                         ll_stage = 1;
                         sh.lock().unwrap().event(format!("{name}: LIVELOCK: {} actions finished in {} s with no change in position/inventory/xp (exec {}); dropping the plan", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe()));
-                        if job == Job::Duelist && swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("{} actions in {} s with no change (exec {}, at {:?})", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe(), w.pos())); }
+                        if swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("{} actions in {} s with no change (exec {}, at {:?})", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe(), w.pos())); }
                         if !army::in_trade(&w) { exec.set(vec![]); }
                     }
                     _ => {}
@@ -359,8 +360,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
                 let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
-                // a Steel doing quests (quest/role.rs): no combat ticks, recovery or stranded check while it does
-                let questing = job == Job::Duelist && swarm::quest::role::active(name);
+                // a Steel doing quests, or a guest quester (quest/role.rs guest: a courier): no combat ticks, recovery or stranded check while it does
+                let questing = swarm::quest::role::active(name);
+                // varps the bot learned itself (the server never sends them): web walking reads them from the World
+                swarm::known::apply(name, &mut w);
                 // teleported? Elsewhere (upstairs / a cellar / Karamja), or a jump of > 40 tiles in one think onto a known
                 // ground-floor teleport spot: drop the running action so the planner starts the recovery from here (docs/RECOVERY.md)
                 {
