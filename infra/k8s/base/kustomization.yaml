@@ -12,6 +12,8 @@ resources:
   - services-core.yaml
   - world.yaml
   - spectate-web.yaml
+  - bot-crd.yaml
+  - bot-rbac.yaml
 configMapGenerator:
   - name: engine-env
     envs: [engine.env]

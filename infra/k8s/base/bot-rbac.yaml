@@ -1,0 +1,25 @@
+# The swarm group processes (docs/BOTS.md): read the Bots, write their status. Used by the swarm-* pods; the host
+# process uses the user's kubeconfig, pinned to context rsarmy.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: swarm}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: swarm-bots}
+rules:
+  - apiGroups: [rsarmy.dev]
+    resources: [bots]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [rsarmy.dev]
+    resources: [bots/status]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: swarm-bots}
+subjects: [{kind: ServiceAccount, name: swarm}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: swarm-bots}
