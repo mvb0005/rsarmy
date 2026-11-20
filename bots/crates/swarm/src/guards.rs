@@ -180,3 +180,11 @@ pub fn travel_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         out.op_player(3, pid); c.g_follow = Some(Instant::now());
     }
 }
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, HOLD);
+    crate::held!(v, BANKED);
+    crate::held!(v, RELEASED);
+}

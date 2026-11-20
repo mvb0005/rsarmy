@@ -497,6 +497,15 @@ pub fn status(s: &Shared) -> serde_json::Value {
 mod tests {
     use super::*;
     #[test]
+    fn lock_probe_sees_a_held_book() {
+        let mut v = vec![]; lock_probe(&mut v);
+        assert!(v.iter().any(|(n, h)| n.ends_with("::BOOK") && !h), "free: not held");
+        let _g = BOOK.lock().unwrap();
+        let mut v = vec![]; lock_probe(&mut v);
+        assert!(v.iter().any(|(n, h)| *n == "swarm::supply::BOOK" && *h), "held: {v:?}");
+    }
+
+    #[test]
     fn ladder_picks_the_best_wieldable_upgrade() {
         let r = |o: u16| weapon_rank(o);
         // fresh (bronze sword): Attack 1 → iron scimitar; Attack 5 → steel; Attack 20 → mithril
@@ -519,4 +528,11 @@ mod tests {
         // every ladder ware is a duel weapon (duel.rs wields it)
         assert!(LADDER.iter().all(|x| r(x.obj).is_some()));
     }
+}
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, BOOK);
+    crate::held!(v, HOLDING);
 }

@@ -94,3 +94,11 @@ pub fn json(live: &std::collections::HashMap<String, crate::army::Live>) -> serd
     serde_json::json!({ "phase": ph, "collector": c, "collector_notes": held,
         "stage_owner": stage_owner(), "staged": staged.len(), "staged_ferries": staged })
 }
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, COLLECTOR);
+    crate::held!(v, STAGE_OWNER);
+    crate::held!(v, STAGED);
+}

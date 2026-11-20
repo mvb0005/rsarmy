@@ -952,6 +952,7 @@ async fn main() -> Result<()> {
 
     // status writer + control poller + periodic summary line
     {
+        swarm::locks::watch(sh.clone());
         let sh = sh.clone();
         let (status, control, runners) = (a.status.clone(), a.control.clone(), a.runners);
         tokio::spawn(async move {
@@ -963,6 +964,7 @@ async fn main() -> Result<()> {
                 let j = sh.lock().unwrap().status_json();
                 let tmp = format!("{status}.tmp");
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &status); }
+                swarm::locks::beat();
                 if n % swarm::metrics::SNAP_EVERY == 0 { swarm::metrics::snapshot(swarm::army::epoch(), &j); }
                 if n % 60 == 0 {
                     let m = &j["main"];

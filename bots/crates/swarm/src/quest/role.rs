@@ -749,3 +749,15 @@ mod tests {
         assert!(!ORDER.contains(&"doric"));
     }
 }
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, BOTS);
+    crate::held!(v, DRAFT);
+    crate::held!(v, LOG);
+    crate::held!(v, EATERS);
+    crate::held!(v, COIN_ASK);
+    crate::held!(v, BAR_ASK);
+    crate::held!(v, CONFIRMED);
+}

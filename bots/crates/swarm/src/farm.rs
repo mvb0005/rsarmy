@@ -442,3 +442,11 @@ mod tests {
         assert_eq!(hide_load(&s, &HIDE_DESK, "E"), None);
     }
 }
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, STATS);
+    crate::held!(v, ASSIGN);
+    crate::held!(v, CLAIMS);
+}

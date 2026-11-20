@@ -41,6 +41,7 @@ TUI = ROOT / ".tui"
 # (class, severity, regex on the message after the "Name: " prefix); first match wins. Severity: 5 = lost items, a
 # death or a bot that can't recover; 3 = a bot stuck in a loop; 1 = slow; 0.1 = benign noise.
 CLASSES = [
+    ("freeze",         5,   r"FREEZE:"),
     ("supply-lost",    5,   r"SUPPLY LOST"),
     ("death",          5,   r"DIED|Oh dear you are dead"),
     ("recover-help",   5,   r"RECOVER HELP"),
@@ -108,8 +109,17 @@ def main():
     try:
         st = json.load(open(TUI / "rcarmy.json")); age = now - st.get("updated", 0)
     except Exception: st, age = {}, 1e9
+    # freeze reports (bin/rcarmy.rs → locks.rs) go to the log, not the events: read them from the log's tail
+    freezes = []
+    try:
+        with open(TUI / "rcarmy.log", "rb") as f:
+            f.seek(0, 2); f.seek(max(0, f.tell() - 8_000_000))
+            freezes = [l.decode(errors="ignore").strip() for l in f if b"FREEZE" in l][-6:]
+    except OSError: pass
     if a.until == 0 and age > 120:
-        print(f"ARMY DOWN: status file {int(age)} s old; nothing else is meaningful"); return
+        print(f"ARMY DOWN: status file {int(age)} s old; nothing else is meaningful")
+        for l in freezes: print("  " + l[:300])
+        return
     try: paused = set(json.load(open(TUI / "rcarmy-control.json")).get("paused") or [])
     except Exception: paused = set()
 
@@ -202,6 +212,7 @@ def main():
     print(f"triage, {span}: {sum(g['n'] for g in groups.values())} incidents in {len(groups)} groups"
           + (f"; {len(paused)} paused bots skipped" if paused else "") + (f"; {len(quiet)} reload quiet periods" if quiet else ""))
     print("bots affected by class:", ", ".join(f"{k} {v}" for k, v in tot.most_common()))
+    for l in freezes: print("FREEZE (log): " + l[:300])
     print()
     for i, c in enumerate(clusters[:a.top]):
         (j, k, p, d), g = c["groups"][0]
