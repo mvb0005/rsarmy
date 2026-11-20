@@ -2044,6 +2044,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a site worker whose site is gone (fleet-sites.json regenerated, e.g. a site moved away from aggressive monsters): deal a new one
     if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref().and_then(|n| sites().site(n)).is_none() {
         let mut s = sh.lock().unwrap();
+        // the Cutler is saved as a siteless Woodcutter (army.rs save_roster): back to Cutler with its knives, not off to a
+        // site (a reload sent Cy Smith fishing with 7 knives and drafted a new Cutler from nothing, 2026-11-20)
+        if m.job == Job::Woodcutter && m.site.is_none() && w.inv.count(KNIFE) >= 2 && s.fleet.mode != FleetMode::NoWood
+            && cutler(&s).is_none() && s.fleet.cutlers > 0 {
+            if let Some(mm) = member_mut(&mut s, name) { mm.job = Job::Cutler; }
+            s.event(format!("{name}: back to Cutler ({} knives)", w.inv.count(KNIFE))); s.save_roster();
+            drop(s); exec.set(vec![]); return None;
+        }
         s.event(format!("{name}: site {:?} no longer exists; reassigning", m.site));
         if let Some(mm) = member_mut(&mut s, name) { mm.site = None; }
         assign_job(&mut s, name);
