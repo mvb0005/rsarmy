@@ -18,6 +18,14 @@ A fix is assumed to work when it ships. `check` gives each open fix a verdict fr
   NOT-LIVE   no reload resumed (and no army start) since the fix: the running binary doesn't have it yet
 Ledger: .tui/fixes.jsonl (append-only; `close` appends a verdict line).
 """
+
+# the army runs in the swarm-0 pod (scripts/swarm.sh): run this tool there, on the pod's state, unless we are the pod
+import os as _os, subprocess as _sp, sys as _sys
+if not _os.environ.get("RSARMY_IN_POD") and _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pod", "swarm-0", "-o",
+        "jsonpath={.status.phase}"], capture_output=True, text=True).stdout == "Running":
+    _os.execvp("kubectl", ["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", "swarm-0", "-c", "rcarmy", "--", "python3",
+                           "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
+
 import argparse, importlib.util, json, re, sys, time
 from pathlib import Path
 

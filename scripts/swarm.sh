@@ -17,7 +17,7 @@ image() {
   local sha=${1:-$(git rev-parse --short=12 main)}
   local ctx; ctx=$(mktemp -d)
   trap 'rm -rf "$ctx"' RETURN
-  git archive "$sha" bots infra/docker/swarm.Dockerfile | tar -x -C "$ctx"
+  git archive "$sha" bots infra/docker/swarm.Dockerfile scripts/spectate-feed.py scripts/rcarmy-health.py | tar -x -C "$ctx"
   # generated, gitignored, needed at runtime: the web-walking graph (scripts/gen-webwalk.sh)
   mkdir -p "$ctx/bots/data/webwalk" && cp -r bots/data/webwalk/. "$ctx/bots/data/webwalk/"
   rm -f "$ctx/bots/data/webwalk/cache.jsonl"
@@ -60,8 +60,9 @@ seed() {
 cutover() {
   apply
   if [[ "$(k get sts swarm -o jsonpath='{.spec.replicas}')" != "0" ]]; then echo "the swarm pod already runs; nothing to cut over"; return 1; fi
-  echo "stopping the host army (every bot logs out)…"
+  echo "stopping the host army and its spectate feed (every bot logs out)…"
   scripts/rcarmy.sh stop
+  python3 scripts/spectate-feed.py stop || true
   seed
   # the host roster's accounts may linger as "logged in" for a moment on the login server: the pod's login loop retries
   k scale sts swarm --replicas=1

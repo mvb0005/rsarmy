@@ -32,6 +32,10 @@ EOF
 case "${1:-status}" in
   start)
     if alive; then echo "already running (supervisor pid $(cat "$PIDF"))"; exit 0; fi
+    # the army moved into the cluster (scripts/swarm.sh): a second army here would log every account in twice
+    if [[ "$(kubectl --context rsarmy -n rsarmy get sts swarm -o jsonpath='{.spec.replicas}' 2>/dev/null)" =~ ^[1-9] ]]; then
+      echo "the swarm pod runs the army (scripts/swarm.sh status); not starting a host army" >&2; exit 1
+    fi
     cargo build --release -q --manifest-path bots/Cargo.toml -p swarm --bin rcarmy
     set_ctl shutdown null
     RUNNERS="${2:-45}"

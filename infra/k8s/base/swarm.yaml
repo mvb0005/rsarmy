@@ -24,11 +24,26 @@ spec:
                  --roster, /app/.tui/rcarmy-roster.json]
           env:
             - {name: RUST_BACKTRACE, value: "1"}
+            - {name: RSARMY_IN_POD, value: "1"}
           volumeMounts:
             - {name: state, mountPath: /app/.tui}
           resources:
             requests: {cpu: 500m, memory: 512Mi}
             limits: {memory: 1536Mi}
+        # the spectate feed: condenses the pod's status (and triage, each minute) and POSTs it to the world's web port
+        - name: feed
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          command: [python3, /app/scripts/spectate-feed.py, run]
+          env:
+            - {name: RSARMY_IN_POD, value: "1"}
+            - {name: SPECTATE_FEED_URL, value: "http://world-0.world:8888/spectate/army"}
+            - {name: SPECTATE_PATHS_URL, value: "http://spectate-web:8899/paths"}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
   volumeClaimTemplates:
     - metadata: {name: state}
       spec:

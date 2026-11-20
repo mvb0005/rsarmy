@@ -7,6 +7,14 @@ Groups reports by quest and by normalised reason (numbers → N), newest example
 characters, so a triage pass costs a screenful instead of a log grep. The reason classes are the quest skill's
 failure catalog (.claude/skills/quest/failures.md).
 """
+
+# the army runs in the swarm-0 pod (scripts/swarm.sh): run this tool there, on the pod's state, unless we are the pod
+import os as _os, subprocess as _sp, sys as _sys
+if not _os.environ.get("RSARMY_IN_POD") and _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pod", "swarm-0", "-o",
+        "jsonpath={.status.phase}"], capture_output=True, text=True).stdout == "Running":
+    _os.execvp("kubectl", ["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", "swarm-0", "-c", "rcarmy", "--", "python3",
+                           "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
+
 import argparse, collections, json, re, time
 from pathlib import Path
 

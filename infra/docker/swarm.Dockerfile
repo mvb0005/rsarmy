@@ -20,6 +20,8 @@ COPY --from=build /usr/local/bin/rcarmy /app/bots/target/release/rcarmy
 COPY bots/data /app/bots/data
 COPY bots/keys /app/bots/keys
 COPY bots/tools /app/bots/tools
+# the spectate feed (a sidecar in the swarm pod) and the health check, on the pod's state
+COPY scripts/spectate-feed.py scripts/rcarmy-health.py /app/scripts/
 ARG RSARMY_SHA=unknown
 LABEL rsarmy.sha=${RSARMY_SHA}
 WORKDIR /app
