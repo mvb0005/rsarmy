@@ -2167,6 +2167,26 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the coin desks (swarm::desk): the Treasurer at its spot; a thief with a batch; a worker collecting what it registered
     let (cin, cout) = (coin_in_desk(), coin_out_desk());
     let at_treasury = w.dist(cin.at.0, cin.at.1) <= cin.radius && w.region() == Region::Surface;
+    // a fleet worker questing as a guest (a courier's Plague City) out of coins (quest::role::coin_ask): put its need on
+    // the Treasurer's book, and the coin_out desk below pays it like any worker. The Steels' version of this lives in
+    // rcarmy's session loop, which fleet bots never reach: Tia Turner and Mira Tanner stood at the treasury with 0
+    // coins and no entry on the book for hours (2026-11-20)
+    if crate::quest::role::active(name) {
+        if let Some(target) = crate::quest::role::coin_ask(name) {
+            let have = w.inv.count(COINS);
+            let mut s = sh.lock().unwrap();
+            if in_trade(w) { /* the trade decides */ }
+            else if have >= target {
+                crate::quest::role::coins_done(name);
+                s.fleet.coin_need.remove(name);
+                s.event(format!("{name}: QUEST coins from the treasury: holding {have}"));
+            } else if let Some(why) = coins_unpayable(&s, w, target) {
+                crate::quest::role::coins_refused(name, &why);
+                s.fleet.coin_need.remove(name);
+                s.event(format!("{name}: QUEST no coins from the treasury ({why})"));
+            } else { s.fleet.coin_need.insert(name.to_string(), target); }
+        }
+    }
     // (locks taken before the match: none may be held while a desk function locks again)
     let thief_in_line = crate::desk::in_line(sh, &cin, name);
     let coin_target = sh.lock().unwrap().fleet.coin_need.get(name).copied();
