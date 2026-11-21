@@ -172,7 +172,7 @@ fn note(m: &Member, w: &World, phase: &str, casts_left: u32) {
 
 /// the objs a courier keeps (anything else is dropped: bones, feathers, raw chicken)
 fn keep() -> Vec<u16> {
-    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW, ARDY_SCROLL];
+    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW, ARDY_SCROLL, crate::fleet::CERT_IRON];
     k.extend(survive::FOOD.iter().map(|(o, _)| *o));
     k
 }
@@ -225,6 +225,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
         let (l, x, z) = survive::refuge(w, None);
         if w.dist(x, z) > 3 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
         return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 400 }]);
+    }
+    // the iron shipment first (user, 2026-11-20), but never from inside Plague City's pockets (web walking can't leave them)
+    if w.level(STAT_MAGIC) >= 37 && !crate::quest::elena::in_pocket(w) {
+        if let Some(v) = ship_plan(m, w, rt, sh) { crate::quest::role::unguest(&m.name); return Some(v); }
     }
     // Plague City (Ardougne Teleport), as a guest of the quest role: it keeps its own items, eats and escapes (rcarmy's
     // questing hooks follow role::active), so nothing below runs meanwhile
@@ -378,6 +382,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     static EATERS: LazyLock<Mutex<HashMap<String, survive::Eater>>> = LazyLock::new(Default::default);
     let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
     if let survive::Tick::Flee(why) = r {
+        if w.inv.count(crate::fleet::CERT_IRON) > 0 { FLED_LOADED.lock().unwrap().insert(name.to_string()); }
         sh.lock().unwrap().event(format!("{name}: COURIER escape: {why}"));
         let (l, x, z) = survive::refuge(w, None);
         exec.set(vec![Action::Travel(Goal::near(l, x, z, 3))]);
@@ -412,4 +417,232 @@ mod tests {
 pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, ROWS);
     crate::held!(v, VISIT);
+}
+
+// ---------------------------------------------------------------- shipments (docs/COURIER.md build order 2-3)
+// `ardy_iron` (user, 2026-11-20: "get the smithing going ... a ton of ore for our couriers to use, with teleports"):
+// ~290k iron ore sits in the Ardougne hub Diggers' banks while the Falador Quartermaster runs dry. One courier at a time:
+//   laws from the Steels (they hold the only 160, 8 each) → the trip's runes (1 law, 1 water, 3 air: the renderer
+//   doesn't count the staff of air) and food → the Ardougne south bank (iron_zoo's haul bank) → every note the hub
+//   Diggers hand over (no load cap: user, "with a risk factor of 0 we should take them all") → Falador Teleport, only
+//   when webwalk renders the loaded leg at risk 0 → the Quartermaster's desk.
+// Every step is read from the inventory and position, never a module static (a reload broke two desks on 2026-11-20).
+
+/// the pickup: the Ardougne south bank, iron_zoo's haul bank (13 Diggers, ~170k ore)
+pub const PICKUP_BOOTH: (u16, i32, i32) = (2213, 2656, 3283);
+pub const PICKUP: (i32, i32) = (2656, 3284);
+/// ship while the Quartermaster holds fewer iron notes than this
+const IRON_WANT: u32 = 3000;
+/// the loaded leg's runes: Falador Teleport (magic_spells.dbrow: 1 law, 1 water, 3 air)
+const TRIP_RUNES: [(u16, u32); 3] = [(LAW, 1), (WATER, 1), (AIR, 3)];
+/// laws a courier carries (the rest wait in its bank: runes in small batches, user 2026-11-18)
+const LAWS_CARRIED: u32 = 3;
+/// leave the pickup once no note has come in for this long (the Diggers walk over from their rocks)
+const PICKUP_QUIET: Duration = Duration::from_secs(120);
+/// boat fares for the empty leg to the hub (Port Sarim → Karamja → Brimhaven → Ardougne, 30 each, with a margin)
+const FARE_COINS: u32 = 100;
+
+/// a hub Digger's banked iron, as it last saw its bank (fleet.rs reports it): who still has ore for the pickup
+static HUB_IRON: LazyLock<Mutex<HashMap<String, (u32, Instant)>>> = LazyLock::new(Default::default);
+pub fn report_hub_iron(name: &str, n: u32) { HUB_IRON.lock().unwrap().insert(name.to_string(), (n, Instant::now())); }
+fn hub_iron_total() -> u32 { HUB_IRON.lock().unwrap().values().map(|(n, _)| *n).sum() }
+/// the last note that came in at the pickup, per courier
+static PICKUP_LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// Steel → the courier collecting its laws (the Steel's side pauses for the trade when that courier is beside it)
+static LAW_FROM: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Default::default);
+/// a courier that fled while carrying notes: bank them before anything else (gate 4: the escape banks the load)
+static FLED_LOADED: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+pub fn pickup_desk() -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { level: 0, name: "iron_pickup", flow: crate::desk::Flow::ToOwner, at: PICKUP, radius: 6, timeout: Duration::from_secs(15), requeue: crate::desk::Requeue::IfHolding }
+}
+fn law_desk(at: (i32, i32)) -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { level: 0, name: "law_in", flow: crate::desk::Flow::ToOwner, at, radius: 8, timeout: Duration::from_secs(15), requeue: crate::desk::Requeue::Never }
+}
+/// the courier on the shipment: the first online Carrier by name (one at a time while it's proven)
+pub fn shipper(s: &Shared) -> Option<String> {
+    s.roster.iter().filter(|m| m.job == crate::army::Job::Carrier && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min()
+}
+/// is a courier collecting at the pickup right now (standing there)? For the hub Diggers' side (fleet.rs)
+pub fn collecting(s: &Shared) -> Option<String> {
+    let c = shipper(s)?;
+    let l = s.live.get(&c)?;
+    l.pos.filter(|(x, z, lv)| *lv == 0 && (x - PICKUP.0).abs().max((z - PICKUP.1).abs()) <= 4).map(|_| c)
+}
+fn at_pickup(w: &World) -> bool { w.pos().is_some_and(|p| p.2 == 0) && w.dist(PICKUP.0, PICKUP.1) <= 4 }
+fn qm_iron(sh: &Arc<Mutex<Shared>>) -> u32 { sh.lock().unwrap().fleet.stock[2] }
+/// the Ardougne hub's Diggers' load (ToOwner: everything noted they hold)
+pub fn pickup_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    s.live.get(partner).is_some_and(|l| l.inv.iter().any(|(o, _)| *o == crate::fleet::CERT_IRON)).then(|| vec![(crate::fleet::CERT_IRON, 0)])
+}
+pub fn law_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    s.live.get(partner).is_some_and(|l| l.inv.iter().any(|(o, _)| *o == LAW)).then(|| vec![(LAW, 0)])
+}
+/// The courier's desk duty this frame (fleet think, before the plan): the pickup desk at the hub bank, or the law desk
+/// beside the Steel it's collecting from. Some(spec) = run owner_tick with it and skip the plan.
+pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: bool) -> Option<crate::desk::DeskSpec> {
+    // notes coming in at the pickup keep the courier there (ship_plan: PICKUP_QUIET)
+    {
+        static SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+        let n = w.inv.count(crate::fleet::CERT_IRON);
+        let mut seen = SEEN.lock().unwrap();
+        if seen.insert(name.to_string(), n).is_some_and(|was| n > was) { notes_in(name); }
+    }
+    if at_pickup(w) && (window_recent || crate::desk::has_work(sh, &pickup_desk())) { return Some(pickup_desk()); }
+    let me = w.pos()?;
+    let steel = LAW_FROM.lock().unwrap().iter().find(|(_, (c, _))| c == name).map(|(s, _)| s.clone())?;
+    let sp = sh.lock().unwrap().live.get(&steel).and_then(|l| l.pos)?;
+    let near = sp.2 == me.2 && (sp.0 - me.0).abs().max((sp.1 - me.1).abs()) <= 6;
+    let spec = law_desk((me.0, me.1));
+    (near && (window_recent || crate::desk::has_work(sh, &spec))).then_some(spec)
+}
+pub fn heard_request(sh: &Arc<Mutex<Shared>>, w: &World, who: &str) {
+    crate::desk::heard_request(sh, &[&pickup_desk()], who, w.frames);
+    if let Some(p) = w.pos() { crate::desk::heard_request(sh, &[&law_desk((p.0, p.1))], who, w.frames); }
+}
+/// a note arrived at the pickup (fleet think sees the count rise)
+pub fn notes_in(name: &str) { PICKUP_LAST.lock().unwrap().insert(name.to_string(), Instant::now()); }
+
+/// The shipment step, ahead of training and Plague City. None: nothing to ship now (or not our turn).
+fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let notes = w.inv.count(crate::fleet::CERT_IRON);
+    // an escape with the load: bank it first, at the nearest bank (gate 4)
+    if notes > 0 && FLED_LOADED.lock().unwrap().contains(&m.name) {
+        note(m, w, "escape: banking the load", 0);
+        match crate::fleet::nearest_bank(rt, w)? {
+            Ok(b) => { FLED_LOADED.lock().unwrap().remove(&m.name); return Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::DepositAll(crate::fleet::CERT_IRON)], timeout: 60 }]); }
+            Err(trip) => return Some(trip),
+        }
+    }
+    let mine = shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str());
+    if notes == 0 && (!mine || qm_iron(sh) >= IRON_WANT) { return None; }
+    // the loaded leg: at the pickup, keep collecting while notes still come in; then teleport, only at risk 0
+    if notes > 0 {
+        if at_pickup(w) {
+            let last = *PICKUP_LAST.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
+            if last.elapsed() < PICKUP_QUIET && hub_iron_total() > 0 {
+                note(m, w, &format!("collecting at the Ardougne south bank ({notes} notes, {} still banked at the hub)", hub_iron_total()), 0);
+                return Some(vec![]);
+            }
+        }
+        let qm = crate::fleet::sites().qm();
+        if w.dist(qm.0, qm.1) <= 3 { note(m, w, &format!("handing {notes} iron notes to the Quartermaster"), 0); return Some(vec![]); }
+        let goal = Goal::near(0, qm.0, qm.1, 3);
+        return match crate::fleet::ww(w, &goal) {
+            Some(crate::webwalk::service::Lookup::Ready(r)) if r.risk == 0 => { note(m, w, &format!("to the Quartermaster with {notes} notes (risk 0)"), 0); Some(vec![Action::Travel(goal)]) }
+            // still rendering: wait for it (a Wait would count a failure: stand)
+            Some(crate::webwalk::service::Lookup::Pending) => Some(vec![]),
+            other => {
+                let why = match other { Some(crate::webwalk::service::Lookup::Ready(r)) => format!("risk {}", r.risk), Some(crate::webwalk::service::Lookup::Failed(e)) => e, _ => "no map data".into() };
+                note(m, w, &format!("holding {notes} notes: no risk-0 way to Falador ({why})"), 0);
+                // runes for the teleport missing (the cause of any risk): fetch them below; else stand at the bank
+                if TRIP_RUNES.iter().all(|(o, n)| w.inv.count(*o) >= *n) { return Some(vec![]); }
+                runes_plan(m, w, rt, sh).or(Some(vec![]))
+            }
+        };
+    }
+    // notes we banked on an escape: back out first
+    if w.bank_seen && w.bank.count(crate::fleet::CERT_IRON) > 0 {
+        note(m, w, "withdrawing the load banked on an escape", 0);
+        return match crate::fleet::nearest_bank(rt, w)? {
+            Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::Withdraw { obj: crate::fleet::CERT_IRON, got: crate::fleet::CERT_IRON, noted: false, min: 1 }], timeout: 60 }]),
+            Err(trip) => Some(trip),
+        };
+    }
+    if hub_iron_total() == 0 && !HUB_IRON.lock().unwrap().is_empty() { return None; } // the hub is dry (as last seen)
+    // ready for the trip: laws, the other runes, food, fares; then the pickup
+    if let Some(v) = runes_plan(m, w, rt, sh) { return Some(v); }
+    let food = survive::food_count(w);
+    if food < FOOD_CARRY { return shrimps(m, w, rt); }
+    if w.inv.count(COINS) < FARE_COINS && !at_pickup(w) { note(m, w, "coins for the boat fares", 0); return crate::fleet::want_coins(m, w, rt, sh, FARE_COINS * 2); }
+    if at_pickup(w) {
+        PICKUP_LAST.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
+        note(m, w, &format!("waiting at the Ardougne south bank for the hub Diggers ({} banked there)", hub_iron_total()), 0);
+        return Some(vec![]);
+    }
+    note(m, w, "to the Ardougne south bank (iron pickup)", 0);
+    PICKUP_LAST.lock().unwrap().remove(&m.name);
+    Some(vec![Action::Travel(Goal::near(0, PICKUP.0, PICKUP.1, 2))])
+}
+
+/// The trip's runes: laws (our bank, else a Steel's), water and air (a shop). None: we hold them all.
+fn runes_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let laws = w.inv.count(LAW);
+    // too many laws carried: the rest to the bank when we pass one (small batches)
+    if laws > LAWS_CARRIED {
+        if let Some(Ok(b)) = crate::fleet::nearest_bank(rt, w).filter(|r| r.is_ok()) {
+            note(m, w, "banking the spare laws", 0);
+            return Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::DepositAll(LAW), crate::exec::BankOp::WithdrawN { obj: LAW, n: LAWS_CARRIED }], timeout: 45 }]);
+        }
+    }
+    if laws == 0 {
+        if w.bank_seen && w.bank.count(LAW) > 0 {
+            note(m, w, "laws from our bank", 0);
+            return match crate::fleet::nearest_bank(rt, w)? {
+                Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::WithdrawN { obj: LAW, n: LAWS_CARRIED }], timeout: 45 }]),
+                Err(trip) => Some(trip),
+            };
+        }
+        return law_plan(m, w, sh);
+    }
+    LAW_FROM.lock().unwrap().retain(|_, (c, _)| c != &m.name);
+    // water and air: a small batch at a rune shop (Betty, Aubury: slots 1 and 2)
+    let short: Vec<(u16, u32)> = TRIP_RUNES.iter().filter(|(o, _)| *o != LAW).filter(|(o, n)| w.inv.count(*o) < *n).copied().collect();
+    if short.is_empty() { return None; }
+    if w.inv.count(COINS) < 200 { note(m, w, "coins for the trip's runes", 0); return crate::fleet::want_coins(m, w, rt, sh, 500); }
+    let shop = SHOPS.iter().min_by_key(|s| w.dist(s.at.0, s.at.1))?;
+    note(m, w, "buying the trip's water and air runes", 0);
+    let v = crate::fleet::go(rt, w, shop.at, &[], 3)?;
+    if !v.is_empty() { return Some(v); }
+    Some(short.iter().map(|(o, n)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, if *o == WATER { 1 } else { AIR_SLOT })),
+        until: Cond::Any(vec![Cond::AtLeast(*o, n * 5), Cond::Msg("The shop has run out of stock")]), timeout: 60 }).collect())
+}
+
+/// Laws from a Steel: the nearest online one holding some, out of the quest pockets; it pauses for our trade when we
+/// stand beside it (law_giver_tick). Travel follows it (it moves while questing).
+fn law_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let me = w.pos()?;
+    let pick = {
+        let s = sh.lock().unwrap();
+        let taken: Vec<String> = LAW_FROM.lock().unwrap().iter().filter(|(_, (c, _))| c != &m.name).map(|(st, _)| st.clone()).collect();
+        let mine = LAW_FROM.lock().unwrap().iter().find(|(_, (c, t))| c == &m.name && t.elapsed() < Duration::from_secs(600)).map(|(st, _)| st.clone());
+        // (on the surface: a Steel in a dungeon or a quest pocket can't be walked to)
+        let ok = |n: &str| s.live.get(n).is_some_and(|l| l.online && l.inv.iter().any(|(o, _)| *o == LAW) && l.pos.is_some_and(|(_, z, lv)| lv == 0 && z < 6400));
+        mine.filter(|n| ok(n)).or_else(|| s.roster.iter().filter(|x| x.job == crate::army::Job::Duelist && !x.retired && !taken.contains(&x.name) && ok(&x.name))
+            .min_by_key(|x| s.live.get(&x.name).and_then(|l| l.pos).map(|(x, z, _)| (x - me.0).abs().max((z - me.1).abs())).unwrap_or(i32::MAX)).map(|x| x.name.clone()))
+            .and_then(|n| s.live.get(&n).and_then(|l| l.pos).map(|p| (n, p)))
+    };
+    let Some((steel, (sx, sz, sl))) = pick else { note(m, w, "no Steel holds laws we can reach", 0); return None };
+    {
+        let mut lf = LAW_FROM.lock().unwrap();
+        lf.retain(|_, (c, _)| c != &m.name);
+        lf.insert(steel.clone(), (m.name.clone(), Instant::now()));
+    }
+    note(m, w, &format!("collecting laws from {steel}"), 0);
+    if sl == me.2 && (sx - me.0).abs().max((sz - me.1).abs()) <= 4 { return Some(vec![]); } // beside it: the desk runs in think
+    Some(vec![Action::Travel(Goal::near(sl, sx, sz, 2))])
+}
+
+/// A Steel's side (rcarmy, every frame): a courier collecting our laws stands beside us → pause and hand them over.
+pub fn law_giver_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut crate::desk::DeskCtl) {
+    let Some((courier, _)) = LAW_FROM.lock().unwrap().get(name).cloned() else { return };
+    let trading = crate::army::in_trade(w);
+    if !w.has(LAW) && !trading { LAW_FROM.lock().unwrap().remove(name); return; }
+    let cpos = sh.lock().unwrap().live.get(&courier).filter(|l| l.online).and_then(|l| l.pos);
+    let Some((cx, cz, cl)) = cpos else { return };
+    let near = w.pos().is_some_and(|(x, z, l)| l == cl && (x - cx).abs().max((z - cz).abs()) <= 6);
+    if !near && !trading { return; }
+    let near_window = trading || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    if !near_window && exec.busy() {
+        if !crate::supply::interruptible(exec) { return; }
+        exec.set(vec![]);
+    }
+    crate::desk::partner_tick(name, &courier, &law_desk((cx, cz)), &vec![(LAW, 0)], w, out, sh, ctl);
+}
+/// a Steel that a courier is collecting laws from holds still (rcarmy skips its plan while the courier is beside it)
+pub fn giving_laws(name: &str, sh: &Arc<Mutex<Shared>>, w: &World) -> bool {
+    let Some((courier, _)) = LAW_FROM.lock().unwrap().get(name).cloned() else { return false };
+    if !w.has(LAW) { return false; }
+    let cpos = sh.lock().unwrap().live.get(&courier).filter(|l| l.online).and_then(|l| l.pos);
+    cpos.zip(w.pos()).is_some_and(|((cx, cz, cl), (x, z, l))| l == cl && (x - cx).abs().max((z - cz).abs()) <= 6)
 }

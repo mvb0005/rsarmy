@@ -530,7 +530,7 @@ fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
 }
 
 /// A web-walk lookup for this bot (webwalk::service: cached, or rendering in the background). None: no map data.
-fn ww(w: &World, goal: &Goal) -> Option<Lookup> {
+pub(crate) fn ww(w: &World, goal: &Goal) -> Option<Lookup> {
     let svc = crate::webwalk::service::Service::get()?;
     let p = w.pos()?;
     Some(svc.lookup((p.2, p.0, p.1), goal, &crate::webwalk::graph::Caps::of(w), &crate::travel::avoid()))
@@ -615,7 +615,7 @@ fn bank_first(rt: &Routes, w: &World) -> Option<Vec<Action>> {
 
 /// Ok(booth): standing at a bank. Err(trip): the way to the nearest bank by path (one Travel to any of them). None: no
 /// bank is reachable.
-fn nearest_bank(rt: &Routes, w: &World) -> Option<Result<(u16, i32, i32), Vec<Action>>> {
+pub(crate) fn nearest_bank(rt: &Routes, w: &World) -> Option<Result<(u16, i32, i32), Vec<Action>>> {
     if let Some(b) = BANKS.iter().find(|b| at(w, (b.1, b.2), 3)) { return Some(Ok(*b)); }
     let goal = Goal::Any(BANKS.iter().map(|b| Goal::near(0, b.1, b.2, 3)).collect());
     match ww(w, &goal) {
@@ -877,6 +877,27 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a better pickaxe (user, 2026-11-17): mainland Diggers whose level allows one buy it from Nurmof
             if m.job == Job::Digger && w.pos().is_some_and(|p| p.0 >= 2970) {
                 if let Some(v) = pickaxe_trip(m, w, rt, rot, sh) { return v; }
+            }
+            // the Ardougne hub: report our banked iron; while a courier collects at our haul bank, hand it all over as notes
+            // (courier.rs shipments, user 2026-11-20)
+            if m.job == Job::Digger && site.hub.is_some() && site.haul_bank.is_some_and(|b| (b[0] as u16, b[1], b[2]) == crate::courier::PICKUP_BOOTH) {
+                if w.bank_seen { crate::courier::report_hub_iron(&m.name, w.bank.count(IRON) + w.inv.count(CERT_IRON)); }
+                let courier = { let s = sh.lock().unwrap(); crate::courier::collecting(&s) };
+                if courier.is_some() && (w.has(CERT_IRON) || (w.bank_seen && w.bank.count(IRON) > 0)) {
+                    let (px, pz) = crate::courier::PICKUP;
+                    if w.has(CERT_IRON) {
+                        let Some(v) = go(rt, w, (px, pz), &[], 3) else { return lost("the iron pickup") };
+                        return v; // at the pickup: think hands the notes over (at_desk)
+                    }
+                    let b = crate::courier::PICKUP_BOOTH;
+                    let Some(v) = go(rt, w, (b.1, b.2 + 1), &[], 3) else { return lost("the iron pickup") };
+                    if !v.is_empty() { return v; }
+                    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o) && *o != CERT_IRON).collect();
+                    kinds.sort(); kinds.dedup();
+                    let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
+                    ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 });
+                    return vec![Action::BankOps { booth: b, ops, timeout: 60 }];
+                }
             }
             // an iron Digger banks its own ore (cheaper than a Hauler picking dropped ore up one by one; user 2026-11-17)
             if m.job == Job::Digger && site.haul_bank.is_some() {
@@ -1254,7 +1275,7 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     let s = sites();
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
-        Job::Gatherer | Job::Hauler | Job::Digger => has_notes(w) || in_trade(w),
+        Job::Gatherer | Job::Hauler | Job::Digger | Job::Carrier => has_notes(w) || in_trade(w),
         Job::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w) && w.free_slots() >= KIT.len()) || in_trade(w)),
         _ => false,
     }
@@ -2034,6 +2055,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Cutler { crate::desk::heard_request(sh, &[&knife_desk()], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Carrier { crate::courier::heard_request(sh, w, who); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster {
             sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now()));
             crate::desk::heard_request(sh, &[&qm_iron_desk()], who, w.frames);
@@ -2261,6 +2283,16 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || (!w.has(KNIFE) && sh.lock().unwrap().fleet.knife_claims.contains_key(name)));
     if knife_partner && !exec.busy() { at_desk = true; }
     else if !window_recent && m.job == Job::Woodcutter && crate::desk::in_line(sh, &kdesk, name) { crate::desk::leave(sh, &kdesk, name); }
+    // couriers (courier.rs shipments): the iron pickup at the Ardougne south bank, or the law desk beside a Steel
+    let courier_desk = if m.job == Job::Carrier { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
+    if courier_desk.is_some() && !exec.busy() { at_desk = true; }
+    // a hub Digger holding its noted iron at the pickup while a courier collects there
+    let pickup = crate::courier::pickup_desk();
+    let collector = if m.job == Job::Digger && (w.has(CERT_IRON) || window_recent) && w.region() == Region::Surface && w.dist(pickup.at.0, pickup.at.1) <= 4 {
+        let s = sh.lock().unwrap(); crate::courier::collecting(&s)
+    } else { None };
+    if collector.is_some() && !exec.busy() { at_desk = true; }
+    else if !window_recent && m.job == Job::Digger && crate::desk::in_line(sh, &pickup, name) { crate::desk::leave(sh, &pickup, name); }
     let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
@@ -2333,6 +2365,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
     else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
+    else if let (Some(spec), true) = (&courier_desk, at_desk) {
+        if spec.name == "iron_pickup" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::pickup_load); }
+        else { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::law_load); }
+    }
+    else if let (Some(c), true) = (&collector, at_desk) { crate::desk::partner_tick(name, c, &pickup, &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
     else if knife_partner && at_desk {
         let c = cutler(&sh.lock().unwrap());
         if let Some(c) = c { crate::desk::partner_tick(name, &c, &kdesk, &vec![(KNIFE, 0)], w, out, sh, &mut ss.dctl); }
@@ -2348,7 +2385,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if m.job == Job::Cook && at_desk { cook_tick(name, w, out, sh, &mut ss.ft); }
     else if m.job == Job::Fisher && at_desk { fish_give_tick(name, w, out, sh, &mut ss.ft); }
-    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, matches!(m.job, Job::Gatherer | Job::Hauler | Job::Digger)); }
+    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, matches!(m.job, Job::Gatherer | Job::Hauler | Job::Digger | Job::Carrier)); }
     {
         let mut s = sh.lock().unwrap();
         let l = s.live.entry(name.into()).or_default();

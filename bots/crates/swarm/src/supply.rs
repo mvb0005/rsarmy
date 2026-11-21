@@ -155,7 +155,7 @@ pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains_key(name) 
 /// the delivery desk: wherever the Buyer stands
 fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..desk() } }
 /// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
-fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
+pub(crate) fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
 
 /// The orderer's think (session loop, every Steel): keep its order on the book (placed in combat mode; a questing Steel
 /// only keeps one it has), take a delivery, and wield the scimitar.
