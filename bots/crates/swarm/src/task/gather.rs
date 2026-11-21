@@ -131,7 +131,9 @@ fn pick_and_op(who: &str, w: &World, locs: &[Key], per: usize, st: &mut State, c
         else { up.sort_by_key(|l| w.dist(l.1, l.2)); *up[(st.seed + st.i) % up.len().min(3)] }
     });
     st.i += 1;
-    if w.dist(p.1, p.2) > SIGHT { return vec![Action::Travel(Goal::near(0, p.1, p.2, 1))]; }
+    // out of sight, or on another floor (the locs are all on level 0): web-walk beside it first. Four Varrock cutters
+    // stood upstairs by the knife desk clicking the trees below, 1,300+ timeouts each (2026-11-21)
+    if w.dist(p.1, p.2) > SIGHT || w.pos().is_some_and(|p| p.2 != 0) { return vec![Action::Travel(Goal::near(0, p.1, p.2, 1))]; }
     let free = w.free_slots();
     st.started = Some((p.0, w.frames, free)); st.last = Some(p);
     vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
@@ -246,6 +248,15 @@ mod tests {
     #[test]
     fn far_tree_travels() {
         let v = step(&trees(&[A]), "Ada", &bot((3250, 3250), 10), &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+    }
+
+    /// upstairs above the trees (the knife desk): travel down to one, never click it from the floor above
+    #[test]
+    fn other_floor_travels() {
+        let mut w = bot((3200, 3201), 10);
+        w.me.pos = Some((3200, 3201, 1));
+        let v = step(&trees(&[A]), "Ada", &w, &mut State::default(), &mut Claims::default());
         assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
     }
 
