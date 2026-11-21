@@ -41,6 +41,9 @@ drift).
     cold build is ~120 s.
   - Rollout: ~25 s, mostly the handover waiting for every session's quiet moment (up to ~15 s while trades finish).
   - `deploy` prints both.
+  - A "rollout" of ~250 s with a 1-2 s silent gap was the script, not the pod (fixed 2026-11-21): every build is tagged
+    :<sha> and :dev, the runtime may report either in `containerStatuses.image`, and the wait matched the name. It
+    matches the image ID now; `status` resolves the running sha the same way (a pod showing `dev` was that).
 - **Courier mode** (where miners take their notes) is set every second by the status writer. In the crafter's loop
   it defaulted to "no couriers" while he was offline, and sent ~60 miners to Edgeville.
 
