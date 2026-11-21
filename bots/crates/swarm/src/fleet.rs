@@ -136,7 +136,7 @@ pub struct Sites { #[serde(default)] pub smithy: Option<Smithy>, pub dbank: [i32
 impl Sites {
     pub fn site(&self, name: &str) -> Option<&Site> { self.sites.iter().find(|s| s.name == name) }
     pub fn qm(&self) -> (i32, i32) { (self.qm_spot[0], self.qm_spot[1]) }
-    fn booth(&self) -> (u16, i32, i32) { (self.fal_w_booth[0] as u16, self.fal_w_booth[1], self.fal_w_booth[2]) }
+    pub fn booth(&self) -> (u16, i32, i32) { (self.fal_w_booth[0] as u16, self.fal_w_booth[1], self.fal_w_booth[2]) }
 }
 
 static SITES: OnceLock<Sites> = OnceLock::new();

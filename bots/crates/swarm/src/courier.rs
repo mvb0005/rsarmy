@@ -507,77 +507,72 @@ pub fn heard_request(sh: &Arc<Mutex<Shared>>, w: &World, who: &str) {
 pub fn notes_in(name: &str) { PICKUP_LAST.lock().unwrap().insert(name.to_string(), Instant::now()); }
 
 /// The shipment step, ahead of training and Plague City. None: nothing to ship now (or not our turn).
+/// Bank to bank (user, 2026-11-21: "if we are travelling from one bank to another we can bank the valuables"): banks
+/// are per account and shared, so the notes go into the bank at the pickup and come out at the Falador west bank beside
+/// the Quartermaster. The courier never travels loaded: no load to lose, no teleport, no laws needed.
 fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let notes = w.inv.count(crate::fleet::CERT_IRON);
-    // an escape with the load: bank it first, at the nearest bank (gate 4)
-    if notes > 0 && FLED_LOADED.lock().unwrap().contains(&m.name) {
-        note(m, w, "escape: banking the load", 0);
-        if at_pickup(w) { FLED_LOADED.lock().unwrap().remove(&m.name); return Some(vec![Action::BankOps { booth: PICKUP_BOOTH, ops: vec![crate::exec::BankOp::DepositAll(crate::fleet::CERT_IRON)], timeout: 60 }]); }
-        match crate::fleet::nearest_bank(rt, w)? {
-            Ok(b) => { FLED_LOADED.lock().unwrap().remove(&m.name); return Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::DepositAll(crate::fleet::CERT_IRON)], timeout: 60 }]); }
-            Err(trip) => return Some(trip),
-        }
-    }
-    let mine = shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str());
-    if notes == 0 && (!mine || qm_iron(sh) >= IRON_WANT) { return None; }
-    // the loaded leg: at the pickup, keep collecting while notes still come in; then teleport, only at risk 0
+    use crate::exec::BankOp;
+    let cert = crate::fleet::CERT_IRON;
+    let notes = w.inv.count(cert);
+    let banked = if w.bank_seen { w.bank.count(cert) } else { 0 };
+    let qm = crate::fleet::sites().qm();
+    let qm_booth = crate::fleet::sites().booth();
+    let at_qm = w.pos().is_some_and(|p| p.2 == 0) && w.dist(qm.0, qm.1) <= 3;
+    FLED_LOADED.lock().unwrap().remove(&m.name);
+    // holding notes
     if notes > 0 {
+        // at the pickup: keep collecting while notes still come in, then into the bank here
         if at_pickup(w) {
             let last = *PICKUP_LAST.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
             if last.elapsed() < PICKUP_QUIET && hub_iron_total() > 0 {
                 note(m, w, &format!("collecting at the Ardougne south bank ({notes} notes, {} still banked at the hub)", hub_iron_total()), 0);
                 return Some(vec![]);
             }
+            note(m, w, &format!("banking {notes} collected notes at the pickup"), 0);
+            return Some(vec![Action::BankOps { booth: PICKUP_BOOTH, ops: vec![BankOp::DepositAll(cert)], timeout: 60 }]);
         }
-        let qm = crate::fleet::sites().qm();
-        if w.dist(qm.0, qm.1) <= 3 { note(m, w, &format!("handing {notes} iron notes to the Quartermaster"), 0); return Some(vec![]); }
-        let goal = Goal::near(0, qm.0, qm.1, 3);
-        return match crate::fleet::ww(w, &goal) {
-            Some(crate::webwalk::service::Lookup::Ready(r)) if r.risk == 0 => { note(m, w, &format!("to the Quartermaster with {notes} notes (risk 0)"), 0); Some(vec![Action::Travel(goal)]) }
-            // still rendering: wait for it (a Wait would count a failure: stand)
-            Some(crate::webwalk::service::Lookup::Pending) => Some(vec![]),
-            other => {
-                let why = match other { Some(crate::webwalk::service::Lookup::Ready(r)) => format!("risk {}", r.risk), Some(crate::webwalk::service::Lookup::Failed(e)) => e, _ => "no map data".into() };
-                note(m, w, &format!("holding {notes} notes: no risk-0 way to Falador ({why}); banking them"), 0);
-                // runes for the teleport missing (the cause of any risk): bank the load while we fetch them (bank what isn't
-                // needed now: user, 2026-11-20); with the runes and still no risk 0, stand at the bank with it
-                if TRIP_RUNES.iter().all(|(o, n)| w.inv.count(*o) >= *n) { return Some(vec![]); }
-                // at the pickup its own booth (the fleet's bank list is the eastern banks only: the first load crossed the
-                // sea to Falador east to be banked, a loaded leg without the risk check, 2026-11-21)
-                if at_pickup(w) { return Some(vec![Action::BankOps { booth: PICKUP_BOOTH, ops: vec![crate::exec::BankOp::DepositAll(crate::fleet::CERT_IRON)], timeout: 60 }]); }
-                match crate::fleet::nearest_bank(rt, w)? {
-                    Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::DepositAll(crate::fleet::CERT_IRON)], timeout: 60 }]),
-                    Err(trip) => Some(trip),
-                }
-            }
-        };
-    }
-    let banked_load = w.bank_seen && w.bank.count(crate::fleet::CERT_IRON) > 0;
-    if !banked_load && hub_iron_total() == 0 && !HUB_IRON.lock().unwrap().is_empty() { return None; } // the hub is dry (as last seen)
-    // ready for the trip: laws (none to be had: no trip), the other runes, food, fares; then the pickup
-    if w.inv.count(LAW) == 0 && !(w.bank_seen && w.bank.count(LAW) > 0) {
-        return law_plan(m, w, sh);
-    }
-    if let Some(v) = runes_plan(m, w, rt, sh) { return Some(v); }
-    let food = survive::food_count(w);
-    if food < FOOD_CARRY { return shrimps(m, w, rt); }
-    // a load we banked (no teleport runes then, or an escape): out again now that the trip can go
-    if banked_load {
-        note(m, w, &format!("withdrawing the banked load ({} notes)", w.bank.count(crate::fleet::CERT_IRON)), 0);
+        // at the Quartermaster: the desk takes them (fleet think: wants_desk)
+        if at_qm { note(m, w, &format!("handing {notes} iron notes to the Quartermaster"), 0); return Some(vec![]); }
+        // anywhere else (a reload or an escape mid-errand): into the nearest bank, never carried on a trip
+        note(m, w, &format!("banking {notes} notes before travelling"), 0);
         return match crate::fleet::nearest_bank(rt, w)? {
-            Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::Withdraw { obj: crate::fleet::CERT_IRON, got: crate::fleet::CERT_IRON, noted: false, min: 1 }], timeout: 60 }]),
-            Err(trip) => Some(trip),
+            Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(cert)], timeout: 60 }]),
+            Err(_) => Some(vec![]), // no bank in reach without travelling: stand (a hold, not a loaded trip)
         };
     }
-    if w.inv.count(COINS) < FARE_COINS && !at_pickup(w) { note(m, w, "coins for the boat fares", 0); return crate::fleet::want_coins(m, w, rt, sh, FARE_COINS * 2); }
+    // the delivery: notes in our bank and the Quartermaster wants iron → to its bank, out, hand over
+    if banked > 0 && qm_iron(sh) < IRON_WANT {
+        if w.pos().is_some_and(|p| p.2 == 0) && w.dist(qm_booth.1, qm_booth.2) <= 4 {
+            note(m, w, &format!("withdrawing {banked} notes at the Falador west bank"), 0);
+            return Some(vec![Action::BankOps { booth: qm_booth, ops: vec![BankOp::Withdraw { obj: cert, got: cert, noted: false, min: 1 }], timeout: 60 }]);
+        }
+        // Falador Teleport when we can (user: "much faster and more efficient"): its runes first, laws from the Steels;
+        // none to be had (no Steel holds laws) → the boats (runes_plan returns None)
+        if let Some(v) = runes_plan(m, w, rt, sh) { return Some(v); }
+        if let Some(v) = trip_ready(m, w, rt, sh) { return Some(v); }
+        note(m, w, &format!("to the Falador west bank ({banked} notes banked{})", if TRIP_RUNES.iter().all(|(o, n)| w.inv.count(*o) >= *n) { ", by teleport" } else { ", by boat: no laws" }), 0);
+        return Some(vec![Action::Travel(Goal::near(0, qm_booth.1, qm_booth.2 + 1, 2))]);
+    }
+    let mine = shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str());
+    if !mine || qm_iron(sh) >= IRON_WANT { return None; }
+    if hub_iron_total() == 0 && !HUB_IRON.lock().unwrap().is_empty() { return None; } // the hub is dry (as last seen)
+    // the collection: empty to the pickup
     if at_pickup(w) {
         PICKUP_LAST.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
         note(m, w, &format!("waiting at the Ardougne south bank for the hub Diggers ({} banked there)", hub_iron_total()), 0);
         return Some(vec![]);
     }
+    if let Some(v) = trip_ready(m, w, rt, sh) { return Some(v); }
     note(m, w, "to the Ardougne south bank (iron pickup)", 0);
     PICKUP_LAST.lock().unwrap().remove(&m.name);
     Some(vec![Action::Travel(Goal::near(0, PICKUP.0, PICKUP.1, 2))])
+}
+
+/// Before an empty leg: food, and the boat fares (Port Sarim ↔ Karamja ↔ Ardougne). None: ready.
+fn trip_ready(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    if survive::food_count(w) < FOOD_MIN { return shrimps(m, w, rt); }
+    if w.inv.count(COINS) < FARE_COINS { note(m, w, "coins for the boat fares", 0); return crate::fleet::want_coins(m, w, rt, sh, FARE_COINS * 2); }
+    None
 }
 
 /// The trip's runes: laws (our bank, else a Steel's), water and air (a shop). None: we hold them all.
