@@ -373,7 +373,9 @@ fn rebalance(s: &mut Shared) {
         // bronze smiths (user, 2026-11-17): online Diggers with coins (a hammer costs a few) and the best smithing
         if let Some(sm) = sites().smithy.as_ref() {
             while count(s, Job::Smith) < s.fleet.smiths && moves < 4 {
+                // never a hub Digger: their banks hold the hub's iron, which the couriers ship (user, 2026-11-20)
                 let best = s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online && l.inv.iter().any(|(o, n)| *o == COINS && *n >= 5)))
+                    .filter(|m| m.site.as_deref().and_then(|n| sites().site(n)).is_none_or(|x| x.hub.is_none()))
                     .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[5]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
                 let Some(n) = best else { break };
                 if let Some(mm) = member_mut(s, &n) { mm.job = Job::Smith; mm.site = Some(sm.mine.clone()); }
