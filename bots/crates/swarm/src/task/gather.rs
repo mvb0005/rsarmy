@@ -31,14 +31,19 @@ pub const HOME_FAILS: u32 = 3;
 pub const HOME_SKIP: Duration = Duration::from_secs(600);
 /// a claimed loc farther than this is out of sight: web-walk beside it first
 const SIGHT: i32 = 14;
+/// npcs are in view within this many tiles (a spot farther off is invisible)
+const VIEW: i32 = 14;
+/// how close to a spot's tile to walk (the tiles are in the water)
+const SPOT_ARRIVE: i32 = 4;
 /// at most this many nearest locs go to the claims table (a tier catalog holds thousands)
 const NEAREST: usize = 200;
 
 pub enum Source {
     /// trees, rocks: claimed, at most `per` bots on one; `home` gives this bot its own loc
     Locs { locs: Vec<Key>, per: usize, home: Option<Home> },
-    /// a fishing spot npc type: one op per inventory
-    Spot { ntype: u16 },
+    /// a fishing spot npc type: one op per inventory. `at`: every tile the spot can teleport to (content
+    /// fishing_movement enums, gen-fleet-sites.py `spots`); with none in view the bot walks to the next one
+    Spot { ntype: u16, at: Vec<(i32, i32)> },
 }
 
 /// this bot is worker `rank` of `count` on the source: it owns `locs[rank % len]`, and locs from `count` on are nobody's
@@ -89,9 +94,19 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
         };
     }
     match &g.source {
-        Source::Spot { ntype } => {
+        Source::Spot { ntype, at } => {
+            let Some((mx, mz, _)) = w.pos() else { return vec![] };
+            if !w.npcs.list.iter().any(|n| n.ntype == *ntype) {
+                // no spot in view: it moved. The nearest of its tiles we can't see from here, else any we don't stand by
+                let mut far: Vec<&(i32, i32)> = at.iter().filter(|p| w.dist(p.0, p.1) > VIEW).collect();
+                if far.is_empty() { far = at.iter().filter(|p| w.dist(p.0, p.1) > 3).collect(); }
+                far.sort_by_key(|p| w.dist(p.0, p.1));
+                return far.first().map(|p| vec![Action::Travel(Goal::near(0, p.0, p.1, SPOT_ARRIVE))]).unwrap_or_default();
+            }
             st.started = Some((*ntype, w.frames, w.free_slots()));
-            vec![Action::OpNpc { op: 1, ntype: *ntype, until: Cond::FreeAtMost(0), timeout: 600 }]
+            // ends with a full pack, or as soon as the spot leaves our view (it teleported: walk after it, don't wait out
+            // the timeout)
+            vec![Action::OpNpc { op: 1, ntype: *ntype, until: Cond::Any(vec![Cond::FreeAtMost(0), Cond::NpcGone(*ntype, mx, mz, VIEW)]), timeout: 600 }]
         }
         Source::Locs { locs: all, per, home } => {
             if all.is_empty() { return vec![]; }
@@ -216,9 +231,20 @@ mod tests {
     /// a fishing spot: one op per inventory, until full (a re-click ends the server's fishing loop)
     #[test]
     fn fishing_is_one_op_per_load() {
-        let g = Gather { task: "fish", source: Source::Spot { ntype: 316 }, full: Full::Drop { keep: vec![303], process: None } };
-        let v = step(&g, "Ada", &bot((3086, 3228), 27), &mut State::default(), &mut Claims::default());
-        assert!(matches!(v.as_slice(), [Action::OpNpc { op: 1, ntype: 316, until: Cond::FreeAtMost(0), .. }]), "{v:?}");
+        let g = Gather { task: "fish", source: Source::Spot { ntype: 316, at: vec![(3086, 3230)] }, full: Full::Drop { keep: vec![303], process: None } };
+        let mut w = bot((3086, 3228), 27);
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 7, ntype: 316, x: 3086, z: 3230, anim: 0, anim_n: 0, face: 0xffff });
+        let v = step(&g, "Ada", &w, &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::OpNpc { op: 1, ntype: 316, until: Cond::Any(c), .. }] if matches!(c[0], Cond::FreeAtMost(0))), "{v:?}");
+    }
+
+    /// the spot teleported out of view (Rimmington's runs 23 tiles south of where the fishers stood): walk to the nearest
+    /// of its tiles we can't see, never wait at the old one
+    #[test]
+    fn moved_spot_is_followed() {
+        let g = Gather { task: "fish", source: Source::Spot { ntype: 325, at: vec![(2986, 3177), (2990, 3169), (2996, 3155)] }, full: Full::Caller };
+        let v = step(&g, "Ada", &bot((2987, 3178), 20), &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::Travel(Goal::Near { x: 2996, z: 3155, .. })]), "{v:?}");
     }
 
     /// a full pack: process first if given, else drop down to keep; `Full::Caller` leaves it to the role

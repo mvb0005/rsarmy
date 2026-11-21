@@ -107,6 +107,8 @@ pub const KEEP: [u16; 12] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
 pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[serde(default)] pub locs: Vec<[i32; 3]>,
+    /// fishing: every tile the spot npc can teleport to (gen-fleet-sites.py, content fishing_movement enums)
+    #[serde(default)] pub spots: Vec<[i32; 2]>,
     #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize,
     /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
     #[serde(default)] pub skill: String, #[serde(default)] pub min: u8,
@@ -885,7 +887,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a full pack: a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
             let process = if m.job == Job::Woodcutter { fletch_action(w) } else { None };
             let source = match m.job {
-                Job::Fisher => Source::Spot { ntype: site.npc.unwrap_or(0) },
+                Job::Fisher => Source::Spot { ntype: site.npc.unwrap_or(0), at: site.spots.iter().map(|p| (p[0], p[1])).collect() },
                 _ => {
                     // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around")
                     let home = if m.job == Job::Digger { home_rank(&sh.lock().unwrap(), &site.name, &m.name).map(|(rank, count)| Home { rank, count }) } else { None };
@@ -898,7 +900,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
             if !site.spread {
                 let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
-                if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
+                // (a fisher following its spot stands up to ~25 tiles from the centre: don't walk it back)
+                if !v.is_empty() && w.dist(c.0, c.1) > if m.job == Job::Fisher { 25 } else { 12 } { return v; }
             }
             run_gather(&g, &m.name, w, rot, sh)
         }

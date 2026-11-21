@@ -209,9 +209,29 @@ for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
 cook_locs = [(ids['loc'][n], x, z) for n, cat in loc_cat.items() if cat in ('cooking_oven', 'cooking_fire') and n in ids['loc']
              for x, z in locs.get(ids['loc'][n], [])]
 ovens = {ids['loc'][n] for n, cat in loc_cat.items() if cat == 'cooking_oven' and n in ids['loc']}
+# where each fishing spot type can be: it teleports every 280-530 ticks to a random free coord of its
+# fishing_movement_enum (skill_fishing/scripts/fishing_movement.rs2). Rimmington's runs from 2986,3177 south to
+# 2996,3155, 23 tiles from where the fishers waited: out of view, so all 91 sat out exec's 600 s timeout (2026-11-21).
+# task::gather's Spot source walks these when no spot is in view.
+def spot_positions(nid):
+    name, fdir = id_name.get(nid), os.path.join(C, 'scripts/skill_fishing/configs')
+    enum, cur = None, None
+    for line in open(os.path.join(fdir, 'fishing.npc'), errors='ignore'):
+        m = re.match(r'^\[(\w+)\]', line)
+        if m: cur = m[1]; continue
+        if cur == name and line.startswith('param=fishing_movement_enum,'): enum = line.strip().split(',', 1)[1]
+    pts, cur = [], None
+    for line in open(os.path.join(fdir, 'fishing_movement.enum'), errors='ignore'):
+        m = re.match(r'^\[(\w+)\]', line)
+        if m: cur = m[1]; continue
+        v = re.match(r'^val=\d+,(\d+)_(\d+)_(\d+)_(\d+)_(\d+)', line)
+        if cur == enum and v:
+            lvl, mx, mz, lx, lz = map(int, v.groups())
+            if lvl == 0: pts.append([mx * 64 + lx, mz * 64 + lz])
+    return pts or [list(p[:2]) for p in npcs.get(nid, [])]
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
-    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1}
+    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1, 'spots': spot_positions(nid)}
     # a local tool shop and bank (retool there instead of Port Sarim: Gerrant stocks 5 nets, ~1 a minute)
     if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
     # cook the catch (fishing + cooking xp; the food is dropped, banking not needed for shrimp): the 2 nearest ranges /
