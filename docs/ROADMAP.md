@@ -65,6 +65,15 @@ before containerizing.
 - [ ] Evaluate a Rust world server if TS stays the limit. Decide in DECISIONS.md with numbers.
 - **Exit:** a stated target (e.g. 10k concurrent bots across worlds on this box) met, or a documented reason why not.
 
+## Track: bot toolkit (plan in `docs/TOOLKIT.md`)
+- [ ] Slice 1: `Gather` task + runner step contract (STEP lines); Woodcutter/Digger/Fisher moved onto it, old arm deleted; xp/h before/after.
+- [ ] Slice 2: item knowledge v1 (`bots/data/items.json`) + `Have` goals + `errand plan` CLI; fares/tools/knives/food trips collapsed.
+- [ ] Slice 3: one trade engine (army TradeCtl + fleet FTrade onto desk.rs).
+- [ ] Slice 4: recipes + `Process`/`Deliver` goals (smith, cook, fletch, QM/courier pipeline).
+- [ ] Slice 5: one supervisor (`swarm::runner`) + job specs (`jobs.json`).
+- [ ] Slice 6: `quest::Do` onto planner steps (with the quester's owner).
+- **Exit:** a new gather/craft/delivery job is a spec, not a file; every step logs predicted vs actual ticks.
+
 ## Track: fleet curriculum (parallel to phase 3; plan in `docs/CURRICULUM.md`)
 - [x] Skill and quest guides generated from content: `bots/tools/gen-guides.py` → `docs/guides/` (15 skills, 64 quest dirs incl. the bar-crawl miniquest, monsters).
 - [x] Run-energy analysis (`bots/tools/energy-sim.py`): Agility 50 makes loops ~7% faster, so no fleet-wide Agility focus.

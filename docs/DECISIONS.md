@@ -701,3 +701,15 @@ in-process bot agents, token logins and content scaled for density; Engine-TS ca
 protocol cap).
 **Reverse.** Not a reversal of anything; the TS fixes listed there (write batching, accept bot paths, incremental scans)
 remain open on their own merits.
+
+## 2026-11-21: The bot toolkit: planned tools instead of bespoke roles
+**Context.** The user: "everything seems kind of bespoke … build a suite of tools that our agents can use to build
+hardened bot networks … systems like our web walker, with many actions planned out." In the swarm, only web walking
+and `desk.rs` are tools. Getting an item is hand-written about 9 times (fares, tools, knives, bars, coins, runes, food,
+the Buyer), and gather and trade loops are copied per job. `exec::Action` and `quest::Do` overlap.
+**Decision.** `docs/TOOLKIT.md` has four layers: generated item knowledge, a goal planner (`swarm::errand`: Have,
+Deliver, Level, At → a Plan with per-step ticks and success deltas), one runner with one fallback ladder and `STEP`
+predicted-vs-actual lines, and roles as data. Every tool must meet the web walker's seven properties before roles
+depend on it. It ships in six slices, and each deletes the code it replaces (one system, not parallel ones). Slice 1 is `Gather` for the
+fleet's Woodcutter, Digger and Fisher.
+**Reverse.** Design only so far. Drop the doc and keep extending roles by hand.
