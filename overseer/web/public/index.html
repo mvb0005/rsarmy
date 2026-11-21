@@ -354,7 +354,12 @@
     const params0 = new URLSearchParams(location.search);
     const AUTO = [0, 1, 2, 3].map(i => ((params0.get('watch') ?? '').split(',')[i] ?? '').trim().slice(0, 12) || `#${i}`);
     const LOWMEM = /^\d+$/.test(params0.get('lowmem') ?? '') ? Number(params0.get('lowmem')) : 0;
-    const ENGINE = params0.get('engine') || `${location.protocol}//${location.hostname}:8888`;
+    // panes: our own client page (pane.html, served and proxied by this pod), which switches player in place. ?engine=
+    // (e.g. http://host:8888) uses the engine's own client instead, which reloads for every switch
+    const ENGINE = params0.get('engine');
+    const paneSrc = spec => ENGINE
+        ? `${ENGINE}/rs2.cgi?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}`
+        : `pane.html?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}`;
     const $ = id => document.getElementById(id);
     const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -384,7 +389,7 @@
 
     function paneHtml(spec, i, label) {
         return `<div class="pane" data-i="${i}">
-            <iframe src="${ENGINE}/rs2.cgi?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}" title="pane ${i + 1}" tabindex="-1"></iframe>
+            <iframe src="${paneSrc(spec)}" title="pane ${i + 1}" tabindex="-1"></iframe>
             <div class="shield"></div>
             <button class="back" title="back to the 4-pane grid (Esc works when the page, not the game, has focus)">grid</button>
             <div class="chip"><span class="key">${label}</span><span class="name">${esc(spec.startsWith('#') ? 'choosing…' : spec)}</span> <span class="meta"></span></div>
@@ -468,6 +473,18 @@
         clearTimeout(watchTimer);
         watchTimer = setTimeout(() => {
             if (mode === 'single' && norm(watching) === norm(name)) return;
+            // already watching one: switch that pane's client in place (webclient onSpectate message: no page reload,
+            // the cache stays loaded; only a new spectate login)
+            const f = !ENGINE && mode === 'single' ? grid.querySelector('.pane:not(.mappane) iframe') : null;
+            if (f?.contentWindow && name.length <= 12) {
+                watching = name;
+                f.contentWindow.postMessage({ rsarmySpectate: name }, location.origin);
+                const n = grid.querySelector('.pane .chip .name');
+                if (n) n.textContent = name;
+                saveUrl();
+                renderChips();
+                return;
+            }
             mode = 'single';
             watching = name;
             buildView();
