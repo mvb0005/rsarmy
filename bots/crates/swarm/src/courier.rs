@@ -450,6 +450,9 @@ fn hub_iron_total() -> u32 { HUB_IRON.lock().unwrap().values().map(|(n, _)| *n).
 static PICKUP_LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// Steel → the courier collecting its laws (the Steel's side pauses for the trade when that courier is beside it)
 static LAW_FROM: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Default::default);
+/// a Steel's laws, carried + banked, as it last saw its bank (law_giver_tick reports): the Steels keep their 8 laws
+/// (Monk's Friend) banked, so their inventories show none
+static STEEL_LAWS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 /// a courier that fled while carrying notes: bank them before anything else (gate 4: the escape banks the load)
 static FLED_LOADED: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
 
@@ -534,26 +537,34 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
             Some(crate::webwalk::service::Lookup::Pending) => Some(vec![]),
             other => {
                 let why = match other { Some(crate::webwalk::service::Lookup::Ready(r)) => format!("risk {}", r.risk), Some(crate::webwalk::service::Lookup::Failed(e)) => e, _ => "no map data".into() };
-                note(m, w, &format!("holding {notes} notes: no risk-0 way to Falador ({why})"), 0);
-                // runes for the teleport missing (the cause of any risk): fetch them below; else stand at the bank
+                note(m, w, &format!("holding {notes} notes: no risk-0 way to Falador ({why}); banking them"), 0);
+                // runes for the teleport missing (the cause of any risk): bank the load while we fetch them (bank what isn't
+                // needed now: user, 2026-11-20); with the runes and still no risk 0, stand at the bank with it
                 if TRIP_RUNES.iter().all(|(o, n)| w.inv.count(*o) >= *n) { return Some(vec![]); }
-                runes_plan(m, w, rt, sh).or(Some(vec![]))
+                match crate::fleet::nearest_bank(rt, w)? {
+                    Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::DepositAll(crate::fleet::CERT_IRON)], timeout: 60 }]),
+                    Err(trip) => Some(trip),
+                }
             }
         };
     }
-    // notes we banked on an escape: back out first
-    if w.bank_seen && w.bank.count(crate::fleet::CERT_IRON) > 0 {
-        note(m, w, "withdrawing the load banked on an escape", 0);
+    let banked_load = w.bank_seen && w.bank.count(crate::fleet::CERT_IRON) > 0;
+    if !banked_load && hub_iron_total() == 0 && !HUB_IRON.lock().unwrap().is_empty() { return None; } // the hub is dry (as last seen)
+    // ready for the trip: laws (none to be had: no trip), the other runes, food, fares; then the pickup
+    if w.inv.count(LAW) == 0 && !(w.bank_seen && w.bank.count(LAW) > 0) {
+        return law_plan(m, w, sh);
+    }
+    if let Some(v) = runes_plan(m, w, rt, sh) { return Some(v); }
+    let food = survive::food_count(w);
+    if food < FOOD_CARRY { return shrimps(m, w, rt); }
+    // a load we banked (no teleport runes then, or an escape): out again now that the trip can go
+    if banked_load {
+        note(m, w, &format!("withdrawing the banked load ({} notes)", w.bank.count(crate::fleet::CERT_IRON)), 0);
         return match crate::fleet::nearest_bank(rt, w)? {
             Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::Withdraw { obj: crate::fleet::CERT_IRON, got: crate::fleet::CERT_IRON, noted: false, min: 1 }], timeout: 60 }]),
             Err(trip) => Some(trip),
         };
     }
-    if hub_iron_total() == 0 && !HUB_IRON.lock().unwrap().is_empty() { return None; } // the hub is dry (as last seen)
-    // ready for the trip: laws, the other runes, food, fares; then the pickup
-    if let Some(v) = runes_plan(m, w, rt, sh) { return Some(v); }
-    let food = survive::food_count(w);
-    if food < FOOD_CARRY { return shrimps(m, w, rt); }
     if w.inv.count(COINS) < FARE_COINS && !at_pickup(w) { note(m, w, "coins for the boat fares", 0); return crate::fleet::want_coins(m, w, rt, sh, FARE_COINS * 2); }
     if at_pickup(w) {
         PICKUP_LAST.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
@@ -607,7 +618,8 @@ fn law_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action
         let taken: Vec<String> = LAW_FROM.lock().unwrap().iter().filter(|(_, (c, _))| c != &m.name).map(|(st, _)| st.clone()).collect();
         let mine = LAW_FROM.lock().unwrap().iter().find(|(_, (c, t))| c == &m.name && t.elapsed() < Duration::from_secs(600)).map(|(st, _)| st.clone());
         // (on the surface: a Steel in a dungeon or a quest pocket can't be walked to)
-        let ok = |n: &str| s.live.get(n).is_some_and(|l| l.online && l.inv.iter().any(|(o, _)| *o == LAW) && l.pos.is_some_and(|(_, z, lv)| lv == 0 && z < 6400));
+        let laws = STEEL_LAWS.lock().unwrap().clone();
+        let ok = |n: &str| s.live.get(n).is_some_and(|l| l.online && (l.inv.iter().any(|(o, _)| *o == LAW) || laws.get(n).is_some_and(|k| *k > 0)) && l.pos.is_some_and(|(_, z, lv)| lv == 0 && z < 6400));
         mine.filter(|n| ok(n)).or_else(|| s.roster.iter().filter(|x| x.job == crate::army::Job::Duelist && !x.retired && !taken.contains(&x.name) && ok(&x.name))
             .min_by_key(|x| s.live.get(&x.name).and_then(|l| l.pos).map(|(x, z, _)| (x - me.0).abs().max((z - me.1).abs())).unwrap_or(i32::MAX)).map(|x| x.name.clone()))
             .and_then(|n| s.live.get(&n).and_then(|l| l.pos).map(|p| (n, p)))
@@ -625,8 +637,21 @@ fn law_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action
 
 /// A Steel's side (rcarmy, every frame): a courier collecting our laws stands beside us → pause and hand them over.
 pub fn law_giver_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut crate::desk::DeskCtl) {
+    if w.bank_seen { STEEL_LAWS.lock().unwrap().insert(name.to_string(), w.bank.count(LAW) + w.inv.count(LAW)); }
     let Some((courier, _)) = LAW_FROM.lock().unwrap().get(name).cloned() else { return };
     let trading = crate::army::in_trade(w);
+    // our laws are banked: fetch them at the nearest bank between steps (an interruptible step only), then wait
+    if !w.has(LAW) && !trading && w.bank_seen && w.bank.count(LAW) > 0 && w.pos().is_some_and(|p| p.2 == 0 && p.1 < 6400) {
+        if exec.label().starts_with("bank") { return; }
+        if exec.busy() && !crate::supply::interruptible(exec) { return; }
+        let rt = exec.routes.clone();
+        match crate::fleet::nearest_bank(&rt, w) {
+            Some(Ok(b)) => exec.set(vec![Action::BankOps { booth: b, ops: vec![crate::exec::BankOp::WithdrawN { obj: LAW, n: w.bank.count(LAW) }], timeout: 45 }]),
+            Some(Err(trip)) => if !exec.traveling() { exec.set(trip) },
+            None => {}
+        }
+        return;
+    }
     if !w.has(LAW) && !trading { LAW_FROM.lock().unwrap().remove(name); return; }
     let cpos = sh.lock().unwrap().live.get(&courier).filter(|l| l.online).and_then(|l| l.pos);
     let Some((cx, cz, cl)) = cpos else { return };
@@ -642,7 +667,8 @@ pub fn law_giver_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh:
 /// a Steel that a courier is collecting laws from holds still (rcarmy skips its plan while the courier is beside it)
 pub fn giving_laws(name: &str, sh: &Arc<Mutex<Shared>>, w: &World) -> bool {
     let Some((courier, _)) = LAW_FROM.lock().unwrap().get(name).cloned() else { return false };
-    if !w.has(LAW) { return false; }
+    // fetching them from the bank (law_giver_tick runs the trip): the plan waits too
+    if !w.has(LAW) { return w.bank_seen && w.bank.count(LAW) > 0; }
     let cpos = sh.lock().unwrap().live.get(&courier).filter(|l| l.online).and_then(|l| l.pos);
     cpos.zip(w.pos()).is_some_and(|((cx, cz, cl), (x, z, l))| l == cl && (x - cx).abs().max((z - cz).abs()) <= 6)
 }
