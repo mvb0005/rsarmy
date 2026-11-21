@@ -1786,15 +1786,17 @@ fn smelter_needs_ore(w: &World) -> bool {
 /// bars. With SMITH_AT bars banked (or nothing left to smelt), smith them at the Varrock west anvils: "Make 10" of
 /// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
 fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let mut keep = vec![HAMMER, COINS, IRON, IRON_BAR, CERT_IRON]; keep.extend(PICKAXES);
     let (ore, bars, notes) = (w.inv.count(IRON), w.inv.count(IRON_BAR), w.inv.count(CERT_IRON));
     let (_, _, _, per) = iron_product(w.level(STAT_SMITHING));
     let bank_bars = if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 };
     let bank_ore = if w.bank_seen { w.bank.count(IRON) } else { 1 };
     let qm_notes = sh.lock().unwrap().fleet.stock[2];
-    // deposit whatever isn't ours to keep (smithed products, gems, event junk), at whichever bank we're using
-    let junk_ops = |also: &[u16]| -> Vec<BankOp> {
-        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) || also.contains(o)).collect();
+    // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
+    // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
+    // three spare pickaxes left Vera Hewer 15 ore a trip), a smith at the anvils its hammer and bars. Everything else
+    // (products, coins, pickaxes, gems, event junk) goes in the bank, and the hammer comes back out at Varrock.
+    let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
     };
     // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
@@ -1805,13 +1807,14 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let smithing = ore == 0 && notes == 0 && ((at_var && (bars >= per || bank_bars >= per)) || all_bars >= SMITH_AT
         || (bank_ore == 0 && qm_notes < 28 && all_bars >= per));
     if smithing {
-        if !w.has(HAMMER) {
+        // a hammer only when none is held or banked (it waits in the bank while we smelt)
+        if !w.has(HAMMER) && w.bank_seen && w.bank.count(HAMMER) == 0 {
             if let Some(v) = want_coins(m, w, rt, sh, 30) { return Some(v); }
             let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
             if !v.is_empty() { return Some(v); }
             return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell: vec![], buy: Some((HAMMER, 6)), until: Cond::Has(HAMMER), timeout: 60 }]);
         }
-        if bars >= per {
+        if bars >= per && w.has(HAMMER) {
             let sm = sites().smithy.as_ref()?;
             let [aid, ax, az] = smith_anvil(&sh.lock().unwrap(), sm, &m.name);
             let v = go(rt, w, (ax, az), &[], 3)?;
@@ -1828,7 +1831,8 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         // reach ("no path … to 0,3186,3437~3", Una Wright 2026-11-17)
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[]);
+        let mut ops = junk_ops(&[HAMMER, IRON_BAR]);
+        ops.push(BankOp::WithdrawOne(HAMMER));
         ops.push(BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: per });
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
@@ -1839,11 +1843,11 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         if !v.is_empty() { return Some(v); }
         return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: IRON, until: Cond::CountBelow(IRON, ore), timeout: 20 }]);
     }
-    // bank: bars and notes in, ore out (notes un-note on deposit)
-    if bars > 0 || notes > 0 || !w.bank_seen || bank_ore > 0 || w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) {
+    // bank: everything but ore in (bars, notes, which un-note on deposit, the hammer, coins, pickaxes), ore out
+    if bars > 0 || notes > 0 || !w.bank_seen || bank_ore > 0 || w.inv.slots.iter().flatten().any(|(o, _)| *o != IRON) {
         let v = to_qm(rt, w)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[IRON_BAR, CERT_IRON]);
+        let mut ops = junk_ops(&[IRON]);
         ops.push(BankOp::Withdraw { obj: IRON, got: IRON, noted: false, min: 1 });
         return Some(vec![Action::BankOps { booth: sites().booth(), ops, timeout: 60 }]);
     }
