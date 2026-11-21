@@ -67,6 +67,7 @@ before containerizing.
 
 ## Track: bot toolkit (plan in `docs/TOOLKIT.md`)
 - [ ] Slice 1: `Gather` task + runner step contract (STEP lines); Woodcutter/Digger/Fisher moved onto it, old arm deleted; xp/h before/after.
+  - 2026-11-21: `task::gather` live for Woodcutter/Digger/Fisher/Gatherer/Smith; typed `exec::Fail`; YIELD lines; `xph.py`. Open: RC miners onto it, the generic STEP predicted-vs-actual line (needs slice 2's yields), the YIELD fish undercount.
 - [ ] Slice 2: item knowledge v1 (`bots/data/items.json`) + `Have` goals + `errand plan` CLI; fares/tools/knives/food trips collapsed.
 - [ ] Slice 3: one trade engine (army TradeCtl + fleet FTrade onto desk.rs).
 - [ ] Slice 4: recipes + `Process`/`Deliver` goals (smith, cook, fletch, QM/courier pipeline).

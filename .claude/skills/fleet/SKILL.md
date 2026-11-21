@@ -123,6 +123,16 @@ rcarmy appends `.tui/metrics/{events,snap}-YYYYMMDD.jsonl`, and `scripts/q` inge
 `sites`, `jobs`, `idle`, `deaths`, `events`, `runelord`, `bot "<name>"`; anything else through `scripts/q sql "..."`
 (tables snap/main/events/sites, view `rate` for per-bot deltas). Answer "is X working?" with a query, not by eye.
 
+## Gathering runs on `task::gather` (docs/TOOLKIT.md slice 1, 2026-11-21)
+Woodcutters, Diggers, Fishers, Gatherers and Smiths' mining all run one loop, `bots/crates/swarm/src/task/gather.rs`:
+claims, home rocks, refusals, fleet-wide unreachable marks (in `claims.rs`), a full pack, fishing spots that move. A
+fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec failures are typed (`exec::Fail`:
+`f.loc()`, `f.kind`), so match the failed action and never parse `why`.
+- Yields: `YIELD <task> <src>: n · items · p50/p90 ticks per item · items/h per bot`, once a minute per source.
+- xp/h by job and site: `bots/tools/xph.py --secs 240` (two status samples of swarm + swarm-wood). Use it for every
+  before/after claim, and keep windows ≥ 4 min: a 150 s window caught iron Diggers mid bank-trip and fishers mid
+  spot-move.
+
 ## Verify
 `"fleet"` in `scripts/swarm.sh state` shows `kits_given` and `doric_done` rising; the log has `desk: kit → <name>` and
 `<name>: Doric's Quest done → Woodcutter at wc_…`. Quote tick time with fleet numbers (`scripts/ticks.sh 100`).

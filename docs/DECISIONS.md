@@ -713,3 +713,41 @@ predicted-vs-actual lines, and roles as data. Every tool must meet the web walke
 depend on it. It ships in six slices, and each deletes the code it replaces (one system, not parallel ones). Slice 1 is `Gather` for the
 fleet's Woodcutter, Digger and Fisher.
 **Reverse.** Design only so far. Drop the doc and keep extending roles by hand.
+
+## 2026-11-21: Toolkit slice 1 shipped: one gather loop, typed exec failures, measured yields
+**Context.** `docs/TOOLKIT.md` slice 1. The user: "don't worry too much about backwards compatibility."
+**Decision.**
+- `task::gather` (step + on_fail / on_refused / on_done) replaces fleet.rs's gather_op, failed_loc, resource_loc, the
+  Woodcutter/Digger/Fisher tail, and the home-rock bookkeeping in think. Gatherers and Smiths use it too.
+- Fleet-wide unreachable marks moved into `claims.rs`.
+- `exec::Status::Failed` carries `Fail { why, kind, action }`; `why` is byte-identical, so triage.py still clusters.
+- `YIELD` lines per source per minute, and `bots/tools/xph.py` for xp/h by job and site.
+- The RC miners stay on army.rs's mine_plan, and the fetch legs (fares, retool, knives, pickaxes) stay in the arm: slices 2 and 4.
+
+**Two bugs the shared loop fixed for every gather job:**
+- *Fishers lost their spot.* Rimmington's spot teleports every 280–530 ticks over 8 tiles (content
+  `fishing_movement_rimmington_enum`). From the centre, the south tiles are 23 tiles away, out of view. At 15:35 all
+  91 fishers stood still, 0 of 91 gaining xp in 30 s, waiting out op_npc's 600 s timeout. This was the old triage
+  cluster "op1 npc 325: timed out (visible npcs N)".
+  - Fix: gen-fleet-sites.py exports each site's `spots`. The Spot source walks to the nearest unseen tile, and a load
+    ends when the spot leaves view.
+  - Afterwards: 92 of 93 gaining, and 69 follow trips to 2996,3159 in 6 min.
+- *Cutters upstairs.* Four Varrock woodcutters stood upstairs by the knife desk, clicking the trees below, with
+  1,300+ timeouts each. Any bot off level 0 now travels down first.
+
+**Result, live (xph.py, median per bot):**
+
+| job | bots | before, 150 s | after, 300 s | zero-xp bots |
+|---|---|---|---|---|
+| Woodcutter | 103 | 9,682 | 9,286 | 4 → 0 |
+| Digger | 45 | 7,531 | 7,129 | 1 → 0 |
+| Fisher | 91 | 11,236 | 9,106 | 1 → 0 |
+
+The fishers' "before" window happened to have the spot in view. Their after-window includes a spot move, which the
+old code would have spent at 0. Woodcutter and Digger medians are within window noise: iron bank trips swing 150 s
+windows by 2–5k.
+
+Not measured: tick time. The YIELD fish counts undercount, because a fish-desk hand-off replaces the op before its
+Done, so roughly 1 load per minute is recorded against ~29 desk trades.
+
+**Reverse.** Revert the branch merge. Fail derefs to the old text.

@@ -1,8 +1,7 @@
 # The bot toolkit: planned tools instead of bespoke roles
 
-Status: **design, 2026-11-21** (user: "everything seems kind of bespoke … build a suite of tools that our agents can
-use to build hardened bot networks … systems like our web walker, with many actions planned out"). Nothing here is
-built yet. The slices at the end are the plan. ADR: `docs/DECISIONS.md` 2026-11-21 "The bot toolkit".
+Status: **slice 1 live (2026-11-21, ADR "Toolkit slice 1 shipped"); slices 2–6 design** (user: "everything seems kind of bespoke … build a suite of tools that our agents can
+use to build hardened bot networks … systems like our web walker, with many actions planned out"). The slices at the end are the plan. ADR: `docs/DECISIONS.md` 2026-11-21 "The bot toolkit".
 
 ## Why: what the code looks like today
 `bots/crates/swarm` is ~26k lines. Two things in it are already tools: **web walking** (`webwalk/`, `travel.rs`,
