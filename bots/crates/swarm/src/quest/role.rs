@@ -116,10 +116,14 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
         return None;
     }
     let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(q)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
-    let Some((id, label, d)) = ORDER.iter().filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
+    // a guest trains only for its own quest: Mira Tanner (a courier, Plague City given up at a sold-out shop) went to
+    // collect The Knight's Sword's iron bars from the fleet's keeper (2026-11-20)
+    let only = guest_of(name);
+    let mine = |q: &&&str| only.is_none_or(|g| g == **q);
+    let Some((id, label, d)) = ORDER.iter().filter(mine).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
         if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
         // trained as far as the Steel can: what's left comes from the fleet (iron bars)
-        if let Some(v) = bar_trip(name, w) {
+        if let Some(v) = bar_trip(name, w, only) {
             if bar_ask(name).is_some() && b.seen != "collecting iron bars at the bar desk" {
                 log(format!("{name}: QUEST iron bars from the fleet's keeper (holding {})", w.inv.count(crate::fleet::IRON_BAR)));
                 b.seen = "collecting iron bars at the bar desk".into();
@@ -259,8 +263,8 @@ pub fn bar_ask(name: &str) -> Option<u32> { BAR_ASK.lock().unwrap().get(name).ma
 pub fn bars_done(name: &str) { BAR_ASK.lock().unwrap().remove(name); }
 /// A step toward the bars the quest's requirements still lack (quest::wants): to the bar desk and wait there; None when
 /// nothing is wanted, or the last wait ran out within BAR_RETRY.
-fn bar_trip(name: &str, w: &World) -> Option<Vec<Action>> {
-    let Some((obj, n)) = ORDER.iter().find_map(|q| super::wants(q, w)) else { bars_done(name); return None };
+fn bar_trip(name: &str, w: &World, only: Option<&'static str>) -> Option<Vec<Action>> {
+    let Some((obj, n)) = ORDER.iter().filter(|q| only.is_none_or(|g| g == **q)).find_map(|q| super::wants(q, w)) else { bars_done(name); return None };
     if obj != crate::fleet::IRON_BAR { return None; }
     if BAR_REFUSED.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < BAR_RETRY) { return None; }
     let target = w.inv.count(obj) + n;

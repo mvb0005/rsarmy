@@ -422,6 +422,12 @@ pub fn note_failure(why: &str) {
 }
 /// this shop ran out within SHOP_OUT_FOR (restocks are slow: skip it meanwhile)
 pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < SHOP_OUT_FOR) }
+/// A shop restocks one of each item every INV_STOCKRATE ticks (100 ticks = 60 s, engine World.ts, aligned to the world
+/// tick): one sold out within this long is waited out at the counter, not re-bought into the repeat guard. Wydin keeps 1
+/// chocolate bar; with Tia Turner buying it first, Mira Tanner tried 6 times in seconds and gave Plague City up (2026-11-20)
+pub const RESTOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(62);
+/// this shop ran out within RESTOCK_WAIT: wait for the restock
+pub fn restocking(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < RESTOCK_WAIT) }
 
 /// tests that read or write SHOP_OUT (Bob's stock) hold this: marking Bob empty raced squire's
 /// steel_trains_toward_the_quest, which then saw "Cooking" instead of the pickaxe buy (1 run in 5)
@@ -898,6 +904,8 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // 4 STUCKs, 2026-11-19). Room first (banks other quests' items, junk)
             if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
+            // at the counter of a shop that just sold out: wait for the restock (Plan::Wait is outside the repeat guard)
+            if v.is_empty() && restocking(npc) { return Plan::Wait; }
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
             Plan::Act(v)
         }
@@ -1010,6 +1018,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if let Some(p) = coins_for(run, w, rt, title, obj, n.saturating_sub(w.inv.count(obj))) { return p; }
             if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
+            if v.is_empty() && restocking(npc) { return Plan::Wait; }
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::AtLeast(obj, n), timeout: 90 });
             Plan::Act(v)
         }
@@ -1379,6 +1388,24 @@ mod tests {
         w.bank.slots = vec![None; 8];
         let mut run = Run::new(&Q);
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins));
+    }
+
+    #[test]
+    fn a_sold_out_shop_is_waited_out_at_the_counter() {
+        // Mira Tanner at Wydin's: 6 × "out of stock" in seconds, then the repeat guard gave Plague City up (2026-11-20)
+        static Q: Quest = Quest { id: "cook", step: |_, _| Do::Buy { npc: 557, at: (0, 3014, 3204), obj: 1973, slot: 7 } };
+        let mut w = World::default();
+        w.if_colours.insert(db().unwrap().quests["cook"].com, RED);
+        w.me.pos = Some((3014, 3204, 0));
+        w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((crate::ids::COINS, 300));
+        let mut run = Run::new(&Q);
+        run.teleport = true;
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "in stock: shop");
+        note_failure("shop at npc 557: out of stock");
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Wait), "just sold out: wait for the restock");
+        SHOP_OUT.lock().unwrap().insert(557, std::time::Instant::now() - RESTOCK_WAIT);
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "restocked: shop again");
     }
 
     #[test]
