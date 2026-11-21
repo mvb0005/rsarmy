@@ -99,6 +99,8 @@ pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPE
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
+/// what the Quartermaster trades: the three note stacks (kits out, gatherers' and Diggers' notes in, iron to the smelters)
+const QM_TRADES: [u16; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON];
 pub const KEEP: [u16; 12] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT];
 
 // ---------------------------------------------------------------- sites
@@ -704,7 +706,22 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         vec![]
     };
     match m.job {
-        Job::Quartermaster => to_qm(rt, w).unwrap_or_else(|| lost("the desk")),
+        Job::Quartermaster => {
+            let Some(v) = to_qm(rt, w) else { return lost("the desk") };
+            if !v.is_empty() { return v; }
+            // bank everything that isn't one of its trades (user, 2026-11-20): its pack sat full, 28/28, of random-event
+            // gifts, runes, fish and tools next to the three note stacks it trades. Only between partners: never with a
+            // window open or a partner picked (the desks run in think)
+            // (two locks of Shared in one expression deadlock: one at a time)
+            let legacy_free = sh.lock().unwrap().fleet.desk.current.is_none();
+            let idle = legacy_free && crate::desk::current(sh, &qm_iron_desk()).is_none() && !in_trade(w);
+            if idle && w.inv.slots.iter().flatten().any(|(o, _)| !QM_TRADES.contains(o)) {
+                let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !QM_TRADES.contains(o)).collect();
+                junk.sort(); junk.dedup();
+                return vec![Action::BankOps { booth: sites().booth(), ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
+            }
+            vec![]
+        }
         Job::Quester => {
             let doric = (s.doric[0], s.doric[1]);
             if has_kit_ores(w) {
