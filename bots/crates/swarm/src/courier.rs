@@ -115,6 +115,9 @@ pub const RUNE_BATCH: u32 = 100;
 /// food pieces to carry, and the least to cast with
 const FOOD_CARRY: u32 = 5;
 const FOOD_MIN: u32 = 3;
+/// food carried into Plague City at least (more when the stage asks: survive::need, 12 at the cure's snape grass), so the
+/// quest role's own supply never fights cows for more
+const QUEST_FOOD: u32 = 8;
 /// out of food at this hp or less: off to the nearest bank (the escape plan)
 const FLEE_HP: u8 = 4;
 /// Magic the couriers train to: Ardougne Teleport (51, with Plague City done: user, 2026-11-20); Falador Teleport (37)
@@ -213,6 +216,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
     // right after a login the stats haven't arrived (levels read 1): hold, or the escape below fires on hp 1 (Tia
     // Turner, 2026-11-18). A real account never has 0 hitpoints xp (hp 10 = 1,154 xp)
     if w.xp(STAT_HP) == 0 { return Some(vec![Action::Wait { until: Cond::HpAtLeast(2), timeout: 10 }]); }
+    // the Buyer is here with our scimitar (supply.rs, ordered by fighter_tick): stand for the trade
+    if crate::supply::hold_for_pickup(&m.name, w) { return Some(vec![]); }
     let food = survive::food_count(w);
     // the escape plan: out of food and low → the nearest bank, rest there (1 hp a minute) until fed or healed
     if food == 0 && w.level(STAT_HP) <= FLEE_HP {
@@ -226,6 +231,17 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
     if w.level(STAT_MAGIC) >= MAGIC_GOAL {
         if let Some(done) = quest_done(w, ARDY_QUEST) {
             if !done {
+                // food first, from the cooks (free, no fighting): with none in the bank the quest role's own supply
+                // fights cows for beef, and with only the staff to hit them Wren died 3 times and Mira once to cows at
+                // the Falador farm (2026-11-20). Topped up whenever we're outside the quest's pockets (West Ardougne,
+                // the sewer, McGrubor's Wood: web walking can't leave those)
+                let food = survive::food_count(w);
+                let near = near_cooks(w);
+                let want = crate::quest::role::survival(&m.name).map(|n| n.food).unwrap_or(0).max(QUEST_FOOD);
+                if !crate::quest::elena::in_pocket(w) && (food < FOOD_MIN.max(want / 2) || (near && food < want)) {
+                    crate::quest::role::unguest(&m.name);
+                    return shrimps(m, w, rt);
+                }
                 crate::quest::role::guest(&m.name, ARDY_QUEST);
                 note(m, w, "Plague City (Ardougne Teleport)", 0);
                 if let Some(v) = crate::quest::role::plan(&m.name, w, rt) { return Some(v); }
@@ -264,18 +280,7 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
     }
     // food: never cast without it. The cooks drop their cooked shrimps at the Rimmington range: pick some up
     let food = survive::food_count(w);
-    if food < FOOD_MIN || (food < FOOD_CARRY && near_cooks(w)) {
-        note(m, w, "fetching food (Rimmington cooks' shrimps)", 0);
-        let (room, wait) = cooks()?;
-        let v = crate::fleet::go(rt, w, wait, &[], 3)?;
-        if !v.is_empty() { return Some(v); }
-        let shrimp = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
-            .map(|(p, _)| *p).min_by_key(|(x, z)| w.dist(*x, *z));
-        return Some(match shrimp {
-            Some((x, z)) => vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }],
-            None => vec![Action::WalkNear(wait.0, wait.1, 2)],
-        });
-    }
+    if food < FOOD_MIN || (food < FOOD_CARRY && near_cooks(w)) { return shrimps(m, w, rt); }
     // the shop visit (user, 2026-11-19: "fall back to worse spells as we can, and buy the whole rune stock"): at the
     // shop, spell by spell best first, buy its runes until what we hold covers the xp left to MAGIC_GOAL or the shop
     // runs out; a rune it didn't fill is short there for a while. Then cast down the list, back only when nothing is left
@@ -343,6 +348,20 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
     let Some(c) = pick else { return Some(vec![Action::WalkNear(CHICKENS.0, CHICKENS.1, 4)]) };
     TRIED.lock().unwrap().insert(m.name.clone(), (c.nid, w.xp(STAT_MAGIC)));
     Some(vec![Action::CastOnNpc { spell: sp.com, nid: c.nid, until: Cond::CountBelow(sp.runes[0].0, w.inv.count(sp.runes[0].0)), timeout: 15 }])
+}
+
+/// Food: pick up the cooks' dropped shrimps at the Rimmington range (no fighting, no coins)
+fn shrimps(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    note(m, w, "fetching food (Rimmington cooks' shrimps)", 0);
+    let (room, wait) = cooks()?;
+    let v = crate::fleet::go(rt, w, wait, &[], 3)?;
+    if !v.is_empty() { return Some(v); }
+    let shrimp = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
+        .map(|(p, _)| *p).min_by_key(|(x, z)| w.dist(*x, *z));
+    Some(match shrimp {
+        Some((x, z)) => vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }],
+        None => vec![Action::WalkNear(wait.0, wait.1, 2)],
+    })
 }
 
 /// the cooks' room and the courier's waiting tile in it (fleet-sites.json: the first fishing site with a cook room)
