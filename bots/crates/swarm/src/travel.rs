@@ -180,10 +180,10 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
         match svc.lookup(here, goal, &caps, &avoid()) {
             Lookup::Pending => {
                 let t = *st.asked.get_or_insert_with(Instant::now);
-                if t.elapsed() > RENDER_WAIT { return Status::Failed(format!("webwalk: no render after {} s", RENDER_WAIT.as_secs())); }
+                if t.elapsed() > RENDER_WAIT { return Status::Failed(format!("webwalk: no render after {} s", RENDER_WAIT.as_secs()).into()); }
                 return Status::Running;
             }
-            Lookup::Failed(e) => return Status::Failed(format!("webwalk: {e}")),
+            Lookup::Failed(e) => return Status::Failed(format!("webwalk: {e}").into()),
             Lookup::Ready(r) => {
                 let mut m = Mover::of(w, running);
                 let tl = compile(&r, &mut m, w.frames);
@@ -227,7 +227,7 @@ fn replan(st: &mut State, name: &str, w: &World, why: &str) -> Status {
         if let Some(svc) = Service::get() { svc.measured(&st.key, 0, false); }
         let line = format!("TRAVEL {name}: FAILED {} → after {} re-plans: {why}", st.key, MAX_REPLANS);
         st.last_line = Some(line.clone());
-        return Status::Failed(line);
+        return Status::Failed(line.into());
     }
     eprintln!("[rcarmy] TRAVEL {name}: re-plan {} from {:?}: {why}", st.replans, w.pos());
     st.tl = None;

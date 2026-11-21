@@ -17,6 +17,7 @@ use crate::army::{Job, Member, Shared};
 use crate::events::EventCtl;
 use crate::webwalk::render::Goal;
 use crate::webwalk::service::Lookup;
+use crate::task::gather::{self, Full, Gather, Home, Source};
 use crate::exec::{Action, BankOp, Cond, Exec, Status};
 use crate::ids::*;
 use crate::net::Out;
@@ -110,7 +111,7 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
     #[serde(default)] pub skill: String, #[serde(default)] pub min: u8,
     /// a tier of trees anywhere (gen-fleet-sites.py tree_tier, user 2026-11-20): no centre to walk to; each bot claims the
-    /// nearest free tree from where it stands and web-walks to it (gather_op)
+    /// nearest free tree from where it stands and web-walks to it (task::gather)
     #[serde(default)] pub spread: bool,
     /// a tool shop next to the site [npc, shop slot, x, z] and a bank booth [loc, x, z]: retool there (fleet.rs retool)
     #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]>,
@@ -203,10 +204,6 @@ pub struct FleetState {
     pub stats: HashMap<String, ([u8; 6], [u32; 6])>,
     /// control file "fleet": {size, gatherers, questers}
     pub size: usize, pub gatherers: usize, pub questers: usize,
-    /// "I can't reach that!" on resource locs: loc → (bot, when). A loc is skipped fleet-wide only on evidence from
-    /// UNREACH_BOTS bots within UNREACH_FOR (unreachable()): one transient reply (a click mid-walk, the far side of a
-    /// fence) marked all 9 willow_rimmington willows for good after the cutover restart (2026-11-17)
-    pub unreachable: HashMap<(u16, i32, i32), Vec<(String, Instant)>>,
     /// deaths since start, keyed "<site or job> / <nearest npc type or ?>"
     pub deaths: HashMap<String, u64>,
     /// per bot: Fletching level (stat 9), once the server has sent it
@@ -215,29 +212,9 @@ pub struct FleetState {
     pub cutlers: usize,
     /// woodcutters on their way to the knife desk → when they set out: at most the Cutler's stock go at once
     pub knife_claims: HashMap<String, Instant>,
-    /// which bot works which tree/rock (swarm::claims): gather_op skips a full one
+    /// which bot works which tree/rock (swarm::claims): task::gather skips a full one
     pub claims: crate::claims::Claims,
 }
-const UNREACH_BOTS: usize = 2;
-const UNREACH_FOR: Duration = Duration::from_secs(1200);
-impl FleetState {
-    /// record a "can't reach" from `who`; true when this makes the loc unreachable fleet-wide
-    pub fn mark_unreachable(&mut self, loc: (u16, i32, i32), who: &str) -> bool {
-        let was = self.is_unreachable(loc);
-        let v = self.unreachable.entry(loc).or_default();
-        v.retain(|(n, t)| n != who && t.elapsed() < UNREACH_FOR);
-        v.push((who.to_string(), Instant::now()));
-        !was && self.is_unreachable(loc)
-    }
-    fn is_unreachable(&self, loc: (u16, i32, i32)) -> bool {
-        self.unreachable.get(&loc).is_some_and(|v| v.iter().filter(|(_, t)| t.elapsed() < UNREACH_FOR).count() >= UNREACH_BOTS)
-    }
-    /// the locs skipped fleet-wide now
-    pub fn unreachable(&self) -> std::collections::HashSet<(u16, i32, i32)> {
-        self.unreachable.keys().copied().filter(|l| self.is_unreachable(*l)).collect()
-    }
-}
-
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
 const TRADES: [&str; 24] = ["Smith", "Cooper", "Miller", "Baker", "Mason", "Carter", "Fisher", "Turner", "Tanner", "Potter", "Weaver",
     "Thatch", "Fletch", "Wright", "Sawyer", "Dyer", "Glazer", "Brewer", "Chandl", "Slater", "Forger", "Reeve", "Hewer", "Delver"];
@@ -642,19 +619,11 @@ fn deposit_junk(w: &World) -> Vec<BankOp> {
 fn has_kit_ores(w: &World) -> bool { KIT.iter().all(|(_, o, n)| w.inv.count(*o) >= *n) }
 fn has_notes(w: &World) -> bool { KIT.iter().any(|(c, _, _)| w.has(*c)) }
 
-/// Per-session planner state (rock/tree rotation).
+/// Per-session planner state: failures in a row, and the gather loop's own state (task::gather)
 #[derive(Default)]
-pub struct Rot { pub i: usize, pub fails: u32, pub seed: usize,
-    /// a Digger's home rock while it works it (home_rank), its timeouts in a row, and the home rock given up on and when
-    /// (plan works other rocks for HOME_SKIP; ranks shift as Diggers come and go, so the mark names its rock)
-    pub home: Option<(u16, i32, i32)>, pub home_fails: u32, pub home_dead: Option<((u16, i32, i32), Instant)> }
-/// A home rock (iron is back in ~12 s; the action resends every 3 s) that times out this many times in a row (30 s each)
-/// is unusable for now: gone, contested, or refused without a word
-const HOME_FAILS: u32 = 3;
-const HOME_SKIP: Duration = Duration::from_secs(600);
+pub struct Rot { pub fails: u32, pub gather: gather::State }
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
-    if rot.seed == 0 { rot.seed = m.name.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) | 1; }
     // under the Dwarven Mine trapdoor (a pickaxe trip): buy, then up the ladder. Before recovery, which would take the
     // mine for a teleport
     if in_dwarf_mine(w) { return dwarf_plan(w); }
@@ -777,7 +746,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // the neediest ore's rocks; after repeated misses (depleted or contested), any rock we can mine
             let pick: Vec<[i32; 3]> = if rot.fails < 4 { s.gather.locs.iter().filter(|l| rock_of(want[0].1).contains(&(l[0] as u16))).cloned().collect() }
                 else { s.gather.locs.iter().filter(|l| want.iter().any(|(_, o)| rock_of(*o).contains(&(l[0] as u16)))).cloned().collect() };
-            gather_op(w, &pick, rot, Some((&m.name, sh, 1)))
+            run_gather(&Gather { task: "gather", source: Source::Locs { locs: keys(&pick), per: 1, home: None }, full: Full::Caller }, &m.name, w, rot, sh)
         }
         Job::Thief => {
             // Pickpocket men/women by the Lumbridge respawn: 8 xp + 3 coins at ~70% at level 1. A failure costs 1 HP
@@ -913,50 +882,25 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 }
             }
             // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
-            if w.free_slots() == 0 {
-                // a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
-                if m.job == Job::Woodcutter { if let Some(a) = fletch_action(w) { return vec![a]; } }
-                return vec![Action::Drop { keep: KEEP.to_vec() }];
-            }
+            // a full pack: a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
+            let process = if m.job == Job::Woodcutter { fletch_action(w) } else { None };
+            let source = match m.job {
+                Job::Fisher => Source::Spot { ntype: site.npc.unwrap_or(0) },
+                _ => {
+                    // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around")
+                    let home = if m.job == Job::Digger { home_rank(&sh.lock().unwrap(), &site.name, &m.name).map(|(rank, count)| Home { rank, count }) } else { None };
+                    Source::Locs { locs: keys(&site.locs), per: site.cap.div_ceil(site.locs.len().max(1)).max(1), home }
+                }
+            };
+            let g = Gather { task: match m.job { Job::Woodcutter => "wc", Job::Fisher => "fish", _ => "mine" }, source, full: Full::Drop { keep: KEEP.to_vec(), process } };
+            if w.free_slots() == 0 { return run_gather(&g, &m.name, w, rot, sh); }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
             if !site.spread {
                 let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
                 if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
             }
-            match m.job {
-                // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
-                // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
-                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(0), timeout: 600 }],
-                _ => {
-                    let per = site.cap.div_ceil(site.locs.len().max(1)).max(1);
-                    let (bad, home) = { let s = sh.lock().unwrap(); (s.fleet.unreachable(), if m.job == Job::Digger { home_rank(&s, &site.name, &m.name) } else { None }) };
-                    let mut locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
-                    // every loc marked: try them all rather than plan nothing (~20 willow_rimmington workers stood
-                    // "thinking" on an empty list after false marks, 2026-11-17)
-                    if locs.is_empty() { locs = site.locs.clone(); }
-                    // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around"):
-                    // the n-th Digger of the site (by name) works the n-th rock of the site's list (not of the reachable
-                    // ones: one mark would shift every Digger's rock) and waits beside it for the respawn (the resend
-                    // clicks it again the moment it's back) instead of walking the site. A home rock out of reach, or
-                    // one that timed out HOME_FAILS times in a row (think), is skipped for HOME_SKIP: the Digger works
-                    // the rocks no Digger owns meanwhile, else rotates over the others (2026-11-17: Diggers clicked a
-                    // home rock they couldn't mine for 30+ minutes)
-                    let dead = rot.home_dead.filter(|(_, t)| t.elapsed() < HOME_SKIP).map(|(r, _)| r);
-                    let home = home.map(|(i, n)| (site.locs[i % site.locs.len()], n));
-                    rot.home = home.map(|(r, _)| (r[0] as u16, r[1], r[2])).filter(|r| dead != Some(*r) && locs.contains(&[r.0 as i32, r.1, r.2]));
-                    match (rot.home, home) {
-                        (Some((id, x, z)), _) => { let free = w.free_slots();
-                            vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }] }
-                        (None, Some((r, n))) => {
-                            let others: Vec<[i32; 3]> = locs.iter().filter(|l| **l != r).cloned().collect();
-                            let spare: Vec<[i32; 3]> = others.iter().filter(|l| site.locs.iter().position(|x| x == *l).is_some_and(|j| j >= n)).cloned().collect();
-                            gather_op(w, if !spare.is_empty() { &spare } else if !others.is_empty() { &others } else { &locs }, rot, Some((&m.name, sh, per)))
-                        }
-                        _ => gather_op(w, &locs, rot, Some((&m.name, sh, per))),
-                    }
-                }
-            }
+            run_gather(&g, &m.name, w, rot, sh)
         }
         _ => vec![],
     }
@@ -1063,48 +1007,12 @@ fn under_level(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> b
     moved
 }
 
-/// The loc of a failed OpLoc ("op1 loc 2092 at 2634,3136: timed out at …")
-fn failed_loc(why: &str) -> Option<(u16, i32, i32)> {
-    let (_, r) = why.strip_prefix("op")?.split_once(" loc ")?;
-    let (id, r) = r.split_once(" at ")?;
-    let (x, z) = r.split_once(':')?.0.split_once(',')?;
-    Some((id.parse().ok()?, x.trim().parse().ok()?, z.trim().parse().ok()?))
-}
+fn keys(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> { locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect() }
 
-/// A tree or rock of a work site (or of the Quartermaster's ore site)
-fn resource_loc(id: u16, x: i32, z: i32) -> bool {
-    let l = [id as i32, x, z];
-    sites().sites.iter().any(|s| s.locs.contains(&l)) || sites().gather.locs.contains(&l)
-}
-
-/// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
-/// The next tree/rock: claimed through swarm::claims when `claim` names the bot, the site's Shared and how many bots a
-/// resource feeds; else (or when every one is full) one of the 3 nearest standing ones.
-fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot, claim: Option<(&str, &Arc<Mutex<Shared>>, usize)>) -> Vec<Action> {
-    if locs.is_empty() { return vec![]; }
-    // a felled tree or an empty rock is a different loc id (World::loc_changed). Walking the site's list in order
-    // (2026-11-17, against "the 8 nearest" crowding) sent every normal-tree cutter across Draynor Manor's 30 trees after
-    // each log, onto stumps and trees others were chopping: 500-1,400 xp/h, half at 0, "wander aimlessly" (2026-11-20)
-    let standing = |l: &[i32; 3]| w.loc_changed(l[1], l[2]).is_none_or(|id| id == l[0] as u16);
-    let picked = claim.and_then(|(who, sh, per)| {
-        // (a tier catalog holds thousands: the nearest 200 are plenty)
-        let mut cands: Vec<crate::claims::Cand> = locs.iter().map(|l| crate::claims::Cand { key: (l[0] as u16, l[1], l[2]), dist: w.dist(l[1], l[2]), up: standing(l) }).collect();
-        if cands.len() > 200 { cands.select_nth_unstable_by_key(200, |c| c.dist); cands.truncate(200); }
-        sh.lock().unwrap().fleet.claims.pick(who, &cands, per)
-    });
-    let p: [i32; 3] = match picked {
-        Some(k) => [k.0 as i32, k.1, k.2],
-        None => {
-            let mut up: Vec<&[i32; 3]> = locs.iter().filter(|l| standing(l)).collect();
-            if up.is_empty() { *locs.iter().min_by_key(|l| w.dist(l[1], l[2])).unwrap() }
-            else { up.sort_by_key(|l| w.dist(l[1], l[2])); *up[(rot.seed + rot.i) % up.len().min(3)] }
-        }
-    };
-    rot.i += 1;
-    // a claimed tree out of sight (a tier catalog spans the map): web-walk next to it first; the click there finishes it
-    if w.dist(p[1], p[2]) > 14 { return vec![Action::Travel(Goal::near(0, p[1], p[2], 1))]; }
-    let free = w.free_slots();
-    vec![Action::OpLoc { op: 1, id: p[0] as u16, x: p[1], z: p[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
+/// One step of the gather loop (task::gather) for `who`, with the fleet's claims table
+fn run_gather(g: &Gather, who: &str, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let mut s = sh.lock().unwrap();
+    gather::step(g, who, w, &mut rot.gather, &mut s.fleet.claims)
 }
 
 // ---------------------------------------------------------------- the Quartermaster's desk
@@ -1453,10 +1361,10 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     }
     // none on the ground: mine it (we keep the Digger's pickaxe)
     let rocks: &[u16] = if want[0] == COPPER { &[2090, 2091] } else { &[2094, 2095] };
-    let bad = sh.lock().unwrap().fleet.unreachable();
+    let bad = sh.lock().unwrap().fleet.claims.unreachable();
     let locs: Vec<[i32; 3]> = mine.locs.iter().filter(|l| rocks.contains(&(l[0] as u16)) && !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
     if locs.is_empty() { return Some(vec![Action::WalkNear(c.0, c.1, 3)]); }
-    Some(gather_op(w, &locs, rot, Some((&m.name, sh, 1))))
+    Some(run_gather(&Gather { task: "smith", source: Source::Locs { locs: keys(&locs), per: 1, home: None }, full: Full::Caller }, &m.name, w, rot, sh))
 }
 
 /// The anvil menu ("Make 10" of our best item) and, if it ever opens, the furnace's ("Smelt 10" bronze); once per 1.2 s
@@ -2089,11 +1997,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
             if let Some(Action::OpLoc { id, x, z, .. }) = exec.current.clone() {
-                { let mut s = sh.lock().unwrap(); s.fleet.claims.refuse(name, (id, x, z)); if s.fleet.mark_unreachable((id, x, z), name) { s.event(format!("{name}: loc {id} at {x},{z} unreachable for {UNREACH_BOTS} bots; skipped fleet-wide for {} min", UNREACH_FOR.as_secs() / 60)); } }
-                // and drop the click now (the server ended the interaction): the next plan takes another loc instead
-                // of resending this one until the timeout. Our own home rock: given up on now, for this bot
-                if resource_loc(id, x, z) { exec.set(vec![]); }
-                if ss.rot.home == Some((id, x, z)) { ss.rot.home_dead = Some(((id, x, z), Instant::now())); ss.rot.home_fails = 0; }
+                // drop our own click now (the server ended the interaction): the next step takes another loc instead
+                // of resending this one until the timeout
+                let (ours, _) = { let mut s = sh.lock().unwrap(); let r = gather::on_refused(name, (id, x, z), &mut ss.rot.gather, &mut s.fleet.claims); if let Some(e) = &r.1 { s.event(e.clone()); } r };
+                if ours { exec.set(vec![]); }
             }
         } else if msg.contains("You need") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
         // a retool buy at a sold-out shop (shop.rs2): stop asking now, not at the 60 s timeout; retool pickpockets
@@ -2318,23 +2225,17 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if why.contains(&format!("shop at npc {}", NURMOF.0)) {
                 if let Some((o, _, _)) = want_pickaxe(w) { NURMOF_OUT.lock().unwrap().push((o, Instant::now())); sh.lock().unwrap().event(format!("{name}: Nurmof has no {o} in stock; trying a lower tier for 15 min")); }
             }
-            // a Digger's home rock timing out again and again is unusable for now: plan works other rocks for HOME_SKIP
-            if let Some(h) = ss.rot.home.filter(|h| failed_loc(&why) == Some(*h)) {
-                ss.rot.home_fails += 1;
-                if ss.rot.home_fails >= HOME_FAILS {
-                    ss.rot.home_fails = 0; ss.rot.home_dead = Some((h, Instant::now()));
-                    sh.lock().unwrap().event(format!("{name}: home rock {h:?} timed out {HOME_FAILS}× in a row; working other rocks for {} min", HOME_SKIP.as_secs() / 60));
-                }
-            }
+            // a Digger's home rock timing out again and again is unusable for now (task::gather)
+            if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
             // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
             if !quiet || ss.rot.fails % 5 == 0 { ss.fails_row += 1; }
-            { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
+            { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
-        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; ss.rot.home_fails = 0; }
+        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; gather::on_done(w, &mut ss.rot.gather); }
         _ => {}
     }
     // a cook drops its food as it cooks (user, 2026-11-17): one drop per think, in the same flush as exec's next use
@@ -2458,19 +2359,27 @@ mod bar_desk_tests {
 mod dead_node_tests {
     use super::*;
 
-    /// think counts a Digger's home-rock timeouts by reading exec's own failure text: a change there must break this
+    /// a Digger's home rock: exec's typed timeout names the loc (Fail::loc), and three in a row give it up (task::gather);
+    /// a wedge or another loc's timeout doesn't count
     #[test]
-    fn failed_loc_reads_exec_timeouts() {
+    fn home_rock_timeouts_come_typed_from_exec() {
         let mut e = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
         let mut o = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
         let mut w = World::default();
         w.me.pos = Some((2634, 3137, 0));
         w.inv.slots = vec![None; 28];
-        e.set(vec![Action::OpLoc { op: 1, id: 2092, x: 2634, z: 3136, until: Cond::FreeAtMost(0), timeout: 0, resend: 3 }]);
-        let why = (0..1000).find_map(|_| { std::thread::sleep(Duration::from_millis(1)); match e.tick(&w, &mut o) { Status::Failed(why) => Some(why), _ => None } }).expect("timed out");
-        assert_eq!(failed_loc(&why), Some((2092, 2634, 3136)), "{why}");
-        assert_eq!(failed_loc("walk to 3200,3200 timed out at None"), None);
-        assert_eq!(failed_loc("wedged: 'op1 loc 2092' still current after 40 s (deadline 35 s)"), None);
+        let mut st = gather::State::default(); st.home = Some((2092, 2634, 3136));
+        for k in 0..3 {
+            e.set(vec![Action::OpLoc { op: 1, id: 2092, x: 2634, z: 3136, until: Cond::FreeAtMost(0), timeout: 0, resend: 3 }]);
+            let f = (0..1000).find_map(|_| { std::thread::sleep(Duration::from_millis(1)); match e.tick(&w, &mut o) { Status::Failed(f) => Some(f), _ => None } }).expect("timed out");
+            assert_eq!(f.loc(), Some((2092, 2634, 3136)), "{f}");
+            assert_eq!(f.kind, crate::exec::FailKind::Timeout, "{f}");
+            let ev = gather::on_fail("Ada Digger", &f, &mut st);
+            assert_eq!(ev.is_some(), k == 2, "event only on the 3rd: {ev:?}");
+        }
+        assert_eq!(st.home_dead.map(|(k, _)| k), Some((2092, 2634, 3136)));
+        let wedged = crate::exec::Fail::new("wedged: 'op1 loc 2092' still current after 40 s (deadline 35 s)".into(), None);
+        assert!(gather::on_fail("Ada Digger", &wedged, &mut st).is_none());
     }
 }
 

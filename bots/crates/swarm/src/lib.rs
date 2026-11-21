@@ -27,6 +27,7 @@ pub mod net;
 pub mod prof;
 pub mod routes;
 pub mod sched;
+pub mod task;
 pub mod site;
 pub mod supply;
 pub mod travel;

@@ -24,7 +24,13 @@ pub const REFUSED_FOR: Duration = Duration::from_secs(600);
 pub struct Claims { by_bot: HashMap<String, (Key, Instant)>,
     /// (bot, resource) → when the server said it can't reach it: that bot skips it for REFUSED_FOR. Nearest-first picking
     /// kept a bot on its nearest tree, behind a fence, forever (Draynor Manor at 0 xp/h after the claims, 2026-11-20)
-    refused: HashMap<(String, Key), Instant> }
+    refused: HashMap<(String, Key), Instant>,
+    /// resource → who was refused there and when: UNREACH_BOTS bots within UNREACH_FOR make it unreachable for everyone
+    /// (one transient refusal, a click mid-walk, the far side of a fence, must not take a loc away from all)
+    unreach: HashMap<Key, Vec<(String, Instant)>> }
+
+pub const UNREACH_BOTS: usize = 2;
+pub const UNREACH_FOR: Duration = Duration::from_secs(1200);
 
 /// one candidate: the resource, its distance from the bot, and whether it can be worked now (a felled tree or an empty
 /// rock can't, but may be claimed to wait for its respawn)
@@ -37,11 +43,22 @@ impl Claims {
     }
     pub fn claim(&mut self, who: &str, key: Key) { self.by_bot.insert(who.to_string(), (key, Instant::now())); }
     pub fn release(&mut self, who: &str) { self.by_bot.remove(who); }
-    /// `who` can't reach `key`: drop its claim there and leave it to the others
-    pub fn refuse(&mut self, who: &str, key: Key) {
+    /// `who` can't reach `key`: drop its claim there and leave it to the others. True when this refusal makes `key`
+    /// unreachable fleet-wide.
+    pub fn refuse(&mut self, who: &str, key: Key) -> bool {
         if self.held(who) == Some(key) { self.release(who); }
         self.refused.insert((who.to_string(), key), Instant::now());
+        let was = self.is_unreachable(key);
+        let v = self.unreach.entry(key).or_default();
+        v.retain(|(n, t)| n != who && t.elapsed() < UNREACH_FOR);
+        v.push((who.to_string(), Instant::now()));
+        !was && self.is_unreachable(key)
     }
+    fn is_unreachable(&self, key: Key) -> bool {
+        self.unreach.get(&key).is_some_and(|v| v.iter().filter(|(_, t)| t.elapsed() < UNREACH_FOR).count() >= UNREACH_BOTS)
+    }
+    /// the resources skipped fleet-wide now
+    pub fn unreachable(&self) -> std::collections::HashSet<Key> { self.unreach.keys().copied().filter(|k| self.is_unreachable(*k)).collect() }
     pub fn refused(&self, who: &str, key: Key) -> bool {
         self.refused.get(&(who.to_string(), key)).is_some_and(|t| t.elapsed() < REFUSED_FOR)
     }

@@ -559,7 +559,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         backoff_until = Instant::now() + Duration::from_secs(2);
                         {
                             let mut s = sh.lock().unwrap();
-                            if let Some(l) = s.live.get_mut(name) { l.fails += 1; l.last_error = why.clone(); }
+                            if let Some(l) = s.live.get_mut(name) { l.fails += 1; l.last_error = why.why.clone(); }
                             s.event(format!("{name}: FAIL {why}"));
                         }
                         if consecutive_fails >= 6 { ss.out.logout(); let _ = ss.flush().await; return format!("too many failures (last: {why}); relogging"); }

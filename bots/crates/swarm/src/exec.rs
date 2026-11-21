@@ -191,7 +191,30 @@ impl Action {
     }
 }
 
-pub enum Status { Idle, Running, Done, Failed(String) }
+pub enum Status { Idle, Running, Done, Failed(Fail) }
+
+/// What failed, typed (docs/TOOLKIT.md: tools own their outcomes). `action` is the action that failed, so callers match
+/// on it (`Some(Action::OpLoc { id, x, z, .. })`) instead of parsing `why`. `why` is the text every log line and
+/// bots/tools/triage.py read: it is unchanged (`Fail` derefs to it and prints as it).
+#[derive(Debug, Clone)]
+pub struct Fail { pub why: String, pub kind: FailKind, pub action: Option<Action> }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailKind { /** past its own timeout */ Timeout, /** past the wrapper's deadline */ Wedged, Other }
+impl Fail {
+    pub fn new(why: String, action: Option<Action>) -> Self {
+        let kind = if why.starts_with("wedged") { FailKind::Wedged } else if why.contains("timed out") { FailKind::Timeout } else { FailKind::Other };
+        Fail { why, kind, action }
+    }
+    /// the resource loc of a failed loc op (op_loc / op_loc_once / use_on_loc)
+    pub fn loc(&self) -> Option<(u16, i32, i32)> {
+        match self.action { Some(Action::OpLoc { id, x, z, .. } | Action::OpLocOnce { id, x, z, .. } | Action::UseOnLoc { id, x, z, .. }) => Some((id, x, z)), _ => None }
+    }
+}
+impl From<String> for Fail { fn from(why: String) -> Self { Fail::new(why, None) } }
+impl From<&str> for Fail { fn from(why: &str) -> Self { Fail::new(why.to_string(), None) } }
+impl std::ops::Deref for Fail { type Target = str; fn deref(&self) -> &str { &self.why } }
+impl std::fmt::Display for Fail { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.why) } }
+impl PartialEq<&str> for Fail { fn eq(&self, o: &&str) -> bool { self.why == *o } }
 
 #[derive(Default)]
 struct St {
@@ -952,13 +975,15 @@ impl Exec {
             }
         };
         if matches!(r, Status::Done) { self.current = None; }
+        let mut r = r;
+        if let Status::Failed(f) = &mut r { if f.action.is_none() { f.action = Some(a.clone()); } }
         r
     }
 
     fn fail(&mut self, why: String) -> Status {
-        self.current = None;
+        let a = self.current.take();
         self.queue.clear();
-        Status::Failed(why)
+        Status::Failed(Fail::new(why, a))
     }
 }
 
