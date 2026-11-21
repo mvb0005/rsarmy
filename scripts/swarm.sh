@@ -101,15 +101,18 @@ deploy() {
     [[ "$s" != "$STS" ]] && echo "$s: template → $sha (its pod keeps $(k get pod "$s-0" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}' 2>/dev/null | sed 's#.*:##') until it's recreated)"
   done
   local before; before=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
+  # match the running container by image ID, not by name: `image` tags every build :<sha> and :dev, and the runtime
+  # reports either tag in containerStatuses.image. When it said :dev, the name check never matched and the loop ran out
+  # its 90 polls: 241-267 s "rollouts" for deploys that were live in ~10 s (2026-11-20/21)
+  local want_id; want_id=$(dock image inspect -f '{{.Id}}' "$img"); want_id=${want_id#sha256:}
   k set image pod/$POD "rcarmy=$img" >/dev/null
   echo "deploying $img: rcarmy restarts in place (restarts $before → …)"
   for _ in $(seq 1 90); do
     sleep 2
-    local now ready img_now
-    now=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}')
-    ready=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}')
-    img_now=$(k get pod $POD -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}')
-    if [[ "$now" != "$before" && "$ready" == "true" && "$img_now" == *"$sha"* ]]; then break; fi
+    local now ready id_now st
+    st=$(k get pod $POD -o jsonpath='{range .status.containerStatuses[?(@.name=="rcarmy")]}{.restartCount} {.ready} {.imageID}{end}')
+    read -r now ready id_now <<<"$st"
+    if [[ "$now" != "$before" && "$ready" == "true" && "$id_now" == *"$want_id"* ]]; then break; fi
   done
   sleep 2
   local sig res
@@ -231,6 +234,13 @@ print(sum(1 for r in d['roster'] if r['online'] and r['name'] in a))" < "$t/acco
   rm -rf "$t"
 }
 
+# the sha tag of the image a pod's rcarmy runs (by image ID: the status's image name may say :dev)
+running_sha() {
+  local id; id=$(k get pod "$1" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].imageID}' 2>/dev/null); id=${id##*sha256:}
+  [[ -z "$id" ]] && { echo "-"; return; }
+  dock image inspect -f '{{range .RepoTags}}{{.}} {{end}}' "$id" 2>/dev/null | tr ' ' '\n' | grep -v ':dev$' | grep . | head -1 | sed 's#.*:##'
+}
+
 case "${1:-}" in
   image) shift; image "$@" ;;
   apply) apply ;;
@@ -242,7 +252,7 @@ case "${1:-}" in
     printf "%-10s %-16s %-16s %s\n" STATEFULSET "POD RUNS" TEMPLATE "READY/RESTARTS"
     for s in $(k get sts -o name | sed 's#statefulset.apps/##' | grep '^swarm'); do
       printf "%-10s %-16s %-16s %s\n" "$s" \
-        "$(k get pod "$s-0" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].image}' 2>/dev/null | sed 's#.*:##')" \
+        "$(running_sha "$s-0")" \
         "$(k get sts "$s" -o jsonpath='{.spec.template.spec.containers[?(@.name=="rcarmy")].image}' | sed 's#.*:##')" \
         "$(k get pod "$s-0" -o jsonpath='{.status.containerStatuses[?(@.name=="rcarmy")].ready}/{.status.containerStatuses[?(@.name=="rcarmy")].restartCount}' 2>/dev/null)"
     done ;;
