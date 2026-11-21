@@ -691,3 +691,13 @@ normal, 212 oak, 76 willow, against 163 trees in 14 sites). A bot claims the nea
 stands, and web-walks to it when far. The tier keeps the level gate, per-tree capacity and fletching tier.
 **Result.** Per bot, over 2 minutes: normal 7.0k xp/h (was 0.5-3k), oak 11.3k (4-6k), willow 14.1k (2-8k); none at 0.
 **Reverse.** Restore the old tree_sites in gen-fleet-sites.py and regenerate; claims can stay.
+
+## 2026-11-21: 100k bots on one server: studied, not pursued
+**Context.** The user asked what a single server for 100k bots would take. A 3-minute CPU profile of world-0 (484
+players) put the cost at ~290 µs of one core per player per tick: ~40 ms of the 139 ms median tick in per-message socket
+writes, ~26 ms in server pathfinding, ~15–20 ms in per-observer rescans, ~55 ms in game logic.
+**Decision (user).** Written up in `docs/SCALE-100K.md`, not implemented. 100k needs a parallel Rust engine with
+in-process bot agents, token logins and content scaled for density; Engine-TS can't get there (one thread, 2,047-player
+protocol cap).
+**Reverse.** Not a reversal of anything; the TS fixes listed there (write batching, accept bot paths, incremental scans)
+remain open on their own merits.
