@@ -12,7 +12,8 @@
 #   scripts/swarm.sh webwalk-apply | webwalk-seed | webwalk-deploy [sha] | webwalk-info   the web-walking service pod
 #   scripts/swarm.sh split-rc       the RC group into its own pod swarm-rc (rc bots relog there, crafter last)
 #   scripts/swarm.sh split wood     the Woodcutters and the Cutler into group wood, pod swarm-wood (they relog there once)
-#   scripts/swarm.sh ctl ['{"runners": 80}']   print the pod's control file, or merge JSON into it (polled every 2 s)
+#   scripts/swarm.sh ctl ['{"runners": 80}']   print the pod's control file, or merge JSON into it (polled every 2 s;
+#                                  nested objects merge key by key: '{"fleet": {"smiths": 12}}' keeps the rest of fleet)
 #   scripts/swarm.sh state [file]   print a file of the pod's state (default rcarmy.json; quest-stuck.jsonl, fixes.jsonl…)
 #   scripts/swarm.sh status | logs [n] | exec <cmd…> | stop
 #   SWARM=swarm-rc scripts/swarm.sh …   act on the RC pod instead of swarm
@@ -259,7 +260,12 @@ case "${1:-}" in
   # the pod's control file (/app/.tui/rcarmy-control.json, polled every 2 s): merge a JSON object into it, or print it
   ctl) shift
     if [[ $# -eq 0 ]]; then k exec $POD -c rcarmy -- cat /app/.tui/rcarmy-control.json
-    else k exec $POD -c rcarmy -- python3 -c "import json,sys; p='/app/.tui/rcarmy-control.json'; d=json.load(open(p)); d.update(json.loads(sys.argv[1])); json.dump(d, open(p,'w'), indent=2); print(json.dumps(json.loads(sys.argv[1])))" "$1"; fi ;;
+    else k exec $POD -c rcarmy -- python3 -c "import json,sys; p='/app/.tui/rcarmy-control.json'; d=json.load(open(p))
+def merge(a, b):
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict): merge(a[k], v)
+        else: a[k] = v
+merge(d, json.loads(sys.argv[1])); json.dump(d, open(p,'w'), indent=2); print(json.dumps(d, indent=None)[:600])" "$1"; fi ;;
   # any file of the pod's state (/app/.tui/<file>), e.g. rcarmy.json, quest-stuck.jsonl, fixes.jsonl
   state) shift; k exec $POD -c rcarmy -- cat "/app/.tui/${1:-rcarmy.json}" ;;
   *) sed -n 2,11p "$0"; exit 1 ;;
