@@ -115,9 +115,9 @@ const FOOD_TRIPS_MAX: usize = 10;
 /// a trip not done by then is dropped, and that bot tries again this much later
 const FOOD_TRIP_FOR: Duration = Duration::from_secs(600);
 const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
-/// at the cooks with no shrimp in sight: back to work, and try again this much later (no waiting there: 85 of the desk's
+/// at the cooks with no shrimp in sight: back to work, and try again this much later (5 min had the unfed woodcutters back every 5 min) (no waiting there: 85 of the desk's
 /// fishers stood in the room for shrimps with their catch unsold, so the cooks had nothing to cook and drop, 2026-11-22)
-const FOOD_NONE_FOR: Duration = Duration::from_secs(300);
+const FOOD_NONE_FOR: Duration = Duration::from_secs(1200);
 /// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static FOOD_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
@@ -144,6 +144,9 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if crate::courier::by_cooks(w, 3) && !crate::courier::shrimp_in_sight(name, w) {
         FOOD_TRIPS.lock().unwrap().remove(name);
         FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_NONE_FOR);
+        // instrument (2026-11-22: trips arrive and find none while the cooks drop ~a third of their fish as shrimps)
+        let (seen, skipped, objs) = crate::courier::shrimp_census(name, w);
+        sh.lock().unwrap().event(format!("{name}: food: none to take at the cooks ({seen} shrimp tiles seen, {skipped} skipped after a timed-out take, {objs} objs in the room; {held}/{GATHER_FOOD} held): back to work"));
         return None;
     }
     let near = crate::courier::by_cooks(w, 20);
@@ -2374,7 +2377,8 @@ mod fletch_tests {
         assert!(food_trip("Kit Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "beside the cooks: no slot needed");
         { let mut t = FOOD_TRIPS.lock().unwrap(); t.retain(|k, _| !k.starts_with("Far ")); }
         // a tile whose take timed out (picked again 18 s+ later) is skipped by that bot; the next shrimp tile is taken
-        let mut two = bot(at_cooks, &[]); two.objs.insert((room[0] + 3, room[1] + 3), vec![(crate::courier::SHRIMPS, 1)]);
+        let mut two = bot(at_cooks, &[]); two.objs.clear(); // piles no one else here claimed
+        for d in [4, 5] { two.objs.insert((room[0] + d, room[1] + d), vec![(crate::courier::SHRIMPS, 1)]); }
         let first = food_trip("Hal Fisher", &two, &rt, &sh);
         let Some([Action::TakeObj { x, z, .. }]) = first.as_deref() else { panic!("{first:?}") };
         let t0 = (*x, *z);
@@ -2384,7 +2388,8 @@ mod fletch_tests {
         let next = food_trip("Hal Fisher", &two, &rt, &sh);
         assert!(matches!(next.as_deref(), Some([Action::TakeObj { x, z, .. }]) if (*x, *z) != t0), "{next:?}");
         // two bots, two piles: one claims the nearest, the other the next
-        let mut piles = bot(at_cooks, &[]); piles.objs.insert((room[0] + 2, room[1] + 2), vec![(crate::courier::SHRIMPS, 1)]);
+        let mut piles = bot(at_cooks, &[]); piles.objs.clear(); // (the piles above are still claimed for 25 s)
+        for d in [2, 6] { piles.objs.insert((room[0] + d, room[1] + d), vec![(crate::courier::SHRIMPS, 1)]); }
         let pa = food_trip("Ann Fisher", &piles, &rt, &sh);
         let pb = food_trip("Bob Fisher", &piles, &rt, &sh);
         let tile = |p: &Option<Vec<Action>>| match p.as_deref() { Some([Action::TakeObj { x, z, .. }]) => Some((*x, *z)), _ => None };

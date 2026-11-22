@@ -406,6 +406,14 @@ fn shrimp_tiles(name: &str, w: &World) -> Vec<(i32, i32)> {
 }
 #[cfg(test)]
 pub fn backdate_pick(name: &str, by: Duration) { if let Some(p) = PICKED.lock().unwrap().get_mut(name) { p.1 -= by; } }
+/// (shrimp tiles in the room we see, those we skip after a timed-out take, objs of any kind in the room): diagnostics
+pub fn shrimp_census(name: &str, w: &World) -> (usize, usize, usize) {
+    let Some((room, _)) = cooks() else { return (0, 0, 0) };
+    let inside = |x: i32, z: i32| x >= room[0] && x <= room[2] && z >= room[1] && z <= room[3];
+    let seen = w.objs.iter().filter(|((x, z), v)| inside(*x, *z) && v.iter().any(|(o, _)| *o == SHRIMPS)).count();
+    let any = w.objs.iter().filter(|((x, z), _)| inside(*x, *z)).map(|(_, v)| v.len()).sum();
+    (seen, seen - shrimp_tiles(name, w).len(), any)
+}
 /// a shrimp on the cooks' room floor we can take
 pub fn shrimp_in_sight(name: &str, w: &World) -> bool { !shrimp_tiles(name, w).is_empty() }
 /// within `r` tiles of the cooks' waiting tile
