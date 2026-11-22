@@ -5362,14 +5362,20 @@
      ]
     },
     {
-     "cond": "%hazeelcult_side = ^hazeelcult_evilside [1]",
+     "cond": "%hazeelcultquest = ^hazeelcult_clivet_decision [4] & %hazeelcult_side = ^hazeelcult_evilside [1]",
      "frags": [
       [
        "clivet told me the truth about the carnilleans and i decided i would help them in their revenge he gave me some poison to put into the family s food"
       ],
       [
        "having decided to assist the cult in their mission to revive hazeel i have poisoned some food to try and poison the carnilleans"
-      ],
+      ]
+     ],
+     "side": true
+    },
+    {
+     "cond": "%hazeelcultquest = ^hazeelcult_poured_poison [5] & %hazeelcult_side = ^hazeelcult_evilside [1]",
+     "frags": [
       [
        "i spoke to clivet and he told me that i had failed but he gave me an amulet anyway"
       ],
@@ -5381,13 +5387,25 @@
       ],
       [
        "then i managed to take the sewer rafts to the cult hideout"
-      ],
+      ]
+     ],
+     "side": true
+    },
+    {
+     "cond": "%hazeelcultquest =  ^hazeelcult_finished_side_task [6] & %hazeelcult_side = ^hazeelcult_evilside [1]",
+     "frags": [
       [
        "alomone told me to find a spell scroll that is hidden somewhere within the carnillean household"
       ],
       [
        "i found the scroll needed to revive hazeel in a secret compartment upstairs at the carnillean mansion"
-      ],
+      ]
+     ],
+     "side": true
+    },
+    {
+     "cond": "%hazeelcultquest = ^hazeelcult_given_armour_or_scroll [7] & %hazeelcult_side = ^hazeelcult_evilside [1]",
+     "frags": [
       [
        "i should take the scroll to alomone so they can perform the ceremony to revive hazeel and get my reward"
       ],
@@ -5400,30 +5418,44 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "side": true
     },
     {
-     "cond": "otherwise",
+     "cond": "%hazeelcultquest = ^hazeelcult_clivet_decision [4] & %hazeelcult_side ! ^hazeelcult_evilside [1]",
      "frags": [
       [
        "after speaking to him he jumped onto a raft and headed into the sewer system i need to find a way to follow"
       ],
       [
        "i managed to enter the hideout kill the cult leader and retrieve the armour i discovered that jones the butler was secretly a member of the cult and a traitor"
-      ],
+      ]
+     ],
+     "side": true
+    },
+    {
+     "cond": "%hazeelcultquest =  ^hazeelcult_finished_side_task [6] & %hazeelcult_side ! ^hazeelcult_evilside [1]",
+     "frags": [
       [
        "i should return ceril s armour and tell him about jones"
       ],
       [
        "i returned the armour but ceril didn t believe jones was involved with the cult and was responsible for the theft"
-      ],
+      ]
+     ],
+     "side": true
+    },
+    {
+     "cond": "%hazeelcultquest = ^hazeelcult_given_armour_or_scroll [7] & %hazeelcult_side ! ^hazeelcult_evilside [1]",
+     "frags": [
       [
        "i have to find some evidence linking butler jones to the cult so that i can clear my name and claim my reward"
       ],
       [
        "i found undeniable evidence that the butler was involved with the cult and gave it to ceril my name was cleared and i graciously accepted the reward for all of my help"
       ]
-     ]
+     ],
+     "side": true
     }
    ],
    "title": "Hazeel Cult",

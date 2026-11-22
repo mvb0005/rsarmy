@@ -47,7 +47,7 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 
 use serde::Deserialize;
 
-use super::{Do, Done, Quest};
+use super::{Do, Done, LocOp, Quest};
 use crate::world::World;
 
 #[derive(Deserialize)]
@@ -128,9 +128,105 @@ fn recipe_wool(n: u32, w: &World) -> Option<Do> {
 
 /// a per-quest puzzle override: Some(step) takes the stage over
 pub type Override = fn(&str, usize, &World) -> Option<Do>;
-const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog)];
+const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog), ("hazeelcult", override_hazeel)];
 /// items an override needs kept (not banked by the bank-first rule)
-const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929])];
+const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929]), ("hazeelcult", &[hazeel::ARMOUR])];
+
+/// Hazeel Cult, the good side (Clivet refused: the graph's shortest choice). Journal stages (quests.json, gen-guides'
+/// side split): 0 Ceril, 1 Clivet, 2 Clivet again, 3..=6 the evil side (never taken), 7 = progress 4 good ("he jumped
+/// onto a raft"), 8 = 6 good (armour dropped), 9 = 7 good (evidence). What the static graph can't see:
+/// - the hideout is reached only by the sewer raft, and only with all five valves set (`%hazeelcult_valves`, a bit per
+///   valve, never sent to the client; quest_hazeelcult.rs2 `count_correct_valves`): every visit turns all five
+///   (idempotent: valve 3 left, the others right) and then boards the raft;
+/// - Alomone's death drops the armour (`defeat_alomone_hazeel_cultist`): `Do::Kill` loots it, and kills him again if
+///   it was lost (the drop comes back while nobody holds one);
+/// - Ceril takes it only upstairs (`ceril_give_armour`: on level 0 he says "come upstairs" and returns);
+/// - the evidence is the upstairs cupboard (open, then search), with Ceril and Jones within 6: both spawn beside it.
+/// The way out of the hideout or a sewer island is any raft but the entrance one (`hazeel::escape_actions`).
+fn override_hazeel(_id: &str, stage: usize, w: &World) -> Option<Do> {
+    use hazeel::*;
+    if let Some(r) = way_out(w) { return Some(r); }
+    let hideout = in_hideout(w);
+    match stage {
+        7 if hideout => Some(Do::Kill { npc: ALOMONE, at: AT_ALOMONE, drop: ARMOUR }),
+        7 => Some(Do::Chain(INTO_HIDEOUT)),
+        8 if !w.has(ARMOUR) && hideout => Some(Do::Kill { npc: ALOMONE, at: AT_ALOMONE, drop: ARMOUR }),
+        8 if !w.has(ARMOUR) && !w.bank_seen => Some(Do::Withdraw { obj: ARMOUR, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }),
+        8 if !w.has(ARMOUR) && w.bank.count(ARMOUR) > 0 => Some(Do::Withdraw { obj: ARMOUR, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }),
+        8 if !w.has(ARMOUR) => Some(Do::Chain(INTO_HIDEOUT)),
+        _ if hideout => Some(Do::Locs { at: here(w), r: 40, steps: &[LocOp { loc: RAFT, x: RAFT_BACK.0, z: RAFT_BACK.1, op: 1, done: Done::Chat }] }),
+        8 => Some(Do::Talk { npc: CERIL, at: AT_CERIL_UP, choices: &[] }),
+        9 => Some(match w.loc_changed(CUPBOARD_AT.1, CUPBOARD_AT.2) {
+            // the search's mesbox, clicked through, runs the rest (Ceril, Jones, the reward)
+            Some(CUPBOARD_OPEN) => Do::OpLoc { loc: CUPBOARD_OPEN, op: 1, at: CUPBOARD_AT, gets: None },
+            _ => Do::OpLocOnce { loc: CUPBOARD_SHUT, op: 1, at: CUPBOARD_AT, timeout: 4 },
+        }),
+        _ => None,
+    }
+}
+
+/// a raft out of a sewer island (any stage), as a step
+fn way_out(w: &World) -> Option<Do> {
+    let (x, z) = hazeel::island_raft(w)?;
+    Some(Do::Locs { at: here(w), r: 40, steps: spots_raft(x, z) })
+}
+fn spots_raft(x: i32, z: i32) -> &'static [super::LocOp] {
+    static S: LazyLock<Mutex<HashMap<(i32, i32), &'static [super::LocOp]>>> = LazyLock::new(Default::default);
+    *S.lock().unwrap().entry((x, z)).or_insert_with(|| Box::leak(Box::new([super::LocOp { loc: hazeel::RAFT, x, z, op: 1, done: Done::Chat }])))
+}
+fn here(w: &World) -> (u8, i32, i32) { w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 3222, 3218)) }
+
+/// Hazeel Cult's places and ids (quest_hazeelcult.rs2; maps m40_50, m40_51 L1, m40_151; pack/{loc,npc,obj}.pack)
+pub mod hazeel {
+    use super::super::Link;
+    use crate::world::World;
+    pub const ARMOUR: u16 = 2405; // carnillean_armour
+    pub const ALOMONE: u16 = 891;
+    pub const AT_ALOMONE: (u8, i32, i32) = (0, 2609, 9670);
+    pub const CERIL: u16 = 885;
+    /// Ceril's upstairs spawn (his level-0 one sends us upstairs without taking the armour)
+    pub const AT_CERIL_UP: (u8, i32, i32) = (1, 2573, 3268);
+    pub const CUPBOARD_SHUT: u16 = 2850; // hazeelcbshut, m40_51 L1 13,3
+    pub const CUPBOARD_OPEN: u16 = 2851;
+    pub const CUPBOARD_AT: (u8, i32, i32) = (1, 2573, 3267);
+    pub const RAFT: u16 = 2849; // hazeelsewerraft
+    /// the entrance raft (0_40_151_7_15): with all five valves right it lands at the hideout (0_40_151_46_28)
+    pub const RAFT_IN: (i32, i32) = (2567, 9679);
+    /// the hideout's raft: back to the entrance (0_40_151_7_16)
+    pub const RAFT_BACK: (i32, i32) = (2606, 9693);
+    /// the islands' rafts (each goes back to the entrance) and where a short raft trip lands beside them
+    const ISLANDS: [((i32, i32), (i32, i32)); 4] = [((2578, 9687), (2574, 9686)), ((2593, 9694), (2587, 9694)),
+        ((2599, 9712), (2598, 9711)), ((2616, 9725), (2614, 9725))];
+    // sewervalve1..5 (2844..=2848, m40_50): valve 3 sets its bit on op1 (Turn-left), the others on op2 (Turn-right)
+    const fn valve(loc: u16, op: u8, x: i32, z: i32) -> Link {
+        Link::OpLocTalk { loc, op, at: (0, x, z), choices: &[] }
+    }
+    pub const INTO_HIDEOUT: &[Link] = &[
+        valve(2844, 2, 2562, 3247), valve(2845, 2, 2572, 3263), valve(2846, 1, 2585, 3245), valve(2847, 2, 2597, 3263),
+        valve(2848, 2, 2609, 3243),
+        // "The raft washes up the sewer, past the islands until it reaches the end of the sewer passage." (a mesbox)
+        Link::OpLocTalk { loc: RAFT, op: 1, at: (0, RAFT_IN.0, RAFT_IN.1), choices: &[] },
+    ];
+    fn pos(w: &World) -> Option<(i32, i32)> { w.pos().filter(|p| p.2 == 0).map(|p| (p.0, p.1)) }
+    /// the cult hideout (Alomone, the cultists, the hideout raft): reached only by the raft
+    pub fn in_hideout(w: &World) -> bool {
+        pos(w).is_some_and(|(x, z)| (2598..=2625).contains(&x) && (9660..=9700).contains(&z))
+    }
+    /// on a sewer island (a raft trip with some valves wrong): its raft
+    pub fn island_raft(w: &World) -> Option<(i32, i32)> {
+        let (x, z) = pos(w)?;
+        ISLANDS.iter().find(|((ix, iz), _)| (x - ix).abs().max((z - iz).abs()) <= 3).map(|(_, r)| *r)
+    }
+    /// on another quest but left in the hideout or on an island (a relog, a STUCK): the raft back to the entrance
+    pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+        use crate::exec::{Action, Cond};
+        let (x, z) = if in_hideout(w) { RAFT_BACK } else { island_raft(w)? };
+        Some(vec![
+            Action::OpLoc { op: 1, id: RAFT, x, z, until: Cond::ChatOpen, timeout: 30, resend: 10 },
+            Action::Dialog { choices: vec![], until: Cond::Lacks(u16::MAX), timeout: 30 },
+        ])
+    }
+}
 
 /// Clock Tower, placing the four cogs (progress 1..=4). What the static graph can't see:
 /// - which spindles already have a cog: `%cog_bits`, but the journal lists each ("I have successfully placed the Blue
@@ -402,6 +498,68 @@ mod tests {
         let q = super::super::quest("auto:cog").expect("auto:cog");
         assert_eq!(q.id, "cog");
         assert!(super::super::db().is_some_and(|d| d.quests.contains_key(q.id)));
+    }
+
+    fn at(x: i32, z: i32, level: u8, items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
+        w.me.pos = Some((x, z, level));
+        w.bank_seen = true;
+        w
+    }
+
+    #[test]
+    fn hazeel_journal_splits_the_two_sides() {
+        // gen-guides' side split: the good side's progress 4/6/7 are stages 7/8/9, each read as itself, and the graph
+        // gives them their own progress values (they overlap the evil side's)
+        let Some(d) = super::super::db() else { return };
+        let q = &d.quests["hazeelcult"];
+        assert_eq!(q.stages.len(), 10);
+        let text = |i: usize| q.stages[i].frags.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join(" ");
+        for i in 0..10 { assert_eq!(super::super::stage_of(q, &text(i)), Some(i), "stage {i}"); }
+        // the good side at progress 6 also shows progress 4's struck lines: still 8
+        assert_eq!(super::super::stage_of(q, &format!("{} {}", text(7), text(8))), Some(8));
+        let Some(g) = graph().and_then(|g| g.quests.get("hazeelcult")) else { return };
+        assert_eq!(&g.stages[7..], &[vec![4], vec![6], vec![7]]);
+    }
+
+    #[test]
+    fn hazeel_good_side_steps() {
+        use super::hazeel::*;
+        let Some(q) = quest("hazeelcult") else { return };
+        set_current(q.id);
+        let ardy = |items: &[(u16, u32)]| at(2580, 3250, 0, items);
+        // Clivet: the graph's first options ("What do you mean?", then "You're crazy") are the good side
+        match (q.step)(2, &ardy(&[])) {
+            Do::Talk { npc: 893, choices, .. } => assert!(choices.iter().any(|c| c.contains("crazy")), "{choices:?}"),
+            d => panic!("{d:?}"),
+        }
+        // progress 4 (good): the valves and the raft, then Alomone once in the hideout
+        assert_eq!((q.step)(7, &ardy(&[])), Do::Chain(INTO_HIDEOUT));
+        assert_eq!((q.step)(7, &at(2606, 9692, 0, &[])), Do::Kill { npc: ALOMONE, at: AT_ALOMONE, drop: ARMOUR });
+        // progress 6: the armour dropped (looted by Kill), out by the hideout raft, Ceril upstairs
+        assert_eq!((q.step)(8, &at(2609, 9671, 0, &[])), Do::Kill { npc: ALOMONE, at: AT_ALOMONE, drop: ARMOUR });
+        match (q.step)(8, &at(2609, 9671, 0, &[(ARMOUR, 1)])) {
+            Do::Locs { steps, .. } => assert_eq!((steps[0].loc, steps[0].x, steps[0].z), (RAFT, RAFT_BACK.0, RAFT_BACK.1)),
+            d => panic!("{d:?}"),
+        }
+        assert_eq!((q.step)(8, &ardy(&[(ARMOUR, 1)])), Do::Talk { npc: CERIL, at: AT_CERIL_UP, choices: &[] });
+        // lost it outside: the bank if it's there, else back in for another kill
+        assert_eq!((q.step)(8, &ardy(&[])), Do::Chain(INTO_HIDEOUT));
+        // progress 7: the upstairs cupboard, opened first
+        assert!(matches!((q.step)(9, &at(2574, 3267, 1, &[])), Do::OpLocOnce { loc: CUPBOARD_SHUT, .. }));
+        // a sewer island (some valve wrong): its raft back, whatever the stage
+        match (q.step)(7, &at(2578, 9687, 0, &[])) {
+            Do::Locs { steps, .. } => assert_eq!((steps[0].x, steps[0].z), (2574, 9686)),
+            d => panic!("{d:?}"),
+        }
+        // valve 3 is turned left (op1), the others right (op2)
+        let ops: Vec<u8> = INTO_HIDEOUT.iter().filter_map(|l| match l { super::super::Link::OpLocTalk { op, loc, .. } if *loc != RAFT => Some(*op), _ => None }).collect();
+        assert_eq!(ops, vec![2, 2, 1, 2, 2]);
+        // on another quest, left in the hideout: the raft out
+        assert!(escape_actions(&at(2608, 9675, 0, &[])).is_some());
+        assert!(escape_actions(&at(2566, 9683, 0, &[])).is_none());
     }
 
     #[test]

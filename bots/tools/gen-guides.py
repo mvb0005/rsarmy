@@ -116,13 +116,19 @@ def quest_dir_for(c, comp):
             return os.path.dirname(path), path
     return None, None
 
-def journal(c, path, comp):
+def journal(c, path, comp, var=None):
     """Journal text per top-level stage (if/else-if chain or switch_int cases on the progress varp). Nested
-    branches (mostly inventory checks that only change strike-through formatting) are flattened."""
+    branches (mostly inventory checks that only change strike-through formatting) are flattened.
+    A top-level branch on another varp (Hazeel Cult's `%hazeelcult_side`: the good and the evil side each run their own
+    `if (%hazeelcultquest = ...)` chain one level down) splits at those inner progress checks too, as
+    "<progress check> & <side check>": flattened, all of one side's stages read as one."""
     body = dict(blocks(c.text(path)))[f'if_button,questlist:{comp}']
     stages = []  # (condition, [raw text])
     depth = 0; switch_depth = None; switch_var = None
     current = 'always'
+    pvar = var if var and re.fullmatch(r'%\w+', var) else None
+    side = None; side_stage = None; last_side = None  # the side condition of the top-level branch we're in
+    sides = set()  # the stage conditions split that way (quests.json marks them "side": gen-quest-graph lets them overlap)
     for line in body.split('\n'):
         s = line.strip()
         if s.startswith('//'): continue
@@ -142,6 +148,20 @@ def journal(c, path, comp):
             depth -= s[:s.find('if') if m else s.find('else')].count('}')
             if depth == 0:
                 current = resolve(c, m[1] if m else 'otherwise'); stages.append((current, []))
+                # a side branch: the if's own condition on another varp, or the else of one (`%v = x` negated)
+                side = None
+                if pvar and m and not re.search(re.escape(pvar) + r'\b', m[1]) and re.fullmatch(r'%\w+\s*=\s*[\w^]+', m[1].strip()):
+                    side = m[1].strip()
+                elif pvar and is_else and last_side:
+                    side = re.sub(r'\s*=\s*', ' ! ', last_side, count=1)
+                last_side = side if m else None
+                side_stage = len(stages) - 1 if side else None
+            elif depth == 1 and side and m and not s.lstrip('}').strip().startswith('else') and re.search(re.escape(pvar) + r'\b', m[1]):
+                current = resolve(c, f'{m[1].strip()} & {side}'); sides.add(current)
+                # the side branch's own stage holds nothing yet: this one replaces it
+                if side_stage == len(stages) - 1 and not stages[-1][1]: stages[-1] = (current, [])
+                else: stages.append((current, []))
+                side_stage = None
             depth += 1
         else:
             depth += s.count('{') - s.count('}')
@@ -153,7 +173,7 @@ def journal(c, path, comp):
             if not stages: stages.append((current, []))
             stages[-1][1].append(t)
     title = re.search(r'~quest_journal\("([^"]+)"', body)
-    return (title[1] if title else None), stages
+    return (title[1] if title else None), stages, sides
 
 def render_lines(lines):
     """Re-join the journal's hard-wrapped rows: a row continues the previous one when that one has no closing
@@ -197,7 +217,7 @@ def pack_ids(content, pack):
 def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
     qdir, jpath = quest_dir_for(c, comp) if not qdir_override else (qdir_override, None)
     files = c.under(qdir) if qdir else []
-    jtitle, stages = journal(c, jpath, comp) if jpath else (None, [])
+    jtitle, stages, sides = journal(c, jpath, comp, var) if jpath else (None, [], set())
     title = title_hint or jtitle or comp
     slug = os.path.basename(qdir).replace('quest_', '') if qdir else comp
     qp_key = next((k for k in c.const if k.endswith('_questpoints') and (k.startswith(slug) or k.startswith(comp))), None)
@@ -309,7 +329,7 @@ def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
                 start=(c.place(pts[0][1], pts[0][2]) if pts else '?'),
                 how=(' '.join(new_lines_by_stage(stages)[0][1])[:220] if stages else ''),
                 f2p=(c.is_f2p(pts[0][1], pts[0][2]) if pts else None),
-                var=var, done=done, journal=[{'cond': cond, 'frags': [journal_frags(l) for l in lines]}
+                var=var, done=done, journal=[{'cond': cond, 'frags': [journal_frags(l) for l in lines], **({'side': True} if cond in sides else {})}
                                              for cond, lines in new_lines_by_stage(stages)],
                 npcs={n: [list(p) for p in c.spawns['NPC'].get(n, [])[:4]] for n in npcs})
     return slug, '\n'.join(out) + '\n', meta
