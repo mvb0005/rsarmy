@@ -977,8 +977,16 @@ impl Exec {
                         let done = if *noted { w.has(*got) } else { w.free_slots() == 0 };
                         if done || w.bank.count(*obj) == 0 || (self.st.sends == 0 && w.bank.count(*obj) < *min) { self.st.idx += 1; self.st.sends = 0; }
                         else if tick {
-                            if *noted && self.st.sends == 0 { out.if_button(crate::ids::COM_BANK_NOTE); }
-                            else if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV); }
+                            // a "withdraw as note" that came out unnoted (the note button lost: sent only on the first
+                            // tick, before the bank was ready) fills the pack with raw items and the notes never land:
+                            // put them back first (8 Ardougne hub Diggers held 28 raw iron ore for hours, 2026-11-22)
+                            if *noted && w.free_slots() == 0 && w.has(*obj) && !w.has(*got) {
+                                if let Some(slot) = w.inv.first_slot(*obj) { out.inv_button(4, *obj, slot, crate::ids::COM_BANK_SIDE_INV); }
+                            } else if let Some(slot) = w.bank.first_slot(*obj) {
+                                // bank_main:com_93 *sets* %bankcert (bank.rs2), so sending it with every withdraw is safe
+                                if *noted { out.if_button(crate::ids::COM_BANK_NOTE); }
+                                out.inv_button(4, *obj, slot, crate::ids::COM_BANK_INV);
+                            }
                             self.st.sends += 1; self.st.last_send = Some(now);
                         }
                     }
