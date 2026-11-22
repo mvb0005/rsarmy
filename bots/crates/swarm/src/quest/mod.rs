@@ -430,6 +430,12 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
             Some(QState::Done) => None,
             _ => Some("Rune Mysteries (Aubury's essence mine)".into()),
         },
+        // Trufitus starts it only after Druidic Ritual (`%druidquest = ^druid_complete`), whose 250 herblore xp is also
+        // the level 3 that identifying the five herbs needs (herbs.obj identified_herb_level)
+        "auto:junglepotion" => match db().and_then(|d| d.quests.get("druid")).and_then(|q| qstate(w, q.com)) {
+            Some(QState::Done) => None,
+            _ => Some("Druidic Ritual (herblore 3)".into()),
+        },
         _ => None,
     }
 }

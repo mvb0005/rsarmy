@@ -129,6 +129,12 @@ def journal(c, path, comp, var=None):
     pvar = var if var and re.fullmatch(r'%\w+', var) else None
     side = None; side_stage = None; last_side = None  # the side condition of the top-level branch we're in
     sides = set()  # the stage conditions split that way (quests.json marks them "side": gen-quest-graph lets them overlap)
+    # stages that open a new top-level `if` (not `else if` / `else`): the journal is then several independent chains, all
+    # shown at once (Tree Gnome Village: `if (%treequest > ^x)` a struck line, then `if (%treequest = ^x)` the current
+    # one, per step); quests.json marks them "new_if" and gen-quest-graph gives each value to the last stage shown
+    # an if whose block ends in `return;` (The Restless Ghost: one `if (%prieststart = ^x) {...; return;}` per stage)
+    # makes the next `if` part of the same chain
+    heads = set(); opened = False; ret = False
     for line in body.split('\n'):
         s = line.strip()
         if s.startswith('//'): continue
@@ -148,6 +154,8 @@ def journal(c, path, comp, var=None):
             depth -= s[:s.find('if') if m else s.find('else')].count('}')
             if depth == 0:
                 current = resolve(c, m[1] if m else 'otherwise'); stages.append((current, []))
+                if m and not re.match(r'\}?\s*else\b', s) and opened and not ret: heads.add(len(stages) - 1)
+                opened = True; ret = False
                 # a side branch: the if's own condition on another varp, or the else of one (`%v = x` negated)
                 side = None
                 if pvar and m and not re.search(re.escape(pvar) + r'\b', m[1]) and re.fullmatch(r'%\w+\s*=\s*[\w^]+', m[1].strip()):
@@ -164,6 +172,7 @@ def journal(c, path, comp, var=None):
                 side_stage = None
             depth += 1
         else:
+            if depth == 1 and not s.startswith('}'): ret = bool(re.match(r'return\s*;', s))
             depth += s.count('{') - s.count('}')
             if switch_depth is not None and depth <= switch_depth: switch_depth = None
         if s.startswith('~quest_journal'): continue
@@ -173,7 +182,7 @@ def journal(c, path, comp, var=None):
             if not stages: stages.append((current, []))
             stages[-1][1].append(t)
     title = re.search(r'~quest_journal\("([^"]+)"', body)
-    return (title[1] if title else None), stages, sides
+    return (title[1] if title else None), stages, (sides, heads)
 
 def render_lines(lines):
     """Re-join the journal's hard-wrapped rows: a row continues the previous one when that one has no closing
@@ -217,7 +226,7 @@ def pack_ids(content, pack):
 def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
     qdir, jpath = quest_dir_for(c, comp) if not qdir_override else (qdir_override, None)
     files = c.under(qdir) if qdir else []
-    jtitle, stages, sides = journal(c, jpath, comp, var) if jpath else (None, [], set())
+    jtitle, stages, (sides, heads) = journal(c, jpath, comp, var) if jpath else (None, [], (set(), set()))
     title = title_hint or jtitle or comp
     slug = os.path.basename(qdir).replace('quest_', '') if qdir else comp
     qp_key = next((k for k in c.const if k.endswith('_questpoints') and (k.startswith(slug) or k.startswith(comp))), None)
@@ -329,8 +338,9 @@ def quest_guide(c, comp, var, done, title_hint, qdir_override=None):
                 start=(c.place(pts[0][1], pts[0][2]) if pts else '?'),
                 how=(' '.join(new_lines_by_stage(stages)[0][1])[:220] if stages else ''),
                 f2p=(c.is_f2p(pts[0][1], pts[0][2]) if pts else None),
-                var=var, done=done, journal=[{'cond': cond, 'frags': [journal_frags(l) for l in lines], **({'side': True} if cond in sides else {})}
-                                             for cond, lines in new_lines_by_stage(stages)],
+                var=var, done=done, journal=[{'cond': cond, 'frags': [journal_frags(l) for l in lines], **({'side': True} if cond in sides else {}),
+                                              **({'new_if': True} if i and i in heads else {})}
+                                             for i, (cond, lines) in enumerate(new_lines_by_stage(stages))],
                 npcs={n: [list(p) for p in c.spawns['NPC'].get(n, [])[:4]] for n in npcs})
     return slug, '\n'.join(out) + '\n', meta
 

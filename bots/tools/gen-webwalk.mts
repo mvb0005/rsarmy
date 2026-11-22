@@ -360,25 +360,97 @@ for (const l of locs) {
 //   graph had no way in at all...
 // - ...and used the back door inwards, which the server ignores (no message, no move; measured 2026-11-18 on the local
 //   world: inside → out 3t as predicted, outside → in nothing). An exit, inside (z 3360) → outside (z 3361) only.
-const ONE_WAY: Record<string, (a: [number, number], b: [number, number]) => boolean> = {
+// Each rule gets the door and the approach a → landing b, and returns true (free), a Req (that direction needs it) or
+// false (never). `onAxis(a, d)` is the content's ~check_axis(coord, loc_coord, loc_angle) (door_procs.rs2): standing on
+// the door's own tile (angles 0/2 compare x, 1/3 compare z), which the scripts call "entering".
+type DoorRule = (a: [number, number], b: [number, number], d: Door) => boolean | Req;
+const onAxis = (a: [number, number], d: Door) => d.angle % 2 === 0 ? a[0] === d.x : a[1] === d.z;
+const MOURNER_KEY = ObjType.getId('mournerkeytw');
+const DOOR_RULES: Record<string, DoorRule> = {
     haunteddoorl: (a, b) => b[1] > a[1],
     haunteddoorr: (a, b) => b[1] > a[1],
     hauntedbackdoor: (a, b) => b[1] > a[1],
+    // Biohazard, West Ardougne (area_ardougne_west/scripts/doors.rs2, quest_biohazard.rs2). Directions gated on WORN
+    // items are left out: Caps counts the inventory only, so a bot carrying the gown would walk into a refusal.
+    // - the mourner HQ's two ground doors (2551,3320 / 2551,3328): off the axis (inside) → out is a plain
+    //   open_and_close_door2; in needs %biohazard in {poisoned_stew, found_distillator} and a worn doctor's gown. Exit only.
+    mournerstewdoor: (a, b, d) => !onAxis(a, d),
+    // - its upstairs door (1,2547,3325): from the door tile free; from the west a worn doctor's gown. One way.
+    mournerstewdoorup: (a, b, d) => onAxis(a, d),
+    // - the upstairs gate (1,2551,3325/6): leaving (off axis) free; entering with the mourner key carried (oploc1 checks
+    //   inv_total(inv, mournerkeytw), so op1 with the key in the pack opens it, same as using the key).
+    mournerquaters_gatel: (a, b, d) => !onAxis(a, d) || (MOURNER_KEY >= 0 ? { items: [[MOURNER_KEY, 1]] } : false),
+    mournerquaters_gater: (a, b, d) => !onAxis(a, d) || (MOURNER_KEY >= 0 ? { items: [[MOURNER_KEY, 1]] } : false),
+    // - Guidor's bedroom (3282,3382, quest_biohazard.rs2): leaving free; entering needs biohazard >= spoken_chemist and
+    //   a worn priest gown and robe. Exit only.
+    guidordoor: (a, b, d) => !onAxis(a, d),
+    // Sheep Herder's plague pen (2594,3361/2, sheepherder_gate.rs2): entering (on axis) needs the quest started and the
+    // plague jacket and trousers worn; leaving (x 2595 → 2594) is free. Exit only (Wyn Steel trapped in the pen,
+    // "no path … 184 tiles searched", 2026-11-21).
+    _sheepherder_gate: (a, b, d) => !onAxis(a, d),
+    // Varrock east gate (3264,3405/6, area_varrock/scripts/east_gate.rs2): the only refusal is map_members = ^false, both
+    // ways. Leaving Varrock (3263 → 3264) while %biohazard is in [given_distillator, found_secret) a guard searches you
+    // first and takes ethenea / liquid honey / sulphuric broline, then lets you pass: a Biohazard quester carrying the
+    // vials must not route through here (the quest spec walks this leg itself).
+    _varrock_gate: () => Environment.node?.members ?? true,
 };
-const oneWayOf = (d: Door) => ONE_WAY[d.script] ?? ONE_WAY[LocType.get(d.id).debugname ?? ''];
+const ruleOf = (d: Door) => DOOR_RULES[d.script] ?? DOOR_RULES[LocType.get(d.id).debugname ?? ''];
 // walk-through doors (open_and_close): the op itself puts the player on the far side of the door
-for (const d of doors.filter(d => d.kind === 'walkthrough' || (d.kind === 'special' && oneWayOf(d)))) {
+for (const d of doors.filter(d => d.kind === 'walkthrough' || (d.kind === 'special' && ruleOf(d)))) {
     const t = LocType.get(d.id);
-    const oneWay = oneWayOf(d);
-    const edges: Edge[] = [];
+    const rule = ruleOf(d);
+    const byReq = new Map<string, { req: Req; edges: Edge[] }>();
     const sides: [number, number][] = [];
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
         const [ax, az] = [d.x + dx, d.z + dz];
         if (walkable(ax, az, d.level) && rsmod.reached(d.level, ax, az, d.x, d.z, t.width, t.length, 1, d.angle, d.shape, t.forceapproach)) sides.push([ax, az]);
     }
-    for (const a of sides) for (const b of sides) if ((a[0] !== b[0] || a[1] !== b[1]) && !rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL) && (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1 || (d.shape === 9 && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1)) /* diagonal-wall doors (shape 9) do join diagonal tiles (rsarmy-4c); otherwise straight through: the door script moves you across, never diagonally (bkfortressdoor3 lands on 3025,3511, not the exported 3025,3510: a walking quester stood at it forever, 2026-11-18) */
-        && (!oneWay || oneWay(a, b))) edges.push([a[0], a[1], d.level, b[0], b[1]]);
-    if (edges.length) transports.push({ id: `walkthrough@${d.x},${d.z},${d.level}`, kind: 'loc', name: `${t.debugname} (walk through)`, level: d.level, edges, ticks: 3, radius: 1, loc: [d.id, d.x, d.z, 1], req: {}, src: d.script });
+    for (const a of sides) for (const b of sides) {
+        if ((a[0] === b[0] && a[1] === b[1]) || rsmod.canTravel(d.level, a[0], a[1], b[0] - a[0], b[1] - a[1], 1, 0, CollisionType.NORMAL)) continue;
+        /* diagonal-wall doors (shape 9) do join diagonal tiles (rsarmy-4c); otherwise straight through: the door script moves you across, never diagonally (bkfortressdoor3 lands on 3025,3511, not the exported 3025,3510: a walking quester stood at it forever, 2026-11-18) */
+        if (!(Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1 || (d.shape === 9 && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1))) continue;
+        const r = rule ? rule(a, b, d) : true;
+        if (r === false) continue;
+        const req: Req = r === true ? {} : r;
+        const k = JSON.stringify(req);
+        if (!byReq.has(k)) byReq.set(k, { req, edges: [] });
+        byReq.get(k)!.edges.push([a[0], a[1], d.level, b[0], b[1]]);
+    }
+    for (const [k, { req, edges }] of byReq) {
+        const gated = k !== '{}';
+        transports.push({ id: `walkthrough@${d.x},${d.z},${d.level}${gated ? ':req' : ''}`, kind: 'loc', name: `${t.debugname} (walk through${gated ? ', gated' : ''})`, level: d.level, edges, ticks: 3, radius: 1, loc: [d.id, d.x, d.z, 1], req, src: d.script });
+    }
+}
+// Curated loc ops the landing parser can't read or the op list doesn't name (op1 "Board" isn't a MOVE_OP):
+// - West Ardougne's stew fence (general_use/scripts/fence.rs2 [oploc1,mournerstewfence], 2541,3331 east wall): Climb-over
+//   both ways, unconditional. From the start tile: facesquare, p_delay(0), agility_exactmove p_delay(2), teleport.
+// - Hazeel Cult sewer rafts (quest_hazeelcult.rs2 [oploc1,hazeelsewerraft]): every raft but the cave's own (2567,9679)
+//   floats back to the cave entrance (0_40_151_7_16 = 2567,9680), unconditionally. The cave's raft goes forward by the
+//   %hazeelcult_valves bit count (a per-player puzzle state, not a minimum): left to the quester.
+const CURATED: { id: string; name: string; loc: [number, number, number, number]; stand: [number, number]; land: L3; ticks: number; src: string }[] = [
+    { id: 'stewfence-e', name: 'mournerstewfence Climb-over (east)', loc: [2068, 2541, 3331, 1], stand: [2541, 3331], land: [0, 2542, 3331], ticks: 5, src: 'general_use/scripts/fence.rs2' },
+    { id: 'stewfence-w', name: 'mournerstewfence Climb-over (west)', loc: [2068, 2541, 3331, 1], stand: [2542, 3331], land: [0, 2541, 3331], ticks: 5, src: 'general_use/scripts/fence.rs2' },
+];
+{
+    const RAFT = LocType.getId?.('hazeelsewerraft') ?? 2849;
+    for (const l of locs) {
+        if (l.id !== RAFT || (l.x === 2567 && l.z === 9679)) continue;
+        CURATED.push({ id: `hazeelraft-back@${l.x},${l.z}`, name: 'hazeelsewerraft Board (back to the cave)', loc: [l.id, l.x, l.z, 1], stand: [-1, -1], land: [0, 2567, 9680], ticks: 1, src: 'quest_hazeelcult.rs2 [oploc1,hazeelsewerraft]' });
+    }
+}
+for (const c of CURATED) {
+    const t = LocType.get(c.loc[0]);
+    const l = locs.find(l => l.id === c.loc[0] && l.x === c.loc[1] && l.z === c.loc[2]);
+    if (!l || !walkable(c.land[1], c.land[2], c.land[0])) { skipped.push({ id: `curated:${c.id}`, why: 'loc missing or landing not walkable' }); continue; }
+    const stands: [number, number][] = [];
+    if (c.stand[0] >= 0) stands.push(c.stand);
+    else for (let dx = -2; dx <= t.width + 1; dx++) for (let dz = -2; dz <= t.length + 1; dz++) {
+        const [ax, az] = [l.x + dx, l.z + dz];
+        if (walkable(ax, az, l.level) && rsmod.reached(l.level, ax, az, l.x, l.z, t.width, t.length, 1, l.angle, l.shape, t.forceapproach)) stands.push([ax, az]);
+    }
+    const edges: Edge[] = stands.filter(([x, z]) => walkable(x, z, l.level)).map(([x, z]) => [x, z, c.land[0], c.land[1], c.land[2]]);
+    if (!edges.length) { skipped.push({ id: `curated:${c.id}`, why: 'no approach tile' }); continue; }
+    transports.push({ id: `curated:${c.id}`, kind: 'loc', name: c.name, level: l.level, edges, ticks: c.ticks, radius: 0, loc: c.loc, req: {}, src: c.src });
 }
 // rune altars (skill_runecraft: [oplocu,_rc_ruins] → @teleport_to_ruins: the site's talisman on its ruins, p_delay(1),
 // p_telejump(enter_coord) within 2; [oploc1,_rc_exit_portal] → exit_coord within 2). Sites from runecraft.dbrow by
@@ -510,7 +582,8 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
+const GEN_VERSION = 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
+// was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)
 const meta = {
     gen: GEN_VERSION,

@@ -1865,6 +1865,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         _ => false };
       let lim = if orphan { 5 } else { 20 };
       if t.elapsed() > Duration::from_secs(lim) {
+        if orphan { let mut s = sh.lock().unwrap();
+          let cooks: Vec<String> = s.fleet.cook_desks.iter().filter(|(_, d)| d.current.is_some()).map(|(c, d)| format!("{c}→{}", d.current.clone().unwrap_or_default())).collect();
+          let was_cook = s.fleet.cook_desks.contains_key(name);
+          let msg = format!("{name}: orphan trade (other offers {} items, mine {}): job {:?} was_cook_desk {was_cook} raw {} line {} line_has_me {} serving_pairs {}", w.trade_other.used(), w.trade_mine.used(), m.job, raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()), s.fleet.fish_line.len(), s.fleet.fish_line.iter().any(|x| x == name), cooks.join(","));
+          s.event(msg); }
         sh.lock().unwrap().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }

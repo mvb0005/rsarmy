@@ -172,6 +172,7 @@ class Index:
         self.c = c
         self.blocks = {}                       # (kind, name) -> (path, nodes)
         self.params = {}                       # proc name -> [param names]
+        self.bparams = {}                      # (label|queue, name) -> [param names]
         self.handlers = []                     # (kind, subject, path, nodes)
         for path in c.files:
             if not path.endswith('.rs2') or '/_unpack/' in path: continue
@@ -184,6 +185,12 @@ class Index:
                     pm = re.match(r'^\s*\(([^)]*)\)', body)
                     self.params[name] = [x.strip().split()[-1].lstrip('$') for x in pm[1].split(',') if x.strip()] if pm else []
                     body = re.sub(r'^\s*\([^)]*\)(\([^)]*\))?', '', body, count=1)
+                elif kind in ('label', 'queue', 'weakqueue', 'strongqueue', 'longqueue'):
+                    # their parameter list too: left in, `(int $n)` glued onto the first statement (Observatory's
+                    # `[queue,constellation_dialogue](int $constellation_numb)` read its `if (...) {return;}` as a bare return)
+                    pm = re.match(r'^\s*\(([^)]*)\)', body)
+                    if pm: self.bparams[(kind, name)] = [x.strip().split()[-1].lstrip('$') for x in pm[1].split(',') if x.strip()]
+                    body = re.sub(r'^\s*\([^)]*\)', '', body, count=1)
                 try: nodes = parse(body)
                 except Exception: continue
                 self.blocks[(kind, name)] = (path, nodes)
@@ -256,14 +263,12 @@ class Index:
                 if nd[0] == 'stmt':
                     t = nd[1]
                     for m in re.finditer(r'inv_add\(inv,\s*(\w+)', t): acc.add((m[1], used))
-                    # ~proc(a, b, ...) whose body inv_adds one of its parameters: the matching argument
-                    for m in re.finditer(r'~(\w+)\(([^()]*)\)', t):
-                        ps = self.params.get(m[1]); b = self.blocks.get(('proc', m[1]))
-                        if not ps or not b: continue
-                        args = [a.strip() for a in m[2].split(',')]
-                        for am in re.finditer(r'inv_add\(inv,\s*\$(\w+)', json.dumps(b[1])):
-                            if am[1] in ps and ps.index(am[1]) < len(args) and re.fullmatch(r'\w+', args[ps.index(am[1])]):
-                                acc.add((args[ps.index(am[1])], used))
+                    for m in re.finditer(r'inv_setslot\(inv,\s*[^,]+,\s*(\w+)', t): acc.add((m[1], used))
+                    # ~proc(a, b, ...) whose body adds one of its parameters (or passes it on to a proc that does:
+                    # ~attempt_identify_herb(snake_weed, last_slot()) → ~identify_herb($identified_herb, $slot) → inv_setslot)
+                    for name, args in calls(t, '~'):
+                        for i in self.proc_gives(name):
+                            if i < len(args) and re.fullmatch(r'\w+', args[i]): acc.add((args[i], used))
                     if depth > 0:
                         for m in re.finditer(r'(?<![\w$])@(\w+)', t):
                             k = ('label', m[1])
@@ -287,6 +292,21 @@ class Index:
             acc = set(); walk(nodes, None, 3, frozenset(), acc)
             for o, used in acc: out[o].append((kind, subj, used))
         self._hg = out
+        return out
+
+    def proc_gives(self, name, depth=3):
+        """the parameter indices of a proc that end up in the pack (inv_add / inv_setslot, or passed on to a proc that
+        does, `depth` levels)"""
+        ps = self.params.get(name); b = self.blocks.get(('proc', name))
+        if not ps or not b or depth <= 0: return set()
+        out = set()
+        for t in flat_stmts(b[1]):
+            for m in re.finditer(r'inv_add\(inv,\s*\$(\w+)|inv_setslot\(inv,\s*[^,]+,\s*\$(\w+)', t):
+                v = m[1] or m[2]
+                if v in ps: out.add(ps.index(v))
+            for n2, args in calls(t, '~'):
+                for i in self.proc_gives(n2, depth - 1):
+                    if i < len(args) and (am := re.fullmatch(r'\$(\w+)', args[i])) and am[1] in ps: out.add(ps.index(am[1]))
         return out
 
     def objs_added(self, nodes, fn, depth):
@@ -318,6 +338,30 @@ class Index:
             if best: return best
         return self.name_id.get(kind, {}).get(name), self.pos(kind, name), name
 
+def split_args(s):
+    """'a, f(b, c), "x,y"' → ['a', 'f(b, c)', '"x,y"']"""
+    out = []; depth = 0; cur = ''; q = False
+    for ch in s:
+        if ch == '"': q = not q
+        if not q and ch == '(': depth += 1
+        if not q and ch == ')': depth -= 1
+        if not q and depth == 0 and ch == ',': out.append(cur.strip()); cur = ''; continue
+        cur += ch
+    if cur.strip(): out.append(cur.strip())
+    return out
+
+def calls(t, sigil):
+    """(name, [args]) for every `~name(...)` / `@name(...)` in a statement (args with nested parens)"""
+    out = []
+    for m in re.finditer(r'(?<![\w$])' + re.escape(sigil) + r'(\w+)\(', t):
+        i = m.end(); depth = 1; j = i
+        while j < len(t) and depth:
+            if t[j] == '(': depth += 1
+            elif t[j] == ')': depth -= 1
+            j += 1
+        out.append((m[1], split_args(t[i:j - 1])))
+    return out
+
 def terminates(nodes):
     """does this branch never fall through (return / a jump at its end, or an if whose branches both terminate)?"""
     if not nodes: return False
@@ -335,15 +379,20 @@ def flat_stmts(nodes):
             for _, arm in nd[2]: yield from flat_stmts(arm)
 
 # ------------------------------------------------------------------ path walker
+def bind(t, ctx):
+    """a statement / condition with the block's bound parameters substituted"""
+    if not ctx.binds: return t
+    return re.sub(r'\$(\w+)', lambda m: ctx.binds.get(m[1], m[0]), t)
+
 class Ctx:
-    __slots__ = ('guards', 'choices', 'needs', 'takes', 'gives', 'msgs', 'opts', 'sets', 'depth', 'stack')
+    __slots__ = ('guards', 'choices', 'needs', 'takes', 'gives', 'msgs', 'opts', 'sets', 'depth', 'stack', 'binds')
     def __init__(self):
         self.guards = []; self.choices = []; self.needs = {}; self.takes = {}; self.gives = {}; self.msgs = []
-        self.opts = {}; self.sets = {}; self.depth = 0; self.stack = ()
+        self.opts = {}; self.sets = {}; self.depth = 0; self.stack = (); self.binds = {}
     def copy(self):
         n = Ctx(); n.guards = list(self.guards); n.choices = list(self.choices); n.needs = dict(self.needs)
         n.takes = dict(self.takes); n.gives = dict(self.gives); n.msgs = list(self.msgs); n.opts = {k: dict(v) for k, v in self.opts.items()}
-        n.sets = dict(self.sets); n.depth = self.depth; n.stack = self.stack; return n
+        n.sets = dict(self.sets); n.depth = self.depth; n.stack = self.stack; n.binds = self.binds; return n
 
 def pchoice(text):
     """~p_choiceN("a", 1, "b", 2, ...) → {value: text}"""
@@ -416,14 +465,15 @@ class Walker:
                 ctx.guards.append(('var', vm[1], vm[2], vm[3], positive))
 
     def walk(self, nodes, ctx, trig):
-        for nd in nodes:
+        for ni, nd in enumerate(nodes):
             self.steps += 1
             if self.steps > 400000: return
             if nd[0] == 'stmt':
-                if self.stmt(nd[1], ctx, trig) == 'stop': return
+                if self.stmt(bind(nd[1], ctx), ctx, trig) == 'stop': return
             elif nd[0] == 'if':
-                a = ctx.copy(); self.cond_guards(nd[1], a, True); self.walk(nd[2], a, trig)
-                b = ctx.copy(); self.cond_guards(nd[1], b, False); self.walk(nd[3], b, trig)
+                cond = bind(nd[1], ctx)
+                a = ctx.copy(); self.cond_guards(cond, a, True); self.walk(nd[2], a, trig)
+                b = ctx.copy(); self.cond_guards(cond, b, False); self.walk(nd[3], b, trig)
                 # the code after an if runs after a branch that falls through. A then-branch that returns or jumps
                 # (`if (inv_total(inv, cadava) = 0) { ...; return; }`) means what follows holds the negation
                 ta, tb = terminates(nd[2]), terminates(nd[3])
@@ -433,9 +483,16 @@ class Walker:
             elif nd[0] == 'while':
                 self.walk(nd[2], ctx.copy(), trig)
             elif nd[0] == 'switch':
-                expr = nd[1]
+                expr = bind(nd[1], ctx)
                 inline = pchoice(expr) if '~p_choice' in expr else None  # switch_int(~p_choice3("a", 1, ...))
-                for labels, arm in nd[2]:
+                falls = []
+                arms = nd[2]
+                # a switch on a bound parameter is decided: Jungle Potion's pick proc `switch_namedobj($unid)` sets the
+                # progress for the herb it was called with only
+                if expr != nd[1] and re.fullmatch(r'\^?\w+', expr.strip()):
+                    hit = [a for a in arms if expr.strip() in a[0]]
+                    arms = hit or [a for a in arms if 'default' in a[0]]
+                for labels, arm in arms:
                     a = ctx.copy()
                     m = re.fullmatch(r'\$(\w+)', expr)
                     if inline is not None:
@@ -450,7 +507,13 @@ class Walker:
                         expr = self.norm(expr)
                         a.guards.append(('q', ' | '.join(f'{expr} = {l}' for l in labels), True))
                     self.walk(arm, a, trig)
-                return  # a switch usually ends the handler's interesting part
+                    if not terminates(arm): falls.append((labels, a))
+                # the code after the switch runs after an arm that falls through: Observatory's telescope picks a
+                # constellation (`switch_int($constellation_numb)`, a reward per case) and only then sets
+                # `%itgronigen = ^itgronigen_complete`. Follow one such arm, a real case before the default.
+                falls.sort(key=lambda f: 'default' in f[0])
+                if falls and ni + 1 < len(nodes): self.walk(nodes[ni + 1:], falls[0][1], trig)
+                return
 
     def stmt(self, t, ctx, trig):
         t = self.norm(t)
@@ -488,20 +551,25 @@ class Walker:
             return 'stop'
         # control flow into other blocks
         for m in re.finditer(r'(?<![\w$])@(\w+)', t):
-            self.into(('label', m[1]), ctx, trig); return 'stop'
+            self.into(('label', m[1]), ctx, trig, dict(calls(t, '@')).get(m[1])); return 'stop'
         for m in re.finditer(r'\b(?:queue|weakqueue|strongqueue|longqueue)\(\s*(\w+)', t):
             self.into(('queue', m[1]), ctx, trig)
         for m in re.finditer(r'(?:~|gosub\()(\w+)', t):
             if SKIP_PROCS.match(m[1]): continue
             b = self.ix.blocks.get(('proc', m[1]))
             if b and re.search(r'%' + re.escape(self.qvar) + r'\b', self.norm(json.dumps(b[1]))):
-                self.into(('proc', m[1]), ctx, trig)
+                self.into(('proc', m[1]), ctx, trig, dict(calls(t, '~')).get(m[1]))
         if re.match(r'return\b', t): return 'stop'
 
-    def into(self, key, ctx, trig):
+    def into(self, key, ctx, trig, args=None):
         b = self.ix.blocks.get(key)
         if not b or key in ctx.stack: return
         n = ctx.copy(); n.depth += 1; n.stack = ctx.stack + (key,)
+        # the block's parameters bound to the call's plain arguments (Jungle Potion's
+        # `@trufitus_give_herb(snake_weed, unidentified_snake_weed)` checks `inv_total(inv, $herb)`); a new block's
+        # locals start empty
+        ps = self.ix.params.get(key[1]) if key[0] == 'proc' else self.ix.bparams.get(key)
+        n.binds = {p: a for p, a in zip(ps or [], args or []) if re.fullmatch(r'\^?\w+', a)}
         self.walk(b[1], n, trig)
 
 # ------------------------------------------------------------------ predicates over the progress varp
@@ -538,6 +606,29 @@ def stage_values(cond, qvar, val, domain):
     return [v for v in domain if q_allows(cond, True, qvar, val, v)]
 
 # ------------------------------------------------------------------ main
+def chained_stages(jst, qvar, val, domain):
+    """A journal of several top-level `if` chains (gen-guides' "new_if" marks each chain's first stage) shows a stage
+    of every chain at once: Tree Gnome Village strikes "I spoke to Montai" (`%treequest > ^tree_started`) above the
+    current "I need to bring Montai logs" (`= ^tree_spoken_montai`). quest::stage_of reads the last stage whose lines
+    are on screen, so each progress value belongs to the last stage (with journal lines) shown at it; within a chain
+    the else-if exclusion still holds. Side stages (Hazeel Cult) keep their overlapping values."""
+    shown = []; covered = set()
+    for i, st in enumerate(jst):
+        if st.get('new_if'): covered = set()
+        # a stage on another varp (Death Plateau's `~death_get_map`) says nothing about this one: no values
+        if st['cond'] != 'otherwise' and not re.search(r'%' + re.escape(qvar) + r'\b', st['cond']):
+            shown.append(set()); continue
+        sv = stage_values(st['cond'], qvar, val, domain)
+        side = st.get('side', False)
+        sv = [v for v in domain if v not in covered] if sv is None else sv if side else [v for v in sv if v not in covered]
+        shown.append(set(sv))
+        if not side: covered |= set(sv)
+    owner = {}
+    for i, st in enumerate(jst):
+        if st.get('side') or not st['frags']: continue
+        for v in shown[i]: owner[v] = i
+    return [sorted(shown[i]) if st.get('side') else sorted(v for v, o in owner.items() if o == i) for i, st in enumerate(jst)]
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--content'); ap.add_argument('--out')
     ap.add_argument('--only'); a = ap.parse_args()
@@ -601,6 +692,8 @@ def main():
             if not side: covered |= set(sv or [])
         # 'otherwise' = whatever the earlier stages didn't cover (in domain)
         stages = [sv if sv is not None else [v for v in domain if v not in covered] for sv in stages]
+        if any(st.get('new_if') for st in q['stages']):
+            stages = chained_stages(q['stages'], qvar, w.val, domain)
         def ent(kind, subj):
             k = 'npc' if 'npc' in kind or kind == 'ai_queue3' else 'loc' if 'loc' in kind else 'obj'
             i, pts, _ = ix.resolve(k, subj)
@@ -716,7 +809,9 @@ def sources(ix, o):
         k = 'npc' if 'npc' in kind else 'loc' if 'loc' in kind else 'obj'
         i, pts, _ = ix.resolve(k, subj)
         if i is None or (not pts and not kind.startswith('opheld')) or (used and used == o): continue
-        s.append(dict(how=kind, subj=subj, ent=k, id=i, at=pts[:12], used=used)); n += 1
+        # an item op (identify a herb, open a bag): only with the item held
+        needs = {subj: 1} if kind.startswith('opheld') and kind != 'opheldu' and k == 'obj' else {}
+        s.append(dict(how=kind, subj=subj, ent=k, id=i, at=pts[:12], used=used, **({'needs': needs} if needs else {}))); n += 1
         if n >= 8: break
     return s
 

@@ -808,7 +808,8 @@
       [
        "he s waiting at the south end of the wall"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_used_birdfeed [3]",
@@ -816,7 +817,8 @@
       [
        "i ve chucked some birdfeed onto the watch tower"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_released_pigeons [4]",
@@ -827,7 +829,8 @@
       [
        "maybe i can sneak over the wall while the mourners are distracted"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard >= ^biohazard_climbed_ladder [5]",
@@ -841,7 +844,8 @@
       [
        "somewhere in this city is elena s distillator i must find it and return it to her"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_poisoned_stew [6]",
@@ -852,7 +856,8 @@
       [
        "at least the mourners aren t very nice people so i don t feel bad about this"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard > ^biohazard_found_distillator [7]",
@@ -860,7 +865,8 @@
       [
        "i ve found elena s distillator and returned it to her"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_found_distillator [7]",
@@ -885,7 +891,8 @@
       [
        "elena gave me some chemicals to take to guidor"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_given_distillator [10]",
@@ -928,7 +935,8 @@
       [
        "i ve given all the items to guidor"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_spoken_chemist [12]",
@@ -950,7 +958,8 @@
       [
        "i should see what elena thinks of this"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_reported_elena [15]",
@@ -961,7 +970,8 @@
       [
        "i need to confront the king of east ardougne"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%biohazard = ^biohazard_complete [16]",
@@ -978,7 +988,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Biohazard",
@@ -1100,7 +1111,8 @@
       [
        "arrav"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%phoenixgang < ^phoenixgang_joined [9]",
@@ -1174,7 +1186,8 @@
       [
        "i searched the black arm gang headquarters and found half of the shield of arrav"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%blackarmgang = ^blackarmgang_complete [4] | %phoenixgang = ^phoenixgang_complete [10]",
@@ -1182,7 +1195,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Shield of Arrav",
@@ -1324,7 +1338,8 @@
       [
        "rantz says i need to get some fatsy toadies to make the chompy come"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird >= ^chompybird_kids_play_with_toad [15]",
@@ -1335,7 +1350,8 @@
       [
        "i need to bring rantz a fatsy toady to catch chompy"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird >= ^chompybird_shown_toad [25]",
@@ -1346,7 +1362,8 @@
       [
        "i should drop a toad in the spot rantz showed to me"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird >= ^chompybird_dropped_toad [30]",
@@ -1357,7 +1374,8 @@
       [
        "i should see how rantz catches a chompy bird"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird > ^chompybird_rantz_gave_player_bow [45]",
@@ -1365,7 +1383,8 @@
       [
        "rantz doesn t seem to be a very good shot maybe i should try to shoot a chompy for him"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird = ^chompybird_rantz_tried_to_shoot_chompy [40] | %chompybird = ^chompybird_rantz_gave_player_bow [45]",
@@ -1384,7 +1403,8 @@
       [
        "chompy birds and hunt them i ve killed a chompy bird"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird = ^chompybird_player_killed_chompy [50]",
@@ -1395,7 +1415,8 @@
       [
        "i should take this raw chompy to rantz"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird >= ^chompybird_told_to_cook_chompy [55]",
@@ -1406,7 +1427,8 @@
       [
        "that cheeky ogre rantz has asked me to cook the chompy for him and his kids and they want it seasoning as well"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%chompybird >= ^chompybird_chompy_cooked [60]",
@@ -1417,7 +1439,8 @@
       [
        "i d better take it to them before they starve"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Big Chompy Bird Hunting",
@@ -1670,7 +1693,8 @@
       [
        "i gave caleb the swordfish bass tuna salmon and shrimp he needed for his salad in return for his crest piece"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%crestquest = ^crest_spoken_caleb [2]",
@@ -2091,7 +2115,8 @@
       [
        "i also need to find the combination to the equipment room and unlock the door"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "otherwise",
@@ -2103,7 +2128,8 @@
     },
     {
      "cond": "%death_equiproom >= ^death_spoken_headservant2 [40]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%death_equiproom = ^death_spoken_headservant2 [40]",
@@ -2111,7 +2137,8 @@
       [
        "eohric says to buy the guard a drink"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%death_equiproom >= ^death_given_ale [50]",
@@ -2119,7 +2146,8 @@
     },
     {
      "cond": "%death_equiproom = ^death_spoken_harold [30]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%death_equiproom = ^death_spoken_headservant [20]",
@@ -2131,15 +2159,18 @@
     },
     {
      "cond": "%death_equiproom >= ^death_given_iou [55]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%death_equiproom >= ^death_found_combo [60]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%death_equiproom >= ^death_unlocked_door [70]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "~death_get_map >= ^death_given_supplies [6]",
@@ -2162,7 +2193,8 @@
       [
        "i should go and tell denulth i ve completed my mission"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "~death_get_map >= ^death_spoken_tenzing [2]",
@@ -2884,7 +2916,8 @@
       [
        "i should speak to oziach who lives by the cliffs to the west of edgeville"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%dragonquest = ^quest_dragon_spoken_to_oziach [2]",
@@ -2901,7 +2934,8 @@
       [
        "i should see if there is a ship for sale in port sarim"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%dragonquest = ^quest_dragon_bought_ship [3]",
@@ -2912,11 +2946,13 @@
       [
        "i still need to find a captain for my ship"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%dragonquest = ^quest_dragon_repaired_ship [7]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%dragonquest = ^quest_dragon_ned_given_map [8]",
@@ -2930,7 +2966,8 @@
       [
        "crandor"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%dragonquest = ^quest_dragon_sailed_to_crandor [9]",
@@ -2944,7 +2981,8 @@
       [
        "now all i need to do is kill the dragon"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%dragonquest >= ^dragon_complete [10]",
@@ -2979,7 +3017,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Dragon Slayer",
@@ -3575,7 +3614,8 @@
       [
        "i need to find out where to get goutweed mad eadgar may be able to help"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress = ^eadgar_spoken_eadgar_first [15]",
@@ -3586,7 +3626,8 @@
       [
        "troll cook"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_spoken_burntmeat_first [20]",
@@ -3597,7 +3638,8 @@
       [
        "i need to get a tasty human for the troll cook mad eadgar may be able to help"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_needs_parrot [30]",
@@ -3608,7 +3650,8 @@
       [
        "i need to bring eadgar a parrot from the zoo"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_explained_plan [50]",
@@ -3619,7 +3662,8 @@
       [
        "i need to hide the parrot somewhere it can hear what trolls expect humans to sound like"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_hid_parrot [60]",
@@ -3630,7 +3674,8 @@
       [
        "i should go and find out the rest of mad eadgar s plan"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress = ^eadgar_needs_items [70]",
@@ -3659,7 +3704,8 @@
       [
        "some dirty clothes"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_needs_potion [80]",
@@ -3673,7 +3719,8 @@
       [
        "i need to make a troll truth potion by putting dried ground troll thistle in a potion of ranarr weed"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_needs_parrot_back [85]",
@@ -3684,7 +3731,8 @@
       [
        "i need to fetch the parrot back from the prison rack"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_got_parrot_back [86]",
@@ -3696,7 +3744,8 @@
       [
        "i should go tell eadgar"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_got_fake_man [87]",
@@ -3710,7 +3759,8 @@
       [
        "i should give the fake man to the troll cook"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_got_burnt_meat [90]",
@@ -3724,7 +3774,8 @@
       [
        "i should get the key to the storeroom and unlock it"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress >= ^eadgar_unlocked_storeroom [100]",
@@ -3741,7 +3792,8 @@
       [
        "i should bring this to sanfew and collect my reward"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$quest_progress = ^eadgar_complete [110]",
@@ -3752,7 +3804,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Eadgar's Ruse",
@@ -4000,7 +4053,8 @@
       [
        "she s making a spare which will be in the cupboard"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_gasmask [2]",
@@ -4008,7 +4062,8 @@
       [
        "i need to talk to edmond about getting into west ardougne"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^quest_elena_started_mud_patch [3]",
@@ -4016,7 +4071,8 @@
       [
        "i ve spoken to edmond about getting into west ardougne"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^quest_elena_mud_patch4 [7]",
@@ -4027,7 +4083,8 @@
       [
        "now i need to dig a tunnel into west ardougne"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^quest_elena_started_mud_patch [3]",
@@ -4046,7 +4103,8 @@
       [
        "i need to find a way out of the sewers and into west"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^quest_elena_opened_pipe [10]",
@@ -4057,7 +4115,8 @@
       [
        "edmond told me to look out for an old family friend named jethick"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_tied_rope [9]",
@@ -4073,7 +4132,8 @@
       [
        "i ve spoken to jethick he thinks elena was staying with the rehnison family in a timber house to the north of the city"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^quest_elena_shown_picture [20]",
@@ -4085,7 +4145,8 @@
       [
        "the rehnisons daughter milli may have seen elena"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^quest_elena_spoke_to_milli [23]",
@@ -4093,7 +4154,8 @@
       [
        "i ve spoken to milli about elena she says elena was taken into one of the plague houses"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_spoke_to_milli [23]",
@@ -4101,7 +4163,8 @@
       [
        "i need to get access to the plague house milli said it was to the south of the city"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_spoke_to_plague_house [24] | %elenaquest = ^quest_elena_spoke_to_clerk [25]",
@@ -4120,7 +4183,8 @@
       [
        "cure"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_spoke_to_bravek [26]",
@@ -4128,7 +4192,8 @@
       [
        "i need to bring bravek the hangover cure when i work it out"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest > ^quest_elena_spoke_cured_bravek [27]",
@@ -4136,7 +4201,8 @@
       [
        "i ve given bravek the hangover cure and he has given me a warrant to enter the plague house"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_spoke_cured_bravek [27]",
@@ -4152,7 +4218,8 @@
       [
        "i ve freed elena from the plague house"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest = ^quest_elena_freed_elena [28]",
@@ -4160,7 +4227,8 @@
       [
        "i should go and talk to edmond again"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%elenaquest >= ^elena_complete [29]",
@@ -4171,7 +4239,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Plague City",
@@ -4858,7 +4927,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Holy Grail",
@@ -5591,7 +5661,8 @@
       [
        "i oiled a fishing rod and used it to catch a lava eel"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "otherwise",
@@ -5619,7 +5690,8 @@
       [
        "3 a master thief s armband i now have one"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "otherwise",
@@ -5659,7 +5731,8 @@
       [
        "i gave scarface pete s candlestick to katrine and in reward she gave me a master thief s armband"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%heroquest = ^hero_phoenix_obtained_armband [6]",
@@ -5947,7 +6020,8 @@
       [
        "i managed to repair the lighthouse light with some molten glass some swamp tar and a tinderbox"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%horrorquest = ^horror_entered_lighthouse [2] | %horrorquest = ^horror_fixing_lighthouse [3]",
@@ -5972,7 +6046,8 @@
       [
        "i found jossik in an underground cavern behind a strange wall where he had been attacked by some sea creatures"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%horrorquest = ^horror_repaired_lighthouse [4]",
@@ -5988,7 +6063,8 @@
       [
        "i must defeat these sea monsters to save him"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Horror from the Deep",
@@ -6547,7 +6623,8 @@
       [
        "i have passed my first earth science exam"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_first_exam [2]",
@@ -6614,7 +6691,8 @@
       [
        "i have passed my second earth science exam"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_second_exam [3]",
@@ -6633,7 +6711,8 @@
       [
        "i have passed my third earth science exam"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_third_exam [4]",
@@ -6658,7 +6737,8 @@
       [
        "i need to take the letter to a workman near a winch"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_impress_archeological_expert [5]",
@@ -6673,7 +6753,8 @@
       [
        "i need to find a way to move the rocks blocking the way in the shaft perhaps someone else in these dig shafts can help me"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_mineshaft_permit [6]",
@@ -6688,7 +6769,8 @@
       [
        "i need to ignite the explosive compound and blow up the rocks blocking the way"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_poured_compound_on_bricks [7]",
@@ -6700,7 +6782,8 @@
       [
        "i should look for an interesting find in the secret room i found and show it to the archeological expert at the exam centre"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$progress = ^itexam_removed_blockage [8]",
@@ -6724,7 +6807,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Digsite Quest",
@@ -7421,7 +7505,8 @@
       [
        "i have been given a spell scroll as a reward which i need to read"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Watch Tower",
@@ -7461,7 +7546,8 @@
       [
        "i need to give the snake weed to trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_get_ardrigal [3]",
@@ -7472,7 +7558,8 @@
       [
        "i need to pick some fresh ardrigal for trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_found_ardrigal [4]",
@@ -7483,7 +7570,8 @@
       [
        "i need to give the ardrigal to trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_get_sito_foil [5]",
@@ -7494,7 +7582,8 @@
       [
        "i need to pick some fresh sito foil for trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_found_sito_foil [6]",
@@ -7505,7 +7594,8 @@
       [
        "i need to give the sito foil to trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_get_volencia_moss [7]",
@@ -7516,7 +7606,8 @@
       [
        "i need to pick some fresh volencia moss for trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_found_volencia_moss [8]",
@@ -7527,7 +7618,8 @@
       [
        "i need to give the volencia moss to trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_get_rogues_purse [9]",
@@ -7538,7 +7630,8 @@
       [
        "i need to pick some fresh rogues purse for trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_found_rogues_purse [10]",
@@ -7549,7 +7642,8 @@
       [
        "i need to give the rogue purse to trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion = ^junglepotion_found_all_herbs [11]",
@@ -7566,7 +7660,8 @@
       [
        "i should speak to trufitus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%junglepotion >= ^junglepotion_complete [12]",
@@ -7580,7 +7675,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Jungle Potion",
@@ -7895,7 +7991,8 @@
       [
        "i have mapped the kharazi jungle for radimus erkle"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "otherwise",
@@ -7929,7 +8026,8 @@
       [
        "a local forester took a copy of my kharazi map and in return i got a bullroarer which i used to attract gujuo"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_got_bullroarer [3]",
@@ -7953,7 +8051,8 @@
       [
        "i agreed to help gujuo by freeing a shaman the shaman is in some caves in north west kharazi"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_accepted_rescue_ungadulu [5]",
@@ -7981,7 +8080,8 @@
       [
        "the shaman ungadulu is trapped in a flaming octagon"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_found_entrance [6]",
@@ -7997,7 +8097,8 @@
       [
        "ungadulu acted strange and mentioned sacred water"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_spoke_ungadulu [7]",
@@ -8013,7 +8114,8 @@
       [
        "i used sacred water on flames to get into octagon"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest >= ^legends_filled_bowl [10]",
@@ -8043,7 +8145,8 @@
       [
        "i used the book of binding on ungadulu and a demon called nezikchened appeared i think that ungadulu is possessed by this demon"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_filled_bowl [10]",
@@ -8065,7 +8168,8 @@
       [
        "nezikchened out of ungadulu i then slew the demon"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest >= ^legends_summoned_nezikchened_fire [11]",
@@ -8084,7 +8188,8 @@
       [
        "i used sacred water to germinate the yommi tree seeds that ungadulu gave me"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_germinated_seeds [13]",
@@ -8117,7 +8222,8 @@
       [
        "ungadulu is"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_talk_gujuo_pool [15]",
@@ -8165,7 +8271,8 @@
       [
        "i fixed chunks of crystal into dragon heart shape"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_enter_lower_dungeon [16]",
@@ -8193,7 +8300,8 @@
       [
        "i made a glowing dragon heart stone from chunks of crystal which gave me access to a strange cave"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_crystal_pieces_smelted [17]",
@@ -8218,7 +8326,8 @@
       [
        "a strange spirit seems to be guarding the sacred water"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_heart_in_recess [18]",
@@ -8234,7 +8343,8 @@
       [
        "the spirit echnid zeikin gave me a dagger and asked me to kill viyeldi the spirit turned out to be a demon in disguise i wasn t tricked though and i defeated the demon with ungadulu s help"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest >= ^legends_received_dagger [20]",
@@ -8256,7 +8366,8 @@
       [
        "i ve killed viyeldi with a dagger the spirit gave me"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest >= ^legends_defeated_nezikchened_water [22] & testbit(%legends_bits, ^legends_killed_viyeldi [29]) = ^true [1]",
@@ -8264,7 +8375,8 @@
       [
        "i was tricked by the demon into killing viyeldi but i managed to destroy the demon in the end"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_received_dagger [20] & testbit(%legends_bits, ^legends_given_dagger [30]) = ^false [0]",
@@ -8287,7 +8399,8 @@
       [
        "i have a death dagger from the spirit echned zekin the spirit asked me to kill viyeldi"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest >= ^legends_spawned_nezikchened_final [32]",
@@ -8295,7 +8408,8 @@
       [
        "i made a yommi tree totem pole by growing a yommi tree and watering it with sacred water"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_collected_totem [30]",
@@ -8338,7 +8452,8 @@
       [
        "nezikchened appeared again"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_collected_totem [30]",
@@ -8376,7 +8491,8 @@
       [
        "i fought them all and eventually defeated nezikchened"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_spawned_nezikchened_final [32]",
@@ -8395,7 +8511,8 @@
       [
        "i replaced the evil totem with the good one i made"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest >= ^legends_defeated_nezikchened_final [35]",
@@ -8423,7 +8540,8 @@
       [
        "i ve handed the totem pole and map over to radimus"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_got_gilded_totem [45]",
@@ -8451,7 +8569,8 @@
       [
        "session four three two one sessions"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "$completed = 1",
@@ -8459,7 +8578,8 @@
       [
        "session"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest > ^legends_returned_to_radimus [50]",
@@ -8472,7 +8592,8 @@
        "training",
        "as reward"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%legendsquest = ^legends_returned_to_radimus [50]",
@@ -8493,7 +8614,8 @@
        "training",
        "with radimus"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Legends Quest",
@@ -8767,7 +8889,8 @@
       [
        "i made my way down through mort myre and found the town of mort ton i discovered a diary which had some notes on a special serum in it i made the serum"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_kill_shades [15]",
@@ -8784,7 +8907,8 @@
       [
        "i talked to razmire keelgan and he asked me to kill five shades for him he seems to hate them"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_shades_to_razmire [45]",
@@ -8795,7 +8919,8 @@
       [
        "razmire told me to show the remains to ulsquire"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_shades_to_ulsquire [47]",
@@ -8803,7 +8928,8 @@
       [
        "i showed ulsquire the shade remains and he gave me some information which may be useful"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_rebuild_temple [55]",
@@ -8811,7 +8937,8 @@
       [
        "ulsquire seems to know a lot about this area he s quite interested in flaemtaer temple and wishes he could rebuild it"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_can_light_altar [60]",
@@ -8819,7 +8946,8 @@
       [
        "i helped rebuild the temple using limestone bricks wooden planks and nails"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_created_sacred_oil [65]",
@@ -8830,7 +8958,8 @@
       [
        "i placed a flask of olive oil in the flame and it became sacred oil"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_created_pyre_logs [70]",
@@ -8838,7 +8967,8 @@
       [
        "i used sacred oil on logs turning them into pyre logs"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_logs_on_pyre [75]",
@@ -8846,7 +8976,8 @@
       [
        "i placed some pyre logs onto a funeral pyre"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest >= ^mortton_lit_pyre [80]",
@@ -8854,7 +8985,8 @@
       [
        "i placed the shade remains on the pyre and set it on fire in order to put the shades to rest"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_read_diary [5]",
@@ -8871,7 +9003,8 @@
       [
        "i ve found a diary which has some interesting notes in it perhaps this can help me"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_made_serum [10]",
@@ -8879,7 +9012,8 @@
       [
        "i made serum 207 from tarromin water and ashes by using herbi flax s diary i wonder what the serum is used for"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_kill_shades [15]",
@@ -8887,7 +9021,8 @@
       [
        "i have to kill five shades"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_killed_1_shade [20]",
@@ -8935,7 +9070,8 @@
       [
        "i should show the shade remains to ulsquire"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_shades_to_ulsquire [47]",
@@ -8943,11 +9079,13 @@
       [
        "ulsquire seems to know a lot about this area maybe if i investigate around here a little more i can help the locals"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_ulsquire_temple [50]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_rebuild_temple [55]",
@@ -8958,7 +9096,8 @@
       [
        "i have some olive oil which ulsquire said may be useful when the temple is constructed"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_can_light_altar [60]",
@@ -8966,7 +9105,8 @@
       [
        "there must be some way to make use of the altar that appears in the middle of the temple"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_created_sacred_oil [65]",
@@ -8974,7 +9114,8 @@
       [
        "ulsquire said something about putting the shades to rest by giving them a holy cremation maybe this oil can help"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_created_pyre_logs [70]",
@@ -8991,7 +9132,8 @@
       [
        "i have some shade remains and i have some pyre logs i can now try to put a shades spirit to rest"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_logs_on_pyre [75]",
@@ -8999,7 +9141,8 @@
       [
        "i need to put the shade remains on the funeral pyre and then light it in order to put the shade spirit to rest"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%morttonquest = ^mortton_lit_pyre [80]",
@@ -9007,7 +9150,8 @@
       [
        "the shades spirit was released i should tell ulsquire"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Shades of Mortton",
@@ -9216,7 +9360,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Murder Mystery",
@@ -9803,7 +9948,8 @@
       [
        "king lathas has asked me to re enter the underground pass now that the well of voyage is repaired i m to go to the realm beyond once there i must assassinate his brother i m told that a group of elves there will assist me"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_spoken_lathas [2]",
@@ -9815,7 +9961,8 @@
       [
        "i have met a elvish scout party who said i should go see lord iorwerth he can be found at his camp in the north west of the woodland"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_spoken_scouts [3]",
@@ -9827,7 +9974,8 @@
       [
        "lord iorwerth has offered the help of one of his trackers who i m to meet with at a camp tyras recently abandoned the abandoned camp is to the south east lord iorwerth asked that i tell him of my findings"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_spoken_iorwerth [4]",
@@ -9839,7 +9987,8 @@
       [
        "after proving that i was not a bandit the tracker has offered his help he has told me to search the west side of the camp for any trace of tyras s men"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_shown_pendant [6]",
@@ -9862,7 +10011,8 @@
       [
        "i have found some tracks leading off into the undergrowth but i am unable to follow them"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_found_footprints [7]",
@@ -9874,7 +10024,8 @@
       [
        "i asked the tracker about the tracks he told me of signs to look for and how to pass the dense woodland"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_spoken_tracker2 [8]",
@@ -9886,7 +10037,8 @@
       [
        "pushing my way through the undergrowth i encountered a soldier one of king tyras s men i guess"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_defeated_guard [9]",
@@ -9898,7 +10050,8 @@
       [
        "i have found the camp of king tyras hidden in the woods the king is in his tent and is well guarded i should go and tell lord iorwerth what i ve found out"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_entered_camp [10]",
@@ -9913,7 +10066,8 @@
       [
        "the bomb was quite hard to make but i have it now now i just need a way to give tyras my gift"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_spoken_iorwerth2 [11]",
@@ -9932,7 +10086,8 @@
       [
        "the catapult provided a great way to deliver my gift to king tyras and no one is any the wiser it was me i should tell lord iorwerth then return to king lathas"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_killed_tyras [12]",
@@ -9944,7 +10099,8 @@
       [
        "lord iorwerth has given me a message to carry to king lathas he also mentioned a pass over the mountains"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_reported_iorwerth [13]",
@@ -9952,7 +10108,8 @@
     },
     {
      "cond": "%regicide_quest > ^regicide_spoken_arianwyn [14]",
-     "frags": []
+     "frags": [],
+     "new_if": true
     },
     {
      "cond": "%regicide_quest = ^regicide_spoken_arianwyn [14]",
@@ -10223,7 +10380,8 @@
       [
        "i need to go to the seers village and talk to the seers about the lost kharid scorpions"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%scorpcatcher > ^scorpcatcher_started [1]",
@@ -10245,7 +10403,8 @@
       [
        "i ll need to talk to a seer again once i ve caught the first kharid scorpion"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%scorpcatcher >= ^scorpcatcher_second_hint [3]",
@@ -10259,7 +10418,8 @@
       [
        "i need to take the kharid scorpions to thormac"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%scorpcatcher = ^scorpcatcher_complete [6]",
@@ -10270,7 +10430,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Scorpion Catcher",
@@ -10645,7 +10806,8 @@
       [
        "i equipped a prod and then i used it to herd the diseased sheep to a pen where i could safely kill them and incinerate their bones"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%sheepherderquest = ^sheepherder_tasked_with_disposing_of_sheep [2]",
@@ -10712,7 +10874,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Sheep Herder",
@@ -11321,7 +11484,8 @@
       [
        "i brought montai logs to help fortify their defences"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_spoken_montai [2]",
@@ -11340,7 +11504,8 @@
       [
        "gnome ballista to break through the enemy defences"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_given_logs_montai [3]",
@@ -11356,7 +11521,8 @@
       [
        "i found the three trackers and used their coordinates to fire the ballista straight into the khazard stronghold"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_finding_trackers [4]",
@@ -11372,7 +11538,8 @@
       [
        "with the stronghold breached by ballista fire i was able to make my way inside and recover the orb of protection"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_ballista_fired [5]",
@@ -11388,7 +11555,8 @@
       [
        "i returned the orb to king bolren but while i was busy getting it the khazard troops invaded the village and stole the remaining two orbs before heading north"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_retrieved_orb [6]",
@@ -11404,7 +11572,8 @@
       [
        "after a fierce battle i defeated the warlord who d stolen the orbs and reclaimed them for the gnome people"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_returned_first_orb [7]",
@@ -11420,7 +11589,8 @@
       [
        "i returned them to king bolren and was rewarded for all of my help to the gnome people in recovering the orbs"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%treequest = ^tree_defeated_warlord [8]",
@@ -11439,7 +11609,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Tree Gnome Village",
@@ -11541,7 +11712,8 @@
       [
        "i got some climbing boots from tenzing"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%troll_quest >= ^troll_defeated_dad [20]",
@@ -11549,7 +11721,8 @@
       [
        "i have defeated the troll champion"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%troll_told = ^true [1]",
@@ -11588,7 +11761,8 @@
       [
        "i have to find a way to get into the prison"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%troll_quest >= ^troll_freed_godric [40]",
@@ -11600,7 +11774,8 @@
       [
        "i should return and tell dunstan his son is safe"
       ]
-     ]
+     ],
+     "new_if": true
     },
     {
      "cond": "%troll_quest = ^troll_entered_prison [30]",
@@ -11622,7 +11797,8 @@
       [
        "quest complete"
       ]
-     ]
+     ],
+     "new_if": true
     }
    ],
    "title": "Troll Stronghold",
