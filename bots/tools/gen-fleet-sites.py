@@ -9,12 +9,12 @@ import json, math, os, re, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '../..'))
-def content():
-    p = os.path.join(ROOT, 'server/content')
-    if os.path.isdir(p): return p
-    common = subprocess.run(['git', '-C', HERE, 'rev-parse', '--git-common-dir'], capture_output=True, text=True).stdout.strip()
-    return os.path.join(os.path.dirname(os.path.abspath(os.path.join(HERE, common))), 'server/content')
-C = content()
+# the npc configs, hunt rule, attack reach and the content path come from the npc data generator
+# (bots/data/danger-npcs.json)
+import importlib.util
+_spec = importlib.util.spec_from_file_location('gen_danger_npcs', os.path.join(HERE, 'gen-danger-npcs.py'))
+NPCDATA = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(NPCDATA)
+C = NPCDATA.C
 
 SPAWN = (3222, 3222)
 QM_SPOT = (2946, 3370)        # Falador west bank, in front of the booths (2945-2949, 3367)
@@ -50,10 +50,6 @@ for fn in os.listdir(os.path.join(C, 'maps')):
 # 2026-11-16: a jail guard (lv 26) at the Draynor jail trees and young dark wizards (lv 7) at the Draynor shrimps killed
 # ~10 fleet bots in 5 minutes. They respawn, so the site moves rather than an escort camping them.
 DANGER_R = 16
-# the npc configs, hunt rule and attack reach come from the npc data generator (bots/data/danger-npcs.json)
-import importlib.util
-_spec = importlib.util.spec_from_file_location('gen_danger_npcs', os.path.join(HERE, 'gen-danger-npcs.py'))
-NPCDATA = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(NPCDATA)
 npc_cfg = NPCDATA.npc
 # any hunt mode: 'cowardly' only skips players too strong for it (check_nottoostrong), never a level-3 bot.
 # vislevel=hide is no exemption: the Draynor Manor nasty trees (aggressive_melee, vislevel hide, 10 spawns at

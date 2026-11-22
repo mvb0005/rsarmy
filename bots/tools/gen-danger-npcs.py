@@ -27,10 +27,17 @@ max hits the bot's hitpoints last (user, 2026-11-18: "just the monsters there th
 Also importable (gen-fleet-sites.py): `info(name)` → the same fields for any npc, `HOSTILE(name)`, `spawn_reach(name)`.
 Run from the repo root: python3 bots/tools/gen-danger-npcs.py (reads server/content; no other output changes).
 """
-import json, os, re
+import json, os, re, subprocess
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-C = os.path.join(ROOT, 'server/content')
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+def content():
+    """server/content, or the main checkout's from a git worktree without the server symlink"""
+    p = os.path.join(ROOT, 'server/content')
+    if os.path.isdir(p): return p
+    common = subprocess.run(['git', '-C', HERE, 'rev-parse', '--git-common-dir'], capture_output=True, text=True).stdout.strip()
+    return os.path.join(os.path.dirname(os.path.abspath(os.path.join(HERE, common))), 'server/content')
+C = content()
 S = os.path.join(C, 'scripts')
 
 ids = {}
