@@ -458,6 +458,12 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     if on_ernest && matches!(super::manor::room_of(w), Some(r) if r != super::manor::Room::S && r != super::manor::Room::Oil) {
         if let Some(v) = super::manor::toward(name, w, super::manor::Room::S) { return Some(v); }
     }
+    // and Aubury's rune essence mine (Priest in Peril's fifty essence): web walking has no way out, since the portal
+    // lands where the teleporting wizard stands (essence_mine.rs2 %exit_essence_mine_coord, per player), so no fixed
+    // transport fits. A Steel there on another quest (a reload resumed Ada Steel on ball at 28/28 essence, 2026-11-22:
+    // "no path from (0, 2926, 4818) … (825 tiles searched)") takes the nearest portal. Priest in Peril's own
+    // Do::Essence mines, then leaves the same way.
+    if cur != Some("priestperil") { if let Some(v) = mine_escape(w) { return Some(v); } }
     // the same for the Waterfall Quest's pockets (island, rock, ledge, Golrie's room, the dungeon)
     let on_waterfall = cur == Some("waterfall");
     if !on_waterfall { if let Some(v) = super::waterfall::escape_actions(w) { return Some(v); } }
@@ -487,6 +493,14 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     let on_jungle = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
     None
+}
+
+/// Out of the essence mine through its nearest exit portal (the RC army's way, army::nearest_portal).
+fn mine_escape(w: &World) -> Option<Vec<Action>> {
+    use crate::{exec::Cond, world::Region};
+    if w.region() != Region::Mine { return None; }
+    let p = crate::army::nearest_portal(w);
+    Some(vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 10 }])
 }
 
 /// The last plan was an escape (rcarmy counts its "no path" toward the relog like any failure).
@@ -622,12 +636,7 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
                     b.fails += 1; // an ordinary failure
                 }
                 if b.fails >= MAX_FAILS {
-                    let why = if b.path_food == 2 || super::survive::food_count(w) >= PATH_FOOD {
-                        "trips with no path though we carry the fare and food (not coins, not the risk budget: a no-go box, a missing transport, or reach)"
-                    } else {
-                        "trips with no path though we carry the fare (not coins)"
-                    };
-                    give_up(name, b, id, why);
+                    give_up(name, b, id, no_path_why(b.path_food, super::survive::food_count(w)));
                     continue;
                 }
             } else if w.bank_seen && w.bank.count(crate::ids::COINS) >= FARE_COINS - have {
@@ -729,6 +738,19 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
 
 /// Give up a quest for this bot: report why and the last observed state (army events + `.tui/quest-stuck.jsonl`), then
 /// the next think picks the next quest in its order.
+/// The STUCK reason for a trip that kept failing "no path" with the fare in hand. "and food" only when the food is in
+/// the pack: path_food 2 means the food fetch was tried, not that it worked (Ada Steel's "fare and food" at food 0 in
+/// the essence mine, where the bank trip for the food failed too, 2026-11-22).
+fn no_path_why(path_food: u8, food: u32) -> &'static str {
+    if food >= PATH_FOOD {
+        "trips with no path though we carry the fare and food (not coins, not the risk budget: a no-go box, a missing transport, or reach)"
+    } else if path_food == 2 {
+        "trips with no path though we carry the fare (not coins); the food for the risk budget couldn't be fetched either (no food in the bank, or no path to it: a pocket the graph can't leave?)"
+    } else {
+        "trips with no path though we carry the fare (not coins)"
+    }
+}
+
 fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
     log(format!("{name}: QUEST {id} STUCK, next quest. Why: {why}. Last seen: {}", b.seen));
     let line = serde_json::json!({ "t": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
@@ -971,6 +993,31 @@ mod tests {
 
     /// Pip and Rex Steel finished Priest in Peril downstairs by Drezel (a pocket behind two quest gates): the same plan
     /// went straight on to the next quest's trip, "no path … (41 tiles searched)". Now the escape comes first.
+    #[test]
+    fn the_essence_mine_escapes_by_the_nearest_portal() {
+        use crate::exec::Cond;
+        use crate::world::Region;
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((2926, 4818, 0)); // Ada Steel's tile (ball, 28/28 essence, 2026-11-22)
+        let v = escape_plan("test mine Steel", &w, Some("ball")).expect("the mine is a pocket the graph can't leave");
+        assert!(matches!(v[..], [Action::OpLoc { op: 1, id: crate::ids::LOC_MINE_PORTAL, x: 2933, z: 4815, until: Cond::NotRegion(Region::Mine), .. }]), "{v:?}");
+        // Priest in Peril's own essence step mines there, then leaves itself
+        assert!(escape_plan("test mine Steel", &w, Some("priestperil")).is_none());
+        // outside the mine: nothing
+        w.me.pos = Some((3253, 3401, 0));
+        assert!(mine_escape(&w).is_none());
+    }
+
+    #[test]
+    fn the_no_path_why_says_food_only_when_carried() {
+        assert!(no_path_why(2, 0).ends_with("a pocket the graph can't leave?)"), "food fetch tried, none carried: {}", no_path_why(2, 0));
+        assert!(!no_path_why(2, 0).contains("fare and food"));
+        assert!(no_path_why(2, PATH_FOOD).contains("fare and food"));
+        assert!(no_path_why(0, 6).contains("fare and food"));
+        assert_eq!(no_path_why(0, 0), "trips with no path though we carry the fare (not coins)");
+    }
+
     #[test]
     fn a_quest_done_in_its_pocket_escapes_first() {
         let Some(d) = super::super::db() else { return }; // no quests.json in this checkout

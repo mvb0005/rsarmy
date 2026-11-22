@@ -74,6 +74,13 @@ Usually not web walking's fault. Find which of these it is before touching the g
   skipped, and a Done (or STUCK) inside it went straight on to the next quest's first trip in the same plan: Pip and Rex
   Steel finished Priest in Peril by Drezel downstairs, "no path from (0, 3439, 9896) to 0,3092,3243~3 (41 tiles
   searched)", once per completion. `plan_bot` now runs the escapes after a quest ends, before picking the next (2026-11-22).
+- **The essence mine, left on another quest:** Aubury's mine (`Region::Mine`, x 2870..2960, z 4790..4880) has no graph
+  exit: its portals (loc 2492, `ids::MINE_PORTALS`) land where the wizard who teleported you stands
+  (essence_mine.rs2 `%exit_essence_mine_coord`, per player), so no fixed curated transport fits. A reload resumed Ada
+  Steel on ball at 28/28 essence mid Priest in Peril stage 9: "no path from (0, 2926, 4818) … (825 tiles searched)",
+  the bank trip and the food trip failing alike. `role::mine_escape` (in `escape_plan`, every quest but priestperil,
+  whose `Do::Essence` leaves itself) takes the nearest portal (2026-11-22). The STUCK text no longer says "fare and
+  food" when the food fetch failed (`role::no_path_why`).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 
