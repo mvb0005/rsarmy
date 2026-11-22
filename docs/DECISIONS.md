@@ -800,3 +800,28 @@ status throttled to ≤ 1 per 30 s per bot), and the default context is now `rsa
 The pieces land in slices 3 (conditions, events, plugin), 4, 5 (Leases) and 7 (Roles, RoleSets, Sites, scheduler).
 **Reverse.** Docs only so far. Each CRD is additive and can be ignored behind a flag until its slice deletes the
 Rust path.
+
+## 2026-11-21: Dead code killed (user: "we need to focus on killing dead code")
+**Context.** Before the toolkit rewrite, the user asked to delete dead code. Rule (memory `kill-dead-code`): prove it
+dead (no callers, no live use: Bot jobs, control modes, 24 h of logs across the 3 pods), and delete one feature per
+commit. Every deletion was user-approved.
+**Removed** (about 6,100 lines; all three pods deployed with 0 logouts; the Crafter and combat xp/h are unchanged):
+- unreferenced items found by `bots/tools/deadcode.py` (new);
+- Duel Arena dueling, the Falador guard pack, and body talisman logistics;
+- the RC Ferry, haulers, and the runners' deliver-to-the-crafter loop;
+- the fleet Doric pipeline (Gatherers, Questers, kits, the `doric` flag);
+- the status TUI (`overseer/tui`, `scripts/show`);
+- the fleet Hauler;
+- 6 dead routes;
+- 64 merged worktrees, 8 abandoned ones, and ~150 merged branches.
+
+**Kept, though it looked dormant:**
+- Rescue/Return (the Crafter's talisman safety net: `PANIC: Return desk` lines in 24 h);
+- Runner as the RC entry job (Rune Mysteries onboarding);
+- the Quartermaster's note intake (couriers ship iron to her);
+- the old route graph (224 route links on `swarm-rc` in 24 h).
+
+**Surprise.** `load_roster` parsed the whole file or fell back to an empty roster. Deleting any `Job` variant would
+have wiped a pod's roster on its next start. `army::parse_roster` now parses entry by entry and re-maps deleted jobs.
+It was checked against all three live rosters (518/518/517 entries, 1 re-mapped).
+**Reverse.** git history. Each feature is its own commit.
