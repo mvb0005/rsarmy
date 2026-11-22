@@ -108,6 +108,8 @@ pub struct EventCtl {
     /// an ordinary attacker we just fled: (npc type, x, z). The caller drains it to mark the work locs there bad
     pub fled_from: Option<(u16, i32, i32)>,
     mime_emote: Option<usize>,
+    /// the plant we last logged as 'within 2 tiles but not our turn' (once per plant)
+    plant_skip_logged: Option<u16>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
@@ -224,6 +226,14 @@ impl EventCtl {
             if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); } self.plant_try = None; }
         }
         self.plant_not_ours.retain(|(_, t)| t.elapsed() < Duration::from_secs(300));
+        // instrument (Siv Tanner died poisoned beside plant #9714 that turned hostile 56 s after it sprang, never picked, 2026-11-22):
+        // a plant within 2 tiles that isn't our turn: why
+        if let Some(n) = w.npcs.list.iter().find(|n| n.ntype == NPC_PLANT && w.dist(n.x, n.z) <= 2) {
+            if !plant_turn.contains(&n.nid) && self.plant_skip_logged != Some(n.nid) {
+                self.plant_skip_logged = Some(n.nid);
+                self.log.push(format!("triffid event: strange plant #{} within 2 but not our turn (trading {trading}, busy {busy}, owner {:?}, not_ours {}, in my not_mine {})", n.nid, owners.get(&n.nid), self.plant_not_ours.iter().any(|(p, _)| *p == n.nid), self.not_mine.contains(&n.nid)));
+            }
+        }
         if !trading {
             let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
