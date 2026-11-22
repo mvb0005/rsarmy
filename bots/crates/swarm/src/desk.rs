@@ -225,6 +225,8 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 if state(&mut s, spec).benched.get(&n).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue; }
                 if !s.live.get(&n).is_some_and(|l| near(l, spec)) { continue; } // walked off: it requeues when back
                 let Some(mut load) = load_for(&s, spec, &n) else { continue };
+                // a giver is picked only if its live inventory holds the load (coin_in thieves were picked empty-handed after a trade, a death or a stale queue entry, 2026-11-22)
+                if spec.flow == Flow::ToOwner && !s.live.get(&n).is_some_and(|l| d_holds(l, &load)) { continue; }
                 // what the owner gives can't exceed what it really holds: load_for sizes from Live, which can trail
                 // World (a stale bigger count made offer() give everything, the delta never reached the load, and a
                 // completed trade counted as failed: rsarmy-3f's review, 2026-11-17)
@@ -245,6 +247,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         }
     }
     let Some(spec) = active else { return false };
+    let holds = { let cur = state(&mut s, spec).current.clone().unwrap_or_default(); let ld = s.desks[spec.name].load.clone(); s.live.get(&cur).is_some_and(|l| d_holds(l, &ld)) };
     let d = state(&mut s, spec);
     let partner = d.current.clone().unwrap_or_default();
     let open = in_trade(w);
@@ -284,9 +287,9 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             let desk_fails = d.fails_row;
             d.current = None;
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
-            else { d.queue.push_back(partner.clone()); }
+            else if spec.flow != Flow::ToOwner || holds { d.queue.push_back(partner.clone()); }
             if desk_fails >= 5 { d.fails_row = 0; d.queue.clear(); }
-            s.event(format!("desk {}: trade with {partner} closed without the load ({pf} in a row{}{})", spec.name,
+            s.event(format!("desk {}: trade with {partner} closed without the load ({pf} in a row{}{}; holds {holds})", spec.name,
                 if pf >= 3 { "; benched 60 s" } else { "" }, if desk_fails >= 5 { "; 5 desk-wide: desk reset" } else { "" }));
             *ctl = DeskCtl::default();
             return false;
@@ -482,6 +485,7 @@ mod tests {
         let (sp, sh) = (spec(Flow::ToOwner), shared((3199, 3201)));
         sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        sh.lock().unwrap().live.get_mut("P").unwrap().inv = vec![(441, 50)];
         let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(441, 0)]) };
         assert!(owner_tick("Q", &[&sp], &owner_world(10), &mut out, &sh, &mut ctl, &any));
         assert!(owner_tick("Q", &[&sp], &owner_world(60), &mut out, &sh, &mut ctl, &any), "coins came back from a declined trade: not a deposit");
