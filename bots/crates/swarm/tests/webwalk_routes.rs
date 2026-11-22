@@ -94,3 +94,20 @@ fn plans_fleet_trips() {
         eprintln!("{what}: {} tiles, {} doors, risk {}, {} ms", r.tiles, r.doors, r.risk, r.ms);
     }
 }
+
+/// Biohazard, Mourner HQ (Rex Steel, 2026-11-21: 408 relogs on "leg (2547, 3325) → (2547, 3324) on level 0: the server
+/// can't take that step"). From the upstairs west room, down the spiral stairs and east through door 1530 (2546,3325):
+/// its open variant (1531) lands on 2547,3325's south edge and walls off the one-tile vestibule, so the trip closes it
+/// behind it. And back up the same way (from the east side the open door doesn't block).
+#[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
+fn mourner_hq_closes_the_door_behind_it() {
+    let Some(g) = swarm::webwalk::graph() else { return };
+    let mut s = Search::new(g);
+    let caps = Caps { fragile: false, hp: 43, combat: 40, ..Default::default() };
+    let r = s.render(g, (1, 2546, 3325), &Goal::near(0, 2551, 3322, 1), &caps, &Avoid::default()).unwrap_or_else(|e| panic!("down: {e}"));
+    let doors: Vec<(u16, i32, i32)> = r.steps.iter().filter_map(|s| if let Step::Door { id, x, z, .. } = s { Some((*id, *x, *z)) } else { None }).collect();
+    assert_eq!(doors, vec![(1530, 2546, 3325), (1531, 2547, 3325)], "down: open 1530, then close it (1531) from the vestibule: {:?}", r.steps);
+    let r = s.render(g, (0, 2551, 3322), &Goal::near(1, 2545, 3325, 1), &caps, &Avoid::default()).unwrap_or_else(|e| panic!("up: {e}"));
+    assert!(r.steps.iter().any(|s| matches!(s, Step::Door { id: 1530, .. })), "up: through door 1530: {:?}", r.steps);
+}
