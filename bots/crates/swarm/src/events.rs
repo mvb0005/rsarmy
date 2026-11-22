@@ -117,6 +117,7 @@ pub struct EventCtl {
     /// the plant we last logged as 'within 2 tiles but not our turn' (once per plant)
     plant_skip_logged: Option<u16>,
     hurt_logged: Option<Instant>,
+    ev_near_logged: Option<Instant>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
@@ -283,6 +284,16 @@ impl EventCtl {
             self.hurt_logged = Some(Instant::now());
             let near: Vec<String> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).take(6).map(|n| format!("{}#{}@{} face {:x}", n.ntype, n.nid, w.dist(n.x, n.z), n.face)).collect();
             self.log.push(format!("hurt, no flee: hp {:?} at {:?} slot {:?} poison {} npcs [{}]", w.stats.get(&3), w.pos(), mine, w.poison_sev(), near.join(", ")));
+        }
+        // instrument (Digger deaths to rock golems that no flee line preceded, Pip Smith / Juno Turner / Jo Miller 2026-11-22): every 3 s
+        // while a golem / swarm / guardian is within 8 tiles, why `hostile` is or isn't set: its face vs our slot, the fleet's owner, hp, busy
+        if self.flee_attackers && self.ev_near_logged.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
+            let near: Vec<String> = w.npcs.list.iter().filter(|n| (NPC_GOLEMS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GUARDIANS.contains(&n.ntype)) && w.dist(n.x, n.z) <= 8)
+                .take(4).map(|n| format!("{}#{}@{} face {:x} owner {:?}", n.ntype, n.nid, w.dist(n.x, n.z), n.face, owners.get(&n.nid))).collect();
+            if !near.is_empty() {
+                self.ev_near_logged = Some(Instant::now());
+                self.log.push(format!("event npc near: hostile {:?} hp {:?} at {:?} slot {:?} busy {busy} trading {trading} fled {:?}s [{}]", hostile, w.stats.get(&3), w.pos(), mine, self.fled.map(|t| t.elapsed().as_secs()), near.join(", ")));
+            }
         }
         if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
