@@ -175,9 +175,11 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     // collect The Knight's Sword's iron bars from the fleet's keeper (2026-11-20)
     let only = guest_of(name);
     let mine = |q: &&&str| only.is_none_or(|g| g == **q);
-    // ORDER's quests first, then the ones outside it that only a skill blocks (quest::train::TRAIN_FOR)
-    let targets = ORDER.iter().chain(super::train::TRAIN_FOR.iter().filter(|q| !ORDER.contains(q)));
-    let Some((id, label, d)) = targets.filter(mine).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
+    // ORDER's quests first, then the ones outside it that only a skill blocks (quest::train::TRAIN_FOR), rotated by the
+    // bot's draft offset: in list order every Steel took the first one with a step, so all 17 trained Firemaking for
+    // Sea Slug and none Agility or Crafting (16 min after 2f62d5b, 2026-11-22)
+    let targets = ORDER.iter().chain(train_for(seed).into_iter().filter(|q| !ORDER.contains(q)));
+    let Some((id, label, d)) = targets.filter(|q| mine(q)).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
         if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
         // trained as far as the Steel can: what's left comes from the fleet (iron bars)
         if let Some(v) = bar_trip(name, w, only) {
@@ -203,8 +205,23 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     match super::act(run, w, rt, &label, d) {
         Plan::Act(v) => Some(v),
         Plan::Stuck(why) => { b.train_fails += 1; log(format!("{name}: QUEST {label}: {why}")); Some(vec![]) }
+        // coins (Crafting's tanner and thread) with none banked: the treasury, as a quest's NeedCoins does
+        Plan::NeedCoins => {
+            if let Some(why) = refused(name) { b.train_fails += 1; log(format!("{name}: QUEST {label}: no coins in the bank and none from the treasury ({why})")); return Some(vec![]); }
+            if coin_ask(name).is_none() { log(format!("{name}: QUEST {label}: out of coins: to the treasury for {QUEST_COINS}")); }
+            match coin_trip(name, w) {
+                Some(v) => Some(v),
+                None => { b.train_fails += 1; Some(vec![]) }
+            }
+        }
         _ => Some(vec![]),
     }
+}
+
+/// quest::train::TRAIN_FOR from this bot's offset on (each Steel starts on a different skill target, the rest after it)
+fn train_for(seed: usize) -> Vec<&'static &'static str> {
+    let t = super::train::TRAIN_FOR;
+    (0..t.len()).map(|k| &t[(seed + k) % t.len()]).collect()
 }
 
 /// xp gained since the last training step: the failure count starts over (see `Bot::train_xp`)
@@ -903,6 +920,18 @@ pub fn label(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn steels_start_on_different_training_targets() {
+        let t = super::super::train::TRAIN_FOR;
+        let firsts: std::collections::HashSet<&str> = (0..t.len()).map(|s| *super::train_for(s)[0]).collect();
+        assert_eq!(firsts.len(), t.len(), "each offset leads with another target");
+        for s in 0..2 * t.len() {
+            let v = super::train_for(s);
+            assert_eq!(v.len(), t.len());
+            assert!(t.iter().all(|q| v.iter().any(|x| **x == *q)), "every target still follows");
+        }
+    }
 
     #[test]
     fn a_log_cut_while_training_restarts_the_failure_count() {

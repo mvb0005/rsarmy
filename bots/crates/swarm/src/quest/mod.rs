@@ -294,6 +294,12 @@ pub enum Do {
     // added for quest::train: the next obstacle of the Gnome Stronghold agility course from where we stand, the trip
     // there, or the Stronghold gate (train::agility_actions)
     Agility,
+    // added for quest::train (Crafting): op `npc` near `at`, whose op opens main interface `main`, then click `button`
+    // in it until `done` (the Al Kharid tanner: op3 → tanner 679, "tan all soft" 8686, done when no hide is left)
+    NpcButton { npc: u16, op: u8, at: (u8, i32, i32), main: u16, button: u16, done: Done },
+    // added for quest::train (Crafting): the needle on the held leather, then the leather menu's "make 10" `button`
+    // (train::leather_button), one batch of ≤ 10 per plan
+    CraftLeather { button: u16 },
     Done,
 }
 
@@ -1005,6 +1011,29 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if v.is_empty() { Plan::Wait } else { Plan::Act(v) }
         }
         Do::Agility => Plan::Act(train::agility_actions(w)),
+        Do::NpcButton { npc, op, at, main, button, done } => {
+            if done.cond().eval(w, 0) { return Plan::Wait; }
+            let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
+            if w.main_if != Some(main) { v.push(Action::OpNpc { op, ntype: npc, until: Cond::MainIf(main), timeout: 30 }); }
+            v.push(Action::Button { com: button, until: done.cond(), timeout: 20 });
+            Plan::Act(v)
+        }
+        Do::CraftLeather { button } => {
+            let n = w.inv.count(train::LEATHER);
+            if n == 0 || !w.has(train::NEEDLE) || !w.has(train::THREAD) { return Plan::Wait; }
+            let mut v = vec![];
+            if w.main_if != Some(train::IF_LEATHER) {
+                v.push(Action::UseOnHeld { obj: train::NEEDLE, onto: train::LEATHER, until: Cond::MainIf(train::IF_LEATHER), timeout: 15 });
+            }
+            // the button closes the menu and starts the batch (leather.rs2 craft_leather: if_close, then a weakqueue
+            // item every 2 ticks): the first item, then the rest of the ten (or the load, the last reel, or a chat such as
+            // a level-up box ending the batch early, exec's Fletch)
+            v.push(Action::Button { com: button, until: Cond::CountBelow(train::LEATHER, n), timeout: 15 });
+            let left = n.saturating_sub(10);
+            let seq = w.msg_seq;
+            v.push(Action::Wait { until: Cond::Any(vec![Cond::CountBelow(train::LEATHER, left + 1), Cond::MsgAfter(seq, "your last reel"), Cond::ChatOpen]), timeout: 40 });
+            Plan::Act(v)
+        }
         Do::Pickpocket => match crate::fleet::earn_fare(w, rt) {
             Some(v) => Plan::Act(v),
             None => Plan::Stuck(format!("{}: no men or women to pickpocket within reach", title)),
@@ -1760,6 +1789,50 @@ mod tests {
         assert!(matches!(v.as_slice(), [Action::Travel(_), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
         assert!(matches!(take(&run, &w, (0, 3252, 3278), 2132).as_slice(), [Action::TakeObj { .. }]));
+    }
+
+    #[test]
+    fn craft_leather_sews_a_batch_of_ten_from_the_menu() {
+        // added for quest::train Crafting: the needle on the leather opens the menu, its make-10 button, then the batch
+        static Q: Quest = Quest { id: "auto:elemental_workshop", step: |_, _| Do::Done };
+        let mut w = World::default();
+        w.me.pos = Some((3276, 3191, 0));
+        w.inv.slots = vec![None; 28];
+        let mut run = Run::new(&Q);
+        let d = Do::CraftLeather { button: 8636 };
+        w.inv.slots[0] = Some((train::NEEDLE, 1));
+        w.inv.slots[1] = Some((train::THREAD, 10));
+        for i in 2..16 { w.inv.slots[i] = Some((train::LEATHER, 1)); }
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
+        let [Action::UseOnHeld { obj: train::NEEDLE, onto: train::LEATHER, until: Cond::MainIf(train::IF_LEATHER), .. }, Action::Button { com: 8636, .. }, Action::Wait { until, .. }] = v.as_slice() else { panic!("{v:?}") };
+        for i in 2..7 { w.inv.slots[i] = None; }
+        assert!(!until.eval(&w, 0), "9 of 14 left: the batch of ten runs on");
+        for i in 7..12 { w.inv.slots[i] = None; }
+        assert!(until.eval(&w, 0), "4 left: the ten are made");
+        w.main_if = Some(train::IF_LEATHER);
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
+        assert!(matches!(v.as_slice(), [Action::Button { .. }, Action::Wait { .. }]), "the menu already open: only the button: {v:?}");
+        w.inv.slots[1] = None;
+        assert!(matches!(act(&mut run, &w, &HashMap::new(), "t", d), Plan::Wait), "no thread: nothing sent");
+    }
+
+    #[test]
+    fn npc_button_opens_the_interface_then_clicks() {
+        // added for quest::train Crafting: the tanner's op3 opens his interface, "tan all soft" until no hide is left
+        static Q: Quest = Quest { id: "auto:elemental_workshop", step: |_, _| Do::Done };
+        let mut w = World::default();
+        w.me.pos = Some((3275, 3192, 0));
+        w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((train::COW_HIDE, 1));
+        let mut run = Run::new(&Q);
+        let d = Do::NpcButton { npc: train::TANNER, op: 3, at: train::AT_TANNER, main: train::IF_TANNER, button: train::TAN_ALL_SOFT, done: Done::Lacks(train::COW_HIDE) };
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
+        assert!(matches!(v.as_slice(), [Action::OpNpc { op: 3, ntype: train::TANNER, until: Cond::MainIf(train::IF_TANNER), .. }, Action::Button { com: train::TAN_ALL_SOFT, until: Cond::Lacks(train::COW_HIDE), .. }]), "{v:?}");
+        w.main_if = Some(train::IF_TANNER);
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
+        assert!(matches!(v.as_slice(), [Action::Button { .. }]), "{v:?}");
+        w.inv.slots[0] = Some((train::LEATHER, 1));
+        assert!(matches!(act(&mut run, &w, &HashMap::new(), "t", d), Plan::Wait), "tanned: done");
     }
 
     #[test]

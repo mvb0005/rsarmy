@@ -66,6 +66,11 @@ const RESEND_F: u64 = 5;
 const MAX_RESENDS: u32 = 3;
 /// a dialog clicks at most every this many frames (the chat updates a tick after the click)
 const DIALOG_F: u64 = 2;
+/// Chats a transport loc's op can open instead of moving us, answered by the option to pick, for any trip: the Gnome
+/// Stronghold's south gate (CURATED gnomegate-n) opens Femi's boxes chat on a first entry from the south with her near
+/// (area_gnome gnome_gate.rs2, femi.rs2 grandtree_femi_boxes): "OK then." sets %femi_help = 2, she forcewalks us off the
+/// gate, and the op's retry crosses. A chat whose options match none of these is left alone (the retry's op closes it).
+pub const LOC_CHAT_CHOICES: &[&str] = &["OK then."];
 /// multi5 (p_choice5_header: the amulet of glory): ids::MULTI covers 2-4 options
 const MULTI5: (u16, [u16; 5]) = (2492, [2494, 2495, 2496, 2497, 2498]);
 
@@ -153,6 +158,25 @@ impl Timeline {
         } else if w.chat.is_some() { out.resume(); self.dialog_at = now; }
     }
 
+    /// a chat open while a loc op is pending (its script talked): click it through, answering LOC_CHAT_CHOICES only.
+    /// true: the chat is ours to finish (a continue page or a known choice), so the op's retry waits for it to end (a
+    /// resend into Femi's chat cut her script or re-opened the boxes, and three made the gate a failed transport)
+    fn loc_chat(&mut self, w: &World, out: &mut Out, now: u64) -> bool {
+        if w.chat.is_none() { return false; }
+        let pick = match w.choice_options() {
+            Some(opts) => match opts.iter().find(|(_, t)| LOC_CHAT_CHOICES.iter().any(|c| t.to_lowercase().contains(&c.to_lowercase()))) {
+                Some((com, _)) => Some(*com),
+                None => return false,
+            },
+            None => None,
+        };
+        if now >= self.dialog_at + DIALOG_F {
+            match pick { Some(com) => out.if_button(com), None => out.resume() }
+            self.dialog_at = now;
+        }
+        true
+    }
+
     /// Drive the timeline on a new frame. Fires due events, checks effects, retries dead ones (slowly).
     pub fn on_frame(&mut self, w: &World, out: &mut Out, run: bool) -> TStatus {
         let now = w.frames;
@@ -174,6 +198,11 @@ impl Timeline {
                 Some(s) => {
                     if !self.until(&self.events[k].until, w, s, now) {
                         if matches!(self.events[k].act, Act::Dialog { .. }) { self.dialog(k, w, out, now); }
+                        if matches!(self.events[k].act, Act::OpLoc { .. }) && self.loc_chat(w, out, now) {
+                            // the retry's clocks start once the chat (and any forcewalk after it) is over
+                            self.last_send = now; self.last_move = now;
+                            return TStatus::Running;
+                        }
                         // dead? past the predicted completion, not moving, not recently retried
                         let late = now > s + self.events[k].ticks as u64 + 2;
                         if late && now >= self.last_move + STALL_F && now >= self.last_send + RESEND_F {
@@ -270,5 +299,56 @@ mod tests {
         assert!(sends[1] >= 6, "a retry before the event was clearly dead: {sends:?}");
         assert!(sends.windows(2).all(|w| w[1] - w[0] >= RESEND_F), "retries too fast: {sends:?}");
         assert!(matches!(status, TStatus::Stuck(_)), "{status:?}");
+    }
+
+    /// a loc op whose script talks (Femi at the Stronghold gate): its chat is clicked through for any trip, the known
+    /// answer picked, an unknown option left alone
+    #[test]
+    fn a_talking_loc_op_is_answered() {
+        let ev = vec![Event::new(Act::OpLoc { op: 1, id: 190, x: 2459, z: 3383 }, Until::At { level: 0, x: 2461, z: 3385 }, 4, "gate".into())];
+        let mut tl = Timeline::new(ev, 0);
+        let mut o = out();
+        let mut w = world_at(2461, 3382, 0);
+        tl.on_frame(&w, &mut o, true);
+        // Femi's chatnpc page: click to continue
+        w.chat = Some(4882); w.frames = 3;
+        let n = o.buf.len();
+        tl.on_frame(&w, &mut o, true);
+        assert!(o.buf.len() > n, "a continue page is clicked through");
+        // her choice: "OK then."
+        let (multi, coms) = crate::ids::MULTI[0];
+        w.chat = Some(multi); w.frames = 6;
+        w.texts.insert(coms[0], "Sorry, I'm a bit busy.".into());
+        w.texts.insert(coms[1], "OK then.".into());
+        let mut want = out();
+        want.if_button(coms[1]);
+        let n = o.buf.len();
+        tl.on_frame(&w, &mut o, true);
+        // (the opcode byte is ISAAC-masked per stream: compare the payload, the button id)
+        assert_eq!(o.buf[n + 1..], want.buf[1..], "OK then. is picked");
+        // the chat stays open (her lines after the choice) long past the op's 4 ticks: no resend into it
+        w.texts.clear(); w.chat = Some(4882);
+        let n = o.buf.len();
+        for f in 7..30 { w.frames = f; tl.on_frame(&w, &mut o, true); }
+        let resumes = o.buf.len() - n;
+        let mut one = out(); one.resume();
+        assert_eq!(resumes % one.buf.len(), 0, "only continue clicks while her chat is open");
+        // the chat over (forcewalked off the gate): after the stall frames, exactly one resend of the op
+        w.chat = None;
+        let mut sends = vec![];
+        for f in 30..36 { w.frames = f; let b = o.buf.len(); tl.on_frame(&w, &mut o, true); if o.buf.len() > b { sends.push(f); } }
+        assert_eq!(sends.len(), 1, "one retry after the chat: {sends:?}");
+        assert!(sends[0] >= 29 + STALL_F.max(RESEND_F), "not before the stall frames after the chat's last frame (29): {sends:?}");
+        // an option none of the answers names: left alone, and the retry closes it
+        let (multi, coms) = crate::ids::MULTI[0];
+        w.chat = Some(multi);
+        w.texts.insert(coms[0], "Pay 1000 coins.".into());
+        w.texts.insert(coms[1], "No.".into());
+        let mut tl2 = Timeline::new(vec![Event::new(Act::OpLoc { op: 1, id: 190, x: 2459, z: 3383 }, Until::At { level: 0, x: 2461, z: 3385 }, 4, "gate".into())], 100);
+        w.frames = 100; tl2.on_frame(&w, &mut o, true);
+        w.frames = 103;
+        let n = o.buf.len();
+        tl2.on_frame(&w, &mut o, true);
+        assert_eq!(o.buf.len(), n, "an unknown choice is not clicked");
     }
 }

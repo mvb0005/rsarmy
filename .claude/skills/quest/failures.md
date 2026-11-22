@@ -191,9 +191,12 @@ Leela's key, a new pebble from Golrie) rather than fail.
   graph's in-cave pick read as a "path" STUCK ("no path … to loc0,2850,9476"); check every get/found pair, not most.
 - A transport edge whose op sometimes talks instead of moving: the Gnome Stronghold's south gate (gen-webwalk CURATED
   gnomegate-n) opens Femi's boxes chat on the first entry from the south (%femi_help = 0, she spawns at 2459,3382), so a
-  web-walking trip through it waits out the transport. quest::train's Agility step crosses it itself (op, then "OK
-  then."); any other quest routed into the Stronghold (Grand Tree) needs the same, and the gate also refuses entry at
-  %grandtree = obtained_lumber_order and exit at released_prison (2026-11-22).
+  web-walking trip through it waits out the transport. Now any trip answers it: a chat that opens while a travel loc op
+  is pending is clicked through and its option picked from `sched::LOC_CHAT_CHOICES` ("OK then."), an unknown option
+  left alone; add a transport's answer there. The gate still refuses entry at %grandtree = obtained_lumber_order and
+  exit at released_prison (a guard's chat, then the transport fails and every bot avoids it for 10 min) (2026-11-22).
+- Training targets taken in list order: every idle Steel took the first TRAIN_FOR quest with a step, so all 17 trained
+  Firemaking for Sea Slug and none Agility (16 min after 2f62d5b). `role::train_for` rotates the list by draft offset.
 
 ## 7. survival and combat (deaths: White Wolf Mountain 34, Delrith 22, ice dungeon 7)
 Tick-eat whenever carrying food; count attackers within 10 tiles (wizards cast from range); flee once, at half hp
