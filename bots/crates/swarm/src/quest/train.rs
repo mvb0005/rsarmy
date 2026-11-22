@@ -151,10 +151,13 @@ const LUMBRIDGE_TINDERBOX_SLOT: usize = 4;
 /// normal trees (loc 1278) west of Lumbridge castle (fleet-sites.json trees_normal), near Bob and the general store
 const TREE: u16 = 1278;
 /// (every tree there always falls after one log, 120-200 ticks: woodcut.rs2 get_logs, respawnrate 0; two Steels need
-/// more than five trees: the three 1278s north of them added 2026-11-22, map m49_50)
-const TREES: &[(u8, i32, i32)] = &[(0, 3183, 3238), (0, 3185, 3241), (0, 3187, 3239), (0, 3186, 3249), (0, 3191, 3252), (0, 3190, 3255), (0, 3188, 3259), (0, 3200, 3255)];
-/// open field between the trees and the castle: where a fire goes when the tile we stand on refuses one
-pub const FIRE_TILES: &[(i32, i32)] = &[(3195, 3235), (3196, 3240), (3197, 3245), (3198, 3230), (3193, 3244), (3199, 3238)];
+/// more than five trees: the three 1278s north of them added 2026-11-22, map m49_50; four Steels timed out on every tree
+/// alike (8-19 each, contention plus a bronze axe), so the three 1278s on x=3200 (map m50_50, approach from x=3199,
+/// `webwalk route` checked) added 2026-11-22. A tree is 2x2: its tile and the three NE of it are blocked)
+const TREES: &[(u8, i32, i32)] = &[(0, 3183, 3238), (0, 3185, 3241), (0, 3187, 3239), (0, 3186, 3249), (0, 3191, 3252), (0, 3190, 3255), (0, 3188, 3259), (0, 3200, 3255), (0, 3200, 3240), (0, 3200, 3243), (0, 3200, 3246)];
+/// open field between the trees and the castle: where a fire goes when the tile we stand on refuses one. Not 3193,3244:
+/// tree loc 1276 stands there (m49_50 57,44), "webwalk: no path", every walk timed out at 3193,3243 (2026-11-22)
+pub const FIRE_TILES: &[(i32, i32)] = &[(3195, 3235), (3196, 3240), (3197, 3245), (3198, 3230), (3199, 3238)];
 
 fn axe(w: &World) -> Result<Option<Do>, ()> { tool(w, AXES, super::prince::BOB, super::prince::AT_BOB, BOB_AXE_SLOT) }
 
@@ -320,6 +323,15 @@ mod tests {
         for id in TRAIN_FOR {
             assert!(reqs(id).is_some(), "{id}");
             assert!(super::super::quest(id).is_some(), "{id}: no quest-graph entry");
+        }
+    }
+
+    #[test]
+    fn no_fire_tile_is_under_a_tree() {
+        // every 1278 is 2x2 (its tile and the three NE); 3193,3244 is under tree 1276 (m49_50 57,44): no path there
+        for &(x, z) in FIRE_TILES {
+            assert_ne!((x, z), (3193, 3244));
+            for &(_, tx, tz) in TREES { assert!(!((0..=1).contains(&(x - tx)) && (0..=1).contains(&(z - tz))), "{x},{z} under tree {tx},{tz}"); }
         }
     }
 }
