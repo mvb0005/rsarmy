@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Unified triage for every rcarmy job: incidents grouped, ranked, and briefed for a debugger.
 
-    bots/tools/triage.py [--since MIN] [--until MIN_AGO] [--job JOB] [--bot NAME] [--class CLASS] [--top N]
-                         [--brief N] [--json]
+    bots/tools/triage.py [--since-reload | --since MIN] [--until MIN_AGO] [--job JOB] [--bot NAME] [--class CLASS]
+                         [--top N] [--brief N] [--json]
+    bots/tools/triage.py --deaths [--completes MIN]    # deaths since the reload; Steel quest COMPLETEs per quest
+
+The window starts at the pod's last reload (its last "army up" / "hot reload: resumed" line) unless --since is given:
+incidents from before a deploy are never shown, so nobody filters by epoch or log line by hand. Each pod prints
+"since reload at <epoch> (<N> min ago)" and its clock; each cluster its newest epoch.
 
 Reads what rcarmy already records (no new logging needed):
 - the metrics events (`scripts/q`'s metrics.db, ingested here first): every event line, timestamped;
@@ -22,35 +27,16 @@ the status file is stale (the army is down: one line says so).
 Replay a past window with --since/--until, e.g. `--since 1500 --until 1300`.
 """
 
-# the army runs in swarm pods (scripts/swarm.sh: swarm-0, swarm-rc-0): run this tool in each (or only $SWARM's, e.g.
-# SWARM=swarm-rc), on its state, unless we are a pod; each pod's output under a header
-import os as _os, subprocess as _sp, sys as _sys
-if not _os.environ.get("RSARMY_IN_POD"):
-    _pods = [p for p in _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pods", "-o",
-             "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"], capture_output=True, text=True).stdout.split()
-             if p.startswith("swarm-") and p.endswith("-0") and p == _os.environ.get("SWARM", p[:-2]) + "-0"]
-    if _pods:
-        for _p in _pods:
-            print(f"===== {_p}", flush=True)
-            _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", _p, "-c", "rcarmy", "--", "python3",
-                     "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
-        _sys.exit(0)
+# runs itself in every swarm pod on that pod's state, streaming this checkout's tools (podrun.py; $SWARM picks one pod)
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import podrun
+podrun.dispatch(__file__)
 
 import argparse, collections, importlib.util, json, re, sqlite3, sys, time
 from pathlib import Path
 
-import subprocess
-def main_checkout():
-    # .tui lives in the main checkout only (gitignored): resolve it from a worktree too
-    here = Path(__file__).resolve().parents[2]
-    if not (here / ".git").exists() and not (here / "bots").exists(): here = Path("/home/mvb/rsarmy")
-    try:
-        common = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                                capture_output=True, text=True, check=True).stdout.strip()
-        return Path(common).parent
-    except Exception:
-        return here
-ROOT = main_checkout()
+ROOT = podrun.state_root()  # /app in a pod; the main checkout on the host
 TUI = ROOT / ".tui"
 
 # (class, severity, regex on the message after the "Name: " prefix); first match wins. Severity: 5 = lost items, a
@@ -58,7 +44,7 @@ TUI = ROOT / ".tui"
 CLASSES = [
     ("freeze",         5,   r"FREEZE:"),
     ("supply-lost",    5,   r"SUPPLY LOST"),
-    ("death",          5,   r"DIED|Oh dear you are dead"),
+    ("death",          5,   r"^DIED near|^\"?Oh dear you are dead"),  # anchored: STUCK reports quote "Oh dear…" in their msgs
     ("recover-help",   5,   r"RECOVER HELP"),
     ("relog-loop",     4,   r"session ended: too many failures"),
     ("wedged",         4,   r"FAIL wedged"),
@@ -112,15 +98,80 @@ def load_db():
     db = sqlite3.connect(q.DB); db.executescript(q.SCHEMA); q.ingest(db)
     return db
 
+# every army start / hot reload (a keeper deploy prints both lines in the same second; "army up" carries the sha)
+RELOAD_SQL = "(msg GLOB '*hot reload: resumed*' OR msg GLOB 'army up: *')"
+def reloads(db, t_from, t_to=None):
+    """[(t, running sha or None)] for each restart in [t_from, t_to], oldest first, one per restart."""
+    out = []
+    for t, msg in db.execute(f"SELECT t, msg FROM events WHERE t BETWEEN ? AND ? AND {RELOAD_SQL} ORDER BY t", (t_from, t_to or 4e9)):
+        m = re.search(r"\bsha ([0-9a-f]{7,})", msg)
+        if out and t - out[-1][0] <= 5:
+            if m and not out[-1][1]: out[-1] = (out[-1][0], m.group(1))
+            continue
+        out.append((t, m.group(1) if m else None))
+    return out
+
+def last_reload(db, now, before=None):
+    """(t, sha) of the newest restart at or before `before` (default now) in the last 3 days, else (None, None)."""
+    r = reloads(db, (before or now) - 3 * 86400, before or now)
+    return r[-1] if r else (None, None)
+
+QUIET_S = 180
+def ago(now, t): return f"{(now - t) / 60:.0f} min ago"
+
+DIED = re.compile(r"^(?P<who>[A-Z][\w']*(?: [A-Z][\w']*)?): DIED near (?:Some\(\((?P<x>-?\d+), (?P<z>-?\d+), \d+\)\)|None) \((?P<rest>.*)\)$")
+def deaths(db, t0, t1, job_f=None, bot_f=None):
+    """Every DIED line in [t0, t1], one per bot within 10 s: (t, who, job, place, npc, doing, x, z, respawned)."""
+    out, last = [], {}
+    for t, msg in db.execute("SELECT t, msg FROM events WHERE t BETWEEN ? AND ? AND msg GLOB '*: DIED near *' ORDER BY t", (t0, t1)):
+        m = DIED.match(msg)
+        if not m: continue
+        who, rest = m.group("who"), m.group("rest")
+        if t - last.get(who, -99) <= 10: continue
+        last[who] = t
+        x, z = (int(m.group("x")), int(m.group("z"))) if m.group("x") else (None, None)
+        # the fleet's line (fleet.rs): "(Digger at Some("iron_zoo"); nearest npc Some(47); doing …; last flee …; hp …)"
+        fm = re.match(r'(\w+) at (?:Some\("([^"]*)"\)|None); nearest npc (?:Some\((\d+)\)|None); doing (.*?); last flee', rest)
+        snap = db.execute("SELECT job, site, state, region, x, y FROM snap WHERE name = ? AND t <= ? ORDER BY t DESC LIMIT 1", (who, t)).fetchone()
+        sjob, ssite, sstate, sregion, sx, sz = snap or (None, None, None, None, None, None)
+        if x is None: x, z = sx, sz
+        if fm: job, site, npc, doing = fm.group(1), fm.group(2), fm.group(3) or "none", fm.group(4)
+        else:  # the session's line (rcarmy.rs: the Steels and every other job): no npc; job and step from the snapshot
+            job, site, npc, doing = sjob or "?", ssite, "?", sstate or "?"
+        if job_f and job.lower() != job_f.lower(): continue
+        if bot_f and bot_f.lower() not in who.lower(): continue
+        # a Steel's place is its quest (the last "QUEST <id> start" before the death)
+        q = db.execute("SELECT msg FROM events WHERE t BETWEEN ? AND ? AND msg GLOB ? ORDER BY t DESC LIMIT 1",
+                       (t - 3600, t, f"{who}: QUEST * start*")).fetchone()
+        place = site or (("quest " + q[0].split()[3]) if q and job == "Duelist" else "") or (f"{sregion or '?'} ~{x // 16 * 16},{z // 16 * 16}" if x else "?")
+        # proof it was a death and not a message that says "dead": the next snapshot is far away (the respawn)
+        nxt = db.execute("SELECT x, y FROM snap WHERE name = ? AND t > ? ORDER BY t LIMIT 1", (who, t + 3)).fetchone()
+        resp = "?" if not nxt or nxt[0] is None or x is None else "yes" if max(abs(nxt[0] - x), abs(nxt[1] - z)) > 30 else "NO"
+        out.append((t, who, job, place, npc, doing, x, z, resp))
+    return out
+
+def completes(db, t0, t1):
+    """{quest: [(t, bot)]}: every "<bot>: QUEST <id> COMPLETE" line in [t0, t1] (GLOB: LIKE is case-blind)."""
+    out = collections.defaultdict(list)
+    for t, msg in db.execute("SELECT t, msg FROM events WHERE t BETWEEN ? AND ? AND msg GLOB '*: QUEST * COMPLETE*' ORDER BY t", (t0, t1)):
+        m = re.match(r"^(.+?): QUEST (\S+) COMPLETE\b", msg)
+        if m: out[m.group(2)].append((t, m.group(1)))
+    return out
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--since", type=float, default=60, help="window start, minutes ago (default 60)")
+    ap.add_argument("--since", type=float, default=None, help="window start, minutes ago (default: the pod's last reload)")
+    ap.add_argument("--since-reload", action="store_true", help="window starts at the pod's last reload (the default)")
+    ap.add_argument("--deaths", action="store_true", help="only list deaths in the window (default: since the reload)")
+    ap.add_argument("--completes", type=float, metavar="MIN", help="only list quest COMPLETEs per quest over the last MIN minutes")
     ap.add_argument("--until", type=float, default=0, help="window end, minutes ago (default now)")
     ap.add_argument("--job"); ap.add_argument("--bot"); ap.add_argument("--class", dest="cls")
     ap.add_argument("--top", type=int, default=12); ap.add_argument("--brief", type=int, default=0)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    now = time.time(); t0 = now - a.since * 60; t1 = now - a.until * 60
+    if a.since_reload and a.since is not None: ap.error("--since-reload and --since are exclusive")
+    now = time.time(); t1 = now - a.until * 60
+    t0 = now - (a.since if a.since is not None else 60) * 60   # until the db says when the reload was
 
     # the army itself
     try:
@@ -134,7 +185,7 @@ def main():
             freezes = [l.decode(errors="ignore").strip() for l in f if b"FREEZE" in l][-6:]
     except OSError: pass
     try:  # the swarm pod: the freeze watcher's own file (its log is stdout)
-        freezes += [l.strip() for l in open(TUI / "freeze.log", errors="ignore") if now - float(l.split()[0]) < a.since * 60][-6:]
+        freezes += [l.strip() for l in open(TUI / "freeze.log", errors="ignore") if float(l.split()[0]) >= t0][-6:]
     except (OSError, ValueError, IndexError): pass
     if a.until == 0 and age > 120:
         print(f"ARMY DOWN: status file {int(age)} s old; nothing else is meaningful")
@@ -144,6 +195,35 @@ def main():
     except Exception: paused = set()
 
     db = load_db()
+    rl_t, rl_sha = last_reload(db, now, t1)
+    if a.since is None:
+        if rl_t: t0 = rl_t; window = f"since reload at {rl_t} ({ago(now, rl_t)}{', sha ' + rl_sha[:12] if rl_sha else ''})"
+        else: window = "no reload in 3 days: last 60 min"
+    else: window = f"{a.since:g}–{a.until:g} min ago" if a.until else f"last {a.since:g} min"
+    window += f"; pod clock {int(now)}"
+    if a.deaths or a.completes is not None:
+        if a.deaths:
+            ds = deaths(db, t0, t1, a.job, a.bot)
+            print(f"deaths, {window}: {len(ds)}")
+            by = collections.defaultdict(collections.Counter)
+            for d in ds: by[(d[2], d[3])][d[4]] += 1
+            for (j, p), npcs in sorted(by.items(), key=lambda kv: -sum(kv[1].values())):
+                print(f"  {sum(npcs.values()):3}× {j} @ {p}: nearest npc " + ", ".join(f"{n} ×{c}" for n, c in npcs.most_common()))
+            for t, who, j, p, n, doing, x, z, resp in ds:
+                print(f"  {int(t)} ({ago(now, t)}) {who} [{j}] @ {p} ({x},{z}), npc {n}, doing {doing[:60]}, respawned {resp}")
+        if a.completes is not None:
+            c0 = now - a.completes * 60
+            cs = completes(db, c0, now)
+            steel = {q: [(t, b) for t, b in v if b.endswith(" Steel")] for q, v in cs.items()}
+            steel = {q: v for q, v in steel.items() if v}
+            print(f"Steel quest COMPLETEs, last {a.completes:g} min (since {int(c0)}; pod clock {int(now)}): "
+                  f"{sum(len(v) for v in steel.values())} in {len(steel)} quests"
+                  + (f"; reload at {rl_t} ({ago(now, rl_t)})" if rl_t else ""))
+            for q, v in sorted(steel.items(), key=lambda kv: -len(kv[1])):
+                print(f"  {len(v):3}  {q:16} newest {int(v[-1][0])} ({ago(now, v[-1][0])})  {', '.join(sorted({b for _, b in v}))}")
+            other = sum(len(v) for v in cs.values()) - sum(len(v) for v in steel.values())
+            if other: print(f"  (+{other} COMPLETEs by other bots, not Steels)")
+        return
     # job and site per bot (latest snapshot in the window, else latest ever)
     jobs = {}
     for name, job, site, region, x, z in db.execute(
@@ -152,8 +232,8 @@ def main():
         where = site or (f"{region or '?'} ~{x // 16 * 16},{z // 16 * 16}" if x and z else region or "")
         jobs[name] = (job or "?", where)
     # quiet periods: 3 min after a reload / start
-    quiet = [t for (t,) in db.execute("SELECT t FROM events WHERE t BETWEEN ? AND ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (t0 - 180, t1))]
-    in_quiet = lambda t: any(0 <= t - q < 180 for q in quiet)
+    quiet = [t for t, _ in reloads(db, t0 - QUIET_S, t1)]
+    in_quiet = lambda t: any(0 <= t - q < QUIET_S for q in quiet)
 
     groups = collections.defaultdict(lambda: {"n": 0, "bots": set(), "newest": (0, "", "")})
     for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t BETWEEN ? AND ?", (t0, t1)):
@@ -240,21 +320,26 @@ def main():
                         "n": sum(g2["n"] for _, g2 in c["groups"]), "score": round(score(c), 1),
                         "newest": g["newest"][2][:240], "newest_bot": g["newest"][1], "newest_t": int(g["newest"][0]),
                         "age_min": int((now - max(g2["newest"][0] for _, g2 in c["groups"])) / 60)})
-        print(json.dumps({"t": int(now), "since_min": a.since, "clusters": out})); return
+        print(json.dumps({"t": int(now), "since_min": round((now - t0) / 60, 1), "window_t0": int(t0), "reload_t": rl_t,
+                          "reload_sha": rl_sha, "quiet_until": int(rl_t + QUIET_S) if rl_t and now - rl_t < QUIET_S else None,
+                          "clusters": out})); return
 
-    span = f"{a.since:g}–{a.until:g} min ago" if a.until else f"last {a.since:g} min"
+    span = window
     tot = collections.Counter()
     for (j, k, p, d), g in groups.items(): tot[k] += len(g["bots"])
     print(f"triage, {span}: {sum(g['n'] for g in groups.values())} incidents in {len(groups)} groups"
           + (f"; {len(paused)} paused bots skipped" if paused else "") + (f"; {len(quiet)} reload quiet periods" if quiet else ""))
     print("bots affected by class:", ", ".join(f"{k} {v}" for k, v in tot.most_common()))
     for l in freezes: print("FREEZE (log): " + l[:300])
+    if rl_t and a.until == 0 and now - rl_t < QUIET_S:
+        print(f"QUIET: the reload was {int(now - rl_t)} s ago; relogs, logins, waits and desk windows are suppressed until "
+              f"{int(rl_t + QUIET_S)}. An empty list now is NOT healthy: run again after that.")
     print()
     for i, c in enumerate(clusters[:a.top]):
         (j, k, p, d), g = c["groups"][0]
         bots = sorted(c["bots"])
         newest = max(g2["newest"][0] for _, g2 in c["groups"])
-        print(f"{i+1:2}. [{k}] {c['job']} @ {p or '-'}: {len(bots)} bots, newest {int((now - newest) / 60)} min ago  {d}")
+        print(f"{i+1:2}. [{k}] {c['job']} @ {p or '-'}: {len(bots)} bots, newest {int(newest)} / now {int(now)} ({int((now - newest) / 60)} min ago)  {d}")
         for (j2, k2, p2, d2), g2 in c["groups"][1:4]:
             print(f"      + [{k2}] {len(g2['bots'])} bots, {g2['n']}×  {d2[:70]}")
         if len(c["groups"]) > 4: print(f"      + {len(c['groups']) - 4} more groups")

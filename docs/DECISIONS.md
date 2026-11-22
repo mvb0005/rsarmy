@@ -843,3 +843,18 @@ filter are at least `wanderrange + reach + size - 1` (`spawn_reach`). RENDER_VER
   dark bears), whose footprint reaches one tile further.
 **Open.** Walls only come from hostile spawns (danger.json). Gertrude's kittens (767) and the grail realm's titan (221)
 wall tiles but don't hunt, so they aren't walled yet.
+
+## 2026-11-22: Triage windows start at the pod's last reload; the state tools stream into the pods
+**Context.** In one cycle the watchdog briefed 5 incidents, and all 5 came from before the pod's last hot reload. It also
+read the stale host `.tui` once. It filtered by epochs and log line numbers by hand and got them wrong.
+**Decision.**
+- `triage.py` defaults to the window since each pod's last restart, which is the last `army up` / `hot reload: resumed`
+  line. It prints that window and the pod clock.
+- `fixes.py check` bases its verdict on `regressed-since-reload`, counted from the later of live + grace and the reload +
+  3 min. The lifetime count is printed for information only.
+- `triage.py --deaths` / `--completes N` replace hand greps.
+- `bots/tools/podrun.py` streams this checkout's tools and the git commit graph into each swarm pod, so a tool change
+  needs no image deploy. It refuses to fall back to the host `.tui`.
+**Surprise.** Entries filed just after a deploy stayed NOT-LIVE until the next deploy. The pods have no git, so
+`committed()` fell back to the entry's ledger time, and that time came after the reload. Liveness is now ancestry of
+the `army up … sha` running binary.

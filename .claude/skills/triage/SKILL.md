@@ -12,17 +12,24 @@ each miss (user, 2026-11-19). Everything reads what rcarmy already records: the 
 
 ## Tools
 ```
-bots/tools/triage.py                      # last 60 min: incidents → clusters, ranked by severity × distinct bots
+bots/tools/triage.py                      # since each pod's last reload: incidents → clusters, ranked by severity × bots
 bots/tools/triage.py --brief 3            # + debug briefs: newest example and that bot's last 8 events
+bots/tools/triage.py --deaths --completes 120   # deaths since the reload (job, place, nearest npc, respawned) + Steel COMPLETEs per quest
 bots/tools/triage.py --job Fisher --since 30 | --bot Flint | --class relog-loop | --json
-bots/tools/triage.py --since 1015 --until 780   # replay a past window
+bots/tools/triage.py --since 1015 --until 780   # replay a past window (an explicit --since replaces the reload window)
 bots/tools/fixes.py add --scope job:Buyer|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by <agent>
 bots/tools/fixes.py add … --at X,Z[,R]    # a fix for a place: any bad incident near it is a regression
-bots/tools/fixes.py check                 # REGRESSED (+ brief) / CONFIRMED / PENDING / STALE per open fix
+bots/tools/fixes.py check                 # REGRESSED (+ brief) / CONFIRMED / PENDING / STALE / NOT-LIVE per open fix;
+                                          #   regressed-since-reload: N (the verdict) apart from the lifetime count
 bots/tools/fixes.py close <sha> --verdict confirmed|regressed|superseded
 bots/tools/quest-stuck.py --quest <id>    # the quester's STUCK reports, with stage and step (quest skill)
 scripts/rcarmy-health.py                  # one line: OK or ALERT (army down, stale status, crafter idle, …)
 ```
+**The window is the pod's last reload, never a hand filter.** Each pod's section prints `since reload at <epoch>
+(<N> min ago)` and its clock, and each cluster prints `newest <epoch> / now <epoch>`. Don't filter by epoch, `date` or log
+line number, and don't read `.tui` yourself: the tools stream this checkout's code into each pod (`bots/tools/podrun.py`;
+no image deploy for a tool change) and refuse to fall back to the host's stale `.tui` (`RSARMY_LOCAL=1` forces it, replays
+only). A pod that prints `QUIET:` reloaded under 3 min ago: its empty list is not health.
 Suppressed by design: paused bots, the 3 minutes after a deploy's resume or an army start (relogs and logins), and everything when the
 status file is stale (triage prints `ARMY DOWN` and nothing else).
 One root usually shows as several classes on the same bots (no path → too many failures → relog → login failed).
@@ -32,7 +39,7 @@ triage clusters them; **debug the headline class, not the tail.**
 | class | sev | first check |
 |---|---|---|
 | supply-lost | 5 | the Buyer's tripwire line: exec, main_if, last msgs (supply.rs) |
-| death | 5 | `scripts/q deaths 60`; site and nearest npc; danger caps (webwalk skill) and food (quest/survive.rs) |
+| death | 5 | `triage.py --deaths`; site and nearest npc; danger caps (webwalk skill) and food (quest/survive.rs) |
 | recover-help | 5 | position and level: a floor or pocket recovery.rs doesn't know (`docs/RECOVERY.md`) |
 | relog-loop | 4 | the "last:" failure inside it is the real class; a relog fixes nothing that's positional |
 | wedged | 4 | the exec step that never ends (exec.rs deadline) |
@@ -57,7 +64,7 @@ triage clusters them; **debug the headline class, not the tail.**
 
 ## The loop (the orchestrating session runs it; subagents can't spawn subagents)
 1. Every 30 min (`/loop 30m`), spawn **`watchdog`** (haiku, read-only). It runs `fixes.py check`,
-   `triage.py --brief 5` and `rcarmy-health.py`, and returns at most 5 BRIEF lines.
+   `triage.py --brief 5`, `triage.py --deaths --completes 120` and `rcarmy-health.py`, and returns at most 5 BRIEF lines.
 2. For each BRIEF, spawn **`debug`** (sonnet; at most 3 at once) with the brief verbatim. It proves a cause, then
    ships a small fix or one diagnostic log line, each with a ledger entry, or writes a handoff.
 3. For each handoff spawn **`quester`** (opus) for quest work, or a general-purpose agent with the handoff for
@@ -68,8 +75,8 @@ triage clusters them; **debug the headline class, not the tail.**
 
 ## Where the army runs
 The army runs in two pods: `swarm-rc` (the RC group) and `swarm` (fleet, steels, supply); `scripts/swarm.sh`,
-docs/BOTS.md. `triage.py`, `fixes.py` and `quest-stuck.py` run in every swarm pod on its state, one section each;
-`SWARM=swarm-rc …` limits them to one pod. Logs: `SWARM=<sts> scripts/swarm.sh logs 200`.
+docs/BOTS.md. `triage.py`, `fixes.py` and `quest-stuck.py` run in every swarm pod (swarm, swarm-rc, swarm-wood) on its state, one
+section each, with the checkout's own copy streamed in (podrun.py); `SWARM=swarm-rc …` limits them to one pod. Logs: `SWARM=<sts> scripts/swarm.sh logs 200`.
 
 ## Rules for everyone in the loop
 - **Read narrowly:** triage and fixes first, then `scripts/swarm.sh logs 5000 | grep -a "<Bot>: " | tail -40 | cut -c1-250`,
@@ -96,7 +103,13 @@ docs/BOTS.md. `triage.py`, `fixes.py` and `quest-stuck.py` run in every swarm po
   container). `["Shared", X]` together with X held alone earlier is the control poll waiting on X, not a second bug.
 - `LIKE '%COMPLETE%'` in sqlite is case-insensitive and matched "completed": use `GLOB` (2026-11-19).
 - Desk lines carry the partner's name, not the owner's: triage attributes them to the partner (2026-11-19).
-- Run the tools from a worktree and they still read the main checkout's `.tui` (resolved via git).
+- Run from a worktree, the tools stream that worktree's code into the pods; the state read is always the pod's.
 - A refused reload once left three "shipped" fixes off the live binary: `fixes.py check` reads NOT-LIVE until a
-  resume ("hot reload: resumed", printed by every keeper deploy) or an army start follows the fix (2026-11-19).
+  restart whose `army up … sha X` contains the commit (2026-11-19). The pods have no git: every entry filed just after
+  its deploy fell back to its ledger time and read NOT-LIVE until the next deploy, so podrun now streams the commit graph
+  in and liveness is ancestry of the running sha (2026-11-22).
+- The watchdog briefed 5 incidents from before the pod's last deploy in one cycle, and read the stale host `.tui`
+  once (2026-11-22): hence the reload window by default, `regressed-since-reload`, `--deaths`/`--completes`, and no
+  host fallback.
+- The `death` class matched "Oh dear you are dead" quoted in STUCK reports' last messages; it's anchored now (2026-11-22).
 - A fix filed without `SWARM` lands in every pod's ledger; the pod without that group never confirms it (2026-11-19).

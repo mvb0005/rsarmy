@@ -11,27 +11,22 @@ quest-stuck class (path, stage-cap, loop, bank-missing, reach/op, …); `new` = 
 
 A fix is assumed to work when it ships. `check` gives each open fix a verdict from what happened since it shipped
 (plus `--grace`, default 10 min, for the reload):
-  REGRESSED  an incident of that class in that scope since (a debug brief follows the line)
-  CONFIRMED  quest scope: a "<quest> COMPLETE" since and no such incident; job/bot scope: ≥ 60 min of activity
-             in scope since and no such incident
+  REGRESSED  an incident of that class in that scope after the later of (live + grace) and the pod's last reload
+             (+ 3 min): `regressed-since-reload: N`; the debug brief follows the line. `lifetime N` counts every
+             incident since live, for information only: those before the reload came from an older binary.
+  CONFIRMED  quest scope: a "<quest> COMPLETE", job/bot scope: ≥ 60 min of activity in scope, in a clean window
+             (since live when nothing ever hit, else since the reload)
   PENDING    not enough evidence yet;  STALE  still PENDING after 24 h
-  NOT-LIVE   no reload resumed (and no army start) since the fix: the running binary doesn't have it yet
+  NOT-LIVE   no restart ("army up … sha X") whose sha contains the commit (ancestry from the git graph podrun streams
+             in), or the latest restart runs a sha without it
 Ledger: .tui/fixes.jsonl (append-only; `close` appends a verdict line).
 """
 
-# the army runs in swarm pods (scripts/swarm.sh: swarm-0, swarm-rc-0): run this tool in each (or only $SWARM's, e.g.
-# SWARM=swarm-rc), on its state, unless we are a pod; each pod's output under a header
-import os as _os, subprocess as _sp, sys as _sys
-if not _os.environ.get("RSARMY_IN_POD"):
-    _pods = [p for p in _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pods", "-o",
-             "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"], capture_output=True, text=True).stdout.split()
-             if p.startswith("swarm-") and p.endswith("-0") and p == _os.environ.get("SWARM", p[:-2]) + "-0"]
-    if _pods:
-        for _p in _pods:
-            print(f"===== {_p}", flush=True)
-            _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", _p, "-c", "rcarmy", "--", "python3",
-                     "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
-        _sys.exit(0)
+# runs itself in every swarm pod on that pod's state, streaming this checkout's tools (podrun.py; $SWARM picks one pod)
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import podrun
+podrun.dispatch(__file__)
 
 import argparse, importlib.util, json, re, sys, time
 from pathlib import Path
@@ -104,33 +99,45 @@ def main():
             except ValueError: pass
     db = T.load_db(); now = time.time()
     jobs = {n: j for n, j in db.execute("SELECT name, job FROM snap GROUP BY name HAVING t = max(t)")}
-    import subprocess
-    def committed(sha, fallback):
-        # the commit's own time: an entry added after the reload that shipped it still counts as live (548b1c2 read
-        # NOT-LIVE though the reload before its ledger line carried it, 2026-11-19)
-        try: return int(subprocess.run(["git", "-C", str(T.ROOT), "show", "-s", "--format=%ct", sha], capture_output=True, text=True, check=True).stdout.strip())
-        except Exception: return fallback
+    rl_t, rl_sha = T.last_reload(db, now)
+    print(f"pod clock {int(now)}; last reload at {rl_t} ({T.ago(now, rl_t)}, sha {(rl_sha or '?')[:12]})" if rl_t
+          else f"pod clock {int(now)}; no reload in 3 days")
+    def commit_time(sha, fallback):
+        # the commit's own time, from the commit graph podrun streams in (the pods have no git: every entry filed
+        # after the deploy that shipped it fell back to its ledger time and read NOT-LIVE until the next deploy,
+        # eb1b073 / c7527e4, 2026-11-22)
+        full = podrun.resolve(sha)
+        return podrun.commits()[full][0] if full else fallback
     for e in sorted(todo, key=lambda e: e["t"]):
         kind, _, what = e["scope"].partition(":")
-        c_t = min(committed(e["sha"], e["t"]), e["t"])
-        # live from the first reload (or army start) after the commit; incidents count from then (+ grace)
-        live = db.execute("SELECT min(t) FROM events WHERE t >= ? AND (msg GLOB '*hot reload: resumed*' OR msg GLOB '*army up*')", (c_t,)).fetchone()[0]
+        c_t = min(commit_time(e["sha"], e["t"]), e["t"])
+        # live from the first restart whose binary contains the commit ("army up … sha <running>", ancestry from the
+        # graph); a restart of an unknown sha counts when it came after the commit time
+        live, missing = None, None
+        for t, sha in T.reloads(db, c_t - 60):
+            has = podrun.contains(sha, e["sha"]) if sha else None
+            if has or (has is None and t >= c_t): live = t; break
+        # the pod runs a sha without it now (a deploy from another branch): not live, whatever came before
+        if rl_sha and podrun.contains(rl_sha, e["sha"]) is False: live, missing = None, rl_sha
         since = (live or now) + a.grace * 60
-        hits, done, active = [], 0, 0
+        # incidents before the pod's last reload were made by an older binary: they count in the lifetime total
+        # only; the verdict and the brief use those after it (the watchdog briefed 5 stale incidents, 2026-11-22)
+        recent0 = max(since, (rl_t or 0) + T.QUIET_S)
+        hits, done, active, first_active = [], 0, 0, None
         if kind == "quest":
-            hits = [f"{s.get('bot')}: {str(s.get('why'))[:220]} | seen: {str(s.get('seen'))[:220]}" for s in stucks
+            hits = [(s.get("t", 0), f"{s.get('bot')}: {str(s.get('why'))[:220]} | seen: {str(s.get('seen'))[:220]}") for s in stucks
                     if s.get("t", 0) >= since and s.get("quest") == what and (e["class"] in ("new", "other") or qklass(str(s.get("why", ""))) == e["class"])]
-            done = db.execute("SELECT count(*) FROM events WHERE t >= ? AND msg GLOB ?", (since, f"*: QUEST {what} COMPLETE*")).fetchone()[0]
+            done_t = [t for (t,) in db.execute("SELECT t FROM events WHERE t >= ? AND msg GLOB ?", (since, f"*: QUEST {what} COMPLETE*"))]
         else:
             bots = {n for n, j in jobs.items() if (j or "").lower() == what.lower()} if kind == "job" else {what}
+            act = []
             for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t >= ?", (since,)):
                 m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
                 d = T.DESK.search(msg)
                 if d: who = d.group(2)
                 if who not in bots: continue
-                active = max(active, t)
-                if e["class"] not in ("new", "other") and T.klass(msg[m.end():] if m else msg) == e["class"]: hits.append(msg[:300])
-            done = 1 if active and active - since >= 3600 and not hits else 0
+                act.append(t)
+                if e["class"] not in ("new", "other") and T.klass(msg[m.end():] if m else msg) == e["class"]: hits.append((t, msg[:300]))
         if e.get("at"):
             ax, az, ar = e["at"]
             # each bot's latest position since the fix (snapshots, once a minute) near the spot
@@ -140,13 +147,25 @@ def main():
                 m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
                 if who in near:
                     k = T.klass(msg[m.end():] if m else msg)
-                    if k and T.SEV.get(k, 0) >= 2: hits.append(f"[{k} near {ax},{az}] {msg[:260]}")
+                    if k and T.SEV.get(k, 0) >= 2: hits.append((t, f"[{k} near {ax},{az}] {msg[:260]}"))
+        hits.sort()
+        recent = [h for h in hits if h[0] >= recent0]
+        # confirmation needs a clean window: since live when nothing ever hit, else since the reload
+        c0 = since if not hits else recent0
+        if kind == "quest": done = any(t >= c0 for t in done_t)
+        else:
+            a_t = [t for t in act if t >= c0]
+            done = bool(a_t) and a_t[-1] - c0 >= 3600
         age = (now - e["t"]) / 3600
         # (live: a refused reload kept the old binary running while three fixes counted as shipped, 2026-11-19)
-        verdict = "NOT-LIVE" if not live else "REGRESSED" if hits else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING"
-        print(f"{verdict:9} {e['sha'][:8]} {e['scope']:18} [{e['class']}] {age:4.1f} h  incidents since: {len(hits)}  — expect: {e['expect'][:90]}")
-        if hits:
-            print(f"   debug brief: scope {e['scope']}, fix {e['sha'][:8]} ({e['class']}) did not hold: {len(hits)} since; newest: {hits[-1]}")
+        verdict = ("NOT-LIVE" if not live else "REGRESSED" if recent else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING")
+        lv = (f"live {live}" if live else f"not in running sha {missing[:12]}" if missing else "no restart since the commit")
+        print(f"{verdict:9} {e['sha'][:8]} {e['scope']:18} [{e['class']}] {age:4.1f} h  {lv}  regressed-since-reload: {len(recent)}"
+              f"  (lifetime {len(hits)})  — expect: {e['expect'][:90]}")
+        if recent:
+            t, h = recent[-1]
+            print(f"   debug brief: scope {e['scope']}, fix {e['sha'][:8]} ({e['class']}) did not hold: {len(recent)} since the "
+                  f"reload at {rl_t}; newest {int(t)} ({T.ago(now, t)}): {h}")
 
 if __name__ == "__main__":
     main()
