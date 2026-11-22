@@ -102,12 +102,16 @@ deploy() {
   # the web-walking service must render on the same graph the bots carry: a deploy whose image has a different graph
   # (gen-webwalk.sh ran since) rolls the service too. 2026-11-22: the swarm pods shipped a regenerated doors.json while
   # webwalk-0 kept the old one, and quest bots failed "webwalk: no render after 120 s" ~50 times in 10 min. meta.json
-  # carries the gen version (in the graph id), so a transports-only regen (gen 10, 2026-11-22) rolls it too.
-  local gimg gsvc
-  gimg=$(dock run --rm --entrypoint md5sum "$img" /app/bots/data/webwalk/{doors,transports,meta,locs}.json /app/bots/data/webwalk/collision.bin 2>/dev/null | awk '{print $1}' | tr -d '\n')
-  gsvc=$(k exec webwalk-0 -- md5sum /app/bots/data/webwalk/{doors,transports,meta,locs}.json /app/bots/data/webwalk/collision.bin 2>/dev/null | awk '{print $1}' | tr -d '\n')
-  if [[ -n "$gimg" && "$gimg" != "$gsvc" ]]; then
-    echo "web-walking graph differs from the service's: rolling webwalk to $sha first"
+  # carries the gen version (in the graph id), so a transports-only regen (gen 10, 2026-11-22) rolls it too. The danger
+  # layer (danger.json, danger-npcs.json: reach, walls) and the renderer's RENDER_VERSION (the graph id's r<N>) are part
+  # of what a render means: 2026-11-22 r12 (walls from danger-npcs.json) deployed with the service still on r11.
+  local gimg gsvc rimg rsvc
+  gimg=$(dock run --rm --entrypoint md5sum "$img" /app/bots/data/webwalk/{doors,transports,meta,locs}.json /app/bots/data/webwalk/collision.bin /app/bots/data/danger.json /app/bots/data/danger-npcs.json 2>/dev/null | awk '{print $1}' | tr -d '\n')
+  gsvc=$(k exec webwalk-0 -- md5sum /app/bots/data/webwalk/{doors,transports,meta,locs}.json /app/bots/data/webwalk/collision.bin /app/bots/data/danger.json /app/bots/data/danger-npcs.json 2>/dev/null | awk '{print $1}' | tr -d '\n')
+  rimg=$(git show "$sha:bots/crates/swarm/src/webwalk/render.rs" 2>/dev/null | sed -n 's/^pub const RENDER_VERSION: u32 = \([0-9]*\);.*/\1/p')
+  rsvc=$("$0" webwalk-info 2>/dev/null | sed -n 's/.*"graph":"[^"]*\/r\([0-9]*\)".*/\1/p')
+  if [[ -n "$gimg" && "$gimg" != "$gsvc" ]] || [[ -n "$rimg" && "$rimg" != "$rsvc" ]]; then
+    echo "web-walking graph or renderer (r$rimg, service r$rsvc) differs from the service's: rolling webwalk to $sha first"
     k set image sts/webwalk "webwalkd=$img" >/dev/null && k rollout status sts/webwalk --timeout=120s | tail -1
   fi
   # every swarm StatefulSet's template gets the new image (OnDelete: no restart). Only $STS's running pod is forced
