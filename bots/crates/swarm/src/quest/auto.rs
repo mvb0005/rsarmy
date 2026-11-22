@@ -22,12 +22,12 @@
 //!
 //! Status (2026-11-21, handoff): not production-ready; nothing in `quest::role::ORDER` is an `auto:` quest. Local batch
 //! runs (`bots/tools/auto-batch.py`, teleport mode, Steel stats; table in `docs/quest-auto-coverage.md`, 2026-11-19,
-//! before the qg/to/requires graph fields) completed only quests that already have hand specs (cook 315 s,
+//! before the qg/to/requires graph fields: re-run auto-batch.py before ranking quests by it) completed only quests that already have hand specs (cook 315 s,
 //! romeojuliet 711 s on foot) and 0 of the 44 quests without one. What's missing, by batch blocker:
 //! - dead stages (15 quests): a stage with no transition out. Stage 0 of upass and elemental_workshop has 0 transitions
-//!   (progress isn't one plain varp: bit-packed or several varps); legends/death stage 0 and arthur 1,2,4 likewise;
+//!   (unverified: progress isn't one plain varp, bit-packed or several varps?); legends/death stage 0 and arthur 1,2,4 likewise;
 //!   mid-quest dead stages (blackarmgang 1, crest 4, hazeelcult 4, ikov 2, itexam 2, itwatchtower 2, scorpcatcher 3,
-//!   tree 4) are progress set by a path the walker doesn't follow (timers, logout/login triggers, other varps).
+//!   tree 4) are progress set by a path the walker doesn't follow (unverified guess: timers, login triggers, other varps).
 //! - dialogue (dragon, grail, murder, tbwt, troll): the path's p_choice text isn't on screen (conditional options,
 //!   multi-page menus, an option chosen earlier in the same chat); the runner needs to re-plan per menu, not per path.
 //! - targets (arena, biohazard, desertrescue, fluffs, priestperil, itgronigen, zanaris): npc op / use-on-npc time out
