@@ -120,7 +120,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `engine-local-boot` | run Engine-TS locally for fast iteration |
 | `engine-change` | edit server/{engine,content,webclient} on `rsarmy` branches, update `pins.lock`, ship |
 | `mbp-access-test` | prove MBP reachability over Tailscale before choosing exposure |
-| `checkpoint` | close out work: verify, roadmap, ADR, TUI card, MTG check, commit |
+| `checkpoint` | close out work: verify, roadmap, ADR, MTG check, commit |
 | `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
 | `rc-army` | run / monitor / tune / debug the bot army: the swarm pods (`scripts/swarm.sh`: deploys without logouts, ctl/state/logs), the RC group, failure catalog |
 | `fleet` | run / grow / debug the curriculum fleet inside rcarmy: Quartermaster desk, gatherers, Doric questers, wide interim jobs |
@@ -133,7 +133,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 and docker commands that could reach the MTG profile. Add the explicit target; don't work around the hook. Tests:
 `python3 .claude/hooks/test_guard_cluster.py`. Update them together with the hook.
 
-## Status TUI (no longer maintained)
-The user dropped the status TUI (2026-11-19): don't post `scripts/show` cards. Show results in the reply, with real
+## No status TUI
+The status TUI (`overseer/tui`, `scripts/show`) was dropped by the user (2026-11-19) and deleted as dead code (2026-11-21). Show results in the reply, with real
 numbers. The live views are the spectate dashboard (`http://mvb-desktop:8899/`), `kubectl --context rsarmy -n rsarmy
 get bots`, and `bots/tools/triage.py`.

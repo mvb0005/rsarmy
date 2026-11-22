@@ -58,8 +58,7 @@ c = sqlite3.connect(sys.argv[1])
 i = c.execute("INSERT INTO approvals(created, run_id, request) VALUES(?, ?, ?)", (time.time(), int(sys.argv[3]) if sys.argv[3] else None, sys.argv[2])).lastrowid; c.commit()
 print(f"approval request #{i} filed; end this run now. The answer arrives as a new event in this session.")
 EOF
-    "$ROOT/scripts/show" say "overseer asks (#approval): ${req} → scripts/overseer.sh approve|deny <id>" warn
-    "$ROOT/scripts/overseer.sh" approvals | "$ROOT/scripts/show" card overseer-approvals >/dev/null ;;
+    echo "overseer asks (#approval): ${req} → scripts/overseer.sh approve|deny <id>" >&2 ;;
   approvals)
     py <<'EOF'
 import sqlite3, sys, time
@@ -83,7 +82,7 @@ c.execute("INSERT INTO events(created, source, kind, dedupe, payload, session) V
           (time.time(), f"approval:{i}", f"request #{i} {st}" + (f" ({note})" if note else "") + f": {row[0]}", row[1]))
 c.commit(); print(f"#{i} {st}")
 EOF
-    "$ROOT/scripts/overseer.sh" approvals | "$ROOT/scripts/show" card overseer-approvals >/dev/null ;;
+    ;;
   runs)
     n="${1:-10}"; py "$n" <<'EOF'
 import sqlite3, sys, time

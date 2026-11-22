@@ -313,7 +313,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("no progress for {} s (exec {}, {:?} at {:?})", d.as_secs(), exec.describe(), w.region(), w.pos())); }
                         if again {
                             let m = format!("{name}: LIVELOCK HELP: no progress for {} s again within an hour (exec {}, {:?} at {:?}); not relogging", d.as_secs(), exec.describe(), w.region(), w.pos());
-                            sh.lock().unwrap().event(m.clone()); army::show_say(&m, "error");
+                            sh.lock().unwrap().event(m.clone());
                         } else {
                             sh.lock().unwrap().event(format!("{name}: LIVELOCK: no progress for {} s (exec {}, {:?} at {:?}); relogging", d.as_secs(), exec.describe(), w.region(), w.pos()));
                             ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
@@ -500,7 +500,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     help_hold = army::PLANNING.with(|c| c.borrow_mut().take()).and_then(|c| c.hold);
                     if let Some(why) = &help_hold {
                         // stuck: hold position (drop the whole plan) and call for help, rate-limited per bot
-                        if let Some(l) = swarm::nav::help(name, w.pos(), why) { sh.lock().unwrap().event(l.clone()); army::show_say(&l, "warn"); }
+                        if let Some(l) = swarm::nav::help(name, w.pos(), why) { sh.lock().unwrap().event(l.clone()); }
                     } else if !p.is_empty() { exec.set(p); }
                 }
                 // tick eating on quest stages that tank monsters (quest::survive)

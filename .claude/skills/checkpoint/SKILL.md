@@ -6,7 +6,7 @@ description: Close out a unit of work in rsarmy. Verify it, get it live (deploy,
 # Checkpoint
 
 The project keeps state in the repo, not in chat: the roadmap says what's done, DECISIONS.md says why,
-and the TUI shows the user what changed. A checkpoint keeps all three in sync with reality.
+and the reply shows the user what changed, with real numbers. A checkpoint keeps all three in sync with reality.
 
 ## 1. Verify first, with real numbers
 Re-run whatever proves the work (`scripts/check-access.sh`, `/rsarmy-status`, tests, a benchmark). Only
@@ -28,7 +28,6 @@ measured numbers go in docs or cards. If you didn't measure it, say "not measure
 "Done" means it runs in the cluster. A bot change: `scripts/swarm.sh image && SWARM=<swarm|swarm-rc> scripts/swarm.sh
 deploy`, and the output shows the sessions resumed with `server LOGOUTs since the resume: 0`. A fix also gets a ledger
 entry (`SWARM=<pod> bots/tools/fixes.py add`, triage skill). Engine, content or infra: `/rsarmy-deploy`.
-(The status TUI and its cards are no longer maintained (user, 2026-11-19): skip them.)
 
 ## 4. MTG safety check
 ```bash

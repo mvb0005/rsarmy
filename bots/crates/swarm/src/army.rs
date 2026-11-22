@@ -1244,11 +1244,6 @@ pub static ALTAR_QUEUE: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLo
 pub static ALTAR_QUEUE_BODY: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
 fn altar_queue() -> Option<&'static Vec<(i32, i32)>> { if std::ptr::eq(site(), &site::BODY) { ALTAR_QUEUE_BODY.get() } else { ALTAR_QUEUE.get() } }
 
-/// Post to the status TUI (scripts/show say), detached: the army's alarms reach the user, not just the log.
-pub fn show_say(msg: &str, level: &str) {
-    let _ = std::process::Command::new("scripts/show").args(["say", &format!("RC army: {msg}"), level])
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
-}
 
 
 pub fn in_trade(w: &World) -> bool { matches!(w.main_if, Some(IF_TRADEMAIN) | Some(IF_TRADECONFIRM)) }
@@ -1426,7 +1421,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             if xp > s.main.xp && s.main.xp > 0 {
                 if let Some(t) = s.main.ess_landed.take() { let ms = t.elapsed().as_millis() as u32; s.main.craft_lat_ms.push_back(ms); if s.main.craft_lat_ms.len() > 50 { s.main.craft_lat_ms.pop_front(); } }
                 s.last_xp_at = Some(Instant::now());
-                if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); show_say(&m, "ok"); }
+                if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); }
                 if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != "c.xp") { s.tt.push(("c.xp", Instant::now())); }
                 if s.main.f_xp.is_none() { s.main.f_xp = Some(w.frames); }
                 s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let d = xp - s.main.xp; let n = if std::ptr::eq(site(), &site::BODY) { (d * 2 + 7) / 15 } else { d / 5 }; /* 5 / 7.5 xp per essence */ s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
@@ -1437,7 +1432,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 s.help_since = Some(Instant::now());
                 let need = if w.region() != site().region && !w.has(site().talisman) { "needs a talisman at the ruins" } else if w.region() == site().region { "no essence arriving" } else { "stuck" };
                 let m = format!("{name}: HELP: no xp for 60 s ({need}; {:?} at {:?}, queue {}, exec {})", w.region(), w.pos(), s.trade.queue.len(), exec.describe());
-                s.event(m.clone()); show_say(&m, "warn");
+                s.event(m.clone());
                 // a stalled desk (current partner gone or wedged) is the commonest in-altar cause: reset it
                 if w.region() == site().region { s.trade.current = None; }
             }
@@ -1448,7 +1443,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 s.supply_reset_at = Some(Instant::now());
                 let m = format!("{name}: supply watchdog: no xp for {} s (exec {}); resetting desks (bank_owner {:?}, bank_q cur {:?} q {}, courier_q cur {:?} q {}, fal_courier {:?}, var_owner {:?}, transit {:?})",
                     quiet.as_secs(), exec.describe(), s.bank_owner, s.bank_q.current, s.bank_q.queue.len(), s.courier_q.current, s.courier_q.queue.len(), s.fal_courier, s.var_owner, s.courier_transit);
-                s.event(m.clone()); show_say(&m, "warn");
+                s.event(m.clone());
                 s.bank_owner = None; s.fal_courier = None; s.var_owner = None; s.courier_transit = None;
                 for d in [Desk::Bank, Desk::Courier, Desk::Varrock] { let q = s.desk(d); q.current = None; q.queue.clear(); q.benched.clear(); q.fails_row = 0; }
             }
@@ -1531,12 +1526,10 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             if bench {
                 q.partner_fails.remove(&partner); q.benched.insert(partner.clone(), Instant::now()); q.current = None; q.queue.retain(|n| n != &partner);
                 s.event(format!("PANIC: {desk:?} desk: trade with {partner} failed 3x in a row; benching it 60 s"));
-                show_say(&format!("{desk:?} desk: trades with {partner} failing; benched 60 s"), "warn");
             }
             if desk_fails >= 5 {
                 let q = s.desk(desk); q.fails_row = 0; q.current = None; q.queue.clear();
                 s.event(format!("PANIC: {desk:?} desk: 5 failed trades in a row; resetting the desk"));
-                show_say(&format!("{desk:?} desk: 5 failed trades in a row; desk reset"), "error");
                 drop(s); out.close_modal(); *tc = TradeCtl::default(); return;
             }
             if bench { drop(s); out.close_modal(); return; }
@@ -1882,7 +1875,7 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 && notes >= COURIER_MIN_LOAD && fal_stock < COURIER_LOW && settled {
                 s.var_owner = None; s.courier_transit = me.clone();
                 let m = format!("{name}: courier: leaving Varrock with {notes} notes (Falador courier holds {fal_stock})");
-                s.event(m.clone()); show_say(&m, "info"); 1
+                s.event(m.clone()); 1
             } else if notes > 0 && s.var_owner != me && !at_var && s.courier_transit.is_none() && fal_stock < COURIER_LOW && settled {
                 s.courier_transit = me.clone(); 1 // notes in hand, away from Varrock (e.g. after a reload): deliver them
             } else if notes > 0 && !at_var && !settled { UNDECIDED } // roles still being re-claimed after a reload
