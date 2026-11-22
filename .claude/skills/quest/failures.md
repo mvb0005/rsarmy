@@ -117,6 +117,11 @@ a silent loop the repeat guard didn't catch: read the `seen` field for the step 
 
 ## 4. loop / livelock (59, 7%)
 The repeat guard gives up after a one-shot step is planned 12 times in a row. Known causes:
+- **A sticky message:** a step that reads "the last X message" and only moves on it never makes a new message, so it
+  reads the same one forever. Firemaking's "You can't light a fire here." sent 11 Steels walking fire tile to fire tile
+  for 22+ min (triage no-progress; Zed Steel 3197,3245 ↔ 3198,3230, 2026-11-22): every move must end in the action
+  that answers (`Do::Light` walks *and* lights in one plan, on a tile `train::fire_spot` checks for fires and locs).
+  The triage line "now: walk to X for 1374 s" is the no-progress time, not the action's age: exec's deadlines held.
 - **Full pack:** withdraw-all overfills, the full pack sends the food back to the bank, repeat. Withdraw exactly
   what's short (`Do::WithdrawN`), capped at free slots − 1. Make room before a key step (`Do::MakeRoom`), because a
   key dropped to the floor from a full pack may be given only once (Rovin).
