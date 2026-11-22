@@ -287,9 +287,9 @@ fn override_jungle(_id: &str, stage: usize, w: &World) -> Option<Do> {
         if matches!(stage, 9 | 10) && !purse { return None; }
         return Some(Do::OpLocChoose { loc: ROCKS_OUT.0, op: 1, x: ROCKS_OUT.1, z: ROCKS_OUT.2, at: ROCKS_OUT_AT, choices: &[], land: OUT_LAND });
     }
-    // the herb stages: an antipoison from the village store first, when the coins are there (no treasury trip for it)
-    let coins = w.inv.count(crate::ids::COINS) + w.bank.count(crate::ids::COINS);
-    if (1..=10).contains(&stage) && !ANTIPOISON.iter().any(|o| w.has(*o)) && coins >= ANTIPOISON_PRICE {
+    // the herb stages: an antipoison from the village store first, when the coins are carried (Karamja has no bank: coins
+    // from the bank or the treasury would be a trip off the island), with a margin for a dearer low-stock price
+    if (1..=10).contains(&stage) && !ANTIPOISON.iter().any(|o| w.has(*o)) && w.inv.count(crate::ids::COINS) >= ANTIPOISON_COINS {
         return Some(Do::Buy { npc: JIMINUA, at: AT_JIMINUA, obj: ANTIPOISON[0], slot: ANTIPOISON_SLOT });
     }
     if matches!(stage, 9 | 10) && !purse {
@@ -317,8 +317,9 @@ pub mod jungle {
     pub const JIMINUA: u16 = 560;
     pub const AT_JIMINUA: (u8, i32, i32) = (0, 2767, 3122);
     pub const ANTIPOISON_SLOT: usize = 13;
-    /// cost 288 × the store's shop_sell_multiplier 1500 / 1000 (karamja.npc), rounded up
-    pub const ANTIPOISON_PRICE: u32 = 440;
+    /// carried coins that buy one: cost 288 × the store's shop_sell_multiplier 1500 / 1000 (karamja.npc) = 432, plus a
+    /// margin for the low-stock price
+    pub const ANTIPOISON_COINS: u32 = 600;
     /// consume_messages.dbrow antipoison_potion_consume_messages
     pub const DRANK: &str = "You drink some of your antipoison potion";
     /// "You have been poisoned!" seen and not cured since (a drink or a death clears `World::poisoned_at`). Poison at
