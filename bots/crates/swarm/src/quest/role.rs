@@ -784,6 +784,39 @@ pub fn survival(name: &str) -> Option<super::survive::Need> {
 
 static EATERS: LazyLock<Mutex<HashMap<String, super::survive::Eater>>> = LazyLock::new(Default::default);
 
+/// name → the running trip (goal key) that started inside a quest box holding its goal, and that box
+static POCKET_TRIPS: LazyLock<Mutex<HashMap<String, (String, &'static super::boxes::Area)>>> = LazyLock::new(Default::default);
+
+/// A trip planned inside a quest pocket (quest::boxes) to a goal in that pocket is moot once the bot is out of it: the
+/// Witch's catch (witch.rs2 p_teleport 0_45_54_49_0, by the boy) took Eli and Zed Steel out of the garden mid-trip to the
+/// back door, the walk leg re-clicked 2901,3465 from outside (the server walked them round to 2899,3465, the nearest
+/// tile), then the re-plan failed "no path from (0, 2899, 3465) to 0,2901,3465~0" (2026-11-22). Drop the plan (not a
+/// failure): the next plan starts from where the bot is. True when it dropped.
+pub fn pocket_trip_tick(name: &str, w: &World, exec: &mut crate::exec::Exec) -> bool {
+    let mut trips = POCKET_TRIPS.lock().unwrap();
+    let (Some(Action::Travel(g)), Some((x, z, l))) = (&exec.current, w.pos()) else { trips.remove(name); return false };
+    let key = g.key();
+    match trips.get(name) {
+        Some((k, a)) if *k == key => {
+            if a.has(x, z, l) { return false; }
+            let a = a.name;
+            trips.remove(name);
+            drop(trips);
+            log(format!("{name}: QUEST left {a} mid-trip to {key} (at {x},{z},{l}): dropping the plan"));
+            exec.set(vec![]);
+            true
+        }
+        _ => {
+            let (gl, gx, gz) = g.center();
+            match super::boxes::ALL.iter().flat_map(|m| m.iter()).find(|a| a.has(gx, gz, gl) && a.has(x, z, l)) {
+                Some(a) => { trips.insert(name.to_string(), (key, *a)); }
+                None => { trips.remove(name); }
+            }
+            false
+        }
+    }
+}
+
 /// Every frame for a questing Steel: tick-eat on a stage that tanks monsters. Out of food under attack → the current
 /// action is dropped and the bot travels to safety (survive::refuge); not a failed action: the gate heals it first.
 pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut crate::exec::Exec) {
@@ -791,6 +824,7 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     // food we carry as heal (Caps::risk_budget), so a trip it let through only because of that food has to eat it. The
     // Knight's Sword pie-dish trip over White Wolf Mountain (exposed 411 > 330 without food) killed Steels 34 times with
     // the food uneaten in the pack (2026-11-19)
+    if pocket_trip_tick(name, w, exec) { return; }
     let n = survival(name);
     if n.is_none() && super::survive::food_count(w) == 0 && super::survive::poison_cure(w).is_none() { return; }
     // also with no quest run: a recovery walk back from a random event's teleport (Ora Steel, Ardougne Monastery →
@@ -838,6 +872,29 @@ mod tests {
         w.stats.insert(super::super::train::STAT_WOODCUTTING, (250, 1));
         super::train_progress(&mut b, &w);
         assert_eq!(b.train_fails, 0, "a log (25 xp) is progress");
+    }
+
+    #[test]
+    fn a_pocket_trip_is_dropped_once_the_bot_is_out_of_the_pocket() {
+        let name = "Test Pocket Steel";
+        let mut exec = crate::exec::Exec::new(Default::default(), Default::default());
+        let mut w = World::default();
+        let back_door = || Action::Travel(crate::webwalk::render::Goal::near(0, 2901, 3465, 0));
+        exec.set(vec![back_door()]);
+        exec.current = exec.queue.pop_front();
+        w.me.pos = Some((2920, 3463, 0)); // the garden corridor, walking to the back door
+        assert!(!super::pocket_trip_tick(name, &w, &mut exec));
+        w.me.pos = Some((2915, 3463, 0));
+        assert!(!super::pocket_trip_tick(name, &w, &mut exec) && exec.busy(), "still in the garden: the trip runs");
+        w.me.pos = Some((2929, 3456, 0)); // caught: the witch's teleport, outside
+        assert!(super::pocket_trip_tick(name, &w, &mut exec) && !exec.busy(), "out of the garden: the plan is dropped");
+        // a trip from outside into the property (the front door) is not a pocket trip
+        exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 2903, 3472, 0))]);
+        exec.current = exec.queue.pop_front();
+        w.me.pos = Some((2899, 3465, 0));
+        assert!(!super::pocket_trip_tick(name, &w, &mut exec));
+        w.me.pos = Some((2900, 3473, 0));
+        assert!(!super::pocket_trip_tick(name, &w, &mut exec) && exec.busy());
     }
 
     #[test]
