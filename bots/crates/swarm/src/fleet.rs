@@ -110,8 +110,10 @@ pub const KEEP: [u16; 23] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1
 /// `ten_hp_gatherer_with_two_shrimps_survives_a_triffid_poison`). Two slots of 28.
 pub const GATHER_FOOD: u32 = 2;
 /// food trips at once, fleet-wide (a deploy found ~250 gatherers with none: not all to the cooks' room at once)
-/// (per pod; 24 had a quarter of the 104 woodcutters off their trees, normal-tree xp/h 3.9k vs 7.0k, 2026-11-22)
-const FOOD_TRIPS_MAX: usize = 10;
+/// (per pod; 24 had a quarter of the 104 woodcutters off their trees, normal-tree xp/h 3.9k vs 7.0k, 2026-11-22).
+/// 0 for now: the census line at fca5df4 found the room bare (0 shrimp tiles seen, 1 obj, every arrival), so a trip
+/// from the trees only costs throughput. Bots beside the cooks (the desk's fishers) still take what they see.
+const FOOD_TRIPS_MAX: usize = 0;
 /// a trip not done by then is dropped, and that bot tries again this much later
 const FOOD_TRIP_FOR: Duration = Duration::from_secs(600);
 const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
@@ -2374,6 +2376,8 @@ mod fletch_tests {
         // the fleet-wide cap: FOOD_TRIPS_MAX away from the cooks hold every slot; a bot beside the cooks still goes
         { let mut t = FOOD_TRIPS.lock().unwrap(); for i in 0..FOOD_TRIPS_MAX { t.insert(format!("Far {i}"), Instant::now()); } }
         assert!(food_trip("Late Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "every slot taken");
+        #[allow(clippy::absurd_extreme_comparisons)]
+        if FOOD_TRIPS_MAX == 0 { assert!(food_trip("Far Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "far trips off"); }
         assert!(food_trip("Kit Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "beside the cooks: no slot needed");
         { let mut t = FOOD_TRIPS.lock().unwrap(); t.retain(|k, _| !k.starts_with("Far ")); }
         // a tile whose take timed out (picked again 18 s+ later) is skipped by that bot; the next shrimp tile is taken
