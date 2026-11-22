@@ -112,6 +112,10 @@ struct Bot {
     /// scratch for `act`; the label is what quest::status shows
     train: Option<(Run, String)>,
     train_fails: u32,
+    /// the total xp at the last training step: any gain since (a log cut, a fire lit, a fish netted) is progress and
+    /// starts the failure count over. Before, only a level of the trained skill did, so Firemaking's ~20 chops per load
+    /// at 25% a roll (bronze axe, woodcut.rs2) piled up 6 timed-out chops between levels (Kit Steel, 2026-11-22)
+    train_xp: u32,
     /// the placeholder left in BOTS while `plan` runs with this bot's state taken out: the quest (ORDER id) it was on,
     /// so the other Steels' cap counts still see it
     planning: Option<&'static str>,
@@ -156,6 +160,7 @@ const MAX_PASSES: usize = ORDER.len() + 8;
 /// Training (nothing open, a quest only blocked by a skill: quest::train), one step. None: nothing to train, or the
 /// training failed MAX_FAILS actions in a row (then rest and fight; the next rest's end tries again).
 fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, seed: usize) -> Option<Vec<Action>> {
+    train_progress(b, w);
     if b.train_fails >= MAX_FAILS {
         log(format!("{name}: QUEST training stopped: {MAX_FAILS} failed actions in a row ({})", b.train.as_ref().map(|t| t.1.as_str()).unwrap_or("?")));
         b.train = None; b.train_fails = 0;
@@ -195,6 +200,13 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
         Plan::Stuck(why) => { b.train_fails += 1; log(format!("{name}: QUEST {label}: {why}")); Some(vec![]) }
         _ => Some(vec![]),
     }
+}
+
+/// xp gained since the last training step: the failure count starts over (see `Bot::train_xp`)
+fn train_progress(b: &mut Bot, w: &World) {
+    let xp: u32 = w.stats.values().map(|s| s.0).sum();
+    if xp > b.train_xp { b.train_fails = 0; }
+    b.train_xp = xp;
 }
 
 /// what this Steel is training now (quest::status), if anything
@@ -806,6 +818,20 @@ pub fn label(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_log_cut_while_training_restarts_the_failure_count() {
+        let mut b = super::Bot::default();
+        let mut w = World::default();
+        w.stats.insert(super::super::train::STAT_WOODCUTTING, (0, 1));
+        super::train_progress(&mut b, &w);
+        b.train_fails = 5;
+        super::train_progress(&mut b, &w);
+        assert_eq!(b.train_fails, 5, "no xp, no progress");
+        w.stats.insert(super::super::train::STAT_WOODCUTTING, (250, 1));
+        super::train_progress(&mut b, &w);
+        assert_eq!(b.train_fails, 0, "a log (25 xp) is progress");
+    }
 
     #[test]
     fn mudskipper_point_is_not_karamja() {

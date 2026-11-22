@@ -150,7 +150,9 @@ const BOB_AXE_SLOT: usize = 1;
 const LUMBRIDGE_TINDERBOX_SLOT: usize = 4;
 /// normal trees (loc 1278) west of Lumbridge castle (fleet-sites.json trees_normal), near Bob and the general store
 const TREE: u16 = 1278;
-const TREES: &[(u8, i32, i32)] = &[(0, 3183, 3238), (0, 3185, 3241), (0, 3187, 3239), (0, 3186, 3249), (0, 3191, 3252)];
+/// (every tree there always falls after one log, 120-200 ticks: woodcut.rs2 get_logs, respawnrate 0; two Steels need
+/// more than five trees: the three 1278s north of them added 2026-11-22, map m49_50)
+const TREES: &[(u8, i32, i32)] = &[(0, 3183, 3238), (0, 3185, 3241), (0, 3187, 3239), (0, 3186, 3249), (0, 3191, 3252), (0, 3190, 3255), (0, 3188, 3259), (0, 3200, 3255)];
 /// open field between the trees and the castle: where a fire goes when the tile we stand on refuses one
 pub const FIRE_TILES: &[(i32, i32)] = &[(3195, 3235), (3196, 3240), (3197, 3245), (3198, 3230), (3193, 3244), (3199, 3238)];
 
