@@ -54,6 +54,12 @@ Usually not web walking's fault. Find which of these it is before touching the g
   every door open); islands have no tile reachable on foot from Lumbridge. `every_box_is_registered` fails on a new
   unregistered `in_*`/`on_*`/`at_*` helper. Debug a box with `BOX=<name> … quest::boxes::tests::draw -- --ignored
   --nocapture` (the map around it) and `…::fit` (rects for the area its seeds reach). The first run fixed 17 boxes and both Karamja tests (the mainland shore south of Rimmington).
+- **A wall npc on the path:** npcs with blockwalk=all + moverestrict=nomove wall their tile on the server
+  (World.ts changeBlockCollision) but not in the static map. The Brimhaven fly trap (npc 151, 2761,3155) ended a no-danger
+  leg from 2876,3120 on its own tile: Ula Steel re-planned "walk 1 → 2761,3155" beside it (huntrange 1) for 5 min,
+  died, and the trip wedged at 314 s (priestperil bank, then fishingcompo training, 2026-11-22). The renderer now never
+  steps onto a `webwalk::graph::WALL_NPCS` spawn (151 fly trap, 152 Draynor Manor nasty tree; RENDER_VERSION 11). A
+  walking blockwalk npc (fluffs' kitten crates) is still the spec's problem.
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 

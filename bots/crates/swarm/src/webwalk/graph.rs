@@ -213,11 +213,20 @@ fn add(grid: &mut Grid, sx: i32, sz: i32, r: i32, w: u8, only: Option<fn(i32, i3
 /// (danger-npcs.json), and the planning no-go boxes. `view(caps)` is the layer one bot walks over.
 pub struct Danger {
     spawns: Vec<[i32; 4]>,
+    /// level-0 tiles walled by a WALL_NPCS spawn
+    walls: std::collections::HashSet<(i32, i32)>,
     npcs: HashMap<u16, Npc>,
     fragile: Arc<View>,
     none: Arc<View>,
     views: Mutex<HashMap<u64, Arc<View>>>,
 }
+
+/// Npcs that wall their own tile, which the static collision map can't see: blockwalk=all + moverestrict=nomove
+/// (World.ts addNpc: changeBlockCollision), so the server never lets a player onto it. 151 flytrap (Karamja,
+/// 2755,3156 and 2761,3155 in m43_49, huntrange 1, aggressive_melee) and 152 nasty_tree (Draynor Manor grounds): the
+/// only two in the npc configs. A route through 2761,3155 left Ula Steel walking 1 tile into the trap for 5 min,
+/// beside it, until it killed her (fishingcompo training, 2026-11-22).
+pub const WALL_NPCS: &[u16] = &[151, 152];
 
 /// No-go boxes for low-level bots (copied from gen-routes.mts AVOID, with its sources): dark wizards south of Varrock,
 /// highwaymen on the tower → air ruins road, Al Kharid mine scorpions, giant spiders, dark/brown bears, the aggressive
@@ -243,8 +252,12 @@ impl Danger {
         for [sx, sz, r, _] in &spawns { add(&mut grid, *sx, *sz, *r, 1, None); }
         let fragile = Arc::new(View { grid, boxes: vec![true; AVOID.len()], key: 1, empty: spawns.is_empty() && AVOID.is_empty() });
         let none = Arc::new(View { grid: Grid::new(), boxes: vec![false; AVOID.len()], key: 0, empty: true });
-        Danger { spawns, npcs, fragile, none, views: Mutex::new(HashMap::new()) }
+        let walls = spawns.iter().filter(|s| WALL_NPCS.contains(&(s[3] as u16))).map(|s| (s[0], s[1])).collect();
+        Danger { spawns, walls, npcs, fragile, none, views: Mutex::new(HashMap::new()) }
     }
+    /// a WALL_NPCS spawn stands here: no step onto it, whatever the bot's profile (level 0: the spawn table is level 0)
+    #[inline]
+    pub fn wall(&self, level: u8, x: i32, z: i32) -> bool { level == 0 && !self.walls.is_empty() && self.walls.contains(&(x, z)) }
     /// (weight, attacks it outside the wilderness) of npc `id` on a sturdy bot
     fn threat(&self, id: u16, hp: u8, combat: u8) -> (u8, bool) {
         match self.npcs.get(&id) {
@@ -493,6 +506,34 @@ mod danger_tests {
     // an aggressive black knight (lvl 33, max 4, too-strong skip) in its box, and a goblin-like (lvl 2, max 1) one
     const SPAWNS: &str = "[[3030, 3510, 2, 179], [3100, 3300, 2, 9], [3100, 3600, 2, 9], [3200, 3200, 2, 4242]]";
     const NPCS: &str = r#"{"179": ["aggressive_black_knight", 33, 4, 1, "cowardly"], "9": ["goblin", 2, 1, 1, "cowardly"]}"#;
+
+    #[test]
+    fn wall_npcs_wall_their_tile_only() {
+        let d = danger("[[2761, 3155, 1, 151], [3107, 3337, 1, 152], [3030, 3510, 2, 179]]", Some(NPCS));
+        assert!(d.wall(0, 2761, 3155), "flytrap");
+        assert!(d.wall(0, 3107, 3337), "nasty tree");
+        assert!(!d.wall(0, 2761, 3154), "its neighbour is reach, not a wall");
+        assert!(!d.wall(1, 2761, 3155), "level 0 only");
+        assert!(!d.wall(0, 3030, 3510), "a walking npc isn't a wall");
+    }
+
+    /// Ula Steel at 2761,3154 beside the Brimhaven fly trap, re-planned "walk 1 → 2761,3155" (the trap's tile) for 5 min
+    /// until it killed her (2026-11-22): every trip to the Ardougne south bank from there, and from her start at
+    /// 2876,3120, now goes round the traps
+    #[test]
+    fn trips_never_step_onto_a_fly_trap() {
+        let Some(g) = crate::webwalk::graph() else { return };
+        let steel = Caps { hp: 38, combat: 33, coins: 300, items: [(995, 300)].into_iter().collect(), ..Default::default() };
+        // no danger layer (hp 0): the shortest way, whose 60-tile leg from 2876,3120 ended on 2761,3155 before WALL_NPCS
+        let sturdy = Caps { hp: 0, fragile: false, ..steel.clone() };
+        let goal = g.loc_goal(crate::ids::LOC_BANK_BOOTH, 0, 2656, 3283).expect("Ardougne south booth");
+        let mut s = super::super::render::Search::new(g);
+        for (from, caps) in [(0, 2761, 3154), (0, 2876, 3120), (0, 2756, 3157)].into_iter().flat_map(|f| [(f, &steel), (f, &sturdy)]) {
+            let r = s.render(g, from, &goal, caps, &super::super::render::Avoid::default()).unwrap_or_else(|e| panic!("{from:?}: {e}"));
+            let ends = r.poly();
+            assert!(ends.iter().all(|(l, x, z)| !g.danger.wall(*l, *x, *z)), "{from:?}: a leg ends on a trap: {ends:?}");
+        }
+    }
 
     #[test]
     fn fragile_counts_every_spawn_and_box() {

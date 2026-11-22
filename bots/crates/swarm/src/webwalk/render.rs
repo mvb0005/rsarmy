@@ -20,7 +20,7 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 10; // 10: close a just-opened door behind you when its open variant walls off the way on (flush_to); 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
+pub const RENDER_VERSION: u32 = 11; // 11: no step onto a tile walled by a stationary npc (graph.rs WALL_NPCS, the Karamja fly traps); 10: close a just-opened door behind you when its open variant walls off the way on (flush_to); 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
 /// refused steps one render searches round before it gives up
@@ -244,7 +244,7 @@ impl Search {
             let in_box = dv.no_go_but(l, x, z, gbox);
             for (dx, dz) in DIRS {
                 let (nx, nz) = (x + dx, z + dz);
-                if avoid.dead(l, nx, nz) || (!in_box && dv.no_go_but(l, nx, nz, gbox)) { continue; }
+                if avoid.dead(l, nx, nz) || g.danger.wall(l, nx, nz) || (!in_box && dv.no_go_but(l, nx, nz, gbox)) { continue; }
                 let Some(v) = g.map.node(nx, nz, l) else { continue };
                 if !self.banned.is_empty() && self.banned.iter().any(|b| *b == (l, (x, z), (nx, nz))) { continue; }
                 let mut c = STEP_MT;
@@ -272,7 +272,7 @@ impl Search {
                 if spent_u as u32 + t.coins > caps.coins { continue; }
                 let to = t.edges[e as usize].to;
                 let Some(v) = g.map.node(to.1, to.2, to.0) else { continue };
-                if dv.no_go_but(to.0, to.1, to.2, gbox) { continue; }
+                if dv.no_go_but(to.0, to.1, to.2, gbox) || g.danger.wall(to.0, to.1, to.2) { continue; }
                 let nd = d + t.ticks * 1000 + g.spend(t) * COIN_MT;
                 if nd < self.d(v) { set(self, v, nd, u, VIA_TRANSPORT | (k << 8) | (e & 0xff), spent_u + t.coins as u16); heap.push(std::cmp::Reverse((nd, v))); }
             }
