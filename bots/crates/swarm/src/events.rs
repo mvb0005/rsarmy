@@ -259,7 +259,9 @@ impl EventCtl {
                         // one origin per episode (an npc that circles us flipped the direction every 8 s: Mae Carter
                         // oscillated beside a triffid and died, 2026-11-21); a retry rotates the direction (walls)
                         let (ox, oz, tries) = match self.flee_ep {
-                            Some((ox, oz, t, n)) if t.elapsed() < Duration::from_secs(40) => (ox, oz, n + 1),
+                            // (an attacker is a different npc than the episode's: Tove Tanner fled a triffid seed, was bitten by a rat south of him, and
+                            // kept the triffid's origin, so the second flee ran toward the rat and he died, 2026-11-22)
+                            Some((ox, oz, t, n)) if attacker.is_none() && t.elapsed() < Duration::from_secs(40) => (ox, oz, n + 1),
                             _ => (hx as i32, hz as i32, 0),
                         };
                         self.flee_ep = Some((ox, oz, Instant::now(), tries));
