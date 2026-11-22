@@ -45,6 +45,18 @@
 //! `%crest_spells_levers_gauntlets`), 40 mining/smithing/crafting and a level-170 demon; viking needs 40 woodcutting,
 //! 40 crafting, 25 fletching (viking_olaf.rs2), and its seven trials run on varps the graph doesn't track (its progress
 //! varp only has 0 / 1..9 / 10: Brundt's talks).
+//! 2026-11-21 (2): `auto:junglepotion` in ORDER. Five general generator fixes, found on the quests the Steels can do:
+//! - journals of independent top-level `if`s (gen-guides "new_if"; Tree Gnome Village, Biohazard, Dragon Slayer): each
+//!   progress value goes to the last stage shown at it, not to the first of an else-if chain;
+//! - code after a `switch` whose arm falls through (Observatory's constellation switch, then `= ^itgronigen_complete`);
+//! - label/queue parameter lists were glued onto the first statement (`(int $n)\nif (...)` read as a bare return);
+//! - label/proc arguments bound to their parameters (`@trufitus_give_herb(snake_weed, ...)` checks `$herb`), and a
+//!   switch on a bound argument walks only its own arm;
+//! - item sources through nested procs and `inv_setslot` (identify a herb), with the held item as the source's need.
+//! Still out of reach, closest first: itgronigen (no source for soda ash → molten glass; the telescope and lens mould
+//! are past a dungeon ladder with a chat, a chest key and the keep gate), cog (rat cage behind `ctratgatec` + rat
+//! poison, blue cog area not in web walking), arthur (Gawain/Lancelot open from 0 only, no source for the black
+//! candle), death (two progress varps, one journal), tree (warlord level 112).
 //! Next useful step: the next quests by batch distance whose requirements the Steels meet; re-run `auto-batch.py` first.
 //! Alternatively use the graph as a draft generator for hand specs (ids, tiles, choices) rather than as the runtime.
 
@@ -135,7 +147,7 @@ fn recipe_wool(n: u32, w: &World) -> Option<Do> {
 
 /// a per-quest puzzle override: Some(step) takes the stage over
 pub type Override = fn(&str, usize, &World) -> Option<Do>;
-const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog), ("hazeelcult", override_hazeel)];
+const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog), ("hazeelcult", override_hazeel), ("junglepotion", override_jungle)];
 /// items an override needs kept (not banked by the bank-first rule)
 const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929]), ("hazeelcult", &[hazeel::ARMOUR])];
 
@@ -243,6 +255,47 @@ pub mod hazeel {
 ///   spindle is done (a respawned spare);
 /// - the black cog is red hot (`[opobj3,blackcog]` needs `%cog_bits` cooled or worn ice gloves): pour a bucket of water
 ///   on it first (`[opobju,blackcog]`), the bucket filled at the nearest sink.
+/// Jungle Potion: the Rogue's Purse grows only in the cave under Karamja (quest_junglepotion.rs2), and neither way in
+/// nor out is in web walking: `[oploc2,pothole_cave_entrance]` (a "Would you like to enter the caves?" choice, then
+/// p_telejump into the cave) and `[oploc1,jp_caverocksout]` (a mesbox, then p_telejump out). Inside, the graph's own
+/// step picks the herb (oploc2 on rogues_purse_cave_full; the cave walks fine).
+fn override_jungle(_id: &str, stage: usize, w: &World) -> Option<Do> {
+    use jungle::*;
+    let purse = w.has(UNID_PURSE) || w.has(PURSE);
+    if in_cave(w) {
+        // stage 9 = ^junglepotion_get_rogues_purse: pick it here; anything else (picked, or relogged in here): out
+        if stage == 9 && !purse { return None; }
+        return Some(Do::OpLocChoose { loc: ROCKS_OUT.0, op: 1, x: ROCKS_OUT.1, z: ROCKS_OUT.2, at: ROCKS_OUT_AT, choices: &[], land: OUT_LAND });
+    }
+    if stage == 9 && !purse {
+        return Some(Do::OpLocChoose { loc: POTHOLE.0, op: 2, x: POTHOLE.1, z: POTHOLE.2, at: POTHOLE_AT, choices: &["Yes, I'll enter the cave."], land: CAVE_LAND });
+    }
+    None
+}
+
+/// Jungle Potion's cave (map m44_148; locs from m44_48 / m44_148, ids from pack/{loc,obj}.pack)
+pub mod jungle {
+    use crate::world::World;
+    pub const POTHOLE: (u16, i32, i32) = (2584, 2824, 3118); // pothole_cave_entrance, m44_48 8,46
+    pub const POTHOLE_AT: (u8, i32, i32) = (0, 2824, 3117);
+    pub const CAVE_LAND: (i32, i32) = (2830, 9520); // p_telejump(0_44_148_14_48)
+    pub const ROCKS_OUT: (u16, i32, i32) = (2585, 2830, 9522); // jp_caverocksout, m44_148 14,50
+    pub const ROCKS_OUT_AT: (u8, i32, i32) = (0, 2830, 9521);
+    pub const OUT_LAND: (i32, i32) = (2823, 3120); // p_telejump(0_44_48_7_48)
+    pub const UNID_PURSE: u16 = 1533; // unidentified_rogues_purse
+    pub const PURSE: u16 = 1534; // rogues_purse
+    pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2816..2880).contains(&x) && (9472..9536).contains(&z)) }
+    /// a Steel left in the cave (another quest's turn, a relog): climb the rocks out
+    pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+        use crate::exec::{Action, Cond};
+        if !in_cave(w) { return None; }
+        Some(vec![
+            Action::OpLoc { op: 1, id: ROCKS_OUT.0, x: ROCKS_OUT.1, z: ROCKS_OUT.2, until: Cond::ChatOpen, timeout: 30, resend: 10 },
+            Action::Dialog { choices: vec![], until: Cond::Near(OUT_LAND.0, OUT_LAND.1, 0), timeout: 30 },
+        ])
+    }
+}
+
 fn override_cog(_id: &str, stage: usize, w: &World) -> Option<Do> {
     const BUCKET: u16 = 1925;
     const WATER: u16 = 1929;
@@ -421,7 +474,8 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
                 k if k.contains("npcu") => Do::UseOnNpcOnce { npc: src.id?, obj: used?, at, r: 8 },
                 k if k.contains("npc") => Do::Talk { npc: src.id?, at, choices: ss(&src.choices) },
                 k if k.contains("locu") => Do::UseOnLocAt { obj: used?, loc: src.id?, x: at.1, z: at.2, at, r: 1, done: Done::Has(oid) },
-                k if k.contains("loc") => Do::OpLocAny { loc: src.id?, op: 1, at: spots(&[at]), gives: oid },
+                // the handler's own op (Jungle Potion's herbs are picked with op2, "Search")
+                k if k.contains("loc") => Do::OpLocAny { loc: src.id?, op: k.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(1), at: spots(&[at]), gives: oid },
                 "opheldu" => Do::UseOnHeld { obj: used?, onto: src.id?, done: Done::Has(oid) },
                 _ => continue,
             },
@@ -430,6 +484,8 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
             k if k.starts_with("opnpcu") => Do::UseOnNpc { obj: used?, npc: src.id?, at, gives: oid },
             k if k.starts_with("opnpc") => Do::Talk { npc: src.id?, at, choices: ss(&src.choices) },
             "opheldu" => Do::UseOnHeld { obj: used?, onto: src.id?, done: Done::Has(oid) },
+            // an item op that turns the held item into this one (identify a herb: the graph's source needs it held)
+            k if k.starts_with("opheld") => Do::OpHeld { obj: src.id?, at: None, r: 0, done: Done::Has(oid) },
             _ => continue,
         };
         return Some(d);
@@ -535,6 +591,56 @@ mod tests {
         assert_eq!(super::super::stage_of(q, &format!("{} {}", text(7), text(8))), Some(8));
         let Some(g) = graph().and_then(|g| g.quests.get("hazeelcult")) else { return };
         assert_eq!(&g.stages[7..], &[vec![4], vec![6], vec![7]]);
+    }
+
+    #[test]
+    fn jungle_stages_one_value_each() {
+        // gen-guides marks Jungle Potion's journal as twelve independent `if (%junglepotion = ^x)` blocks (new_if): each
+        // progress value is its own stage, and every stage's lines read as that stage
+        let Some(g) = graph().and_then(|g| g.quests.get("junglepotion")) else { return };
+        for i in 0..12 { assert_eq!(g.stages[i], vec![i as i64], "stage {i}"); }
+        assert_eq!(g.stages[12], vec![12, 13]);
+        let Some(d) = super::super::db() else { return };
+        let q = &d.quests["junglepotion"];
+        let text = |i: usize| q.stages[i].frags.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join(" ");
+        for i in 0..q.stages.len() { assert_eq!(super::super::stage_of(q, &text(i)), Some(i), "stage {i}"); }
+    }
+
+    #[test]
+    fn jungle_steps() {
+        use super::jungle::*;
+        let Some(q) = quest("junglepotion") else { return };
+        set_current(q.id);
+        let village = |items: &[(u16, u32)]| at(2808, 3086, 0, items);
+        // progress 1: pick the snake weed (the vine's op2 "Search")
+        match (q.step)(1, &village(&[])) {
+            Do::OpLocOnce { loc: 2575, op: 2, .. } => {}
+            d => panic!("{d:?}"),
+        }
+        // progress 2: identify it (the graph's opheld1 source), then hand it over
+        assert_eq!((q.step)(2, &village(&[(1525, 1)])), Do::OpHeld { obj: 1525, at: None, r: 0, done: Done::Has(1526) });
+        match (q.step)(2, &village(&[(1526, 1)])) {
+            Do::Talk { npc: 740, .. } | Do::UseOnNpcOnce { npc: 740, obj: 1526, .. } => {}
+            d => panic!("{d:?}"),
+        }
+        // lost the unidentified herb at progress 2: pick another (a quest-internal source, op2)
+        match (q.step)(2, &village(&[])) {
+            Do::OpLocAny { loc: 2575, op: 2, .. } => {}
+            d => panic!("{d:?}"),
+        }
+        // progress 9: into the cave by the pothole, pick the purse inside, out by the rocks
+        assert!(matches!((q.step)(9, &village(&[])), Do::OpLocChoose { loc: 2584, op: 2, land: CAVE_LAND, .. }));
+        match (q.step)(9, &at(2830, 9520, 0, &[])) {
+            Do::OpLocOnce { loc: 2583, op: 2, .. } => {}
+            d => panic!("{d:?}"),
+        }
+        assert!(matches!((q.step)(10, &at(2850, 9478, 0, &[(UNID_PURSE, 1)])), Do::OpLocChoose { loc: 2585, op: 1, land: OUT_LAND, .. }));
+        // progress 10 outside: identify, then to Trufitus
+        assert_eq!((q.step)(10, &village(&[(UNID_PURSE, 1)])), Do::OpHeld { obj: UNID_PURSE, at: None, r: 0, done: Done::Has(PURSE) });
+        assert!(matches!((q.step)(10, &village(&[(PURSE, 1)])), Do::UseOnNpcOnce { npc: 740, obj: PURSE, .. }));
+        // a Steel left in the cave on another quest climbs out
+        assert!(escape_actions(&at(2840, 9500, 0, &[])).is_some());
+        assert!(escape_actions(&village(&[])).is_none());
     }
 
     #[test]
