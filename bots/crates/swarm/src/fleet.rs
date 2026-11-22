@@ -1880,7 +1880,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if orphan { let mut s = sh.lock().unwrap();
           let cooks: Vec<String> = s.fleet.cook_desks.iter().filter(|(_, d)| d.current.is_some()).map(|(c, d)| format!("{c}→{}", d.current.clone().unwrap_or_default())).collect();
           let was_cook = s.fleet.cook_desks.contains_key(name);
-          let msg = format!("{name}: orphan trade (other offers {} items, mine {}): job {:?} was_cook_desk {was_cook} raw {} line {} line_has_me {} serving_pairs {}", w.trade_other.used(), w.trade_mine.used(), m.job, raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()), s.fleet.fish_line.len(), s.fleet.fish_line.iter().any(|x| x == name), cooks.join(","));
+          // every other desk that holds or queues us (which desk's window is this? 2026-11-22: orphan fishers outside reloads, partner unknown)
+          let desk_view: Vec<String> = s.desks.iter().filter(|(_, d)| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name)).map(|(k, d)| format!("{k}:cur={}:me_cur={}:me_q={}", d.current.clone().unwrap_or_default(), d.current.as_deref() == Some(name), d.queue.iter().any(|n| n == name))).collect();
+          let msg = format!("{name}: orphan trade (other offers {} items {:?}, mine {}) desks [{}]: job {:?} was_cook_desk {was_cook} raw {} line {} line_has_me {} serving_pairs {}", w.trade_other.used(), w.trade_other.slots.iter().flatten().take(3).collect::<Vec<_>>(), w.trade_mine.used(), desk_view.join(" "), m.job, raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()), s.fleet.fish_line.len(), s.fleet.fish_line.iter().any(|x| x == name), cooks.join(","));
           s.event(msg); }
         sh.lock().unwrap().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
