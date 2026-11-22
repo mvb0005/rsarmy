@@ -715,8 +715,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
             // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first. (Not gated on reachable():
             // once the failed lookup's cache expires it reads Pending, i.e. reachable, and the doomed trip ran again.)
-            // (not a tree tier: its "centre" is only the spawn, and its trees are all reachable on foot)
-            if !site.spread && site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+            // (a tree tier too: its "centre" is the spawn, so Yanille woodcutters stranded there with 18 coins failed 420
+            // trips to the knife desk and the trees, 2026-11-21)
+            if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
