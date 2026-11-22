@@ -887,7 +887,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
 
 fn mine_plan(w: &World, keep: usize, portal_until: Cond) -> Vec<Action> {
     let junk = w.inv.slots.iter().flatten().any(|(o, _)| ![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE, AIR_RUNE, COINS].contains(o));
-    if junk { vec![Action::Drop { keep: vec![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE, AIR_RUNE, COINS] }] }
+    // a spare pickaxe in the pack next to the wielded one: Ula Marble and Bauxite (the only two with both, of 164 accounts)
+    // swung at the essence rock for hours with no yield while 60 miners beside them filled up (2026-11-21)
+    let spare_pick = w.worn.count(BRONZE_PICKAXE) > 0 && w.inv.count(BRONZE_PICKAXE) > 0;
+    if spare_pick { vec![Action::Drop { keep: vec![AIR_TALISMAN, ESSENCE, AIR_RUNE, COINS] }] }
+    else if junk { vec![Action::Drop { keep: vec![BRONZE_PICKAXE, AIR_TALISMAN, ESSENCE, AIR_RUNE, COINS] }] }
     else if w.free_slots() > keep {
         let r = nearest(&ESSENCE_ROCKS, w);
         vec![Action::OpLoc { op: 1, id: LOC_ESSENCE_ROCK, x: r.0, z: r.1, until: Cond::Any(vec![Cond::FreeAtMost(keep), Cond::Msg("too full")]), timeout: 300, resend: 30 }]
