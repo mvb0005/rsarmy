@@ -37,8 +37,15 @@
 //! - `requires` overmatches: any other quest's varp the quest's handlers read counts (elena lists biohazard), so it's a
 //!   hint, not a prerequisite list.
 //! - never run on foot in a batch, and never run under quest::role's failure budget / MAX_STAGE.
-//! Next useful step: pick the 2–3 quests not in ORDER that got furthest (viking 2/2 stuck on its last talk, crest 4/4
-//! and hazeelcult 4/4 at a dead last stage), fix those blockers, re-run `auto-batch.py` for them, and only then add `auto:<id>` to ORDER.
+//! 2026-11-21 follow-up: `auto:hazeelcult` is in ORDER (first auto quest). Its "dead stage 4" was verified: not an
+//! unfollowed path but the journal parser collapsing the side branch (`if (%hazeelcult_side = evil) {...} else {...}`,
+//! each with its own progress chain) into one stage; gen-guides now splits such a branch ("side" stages), and
+//! `override_hazeel` covers the valves/raft, the armour drop, Ceril upstairs and the cupboard. The other two closest
+//! quests are out of the Steels' reach, not generator bugs: crest needs 59 magic (all four blast spells on Chronozon,
+//! `%crest_spells_levers_gauntlets`), 40 mining/smithing/crafting and a level-170 demon; viking needs 40 woodcutting,
+//! 40 crafting, 25 fletching (viking_olaf.rs2), and its seven trials run on varps the graph doesn't track (its progress
+//! varp only has 0 / 1..9 / 10: Brundt's talks).
+//! Next useful step: the next quests by batch distance whose requirements the Steels meet; re-run `auto-batch.py` first.
 //! Alternatively use the graph as a draft generator for hand specs (ids, tiles, choices) rather than as the runtime.
 
 use std::cell::RefCell;
@@ -208,9 +215,10 @@ pub mod hazeel {
         Link::OpLocTalk { loc: RAFT, op: 1, at: (0, RAFT_IN.0, RAFT_IN.1), choices: &[] },
     ];
     fn pos(w: &World) -> Option<(i32, i32)> { w.pos().filter(|p| p.2 == 0).map(|p| (p.0, p.1)) }
-    /// the cult hideout (Alomone, the cultists, the hideout raft): reached only by the raft
+    /// the cult hideout (Alomone, the cultists, the hideout raft): reached only by the raft. Inside m40_151 (z from 9664):
+    /// m40_150 below is the Clock Tower dungeon, whose bots must not be sent to this raft
     pub fn in_hideout(w: &World) -> bool {
-        pos(w).is_some_and(|(x, z)| (2598..=2625).contains(&x) && (9660..=9700).contains(&z))
+        pos(w).is_some_and(|(x, z)| (2598..=2623).contains(&x) && (9664..=9700).contains(&z))
     }
     /// on a sewer island (a raft trip with some valves wrong): its raft
     pub fn island_raft(w: &World) -> Option<(i32, i32)> {
