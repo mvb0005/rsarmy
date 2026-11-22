@@ -279,6 +279,12 @@ impl EventCtl {
         let attacker = if hostile.is_none() && self.flee_attackers && w.hurt_recently(ATTACK_SECS) {
             w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
         } else { None };
+        // widened second match (a wolf facing us at distance 4 was missed, "hurt, no flee", 2026-11-22): only when the tight one found
+        // nothing, hurt within 3 s, reach + 2, and not a poison tick (poison's hits face no npc)
+        let attacker = attacker.or_else(|| {
+            if hostile.is_some() || !self.flee_attackers || !w.hurt_recently(3) || w.poison_sev() > 0 { return None; }
+            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) + 2 && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
+        });
         let hostile = hostile.or(attacker);
         // instrument (Digger deaths at mine_exam_centre 2026-11-22: hp 10 to 0 in under a minute, no flee, no npc seen): every hp
         // drop of a gatherer that did not trigger a flee, with each npc within 4 tiles (type, dist, face vs our slot) and the poison
@@ -595,6 +601,28 @@ mod tests {
         assert!(!flees(&ev.interrupt("Max Miller", &mut attacked(false), false, true, &none, &[])), "not facing us: not ours");
         let mut w = attacked(true); w.hurt_at = None;
         assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "not hurt: nothing to leave");
+    }
+
+    /// the widened match: a facing npc just outside its reach (4 tiles, "hurt, no flee" 2026-11-22) is fled when hurt within 3 s;
+    /// not hurt 5 s ago, not the mugger in its zone, not a thief's mark, not poison
+    #[test]
+    fn widened_attacker_match() {
+        let none = std::collections::HashMap::new();
+        let far = || { let mut w = attacked(true); w.npcs.list[0].x = 3104; w };
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        assert!(flees(&ev.interrupt("Max Miller", &mut far(), false, true, &none, &[])), "distance 4, hurt now");
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = far(); w.hurt_at = Some(Instant::now() - Duration::from_secs(5));
+        assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "hurt 5 s ago");
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = far(); w.npcs.list[0].x = 3103; w.npcs.list[0].ntype = NPC_MUGGER; w.me.pos = Some((3253, 3401, 0)); w.npcs.list[0].x = 3256; w.npcs.list[0].z = 3401;
+        assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the mugger in its zone");
+        let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
+        thief.note_target(Some(40));
+        assert!(!flees(&thief.interrupt("Kit Thief", &mut far(), false, true, &none, &[])), "a thief's mark");
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = far(); w.poison = Some(crate::world::Poison { sev: 10, at: w.frames, hits: 0 });
+        assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "poison damage");
     }
 
     /// a Duelist (flee_attackers off) fights its target; a thief stunned by its own mark keeps picking, but still flees

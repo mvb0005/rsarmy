@@ -2066,6 +2066,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
+        // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
+        Status::Failed(why) if why.kind == crate::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
         Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
         Status::Failed(why) => {
             ss.rot.fails += 1;

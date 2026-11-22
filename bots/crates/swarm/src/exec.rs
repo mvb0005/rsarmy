@@ -210,10 +210,10 @@ pub enum Status { Idle, Running, Done, Failed(Fail) }
 #[derive(Debug, Clone)]
 pub struct Fail { pub why: String, pub kind: FailKind, pub action: Option<Action> }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailKind { /** past its own timeout */ Timeout, /** past the wrapper's deadline */ Wedged, Other }
+pub enum FailKind { /** past its own timeout */ Timeout, /** past the wrapper's deadline */ Wedged, /** the open bank has none of the item: not a failure, the planner re-plans from the bank snapshot (World::bank_lacks) */ BankLacks, Other }
 impl Fail {
     pub fn new(why: String, action: Option<Action>) -> Self {
-        let kind = if why.starts_with("wedged") { FailKind::Wedged } else if why.contains("timed out") { FailKind::Timeout } else { FailKind::Other };
+        let kind = if why.starts_with("wedged") { FailKind::Wedged } else if why.starts_with("bank lacks") { FailKind::BankLacks } else if why.contains("timed out") { FailKind::Timeout } else { FailKind::Other };
         Fail { why, kind, action }
     }
     /// the resource loc of a failed loc op (op_loc / op_loc_once / use_on_loc)
@@ -945,14 +945,14 @@ impl Exec {
                     }
                     Status::Running
                 } else {
-                    // the open bank has none: done now, not a failure after the timeout. A quest looking in an unseen
+                    // the open bank has none: fails now (FailKind::BankLacks, which no job counts), not after the timeout. A quest looking in an unseen
                     // bank (the pickaxe, Rune Mysteries' items) learns it's empty and re-plans (buys, asks the npc).
                     // last_send only moves on a real click: it used to move every 1.2 s with nothing to click, so the
                     // 1.8 s "has none" check never came and Pip Steel's look for a pickaxe timed out as a FAIL
                     // ("bank: withdraw 1265 timed out (open true, bank has 0)", 2026-11-19)
                     if w.bank_seen && w.bank.count(*obj) == 0 && since_send >= Duration::from_millis(1800) {
                         out.close_modal();
-                        return Status::Done;
+                        return self.fail(format!("bank lacks {obj}"));
                     }
                     if since_send >= Duration::from_millis(1200) {
                         if let Some(slot) = w.bank.first_slot(*obj) {
@@ -1191,6 +1191,25 @@ mod tests {
         backdate(&mut e, 31);
         match e.tick(&w, &mut o) {
             Status::Failed(why) => assert!(why.contains("booth 2213 (3200,3201)") && why.contains("timed out") && !why.contains("loc"), "{why}"),
+            _ => panic!("not failed"),
+        }
+        assert!(!e.busy());
+    }
+
+    /// an open bank that holds none of the item fails (FailKind::BankLacks) after 1.8 s since the last send, and closes
+    #[test]
+    fn bank_withdraw_of_a_missing_item_fails_bank_lacks() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        w.main_if = Some(crate::ids::IF_BANK);
+        w.bank.slots = vec![None; 8];
+        e.set(vec![Action::Bank { booth: (2213, 3200, 3201), obj: 995, until: Cond::AtLeast(995, 1), timeout: 60 }]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Running), "bank not seen yet");
+        w.bank_seen = true;
+        e.st.last_send = Some(Instant::now() - Duration::from_millis(1000));
+        assert!(matches!(e.tick(&w, &mut o), Status::Running), "under 1.8 s: still looking");
+        e.st.last_send = Some(Instant::now() - Duration::from_millis(1900));
+        match e.tick(&w, &mut o) {
+            Status::Failed(f) => assert_eq!(f.kind, FailKind::BankLacks, "{f}"),
             _ => panic!("not failed"),
         }
         assert!(!e.busy());

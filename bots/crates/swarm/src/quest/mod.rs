@@ -1204,8 +1204,8 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         Do::Withdraw { obj, booth } => {
             if !run.teleport { if let Some(v) = room_trip(w, obj) { return Plan::Act(v); } }
             // coins: the treasury tops us up (Tam, Ivo, Gus Steel ran dry on Prince Ali / Pirate's Treasure, 2026-11-18)
-            if obj == crate::ids::COINS && w.bank_seen && w.bank.count(obj) == 0 { return Plan::NeedCoins; }
-            if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
+            if obj == crate::ids::COINS && w.bank_lacks(obj) { return Plan::NeedCoins; }
+            if w.bank_lacks(obj) { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
             // the spec's Draynor means "a bank": the nearest by web-walking ETA (quest::bank)
             let booth = bank::resolve(booth, w);
             let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
@@ -1932,6 +1932,22 @@ mod tests {
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Wait), "just sold out: wait for the restock");
         SHOP_OUT.lock().unwrap().insert(557, std::time::Instant::now() - RESTOCK_WAIT);
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "restocked: shop again");
+    }
+
+    /// a Withdraw of an item the seen bank lacks (Bank ended FailKind::BankLacks) is not planned again
+    #[test]
+    fn withdraw_not_repeated_after_bank_lacks() {
+        static Q: Quest = Quest { id: "cook", step: |_, _| Do::Withdraw { obj: 1265, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR } };
+        let mut w = World::default();
+        w.if_colours.insert(db().unwrap().quests["cook"].com, RED);
+        w.me.pos = Some((3092, 3243, 0));
+        w.inv.slots = vec![None; 28];
+        w.bank.slots = vec![None; 8];
+        let mut run = Run::new(&Q);
+        run.teleport = true;
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Bank { .. }))), "bank unseen: look");
+        w.bank_seen = true;
+        assert!(!matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if v.iter().any(|a| matches!(a, Action::Bank { .. }))), "bank seen empty: no second withdraw");
     }
 
     #[test]

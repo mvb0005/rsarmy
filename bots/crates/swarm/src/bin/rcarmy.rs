@@ -542,6 +542,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // a training chop's timeout on a training tree: a missed roll, expected (quest::role::chop_quiet; 1 in 5
                     // still counts below). Fen Steel relogged on 6 in a row (2026-11-22)
                     Status::Failed(why) if questing && swarm::quest::role::chop_quiet(name, &why) => {}
+                    // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
+                    Status::Failed(why) if why.kind == swarm::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
                     Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
