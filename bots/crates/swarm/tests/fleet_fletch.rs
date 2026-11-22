@@ -75,7 +75,9 @@ fn tier_woodcutters_claim_their_own_trees() {
     s.roster = vec![a.clone(), b.clone()];
     let sh = std::sync::Arc::new(std::sync::Mutex::new(s));
     let w = |x: i32, z: i32| { let mut w = swarm::world::World::default(); w.me.pos = Some((x, z, 0)); w.inv.slots = vec![None; 28];
-        w.inv.slots[0] = Some((fleet::AXE, 1)); w.stats.insert(fleet::STAT_WOODCUTTING, (0, 10)); w.stats.insert(fleet::STAT_FISHING, (0, 1)); w };
+        w.inv.slots[0] = Some((fleet::AXE, 1)); w.stats.insert(fleet::STAT_WOODCUTTING, (0, 10)); w.stats.insert(fleet::STAT_FISHING, (0, 1));
+        // their poison food held (fleet::food_trip): else the plan is the trip to the Rimmington cooks
+        w.inv.slots[1] = Some((315, 1)); w.inv.slots[2] = Some((315, 1)); w };
     let target = |p: &[swarm::exec::Action]| match p.first() { Some(swarm::exec::Action::OpLoc { x, z, .. }) => Some((*x, *z)), _ => None };
     let pa = fleet::plan(&a, &w(t[1] + 1, t[2]), &rt, &mut fleet::Rot::default(), &sh);
     let pb = fleet::plan(&b, &w(t[1] + 1, t[2]), &rt, &mut fleet::Rot::default(), &sh);
