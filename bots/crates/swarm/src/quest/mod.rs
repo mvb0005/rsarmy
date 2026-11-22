@@ -248,6 +248,11 @@ pub enum Do {
     // and p_delay(1) between; Talk's dialogue ended at the first close, the bot walked off and that interrupted his loop
     // after ~11 bones each time (qdemon3). Stay (sending nothing) until `until`, clicking any pages that come up
     TalkUntil { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str], until: Until },
+    // added for mcannon: op a loc whose script may open a choice (answered with `choices`) and prints one of `results`
+    // when it's over, often after the chat has closed and a p_delay (a railing or cannon repair that randomly fails).
+    // Waits for the result before the next plan: re-opping during the delay would interrupt the script, and counters
+    // fed by those messages (World::mcannon_rails) would double up
+    OpLocTry { loc: u16, op: u8, at: (u8, i32, i32), choices: &'static [&'static str], results: &'static [&'static str] },
     Done,
 }
 
@@ -342,6 +347,7 @@ pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
 pub mod murder;
+pub mod mcannon;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -362,6 +368,7 @@ pub const QUESTS: &[Quest] = &[
     waterfall::QUEST,
     drunkmonk::QUEST,
     murder::QUEST,
+    mcannon::QUEST,
     squire::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> {
@@ -679,6 +686,17 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 }
                 p => p,
             }
+        }
+        Do::OpLocTry { loc, op, at, choices, results } => {
+            let seq = w.msg_seq;
+            let Some(mut v) = go_loc(run, w, rt, loc, at, 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", title)) };
+            let res: Vec<Cond> = results.iter().map(|m| Cond::MsgAfter(seq, m)).collect();
+            let mut first = res.clone();
+            first.push(Cond::ChatOpen);
+            v.push(Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: Cond::Any(first), timeout: 20, resend: 4 });
+            v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 30 });
+            v.push(Action::Wait { until: Cond::Any(res), timeout: 10 });
+            Plan::Act(v)
         }
         Do::MakeRoom { slots, also } => {
             if w.free_slots() >= slots { return Plan::Done; }
@@ -1083,6 +1101,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
         "murder" => murder::KEEP,
+        "mcannon" => mcannon::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],

@@ -86,6 +86,13 @@ pub struct World {
     /// "Traiborn hands you a key"). His count lives in a varp we don't see, and this build's journal has the
     /// "needs N more" line commented out, so quest::demon counts the messages (a relog starts from 0: the full 25)
     pub traiborn_given: u32,
+    /// Dwarf Cannon: railings found fixed, in quest::mcannon's fixed order ("You replace the railing with no problems." or
+    /// "You have already fixed this railing.", one each; a cut hand fixes none). The fixed set is %mcannonmulti, a varp we
+    /// don't see. A relog starting from 0 self-heals: the fixed ones answer "already fixed" and count again
+    pub mcannon_rails: u32,
+    /// Dwarf Cannon: cannon parts found fixed, the same way ("After some tinkering you manage to fix it." or "You've
+    /// already fixed this part of the cannon.")
+    pub mcannon_parts: u32,
     pub logged_out: bool,
     /// overhead npc text since the last drain: (nid, npc type, text)
     pub npc_said: Vec<(u16, u16, String)>,
@@ -149,6 +156,8 @@ impl World {
                 if self.recent.len() > 64 { self.recent.pop_front(); }
                 if m == "You give Traiborn a set of bones." { self.traiborn_given += 1; }
                 if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
+                if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
+                if m == "After some tinkering you manage to fix it." || m == "You've already fixed this part of the cannon." { self.mcannon_parts += 1; }
                 if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
                 if m.contains("poison has worn off") || m.contains("dead") { self.poisoned_at = None; }
                 self.messages.push(m);

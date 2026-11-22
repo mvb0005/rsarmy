@@ -28,6 +28,10 @@ pub enum Cond {
     Near(i32, i32, i32),
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
+    /// a game message containing this text arrived after message number `seq` (World::msg_seq when the step was
+    /// planned): spans the step's actions, so a result printed after a chat closes (p_delay, then mes) is still
+    /// waited for by the next action (added for mcannon: railing and cannon repairs that randomly fail)
+    MsgAfter(u64, &'static str),
     ChatOpen,
     /// this main interface is open (e.g. the bank: the mule idles with it open)
     MainIf(u16),
@@ -64,6 +68,7 @@ impl Cond {
             Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
             Cond::Msg(m) => w.msg_since(since_msg, m),
+            Cond::MsgAfter(seq, m) => w.msg_since(*seq, m),
             Cond::ChatOpen => w.chat.is_some(),
             Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
             Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
