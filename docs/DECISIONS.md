@@ -770,3 +770,13 @@ Done, so roughly 1 load per minute is recorded against ~29 desk trades.
 3. **The Crafter moves to desk.rs last,** in its own deploy, kept only if RATE ≤ 8.2 ticks over 30 min.
 
 **Reverse.** Docs only. Re-order by editing `TOOLKIT.md`/`ROADMAP.md`, and append an ADR.
+
+## 2026-11-21: The default kube context is rsarmy
+**Context.** The user: "We can set the default context to rsarmy". Kubernetes-native tooling (kubectl plugins, the
+`kubectl wait/describe` workflows in the toolkit's control plane) inherits the current context, and the old default
+`minikube` is the MTG site.
+**Decision.** `kubectl config use-context rsarmy`, and the guard hook now allows `use-context rsarmy` as well as
+`minikube`. Every script, tool and plugin still passes `--context rsarmy`, and the hook still requires it, because
+starting MTG (`minikube start`) makes `minikube` current again. CLAUDE.md, K8S.md and the checkpoint, deploy,
+recreate and status skills now say `rsarmy` is the expected current context.
+**Reverse.** `kubectl config use-context minikube`, and revert the hook line and these docs.

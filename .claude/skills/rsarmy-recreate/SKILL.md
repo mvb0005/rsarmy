@@ -37,7 +37,7 @@ Never use bare `minikube delete` or `minikube stop`: the default profile is the 
 
 ## Verify
 - `docker port rsarmy | sort`: app ports on 127.0.0.1 and 100.123.76.47; 8443/22 loopback only.
-- `kubectl config current-context` → `minikube`.
+- `kubectl config current-context` → `rsarmy` (the default since 2026-11-21).
 - `minikube profile list` → both `minikube` and `rsarmy` `OK`.
 - Quote the wall time (reference: 2m37s on 2026-11-14).
 - Restore the dump if one was taken: `scripts/db.sh < $S/lostcity.sql`.

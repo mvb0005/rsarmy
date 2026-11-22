@@ -13,9 +13,10 @@ our **own** minikube cluster, profile **`rsarmy`**, kube context **`rsarmy`**. D
 - The **default `minikube` profile/context belongs to the user's MTG site.** Never start, stop,
   delete, or deploy to it. Always pass `-p rsarmy` to minikube and `--context rsarmy` to kubectl.
   Never run bare `minikube delete`, `minikube stop`, or `minikube profile <x>`.
-- `minikube start -p rsarmy` switches kubectl's current-context. Afterwards, switch back with
-  `kubectl config use-context minikube` so the user's MTG workflow isn't disturbed. Our scripts
-  must always use an explicit `--context`.
+- **The default kube context is `rsarmy`** (user, 2026-11-21), so a bare `kubectl` or a kubectl plugin reaches our
+  cluster, never MTG. Starting MTG (`minikube start`) flips it back to `minikube`, so the default can't be trusted:
+  our scripts, tools and plugins still always pass an explicit `--context rsarmy`, and the guard hook still requires
+  it. If `current-context` reads `minikube`, `kubectl config use-context rsarmy` is allowed.
 - Local `npm start` / `cargo run` are fine for quick dev iteration, but "done" means it runs in the cluster.
 
 ## Read these first

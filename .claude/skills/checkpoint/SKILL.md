@@ -33,7 +33,7 @@ entry (`SWARM=<pod> bots/tools/fixes.py add`, triage skill). Engine, content or 
 ## 4. MTG safety check
 ```bash
 minikube profile list | grep -E 'minikube|rsarmy'     # minikube must be OK
-kubectl config current-context                        # must be minikube
+kubectl config current-context                        # rsarmy (the default since 2026-11-21); minikube = MTG was started: use-context rsarmy
 ```
 
 ## 5. Commit

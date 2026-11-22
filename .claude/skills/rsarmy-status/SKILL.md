@@ -13,7 +13,7 @@ k() { kubectl --context rsarmy -n rsarmy "$@"; }     # function, not $K: zsh won
 
 # 1. Both profiles. MTG (`minikube`) must say OK. Never run start/stop/delete without -p rsarmy.
 minikube profile list
-kubectl config current-context          # must be `minikube` (the user's MTG context), not rsarmy
+kubectl config current-context          # `rsarmy` (the default since 2026-11-21); `minikube` means MTG was started: use-context rsarmy
 
 # 2. Workloads
 k get pods -o wide

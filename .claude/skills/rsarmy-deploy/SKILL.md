@@ -30,7 +30,7 @@ see the world is ready" long before it is.
 
 ## Verify (don't skip; quote the results)
 1. `exit 0` plus `web OK` / `game OK` for both 127.0.0.1 and 100.123.76.47 in the log.
-2. `kubectl config current-context` must print `minikube`. up.sh's EXIT trap restores it. If it doesn't, run `kubectl config use-context minikube` immediately: that's the user's MTG site.
+2. `kubectl config current-context` prints `rsarmy` (the default since 2026-11-21; up.sh's EXIT trap restores whatever was current before). Every command still passes `--context rsarmy`.
 3. **Bots relog after every world restart: check they actually get in.** Watch `curl -s localhost:8888/spectate/world`
    (`players`) for a minute. If it stays at 0 while the army's logs (`scripts/swarm.sh logs`, `SWARM=swarm-rc …`) fill
    with `login failed: 5 (already logged in)`,
