@@ -116,6 +116,8 @@ struct Bot {
     /// starts the failure count over. Before, only a level of the trained skill did, so Firemaking's ~20 chops per load
     /// at 25% a roll (bronze axe, woodcut.rs2) piled up 6 timed-out chops between levels (Kit Steel, 2026-11-22)
     train_xp: u32,
+    /// the training chop's gather loop state (task::gather, train::chop_actions): its claimed tree among the Steels
+    gather: crate::task::gather::State,
     /// the placeholder left in BOTS while `plan` runs with this bot's state taken out: the quest (ORDER id) it was on,
     /// so the other Steels' cap counts still see it
     planning: Option<&'static str>,
@@ -195,6 +197,7 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     let (run, l) = b.train.get_or_insert_with(|| (Run::new(q), label.clone()));
     *l = label.clone();
     b.seen = format!("{label}: {d:?} at {:?}", w.pos());
+    if d == super::Do::Chop { return Some(super::train::chop_actions(name, w, &mut b.gather)); }
     match super::act(run, w, rt, &label, d) {
         Plan::Act(v) => Some(v),
         Plan::Stuck(why) => { b.train_fails += 1; log(format!("{name}: QUEST {label}: {why}")); Some(vec![]) }

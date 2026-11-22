@@ -152,12 +152,12 @@ const LUMBRIDGE_TINDERBOX_SLOT: usize = 4;
 /// trees_normal (gen-fleet-sites.py: only trees clear of hostile spawns that webwalk reaches), near Bob and the general
 /// store. Replaced the hand list (2026-11-22): it kept 3183,3238 after the site filter dropped it (a hostile spawn
 /// nearby), and its three x=3200 trees timed out (Ora, Ula, Zed Steel). Every tree falls after one log (120-200 ticks:
-/// woodcut.rs2 get_logs), so take every one within TREE_R.
-const TREE: u16 = 1278;
+/// woodcut.rs2 get_logs), so take every one within TREE_R, of every normal-tree id (the 1276s too: task::gather ops
+/// each loc by its own id; OpLocAny took one id only). The farthest (3217,3231 / 3217,3269) cost a ~70-tick trip.
 const TREE_AT: (i32, i32) = (3192, 3248);
 const TREE_R: i32 = 25;
-pub fn trees() -> &'static [(u8, i32, i32)] {
-    static T: std::sync::OnceLock<Vec<(u8, i32, i32)>> = std::sync::OnceLock::new();
+pub fn trees() -> &'static [crate::claims::Key] {
+    static T: std::sync::OnceLock<Vec<crate::claims::Key>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         if crate::fleet::try_sites().is_none() {
             // questbot and the unit tests don't load the sites at startup (rcarmy does)
@@ -168,9 +168,29 @@ pub fn trees() -> &'static [(u8, i32, i32)] {
         trees_near(crate::fleet::try_sites().and_then(|s| s.site("trees_normal")).map(|s| s.locs.as_slice()).unwrap_or(&[]))
     })
 }
-fn trees_near(locs: &[[i32; 3]]) -> Vec<(u8, i32, i32)> {
-    locs.iter().filter(|l| l[0] == TREE as i32 && (l[1] - TREE_AT.0).abs().max((l[2] - TREE_AT.1).abs()) <= TREE_R)
-        .map(|l| (0u8, l[1], l[2])).collect()
+fn trees_near(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> {
+    locs.iter().filter(|l| (l[1] - TREE_AT.0).abs().max((l[2] - TREE_AT.1).abs()) <= TREE_R)
+        .map(|l| (l[0] as u16, l[1], l[2])).collect()
+}
+
+/// which Steel cuts which training tree (task::gather's claims, one Steel a tree). Quest-side: the fleet's table lives
+/// in Shared, which the quest planner doesn't see, and the fleet's cutters work their own sites, not this field.
+static CLAIMS: std::sync::LazyLock<std::sync::Mutex<crate::claims::Claims>> = std::sync::LazyLock::new(Default::default);
+
+/// One log from the training trees, through the fleet's gather loop (task::gather: the nearest unclaimed standing tree,
+/// web-walk beside it when out of sight). Every tree falls after one log, and before this (Do::OpLocAny, no claims)
+/// the Steels queued on one tree: Sol and Ada walked to 3187,3239 together, one got the log, the other waited out the
+/// 15 s on the stump, and six of those in a row stopped the training (Pip, Sol, Zed, Mae, Ned, Ora, Kit, Vic Steel,
+/// 2026-11-22). The claimed tree felled (a stump, World::loc_changed): wait for its respawn with no op (an op on the
+/// stump only times out, and 6 timeouts relog). Empty: wait.
+pub fn chop_actions(who: &str, w: &World, st: &mut crate::task::gather::State) -> Vec<crate::exec::Action> {
+    use crate::task::gather::{Full, Gather, Source};
+    let g = Gather { task: "train", source: Source::Locs { locs: trees().to_vec(), per: 1, home: None }, full: Full::Caller };
+    let v = crate::task::gather::step(&g, who, w, st, &mut CLAIMS.lock().unwrap_or_else(|e| e.into_inner()));
+    match v.first() {
+        Some(crate::exec::Action::OpLoc { id, x, z, .. }) if w.loc_changed(*x, *z).is_some_and(|c| c != *id) => vec![],
+        _ => v,
+    }
 }
 /// the open field between the trees and the castle (x0, z0, x1, z1) where the logs are lit: quest::Do::Light picks a
 /// free tile in it (standable, no interactive loc on it, no fire burning there)
@@ -217,7 +237,7 @@ pub fn fire_spot(w: &World, field: (i32, i32, i32, i32), refused: bool) -> Optio
 fn axe(w: &World) -> Result<Option<Do>, ()> { tool(w, AXES, super::prince::BOB, super::prince::AT_BOB, BOB_AXE_SLOT) }
 
 /// None: no trees (fleet sites missing), so no logs to fletch or burn
-fn chop() -> Option<Do> { let t = trees(); (!t.is_empty()).then_some(Do::OpLocAny { loc: TREE, op: 1, at: t, gives: LOGS }) }
+fn chop() -> Option<Do> { (!trees().is_empty()).then_some(Do::Chop) }
 
 fn fletch(w: &World) -> Option<Do> {
     // the knife: held, else banked (see the module header: no source the Steels reach)
@@ -313,6 +333,8 @@ mod tests {
 
     #[test]
     fn fletching_needs_a_knife_then_an_axe_then_logs() {
+        // empty_pickaxe_shop_moves_training_on marks Bob (519, axes too) sold out meanwhile: no axe to buy, None below
+        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut w = steel(&[(STAT_FLETCHING, 1)]);
         assert_eq!(train("auto:desertrescue", &w, 0), None, "no knife held or banked: nothing (no source)");
         w.bank.slots = vec![Some((KNIFE, 1))];
@@ -388,14 +410,39 @@ mod tests {
     fn trees_come_from_the_generated_site_list() {
         let t = trees();
         assert!(t.len() >= 6, "{t:?}");
-        let gen: Vec<(i32, i32)> = crate::fleet::sites().site("trees_normal").unwrap().locs.iter().filter(|l| l[0] == TREE as i32).map(|l| (l[1], l[2])).collect();
-        for &(l, x, z) in t { assert!(l == 0 && gen.contains(&(x, z)), "{x},{z} not a generated trees_normal 1278"); }
+        let gen: Vec<crate::claims::Key> = crate::fleet::sites().site("trees_normal").unwrap().locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect();
+        for k in t { assert!(gen.contains(k), "{k:?} not a generated trees_normal"); }
         // dropped by the site filter (hostile spawns near): never chopped
         assert!(!t.iter().any(|&(_, x, z)| (x, z) == (3183, 3238)));
-        assert_eq!(trees_near(&[[1278, 3185, 3241], [1276, 3187, 3254], [1278, 3300, 3241]]), vec![(0, 3185, 3241)], "1278s within TREE_R only");
+        assert_eq!(trees_near(&[[1278, 3185, 3241], [1276, 3187, 3254], [1278, 3300, 3241]]), vec![(1278, 3185, 3241), (1276, 3187, 3254)], "every id within TREE_R only");
     }
 
     fn at(x: i32, z: i32) -> World { let mut w = World::default(); w.me.pos = Some((x, z, 0)); w }
+
+    fn op_at(v: &[crate::exec::Action]) -> Option<crate::claims::Key> {
+        match v.first() { Some(crate::exec::Action::OpLoc { id, x, z, .. }) => Some((*id, *x, *z)), _ => None }
+    }
+
+    /// two Steels by the same trees chop two trees (claims), and a claimed tree felled is waited on, not op'd: Sol and
+    /// Ada Steel both walked to 3187,3239 and one waited out 15 s on the stump, six in a row (2026-11-22)
+    #[test]
+    fn steels_chop_different_trees_and_wait_on_a_stump() {
+        let t = trees();
+        let &(id, x, z) = t.first().expect("trees_normal");
+        let mut w = at(x - 1, z);
+        w.inv.slots = vec![None; 28];
+        let (mut a, mut b) = (crate::task::gather::State::default(), crate::task::gather::State::default());
+        let ta = op_at(&chop_actions("TestA Steel", &w, &mut a));
+        let tb = op_at(&chop_actions("TestB Steel", &w, &mut b));
+        assert!(ta.is_some() && tb.is_some() && ta != tb, "{ta:?} {tb:?}");
+        assert_eq!(op_at(&chop_actions("TestA Steel", &w, &mut a)), ta, "a Steel keeps its standing tree");
+        // A's tree is a stump now (felled: the next loc stage): no op on it
+        let (_, sx, sz) = ta.unwrap();
+        w.locs.insert((sx, sz), vec![(0, 1342)]);
+        let v = chop_actions("TestA Steel", &w, &mut a);
+        assert!(op_at(&v).is_none_or(|k| (k.1, k.2) != (sx, sz)), "op'd the stump: {v:?}");
+        let _ = id;
+    }
 
     #[test]
     fn a_fire_goes_where_we_stand_unless_refused_or_burning() {

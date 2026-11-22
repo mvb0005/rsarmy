@@ -108,6 +108,11 @@ The engine's reach rules are stricter than "within 1 tile":
   tests). Never hand-build escape actions from a `Do` (2026-11-22). `priestperil` still hand-builds bare ops.
 - **Blocking:** the bot can block the npc it needs (Sir Vyvin beside the only cupboard search tile: wait on the
   room's west side). Shared spots need spreading (imp spots: `IMP_SPOTS`, rotated every ~3 min).
+- **Crowding a one-yield loc:** a normal tree falls on every log, and OpLocAny (nearest, no claims) sent several
+  Steels to one tree: one gets the log, the rest wait out 15 s on the stump, six in a row stop the training or relog
+  ("FAIL op1 loc 1278 … timed out" from a tile beside the tree, 8 Steels, 2026-11-22). Training trees now go through
+  `task::gather` with claims (`train::chop_actions`). The "I can't reach that!" lines next to them came from the
+  combat filler after "training stopped", not from the trees.
 - **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
   coffin open. The world model tracks loc changes: target the current id.
 
