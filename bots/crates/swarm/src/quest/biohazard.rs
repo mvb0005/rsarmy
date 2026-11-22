@@ -107,7 +107,9 @@ struct Errand {
     taken: &'static str,
     given: &'static str,
     got: &'static str,
-    /// the Rimmington boy's chat when he already holds his vial (%bioerrand's given bit): he won't take a second
+    /// the Rimmington boy's chat when he already holds his vial (%bioerrand's given bit): he won't take a second. The
+    /// start of a line: ~chatnpc wraps each line at 380 px into separate components, so a needle that spans the wrap
+    /// never matches (DeVinci's "...I'm contemplating the| sublime." livelocked Ada Steel at 2934,3220, 2026-11-22)
     holds: &'static str,
 }
 /// %bioerrand's "correct" boys: Hops takes the broline, Chancy the honey, DeVinci the ethenea (any other vial is drunk,
@@ -120,11 +122,11 @@ static ERRANDS: [Errand; 3] = [
     Errand { vial: HONEY, choice: &["vial of liquid honey"], boy: 338, at_boy: (0, 2935, 3219), back: 339, at_back: (0, 3270, 3391),
         refused: "Chancy doesn't feel like talking", taken: "He takes the vial of liquid honey",
         given: "You give him the vial of liquid honey", got: "He gives you the vial of liquid honey",
-        holds: "I'm not taking two" },
+        holds: "Look, I've got your vial" },
     Errand { vial: ETHENEA, choice: &["vial of ethenea"], boy: 336, at_boy: (0, 2933, 3219), back: 337, at_back: (0, 3274, 3390),
         refused: "does not feel sufficiently moved to talk", taken: "He takes the vial of ethenea",
         given: "You give him the vial of ethenea", got: "He gives you the vial of ethenea",
-        holds: "contemplating the sublime" },
+        holds: "Please don't distract me" },
 ];
 const REPLACED: &str = "Elena replaces your items";
 
@@ -177,7 +179,9 @@ fn lost(w: &World, e: &Errand) -> bool {
 fn said_now(w: &World, needle: &str) -> bool {
     w.texts.iter().any(|(c, t)| t.contains(needle) && w.text_frame.get(c).is_some_and(|f| w.frames.saturating_sub(*f) <= HOLDS_FRAMES))
 }
-const HOLDS_FRAMES: u64 = 12;
+/// 30 s: the dialog's last page, its click, the chat closing and the journal re-read come between (12 was tight). Nothing
+/// at the Rimmington boys can make a line this fresh stale: only Elena, far away, hands out a vial again
+const HOLDS_FRAMES: u64 = 50;
 
 fn op_land(loc: u16, x: i32, z: i32, at: (u8, i32, i32), land: (i32, i32)) -> Do { Do::OpLocLand { loc, op: 1, x, z, at, land } }
 /// through a door whose script may talk first (the HQ's "In you go doc.", the east gate's search)
@@ -471,6 +475,20 @@ mod tests {
         assert!(matches!(step(13, &w), Do::DropAll { objs: &[HONEY] }));
         w.texts.insert(4885, "Oh, it's you again.|Please don't distract me now, I'm contemplating the sublime.".into());
         assert!(matches!(step(13, &w), Do::DropAll { objs: &[ETHENEA] }));
+        // live, ~chatnpc wraps at 380 px: one component per line, the wrap splitting "contemplating the| sublime." (Ada
+        // Steel's LIVELOCK at 2934,3220, 2026-11-22). Each needle is a line's start, so it survives the wrap
+        let mut w = at(2934, 3219, 0, &[(SAMPLE, 1), (PAPER, 1), (ETHENEA, 1)]);
+        w.frames = 1000;
+        for (c, t) in [(4883, "Oh, it's you again."), (4884, "Please don't distract me now, I'm contemplating the"), (4885, "sublime.")] {
+            w.texts.insert(c, t.into());
+            w.text_frame.insert(c, 975);
+        }
+        assert!(matches!(step(13, &w), Do::DropAll { objs: &[ETHENEA] }));
+        // Chancy's, wrapped anywhere after its start
+        let mut w = at(2934, 3219, 0, &[(SAMPLE, 1), (PAPER, 1), (HONEY, 1)]);
+        w.texts.insert(4884, "Look, I've got your vial but I'm not".into());
+        w.text_frame.insert(4884, 0);
+        assert!(matches!(step(13, &w), Do::DropAll { objs: &[HONEY] }));
     }
 
     #[test]

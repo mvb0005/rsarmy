@@ -131,6 +131,8 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
   hold, also one an errand boy holds (server-only %bioerrand), and the boy's refusal is a chatnpc line, no message, so
   the Talk to him looped into a LIVELOCK (Ada Steel, stage 13 at 2932,3219, 2026-11-22). Read the refusal line from
   `w.texts` while fresh (`text_frame`), and act on it (drop the surplus vial).
+  Match a chatnpc line by its **start**: `~chatnpc` wraps each line at 380 px (`split_init`) into one component per line,
+  so a needle spanning the wrap never matches ("contemplating the|sublime.", the same LIVELOCK again, 2026-11-22).
 - **An action's `until` already true before it is sent:** `UseOnNpcOnce` ended on "a slot filled" (`FreeAtMost(27 −
   used)`), which a 28/28 pack meets at once, so the herb was never handed over and the Steel stood re-reading the journal
   (watchdog "interface main Some(8134) … exec button 7365" alternating with "exec idle") into a LIVELOCK, then died there
