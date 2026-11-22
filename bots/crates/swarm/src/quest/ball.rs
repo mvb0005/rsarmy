@@ -172,12 +172,27 @@ fn back_door_out(w: &World) -> Do {
 }
 fn back_door_in() -> Do { Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2901, z: 3465, at: (0, OUT_BACK.0, OUT_BACK.1), land: (2901, 3466) } }
 
-/// The way out of the house or the cellar for a Steel on any other quest (quest::role): the front door always lets us
-/// leave, the ladder always climbs. The garden and the shed only open by quest stage.
+/// The way out of the property for a Steel on any other quest (quest::role): the front door always lets us leave, the
+/// ladder always climbs. A Steel in the garden got in through the back door, so it opens for it (oploc1 witchbackdoor:
+/// %ballquest past the mouse door); in the shed, the key opens the door from inside, and op1 does once the experiment is
+/// dead. No witch waits here: her catch teleports us outside the property (witch.rs2 p_teleport 0_45_54_49_0), which is
+/// the point. Mae Steel sat in the garden's upper lane (2920,3466) on Jungle Potion, "no path from (0, 2920, 3466)
+/// (100 tiles searched)" 1326 times (2026-11-21).
 pub fn escape(w: &World) -> Option<Do> {
     if in_cellar(w) { return Some(if past_gate(w) { through_gate(w) } else { cellar_up() }); }
     if w.pos().is_some_and(|p| p.2 == 1) && in_house(w) { return Some(upstairs_down()); }
     if in_house(w) { return Some(leave_house()); }
+    if in_shed(w) {
+        if w.has(SHEDKEY) {
+            return Some(Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, x: 2934, z: 3463, at: (0, IN_SHED.0, IN_SHED.1), r: 1, done: Done::Near(OUT_SHED.1, OUT_SHED.2, 0) });
+        }
+        return Some(Do::Locs { at: (0, IN_SHED.0, IN_SHED.1), r: 1, steps: &[LocOp { loc: SHED_DOOR, x: 2934, z: 3463, op: 1, done: Done::Near(OUT_SHED.1, OUT_SHED.2, 0) }] });
+    }
+    if in_garden(w) {
+        // web walking routes inside the garden's pocket (56 tiles from the upper lane to the back door)
+        if w.dist(OUT_BACK.0, OUT_BACK.1) > 0 { return Some(Do::Travel { at: (0, OUT_BACK.0, OUT_BACK.1), r: 0 }); }
+        return Some(back_door_in());
+    }
     None
 }
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
@@ -185,6 +200,8 @@ pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
     Some(match escape(w)? {
         Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
         Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
+        // the shed door from inside with its key
+        Do::UseOnLocAt { obj, loc, x, z, done, .. } => vec![Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 }],
         // the front door from inside: one op, done outside
         Do::OpLocLand { loc, op, x, z, land, .. } => vec![Action::OpLoc { op, id: loc, x, z, until: crate::exec::Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 }],
         _ => return None,
@@ -307,6 +324,23 @@ mod tests {
         w.inv.slots = vec![None; 28];
         w.me.pos = Some((x, z, l));
         w
+    }
+
+    /// Out of the garden and the shed on another quest: to the back door, through it into the porch (then the house's
+    /// own escape, the front door); the shed by its key, else op1
+    #[test]
+    fn garden_and_shed_escape() {
+        use crate::exec::Action;
+        // Mae Steel's tile, the garden's upper lane
+        assert!(matches!(escape_actions(&at(2920, 3466, 0)).as_deref(), Some([Action::Travel(_)])));
+        assert!(matches!(escape_actions(&at(OUT_BACK.0, OUT_BACK.1, 0)).as_deref(), Some([Action::OpLoc { id: BACK_DOOR, until: crate::exec::Cond::Near(2901, 3466, 0), .. }])));
+        assert!(matches!(escape_actions(&at(2901, 3466, 0)).as_deref(), Some([Action::OpLoc { id: FRONT_DOOR, .. }])), "the porch: the house's front door");
+        let mut w = at(2935, 3460, 0);
+        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::OpLoc { id: SHED_DOOR, op: 1, .. }])), "shed, no key");
+        w.inv.slots[0] = Some((SHEDKEY, 1));
+        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::UseOnLoc { id: SHED_DOOR, obj: SHEDKEY, .. }])), "shed, the key");
+        // outside the property: nothing (the boy's spot, just north of the garden's upper lane)
+        assert!(escape_actions(&at(AT_BOY.1, AT_BOY.2, 0)).is_none() && escape_actions(&at(2920, 3468, 0)).is_none());
     }
 
     #[test]

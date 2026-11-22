@@ -19,6 +19,11 @@ Usually not web walking's fault. Find which of these it is before touching the g
   `bots/target/release/webwalk route L,X,Z L,X,Z --hp 38 --combat 33 --coins 300` (`--sturdy` drops the caps).
 - **Coins:** boat fares (30 each way; 60 to go west). Fetch the fare first; count a no-path failure once, and don't
   count the retry after fetching coins. Without coins anywhere the bot sits on Travel: report it, don't wait.
+  - **A failed trip that stayed current** hid the fare: exec kept a Travel whose render failed as the current action,
+    so it re-failed "no path" 4×/s and the planner (the fare check) never ran until the 210 s wedge; its stale render
+    wait then made the next lookup fail at once as "webwalk: no render after 120 s", an ordinary failure, so the STUCK
+    read "no render" (Ora, Zed, Kit Steel to Trufitus 0,2809,3086 with 0 coins after a death). A failed Travel now ends
+    like any failed action (exec.rs, 2026-11-21). Price it with `--coins 0` vs `--coins 300` first.
 - **Off the surface:** relogged mid-voyage on a ship deck, upstairs, or in a dungeon. Recovery knows the gangplanks
   (`recovery::DECK_PLANKS`, 2026-11-19); add other ways down there, not in the quest.
 - **An auto quest's fallback candidate:** `quest::auto` skips a step planned `TRIES` times and takes the next
@@ -32,6 +37,9 @@ Usually not web walking's fault. Find which of these it is before touching the g
   held the Dwarf Cannon crate (2571,9850, square 40_153): "no path from (0, 2570, 9850) to 0,2575,9862~3". Draw pocket
   boxes on map-square edges (x/64, z/64) and check them with `webwalk route` from the neighbour. An escape's
   "no path" now counts as a failure (`role::escaping`), since the fare check never sees it (2026-11-21).
+- **A quest's garden left behind:** the Witch's House garden (x 2901..2933, z 3460..3467, a hedge maze behind the back
+  door) is a 100-tile pocket; `ball::escape` now walks a Steel on another quest to the back door and the shed by its key
+  (Mae Steel at 2920,3466 on Jungle Potion, 1326 fails, 2026-11-21).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 
