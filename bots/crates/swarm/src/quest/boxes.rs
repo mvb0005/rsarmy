@@ -220,6 +220,8 @@ mod tests {
         let mut bad = vec![];
         let ts = tiles(g, a);
         if ts.is_empty() { return vec!["no standable tiles".into()]; }
+        // without a seed, a box no graph transport reaches (a quest pocket) would pass unchecked
+        if a.seeds.is_empty() { bad.push("no seed tile".into()); }
         for &(l, x, z) in a.seeds {
             if !a.has(x, z, l) { bad.push(format!("seed {l},{x},{z} is outside the box")); }
             else if !g.map.standable(x, z, l) {

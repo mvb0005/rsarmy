@@ -80,7 +80,7 @@ pub const CAVE_BOX: Area = Area::region("mcannon::in_cave", &[(0, 2560, 2650, 97
     .minus(&[(0, 2639, 2650, 9842, 9855), (0, 2650, 2650, 9828, 9829)]);
 pub fn in_cave(w: &World) -> bool { CAVE_BOX.at(w) }
 /// in the cannon shed (the two tiles west of the cannon; webwalk_routes probe: closed by its quest door)
-pub const SHED: Area = Area::room("mcannon::in_shed", &[(0, 2576, 2576, 3460, 3464)], &[]);
+pub const SHED: Area = Area::room("mcannon::in_shed", &[(0, 2576, 2576, 3460, 3464)], &[(0, 2576, 3461)]);
 pub fn in_shed(w: &World) -> bool { SHED.at(w) }
 /// in Nulodion's room (x 3008..=3014, z 3449..=3454: the tiles reachable from inside its quest door)
 /// (quest::boxes, 2026-11-22: x 3011..3014 z 3449..3451 is the yard outside, not the room)

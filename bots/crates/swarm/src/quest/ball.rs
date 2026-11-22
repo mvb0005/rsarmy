@@ -73,12 +73,12 @@ pub const BOXES: &[&Area] = &[&HOUSE, &CELLAR, &PAST_GATE, &SHED, &GARDEN];
 /// inside the house: the rooms, the porch, upstairs. The ground floor ends at z 3476: row 3477 is the street north of
 /// its wall (quest::boxes: the box's edge cut open floor at 2901,3477 and 2904..2905,3477, 2026-11-22)
 const HOUSE_RECTS: &[super::boxes::Rect] = &[(0, 2901, 2907, 3468, 3476), (0, 2901, 2903, 3466, 3467), (1, 2899, 2908, 3465, 3477)];
-pub const HOUSE: Area = Area::region("ball::in_house", HOUSE_RECTS, &[], "the house's rooms, its porch and upstairs");
+pub const HOUSE: Area = Area::region("ball::in_house", HOUSE_RECTS, &[(0, 2903, 3472), (1, 2901, 3470)], "the house's rooms, its porch and upstairs");
 pub fn in_house(w: &World) -> bool { HOUSE.at(w) }
-pub const CELLAR: Area = Area::region("ball::in_cellar", &[(0, 2890, 2915, 9865, 9885)], &[], "both sides of the shock gate");
+pub const CELLAR: Area = Area::region("ball::in_cellar", &[(0, 2890, 2915, 9865, 9885)], &[(0, 2899, 9874), (0, 2902, 9874)], "both sides of the shock gate");
 pub fn in_cellar(w: &World) -> bool { CELLAR.at(w) }
 /// the cellar west of the shock gate (the cupboard side)
-pub const PAST_GATE: Area = Area::room("ball::past_gate", &[(0, 2890, 2902, 9865, 9885)], &[]);
+pub const PAST_GATE: Area = Area::room("ball::past_gate", &[(0, 2890, 2902, 9865, 9885)], &[(0, 2899, 9874)]);
 fn past_gate(w: &World) -> bool { PAST_GATE.at(w) }
 pub const SHED: Area = Area::room("ball::in_shed", &[(0, 2934, 2937, 3459, 3467)], &[(0, 2934, 3459)]);
 pub fn in_shed(w: &World) -> bool { SHED.at(w) }
