@@ -102,6 +102,13 @@ pub struct World {
     pub npc_said: Vec<(u16, u16, String)>,
 }
 
+/// severity-10 poison's hits in order (poison.rs2 [timer,poison]: `(%poison + 4) / 5`, then `%poison - 1`)
+pub const POISON_HITS: [u32; 10] = [2, 2, 2, 2, 2, 1, 1, 1, 1, 1];
+/// one poison hit every 30 ticks (settimer(poison, 30))
+pub const POISON_HIT_SECS: u64 = 18;
+/// the poison damage still due `secs` after the poisoning (the first hit lands at 18 s)
+pub fn poison_left_after(secs: u64) -> u32 { POISON_HITS.iter().skip((secs / POISON_HIT_SECS) as usize).sum() }
+
 impl World {
     pub fn on_frame(&mut self, opcode: u8, body: &[u8]) {
         let b = || Buf::from(body.to_vec());
@@ -163,7 +170,9 @@ impl World {
                 if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
                 if m == "After some tinkering you manage to fix it." || m == "You've already fixed this part of the cannon." { self.mcannon_parts += 1; }
                 if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
-                if m.contains("poison has worn off") || m.contains("dead") || m.contains("You drink some of your antipoison") { self.poisoned_at = None; }
+                // cured: antipoison, or the strange fruit (strange_fruit.rs2: %poison = min(%poison, -1)). poison.rs2 prints
+                // nothing when a poison runs out, so otherwise poisoned_at stays until poison_left() reads 0
+                if m.contains("poison has worn off") || m.contains("dead") || m.contains("You drink some of your antipoison") || m.contains("You eat the fruit") { self.poisoned_at = None; }
                 self.messages.push(m);
             }
             prot::server::TUT_OPEN => { self.tutorial = true; }
@@ -259,6 +268,14 @@ impl World {
     pub fn has(&self, obj: u16) -> bool { self.inv.count(obj) > 0 }
     /// poisoned in the last 3 min, or hitpoints (stat 3's current level) at 6 or less
     pub fn hurt_recently(&self, secs: u64) -> bool { self.hurt_at.is_some_and(|t| t.elapsed().as_secs() < secs) }
+    /// poison damage still to come, assuming the triffid's severity 10 (antimacro.npc), from the time since "You have
+    /// been poisoned!" (poison.rs2: a hit every 30 ticks from 30 ticks on, (sev+4)/5 each, sev-1 per hit: 2,2,2,2,2,1,1,1,1,1
+    /// = 15 over 180 s). Poison takes hp to 0 and kills (`applyDamage` clamps to 0, then `player_death`); regen is 1 hp a
+    /// minute (health_regen, 100 ticks), so a 10-hp bot dies of a fresh poison standing still. A stronger poison
+    /// (Karamja's tribesmen, severity 55) reads as this one: an underestimate.
+    pub fn poison_left(&self) -> u32 { self.poisoned_at.map_or(0, |t| poison_left_after(t.elapsed().as_secs())) }
+    /// seconds until the last poison hit is due (0: not poisoned)
+    pub fn poison_secs_left(&self) -> u64 { self.poisoned_at.map_or(0, |t| (POISON_HITS.len() as u64 * POISON_HIT_SECS).saturating_sub(t.elapsed().as_secs())) }
     pub fn in_danger(&self) -> bool { self.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 180) || self.stats.get(&3).is_some_and(|s| s.1 <= 6 && s.1 > 0) }
     /// mining accepts a pickaxe in the inventory or wielded (pickaxe_checker.rs2)
     pub fn has_pickaxe(&self) -> bool { self.has(ids::BRONZE_PICKAXE) || self.worn.count(ids::BRONZE_PICKAXE) > 0 }

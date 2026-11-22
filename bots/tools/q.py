@@ -18,6 +18,7 @@ lines incrementally into `.tui/metrics/metrics.db` (SQLite) and runs a canned qu
 Tables
   snap(t, src, name, job, site, region, state, online, x, y, wc, fish, mine, xp_wc, xp_fish, xp_mine, fails, err,
        ess_delivered, trips, inv, raw, cook, thieve, xp_cook, xp_thieve, smith, xp_smith)        src = 'army' | 'fleet'; one row per bot per minute
+       (raw is the whole status row: json_extract(raw, '$.hp') = [current, max], '$.poisoned', '$.poison_due' since 2026-11-22)
   main(t, xp, runes, crafts, mined_total, used_total, queue, raw)    one row per minute
   events(t, bot, kind, msg)                    every rcarmy event line; kind is derived (see KINDS)
   sites(name, kind, nodes, cap)                from bots/data/fleet-sites.json
@@ -186,7 +187,8 @@ def main(args):
         show(db.execute(args[1]))
     elif cmd == "bot":
         s = since(args, 2, 60)
-        show(db.execute("SELECT datetime(t,'unixepoch') at, job, site, region, state, x, y, wc, fish, mine, xp_wc+xp_fish+xp_mine xp, fails, err "
+        show(db.execute("SELECT datetime(t,'unixepoch') at, job, site, region, state, x, y, wc, fish, mine, xp_wc+xp_fish+xp_mine xp, "
+                        "json_extract(raw,'$.hp[0]') hp, json_extract(raw,'$.hp[1]') hp_max, json_extract(raw,'$.poison_due') poison, fails, err "
                         "FROM snap WHERE name = ? AND t >= ? ORDER BY t", (args[1], s)))
         show(db.execute("SELECT datetime(t,'unixepoch') at, kind, msg FROM events WHERE bot = ? AND t >= ? ORDER BY t", (args[1], s)))
     elif cmd in CANNED:

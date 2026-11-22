@@ -162,6 +162,8 @@ pub struct Live {
     pub task: String,
     /// hitpoints (current, base)
     pub hp: (u8, u8),
+    /// poison damage still due (World::poison_left; 0 = not poisoned): in the metrics snap rows beside hp
+    pub poison: u32,
     pub main_if: Option<u16>,
     /// the last few game messages (newest last)
     pub last_msgs: Vec<String>,
@@ -542,7 +544,7 @@ impl Shared {
             let l = self.live.get(&m.name).cloned().unwrap_or_default();
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
-                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid, "quests": l.quests.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
+                "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid, "hp": [l.hp.0, l.hp.1], "poisoned": l.poison > 0, "poison_due": l.poison, "quests": l.quests.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
                 "paused": self.paused.contains(&m.name) })
         }).collect();
         // one record per bot, every job, one schema (debuggability: triage, the watchdog and spectate read this)

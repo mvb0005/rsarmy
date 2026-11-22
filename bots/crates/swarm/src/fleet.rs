@@ -100,7 +100,8 @@ pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPE
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 /// what the Quartermaster trades: the three note stacks (couriers' and Diggers' notes in, iron to the smelters)
 const QM_TRADES: [u16; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON];
-pub const KEEP: [u16; 12] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT];
+/// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one)
+pub const KEEP: [u16; 13] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT];
 
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
@@ -426,7 +427,8 @@ pub fn status(s: &Shared) -> serde_json::Value {
         let (lv, x) = f.stats.get(&m.name).copied().unwrap_or_default();
         serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "online": l.is_some_and(|l| l.online),
             "state": l.map(|l| l.state.clone()).unwrap_or_default(), "pos": l.and_then(|l| l.pos), "levels": lv, "xp": x,
-            "inv": l.map(|l| l.inv.clone()).unwrap_or_default(), "worn": l.map(|l| l.worn.clone()).unwrap_or_default(), "fails": l.map(|l| l.fails).unwrap_or(0), "last_error": l.map(|l| l.last_error.clone()).unwrap_or_default() })
+            "inv": l.map(|l| l.inv.clone()).unwrap_or_default(), "worn": l.map(|l| l.worn.clone()).unwrap_or_default(), "fails": l.map(|l| l.fails).unwrap_or(0), "last_error": l.map(|l| l.last_error.clone()).unwrap_or_default(),
+            "hp": l.map(|l| [l.hp.0, l.hp.1]).unwrap_or_default(), "poisoned": l.is_some_and(|l| l.poison > 0), "poison_due": l.map(|l| l.poison).unwrap_or(0) })
     }).collect();
     let carriers: HashMap<String, crate::courier::Row> = { let r = crate::courier::rows(); members.iter().filter(|m| m.job == Job::Carrier).map(|m| (m.name.clone(), r.get(&m.name).cloned().unwrap_or_default())).collect() };
     serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site,
@@ -1905,6 +1907,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
         ev.flee_attackers = m.job.flees_attackers() && !crate::quest::role::active(name);
+        ev.poison_care = ev.flee_attackers && m.job != Job::Thief;
         ev.note_target(exec.npc_target());
         if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) {
             if trading { out.close_modal(); w.main_if = None; }
@@ -1917,7 +1920,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 if !bad.is_empty() { s.event(format!("{name}: npc {t} attacked us at {x},{z}: {} work locs there skipped for {} min", bad.len(), crate::claims::REFUSED_FOR.as_secs() / 60)); }
             }
         }
-        else if !exec.in_dialog() && ev.housekeeping(w, out, false, trading, &[]) == 2 && !exec.label().starts_with("wait") {
+        // one strange fruit is kept (KEEP): it cures poison (survive::poison_cure); a second is junk
+        else if !exec.in_dialog() && ev.housekeeping(w, out, false, trading, if ev.poison_care && w.inv.count(crate::events::OBJ_TRIFFID_FRUIT) <= 1 { &[crate::events::OBJ_TRIFFID_FRUIT] } else { &[] }) == 2 && !exec.label().starts_with("wait") {
             exec.set(vec![Action::Wait { until: Cond::All(vec![Cond::Lacks(crate::events::OBJ_GENIE_LAMP), Cond::Lacks(crate::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
         }
     }
@@ -2137,6 +2141,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         l.state = if exec.busy() { exec.label() } else if at_desk { "at the desk".into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
         l.inv = w.inv.slots.iter().flatten().copied().collect();
         l.worn = w.worn.slots.iter().flatten().copied().collect();
+        l.hp = w.stats.get(&3).map(|x| (x.1, crate::duel::base_level(x.0))).unwrap_or((0, 0));
+        l.poison = w.poison_left();
         let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING), w.level(STAT_SMITHING)];
         let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING), w.xp(STAT_SMITHING)];
         s.fleet.stats.insert(name.to_string(), (lv, xp));

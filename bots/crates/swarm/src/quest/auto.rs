@@ -312,7 +312,7 @@ pub mod jungle {
     pub const UNID_SNAKE: u16 = 1525; // unidentified_snake_weed
     pub const SNAKE: u16 = 1526; // snake_weed
     /// 3doseantipoison, 2doseantipoison, 1doseantipoison, 4doseantipoison (pack/obj.pack); bought as 3 doses
-    pub const ANTIPOISON: [u16; 4] = [175, 177, 179, 2446];
+    pub const ANTIPOISON: [u16; 4] = crate::quest::survive::ANTIPOISON;
     /// Jiminua (560, m43_48 15,50, indoors), shop_keeper of `junglestore`; antipoison is stock14 → slot 13
     pub const JIMINUA: u16 = 560;
     pub const AT_JIMINUA: (u8, i32, i32) = (0, 2767, 3122);

@@ -23,6 +23,8 @@ pub enum Cond {
     Level(u8),
     /// current hitpoints at least this (quest::survive's low-hp gate: eat or rest until safe)
     HpAtLeast(u8),
+    /// no poison damage left to come (World::poison_left)
+    PoisonOver,
     /// no longer on this floor: another level, or crossed between underground (z ≥ 6400) and the surface
     LeftFloor(u8, bool),
     Near(i32, i32, i32),
@@ -65,6 +67,7 @@ impl Cond {
             Cond::NotRegion(r) => w.region() != *r && w.region() != Region::Unknown,
             Cond::Level(l) => w.pos().is_some_and(|p| p.2 == *l),
             Cond::HpAtLeast(n) => w.level(3) >= *n,
+            Cond::PoisonOver => w.poison_left() == 0,
             Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
             Cond::Msg(m) => w.msg_since(since_msg, m),

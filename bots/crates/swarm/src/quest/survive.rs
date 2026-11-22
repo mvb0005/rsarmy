@@ -238,6 +238,32 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<
     }
 }
 
+/// poisoned with hp at or below the poison still due plus this: stop and cure (poison_cure), else rest it out
+pub const POISON_MARGIN: u32 = 2;
+/// antipoison(3), (2), (1), (4) (pack/obj.pack): any of them cures (anti_poison.rs2: %poison = min(%poison, -5))
+pub const ANTIPOISON: [u16; 4] = [175, 177, 179, 2446];
+
+/// Poison can kill (poison.rs2 → applyDamage clamps to 0 → player_death): true when the poison still due
+/// (World::poison_left) could take us within POISON_MARGIN of 0. Off while hp reads 0 (stats not sent yet).
+pub fn poison_peril(w: &World) -> bool {
+    let hp = w.level(3) as u32;
+    let left = w.poison_left();
+    hp > 0 && left > 0 && hp <= left + POISON_MARGIN
+}
+
+/// What to consume against a poison in peril, held only: an antipoison, else the strange fruit (strange_fruit.rs2 cures
+/// it too), else food when it heals without waste or the next hits (2 + margin) could kill. None: nothing worth
+/// eating now (or nothing held): rest it out away from new hits. One rule for gatherers (events::interrupt) and Steels
+/// (role::survival_tick).
+pub fn poison_cure(w: &World) -> Option<u16> {
+    if !poison_peril(w) { return None; }
+    if let Some(o) = ANTIPOISON.iter().find(|o| w.has(**o)) { return Some(*o); }
+    if w.has(crate::events::OBJ_TRIFFID_FRUIT) { return Some(crate::events::OBJ_TRIFFID_FRUIT); }
+    let (hp, base) = (w.level(3), w.base_level(3));
+    let held = || FOOD.iter().filter(|(o, _)| w.has(*o));
+    held().find(|(_, h)| hp.saturating_add(*h) <= base).or_else(|| if hp as u32 <= 2 + POISON_MARGIN { held().last() } else { None }).map(|(o, _)| *o)
+}
+
 /// Somewhere to flee to: the stage's safe spot when it's near, else the nearest bank (walking 500 tiles across the
 /// map at 2 hp to the Waterfall's spot from the Falador cows was its own danger: Ula Steel, 2026-11-18).
 pub fn refuge(w: &World, safe: Option<(u8, i32, i32)>) -> (u8, i32, i32) {
@@ -290,6 +316,18 @@ fn attackers(w: &World) -> Vec<(u16, u32, u32)> {
 }
 
 impl Eater {
+    /// One frame: poisoned in peril (poison_cure), drink or eat on the eat cooldown. True when it sent one.
+    pub fn cure(&mut self, w: &World, out: &mut Out) -> bool {
+        let now = w.frames;
+        if !self.ate.is_none_or(|a| now >= a + EAT_COOLDOWN - 1) { return false; }
+        let Some(o) = poison_cure(w) else { return false };
+        let Some(slot) = w.inv.first_slot(o) else { return false };
+        out.op_held1(o, slot);
+        self.ate = Some(now + 1);
+        self.eaten += 1;
+        true
+    }
+
     /// One frame. Eats when a predicted hit could kill (or, unpredicted, when hp ≤ the attackers' max hits).
     pub fn tick(&mut self, w: &World, out: &mut Out) -> Tick {
         let hp = w.level(3);
@@ -539,5 +577,42 @@ mod tests {
         assert_eq!(e.tick(&at(15, 10), &mut out), Tick::Ate, "hit to 15 of 38 by something unmodelled: eat");
         let mut e = Eater::default();
         assert_eq!(e.tick(&at(15, 9), &mut out), Tick::Idle, "low but not hit lately: no eat (the gate rests or eats)");
+    }
+
+    /// poison.rs2 → 15 damage over 180 s and it kills (no 1-hp floor): the peril rule and what each holder consumes
+    #[test]
+    fn poison_peril_and_cure() {
+        use std::time::{Duration, Instant};
+        assert_eq!(crate::world::poison_left_after(0), 15);
+        assert_eq!(crate::world::poison_left_after(17), 15, "the first hit lands 30 ticks in");
+        assert_eq!(crate::world::poison_left_after(18 * 5), 5);
+        assert_eq!(crate::world::poison_left_after(180), 0);
+        let at = |hp: u8, secs: u64, held: &[u16]| {
+            let mut w = World::default();
+            w.inv.slots = vec![None; 28];
+            for (i, o) in held.iter().enumerate() { w.inv.slots[i] = Some((*o, 1)); }
+            w.stats.insert(3, (1154, hp)); // base 10
+            w.poisoned_at = Instant::now().checked_sub(Duration::from_secs(secs));
+            w
+        };
+        // a full 10-hp bot freshly poisoned is in peril (15 due): poison alone kills it, so it must eat or cure
+        assert!(poison_peril(&at(10, 0, &[])));
+        assert!(!poison_peril(&at(10, 162, &[])), "1 due");
+        assert!(!poison_peril(&at(0, 0, &[])), "stats not sent yet");
+        let mut w = at(10, 0, &[]); w.poisoned_at = None;
+        assert!(!poison_peril(&w) && poison_cure(&w).is_none(), "not poisoned");
+        // antipoison first, then the fruit, then food that fits or the last hits
+        assert_eq!(poison_cure(&at(9, 0, &[315, crate::events::OBJ_TRIFFID_FRUIT, 177])), Some(177));
+        assert_eq!(poison_cure(&at(9, 0, &[315, crate::events::OBJ_TRIFFID_FRUIT])), Some(crate::events::OBJ_TRIFFID_FRUIT));
+        assert_eq!(poison_cure(&at(9, 0, &[315])), None, "a shrimp at hp 9 of 10 wastes 2: wait");
+        assert_eq!(poison_cure(&at(7, 0, &[315])), Some(315));
+        assert_eq!(poison_cure(&at(4, 0, &[379])), Some(379), "a lobster wastes hp, but the next hits could kill");
+        assert_eq!(poison_cure(&at(7, 0, &[379])), None);
+        // the Steel path: Eater::cure sends it on the eat cooldown only
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        let mut e = Eater::default();
+        let w = at(5, 0, &[315, 315]);
+        assert!(e.cure(&w, &mut out) && !out.buf.is_empty());
+        assert!(!e.cure(&w, &mut out), "cooldown");
     }
 }

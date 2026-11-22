@@ -765,10 +765,20 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     // Knight's Sword pie-dish trip over White Wolf Mountain (exposed 411 > 330 without food) killed Steels 34 times with
     // the food uneaten in the pack (2026-11-19)
     let n = survival(name);
-    if n.is_none() && super::survive::food_count(w) == 0 { return; }
+    if n.is_none() && super::survive::food_count(w) == 0 && super::survive::poison_cure(w).is_none() { return; }
     // also with no quest run: a recovery walk back from a random event's teleport (Ora Steel, Ardougne Monastery →
     // "walk rec_35" over White Wolf Mountain) or the gap between quests is just as deadly (DIED at 2863,3446, 2026-11-19)
-    let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
+    // poisoned within reach of death: an antipoison, the strange fruit or food, any quest (Ned Steel died of poison in
+    // fishingcompo, where only junglepotion's override drank, 2026-11-22). Poison takes hp to 0 (survive::poison_peril)
+    let mut eaters = EATERS.lock().unwrap();
+    let eater = eaters.entry(name.to_string()).or_default();
+    if eater.cure(w, out) {
+        drop(eaters);
+        log(format!("{name}: QUEST SURVIVAL poisoned at hp {} with ~{} poison due: cure/eat", w.level(3), w.poison_left()));
+        return;
+    }
+    let r = eater.tick(w, out);
+    drop(eaters);
     if let super::survive::Tick::Flee(why) = r {
         log(format!("{name}: QUEST SURVIVAL flee: {why}"));
         // the stage's safe spot when near, else the nearest bank (survive::refuge). Not a failed action: the next plan
