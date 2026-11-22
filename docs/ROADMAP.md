@@ -65,14 +65,15 @@ before containerizing.
 - [ ] Evaluate a Rust world server if TS stays the limit. Decide in DECISIONS.md with numbers.
 - **Exit:** a stated target (e.g. 10k concurrent bots across worlds on this box) met, or a documented reason why not.
 
-## Track: bot toolkit (plan in `docs/TOOLKIT.md`)
-- [ ] Slice 1: `Gather` task + runner step contract (STEP lines); Woodcutter/Digger/Fisher moved onto it, old arm deleted; xp/h before/after.
-  - 2026-11-21: `task::gather` live for Woodcutter/Digger/Fisher/Gatherer/Smith; typed `exec::Fail`; YIELD lines; `xph.py`. Open: RC miners onto it, the generic STEP predicted-vs-actual line (needs slice 2's yields), the YIELD fish undercount.
-- [ ] Slice 2: item knowledge v1 (`bots/data/items.json`) + `Have` goals + `errand plan` CLI; fares/tools/knives/food trips collapsed.
-- [ ] Slice 3: one trade engine (army TradeCtl + fleet FTrade onto desk.rs).
-- [ ] Slice 4: recipes + `Process`/`Deliver` goals (smith, cook, fletch, QM/courier pipeline).
-- [ ] Slice 5: one supervisor (`swarm::runner`) + job specs (`jobs.json`).
-- [ ] Slice 6: `quest::Do` onto planner steps (with the quester's owner).
+## Track: bot toolkit (overview `docs/TOOLKIT.md`; one design doc per slice in `docs/toolkit/`)
+- [x] Slice 1: `task::gather` (Woodcutter/Digger/Fisher/Gatherer/Smith), typed `exec::Fail`, YIELD lines, `xph.py` (2026-11-21). Leftovers listed in `toolkit/01-gather.md`.
+- [ ] Slice 2: step contract (step ids, STEP/CYCLE lines, per-step fallback ladder, first send ungated). Exit: LINK gate ≤ 0.3f; YIELD fish ≈ desk trades.
+- [ ] Slice 3: knowledge (`content.py` loader, `items.json`, `swarm::known` live layer, levels in every key). Exit: every planner obj has a source; facts survive reloads.
+- [ ] Slice 4: item planner (`swarm::errand`, `errand plan|why|sim`). Exit: 9 fetch functions deleted; fleet_retool states pass via the planner.
+- [ ] Slice 5: one trade engine (every army/fleet desk on desk.rs; Crafter last, RATE ≤ 8.2t).
+- [ ] Slice 6: recipes + pipelines (`task::process`; QM/iron hub/smiths/cooks as goals).
+- [ ] Slice 7: one supervisor (ordered guards) + `jobs.json`; ownership statics into Shared.
+- [ ] Slice 8: quests on the planner (`Do::Need`), adopted by the quester's owner.
 - **Exit:** a new gather/craft/delivery job is a spec, not a file; every step logs predicted vs actual ticks.
 
 ## Track: fleet curriculum (parallel to phase 3; plan in `docs/CURRICULUM.md`)

@@ -1,154 +1,105 @@
 # The bot toolkit: planned tools instead of bespoke roles
 
-Status: **slice 1 live (2026-11-21, ADR "Toolkit slice 1 shipped"); slices 2–6 design** (user: "everything seems kind of bespoke … build a suite of tools that our agents can
-use to build hardened bot networks … systems like our web walker, with many actions planned out"). The slices at the end are the plan. ADR: `docs/DECISIONS.md` 2026-11-21 "The bot toolkit".
+Status (2026-11-21): **slice 1 is live** (ADR "Toolkit slice 1 shipped"). **Slices 2–8 are designed, not built.** The
+user asked for every phase to be designed before more is implemented. Each slice has its own file in
+`docs/toolkit/`, written to one template, so an agent can implement it without improvising.
 
-## Why: what the code looks like today
-`bots/crates/swarm` is ~26k lines. Two things in it are already tools: **web walking** (`webwalk/`, `travel.rs`,
-`sched.rs`) and the **desk trade engine** (`desk.rs`). Everything else is written per role:
+The user (2026-11-21): "everything seems kind of bespoke … build a suite of tools that our agents can use to build
+hardened bot networks … systems like our web walker, with many actions planned out." Also: "don't worry too much
+about backwards compatibility."
 
-- **Getting an item is hand-written every time.** `fleet::earn_fare` (coins for a boat), `retool` (a lost axe or net),
-  `pickaxe_trip` + `want_pickaxe` (a better pickaxe), `knife_trip` (a knife for fletching), `quest::role::bar_trip` /
-  `coin_trip`, `courier::shop_for` + `shrimps` (runes, food), the whole `supply.rs` Buyer. Each one picks its own source, shop,
-  bank and route, and carries its own lessons in dated comments. Not one of them can say how long it will take.
-- **Gather loops are copied.** `fleet::plan`'s Woodcutter/Digger/Fisher arm (`fleet.rs` ~L853–965) is a ~110-line
-  priority chain: fares, retool, knives, shafts, pickaxes, hub iron, iron banking, the fish desk, drop or fletch, site
-  walk, rock claims. The RC miners, farm fighters and hide runners each have their own version.
-- **Trade loops are copied.** The army's `TradeCtl`/`desk_tick` and the fleet's `FTrade` + `qm_tick` / `cook_tick` /
-  `fish_give_tick` still sit beside `desk.rs` (audit 2026-11-17, step 5: only partly migrated).
-- **Two action vocabularies.** `exec::Action` (~27 variants) and `quest::Do` (~25, most tagged "added for <quest>")
-  overlap: Take/TakeObj, OpLoc, UseOnNpc, Withdraw/BankOps, Kill.
-- **Hardening is per role.** Watchdogs, stuck budgets, module-static ownership state (`mule::HERE_MS`,
-  `supply::BOOK`, `fleet::TOOL_OUT`, …), and "a bot that dies re-derives its plan" are re-solved in each file.
+## Why
+`bots/crates/swarm` is ~26k lines. Before slice 1, it held two real tools, web walking and the `desk.rs` trade
+engine. Everything else was written per role:
+- **Fetching an item** was hand-written about 9 times: fares, tools, knives, bars, coins, runes, food, the Buyer's
+  orders.
+- **Gather and trade loops** were copied per job. There were 1 + 4 trade engines (army `TradeCtl`, fleet `FTrade`
+  ×4) beside `desk.rs`.
+- **Two supervisors:** `rcarmy.rs session()` (~600 lines) and `fleet::think` (~300).
+- **130 module statics**, and hardening re-solved file by file.
+- **Two action vocabularies** (`exec::Action`, `quest::Do`).
 
-The result: a new job costs a new 500–2500-line file, a fix in one job reaches no other, and an agent can't ask "what
-will this bot do next, and how long will it take?" for anything except a walk.
+## The toolkit contract (what makes web walking a tool)
+A tool may be depended on by roles only once it has all seven properties:
+1. **Generated knowledge.** Its facts come from the engine or content, through one shared loader. Nothing is
+   hand-entered.
+2. **A goal, not a script.** Callers state what they want, and the tool picks how.
+3. **The whole plan up front, with a tick ETA.** Every step has a predicted cost in server ticks.
+4. **Inspectable offline.** A CLI renders and explains any plan without a bot.
+5. **Certified and tested.** Golden tests pin it against content and engine facts. Every live regression becomes a
+   test.
+6. **One fallback ladder.** It goes tick-perfect first, then slow guarded retries, then a re-plan from the real
+   state, then `Stuck` with a reason.
+7. **Measured against itself.** Predicted against actual ticks is logged, and its estimates are calibrated from that.
 
-## What makes the web walker a tool (the template)
-1. **Generated knowledge:** the map is exported from the engine's own data (`gen-webwalk.mts`), not hand-entered.
-2. **A goal, not a script:** callers say `Action::Travel(Goal)`. The planner picks doors, boats and teleports.
-3. **The whole plan up front, with a tick ETA:** `render` returns every step, and `sched::Timeline` puts every step
-   on a server tick.
-4. **Inspectable offline:** the `webwalk` CLI renders and explains any trip without a bot.
-5. **Certified and tested:** legs are checked by an exact port of the server's BFS, and golden tests pin it.
-6. **One fallback ladder for everything:** tick-perfect first, slow guarded retries, then re-plan from where the bot
-   really is, then `Stuck` with a reason.
-7. **Measured against itself:** every trip logs `TRAVEL … predicted Nt, actual Mt`, and the cache learns from it.
-
-**The toolkit contract:** every tool below must have all seven properties before a role is allowed to depend on it.
+Rules from the user and memory that every slice obeys:
+- one system, not parallel ones: each slice deletes what it replaces;
+- tick-perfect first, slow fallback;
+- small rune batches, with food and an escape plan;
+- bank-to-bank moves for valuables;
+- bank non-essentials;
+- Wilderness spots are first-class;
+- ship then verify, live within seconds.
 
 ## The layers
 ```
- roles as data   Job specs: which goals, which sites/desks, which limits (food, risk, rune batch)   jobs.json
- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
- runner          one supervisor: run a Plan, watch progress, fallback ladder, re-plan, report      swarm::runner
- planner         Goal → Plan (every step, ticks, preconditions, success deltas)                     swarm::errand
- knowledge       where every item comes from and what every station makes, from content            bots/data/items.json
- ───────────────────────────────────────────────────────────────────────────────────────────────────────────
- primitives      exec::Action, sched::Timeline, webwalk Travel, desk.rs trades                     (exist)
+ roles as data    job specs: goals, sites, desks, limits                         slice 7   bots/data/jobs.json
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ supervisor       one session loop: guards in a fixed order, then the role      slice 7   swarm::runner
+ planner          Have / Deliver / Level / At  →  Plan (steps, ticks, costs)    slice 4   swarm::errand
+ tasks            gather ✓ · trade (desk) · process (recipes) · errand          1, 5, 6   swarm::task::*
+ step contract    step ids, STEP lines, per-step fallback ladder, cycle time    slice 2   swarm::step
+ knowledge        sources, recipes, dynamics, live state, calibration           slice 3   items.json + swarm::known
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ primitives       exec::Action, sched::Timeline, webwalk Travel                 (exist)
 ```
 
-### Knowledge (generated, like the webwalk map)
-`bots/tools/gen-items.*` reads `server/content` and the webwalk graph, and writes `bots/data/items.json`:
-- **Sources** of every obj, each with its requirements and its yield per tick:
-  - gather: loc or npc, skill, level, tool, respawn ticks, and reachable stand tiles at a stated risk (the tree catalog in ADR
-    2026-11-20 is this, for trees only);
-  - shops: npc, stock, base price, restock rate (`shop.rs2`, the `.inv` configs);
-  - ground spawns with respawn ticks;
-  - npc drops, where content makes them deterministic;
-  - bank (the bot's own last-seen bank, at run time).
-- **Recipes:** inputs, station (furnace, anvil, range, wheel, altar), level, ticks per item, and the make-menu buttons.
-  This covers smelt, smith, cook, fletch, spin, craft and runecraft.
-- **Banks** and **desks** (the live `desk.rs` specs) as places where items move between holders.
+## Slices
+| # | slice | doc | deletes (headline) | depends on |
+|---|---|---|---|---|
+| 1 | Gather ✓ | `toolkit/01-gather.md` | gather_op, failed_loc, the fleet gather tail | — |
+| 2 | Step contract | `toolkit/02-step-contract.md` | exec livelock special cases, the stillness gate on first sends | 1 |
+| 3 | Knowledge | `toolkit/03-knowledge.md` | stock-out statics (SHORT, TOOL_OUT, NURMOF_OUT, SHOP_OUT, …), hand-entered shop/spawn constants | 2 (calibration) |
+| 4 | Item planner | `toolkit/04-planner.md` | earn_fare, retool, pickaxe_trip, knife_trip, bar_trip, coin_trip, shrimps, shop_for, buyer_plan | 2, 3 |
+| 5 | One trade engine | `toolkit/05-trade.md` | army TradeCtl/desk_tick/runner_trade, fleet FTrade ×4, rcarmy per-item desk counters | 2 |
+| 6 | Recipes and pipelines | `toolkit/06-process.md` | smith_plan/smith_ui, iron_plan, hauler_plan, cook/fish desk loops, courier shipment plans | 3, 4, 5 |
+| 7 | One supervisor + job specs | `toolkit/07-supervisor.md` | rcarmy `session()` job chains, `fleet::think`, role statics | 2, 5 |
+| 8 | Quests on the planner | `toolkit/08-quests.md` | quest fetch legs (Do::Take/Buy/Withdraw/Kill-for-item) | 4 (and the quester's owner) |
 
-`gen-guides.py` already parses most of this for the docs. The new generator shares that parsing, and the guides become
-one more consumer of it.
-
-### Planner: `swarm::errand` ("web walking for items")
-Goals:
-- `Have { obj, n, noted }`, optionally `at` a place;
-- `Deliver { obj, n, to: Desk | Bank }`;
-- `Level { skill, n }`;
-- `At(Goal)`, which hands straight to webwalk.
-
-The planner searches the knowledge graph backwards from the goal (shops, banks, gathering, recipes, desks), costing
-each option in ticks with webwalk ETAs plus the source's yield rate. It is gated by the bot's levels, coins, quests and
-the role's limits (risk, food, rune batch size, "bank to bank", "bank non-essentials"). The result is a `Plan`: an
-ordered list of `Step`s, each carrying:
-- its `Action`s (or a `Travel`);
-- its predicted ticks;
-- its precondition;
-- its **success as an observed delta** (inventory, bank, xp, position): the `desk.rs` rule "success is the items, not
-  the window", made general;
-- its fallback (another source, re-plan, or hold and call for help).
-
-Plans are pure functions of a (`World`, goal, limits) snapshot. They can be cached, diffed and rendered offline.
-
-The hand-written trips above all reduce to goals:
-
-| today | as a goal |
-|---|---|
-| `earn_fare` | `Have { COINS, 2·fare+10 }` (the planner picks pickpocketing, the bank, or a desk) |
-| `retool`, `pickaxe_trip`, `want_pickaxe` | `Have { best_tool(skill, level), 1 }` |
-| `knife_trip` | `Have { KNIFE, 1 }`, sourced from the Cutler desk |
-| `bar_trip`, `coin_trip` | `Have { IRON_BAR, n }`, `Have { COINS, n }` |
-| `courier::shop_for`, `shrimps` | `Have { rune, batch }`, `Have { food, FOOD_MIN }` |
-| supply Buyer orders | `Deliver { scimitar, 1, to: orderer }` |
-| Gatherer → Quartermaster | `Deliver { CERT_IRON, n, to: qm_iron_desk }` |
-| iron Digger banking | `Gather` with the policy `bank` |
-
-### Gather as one task
-`Gather { source_set, until, full: Bank | Drop | Deliver(desk) | Process(recipe) }` is the loop every gather job runs:
-claim a resource (`claims.rs`), op it, wait for the delta, re-click on respawn, and act on a full pack. It replaces
-the Woodcutter/Digger/Fisher arm, the RC miners' mine plan, and farm fighters' loot loops (sources: npc kills).
-Fletch-on-full and cook-on-full become `Process(recipe)`.
-
-### Runner: one supervisor with one fallback ladder
-One `runner::tick(bot, plan)` for every job, replacing the copies in `rcarmy.rs`, `fleet::think` and the per-role
-`*_tick`s:
-- **Progress watchdog:** each step declares its expected delta and ETA. No delta for 2× ETA → resend (slow and guarded,
-  `sched.rs` rules) → re-plan from the real state → relog → park and alert. This is the same ladder the audit's
-  livelock fix started, now applied to every step.
-- **Interrupts** (random events, death, low hp → eat or escape, a trade request) are handled once, here.
-- **State lives in `Shared`** and in the reload snapshot. Tools get no module statics.
-- **Every step logs one line:** `STEP <bot> <job> <step>: predicted Nt, actual Mt, Δ <items>`. That gives a
-  calibrated ETA (like `TRAVEL`) and a ready-made input for `triage.py`: a step class that keeps missing its
-  prediction is an incident cluster by definition.
-
-### Roles as data
-A job becomes a spec:
-```json
-{ "job": "Woodcutter", "goal": {"Level": ["woodcutting", 99]},
-  "gather": {"skill": "woodcutting", "tier_by_level": true, "full": {"Process": "fletch_best"}},
-  "limits": {"risk": 120, "food": 0, "bank_non_essentials": true}, "draftable": ["Hauler", "Cutler"] }
 ```
-Allocation (who works which site, desk or quest) stays in the fleet's rebalancer, but it reads specs. A new job is a
-spec plus, at most, a new `Source` or `Recipe` kind. It is never a new planner file.
+            ┌──────────── 5 trade ────────────┐
+ 1 gather ─▶ 2 step ─▶ 3 knowledge ─▶ 4 planner ─▶ 6 process ─▶ 7 supervisor
+                │                       └──────────▶ 8 quests          ▲
+                └───────────────────────────────────────────────────────┘
+```
+Numbering is build order. Slice 5 (trade) only needs slice 2, so it can run in parallel with slices 3–4 in another
+worktree.
 
-## Tools for the agents that build networks
-Every layer comes with a CLI that works without a bot, the way the `webwalk` CLI does:
-- `errand plan --goal 'Have pickaxe:mithril' --from <snapshot|x,z,level>`: shows the full plan, the ETA of each step,
-  and the alternatives it rejected, with their costs.
-- `errand why <bot>`: shows the live plan, the current step, predicted against actual, and the next fallback.
-- `errand sim <job spec> --bots N --minutes M`: an offline throughput model (xp/h, items/h, desk queue lengths)
-  built from the knowledge yields and ETAs. It answers "how many bots should this site or desk have?" before a
-  deploy.
-- **Snapshot tests:** saved hot-reload `World`s in, a plan out, as golden files (`tests/webwalk_golden.rs` is the
-  model). Each regression the watchdog confirms turns into a snapshot test.
-- **A skill** (`errand`, made after its first real use) for agents: adding a source or recipe, writing a job spec,
-  and reading a STEP cluster.
+**Changed from the first design** (slice 1's evidence; ADR to follow on approval):
+- **The step contract moved from slice 5 to slice 2.** Live, the fish YIELD lines counted about 1 load a minute
+  against about 29 desk trades. Any code that replaces the exec queue (think's food drop, an interrupt) steals the
+  step's Done. Until steps have identities, no ETA can be calibrated, and the planner would be built on guessed
+  costs.
+- **Knowledge is its own slice and has dynamics.** Spots teleport (Rimmington's 8 tiles), rocks and trees respawn
+  (`trees.dbtable respawnrate`), and shops restock (`*.inv` `stockrate`, Engine-TS `World.ts` L1183). Live facts
+  (stock-outs, unreachable locs, bank contents) live there too, instead of in module statics.
+- **Every coordinate is `(level, x, z)`.** The floor bug (cutters upstairs clicking trees below) came from
+  `claims::Key` = `(id, x, z)`.
+- **Costs are cycle time, not op time.** Oak YIELD reads ~625 logs/h, about 23k xp/h, while `xph.py` measured ~11k:
+  walking, dropping and fletching take the rest. The planner costs a source as
+  `load × ticks_per_item + travel + empty (bank/drop/desk) + queue wait`. That is calibrated per source by the
+  cycle lines (slice 2).
 
-## Slices (each one ships, runs live, and deletes the code it replaces)
-1. **`Gather` + the runner's step contract.** Move Woodcutter, Digger and Fisher onto it. Measure xp/h and tick time
-   before and after (ADR 2026-11-20 gives the baseline: 7.0k / 11.3k / 14.1k xp/h per tree tier). Delete the old arm.
-2. **Knowledge v1 + `Have`** for tools, coins and food (shops, banks, gather, desks). Collapse `earn_fare`, `retool`,
-   `pickaxe_trip`, `knife_trip`, `shrimps` and `shop_for`. Build the `errand plan` CLI.
-3. **One trade engine:** army `TradeCtl` and fleet `FTrade` move onto `desk.rs` (finishes audit step 5). Desks become
-   `Deliver` targets.
-4. **Recipes + `Process` / `Deliver`:** smith, cook, fletch, and the Quartermaster/Gatherer/courier pipeline as goals.
-5. **One supervisor:** `rcarmy.rs` / `fleet::think` / the role `*_tick`s fold into `runner`. Job specs in `jobs.json`.
-6. **`quest::Do` onto Steps** (coordinated with the quester's owner). Quest steps become `Have` / `At` / `Talk`
-   goals, so a quest spec stops hand-writing its fetch legs.
+## Decisions for the user
+1. **Order.** Recommended: the step contract (2) before knowledge and the planner (3–4), as in the table. The
+   alternative is the planner first, on uncalibrated costs. It's faster to a demo, but its ETAs would be guesses.
+2. **Scope of `jobs.json`** (slice 7). (a) Recommended: data for every gather, craft and delivery job, and Rust for
+   the unique roles (Crafter, Mule, Cutler). (b) Everything as data, which needs a small rule language for the
+   unique roles.
+3. **The Crafter's trade cycle** (slice 5). It's tick-tuned at 8.2 ticks per cycle on the army's own desk code. (a)
+   Recommended: move it last, in its own deploy, gated on RATE ≤ 8.2 ticks. (b) Leave it on bespoke code
+   permanently.
 
-Measure before claiming (CLAUDE.md): every slice quotes STEP predicted-against-actual and xp/h or items/h at its live bot
-count, before and after.
+## Slice 1 as built
+See `toolkit/01-gather.md`. It covers `task::gather`, typed `exec::Fail`, the `YIELD` lines, `xph.py`, spot
+following, and the floor fix.
