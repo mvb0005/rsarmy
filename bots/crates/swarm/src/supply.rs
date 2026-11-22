@@ -362,6 +362,11 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
 /// The Buyer's next step. Some(empty) = stand (at the desk).
 fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let now = Instant::now();
+    // stranded west of White Wolf Mountain without the two boat fares: every trip east is refused as exposed (332 > 330 for Flint at
+    // Ardougne with 30 coins, all trips failed and relogged for hours, 2026-11-21). Earn the fares first, as the fleet's workers do.
+    if w.region() == Region::Surface && w.pos().is_some_and(|p| p.0 < 2850) && w.inv.count(COINS) < 2 * crate::fleet::BOAT_FARE + 10 {
+        if let Some(v) = crate::fleet::earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return Some(v); }
+    }
     // what the book wants that we don't hold, per ware (cheapest first: more fighters are unlocked by a cheap one)
     let (need, trip) = {
         let mut b = BOOK.lock().unwrap();

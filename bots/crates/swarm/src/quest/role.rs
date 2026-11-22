@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "biohazard"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder", "priestperil", "auto:hazeelcult", "biohazard"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -118,7 +118,7 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
         b.train = None; b.train_fails = 0;
         return None;
     }
-    let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(q)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+    let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(super::qkey(q))).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
     // a guest trains only for its own quest: Mira Tanner (a courier, Plague City given up at a sold-out shop) went to
     // collect The Knight's Sword's iron bars from the fleet's keeper (2026-11-20)
     let only = guest_of(name);
@@ -411,12 +411,18 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     if !on_biohazard { if let Some(v) = super::biohazard::escape_actions(w) { return Some(v); } }
     let on_elena = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "elena");
     if !on_elena && !on_biohazard { if let Some(v) = super::elena::escape_actions(w) { return Some(v); } }
+    // and Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates)
+    let on_pip = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "priestperil");
+    if !on_pip { if let Some(v) = super::priestperil::escape_actions(w) { return Some(v); } }
+    // and Hazeel Cult's hideout and sewer islands (rafts only: quest::auto::hazeel)
+    let on_hazeel = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "hazeelcult");
+    if !on_hazeel { if let Some(v) = super::auto::hazeel::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {
         let mut c = CONFIRMED.lock().unwrap();
         for id in ORDER {
-            if !c.contains(id) && d.quests.get(*id).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done) {
+            if !c.contains(id) && d.quests.get(super::qkey(id)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done) {
                 c.insert(id);
                 log(format!("{name}: QUEST {id} confirmed completable (green in a Steel's quest list): the fleet takes it"));
             }
@@ -592,7 +598,7 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                 // done means the quest list went green (or the game just said so: the colour follows within a tick or
                 // two). A spec's step saying Done while the quest is still yellow is a bug, not a completion: Waterfall's
                 // "lost the amulet, no pebble" returned Done and Ula Steel logged COMPLETE over and over (2026-11-19)
-                let green = super::db().and_then(|d| d.quests.get(id)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+                let green = super::db().and_then(|d| d.quests.get(super::qkey(id))).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
                 let said = w.recent.iter().rev().take(20).any(|(_, m)| m.to_ascii_lowercase().contains("quest complete"));
                 if !green && !said {
                     give_up(name, b, id, &format!("the spec reported done but the quest list isn't green (stage {:?})", b.run.as_ref().and_then(|r| r.stage)));

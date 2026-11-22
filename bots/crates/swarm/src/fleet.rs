@@ -1050,12 +1050,12 @@ fn wants_desk(m: &Member, w: &World) -> bool {
 /// iron notes a Digger carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
 const HAUL_BATCH: u32 = 150;
 /// both boat fares (nav.rs FARE)
-const BOAT_FARE: u32 = 30;
+pub(crate) const BOAT_FARE: u32 = 30;
 
 /// Pickpocket men/women at the Lumbridge thieving site until we can pay the boats (thief plan's mark, one pick per action)
 /// men and women west of White Wolf Mountain (map spawns of npc types 1-4): Yanille's east and west streets
 const WEST_MARKS: [(i32, i32); 2] = [(2596, 3105), (2567, 3083)];
-fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
+pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
     // Lumbridge when we can get there; past White Wolf Mountain without the two boat fares we can't (the mountain's
     // exposure is over MAX_RISK), so the nearest reachable men and women west of it (Yanille). Rhea Hewer, 14 coins at
@@ -1869,7 +1869,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
     else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && !exec.label().starts_with("fletch") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
-        sh.lock().unwrap().event(format!("{name}: watchdog: interface {:?}/{:?} stuck 30 s; closing", w.main_if, w.chat));
+        // a level-up mesbox (chat 356, no main interface) left over from a dismissal inside a running loop (World keeps chat until
+        // cleared; Vera Hewer, Smith mining, every ~23 min, 2026-11-21) is closed silently: the loop it sat behind kept running
+        if !(w.main_if.is_none() && w.chat == Some(356) && exec.busy()) {
+            sh.lock().unwrap().event(format!("{name}: watchdog: interface {:?}/{:?} stuck 30 s; closing", w.main_if, w.chat));
+        }
         out.resume(); out.close_modal(); w.main_if = None; w.chat = None; ss.ui_seen = (None, None, Instant::now());
     }
     if in_trade(w) && exec.busy() { exec.set(vec![]); }
@@ -2015,6 +2019,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
+        Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
         Status::Failed(why) => {
             ss.rot.fails += 1;
             if let Some(r) = crate::nav::failed_route(&why) { crate::nav::route_failed(r); }

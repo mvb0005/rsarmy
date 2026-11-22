@@ -129,7 +129,7 @@ mod stage_read_tests {
         let mut bad = vec![];
         // the quests the Steels do (the rest of quests.json has no spec yet)
         for id in super::role::ORDER {
-            let q = &d.quests[*id];
+            let q = &d.quests[super::qkey(id)];
             for (i, s) in q.stages.iter().enumerate() {
                 if s.frags.is_empty() { continue; }
                 let text: String = s.frags.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join(" ");
@@ -204,6 +204,8 @@ pub enum Do {
     UseOnHeld { obj: u16, onto: u16, done: Done },
     /// wear/wield an inventory item (e.g. ghostspeak amulet) before a dialogue step
     Wear { obj: u16 },
+    /// use a held item on a ground item at a tile (added for quest::auto's Clock Tower override: water on the hot cog)
+    UseOnObj { obj: u16, onto: u16, at: (u8, i32, i32), done: Done },
     // added for hunt: op1 a held item (read a message, dig with a spade), standing within `r` of `at` first if given
     OpHeld { obj: u16, at: Option<(u8, i32, i32)>, r: i32, done: Done },
     /// wait until `done` (or timeout)
@@ -255,6 +257,13 @@ pub enum Do {
     // and p_delay(1) between; Talk's dialogue ended at the first close, the bot walked off and that interrupted his loop
     // after ~11 bones each time (qdemon3). Stay (sending nothing) until `until`, clicking any pages that come up
     TalkUntil { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str], until: Until },
+    // added for priestperil: rune essence from Aubury's mine (Rune Mysteries done): his op4 Teleport, the rock until
+    // `keep` free slots are left (or the pack is too full), then the exit portal. The RC army's runner plan, as a step
+    Essence { keep: usize },
+    // added for sheepherder: one diseased sheep of type `npc`. Loose `bones` → take them; the sheep in the pen → feed it
+    // the poison (we're inside); else herd the nearest one outside one prod at a time (sheepherder::push_from), going to
+    // its `spawns` when none is in view
+    Sheep { npc: u16, bones: u16, spawns: &'static [(i32, i32)] },
     // added for mcannon: op a loc whose script may open a choice (answered with `choices`) and prints one of `results`
     // when it's over, often after the chat has closed and a p_delay (a railing or cannon repair that randomly fails).
     // Waits for the result before the next plan: re-opping during the delay would interrupt the script, and counters
@@ -358,6 +367,8 @@ pub mod hunt;
 pub mod prince;
 pub mod gobdip;
 pub mod squire;
+pub mod sheepherder;
+pub mod priestperil;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
@@ -392,8 +403,14 @@ pub const QUESTS: &[Quest] = &[
     ball::QUEST,
     mcannon::QUEST,
     squire::QUEST,
+    sheepherder::QUEST,
+    priestperil::QUEST,
     biohazard::QUEST,
 ];
+/// the quests.json key of a quest id: "auto:<id>" (quest::auto's compiled runner, which quest::role can put in ORDER)
+/// is the same quest as "<id>"
+pub fn qkey(id: &str) -> &str { id.strip_prefix("auto:").unwrap_or(id) }
+
 pub fn quest(id: &str) -> Option<&'static Quest> {
     // "auto:<id>": the generic runner on the compiled graph (quest::auto), beside any hand spec of the same quest
     if let Some(a) = id.strip_prefix("auto:") { return auto::quest(a); }
@@ -406,6 +423,11 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
     match id {
         "squire" => squire::missing(w),
         "biohazard" => biohazard::missing(w),
+        // stage 9's fifty essence come from Aubury's mine, whose teleport needs Rune Mysteries
+        "priestperil" => match db().and_then(|d| d.quests.get("runemysteries")).and_then(|q| qstate(w, q.com)) {
+            Some(QState::Done) => None,
+            _ => Some("Rune Mysteries (Aubury's essence mine)".into()),
+        },
         _ => None,
     }
 }
@@ -415,7 +437,7 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
 pub fn status(w: &World) -> Vec<(&'static str, String)> {
     let Some(d) = db() else { return vec![] };
     role::ORDER.iter().map(|&id| {
-        let st = d.quests.get(id).and_then(|q| qstate(w, q.com));
+        let st = d.quests.get(qkey(id)).and_then(|q| qstate(w, q.com));
         let s = match st {
             Some(QState::Done) => "done".to_string(),
             None => "?".to_string(),
@@ -518,8 +540,13 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     /// TEST WORLDS ONLY: travel by `::tele` (staff level ≥ 2) instead of walking
     pub teleport: bool,
     /// a shop said "You don't have enough coins." (message seq, coins we held): not enough until we hold more
-    broke: Option<(u64, u32)> }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None } } }
+    broke: Option<(u64, u32)>,
+    /// the message seq when the journal was last read (Sheep Herder's herding skips re-reads until a sheep jumps)
+    read_at: u64,
+    /// the sheep being herded (npc nid): each colour has three copies a few tiles apart, and pushing whichever was
+    /// nearest each think pushed each one once while all wandered back to their spawn (qsh5, 79 prods, 2026-11-19)
+    herd: Option<u16> }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -581,11 +608,18 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         Some(QState::NotStarted) => 0,
         // no colour: the quest list is only sent at login and on a change, so a hot-reloaded World (or one from a
         // binary that predates IF_SETCOLOUR parsing) has none. The journal answers for every state.
+        // added for sheepherder: herding outside the pen is one prod a think, and the journal only changes once the
+        // sheep jumps the gate (its message). Re-reading it before every prod (1-4 s each) let the sheep wander back
+        // towards its spawn between prods (qsh2, 2026-11-19)
+        Some(QState::InProgress) | None if matches!(run.last, Some(Do::Sheep { .. })) && run.read_req.is_none()
+            && run.stage.is_some() && w.pos().is_some_and(|p| !sheepherder::in_pen(p.0, p.1))
+            && !w.msg_since(run.read_at, "jumps over the gate") => run.stage.unwrap(),
         Some(QState::InProgress) | None => {
             let qj = *db.journal_coms.first().unwrap_or(&0);
             match run.read_req {
                 Some(f) if w.text_frame.get(&qj).is_some_and(|t| *t > f) => {
                     run.read_req = None;
+                    run.read_at = w.msg_seq;
                     match stage_of(q, &journal_text(w, db)) {
                         // done = the journal says so; a stage that merely *contains* the complete lines isn't enough
                         // (priest's journal merges "obtained the skull" with them: Done on picking up the skull)
@@ -635,7 +669,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     let started: Vec<u16> = role::ORDER.iter()
         .filter(|_| !exclusive)
         .filter(|id| **id != run.quest.id)
-        .filter(|id| db.quests.get(**id).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
+        .filter(|id| db.quests.get(qkey(id)).and_then(|q| qstate(w, q.com)) == Some(QState::InProgress))
         .flat_map(|id| keep_items(id).iter().copied())
         // only the few-of-a-kind ones (a key, a package, a disguise): bulk that's easy to gather again goes to the bank.
         // Demon Slayer's 25 bones rode along through every other quest and filled the pack: Lux "shop: no inventory
@@ -671,7 +705,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // + Prince Ali's cell (its door opens only from inside, prince::cell_out): after the rescue qbeer1 tried to bank food
     // from there, "no path … (18 tiles searched)" (2026-11-19)
     // + the Witch's House, its cellar, garden and shed (behind quest-locked doors; ball::escape is the way out)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || biohazard::in_pocket(w);
+    // + Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates web walking can't pass)
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -741,6 +776,48 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if v.is_empty() && w.hurt_recently(6) { return Plan::Act(vec![Action::Wait { until: Cond::Has(gets), timeout: 8 }]); }
             v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::Has(gets), timeout: 90 });
             Plan::Act(v)
+        }
+        Do::Sheep { npc, bones, spawns } => {
+            let lvl = w.pos().map(|p| p.2).unwrap_or(0);
+            if let Some((x, z, _, _)) = w.nearest_obj(&[bones]).filter(|(x, z, _, _)| w.dist(*x, *z) <= KILL_LOOT_R) {
+                return Plan::Act(take(run, w, (lvl, x, z), bones));
+            }
+            let Some((mx, mz, _)) = w.pos() else { return Plan::Wait };
+            let ours = w.npcs.list.iter().filter(|n| n.ntype == npc);
+            if sheepherder::in_pen(mx, mz) {
+                if !ours.clone().any(|n| sheepherder::in_pen(n.x, n.z)) { return Plan::Act(vec![Action::Wait { until: Cond::ObjNear(bones, KILL_LOOT_R), timeout: 3 }]); }
+                return Plan::Act(vec![Action::UseOnNpc { ntype: npc, obj: sheepherder::FEED, until: Cond::ObjNear(bones, KILL_LOOT_R), timeout: 20 }]);
+            }
+            // the sheep we were pushing vanished: it jumped the gate (deleted, re-added in the pen). Wait for the jump's
+            // message (the journal then changes) instead of walking back to the spawn for another copy (qsh6, twice)
+            if let Some(h) = run.herd {
+                if !w.npcs.list.iter().any(|n| n.nid == h) {
+                    run.herd = None;
+                    return Plan::Act(vec![Action::Wait { until: Cond::Msg("jumps over the gate"), timeout: 3 }]);
+                }
+            }
+            let mut outside: Vec<&rs_proto::npc::Npc> = ours.filter(|n| !sheepherder::in_pen(n.x, n.z)).collect();
+            // the one we were herding first, then the nearest; skip any standing where no push works (a sheep that
+            // wandered into a corner: "no herding path from 2612,3349", qsh6) until it wanders out again
+            outside.sort_by_key(|n| (Some(n.nid) != run.herd, w.dist(n.x, n.z)));
+            let any = !outside.is_empty();
+            let picked = outside.into_iter().find_map(|n| sheepherder::push_from((n.x, n.z), &sheepherder::step_ok).map(|p| (n, p)));
+            run.herd = picked.map(|(n, _)| n.nid);
+            if picked.is_none() && any { return Plan::Act(vec![Action::Wait { until: Cond::Msg("\0"), timeout: 3 }]); }
+            let Some((n, (px, pz))) = picked else {
+                let (sx, sz) = spawns.iter().copied().min_by_key(|(x, z)| w.dist(*x, *z)).unwrap_or((0, 0));
+                let Some(v) = go(run, w, rt, (0, sx, sz), 3) else { return Plan::Stuck(format!("{}: no way to the sheep at {sx},{sz}", title)) };
+                return Plan::Act(if v.is_empty() { vec![Action::Wait { until: Cond::Msg("\0"), timeout: 2 }] } else { v });
+            };
+            if (mx, mz) != (px, pz) {
+                // far off: web walking (doors, the farm's gates); next to it: one step
+                if w.dist(px, pz) > 3 {
+                    let Some(v) = go(run, w, rt, (0, px, pz), 0) else { return Plan::Stuck(format!("{}: no way behind the sheep at {px},{pz}", title)) };
+                    return Plan::Act(v);
+                }
+                return Plan::Act(vec![Action::WalkTo(px, pz)]);
+            }
+            Plan::Act(vec![Action::OpNpcId { op: 1, nid: n.nid, until: Cond::NpcGone(npc, n.x, n.z, 0), timeout: 4 }])
         }
         Do::OpLocTry { loc, op, at, choices, results } => {
             let seq = w.msg_seq;
@@ -1051,6 +1128,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::UseOnHeld { obj, onto, done } => Plan::Act(vec![Action::UseOnHeld { obj, onto, until: done.cond(), timeout: 15 }]),
         Do::Wear { obj } => Plan::Act(vec![Action::Wield { obj, until: Cond::Worn(obj), timeout: 15 }]),
+        Do::UseOnObj { obj, onto, at, done } => {
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to obj {onto} at {at:?}", title)) };
+            v.push(Action::UseOnObj { x: at.1, z: at.2, obj: onto, use_obj: obj, until: done.cond(), timeout: 30 });
+            Plan::Act(v)
+        }
         // added for squire
         Do::Combine { obj, onto, choices, gives } => Plan::Act(vec![
             Action::UseOnHeld { obj, onto, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 15 },
@@ -1104,6 +1186,23 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // biohazard varp 10..12; added for biohazard)
             v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Any(vec![Cond::ChatOpen, Cond::Near(land.0, land.1, 0)]), timeout: 30, resend: 10 });
             v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Near(land.0, land.1, 0), timeout: 60 });
+            Plan::Act(v)
+        }
+        Do::Essence { keep } => {
+            use crate::ids::{ESSENCE_ROCKS, LOC_ESSENCE_ROCK, LOC_MINE_PORTAL, MINE_PORTALS, NPC_AUBURY};
+            use crate::world::Region;
+            let nearest = |ps: &[(i32, i32)]| *ps.iter().min_by_key(|(x, z)| w.dist(*x, *z)).unwrap();
+            if w.region() == Region::Mine {
+                if w.free_slots() > keep {
+                    let r = nearest(&ESSENCE_ROCKS);
+                    return Plan::Act(vec![Action::OpLoc { op: 1, id: LOC_ESSENCE_ROCK, x: r.0, z: r.1, until: Cond::Any(vec![Cond::FreeAtMost(keep), Cond::Msg("too full")]), timeout: 300, resend: 30 }]);
+                }
+                let p = nearest(&MINE_PORTALS);
+                return Plan::Act(vec![Action::OpLoc { op: 1, id: LOC_MINE_PORTAL, x: p.0, z: p.1, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 10 }]);
+            }
+            let Some(mut v) = go(run, w, rt, (0, 3253, 3401), 4) else { return Plan::Stuck(format!("{}: no way to Aubury", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpNpc { op: 4, ntype: NPC_AUBURY, until: Cond::Region(Region::Mine), timeout: 40 });
             Plan::Act(v)
         }
         Do::Travel { at, r } => {
@@ -1188,6 +1287,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "demon" => demon::KEEP,
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
+        "sheepherder" => sheepherder::KEEP,
         "murder" => murder::KEEP,
         "elena" => elena::KEEP,
         "ball" => ball::KEEP,
@@ -1195,11 +1295,12 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "biohazard" => biohazard::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
+        "priestperil" => priestperil::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
         // an auto quest (quest::auto): every obj its compiled graph knows
-        _ => auto::keep(quest_id),
+        _ => auto::keep(qkey(quest_id)),
     }
 }
 
@@ -1306,7 +1407,7 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
     // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
-    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || biohazard::in_pocket(w) { return None; }
+    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;

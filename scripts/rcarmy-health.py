@@ -43,6 +43,9 @@ GROUP = {**{j: "rc" for j in ["Crafter", "Runner", "Miner", "BankFerry", "Courie
          "Duelist": "steels", "Buyer": "supply", "Woodcutter": "wood", "Cutler": "wood"}
 try: groups = set(json.load(open(os.path.join(TUI, "rcarmy-control.json"))).get("groups") or [])
 except Exception: groups = set()
+# fleet jobs are listed under fleet.bots, not bots (the wood pod's Woodcutters, the fleet pod's site workers)
+names = {b.get("name") for b in bots}
+bots = bots + [b for b in (st.get("fleet") or {}).get("bots", []) if b.get("name") not in names]
 if groups:
     bots = [b for b in bots if GROUP.get(b.get("job"), "fleet") in groups]
 # the RC checks (Runelord's xp, couriers, crafter trades) only where the crafter runs (the swarm-rc pod)

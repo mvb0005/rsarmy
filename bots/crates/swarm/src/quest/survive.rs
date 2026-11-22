@@ -86,6 +86,12 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
     match (quest, stage) {
         // Waterfall: Glarial's tomb is entered without weapons or armour (skeletons), the dungeon has fire giants (11 max,
         // every 5 ticks). Stage 3 = before the tomb, 4 = in it / on the way, 5-7 = the dungeon.
+        // Priest in Peril: the temple guard dog (stage 2) and the evil monks (stages 4-5: the golden key's monk, but the
+        // others join and heal), max 3 each. The temple and the mausoleum are pockets (no supply trip from inside). Flee:
+        // the temple's top floor by the cell (no monks there; web walking reaches it inside the temple; from the
+        // mausoleum it's out of range and survive::refuge takes the nearest bank). A flee to west of the temple was "no
+        // path" from inside, and qpp1 died at the monks on 4 food (local run, 2026-11-19)
+        ("priestperil", 2 | 4 | 5) => Some(Need { food: 8, safe: (2, 3414, 3489), pocket: super::priestperil::in_pocket }),
         ("waterfall", 3..=7) => Some(Need { food: 10, safe: (0, super::waterfall::FAIL.0, super::waterfall::FAIL.1), pocket: super::waterfall::in_pocket }),
         // The Knight's Sword: the blurite rocks in the ice dungeon under Thurgo's cliff are exposed 459 (ice giants and
         // warriors); web walking's sturdy budget 330·(hp + heal)/hp lets a 35-hp Steel in from ~16 heal carried (`webwalk

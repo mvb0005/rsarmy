@@ -514,6 +514,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // and a hunt that timed out without its drop (op2 … timed out): imp beads are 5/128 a kill each, ~53 kills
                     // for all four, so a hunter making kills would hit 6 "failures" long before its beads (2026-11-18)
                     Status::Failed(why) if questing && (why == "wait timed out" || (why.starts_with("op2 npc") && why.contains("timed out"))) => {}
+                    Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
                         consecutive_fails += 1;
