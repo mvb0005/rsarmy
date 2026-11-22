@@ -106,6 +106,14 @@ fn spawns_in_reach(p: (i32, i32)) -> i32 {
     k
 }
 
+/// Hostile spawns whose reach (plus `margin`, a chasing npc's extra steps) covers p: a flee target to avoid.
+pub fn spawns_near(p: (i32, i32), margin: i32) -> i32 {
+    let d = danger(); let (gx, gz) = (p.0.div_euclid(32), p.1.div_euclid(32));
+    let mut k = 0;
+    for x in gx - 1..=gx + 1 { for z in gz - 1..=gz + 1 { if let Some(v) = d.get(&(x, z)) { k += v.iter().filter(|(dx, dz, r)| cheb(p, (*dx, *dz)) <= *r + margin).count() as i32; } } }
+    k
+}
+
 static FAILS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
 
 /// Record a leg timeout on `route` (exec.rs failure "<route>: leg N to x,z timed out").
