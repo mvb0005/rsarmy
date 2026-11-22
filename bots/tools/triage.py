@@ -280,6 +280,8 @@ def main():
             if not r.get("online") or r.get("paused") or r["job"] in STANDING: continue
             if a.job and r["job"].lower() != a.job.lower(): continue
             if a.bot and a.bot.lower() not in r["name"].lower(): continue
+            # the Buyer stands at its desk "thinking" while no Steel has an order open: by design (Flint, 20 min, 2026-11-22)
+            if r["job"] == "Buyer" and r.get("state") == "thinking" and not (st.get("supply") or {}).get("orders") and not (st.get("supply") or {}).get("deliver"): continue
             state, fs = r.get("state", ""), r.get("for_s", 0)
             idle = r.get("idle_s", 0)
             # a farm fighter in its pen is "thinking" for hours by design (exec idle, fighting): stalled only without xp/items too
