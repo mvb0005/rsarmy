@@ -32,27 +32,42 @@ What the quest journal adds at each value of the progress varp (lines repeated f
 - He told me a pack of lies about the Carnilleans, then asked me to join the cult. Obviously, I refused.
 - I was still no closer to recovering the missing armour
 
-**`%hazeelcult_side = ^hazeelcult_evilside [1]`**
+**`%hazeelcultquest = ^hazeelcult_clivet_decision [4] & %hazeelcult_side = ^hazeelcult_evilside [1]`**
 
 - Clivet told me the truth about the Carnilleans, and I decided I would help them in their revenge. He gave me some poison to put into the family's food
 - Having decided to assist the cult in their mission to revive Hazeel, I have poisoned some food to try and poison the Carnilleans.
+
+**`%hazeelcultquest = ^hazeelcult_poured_poison [5] & %hazeelcult_side = ^hazeelcult_evilside [1]`**
+
 - I spoke to Clivet and he told me that I had failed, but he gave me an amulet anyway.
 - By turning the sewer valves in the directions shown by the amulet, I can take the sewer raft to the hideout
 - I should report back to Clivet.
 - Then I managed to take the sewer rafts to the cult hideout.
+
+**`%hazeelcultquest =  ^hazeelcult_finished_side_task [6] & %hazeelcult_side = ^hazeelcult_evilside [1]`**
+
 - Alomone told me to find a spell scroll that is hidden somewhere within the Carnillean household
 - I found the scroll needed to revive Hazeel in a secret compartment upstairs at the Carnillean Mansion.
+
+**`%hazeelcultquest = ^hazeelcult_given_armour_or_scroll [7] & %hazeelcult_side = ^hazeelcult_evilside [1]`**
+
 - I should take the scroll to Alomone so they can perform the ceremony to revive Hazeel and get my reward.
 - I gave Alomone the scroll from the Carnillean Mansion and helped perform the revivification of Hazeel.
 - I was rewarded for all of my help in returning Hazeel to his followers.
 - QUEST COMPLETE!
 
-**`otherwise`**
+**`%hazeelcultquest = ^hazeelcult_clivet_decision [4] & %hazeelcult_side ! ^hazeelcult_evilside [1]`**
 
 - After speaking to him, he jumped onto a raft and headed into the sewer system. I need to find a way to follow.
 - I managed to enter the hideout, kill the cult leader and retrieve the armour. I discovered that Jones the Butler was secretly a member of the cult and a traitor.
+
+**`%hazeelcultquest =  ^hazeelcult_finished_side_task [6] & %hazeelcult_side ! ^hazeelcult_evilside [1]`**
+
 - I should return Ceril's armour and tell him about Jones
 - I returned the armour, but Ceril didn't believe Jones was involved with the cult and was responsible for the theft.
+
+**`%hazeelcultquest = ^hazeelcult_given_armour_or_scroll [7] & %hazeelcult_side ! ^hazeelcult_evilside [1]`**
+
 - I have to find some evidence linking Butler Jones to the Cult so that I can clear my name and claim my reward
 - I found undeniable evidence that the Butler was involved with the cult and gave it to Ceril. My name was cleared and I graciously accepted the reward for all of my help.
 

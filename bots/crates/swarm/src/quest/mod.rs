@@ -129,7 +129,7 @@ mod stage_read_tests {
         let mut bad = vec![];
         // the quests the Steels do (the rest of quests.json has no spec yet)
         for id in super::role::ORDER {
-            let q = &d.quests[*id];
+            let q = &d.quests[super::qkey(id)];
             for (i, s) in q.stages.iter().enumerate() {
                 if s.frags.is_empty() { continue; }
                 let text: String = s.frags.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join(" ");
@@ -1264,7 +1264,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
         // an auto quest (quest::auto): every obj its compiled graph knows
-        _ => auto::keep(quest_id),
+        _ => auto::keep(qkey(quest_id)),
     }
 }
 

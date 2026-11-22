@@ -593,8 +593,12 @@ def main():
             sv = stage_values(st['cond'], qvar, w.val, domain)
             # the journal is an if / else-if chain: a value an earlier stage matched isn't this one's
             # (Sheep Shearer's stage 1 "%sheep < 22" would otherwise include 0, the not-started stage)
-            if sv is not None: sv = [v for v in sv if v not in covered]
-            stages.append(sv); covered |= set(sv or [])
+            # except a side stage (gen-guides' "side": a branch on another varp split at its own progress checks): the
+            # good and the evil side of Hazeel Cult both have a stage at progress 4, told apart by the journal only
+            side = st.get('side', False)
+            if sv is not None and not side: sv = [v for v in sv if v not in covered]
+            stages.append(sv)
+            if not side: covered |= set(sv or [])
         # 'otherwise' = whatever the earlier stages didn't cover (in domain)
         stages = [sv if sv is not None else [v for v in domain if v not in covered] for sv in stages]
         def ent(kind, subj):
