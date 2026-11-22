@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "biohazard"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -405,8 +405,12 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let on_fluffs = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "fluffs");
     if !on_fluffs { if let Some(v) = super::fluffs::escape_actions(w) { return Some(v); } }
     // and Plague City's (West Ardougne, the sewer, McGrubor's Wood: none of their ways out is in web walking)
+    // and Biohazard's (the mourner HQ and its yard, Varrock's east pocket); on Biohazard, West Ardougne is where the quest
+    // is, so Plague City's escape (the manhole) doesn't pull it out either
+    let on_biohazard = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "biohazard");
+    if !on_biohazard { if let Some(v) = super::biohazard::escape_actions(w) { return Some(v); } }
     let on_elena = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "elena");
-    if !on_elena { if let Some(v) = super::elena::escape_actions(w) { return Some(v); } }
+    if !on_elena && !on_biohazard { if let Some(v) = super::elena::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {

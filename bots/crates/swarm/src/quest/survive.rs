@@ -109,6 +109,9 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // Stage 17's snape grass (its only spawns, 2906,3297 and around) is exposed 603: 6 pieces give 503, 12 (36 heal)
         // ~642 (qpc2 on foot: "no safe path to 0,2906,3297~6: exposed 603 > 503" ×14)
         ("elena", 17) => Some(Need { food: 12, safe: (0, 2568, 3334), pocket: super::elena::in_pocket }),
+        // Biohazard: the same far trips (East Ardougne ↔ Rimmington ↔ Varrock) and the sick mourner upstairs in the HQ
+        // (level 13); no supply trips from West Ardougne or the quest's pockets
+        ("biohazard", 0..=15) => Some(Need { food: 6, safe: (0, 2592, 3336), pocket: |w| super::elena::in_pocket(w) || super::biohazard::in_pocket(w) }),
         ("elena", 0..=21) => Some(Need { food: 6, safe: (0, 2568, 3334), pocket: super::elena::in_pocket }),
         // Prince Ali Rescue: Joe (stage 3) and the cell door (stage 5) are in Draynor jail, whose jail guards (917,
         // level 26, max 3, aggressive, wander 11) killed Steels there 56 times by 2026-11-19 (each death lost the beers
