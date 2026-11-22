@@ -124,6 +124,12 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
   hold, also one an errand boy holds (server-only %bioerrand), and the boy's refusal is a chatnpc line, no message, so
   the Talk to him looped into a LIVELOCK (Ada Steel, stage 13 at 2932,3219, 2026-11-22). Read the refusal line from
   `w.texts` while fresh (`text_frame`), and act on it (drop the surplus vial).
+- **An action's `until` already true before it is sent:** `UseOnNpcOnce` ended on "a slot filled" (`FreeAtMost(27 −
+  used)`), which a 28/28 pack meets at once, so the herb was never handed over and the Steel stood re-reading the journal
+  (watchdog "interface main Some(8134) … exec button 7365" alternating with "exec idle") into a LIVELOCK, then died there
+  to the jungle spiders with no food: `survival_tick` skipped food-less Steels even under attack (Bo Steel, Jungle Potion
+  progress 4 at 2801,3094, 2026-11-22). `auto::tests::jungle_every_progress_value_plans_an_act` plans every progress
+  value × held herb × full pack and checks the last action isn't done before it starts: copy it for a quest's sweep.
 - **False COMPLETE:** done only when the quest list is green or the game said "Quest complete".
 - **Wrong sub-step for the place:** `dungeon()` called `pebble_and_tomb()` inside the tomb (23 climbs).
 - **Re-buying:** a second rum after a reload, 4 bronze pickaxes. Check what's done before buying.

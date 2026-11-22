@@ -1218,8 +1218,13 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             let have = w.inv.count(obj);
             // one use: done when anything in the inventory changed (shearing adds wool; an escape changes nothing
             // and the arm re-sends to the nearest npc)
+            // (not with a full pack: FreeAtMost(0) held before the use was sent, so the action ended at once and the Steel
+            // stood re-reading the journal into a LIVELOCK: Bo Steel at 28/28 by Trufitus with the Ardrigal, Jungle
+            // Potion progress 4, 2026-11-22. A full pack gains nothing; the herb leaving it is CountBelow)
             let used = w.inv.used();
-            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Any(vec![Cond::FreeAtMost(28usize.saturating_sub(used + 1)), Cond::CountBelow(obj, have)]), timeout: 30 });
+            let mut done = vec![Cond::CountBelow(obj, have)];
+            if used < 28 { done.push(Cond::FreeAtMost(27 - used)); }
+            v.push(Action::UseOnNpc { ntype: npc, obj, until: Cond::Any(done), timeout: 30 });
             Plan::Act(v)
         }
         // added for sheep

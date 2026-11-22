@@ -736,6 +736,62 @@ mod tests {
     }
 
     #[test]
+    fn jungle_every_progress_value_plans_an_act() {
+        // every %junglepotion value (junglepotion.constant 0..13) × whatever herb the journal's inventory branches can
+        // hold, at the village and with a full pack: the stage it reads as plans an action that isn't already done before
+        // it is sent. Bo Steel at 28/28 by Trufitus with the Ardrigal (progress 4) planned UseOnNpcOnce, whose until held
+        // at once, and stood re-reading the journal into a LIVELOCK, then died there (2026-11-22)
+        use crate::exec::{Action, Cond};
+        use super::jungle::{HERBS, HERB_OBJS};
+        let Some(q) = quest("junglepotion") else { return };
+        set_current(q.id);
+        let Some(d) = super::super::db() else { return };
+        let jq = &d.quests["junglepotion"];
+        // the stage the journal reads at each progress value with `held` (junglepotion_journal.rs2): a found stage
+        // without its identified herb repeats the get stage's line; progress 2 with the unidentified weed shows only
+        // the header (stage 0); 12 and 13 are complete (the quest list is green: Plan::Done before any step)
+        let reads = |p: usize, held: &[u16]| -> Option<usize> {
+            match p {
+                2 if held.contains(&1525) && !held.contains(&1526) => Some(0),
+                2 | 4 | 6 | 8 | 10 => Some(if held.contains(&HERBS[p / 2 - 1].2) { p } else { p - 1 }),
+                12 | 13 => None,
+                _ => Some(p),
+            }
+        };
+        let unwait = |c: &Cond, w: &World| c.eval(w, 0);
+        for p in 0..=13usize {
+            for herb in std::iter::once(None).chain(HERB_OBJS.iter().copied().map(Some)) {
+                for full in [false, true] {
+                    let mut items: Vec<(u16, u32)> = vec![(177, 1)];
+                    if let Some(h) = herb { items.push((h, 1)); }
+                    let held: Vec<u16> = items.iter().map(|(o, _)| *o).collect();
+                    let Some(stage) = reads(p, &held) else { continue };
+                    assert!(stage < jq.stages.len());
+                    let mut w = at(2808, 3086, 0, &items);
+                    if full { for i in items.len()..28 { w.inv.slots[i] = Some((5000 + i as u16, 1)); } }
+                    let d = (q.step)(stage, &w);
+                    assert!(!matches!(d, Do::Wait { .. }), "progress {p} holding {held:?} (stage {stage}, full {full}): {d:?}");
+                    let mut run = super::super::Run::new(q);
+                    run.teleport = true;
+                    match super::super::act(&mut run, &w, &HashMap::new(), "t", d.clone()) {
+                        super::super::Plan::Act(v) => {
+                            assert!(!v.is_empty(), "progress {p} holding {held:?} (full {full}): {d:?} planned nothing");
+                            let until = match v.last().unwrap() {
+                                Action::UseOnNpc { until, .. } | Action::OpHeld { until, .. } | Action::OpLoc { until, .. }
+                                | Action::Shop { until, .. } | Action::Wait { until, .. } => Some(until),
+                                _ => None,
+                            };
+                            if let Some(u) = until { assert!(!unwait(u, &w), "progress {p} holding {held:?} (full {full}): {d:?} is done before it starts: {u:?}"); }
+                        }
+                        super::super::Plan::Wait => panic!("progress {p} holding {held:?} (full {full}): {d:?} waits"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn hazeel_good_side_steps() {
         use super::hazeel::*;
         let Some(q) = quest("hazeelcult") else { return };

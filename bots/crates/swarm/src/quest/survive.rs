@@ -315,6 +315,9 @@ fn attackers(w: &World) -> Vec<(u16, u32, u32)> {
         .filter_map(|n| combat().get(&n.ntype).map(|(m, r)| (n.nid, *m, *r))).collect()
 }
 
+/// any npc attacking us (survive::attackers): role::survival_tick runs the flee rule for a Steel without food then too
+pub fn under_attack(w: &World) -> bool { !attackers(w).is_empty() }
+
 impl Eater {
     /// One frame: poisoned in peril (poison_cure), drink or eat on the eat cooldown. True when it sent one.
     pub fn cure(&mut self, w: &World, out: &mut Out) -> bool {
@@ -521,6 +524,16 @@ mod tests {
         assert_eq!(e.tick(&giant_world(9, 12, true), &mut out), Tick::Idle);
         assert_eq!(e.tick(&giant_world(9, 13, true), &mut out), Tick::Ate);
         assert_eq!(e.eaten, 2);
+    }
+
+    #[test]
+    fn under_attack_reads_the_attacker() {
+        // role::survival_tick skips a food-less Steel only when nobody attacks it: Bo Steel (food 0) died idle by
+        // Trufitus among the jungle spiders without fleeing (2026-11-22)
+        assert!(under_attack(&giant_world(20, 9, false)));
+        let mut w = giant_world(20, 9, false);
+        w.npcs.list.clear();
+        assert!(!under_attack(&w));
     }
 
     #[test]

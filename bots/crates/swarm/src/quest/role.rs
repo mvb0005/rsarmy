@@ -826,7 +826,10 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     // the food uneaten in the pack (2026-11-19)
     if pocket_trip_tick(name, w, exec) { return; }
     let n = survival(name);
-    if n.is_none() && super::survive::food_count(w) == 0 && super::survive::poison_cure(w).is_none() { return; }
+    // (not while attacked: with no food the eater's flee rules are all that's left. Bo Steel, food 0, stood by Trufitus
+    // at 2801,3094 in a livelock with the aggressive jungle spiders (npc 62) wandering in from 2796-2799,3104-3116 and
+    // DIED there, never fleeing, 2026-11-22)
+    if n.is_none() && super::survive::food_count(w) == 0 && super::survive::poison_cure(w).is_none() && !super::survive::under_attack(w) { return; }
     // also with no quest run: a recovery walk back from a random event's teleport (Ora Steel, Ardougne Monastery →
     // "walk rec_35" over White Wolf Mountain) or the gap between quests is just as deadly (DIED at 2863,3446, 2026-11-19)
     // poisoned within reach of death: an antipoison, the strange fruit or food, any quest (Ned Steel died of poison in
