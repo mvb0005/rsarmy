@@ -531,8 +531,15 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
 /// `plan` for one bot's state (taken out of BOTS): pick a quest, plan its step, account for the result.
 fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, offset: usize, on: &HashMap<&'static str, usize>,
     confirmed: &HashSet<&'static str>) -> Option<Vec<Action>> {
-    for _ in 0..MAX_PASSES {
+    for pass in 0..MAX_PASSES {
         if b.run.is_none() {
+            // a quest just ended (done or STUCK) inside a pocket only its own steps leave: out first, before the next
+            // quest's first trip. `plan` checked the escapes with that quest still current, so its own pocket was
+            // skipped: Pip and Rex Steel finished Priest in Peril at Drezel downstairs and the next trip failed "no path
+            // from (0, 3439, 9896) … (41 tiles searched)" (2026-11-22)
+            if pass > 0 {
+                if let Some(v) = escape_plan(name, w, None) { b.escaping = true; return Some(v); }
+            }
             let only = guest_of(name);
             let id = match pick(b, offset, on, Instant::now(), confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
@@ -900,6 +907,26 @@ mod tests {
         let next = b.run.as_ref().map(|r| r.quest.id);
         assert!(r.is_some_and(|v| !v.is_empty()) && next.is_some_and(|q| q != "hazeelcult"), "the next quest's step: {next:?}");
         assert!(b.planning.is_none(), "the bot's own state back in BOTS, not the placeholder");
+    }
+
+    /// Pip and Rex Steel finished Priest in Peril downstairs by Drezel (a pocket behind two quest gates): the same plan
+    /// went straight on to the next quest's trip, "no path … (41 tiles searched)". Now the escape comes first.
+    #[test]
+    fn a_quest_done_in_its_pocket_escapes_first() {
+        let Some(d) = super::super::db() else { return }; // no quests.json in this checkout
+        let name = "test pip done Steel";
+        DRAFT.lock().unwrap().insert(name.to_string(), 0);
+        lock_bots().entry(name.to_string()).or_default().run = Some(Run::new(super::super::quest("priestperil").unwrap()));
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((3439, 9896, 0));
+        w.if_colours.insert(d.quests["priestperil"].com, super::super::GREEN_FOR_TESTS);
+        let want = super::super::priestperil::escape_actions(&w).expect("Drezel's room is a pocket");
+        let r = plan(name, &w, &HashMap::new());
+        assert_eq!(format!("{r:?}"), format!("{:?}", Some(want)), "the gate out, not the next quest's trip");
+        let bots = lock_bots();
+        let b = &bots[name];
+        assert!(b.done.contains("priestperil") && b.escaping, "done, and the plan is an escape: {:?}", b.done);
     }
 
     #[test]

@@ -65,6 +65,10 @@ Usually not web walking's fault. Find which of these it is before touching the g
   died, and the trip wedged at 314 s (priestperil bank, then fishingcompo training, 2026-11-22). The renderer now never
   steps onto a `webwalk::graph::WALL_NPCS` spawn (151 fly trap, 152 Draynor Manor nasty tree; RENDER_VERSION 11). A
   walking blockwalk npc (fluffs' kitten crates) is still the spec's problem.
+- **A quest that ends inside its own pocket:** `role::plan` checks the escapes with the current quest's own pocket
+  skipped, and a Done (or STUCK) inside it went straight on to the next quest's first trip in the same plan: Pip and Rex
+  Steel finished Priest in Peril by Drezel downstairs, "no path from (0, 3439, 9896) to 0,3092,3243~3 (41 tiles
+  searched)", once per completion. `plan_bot` now runs the escapes after a quest ends, before picking the next (2026-11-22).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 
