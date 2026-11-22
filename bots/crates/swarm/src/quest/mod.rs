@@ -57,6 +57,8 @@ pub enum QState { NotStarted, InProgress, Done }
 /// RGB555 as the server sends them (colour.constant ^red_rgb / ^yellow_rgb / ^green_rgb)
 const RED: u16 = 0x7C00;
 const GREEN: u16 = 0x03E0;
+#[cfg(test)]
+pub(crate) const GREEN_FOR_TESTS: u16 = GREEN;
 
 /// The quest list's colour for this quest; None until the server sent it (login sends the whole list).
 pub fn qstate(w: &World, com: u16) -> Option<QState> {

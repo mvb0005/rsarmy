@@ -87,6 +87,13 @@ docs/BOTS.md. `triage.py`, `fixes.py` and `quest-stuck.py` run in every swarm po
   `BOOK` and `Shared` (2026-11-19). `bots/tools/lock-order.py` checks it, and `cargo test` runs it
   (`locks::tests`). A freeze now logs `FREEZE: … locks held throughout: [..]` (the pair) and exits after 180 s for a
   supervised restart; triage shows those lines.
+- **One lock held alone is not a deadlock**: it's a holder that never lets go (a spin, a blocking call). The
+  2026-11-22 crash loop (13 restarts) was `["…role::BOTS"]` alone: one tokio worker at 100% CPU in role::plan's pick loop
+  (auto quests' Run id "hazeelcult" vs ORDER "auto:hazeelcult"), the other three parked on BOTS. The FREEZE line now
+  names where BOTS was taken and each thread's state/CPU (`R +200` = spinning), and `freeze-sample` lines follow: run
+  `bots/tools/freeze-sample.py symbolize <binary> <log>` (binary: `kubectl exec swarm-0 -c rcarmy -- cat /proc/1/exe`).
+  For a freeze the samples don't explain, `freeze-sample.py live` ptrace-samples the frozen pod (ephemeral debug
+  container). `["Shared", X]` together with X held alone earlier is the control poll waiting on X, not a second bug.
 - `LIKE '%COMPLETE%'` in sqlite is case-insensitive and matched "completed": use `GLOB` (2026-11-19).
 - Desk lines carry the partner's name, not the owner's: triage attributes them to the partner (2026-11-19).
 - Run the tools from a worktree and they still read the main checkout's `.tui` (resolved via git).

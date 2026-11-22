@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "bots/crates/swarm/src"
 STATIC = re.compile(r"^\s*(?:pub(?:\(crate\))?\s+)?static\s+([A-Z][A-Z0-9_]+)\s*:[^=]*Mutex", re.M)
 # a binding that keeps the guard itself (not `X.lock().unwrap().contains(..)`, which is a value)
-BIND = re.compile(r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*(?:crate::[\w:]+::)?([A-Z][A-Z0-9_]+)\.lock\(\)(?:\.unwrap\(\)|\.expect\([^)]*\))?\s*;")
+# + a `lock_<static>()` helper (quest::role::lock_bots records the acquisition site for the freeze report): BOTS
+BIND = re.compile(r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*(?:(?:crate::[\w:]+::)?([A-Z][A-Z0-9_]+)\.lock\(\)(?:\.unwrap\(\)|\.expect\([^)]*\))?|lock_([a-z][a-z0-9_]*)\(\))\s*;")
 SHARED = re.compile(r"\b(sh|shared|s_arc)\.lock\(\)|Arc<Mutex<Shared>>.*\.lock\(\)")
 
 def statics():
@@ -42,7 +43,7 @@ def scan(path, names):
             elif kind == "}":
                 depth -= 1
                 live = [x for x in live if x[2] <= depth]
-            elif kind == "bind" and m.group(2) in names: live.append((m.group(1), m.group(2), depth, i))
+            elif kind == "bind" and (st := m.group(2) or m.group(3).upper()) in names: live.append((m.group(1), st, depth, i))
             elif kind == "shared" and live and "lock-order: ok" not in line:
                 for g, st, d, ln in live:
                     out.append(f"{path.relative_to(ROOT)}:{i}: Shared locked while `{g}` ({st}, taken at line {ln}) is alive")
