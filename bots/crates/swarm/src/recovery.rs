@@ -56,6 +56,10 @@ fn on_deck(w: &World) -> Option<&'static Boat> {
     spots().iter().filter_map(|s| s.boat.as_ref()).find(|b| w.pos().is_some_and(|p| p.2 == b.deck.0) && w.dist(b.deck.1, b.deck.2) <= 12)
 }
 
+/// Anywhere on Karamja (quest::role's box + Musa Point) without the fare: webwalk plans no boat it can't pay, so every trip
+/// fails "no path" (Miners/BankFerry at 2906,3163, 47 from the Musa officer, outside on_karamja's 40: 3600+ fails, 2026-11-20)
+fn broke_on_karamja(w: &World) -> bool { crate::quest::role::on_karamja(w) && w.inv.count(COINS) < FARE }
+
 /// Is this bot somewhere only a teleport puts it? (The planner hands it to `plan` below.)
 pub fn lost(job: Job, w: &World) -> bool {
     match w.region() {
@@ -64,7 +68,7 @@ pub fn lost(job: Job, w: &World) -> bool {
         Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
         // a fleet bot on Karamja is crossing it on purpose (nav.rs boats: Musa Point → Brimhaven for Ardougne); nav plans
         // its way on from anywhere there, so recovery's "ship home from the nearest officer" would send it back
-        Region::Surface => on_karamja(w).is_some() && !job.is_fleet(),
+        Region::Surface => !job.is_fleet() && (on_karamja(w).is_some() || broke_on_karamja(w)),
         _ => false,
     }
 }
@@ -86,15 +90,35 @@ pub fn at_spot(w: &World) -> bool {
 /// inside the guard camp: the whole pack walked off to the tower, 2026-11-16)
 static CAME_DOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
 
-pub fn plan(name: &str, job: Job, w: &World) -> Option<Result<Vec<Action>, String>> {
+/// the gangplanks off docked ships (loc, x, z; all on level 1, to level 0), from bots/data/webwalk/transports.json
+/// (`[oploc1,_gangplank_disembark]`): Brimhaven, Ardougne, from Entrana, Musa Point (sarim ship), Port Sarim (karamja
+/// ship), to Entrana
+const DECK_PLANKS: [(u16, i32, i32); 6] = [(2086, 2683, 3269), (2088, 2774, 3234), (2415, 2834, 3333), (2082, 2956, 3144), (2084, 3031, 3217), (2413, 3048, 3232)];
+
+pub fn plan(name: &str, job: Job, w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<Result<Vec<Action>, String>> {
     if !lost(job, w) { return None; }
     let (x, z, l) = w.pos()?;
     let ug = z >= 6400;
     if let Some(b) = on_deck(w) {
         return Some(Ok(vec![Action::OpLoc { op: 1, id: b.plank.0, x: b.plank.1, z: b.plank.2, until: Cond::Level(0), timeout: 30, resend: 6 }]));
     }
+    // any docked ship's deck (level 1): its gangplank (the webwalk transports' disembark ops). A relog mid-voyage lands
+    // on the deck, and Flint (the Buyer) sat on the Musa Point deck relogging for an hour: "no known way down", 2026-11-19
+    if l == 1 {
+        if let Some(&(id, px, pz)) = DECK_PLANKS.iter().filter(|p| w.dist(p.1, p.2) <= 12).min_by_key(|p| w.dist(p.1, p.2)) {
+            return Some(Ok(vec![Action::OpLoc { op: 1, id, x: px, z: pz, until: Cond::Level(0), timeout: 30, resend: 6 }]));
+        }
+    }
+    if on_karamja(w).is_none() && broke_on_karamja(w) {
+        if let Some(v) = crate::quest::role::karamja_fare_actions(w, rt) { return Some(Ok(v)); }
+        return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS))));
+    }
     if let Some(b) = on_karamja(w) {
-        if w.inv.count(COINS) < FARE { return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS)))); }
+        if w.inv.count(COINS) < FARE {
+            // earn it at Luthas (10 bananas → the crate → 30 coins), as the questing Steels do
+            if let Some(v) = crate::quest::role::karamja_fare_actions(w, rt) { return Some(Ok(v)); }
+            return Some(Err(format!("on Karamja at {x},{z} with {} coins: the boat costs {FARE}", w.inv.count(COINS))));
+        }
         let mut v = vec![];
         if w.dist(b.officer.0, b.officer.1) > 3 { v.push(Action::Route(b.route.clone())); }
         v.push(Action::OpNpc { op: 1, ntype: b.npc, until: Cond::ChatOpen, timeout: 30 });
@@ -137,3 +161,35 @@ fn on_work_route(rt: &std::collections::HashMap<String, crate::routes::Route>, p
 
 /// Recovery ground routes (they all end at the Wizards' Tower ladder room)
 pub fn ground_routes() -> impl Iterator<Item = &'static str> { spots().iter().filter_map(|s| s.ground.as_deref()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn karamja(items: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        let mut i = 0;
+        for (o, n) in items {
+            if *o == COINS { w.inv.slots[i] = Some((*o, *n)); i += 1; continue; }
+            for _ in 0..*n { w.inv.slots[i] = Some((*o, 1)); i += 1; }
+        }
+        w.me.pos = Some((2772, 3235, 0)); // Brimhaven
+        w
+    }
+
+    #[test]
+    fn broke_on_karamja_earns_the_fare() {
+        let _ = SPOTS.set(load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/routes.json")));
+        let rt = Default::default();
+        // no coins, empty pack: the banana job (not Err)
+        let r = plan("T", Job::Miner, &karamja(&[]), &rt).expect("lost on Karamja");
+        assert!(r.is_ok(), "{r:?}");
+        // a full pack of ore: drop it first (keeps coins/bananas)
+        let r = plan("T", Job::Miner, &karamja(&[(440, 28)]), &rt).unwrap().unwrap();
+        assert!(matches!(r.as_slice(), [Action::Drop { .. }]), "{r:?}");
+        // the fare in hand: the boat
+        let r = plan("T", Job::Miner, &karamja(&[(COINS, 30)]), &rt).unwrap().unwrap();
+        assert!(r.iter().any(|a| matches!(a, Action::OpNpc { .. })), "{r:?}");
+    }
+}

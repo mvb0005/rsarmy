@@ -86,3 +86,14 @@ it gains no xp.
 2. `courier.rs`: shipments, the cycle, gates 1–4, the status JSON (`fleet.courier`: shipment, load, leg, ETA, refusals).
 3. `ardy_iron`: hub Diggers to the pickup desk, the Quartermaster's desk as dropoff, laws from the Steels.
 4. Move the other carriers onto it (Hauler delivery, bar keeper, RC `Job::Courier`) one at a time, measured.
+
+## Built (2026-11-20/21): ardy_iron, bank to bank
+- One courier at a time (`courier::shipper`: the first online Carrier) collects at the Ardougne south bank (iron_zoo's
+  haul bank, desk `iron_pickup`): the hub Diggers withdraw their iron as notes and hand them all over (no load cap).
+- **Bank to bank (user, 2026-11-21):** banks are per account and shared, so the courier banks the notes at the pickup
+  and withdraws them at the Falador west bank beside the Quartermaster. It never travels loaded; a courier holding notes
+  anywhere else banks them first.
+- **Teleport for speed (user):** before the Falador leg it gets Falador Teleport's runes (1 law, 1 water, 3 air: the
+  renderer doesn't count the staff). Laws come from the Steels, who keep theirs banked: up to 3 are called, fetch them
+  and walk to the courier (desk `law_in`; user: "feel free to move the fighters"). No laws to be had → the boats.
+- Ships while the Quartermaster holds < 3,000 iron notes. First run: 178,208 notes delivered (2026-11-21).

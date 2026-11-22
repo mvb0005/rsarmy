@@ -290,3 +290,11 @@ mod tests {
         }
     }
 }
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, GRAPH);
+    crate::held!(v, FAILS);
+    crate::held!(v, DEATHS);
+}

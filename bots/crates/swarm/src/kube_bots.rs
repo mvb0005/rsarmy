@@ -1,0 +1,291 @@
+//! Bots as Kubernetes resources (docs/BOTS.md): the `Bot` CRD (rsarmy.dev/v1) is the roster's desired state, and a
+//! group process is its controller. This module lists the Bots of the process's groups (spec: job, paused), and writes
+//! each bot's status back: on a change of phase, task or incident only, at most every `STATUS_MIN` per bot.
+//!
+//! **Safety:** the client is built for context `rsarmy` explicitly (or from the in-cluster config inside a pod). It
+//! never uses the kubeconfig's current context: that's the user's MTG cluster (`minikube`).
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use kube::api::{Api, ListParams, Patch, PatchParams};
+use kube::{Client, Config, CustomResource};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::army::{Job, Shared};
+
+/// the only kube context this code may use (the current context is the user's MTG cluster)
+pub const CONTEXT: &str = "rsarmy";
+pub const NAMESPACE: &str = "rsarmy";
+/// a bot's status is written at most this often, and only on a change
+pub const STATUS_MIN: Duration = Duration::from_secs(30);
+/// status patches per round (the round is 5 s): the API server and etcd stay calm (~490 bots)
+pub const PATCHES_PER_ROUND: usize = 25;
+
+#[derive(CustomResource, Deserialize, Serialize, Clone, Debug, Default, JsonSchema)]
+#[kube(group = "rsarmy.dev", version = "v1", kind = "Bot", namespaced, status = "BotStatus")]
+pub struct BotSpec {
+    pub account: String,
+    pub job: String,
+    pub group: String,
+    #[serde(default)] pub site: Option<String>,
+    #[serde(default)] pub stage: u8,
+    #[serde(default)] pub paused: bool,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotStatus {
+    #[serde(skip_serializing_if = "Option::is_none")] pub owner: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub sha: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub phase: Option<String>,
+    /// the job it is actually running (the fleet re-jobs bots by itself; spec.job is what a person last asked for)
+    #[serde(skip_serializing_if = "Option::is_none")] pub job: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub updated: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub idle_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub hp: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub position: Option<Vec<i32>>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub fails: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub last_incident: Option<Incident>,
+}
+#[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+pub struct Incident { pub class: String, pub at: String, pub detail: String }
+
+/// The kubeconfig options: always context `rsarmy`, never the current one.
+pub fn kubeconfig_options() -> kube::config::KubeConfigOptions {
+    kube::config::KubeConfigOptions { context: Some(CONTEXT.to_string()), cluster: None, user: None }
+}
+
+/// A client for the rsarmy cluster: in-cluster inside a pod, else the user's kubeconfig at context `rsarmy`.
+pub async fn client() -> Result<Client> {
+    // rustls can't pick between the crypto providers its dependents enable: name one (a panic killed the controller task)
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut cfg = if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() {
+        Config::incluster().context("in-cluster kube config")?
+    } else {
+        Config::from_kubeconfig(&kubeconfig_options()).await.with_context(|| format!("kubeconfig context {CONTEXT}"))?
+    };
+    cfg.default_namespace = NAMESPACE.to_string();
+    Client::try_from(cfg).context("kube client")
+}
+
+/// who runs the bots: the pod's name inside the cluster (swarm-0), else "host"
+pub fn owner() -> String {
+    if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() { std::env::var("HOSTNAME").unwrap_or_else(|_| "pod".into()) } else { "host".into() }
+}
+
+/// Is our own pod being deleted (deletionTimestamp set)? None outside a pod or when the API can't say. A SIGTERM
+/// without a deletion is a container restart (a deploy: `kubectl set image` on the pod): hand the sessions to the
+/// keeper instead of logging out (keeper.rs).
+pub async fn pod_deleting() -> Option<bool> {
+    if std::env::var("KUBERNETES_SERVICE_HOST").is_err() { return None; }
+    let name = std::env::var("HOSTNAME").ok()?;
+    let c = client().await.ok()?;
+    let pods: Api<k8s_openapi::api::core::v1::Pod> = Api::namespaced(c, NAMESPACE);
+    let p = tokio::time::timeout(Duration::from_secs(5), pods.get(&name)).await.ok()?.ok()?;
+    Some(p.metadata.deletion_timestamp.is_some())
+}
+
+pub fn api(c: &Client) -> Api<Bot> { Api::namespaced(c.clone(), NAMESPACE) }
+
+/// The label selector for a process's groups.
+pub fn selector(groups: &[String]) -> String { format!("rsarmy.dev/group in ({})", groups.join(",")) }
+
+/// The Bots of these groups, keyed by account.
+pub async fn list(c: &Client, groups: &[String]) -> Result<HashMap<String, Bot>> {
+    let bots = api(c).list(&ListParams::default().labels(&selector(groups))).await.context("list bots")?;
+    Ok(bots.items.into_iter().map(|b| (b.spec.account.clone(), b)).collect())
+}
+
+pub fn job_of(s: &str) -> Option<Job> { serde_json::from_value(serde_json::Value::String(s.to_string())).ok() }
+
+fn rfc3339(epoch: u64) -> String {
+    // UTC, seconds (no chrono dependency)
+    let (d, s) = (epoch / 86400, epoch % 86400);
+    let (h, m, sec) = (s / 3600, s % 3600 / 60, s % 60);
+    // civil from days (Howard Hinnant)
+    let z = d as i64 + 719468; let era = z.div_euclid(146097); let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153;
+    let dd = doy - (153 * mp + 2) / 5 + 1; let mm = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y + (mm <= 2) as i64, mm, dd, h, m, sec)
+}
+
+/// The status summary for one bot from its live record (and its triage incident, if any). `updated` is left out:
+/// the writer sets it, so it doesn't count as a change.
+pub fn summary(l: &crate::army::Live, job: Job, paused: bool, incident: Option<&Incident>, owner: &str) -> BotStatus {
+    let now = crate::army::epoch();
+    let idle = if l.progress > 0 { now.saturating_sub(l.progress) } else { 0 };
+    let phase = if paused { "Paused" } else if !l.online { "Offline" } else if l.state.starts_with("HELP") { "Stuck" }
+        else if idle > 1200 { "Idle" } else { "Busy" };
+    BotStatus {
+        owner: Some(owner.to_string()), sha: Some(crate::locks::SHA.to_string()), phase: Some(phase.into()), job: Some(format!("{job:?}")),
+        task: (!l.task.is_empty()).then(|| l.task.clone()),
+        state: Some(l.state.chars().take(80).collect()),
+        since: (l.since > 0).then(|| rfc3339(l.since)),
+        updated: None, idle_seconds: None, hp: None, position: None, fails: None, last_error: None,
+        last_incident: incident.cloned(),
+    }
+}
+
+/// The bits of a summary that, when they change, justify a write (not the ever-changing numbers).
+fn key(s: &BotStatus) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) {
+    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone())
+}
+
+/// incidents per bot from the spectate feed's last triage run (.tui/triage.json, written each minute)
+fn incidents(path: &str) -> HashMap<String, Incident> {
+    let Ok(t) = std::fs::read_to_string(path) else { return HashMap::new() };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { return HashMap::new() };
+    let at = rfc3339(v["t"].as_u64().unwrap_or(0));
+    let mut out = HashMap::new();
+    for c in v["clusters"].as_array().into_iter().flatten() {
+        for b in c["bots"].as_array().into_iter().flatten().filter_map(|b| b.as_str()) {
+            out.entry(b.to_string()).or_insert_with(|| Incident {
+                class: c["class"].as_str().unwrap_or("").into(), at: at.clone(),
+                detail: format!("#{} {} @ {}: {}", c["rank"], c["job"].as_str().unwrap_or(""), c["place"].as_str().unwrap_or(""),
+                    c["detail"].as_str().unwrap_or("").chars().take(120).collect::<String>()),
+            });
+        }
+    }
+    out
+}
+
+/// The controller loop: every 10 s the Bots of `groups` set `Shared.kube` (paused, jobs); every 5 s the changed
+/// statuses are written back (throttled). Errors are logged and retried; the army runs on without kube.
+pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_path: String) {
+    tokio::spawn(async move {
+        let c = loop {
+            match client().await {
+                Ok(c) => break c,
+                Err(e) => { eprintln!("[rcarmy] kube: no client ({e:#}); retrying in 30 s"); tokio::time::sleep(Duration::from_secs(30)).await; }
+            }
+        };
+        let api = api(&c);
+        let mut written: HashMap<String, (Instant, (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>))> = HashMap::new();
+        let mut last_list = Instant::now() - Duration::from_secs(60);
+        let mut names: HashMap<String, String> = HashMap::new(); // account → Bot name
+        loop {
+            if last_list.elapsed() >= Duration::from_secs(10) {
+                last_list = Instant::now();
+                // every group's Bots: ours drive paused/job/status; the others' accounts are foreign (never logged in here)
+                let all = ["rc", "fleet", "steels", "supply", "wood"].map(String::from).to_vec();
+                match list(&c, &all).await {
+                    Ok(every) => {
+                        let mut s = sh.lock().unwrap();
+                        let first = s.kube.is_none();
+                        let k = s.kube.get_or_insert_with(|| KubeView { groups: groups.clone(), ..Default::default() });
+                        k.group_of = every.iter().map(|(a, b)| (a.clone(), b.spec.group.clone())).collect();
+                        let mine: HashSet<String> = k.groups.iter().cloned().collect();
+                        k.foreign = every.iter().filter(|(_, b)| !mine.contains(&b.spec.group)).map(|(a, _)| a.clone()).collect();
+                        let bots: HashMap<String, Bot> = every.into_iter().filter(|(_, b)| mine.contains(&b.spec.group)).collect();
+                        k.paused = bots.values().filter(|b| b.spec.paused).map(|b| b.spec.account.clone()).collect();
+                        k.jobs = bots.values().filter_map(|b| job_of(&b.spec.job).map(|j| (b.spec.account.clone(), j))).collect();
+                        // edge-triggered: what the spec said when we started is not an order (the fleet re-jobs bots by
+                        // itself; level-triggered, the controller flipped Eli Delver Fisher↔Cook every few seconds)
+                        if first { k.seen = k.jobs.clone(); }
+                        k.accounts = bots.keys().cloned().collect();
+                        let npaused = k.paused.len();
+                        names = bots.iter().map(|(a, b)| (a.clone(), b.metadata.name.clone().unwrap_or_default())).collect();
+                        let (gs, nforeign) = (k.groups.clone(), k.foreign.len());
+                        if first { s.event(format!("kube: controller for groups {gs:?}: {} Bots ({npaused} paused), {nforeign} foreign (other groups: never logged in here), owner {owner}", bots.len())); }
+                    }
+                    Err(e) => eprintln!("[rcarmy] kube: {e:#}"),
+                }
+            }
+            // status: the changed ones first, throttled
+            let inc = incidents(&triage_path);
+            let todo: Vec<(String, BotStatus)> = {
+                let s = sh.lock().unwrap();
+                s.roster.iter().filter(|m| !m.retired && names.contains_key(&m.name)).filter_map(|m| {
+                    let l = s.live.get(&m.name)?;
+                    let paused = s.paused.contains(&m.name);
+                    let st = summary(l, m.job, paused, inc.get(&m.name), &owner);
+                    let k = key(&st);
+                    let due = written.get(&m.name).is_none_or(|(t, k0)| *k0 != k && t.elapsed() >= STATUS_MIN);
+                    due.then(|| (m.name.clone(), st))
+                }).take(PATCHES_PER_ROUND).collect()
+            };
+            for (acct, mut st) in todo {
+                let Some(name) = names.get(&acct) else { continue };
+                let l = { let s = sh.lock().unwrap(); s.live.get(&acct).cloned() };
+                if let Some(l) = l {
+                    let now = crate::army::epoch();
+                    st.updated = Some(rfc3339(now));
+                    st.idle_seconds = Some(if l.progress > 0 { now.saturating_sub(l.progress) } else { 0 });
+                    st.hp = Some(vec![l.hp.0, l.hp.1]);
+                    st.position = l.pos.map(|(x, z, lv)| vec![x, z, lv as i32]);
+                    st.fails = Some(l.fails);
+                    st.last_error = (!l.last_error.is_empty()).then(|| l.last_error.chars().take(160).collect());
+                }
+                let k = key(&st);
+                let patch = serde_json::json!({ "status": st });
+                match api.patch_status(name, &PatchParams::default(), &Patch::Merge(&patch)).await {
+                    Ok(_) => { written.insert(acct, (Instant::now(), k)); }
+                    Err(e) => { eprintln!("[rcarmy] kube: status {name}: {e}"); break; }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+}
+
+/// what the Bots say, for this process's groups (None until the first list)
+#[derive(Default, Debug)]
+pub struct KubeView {
+    pub paused: HashSet<String>,
+    pub jobs: HashMap<String, Job>,
+    /// every account with a Bot in our groups
+    pub accounts: HashSet<String>,
+    /// spec.job as last acted on: a job is applied only when the spec changes (a person edited it)
+    pub seen: HashMap<String, Job>,
+    /// the groups this process runs (from --groups / "kube_groups"; the control file's "groups" changes it live)
+    pub groups: Vec<String>,
+    /// every Bot's group, by account
+    pub group_of: HashMap<String, String>,
+    /// accounts whose Bot is in another group: logged out and never logged in here (one owner per account)
+    pub foreign: HashSet<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_is_pinned_to_rsarmy() {
+        // the current context is the user's MTG cluster: this code must never fall back to it
+        assert_eq!(kubeconfig_options().context.as_deref(), Some("rsarmy"));
+        assert_eq!(NAMESPACE, "rsarmy");
+    }
+
+    #[test]
+    fn jobs_parse_and_times_format() {
+        assert_eq!(job_of("Buyer"), Some(Job::Buyer));
+        assert_eq!(job_of("nope"), None);
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(1795133391), "2026-11-20T00:09:51Z");
+    }
+
+    /// against the live rsarmy cluster (cargo test -- --ignored): the client connects, lists the Bots, and writes one
+    /// status (a probe Bot's)
+    #[tokio::test]
+    #[ignore]
+    async fn live_list_and_status() {
+        let c = client().await.expect("client");
+        let bots = list(&c, &["supply".into()]).await.expect("list");
+        let flint = bots.get("Flint").expect("Flint's Bot");
+        assert_eq!(flint.spec.job, "Buyer");
+        let name = flint.metadata.name.clone().unwrap();
+        let p = serde_json::json!({ "status": { "updated": rfc3339(crate::army::epoch()) } });
+        api(&c).patch_status(&name, &PatchParams::default(), &Patch::Merge(&p)).await.expect("status patch");
+    }
+
+    #[test]
+    fn selector_names_the_groups() { assert_eq!(selector(&["rc".into(), "fleet".into()]), "rsarmy.dev/group in (rc,fleet)"); }
+}

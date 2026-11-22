@@ -11,6 +11,7 @@ pub mod map;
 pub mod pathfinder;
 pub mod render;
 pub mod service;
+pub mod remote;
 
 use std::path::PathBuf;
 

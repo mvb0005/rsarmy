@@ -192,6 +192,10 @@ pub enum Do {
     // added for haunted
     /// pick up the ground spawn of `obj` at (level, x, z), any floor; wait beside it for the respawn
     TakeAt { obj: u16, at: (u8, i32, i32) },
+    // added for fluffs
+    /// op the `npc` of this type standing nearest `at` (several of one type, one of them right: Gertrude's Cat's six
+    /// kitten crates are npcs); done when `gives` is held or the message `msg` comes after the op
+    OpNpcNear { npc: u16, op: u8, at: (u8, i32, i32), gives: u16, msg: &'static str },
     // added for haunted
     /// stand within `r` of `at`, use held `obj` on loc `loc` at (x, z); finished by `done`
     UseOnLocAt { obj: u16, loc: u16, x: i32, z: i32, at: (u8, i32, i32), r: i32, done: Done },
@@ -214,6 +218,9 @@ pub enum Do {
     // added for fortress
     /// the same through a dialogue: the op opens a chat, `choices` answer it, done on `land` (the banquet door's guard)
     OpLocChoose { loc: u16, op: u8, x: i32, z: i32, at: (u8, i32, i32), choices: &'static [&'static str], land: (i32, i32) },
+    // added for elena
+    /// op a loc whose script talks (the plague house door: a mourner's chat), answer `choices`, done when the chat closes
+    OpLocTalk { loc: u16, op: u8, x: i32, z: i32, at: (u8, i32, i32), choices: &'static [&'static str] },
     // added for fortress
     /// just go there (a pocket's next link is elsewhere in it)
     Travel { at: (u8, i32, i32), r: i32 },
@@ -300,12 +307,14 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     AnyMsg(&'static [&'static str]),
     /// we hold the first obj, or no longer hold the second (added for murder: comparing a suspect's print with the
     /// unknown one either matches, giving the killer's print, or destroys the suspect's print)
-    HasOrLacks(u16, u16) }
+    HasOrLacks(u16, u16),
+    /// standing on this level (added for fluffs: a ladder that lands on the same x, z one floor down prints nothing)
+    Level(u8) }
 impl Done {
     pub fn cond(self) -> Cond {
         match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r),
             Done::HasOrLacks(a, b) => Cond::Any(vec![Cond::Has(a), Cond::Lacks(b)]),
-            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()) }
+            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()), Done::Level(l) => Cond::Level(l) }
     }
 }
 
@@ -347,6 +356,8 @@ pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
 pub mod murder;
+pub mod fluffs;
+pub mod elena;
 pub mod mcannon;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
@@ -362,10 +373,12 @@ pub const QUESTS: &[Quest] = &[
     imp::QUEST,
     hunt::QUEST,
     prince::QUEST,
+    fluffs::QUEST,
     gobdip::QUEST,
     demon::QUEST,
     fortress::QUEST,
     waterfall::QUEST,
+    elena::QUEST,
     drunkmonk::QUEST,
     murder::QUEST,
     mcannon::QUEST,
@@ -416,6 +429,12 @@ pub fn note_failure(why: &str) {
 }
 /// this shop ran out within SHOP_OUT_FOR (restocks are slow: skip it meanwhile)
 pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < SHOP_OUT_FOR) }
+/// A shop restocks one of each item every INV_STOCKRATE ticks (100 ticks = 60 s, engine World.ts, aligned to the world
+/// tick): one sold out within this long is waited out at the counter, not re-bought into the repeat guard. Wydin keeps 1
+/// chocolate bar; with Tia Turner buying it first, Mira Tanner tried 6 times in seconds and gave Plague City up (2026-11-20)
+pub const RESTOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(62);
+/// this shop ran out within RESTOCK_WAIT: wait for the restock
+pub fn restocking(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < RESTOCK_WAIT) }
 
 /// tests that read or write SHOP_OUT (Bob's stock) hold this: marking Bob empty raced squire's
 /// steel_trains_toward_the_quest, which then saw "Cooking" instead of the pickaxe buy (1 run in 5)
@@ -640,7 +659,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
     // + Prince Ali's cell (its door opens only from inside, prince::cell_out): after the rescue qbeer1 tried to bank food
     // from there, "no path … (18 tiles searched)" (2026-11-19)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w);
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -700,7 +719,10 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::MakeRoom { slots, also } => {
             if w.free_slots() >= slots { return Plan::Done; }
-            let own = keep_items(run.quest.id);
+            // waterfall's keep list is stage-specific: the static list lacks Golrie's key, so making room for the Unwield
+            // banked the key, the bank-first rule withdrew it again, and the pack stayed full ("loop: Unwield planned 13
+            // times", Ula Steel, 28/28, 2026-11-19)
+            let own = if run.quest.id == "waterfall" { waterfall::keep_for(run.stage.unwrap_or(0), w) } else { keep_items(run.quest.id) };
             let mut objs: Vec<u16> = vec![];
             for (o, _) in w.inv.slots.iter().flatten() {
                 if *o == crate::ids::COINS || NO_BANK.contains(o) || objs.contains(o) { continue; }
@@ -900,6 +922,8 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // 4 STUCKs, 2026-11-19). Room first (banks other quests' items, junk)
             if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
+            // at the counter of a shop that just sold out: wait for the restock (Plan::Wait is outside the repeat guard)
+            if v.is_empty() && restocking(npc) { return Plan::Wait; }
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 });
             Plan::Act(v)
         }
@@ -953,6 +977,23 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         // added for haunted
+        // added for fluffs
+        Do::OpNpcNear { npc, op, at, gives, msg } => {
+            let near = |n: &&rs_proto::npc::Npc| (n.x - at.1).abs().max((n.z - at.2).abs());
+            let target = w.npcs.list.iter().filter(|n| n.ntype == npc).min_by_key(near).filter(|n| near(n) <= 1).map(|n| n.nid);
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
+            match target {
+                Some(nid) if v.is_empty() || w.dist(at.1, at.2) <= 2 => {
+                    v.clear();
+                    // a find shows a box first and adds the obj only once it's clicked past (kittens_mew: ~mesbox("You find
+                    // a kitten!") then inv_add): qgc2 re-searched the right crate forever. A box ends the op; click it
+                    v.push(Action::OpNpcId { op, nid, until: Cond::Any(vec![Cond::Has(gives), Cond::Msg(msg), Cond::ChatOpen]), timeout: 20 });
+                    v.push(Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 15 });
+                }
+                _ => {}
+            }
+            Plan::Act(v)
+        }
         Do::TakeAt { obj, at } => {
             // to where the server lets us take it (`obj_reach`: its tile or a wall-free side), then take it or wait
             // there for the respawn. Within 1 isn't enough: a spawn behind an npc in a 1-tile corridor (the closet
@@ -995,6 +1036,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if let Some(p) = coins_for(run, w, rt, title, obj, n.saturating_sub(w.inv.count(obj))) { return p; }
             if w.free_slots() == 0 { return act(run, w, rt, title, Do::MakeRoom { slots: 1, also: &[] }); }
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to shop npc {npc}", title)) };
+            if v.is_empty() && restocking(npc) { return Plan::Wait; }
             v.push(Action::Shop { npc, sell: vec![], buy: Some((obj, slot)), until: Cond::AtLeast(obj, n), timeout: 90 });
             Plan::Act(v)
         }
@@ -1010,6 +1052,13 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
             if !v.is_empty() { return Plan::Act(v); }
             v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 });
+            Plan::Act(v)
+        }
+        Do::OpLocTalk { loc, op, x, z, at, choices } => {
+            let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::ChatOpen, timeout: 30, resend: 10 });
+            v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 });
             Plan::Act(v)
         }
         Do::OpLocChoose { loc, op, x, z, at, choices, land } => {
@@ -1078,6 +1127,7 @@ fn fetched_by_spec(quest_id: &str) -> &'static [u16] {
 pub fn keep_items(quest_id: &str) -> &'static [u16] {
     match quest_id {
         "prince" => prince::KEEP,
+        "fluffs" => fluffs::KEEP,
         "romeojuliet" => &[romeojuliet::BERRIES, romeojuliet::MESSAGE, romeojuliet::POTION],
         "runemysteries" => &[crate::ids::AIR_TALISMAN, crate::ids::RESEARCH_PACKAGE, crate::ids::RESEARCH_NOTES],
         "cook" => &[cook::BUCKET, cook::MILK, cook::POT, cook::FLOUR, cook::EGG, cook::GRAIN, crate::ids::COINS], // coins: the store bucket
@@ -1101,6 +1151,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "fortress" => fortress::KEEP,
         "waterfall" => waterfall::keep(4),
         "murder" => murder::KEEP,
+        "elena" => elena::KEEP,
         "mcannon" => mcannon::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
@@ -1215,7 +1266,7 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
     // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
-    if waterfall::in_pocket(w) || prince::in_cell(w) { return None; }
+    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;
@@ -1245,6 +1296,30 @@ pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32),
     // Hudon's island (Waterfall) is a raft-only pocket web walking has only 8 tiles of: "no path from (0, 2512, 3481)
     // to 2512,3479" between two island tiles. The server pathfinds a short click there itself
     if level == 0 && here.2 == 0 && waterfall::on_island(w) && w.dist(x, z) <= 15 { return Some(vec![Action::WalkNear(x, z, r)]); }
+    // Gertrude's Cat: the broken fence lands us on its own tile, which web walking snaps to the outside ("no path from
+    // (0, 3304, 3492)" with qgc1 on 3305,3493). One step into the yard first; from there it routes (upstairs too)
+    if (here.0, here.1, here.2) == (fluffs::FENCE_AT.0, fluffs::FENCE_AT.1, 0) && (level != 0 || z > fluffs::FENCE_AT.1) {
+        let off = (fluffs::FENCE_AT.0, fluffs::FENCE_AT.1 + 2);
+        let mut v = vec![Action::WalkTo(off.0, off.1)];
+        // all the way, so the step's own action (a use on Fluffs upstairs) runs on arrival, not one tile in
+        let (dest, dr) = if level == 1 { (fluffs::LADDER_FOOT, 0) } else { ((x, z), r) };
+        if let Some(hops) = fluffs::yard_path(off, dest, dr) { v.extend(hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz))); }
+        if level == 1 { v.push(Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))); }
+        return Some(v);
+    }
+    // the yard's ground floor: hop around the kitten crates (fluffs::yard_hop), the server's click path ignores them
+    if level == 0 && here.2 == 0 && fluffs::in_mill(w) && (3290..=3320).contains(&x) && (3493..=3520).contains(&z) {
+        if let Some(hops) = fluffs::yard_path((here.0, here.1), (x, z), r) { return Some(hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz)).collect()); }
+    }
+    // up to the mill's upper floor from the yard: to the ladder's foot by the same crate-free path, then web walking
+    // climbs (a click from elsewhere in the yard could stop at a crate on the way)
+    if level == 1 && here.2 == 0 && fluffs::in_mill(w) && (here.0, here.1) != fluffs::LADDER_FOOT {
+        if let Some(hops) = fluffs::yard_path((here.0, here.1), fluffs::LADDER_FOOT, 0) {
+            let mut v: Vec<Action> = hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz)).collect();
+            v.push(Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r)));
+            return Some(v);
+        }
+    }
     let _ = rt; // the signature stays: every quest spec's planner arm calls go(run, w, rt, ..)
     // webwalk: any level, doors, stairs, boats; Failed("webwalk: …") holds the bot (the executor reports it)
     Some(vec![Action::Travel(crate::webwalk::render::Goal::near(level, x, z, r))])
@@ -1332,6 +1407,24 @@ mod tests {
         w.bank.slots = vec![None; 8];
         let mut run = Run::new(&Q);
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins));
+    }
+
+    #[test]
+    fn a_sold_out_shop_is_waited_out_at_the_counter() {
+        // Mira Tanner at Wydin's: 6 × "out of stock" in seconds, then the repeat guard gave Plague City up (2026-11-20)
+        static Q: Quest = Quest { id: "cook", step: |_, _| Do::Buy { npc: 557, at: (0, 3014, 3204), obj: 1973, slot: 7 } };
+        let mut w = World::default();
+        w.if_colours.insert(db().unwrap().quests["cook"].com, RED);
+        w.me.pos = Some((3014, 3204, 0));
+        w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((crate::ids::COINS, 300));
+        let mut run = Run::new(&Q);
+        run.teleport = true;
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "in stock: shop");
+        note_failure("shop at npc 557: out of stock");
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Wait), "just sold out: wait for the restock");
+        SHOP_OUT.lock().unwrap().insert(557, std::time::Instant::now() - RESTOCK_WAIT);
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "restocked: shop again");
     }
 
     #[test]

@@ -122,6 +122,11 @@ pub enum Action {
     UseOnNpc { ntype: u16, obj: u16, until: Cond, timeout: u64 },
     /// use held `obj` on held `onto` (OPHELDU: poison on fish food); resent every 3 s until `until`
     UseOnHeld { obj: u16, onto: u16, until: Cond, timeout: u64 },
+    /// fletch every held `log`: use the knife on it, pick `button` (a Make X) in the chat make-menu `menu`, answer the
+    /// count with the logs held, then send nothing while the server's weak queue works through them (any click closes
+    /// the modal and clears it). No log used for 4 s (a level-up box, a stray click): use the knife again. Done when no
+    /// `log` is left.
+    Fletch { knife: u16, log: u16, menu: u16, button: u16, timeout: u64 },
     /// op1 a held item (OPHELD1: read, dig); resent every 3 s until `until`
     OpHeld { obj: u16, until: Cond, timeout: u64 },
     /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
@@ -155,7 +160,7 @@ impl Action {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::OpHeld { .. } => "op_held",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
         }
     }
@@ -183,6 +188,7 @@ impl Action {
             Action::Button { com, .. } => format!("button {com}"),
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
+            Action::Fletch { log, button, .. } => format!("fletch {log} ({button})"),
             Action::OpHeld { obj, .. } => format!("op1 held {obj}"),
             Action::Wield { obj, .. } => format!("wield {obj}"),
             Action::Unwield { obj, .. } => format!("unwield {obj}"),
@@ -190,7 +196,30 @@ impl Action {
     }
 }
 
-pub enum Status { Idle, Running, Done, Failed(String) }
+pub enum Status { Idle, Running, Done, Failed(Fail) }
+
+/// What failed, typed (docs/TOOLKIT.md: tools own their outcomes). `action` is the action that failed, so callers match
+/// on it (`Some(Action::OpLoc { id, x, z, .. })`) instead of parsing `why`. `why` is the text every log line and
+/// bots/tools/triage.py read: it is unchanged (`Fail` derefs to it and prints as it).
+#[derive(Debug, Clone)]
+pub struct Fail { pub why: String, pub kind: FailKind, pub action: Option<Action> }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailKind { /** past its own timeout */ Timeout, /** past the wrapper's deadline */ Wedged, Other }
+impl Fail {
+    pub fn new(why: String, action: Option<Action>) -> Self {
+        let kind = if why.starts_with("wedged") { FailKind::Wedged } else if why.contains("timed out") { FailKind::Timeout } else { FailKind::Other };
+        Fail { why, kind, action }
+    }
+    /// the resource loc of a failed loc op (op_loc / op_loc_once / use_on_loc)
+    pub fn loc(&self) -> Option<(u16, i32, i32)> {
+        match self.action { Some(Action::OpLoc { id, x, z, .. } | Action::OpLocOnce { id, x, z, .. } | Action::UseOnLoc { id, x, z, .. }) => Some((id, x, z)), _ => None }
+    }
+}
+impl From<String> for Fail { fn from(why: String) -> Self { Fail::new(why, None) } }
+impl From<&str> for Fail { fn from(why: &str) -> Self { Fail::new(why.to_string(), None) } }
+impl std::ops::Deref for Fail { type Target = str; fn deref(&self) -> &str { &self.why } }
+impl std::fmt::Display for Fail { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.why) } }
+impl PartialEq<&str> for Fail { fn eq(&self, o: &&str) -> bool { self.why == *o } }
 
 #[derive(Default)]
 struct St {
@@ -221,6 +250,10 @@ struct St {
     start_f: u64,
     handoff_f: Option<u64>,
     first_sent: bool,
+    /// Fletch: chat_seq at our last knife use (a menu opened after it is fresh), and count_dialog_seq at the Make X
+    /// pick while we wait for "Enter amount"
+    fl_chat: u64,
+    fl_count: Option<u64>,
 }
 
 pub struct Exec {
@@ -335,11 +368,6 @@ impl Exec {
     pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
     /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
     pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }
-    /// the current trip: its render and the step being walked (paint), and the ticks left
-    pub fn travel_progress(&self, w: &World) -> Option<(std::sync::Arc<crate::webwalk::render::Render>, usize, Option<u32>)> {
-        if !self.traveling() { return None; }
-        self.st.travel.progress().map(|(r, k)| (r, k, self.st.travel.eta_left(w)))
-    }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
     /// how long the current action has run (None when idle): for watchdog lines
     pub fn age(&self) -> Option<Duration> { self.current.as_ref().and(self.st.started).map(|t| t.elapsed()) }
@@ -357,7 +385,7 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. } => *timeout,
+            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -568,6 +596,36 @@ impl Exec {
                     }
                     Status::Running
                 }
+            }
+            Action::Fletch { knife, log, menu, button, timeout } => {
+                let n = w.inv.count(*log);
+                if n == 0 { return Status::Done; }
+                if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("fletch {log}: timed out with {n} left")); }
+                // progress: when the log count last changed
+                if self.st.prog.is_none_or(|(c, _)| c != n as usize) { self.st.prog = Some((n as usize, now)); }
+                let still = self.st.prog.map(|(_, t)| now.duration_since(t)).unwrap_or_default();
+                // "Enter amount" (p_countdialog after Make X): every log we hold
+                if let Some(seq) = self.st.fl_count {
+                    if w.count_dialog_seq > seq { out.resume_count(n as i32); self.st.fl_count = None; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now)); }
+                    else if since_send >= Duration::from_secs(3) { self.st.fl_count = None; } // never asked: the use below starts over
+                    return Status::Running;
+                }
+                // the make-menu, opened since our use: Make X
+                if w.chat == Some(*menu) && w.chat_seq > self.st.fl_chat && self.st.last_send.is_some() {
+                    out.if_button(*button); self.st.fl_chat = w.chat_seq; self.st.fl_count = Some(w.count_dialog_seq); self.st.last_send = Some(now);
+                    return Status::Running;
+                }
+                // first use, or the batch stalled (a level-up box ends it): the knife on the logs again
+                if self.st.last_send.is_none() || (still >= Duration::from_secs(4) && since_send >= Duration::from_secs(4)) {
+                    match (w.inv.first_slot(*knife), w.inv.first_slot(*log)) {
+                        (Some(a), Some(b)) => {
+                            if w.chat.is_some_and(|c| c != *menu) { out.resume(); }
+                            out.op_held_u(*knife, a, *log, b); self.st.fl_chat = w.chat_seq; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now));
+                        }
+                        _ => return self.fail(format!("fletch {log}: no knife")),
+                    }
+                }
+                Status::Running
             }
             Action::OpHeld { obj, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
@@ -793,7 +851,9 @@ impl Exec {
                 // waiting is standing still with nothing open: a normal `queue` script (a quest's completion: Waterfall's
                 // reward after the chalice) only runs without a modal, and the quest planner's journal re-read kept one
                 // open every think (qwf1 live: urn poured, the reward never came, journal reopened forever)
-                if w.main_if.is_some() && w.chat.is_none() { out.close_modal(); }
+                // except the genie lamp's: EventCtl::housekeeping parks us in a Wait while it picks the skill, and closing the
+                // window every frame meant the lamp never got confirmed (6 Miners relog-looped on it, 2026-11-20)
+                if w.main_if.is_some() && w.main_if != Some(crate::events::IF_XPLAMP) && w.chat.is_none() { out.close_modal(); }
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail("wait timed out".into()); }
                 else { Status::Running }
@@ -819,7 +879,10 @@ impl Exec {
                             out.inv_button(2, *obj, slot, crate::ids::COM_SHOP_SIDE_INV);
                         } else if let Some((obj, sslot)) = buy {
                             // buy 10 / 5 / 1 (shop.rs2 inv_button4/3/2) toward an AtLeast target; 1 otherwise
-                            let need = match until { Cond::AtLeast(o, n) if o == obj => n.saturating_sub(w.inv.count(*obj)), _ => 1 };
+                            // (also inside an Any: the courier's "a batch, or whatever the shop has left")
+                            let target = match until { Cond::AtLeast(o, n) if o == obj => Some(*n),
+                                Cond::Any(v) => v.iter().find_map(|c| match c { Cond::AtLeast(o, n) if o == obj => Some(*n), _ => None }), _ => None };
+                            let need = target.map_or(1, |n| n.saturating_sub(w.inv.count(*obj)));
                             let op = if need >= 10 { 4 } else if need >= 5 { 3 } else { 2 };
                             out.inv_button(op, *obj, *sslot, crate::ids::COM_SHOP_INV);
                         }
@@ -912,13 +975,15 @@ impl Exec {
             }
         };
         if matches!(r, Status::Done) { self.current = None; }
+        let mut r = r;
+        if let Status::Failed(f) = &mut r { if f.action.is_none() { f.action = Some(a.clone()); } }
         r
     }
 
     fn fail(&mut self, why: String) -> Status {
-        self.current = None;
+        let a = self.current.take();
         self.queue.clear();
-        Status::Failed(why)
+        Status::Failed(Fail::new(why, a))
     }
 }
 
@@ -973,6 +1038,37 @@ mod tests {
     fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
     fn world() -> World { let mut w = World::default(); w.me.pos = Some((3200, 3200, 0)); w.inv.slots = vec![None; 28]; w }
     fn backdate(e: &mut Exec, secs: u64) { e.st.started = Some(Instant::now() - Duration::from_secs(secs)); }
+
+    /// Fletch: knife on the logs, Make X once the menu opens (a stale `chat` from before doesn't count), the count once
+    /// "Enter amount" comes, then silence while the logs go, and Done with none left
+    #[test]
+    fn fletch_menu_count_then_silence() {
+        let (mut e, mut o, mut w) = (exec(), out(), world());
+        w.inv.slots[0] = Some((946, 1));
+        for i in 1..6 { w.inv.slots[i] = Some((1511, 1)); }
+        w.chat = Some(8880); // stale menu from the last load
+        e.set(vec![Action::Fletch { knife: 946, log: 1511, menu: 8880, button: 8886, timeout: 150 }]);
+        let n0 = o.buf.len();
+        assert!(matches!(e.tick(&w, &mut o), Status::Running));
+        assert!(o.buf.len() > n0, "the knife use goes out first");
+        let n1 = o.buf.len();
+        e.tick(&w, &mut o);
+        assert_eq!(o.buf.len(), n1, "the stale menu is not clicked");
+        w.chat_seq += 1; // the menu opens
+        e.tick(&w, &mut o);
+        assert!(o.buf.len() > n1, "Make X");
+        assert!(e.st.fl_count.is_some());
+        let n2 = o.buf.len();
+        w.count_dialog_seq += 1; // "Enter amount"
+        e.tick(&w, &mut o);
+        assert!(o.buf.len() > n2, "the count");
+        let n3 = o.buf.len();
+        w.inv.slots[1] = None; // fletching
+        for _ in 0..5 { assert!(matches!(e.tick(&w, &mut o), Status::Running)); }
+        assert_eq!(o.buf.len(), n3, "nothing sent mid-batch: any click clears the weak queue");
+        for i in 2..6 { w.inv.slots[i] = None; }
+        assert!(matches!(e.tick(&w, &mut o), Status::Done));
+    }
 
     /// The 2026-11-17 outage: Drop with nothing left to drop returned Done early and stayed current forever.
     #[test]

@@ -1,0 +1,72 @@
+# The bot army in the cluster (docs/BOTS.md, phase 3a: the whole army as one pod, ported as-is). The Bots
+# (rsarmy.dev/v1) are its roster's desired state (--kube, ServiceAccount swarm). Releases are images tagged with the
+# git sha (scripts/swarm.sh image|deploy). A rollout logs every bot out and back in: about 2 logins per 2 s, because
+# every login runs bcrypt on the login server.
+# No `replicas` here: an apply must never scale the army (it once set 0 and deleted the running pod, 2026-11-19).
+# `kubectl scale` / scripts/swarm.sh own it.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: swarm}
+spec:
+  serviceName: swarm
+  # deploys don't recreate the pod: scripts/swarm.sh deploy patches the running pod's rcarmy (and feed) image, the
+  # kubelet restarts only those containers, and the keeper sidecar holds the bots' sockets across it (keeper.rs).
+  # A template change reaches the pod only when it's deleted (scripts/swarm.sh recreate: every bot relogs).
+  updateStrategy: {type: OnDelete}
+  selector: {matchLabels: {app: swarm}}
+  template:
+    metadata: {labels: {app: swarm}}
+    spec:
+      serviceAccountName: swarm
+      # its bots must log out before a new pod logs them in: give the shutdown (logout) time to finish
+      terminationGracePeriodSeconds: 60
+      volumes:
+        - {name: keeper, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+      initContainers:
+        # native sidecar: starts first, stays up while rcarmy restarts, stops last. Holds the bots' TCP sockets during a
+        # deploy (the pod's network namespace is shared, so they stay valid). Changes almost never.
+        - name: keeper
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          restartPolicy: Always
+          command: [/app/bots/target/release/keeper, --socket, /run/keeper/keeper.sock]
+          volumeMounts:
+            - {name: keeper, mountPath: /run/keeper}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: rcarmy
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube,
+                 --roster, /app/.tui/rcarmy-roster.json]
+          env:
+            - {name: RUST_BACKTRACE, value: "1"}
+            - {name: RSARMY_IN_POD, value: "1"}
+            - {name: RSARMY_KEEPER, value: /run/keeper/keeper.sock}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+            - {name: keeper, mountPath: /run/keeper}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+        # the spectate feed: condenses the pod's status (and triage, each minute) and POSTs it to the world's web port
+        - name: feed
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          command: [python3, /app/scripts/spectate-feed.py, run]
+          env:
+            - {name: RSARMY_IN_POD, value: "1"}
+            - {name: SPECTATE_FEED_URL, value: "http://world-0.world:8888/spectate/army"}
+            - {name: SPECTATE_PATHS_URL, value: "http://spectate-web:8899/paths"}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+  volumeClaimTemplates:
+    - metadata: {name: state}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 8Gi}}

@@ -1,6 +1,6 @@
 ---
 name: rc-army
-description: Run, monitor, tune and debug the runecrafting bot army (bots/crates/swarm, binary rcarmy). One Crafter (Runelord) crafts air runes in the Air Altar, and N Runners do Rune Mysteries, mine essence and trade it to him, with no cheats. Use it whenever the user asks about the RC army, the bot army, xp/h, Runelord, runners, essence, trades, "how is the army doing", "add more bots", "stop/start the bots", or when a runner is stuck, dead, failing trades or looping. Also use it before changing army code (army.rs, exec.rs, rcarmy.rs) or its routes.
+description: Run, monitor, tune and debug the runecrafting bot army (bots/crates/swarm, binary rcarmy). One Crafter (Runelord) crafts runes at an altar (body runes since 2026-11-18; the control key rune), and runners, ferries, miners and bank ferries supply him essence by trade, with no cheats. Use it whenever the user asks about the RC army, the bot army, xp/h, Runelord, runners, essence, trades, "how is the army doing", "add more bots", "stop/start the bots", or when a runner is stuck, dead, failing trades or looping. Also use it before changing army code (army.rs, exec.rs, rcarmy.rs) or its routes.
 ---
 
 # RC army
@@ -8,39 +8,71 @@ description: Run, monitor, tune and debug the runecrafting bot army (bots/crates
 Design and rationale: docs/DECISIONS.md, "RC army design". Code: `bots/crates/swarm/src/{army,exec,world,net,routes}.rs`,
 `bots/crates/swarm/src/bin/rcarmy.rs`. Map data: `bots/data/routes.json` (from `scripts/gen-routes.sh`).
 
-## Run it (detached, auto-restart, graceful stop)
+## Where it runs (since 2026-11-19): two pods in the cluster
+- **`swarm-rc`** (pod `swarm-rc-0`): the RC group: crafter, runners, ferries, miners, bank ferries, couriers, mule.
+- **`swarm`** (pod `swarm-0`): fleet, steels and supply, plus the spectate `feed` sidecar.
+- **`swarm-wood`** (pod `swarm-wood-0`, 2026-11-20): the Woodcutters and the knife Cutler (fleet skill).
+
+Each pod has a `keeper` sidecar and a state volume at `/app/.tui`. The roster's desired state is the `Bot` CRDs
+(`kubectl --context rsarmy -n rsarmy get bots -l rsarmy.dev/group=rc`), and images are tagged with the git sha
+(docs/BOTS.md). The host has no army: `scripts/rcarmy.sh start` refuses while a swarm pod runs, because two processes
+would log every account in twice.
 ```bash
-scripts/rcarmy.sh start 45     # builds if needed; supervisor pid in .tui/rcarmy.pid, log .tui/rcarmy.log
-scripts/rcarmy.sh status       # main account RC level / xp / runes / xp/h, bots online
-scripts/rcarmy.sh reload       # ship a code change: rebuild, then hot-reload in place; every bot STAYS logged in
-scripts/rcarmy.sh stop         # every bot clicks logout (control file "shutdown"), then the process exits
+scripts/swarm.sh status                          # per StatefulSet: the sha its pod runs, its template's sha, ready/restarts
+SWARM=swarm-rc scripts/swarm.sh logs 200         # the RC army log (the default SWARM is swarm)
+SWARM=swarm-rc scripts/swarm.sh state            # rcarmy.json: status, rewritten every second (main xp/h, trades, roster)
+SWARM=swarm-rc scripts/swarm.sh ctl              # the control file; ctl '{"runners": 80}' merges JSON into it (polled every 2 s)
+scripts/swarm.sh image && SWARM=swarm-rc scripts/swarm.sh deploy   # release main to the RC pod WITHOUT logouts
+scripts/swarm.sh recreate                        # template changes (keeper, volumes, args): deletes the pod, every bot relogs
+kubectl --context rsarmy -n rsarmy patch bot <name> --type merge -p '{"spec":{"paused":true}}'   # pause one bot
 ```
-**To deploy a code change, use `reload`, not stop/start.** The user spectates bots, and a logout ends their spectate.
-Reload (control `"reload": true`) makes each session snapshot at its next quiet moment (no trade window, max 15 s):
-socket fd, both ISAAC states, unread frame bytes, and the whole `World` (NPC and zone updates are incremental, so a
-fresh World on a live socket would desync). The process then re-execs the rebuilt binary with the fds left open and
-`--resume .tui/rcarmy-resume.json`. Verified 2026-11-14: 81/81 sessions handed over, 0 logins on the server.
-Bots still logging in at that moment get restarted fresh, as the log line `not ready (restarted fresh): [...]` shows.
-Lost on reload: in-flight exec plans, trade queues, the bank desk owner (all rebuilt within seconds). The xp samples
-(`.tui/rcarmy-xp.log`), mining xp (`.tui/rcarmy-mining.json`, `rcarmy-mining-gain.log`) and muled count (`.tui/rcarmy-muled.txt`) persist.
-Use `stop`/`start` only for a changed `--runners` default or a binary too old to reload (the first reload needs the
-reload code already running). A hard kill leaves every account "already logged in" for ~60 s.
+**Deploys keep every bot logged in.** Only the target pod's `rcarmy` container restarts on the new image; every other
+swarm StatefulSet gets the image in its template only, and takes it when its pod is next recreated (`status` shows the
+drift).
+- On SIGTERM rcarmy reads its pod. No deletionTimestamp means a deploy, so it snapshots each session at its next quiet
+  moment (socket, both ISAAC states, unread frame bytes, the whole `World`) and hands the sockets to the keeper.
+- The new container takes them back and resumes.
+- A pod deletion logs everyone out. The keeper drops anything nobody collects within 10 min.
+- The engine force-logs out a player after 100 ticks without a byte from it (~60–70 s), so the silent gap must stay
+  short. `deploy` prints it (1–11 s measured) and any server LOGOUTs (0 since the feed fix).
+- Lost on a deploy: in-flight exec plans, trade queues and desk owners, all rebuilt within seconds.
+- **Deploy time (2026-11-19):** about 40 s in all.
+  - Image: 16 s, from cargo profile `deploy` (no LTO, incremental, cached target dir). It was 79 s under `release`; a
+    cold build is ~120 s.
+  - Rollout: ~25 s, mostly the handover waiting for every session's quiet moment (up to ~15 s while trades finish).
+  - `deploy` prints both.
+  - A "rollout" of ~250 s with a 1-2 s silent gap was the script, not the pod (fixed 2026-11-21): every build is tagged
+    :<sha> and :dev, the runtime may report either in `containerStatuses.image`, and the wait matched the name. It
+    matches the image ID now; `status` resolves the running sha the same way (a pod showing `dev` was that).
+- **Courier mode** (where miners take their notes) is set every second by the status writer. In the crafter's loop
+  it defaulted to "no couriers" while he was offline, and sent ~60 miners to Edgeville.
+
+**Login order matters:** the crafter logs in last. The engine reads players in login order, and the 8-tick trade
+cycle needs Runelord read after his givers (tick-perfect skill). Deploys keep the order, since no one relogs; a full
+relog (recreate) rebuilds it, because the crafter waits for the others. A giver that relogs alone lands after him.
 
 ## Watch it
-- TUI: `scripts/tui`, press **r** for the RC Army view: xp/h (10 min / 60 min / total), runes, xp-per-minute sparkline,
-  army mining panel (total mining xp, army mining xp/h, level spread), army table, trade desk, events. The TUI hot-reloads
-  itself: edit `overseer/tui/src`, and a running TUI rebuilds in the background and execs the new binary in the same
-  terminal, keeping its view (a TUI started before 2026-11-14 16:40 needs one manual restart to get this). **j/k** select a bot, **p** pause/resume it, **+/-** change active runners. These
-  write `.tui/rcarmy-control.json`, which the swarm polls every 2 s.
-- Raw: `.tui/rcarmy.json` (status, rewritten every second), with per-bot `inv` (obj ids), `pid`, `stage`, `last_error`.
+- Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
+- Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.
+- Spectate: `http://mvb-desktop:8899/`.
+  - The feed sidecar in `swarm-0` merges every army pod's status: each rcarmy serves `GET /status` on :9300 (Services
+    `swarm-status`, `swarm-rc-status`), listed in swarm's control file as `feed_sources`. The crafter's sections come
+    from the pod that runs him.
+  - Live trips come from the webwalk service.
+  - The triage panel still covers `swarm-0` only.
 - **Mule** (`swarm/src/mule.rs`): control `"mule": "<name>"` makes that roster member the mule (it's unretired if needed). It
   holds `Desk::Mule` at the site bank. A BankFerry there with no essence hands over its runes and coins, and empties banked
   stock of ≥ 1000 once. Trades log `<ferry> → mule: N runes/coins`. The first drain costs Runelord ~10% xp/h for ~10 min
   (measured 2026-11-17: 134.5k, then 145.5k). Inventory of every account: `python3 bots/tools/inventory.py <saves dir>`
   (copy `data/players/main` out of the login pod first).
-- Monitor (wakes you on what matters):
-  `tail -n 0 -F .tui/rcarmy.log | grep --line-buffered -E "DESYNC|panicked|restarting|DIED|XPH"`
-- Server cost: `scripts/ticks.sh 500` (46 active bots ≈ 31 ms mean tick).
+- Wake on what matters: `SWARM=swarm-rc scripts/swarm.sh logs 5000 | grep -aE "DESYNC|panicked|restarting|DIED|FREEZE"`
+  (or `kubectl … logs -f swarm-rc-0 -c rcarmy | grep --line-buffered …` in the background).
+- Server cost: `scripts/ticks.sh 500`. Measured: 46 active bots ≈ 31 ms mean tick (2026-11-14); 475 players ≈ 710 ms,
+  over the 600 ms budget, mostly client_out (2026-11-19).
+
+## The host process (dev only, with both swarm pods scaled to 0)
+`scripts/rcarmy.sh start|status|reload|stop`. `reload` hot-reloads in place: it snapshots the sessions and re-execs the
+rebuilt binary with the sockets kept open (`--resume`). The pods reuse that snapshot code for their keeper handover.
 
 ## Measure xp/h honestly
 Use `xph_60m` from a window with **no restarts**. Restarts dip the 10-minute rate for ~5 min. Quote it with the
@@ -73,6 +105,7 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 | hundreds of code-8 then stuck code-5 | burst of fresh registrations (sync bcrypt) | ≥1.5 s login stagger; clear stuck rows: `/rsarmy-db` |
 | ~460 bots stuck on code 5 after a world restart (8 → 16 → 5) | every bot relogged at once; the login server's bcrypt (~10–15/s) fell behind, the world gave up after 10 s (code 8), then the late success marked `logged_in` for a dropped socket | `LOGIN_GATE` in rcarmy.rs (2 in flight, 500 ms apart, 30 s timeout, jitter, 2026-11-17); then clear stale rows for *offline* roster bots only (`/rsarmy-db`) |
 | Runelord sees every `:tradereq:` but never answers; "trade with X timed out; requeueing" loop, no xp after a world restart | `main.f_xp` (frame of the last craft) survives the relog, but frames restart at 0 per session, so the "craft delay over" check (`frames >= f_xp + 4`) stays false | `delay_over` treats `frames < f_xp` as stale (2026-11-16). |
+| Runelord ~5k xp/h for an hour, ferries "thinking" at the site bank, the Varrock courier holding 100k+ notes (2026-11-20) | the bank-desk owner was pulled off the bank by a random event; an owner never plans and released only with no partner current | an owner > 6 tiles off the bank releases desk and partner ("releasing it"); check `pipeline` in `state` first |
 | farm: every cow fighter stands still, no kills | it keeps clicking a hide pile that never lands (stale obj / unreachable without a message) | `farm::tick` skips a loot tile after 10 s without the item arriving |
 | hide trade reaches the confirm screen, then the giver "I can't reach that!" and it closes | the fight loop ran in the one frame between the two trade screens and sent an attack | no `duel::tick` within 3 s of a trade window in farm mode |
 | "PANIC: Hides desk … failed 3x" although hides moved | `desk_tick` success = the owner's *essence* rising (`desk_trade_done` callers per item) | (legacy desk) a new army desk needs its own item check; the hide desk is now on `swarm::desk` (item delta + "Accepted trade.") |

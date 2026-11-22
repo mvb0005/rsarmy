@@ -22,7 +22,6 @@ pub const GARDENER: u16 = 1217;
 pub const AT_FRANK: (u8, i32, i32) = (0, 3053, 3250);
 pub const AT_LUTHAS: (u8, i32, i32) = (0, 2939, 3154);
 pub const AT_ZAMBO: (u8, i32, i32) = (0, 2925, 3143);
-pub const AT_GARDENER: (u8, i32, i32) = (0, 2996, 3381);
 // pack/obj.pack
 pub const RUM: u16 = 431;
 pub const CHEST_KEY: u16 = 432;

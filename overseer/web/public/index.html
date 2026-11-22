@@ -39,6 +39,14 @@
         .ok { color: var(--accent); }
         .warn { color: var(--warn); }
         .bad { color: var(--bad); }
+        #tri { border-bottom: 1px solid var(--line, #333); max-height: 34vh; overflow: auto; font-size: 12px; }
+        #tri h5 { margin: 6px 8px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .7; }
+        #tri .c { padding: 3px 8px; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 0 6px; }
+        #tri .c:hover { background: rgba(255,255,255,.06); }
+        #tri .c .d { grid-column: 1 / -1; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .inc { font-size: 10px; padding: 0 4px; border-radius: 3px; margin-left: 4px; background: rgba(224,80,80,.18); color: var(--bad); }
+        .inc.s1, .inc.s0 { background: rgba(255,200,0,.12); color: var(--warn); }
+        .msgs { font-size: 11px; opacity: .8; margin: 2px 0 0; padding-left: 14px; }
 
         #app {
             display: grid;
@@ -311,6 +319,7 @@
                     <option value="fleet">fleet</option>
                     <option value="players">not bots</option>
                     <option value="err">with errors</option>
+                    <option value="inc">in an incident</option>
                 </select>
                 <select id="sort" title="sort">
                     <option value="name">name</option>
@@ -322,12 +331,14 @@
             </div>
         </div>
         <div class="count num" id="count"></div>
+        <div id="tri"></div>
         <div id="rows"></div>
     </aside>
 
     <main id="view">
         <div id="viewbar">
             <button id="autoBtn" class="on" title="the engine picks the four most interesting players">auto 4</button>
+            <button id="triBtn" title="one bot from each of the top 4 incident clusters (bots/tools/triage.py)">triage 4</button>
             <button id="mapBtn" title="every bot on the world map (m)">map</button>
             <span id="viewinfo"></span>
         </div>
@@ -343,7 +354,12 @@
     const params0 = new URLSearchParams(location.search);
     const AUTO = [0, 1, 2, 3].map(i => ((params0.get('watch') ?? '').split(',')[i] ?? '').trim().slice(0, 12) || `#${i}`);
     const LOWMEM = /^\d+$/.test(params0.get('lowmem') ?? '') ? Number(params0.get('lowmem')) : 0;
-    const ENGINE = params0.get('engine') || `${location.protocol}//${location.hostname}:8888`;
+    // panes: our own client page (pane.html, served and proxied by this pod), which switches player in place. ?engine=
+    // (e.g. http://host:8888) uses the engine's own client instead, which reloads for every switch
+    const ENGINE = params0.get('engine');
+    const paneSrc = spec => ENGINE
+        ? `${ENGINE}/rs2.cgi?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}`
+        : `pane.html?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}`;
     const $ = id => document.getElementById(id);
     const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -353,7 +369,7 @@
 
     // ---------- state ----------
     const params = new URLSearchParams(location.search);
-    let mode = params.get('view') === 'map' ? 'map' : params.get('sel') ? 'single' : 'auto';
+    let mode = params.get('view') === 'map' ? 'map' : params.get('view') === 'triage' ? 'triage' : params.get('sel') ? 'single' : 'auto';
     let watching = params.get('sel') || null; // name shown in the single pane
     let selected = watching; // name shown in the detail panel
     let players = []; // /spectate/players
@@ -364,7 +380,7 @@
     function saveUrl() {
         const p = new URLSearchParams(location.search);
         if (mode === 'single' && watching) p.set('sel', watching); else p.delete('sel');
-        if (mode === 'map') p.set('view', 'map'); else p.delete('view');
+        if (mode === 'map' || mode === 'triage') p.set('view', mode); else p.delete('view');
         history.replaceState(null, '', p.toString() ? `?${p}` : location.pathname);
     }
 
@@ -373,7 +389,7 @@
 
     function paneHtml(spec, i, label) {
         return `<div class="pane" data-i="${i}">
-            <iframe src="${ENGINE}/rs2.cgi?spectate=${encodeURIComponent(spec)}&lowmem=${LOWMEM}" title="pane ${i + 1}" tabindex="-1"></iframe>
+            <iframe src="${paneSrc(spec)}" title="pane ${i + 1}" tabindex="-1"></iframe>
             <div class="shield"></div>
             <button class="back" title="back to the 4-pane grid (Esc works when the page, not the game, has focus)">grid</button>
             <div class="chip"><span class="key">${label}</span><span class="name">${esc(spec.startsWith('#') ? 'choosing…' : spec)}</span> <span class="meta"></span></div>
@@ -392,6 +408,9 @@
         } else if (mode === 'single' && watching) {
             grid.className = 'single';
             grid.innerHTML = paneHtml(watching, 0, '●');
+        } else if (mode === 'triage') {
+            grid.className = '';
+            grid.innerHTML = (TRI.length ? TRI : ['#0']).map((s, i) => paneHtml(s, i, '!' + (i + 1))).join('');
         } else {
             grid.className = '';
             grid.innerHTML = AUTO.map((s, i) => paneHtml(s, i, String(i + 1))).join('');
@@ -402,6 +421,7 @@
         });
         setLive();
         $('autoBtn').classList.toggle('on', mode === 'auto');
+        $('triBtn').classList.toggle('on', mode === 'triage');
         $('mapBtn').classList.toggle('on', mode === 'map');
         saveUrl();
         renderChips();
@@ -409,6 +429,7 @@
 
     function paneName(i) {
         if (mode === 'single') return watching;
+        if (mode === 'triage') return TRI[i] ?? null;
         const spec = AUTO[i];
         if (!slotState) return spec.startsWith('#') ? null : spec;
         if (spec.startsWith('#')) return slotState.slots[Number(spec.slice(1))]?.player?.name ?? null;
@@ -419,14 +440,14 @@
         const name = paneName(i);
         if (name && norm(name) !== norm(selected)) {
             select(name, false);
-        } else if (mode === 'auto') {
+        } else if (mode === 'auto' || mode === 'triage') {
             toggleFocus(i);
         }
     }
 
     function toggleFocus(i) {
         const els = [...grid.querySelectorAll('.pane')];
-        if (mode !== 'auto' || !els[i]) return;
+        if ((mode !== 'auto' && mode !== 'triage') || !els[i]) return;
         const on = i !== null && focusIdx !== i;
         focusIdx = on ? i : null;
         grid.classList.toggle('focus', on);
@@ -439,7 +460,7 @@
     // until you click into the game
     function setLive() {
         grid.querySelectorAll('.pane:not(.mappane)').forEach((el, i) => {
-            const live = mode === 'single' || (mode === 'auto' && focusIdx === i);
+            const live = mode === 'single' || ((mode === 'auto' || mode === 'triage') && focusIdx === i);
             el.classList.toggle('live', live);
             const f = el.querySelector('iframe');
             if (f) f.tabIndex = live ? 0 : -1;
@@ -452,6 +473,18 @@
         clearTimeout(watchTimer);
         watchTimer = setTimeout(() => {
             if (mode === 'single' && norm(watching) === norm(name)) return;
+            // already watching one: switch that pane's client in place (webclient onSpectate message: no page reload,
+            // the cache stays loaded; only a new spectate login)
+            const f = !ENGINE && mode === 'single' ? grid.querySelector('.pane:not(.mappane) iframe') : null;
+            if (f?.contentWindow && name.length <= 12) {
+                watching = name;
+                f.contentWindow.postMessage({ rsarmySpectate: name }, location.origin);
+                const n = grid.querySelector('.pane .chip .name');
+                if (n) n.textContent = name;
+                saveUrl();
+                renderChips();
+                return;
+            }
             mode = 'single';
             watching = name;
             buildView();
@@ -460,6 +493,40 @@
 
     $('autoBtn').addEventListener('click', () => setMode('auto'));
     $('mapBtn').addEventListener('click', () => setMode(mode === 'map' ? 'auto' : 'map'));
+    $('triBtn').addEventListener('click', () => setMode('triage'));
+
+    // ---------- triage (the feed's `triage`: bots/tools/triage.py clusters, ranked) ----------
+    let TRI = [];
+    const dur = s => s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
+    function triPick() {
+        // one watchable bot per cluster, top clusters first: prefer an online one, else the newest
+        const online = new Set(players.map(p => norm(p.name)));
+        const out = [];
+        for (const c of army?.triage?.clusters ?? []) {
+            const pick = c.bots.find(n => online.has(norm(n)) && !out.includes(n));
+            if (pick) out.push(pick);
+            if (out.length === 4) break;
+        }
+        return out;
+    }
+    function renderTri() {
+        const t = army?.triage;
+        const el = $('tri');
+        if (!t) { el.innerHTML = ''; return; }
+        if (t.down || t.error) { el.innerHTML = `<h5>incidents</h5><div class="c warn">${esc(t.down || t.error)}</div>`; return; }
+        const cs = t.clusters ?? [];
+        el.innerHTML = `<h5>incidents · last ${t.since_min} min · ${cs.length} clusters</h5>` + cs.map(c => `
+            <div class="c" data-bot="${esc(c.newest_bot || c.bots[0])}" title="${esc(c.newest)}">
+                <span class="inc s${Math.floor(c.sev)}">#${c.rank} ${esc(c.class)}</span>
+                <span>${esc(c.job)} @ ${esc(c.place || '–')}${c.also.length ? ` <span class="faint">+${esc(c.also.join(', '))}</span>` : ''}</span>
+                <span class="num">${c.bots.length} bots</span>
+                <span class="d">${esc(c.detail)} — ${esc(c.bots.slice(0, 6).join(', '))}${c.bots.length > 6 ? ' …' : ''}</span>
+            </div>`).join('');
+    }
+    $('tri').addEventListener('click', e => {
+        const c = e.target.closest('.c[data-bot]');
+        if (c) select(c.dataset.bot, true);
+    });
 
     function setMode(m) {
         clearTimeout(watchTimer);
@@ -578,6 +645,10 @@
             if (mode === 'single') {
                 label = watching;
                 meta = !p ? '(offline)' : !p.watchable ? '(can\'t be spectated right now)' : `cb ${p.combat} · ${p.x},${p.z}${p.xph ? ` · ${kfmt(p.xph)} xp/h` : ''}`;
+            } else if (mode === 'triage') {
+                const b = name ? army?.bots?.[name] : null;
+                label = name ?? 'no incidents';
+                if (b) meta = `${b.incident ? `#${b.incident.rank} ${b.incident.class} · ` : ''}${b.state ?? ''}${b.for_s > 60 ? ' ' + dur(b.for_s) : ''}`;
             } else if (AUTO[i].startsWith('#')) {
                 const slot = slotState?.slots[Number(AUTO[i].slice(1))];
                 label = slot?.player ? slot.player.name : slotState ? 'nobody active' : 'choosing…';
@@ -592,6 +663,7 @@
         });
         $('viewinfo').textContent = mode === 'single' ? `watching ${watching} · click into the game: arrow keys turn the camera, tabs and menus work`
             : focusIdx !== null ? 'zoomed: click into the game to look around (arrow keys = camera, tabs work) · "grid" to go back'
+            : mode === 'triage' ? 'one bot from each of the top incident clusters (list panel) · click a pane to select, again to zoom'
             : 'engine picks the 4 most interesting players · click a pane to select, again to zoom and look around';
     }
 
@@ -618,6 +690,7 @@
             if (group === 'fleet' && a.b?.group !== 'fleet') return false;
             if (group === 'players' && (a.b || !a.p)) return false;
             if (group === 'err' && !a.b?.error) return false;
+            if (group === 'inc' && !a.b?.incident) return false;
             if (!q) return true;
             return [a.name, a.b?.job, a.b?.where, a.b?.state].some(s => s && String(s).toLowerCase().includes(q));
         });
@@ -644,8 +717,9 @@
             const p = a.p, b = a.b;
             const dot = !p ? '' : p.idle ? 'idle' : 'live';
             const right = p ? `${p.xph ? kfmt(p.xph) + '/h · ' : ''}cb ${p.combat}` : 'offline';
-            const sub = [b?.job, b?.where, b?.state].filter(Boolean).join(' · ') || (p ? `total ${p.total}` : '');
-            const tags = p?.slots?.length ? ` <span class="ok">◉${p.slots.map(s => s + 1).join('')}</span>` : '';
+            const sub = [b?.job, b?.task ? `quest ${b.task}` : (b?.site || b?.where), b?.state && (b.state + (b.for_s > 60 ? ` ${dur(b.for_s)}` : ''))].filter(Boolean).join(' · ') || (p ? `total ${p.total}` : '');
+            const tags = (p?.slots?.length ? ` <span class="ok">◉${p.slots.map(s => s + 1).join('')}</span>` : '')
+                + (b?.incident ? ` <span class="inc s${Math.floor(b.incident.sev)}" title="incident cluster #${b.incident.rank}">#${b.incident.rank} ${esc(b.incident.class)}</span>` : '');
             return `<div class="acct ${norm(a.name) === sel ? 'on' : ''} ${p ? '' : 'off'}" data-name="${esc(a.name)}">
                 <span class="dot ${dot}"></span><span class="n">${esc(a.name)}${tags}</span><span class="r num">${esc(right)}</span>
                 <span class="sub ${b?.error ? 'bad' : ''}" title="${esc(b?.error || '')}">${esc(sub)}</span>
@@ -744,10 +818,15 @@
             h += `<h4>Bot (${esc(b.group)})</h4><div class="kv">
                 <span>job</span><span>${esc(b.job ?? '–')}</span>
                 <span>where</span><span>${esc(b.where ?? '–')}</span>
-                <span>state</span><span>${esc(b.state ?? '–')}</span>
+                <span>state</span><span>${esc(b.state ?? '–')}${b.for_s ? ` <span class="faint">for ${dur(b.for_s)}</span>` : ''}</span>
+                ${b.task ? `<span>quest</span><span>${esc(b.task)}</span>` : ''}
+                ${b.site ? `<span>site</span><span>${esc(b.site)}</span>` : ''}
+                ${b.hp ? `<span>hp</span><span class="num ${b.hp[0] < b.hp[1] / 3 ? 'bad' : ''}">${b.hp[0]} / ${b.hp[1]}</span>` : ''}
+                ${b.main_if ? `<span>interface</span><span class="num">${b.main_if}</span>` : ''}
+                ${b.incident ? `<span>incident</span><span class="bad">#${b.incident.rank} ${esc(b.incident.class)}</span>` : ''}
                 <span>fails</span><span class="num ${b.fails ? 'warn' : ''}">${b.fails ?? 0}</span>
                 ${b.paused ? '<span>paused</span><span class="warn">yes</span>' : ''}
-            </div>${b.error ? `<div class="err">${esc(b.error)}</div>` : ''}`;
+            </div>${b.error ? `<div class="err">${esc(b.error)}</div>` : ''}${b.msgs?.length ? `<ul class="msgs">${b.msgs.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}`;
         }
         if (d) {
             h += `<h4>Skills</h4><div class="skills">${d.skills.map(k => `<div class="skill" title="${esc(k.name)}: ${k.xp.toLocaleString()} xp">
@@ -805,9 +884,9 @@
             const d = a.duel || {}, fm = a.farm || {};
             cards.push(`<div class="card"><h3>Combat <span>${esc(d.mode ?? '')}</span></h3>
                 <div class="big num">${kfmt(d.xph_fleet_10m)} <span class="dim" style="font-size:12px;font-weight:400">xp/h (10m)</span></div>
-                ${row('kills (10m)', `${d.kills ?? 0} (${d.kills_10m ?? 0})`)}
+                ${row('kills (10m)', `${Object.values(fm.kills || {}).reduce((x, y) => x + y, 0)} (${(fm.cows_10m ?? 0) + (fm.chickens_10m ?? 0)})`)}
                 ${row('farm 60m', fm.on ? `${fm.chickens_60m ?? 0} chk · ${fm.cows_60m ?? 0} cow` : 'off')}
-                ${row('talismans', d.talismans ?? '–')}${spark(d.xp_per_min_30)}</div>`);
+                ${spark(d.xp_per_min_30)}</div>`);
             const jobsRc = Object.entries(a.rc_jobs || {}).sort((x, y) => y[1] - x[1]);
             cards.push(`<div class="card" style="flex-basis:220px"><h3>RC army <span class="num">${jobsRc.reduce((s, [, n]) => s + n, 0)} bots</span></h3>
                 <div class="jobs">${jobsRc.map(([j, n]) => `<span>${esc(j)} <b class="num">${n}</b></span>`).join('')}</div>
@@ -841,6 +920,9 @@
     async function pollArmy() {
         try {
             army = await getJSON('/spectate/army');
+            renderTri();
+            const tri = triPick();
+            if (tri.join('|') !== TRI.join('|')) { TRI = tri; if (mode === 'triage') buildView(); }
             $('feed').innerHTML = army.ageS > 30 ? `<span class="warn">army feed ${age(army.ageS)} old</span>` : `<span class="faint">army feed ${army.ageS}s</span>`;
         } catch {
             army = null;

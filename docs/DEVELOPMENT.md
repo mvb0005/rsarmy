@@ -9,7 +9,7 @@ holds the conventions. Repeatable procedures live as skills in `.claude/skills/`
 2. Branch: root repo `phase<N>-<topic>` / `<topic>`; server sub-repos always `rsarmy` (skill `engine-change`).
 3. Iterate locally where it's faster (`engine-local-boot`), then ship to the cluster (`rsarmy-deploy`).
    "Done" means running in the `rsarmy` cluster and verified, not "works on my machine".
-4. Close out with `checkpoint`: verify, tick the roadmap, write the ADR, post the TUI card, check MTG, commit.
+4. Close out with `checkpoint`: verify, tick the roadmap, write the ADR, check MTG, commit.
 
 ## Rule: a process done twice gets a skill
 The second time you run a multi-step procedure, capture it as a skill (`make-skill`). If a skill turns out
@@ -54,7 +54,7 @@ become skills after their first real run, when the steps are known rather than g
   plus the per-phase breakdown when it's available. The tick budget is 600 ms.
 - For bot work, quote **bot-process RSS and CPU as well as** server tick time. A cheap bot that slows the tick is not cheap.
 - State the layout (spread vs clustered, e.g. "all in Lumbridge"), N, engine/content SHAs (`pins.lock`), cluster
-  size, and date. Results go to `docs/bench/YYYY-MM-DD-<topic>.md` (with raw data alongside), plus a TUI card.
+  size, and date. Results go to `docs/bench/YYYY-MM-DD-<topic>.md` (with raw data alongside).
 - Don't optimise or rewrite (incl. Rust ports) without a benchmark that shows where the time goes.
 
 ## Docs
