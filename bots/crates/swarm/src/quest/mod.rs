@@ -259,6 +259,11 @@ pub enum Do {
     // the poison (we're inside); else herd the nearest one outside one prod at a time (sheepherder::push_from), going to
     // its `spawns` when none is in view
     Sheep { npc: u16, bones: u16, spawns: &'static [(i32, i32)] },
+    // added for mcannon: op a loc whose script may open a choice (answered with `choices`) and prints one of `results`
+    // when it's over, often after the chat has closed and a p_delay (a railing or cannon repair that randomly fails).
+    // Waits for the result before the next plan: re-opping during the delay would interrupt the script, and counters
+    // fed by those messages (World::mcannon_rails) would double up
+    OpLocTry { loc: u16, op: u8, at: (u8, i32, i32), choices: &'static [&'static str], results: &'static [&'static str] },
     Done,
 }
 
@@ -358,6 +363,7 @@ pub mod drunkmonk;
 pub mod murder;
 pub mod fluffs;
 pub mod elena;
+pub mod mcannon;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -380,6 +386,7 @@ pub const QUESTS: &[Quest] = &[
     elena::QUEST,
     drunkmonk::QUEST,
     murder::QUEST,
+    mcannon::QUEST,
     squire::QUEST,
     sheepherder::QUEST,
 ];
@@ -758,6 +765,17 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 return Plan::Act(vec![Action::WalkTo(px, pz)]);
             }
             Plan::Act(vec![Action::OpNpcId { op: 1, nid: n.nid, until: Cond::NpcGone(npc, n.x, n.z, 0), timeout: 4 }])
+        }
+        Do::OpLocTry { loc, op, at, choices, results } => {
+            let seq = w.msg_seq;
+            let Some(mut v) = go_loc(run, w, rt, loc, at, 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {at:?}", title)) };
+            let res: Vec<Cond> = results.iter().map(|m| Cond::MsgAfter(seq, m)).collect();
+            let mut first = res.clone();
+            first.push(Cond::ChatOpen);
+            v.push(Action::OpLoc { op, id: loc, x: at.1, z: at.2, until: Cond::Any(first), timeout: 20, resend: 4 });
+            v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 30 });
+            v.push(Action::Wait { until: Cond::Any(res), timeout: 10 });
+            Plan::Act(v)
         }
         Do::MakeRoom { slots, also } => {
             if w.free_slots() >= slots { return Plan::Done; }
@@ -1195,6 +1213,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "sheepherder" => sheepherder::KEEP,
         "murder" => murder::KEEP,
         "elena" => elena::KEEP,
+        "mcannon" => mcannon::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
