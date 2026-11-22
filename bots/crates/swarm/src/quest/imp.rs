@@ -13,9 +13,6 @@ pub const WHITE_BEAD: u16 = 1476;
 pub const YELLOW_BEAD: u16 = 1472;
 /// Wizards' Tower top floor (Mizgog / Grayzag area).
 pub const AT_TOWER_TOP: (u8, i32, i32) = (2, 3103, 3163);
-/// where imps spawn (maps NPC 708: three at 3009-3015,3307-3314, south of Falador); the tower roof has none (Ula Steel
-/// attacked nothing there, 2026-11-18)
-pub const AT_IMPS: (u8, i32, i32) = (0, 3012, 3311);
 /// imp hunting spots (maps NPC 708, level 0, each outside the low-level no-go boxes and rendered from Falador south): the
 /// Falador-south three, Draynor, Rimmington, Lumbridge north farm, Lumbridge, east of Lumbridge. Shared with Prince Ali
 /// Rescue's ash hunt (`imp_spot`): one 3-imp cluster for every hunter meant queueing and "Someone else is fighting that."

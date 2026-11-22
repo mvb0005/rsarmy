@@ -48,7 +48,6 @@ impl Job {
 pub const VAR_BANK: (i32, i32) = (3253, 3420);
 pub const VAR_BOOTH: (u16, i32, i32) = (LOC_BANK_BOOTH, 3253, 3419);
 pub const FAL_BANK: (i32, i32) = (3013, 3356);
-pub const FAL_BOOTH: (u16, i32, i32) = (LOC_BANK_BOOTH, 3013, 3354);
 const AUBURY_AREA: (i32, i32) = (3253, 3405);
 /// a miner carries its stock to Falador once its bank holds this much: 10 crafts' worth normally, 3 while a ferry
 /// is starving (holding the desk with an empty bank). Set by the crafter's session each think.

@@ -60,8 +60,6 @@ fn arena_middle(w: &World) -> Option<(i32, i32)> {
     if l != 0 { return None; }
     ARENAS.iter().find(|&&(x0, z0, x1, z1)| (x0..=x1).contains(&x) && (z0..=z1).contains(&z)).map(|&(x0, z0, x1, z1)| ((x0 + x1) / 2, (z0 + z1) / 2))
 }
-/// Post-duel teleport zone, right next to the arenas: where duelists wait and challenge
-pub const LOBBY: (i32, i32) = (3365, 3272);
 
 pub fn names() -> Vec<String> { crate::army::GIVEN.iter().take(DEFAULT_COUNT).map(|g| format!("{g} {FAMILY}")).collect() }
 

@@ -26,8 +26,6 @@ pub const ALMERA: u16 = 304;
 pub const HUDON: u16 = 305;
 pub const GOLRIE: u16 = 306;
 pub const AT_ALMERA: (u8, i32, i32) = (0, 2522, 3498);
-pub const AT_HUDON: (u8, i32, i32) = (0, 2511, 3484);
-pub const AT_GOLRIE: (u8, i32, i32) = (0, 2515, 9581);
 // objs (pack/obj.pack)
 pub const BOOK: u16 = 292;
 pub const GOLRIE_KEY: u16 = 293;

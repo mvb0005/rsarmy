@@ -363,11 +363,6 @@ impl Exec {
     pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
     /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
     pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }
-    /// the current trip: its render and the step being walked (paint), and the ticks left
-    pub fn travel_progress(&self, w: &World) -> Option<(std::sync::Arc<crate::webwalk::render::Render>, usize, Option<u32>)> {
-        if !self.traveling() { return None; }
-        self.st.travel.progress().map(|(r, k)| (r, k, self.st.travel.eta_left(w)))
-    }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
     /// how long the current action has run (None when idle): for watchdog lines
     pub fn age(&self) -> Option<Duration> { self.current.as_ref().and(self.st.started).map(|t| t.elapsed()) }

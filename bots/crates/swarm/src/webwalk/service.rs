@@ -209,8 +209,6 @@ impl Service {
         if ok { s.n += 1; s.ticks += ticks; } else { s.fails += 1; }
         if let Some(f) = i.file.as_mut() { let _ = writeln!(f, "{}", serde_json::json!({ "stat": key, "ticks": ticks, "ok": ok })); }
     }
-    /// measured mean ticks for trips to this goal from this start (exact key text), if any
-    pub fn measured_mean(&self, key: &str) -> Option<u64> { let i = self.inner.lock().unwrap(); i.stats.get(key).filter(|s| s.n > 0).map(|s| s.ticks / s.n as u64) }
     /// (renders, exact hits, joins, cached trips)
     pub fn counters(&self) -> (u64, u64, u64, usize) { let i = self.inner.lock().unwrap(); (i.renders, i.hits, i.joins, i.ready.len()) }
     pub fn graph(&self) -> &'static Graph { self.g }
