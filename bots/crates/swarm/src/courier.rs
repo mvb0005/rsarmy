@@ -409,6 +409,12 @@ mod tests {
         assert_eq!(spell(45).com, 1172);
     }
     #[test]
+    fn law_line_wins_at_the_pickup() {
+        assert!(law_wins(true, true));
+        assert!(!law_wins(true, false));
+        assert!(law_wins(false, false));
+    }
+    #[test]
     fn a_batch_is_small() {
         // fire strike: 100 mind (300 gp) + 300 fire (1,200 gp)
         assert_eq!(batch_price(&needs(spell(1), true), 0), 1560);
@@ -497,14 +503,22 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
         let mut seen = SEEN.lock().unwrap();
         if seen.insert(name.to_string(), n).is_some_and(|was| n > was) { notes_in(name); }
     }
-    if at_pickup(w) && (window_recent || crate::desk::has_work(sh, &pickup_desk())) { return Some(pickup_desk()); }
+    let at_pk = at_pickup(w) && (window_recent || crate::desk::has_work(sh, &pickup_desk()));
+    // a Digger being served keeps the pickup desk; otherwise a called Steel in the law line wins even at the pickup (the courier
+    // waits for laws standing there, and the pickup desk closed every law window as a stranger's: "no line of ours holds",
+    // Bo/Cy/Fen Steel looped for good, 2026-11-22)
+    let pickup_serving = crate::desk::current(sh, &pickup_desk()).is_some();
+    if at_pk && pickup_serving { return Some(pickup_desk()); }
     let me = w.pos()?;
     let called: Vec<String> = LAW_FROM.lock().unwrap().iter().filter(|(_, (c, _))| c == name).map(|(s, _)| s.clone()).collect();
-    if called.is_empty() { return None; }
+    if called.is_empty() { return at_pk.then(pickup_desk); }
     let near = { let s = sh.lock().unwrap(); called.iter().any(|st| s.live.get(st).and_then(|l| l.pos).is_some_and(|sp| sp.2 == me.2 && (sp.0 - me.0).abs().max((sp.1 - me.1).abs()) <= 8)) };
     let spec = law_desk((me.0, me.1));
-    (near && (window_recent || crate::desk::has_work(sh, &spec))).then_some(spec)
+    if near && (window_recent || crate::desk::has_work(sh, &spec)) && law_wins(at_pk, crate::desk::has_work(sh, &spec)) { return Some(spec); }
+    at_pk.then(pickup_desk)
 }
+/// at the pickup with both desks live: the law line wins when it has anyone (the pickup has no current partner here)
+fn law_wins(at_pickup_desk: bool, law_line: bool) -> bool { !at_pickup_desk || law_line }
 pub fn heard_request(sh: &Arc<Mutex<Shared>>, w: &World, who: &str) {
     crate::desk::heard_request(sh, &[&pickup_desk()], who, w.frames);
     if let Some(p) = w.pos() { crate::desk::heard_request(sh, &[&law_desk((p.0, p.1))], who, w.frames); }
@@ -613,6 +627,7 @@ fn runes_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         return law_plan(m, w, sh);
     }
     LAW_FROM.lock().unwrap().retain(|_, (c, _)| c != &m.name);
+    LAW_WAIT.lock().unwrap().remove(&m.name);
     // water and air: a small batch at a rune shop (Betty, Aubury: slots 1 and 2)
     let short: Vec<(u16, u32)> = TRIP_RUNES.iter().filter(|(o, _)| *o != LAW).filter(|(o, n)| w.inv.count(*o) < *n).copied().collect();
     if short.is_empty() { return None; }
@@ -630,6 +645,10 @@ fn runes_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
 /// the courier and hands them over (law_giver_tick). The courier waits where it stands (a bank, by the time it asks).
 const LAW_STEELS: usize = 3;
 /// a called Steel that hasn't delivered in this long is let go (dead, stuck, logged out)
+const LAW_WAIT_MAX: Duration = Duration::from_secs(300);
+const LAW_RETRY: Duration = Duration::from_secs(900);
+/// courier → when it first waited on laws (cleared once it holds some)
+static LAW_WAIT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 const LAW_CALL: Duration = Duration::from_secs(900);
 fn law_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     {
@@ -648,6 +667,17 @@ fn law_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action
             picked
         };
         for st in picked { s.event(format!("{st}: called to bring its laws to {} (courier)", m.name)); }
+    }
+    // no laws within LAW_WAIT of first asking: let them go and take the boats (retry after LAW_RETRY)
+    {
+        let mut lw = LAW_WAIT.lock().unwrap();
+        let t = *lw.entry(m.name.clone()).or_insert_with(Instant::now);
+        if t.elapsed() > LAW_WAIT_MAX + LAW_RETRY { lw.insert(m.name.clone(), Instant::now()); }
+        else if t.elapsed() > LAW_WAIT_MAX {
+            LAW_FROM.lock().unwrap().retain(|_, (c, _)| c != &m.name);
+            note(m, w, "no laws in 5 min: by boat", 0);
+            return None;
+        }
     }
     let called: Vec<String> = LAW_FROM.lock().unwrap().iter().filter(|(_, (c, _))| c == &m.name).map(|(st, _)| st.clone()).collect();
     if called.is_empty() { note(m, w, "no Steel holds laws", 0); return None; }
