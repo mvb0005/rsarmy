@@ -286,7 +286,8 @@ def main():
             working = state == "thinking" and idle < STALL_S["thinking"]
             k = ("help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT) and not working
                  else "no-progress" if idle > NO_PROGRESS_S else None)
-            if k == "no-progress": state, fs = f"no xp or items for {idle // 60} min, now: {state}", idle
+            # keep the current step's own age in the text: printing the idle time as "<step> for N s" read as a 23-min walk (2026-11-22)
+            if k == "no-progress": state, fs = f"no xp or items for {idle // 60} min, now: {state} (this step {fs} s)", idle
             if not k or (a.cls and k != a.cls): continue
             place = ("quest " + r["task"]) if r.get("task") else (r.get("site") or r.get("region") or "")
             g = groups[(r["job"], k, place, norm(f"{state} for {fs // 60} min"))]
