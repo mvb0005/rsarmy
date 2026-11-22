@@ -40,6 +40,11 @@ Usually not web walking's fault. Find which of these it is before touching the g
 - **A quest's garden left behind:** the Witch's House garden (x 2901..2933, z 3460..3467, a hedge maze behind the back
   door) is a 100-tile pocket; `ball::escape` now walks a Steel on another quest to the back door and the shed by its key
   (Mae Steel at 2920,3466 on Jungle Potion, 1326 fails, 2026-11-21).
+- **A fight inside a pocket the graph can't leave:** the Witch's shed (24 tiles, x 2934..2937) is entered with the shed
+  key, which also opens it from inside, but the graph had no edge out, so the survival flee, the gate's rest under attack
+  and the no-path food trip all failed "no path from (0, 2934, 3463) (24 tiles searched)" while the shapeshifter killed
+  Zed and Lux Steel at 0 food. Fix: a curated key transport out (gen-webwalk `ball:shed-out`, gen 11). Any pocket a
+  quest fights in needs a graph exit, or flee goes nowhere (2026-11-22).
 - **A building box wider than the building:** a pocket test drawn as a rectangle over a house took in the street
   beside it, so a Steel outside planned the house's door from inside: `elena::in_rehnisons` (x 2525..2535) held
   biohazard's rotten apples tile 2535,3333, "no path … to 0,2531,3329" (Bo, Kit, Ned, Tam Steel, 2026-11-22). Draw

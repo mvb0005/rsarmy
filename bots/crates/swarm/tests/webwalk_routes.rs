@@ -128,3 +128,20 @@ fn witch_garden_leaves_through_the_house() {
     assert_eq!(locs, vec![2862, 2861], "back door, then the front door: {:?}", r.steps);
     assert!(s.render(g, (0, 2899, 3465), &Goal::near(0, 2920, 3466, 0), &caps, &Avoid::default()).is_err(), "no way into the garden");
 }
+
+/// The Witch's shed is a 24-tile pocket behind its door (quest_ball.rs2 [oplocu,witchsheddoor]): the shed key opens it
+/// from inside, always. Zed and Lux Steel fled the shapeshifter at 0 food, "no path from (0, 2934, 3463) (24 tiles
+/// searched)", and died there (2026-11-22). With the key: out through the shed door, then the garden's way out; without
+/// it (op1 needs the experiment dead, which the graph can't see) still shut.
+#[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
+fn witch_shed_leaves_with_the_key() {
+    let Some(g) = swarm::webwalk::graph() else { return };
+    let mut s = Search::new(g);
+    let mut caps = Caps { fragile: false, hp: 48, combat: 40, ..Default::default() };
+    assert!(s.render(g, (0, 2934, 3463), &Goal::near(0, 2928, 3456, 3), &caps, &Avoid::default()).is_err(), "no key: shut");
+    caps.items.insert(2411, 1);
+    let r = s.render(g, (0, 2934, 3463), &Goal::near(0, 2928, 3456, 3), &caps, &Avoid::default()).unwrap_or_else(|e| panic!("out: {e}"));
+    let locs: Vec<u16> = r.steps.iter().filter_map(|s| if let Step::Loc { id, .. } = s { Some(*id) } else { None }).collect();
+    assert_eq!(locs.first(), Some(&2863), "the shed door first: {:?}", r.steps);
+}

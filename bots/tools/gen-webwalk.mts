@@ -544,6 +544,18 @@ for (const t of WATERFALL) {
         ticks: t.ticks, radius: 0, loc: t.loc, ...(t.useobj ? { useobj: t.useobj } : {}), req: t.useobj ? { items: [[t.useobj, 1]] } : {},
         src: 'quest_waterfall.rs2 (curated)' });
 }
+// Witch's House shed (quest_ball.rs2 [oplocu,witchsheddoor]): the shed (x 2934..2937, z 3459..3467, 24 tiles) is a
+// pocket behind its door (2934,3463, west wall of the door tile, which is inside). The shed key used from inside always
+// opens it and lands on 2933,3463 in the garden (~open_and_close_door2, $entering = true: no hunt for players, no
+// glob); op1 only once %ballquest >= ball_defeated_experiment, which a bot can't see. Inwards stays the quester's
+// (quest/ball.rs): it spawns the shapeshifter. Without this edge a Steel fleeing the shapeshifter at 0 food had "no path
+// from (0, 2934, 3463) (24 tiles searched)" for its flee, its rest and its food trip, and died (Zed, Lux Steel, 2026-11-22).
+const WITCH_SHEDKEY = 2411;
+for (const t of [{ id: 'shed-out', name: "Witch's shed door (shed key, out)", loc: [2863, 2934, 3463, 0], stand: [2934, 3463], land: [0, 2933, 3463] as L3 }]) {
+    if (!walkable(t.stand[0], t.stand[1], 0) || !walkable(t.land[1], t.land[2], t.land[0])) { skipped.push({ id: `ball:${t.id}`, why: 'stand or landing not walkable' }); continue; }
+    transports.push({ id: `ball:${t.id}`, kind: 'loc', name: t.name, level: 0, edges: [[t.stand[0], t.stand[1], t.land[0], t.land[1], t.land[2]]],
+        ticks: 3, radius: 0, loc: t.loc, useobj: WITCH_SHEDKEY, req: { items: [[WITCH_SHEDKEY, 1]] }, src: 'quest_ball.rs2 [oplocu,witchsheddoor] (curated)' } as Transport);
+}
 // teleport spells (skill_magic/configs/magic_spells.dbrow; teleport.rs2: the button runs in the read step, p_delay(2),
 // then the jump: the first click at the landing counts 4 ticks after the button). Landing: map_findsquare radius 2.
 const ifIds = new Map<string, number>();
@@ -593,7 +605,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 10; // 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
+const GEN_VERSION = 11; // 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
 // was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)
