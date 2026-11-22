@@ -58,6 +58,8 @@ pub struct World {
     /// last "You have been poisoned!"
     #[serde(skip)]
     pub poisoned_at: Option<std::time::Instant>,
+    /// the poison as we track it from its hits (Poison; None: not poisoned). Survives a hot reload with `frames`
+    pub poison: Option<Poison>,
     /// last time our hitpoints dropped (a hit landed): tells an untargeted hostile npc apart from one attacking us
     #[serde(skip)]
     pub hurt_at: Option<std::time::Instant>,
@@ -102,12 +104,50 @@ pub struct World {
     pub npc_said: Vec<(u16, u16, String)>,
 }
 
-/// severity-10 poison's hits in order (poison.rs2 [timer,poison]: `(%poison + 4) / 5`, then `%poison - 1`)
-pub const POISON_HITS: [u32; 10] = [2, 2, 2, 2, 2, 1, 1, 1, 1, 1];
-/// one poison hit every 30 ticks (settimer(poison, 30))
-pub const POISON_HIT_SECS: u64 = 18;
-/// the poison damage still due `secs` after the poisoning (the first hit lands at 18 s)
-pub fn poison_left_after(secs: u64) -> u32 { POISON_HITS.iter().skip((secs / POISON_HIT_SECS) as usize).sum() }
+/// One poison hit every 30 ticks (poison.rs2 [timer,poison]: settimer(poison, 30)), the first 30 ticks after the
+/// poisoning
+pub const POISON_HIT_TICKS: u64 = 30;
+/// Severity assumed until the first hit shows the real one: the triffid's 10 (antimacro.npc), the commonest poisoner
+pub const POISON_PRIOR: u32 = 10;
+/// a hp drop within this many ticks of a hit's due tick is that hit (the timer queues the damage with delay 0: due
+/// or one tick later, and our tick count can sit a frame off the server's)
+const POISON_HIT_SLACK: u64 = 3;
+
+/// One hit at %poison = `sev` (poison.rs2: `queue(poison_damage, 0, (%poison + 4) / 5)`, then `%poison - 1`)
+pub fn poison_hit(sev: u32) -> u32 { (sev + 4) / 5 }
+/// all the damage still due at %poison = `sev`: one hit per point (severity 10: 2,2,2,2,2,1,1,1,1,1 = 15; the Karamja
+/// tribesmen's 55: 11 ×5, 10 ×5 … 1 ×5 = 330 over 55 hits, 16.5 min)
+pub fn poison_due(sev: u32) -> u32 { (1..=sev).map(poison_hit).sum() }
+
+/// A poison tracked from its hits, so any severity reads right (poison.rs2): `sev` is %poison just after tick `at`
+/// (World::frames): the poisoning (severity POISON_PRIOR, not yet seen) or the last hit we saw. A hit is due every
+/// POISON_HIT_TICKS from `at`, each `poison_hit(%poison)`, %poison falling by one per hit. A hp drop on a due tick is a
+/// hit (World::on_poison_hit): one of the damage expected (or one less: the 100-tick regen landing on the same tick)
+/// confirms the curve; any other gives %poison from the damage, as the top of the band d + 1 could be (5(d + 1): the regen
+/// can hide one), which over-, never under-, states what's due (by at most 5 hits). More damage: a fresh poison of more
+/// severity (`%poison = max(%poison, sev)` prints nothing while poisoned), or a combat hit on the same tick. Antipoison, the strange fruit, a
+/// death end it. Limit: a relog forgets it (the server's set_poison_login runs it on without a message).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Poison { pub sev: u32, pub at: u64, pub hits: u32 }
+
+impl Poison {
+    /// %poison now: hits due since `at` taken off (2 ticks late, so a hit not yet seen is still counted as due)
+    pub fn sev_at(&self, frames: u64) -> u32 { self.sev.saturating_sub((frames.saturating_sub(self.at).saturating_sub(2) / POISON_HIT_TICKS) as u32) }
+    /// a hp drop of `d` on tick `frames`: a poison hit when it's on a due tick (true), re-anchoring the curve on it
+    pub fn on_drop(&mut self, frames: u64, d: u32) -> bool {
+        let e = frames.saturating_sub(self.at);
+        if e + POISON_HIT_SLACK < POISON_HIT_TICKS { return false; }
+        let k = (e + POISON_HIT_SLACK) / POISON_HIT_TICKS;
+        if e.abs_diff(k * POISON_HIT_TICKS) > POISON_HIT_SLACK { return false; }
+        let p = self.sev.saturating_sub(k as u32 - 1);
+        if p == 0 { return false; } // run out: a drop on its old cadence is someone's hit
+        let want = poison_hit(p);
+        // (d + 1: the regen may have landed on this tick too, so a d is a d + 1 at worst)
+        let p = if d == want || d + 1 == want { p } else if d > want { 5 * (d + 1) } else { (5 * (d + 1)).min(p) };
+        *self = Poison { sev: p - 1, at: frames, hits: self.hits + 1 };
+        true
+    }
+}
 
 impl World {
     pub fn on_frame(&mut self, opcode: u8, body: &[u8]) {
@@ -169,15 +209,18 @@ impl World {
                 if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
                 if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
                 if m == "After some tinkering you manage to fix it." || m == "You've already fixed this part of the cannon." { self.mcannon_parts += 1; }
-                if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
+                if m.contains("You have been poisoned") {
+                    self.poisoned_at = Some(std::time::Instant::now());
+                    self.poison = Some(Poison { sev: POISON_PRIOR, at: self.frames, hits: 0 });
+                }
                 // cured: antipoison, or the strange fruit (strange_fruit.rs2: %poison = min(%poison, -1)). poison.rs2 prints
-                // nothing when a poison runs out, so otherwise poisoned_at stays until poison_left() reads 0
-                if m.contains("poison has worn off") || m.contains("dead") || m.contains("You drink some of your antipoison") || m.contains("You eat the fruit") { self.poisoned_at = None; }
+                // nothing when a poison runs out, so otherwise it stays until poison_left() reads 0
+                if m.contains("poison has worn off") || m.contains("dead") || m.contains("You drink some of your antipoison") || m.contains("You eat the fruit") { self.poisoned_at = None; self.poison = None; }
                 self.messages.push(m);
             }
             prot::server::TUT_OPEN => { self.tutorial = true; }
             prot::server::UPDATE_PID => { self.pid = Some(b().g2()); }
-            prot::server::UPDATE_STAT => { let mut b = b(); let stat = b.g1(); let xp = b.g4() as u32; let lvl = b.g1(); if stat == 3 && self.stats.get(&3).is_some_and(|s| lvl < s.1) { self.hurt_at = Some(std::time::Instant::now()); } self.stats.insert(stat, (xp, lvl)); }
+            prot::server::UPDATE_STAT => { let mut b = b(); let stat = b.g1(); let xp = b.g4() as u32; let lvl = b.g1(); if stat == 3 { self.on_hp(lvl); } self.stats.insert(stat, (xp, lvl)); }
             prot::server::VARP_SMALL => { let mut b = b(); let id = b.g2(); let v = b.g1() as i8 as i32; self.varps.insert(id, v); }
             prot::server::VARP_LARGE => { let mut b = b(); let id = b.g2(); let v = b.g4() as i32; self.varps.insert(id, v); }
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
@@ -266,17 +309,33 @@ impl World {
     }
     pub fn free_slots(&self) -> usize { 28usize.saturating_sub(self.inv.used()) }
     pub fn has(&self, obj: u16) -> bool { self.inv.count(obj) > 0 }
-    /// poisoned in the last 3 min, or hitpoints (stat 3's current level) at 6 or less
+    /// our hitpoints dropped in the last `secs` seconds
     pub fn hurt_recently(&self, secs: u64) -> bool { self.hurt_at.is_some_and(|t| t.elapsed().as_secs() < secs) }
-    /// poison damage still to come, assuming the triffid's severity 10 (antimacro.npc), from the time since "You have
-    /// been poisoned!" (poison.rs2: a hit every 30 ticks from 30 ticks on, (sev+4)/5 each, sev-1 per hit: 2,2,2,2,2,1,1,1,1,1
-    /// = 15 over 180 s). Poison takes hp to 0 and kills (`applyDamage` clamps to 0, then `player_death`); regen is 1 hp a
-    /// minute (health_regen, 100 ticks), so a 10-hp bot dies of a fresh poison standing still. A stronger poison
-    /// (Karamja's tribesmen, severity 55) reads as this one: an underestimate.
-    pub fn poison_left(&self) -> u32 { self.poisoned_at.map_or(0, |t| poison_left_after(t.elapsed().as_secs())) }
+    /// hitpoints now read `lvl` (UPDATE_STAT 3, before it's stored): a drop is a hit landing, and on a poison's due
+    /// tick that poison's hit (Poison::on_drop)
+    pub fn on_hp(&mut self, lvl: u8) {
+        let Some(old) = self.stats.get(&3).map(|s| s.1) else { return };
+        if lvl >= old { return; }
+        self.hurt_at = Some(std::time::Instant::now());
+        let frames = self.frames;
+        if let Some(p) = self.poison.as_mut() { p.on_drop(frames, (old - lvl) as u32); }
+    }
+    /// %poison now as tracked (0: not poisoned, or run out)
+    pub fn poison_sev(&self) -> u32 { self.poison.map_or(0, |p| p.sev_at(self.frames)) }
+    /// poison damage still to come (World::poison, from the hits seen). Poison takes hp to 0 and kills (`applyDamage`
+    /// clamps to 0, then `player_death`); regen is 1 hp per 100 ticks (health_regen), so a 10-hp bot dies of a fresh
+    /// triffid poison (15) standing still, and anyone of a tribesman's (330)
+    pub fn poison_left(&self) -> u32 { poison_due(self.poison_sev()) }
     /// seconds until the last poison hit is due (0: not poisoned)
-    pub fn poison_secs_left(&self) -> u64 { self.poisoned_at.map_or(0, |t| (POISON_HITS.len() as u64 * POISON_HIT_SECS).saturating_sub(t.elapsed().as_secs())) }
-    pub fn in_danger(&self) -> bool { self.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 180) || self.stats.get(&3).is_some_and(|s| s.1 <= 6 && s.1 > 0) }
+    pub fn poison_secs_left(&self) -> u64 {
+        let Some(p) = self.poison else { return 0 };
+        let sev = p.sev_at(self.frames) as u64;
+        if sev == 0 { return 0; }
+        let into = self.frames.saturating_sub(p.at).saturating_sub(2) % POISON_HIT_TICKS;
+        (sev * POISON_HIT_TICKS - into) * 6 / 10
+    }
+    /// poison still due, or hitpoints (stat 3's current level) at 6 or less
+    pub fn in_danger(&self) -> bool { self.poison_left() > 0 || self.stats.get(&3).is_some_and(|s| s.1 <= 6 && s.1 > 0) }
     /// mining accepts a pickaxe in the inventory or wielded (pickaxe_checker.rs2)
     pub fn has_pickaxe(&self) -> bool { self.has(ids::BRONZE_PICKAXE) || self.worn.count(ids::BRONZE_PICKAXE) > 0 }
     pub fn dist(&self, x: i32, z: i32) -> i32 { self.pos().map(|(px, pz, _)| (px - x).abs().max((pz - z).abs())).unwrap_or(9999) }
@@ -391,5 +450,138 @@ mod reveal_tests {
         // our take: one OBJ_DEL, and the tile keeps only the other player's
         w.zone_obj(prot::server::OBJ_DEL, &[coord, 0x08, 0x54], (3000, 3300));
         assert_eq!(w.objs.get(&(3003, 3305)).map(|v| v.len()), Some(1));
+    }
+}
+
+#[cfg(test)]
+mod poison_tests {
+    use super::*;
+
+    fn msg(w: &mut World, m: &str) { let mut b = m.as_bytes().to_vec(); b.push(10); w.on_frame(prot::server::MESSAGE_GAME, &b); }
+    fn hp(w: &mut World, lvl: u8) { let xp = w.stats.get(&3).map_or(1154, |s| s.0); let mut b = vec![3]; b.extend_from_slice(&xp.to_be_bytes()); b.push(lvl); w.on_frame(prot::server::UPDATE_STAT, &b); }
+    fn bot(cur: u8, base_xp: u32) -> World { let mut w = World::default(); w.inv.slots = vec![None; 28]; w.stats.insert(3, (base_xp, cur)); w.frames = 1000; w }
+
+    /// a poison of `sev` run tick by tick through on_frame (the server's frames: "You have been poisoned!" on tick 0,
+    /// the timer's hits from tick 30 + `lag`, health_regen every 100 ticks from `regen0`): (tick, hp, poison_left) after each hit
+    fn run(w: &mut World, sev: u32, lag: u64, regen0: u64, ticks: u64) -> Vec<(u64, u8, u32)> {
+        let t0 = w.frames;
+        msg(w, "You have been poisoned!");
+        let (mut p, mut v) = (sev, vec![]);
+        for t in 1..=ticks {
+            w.frames = t0 + t;
+            let mut cur = w.level(3) as i32;
+            let base = w.base_level(3) as i32;
+            let hit = p > 0 && t >= 30 + lag && (t - 30 - lag) % 30 == 0;
+            if hit { cur -= poison_hit(p) as i32; p -= 1; }
+            if t >= regen0 && (t - regen0) % 100 == 0 && cur < base { cur += 1; }
+            let cur = cur.max(0) as u8;
+            if cur != w.level(3) { hp(w, cur); }
+            if hit { v.push((t, w.level(3), w.poison_left())); }
+            else if base >= 90 && w.level(3) < 40 { hp(w, base as u8); } // the 99-hp runs eat between hits: no death
+        }
+        v
+    }
+
+    #[test]
+    fn severity_10_reads_15_then_counts_down() {
+        let mut w = bot(10, 1154);
+        assert_eq!(w.poison_left(), 0);
+        msg(&mut w, "You have been poisoned!");
+        assert_eq!((w.poison_left(), w.poison_sev()), (15, 10), "prior: the triffid's");
+        assert!(w.poison_secs_left() >= 175 && w.poison_secs_left() <= 180, "{}", w.poison_secs_left());
+        w.frames += 30; hp(&mut w, 8);
+        assert_eq!(w.poison.map(|p| p.hits), Some(1), "a 2 on the due tick is the poison's hit");
+        assert_eq!(w.poison_left(), 13);
+        // a combat hit off the cadence isn't
+        w.frames += 10; hp(&mut w, 7);
+        assert_eq!((w.poison.map(|p| p.hits), w.poison_left()), (Some(1), 13));
+        // a hit we never see (regen on the same tick) still counts once its tick is past
+        w.frames += 25;
+        assert_eq!(w.poison_left(), 11);
+        msg(&mut w, "You eat the fruit.");
+        assert_eq!((w.poison, w.poison_left(), w.poison_secs_left()), (None, 0, 0), "cured");
+        assert!(!w.in_danger() || w.level(3) <= 6);
+    }
+
+    #[test]
+    fn severity_55_reads_from_its_first_hit_and_lasts_16_min() {
+        // a 40-hp Steel and a tribesman (poison_severity=55): 11 on the first hit → %poison 55
+        let mut w = bot(40, 37224); // base 40
+        assert_eq!(w.base_level(3), 40);
+        let hits = run(&mut w, 55, 1, 7, 30 + 1 + 30 * 2);
+        let (_, hp1, left1) = hits[0];
+        assert_eq!(hp1, 29);
+        assert!(left1 >= 330 - 11 && left1 <= poison_due(59), "the first hit's 11 shows severity 55 (to 60, a regen hidden): {left1}");
+        assert!(w.level(3) == 7 && (52..=57).contains(&w.poison_sev()), "{}", w.poison_sev());
+        // still in peril at 200 s (the old 180 s curve had switched off at 180): ~216 due on 7 hp
+        w.frames += 200 * 10 / 6 - (30 + 1 + 30 * 2);
+        assert!(w.poison_left() > 200 && w.poison_secs_left() > 600, "{} due, {} s", w.poison_left(), w.poison_secs_left());
+        assert!(crate::quest::survive::poison_peril(&w));
+        assert!(crate::quest::auto::jungle::poisoned(&w), "junglepotion drinks for the whole poison");
+    }
+
+    #[test]
+    fn tracked_exactly_whatever_the_lag_and_regen_phase() {
+        for sev in [10u32, 20, 55] {
+            for lag in [0, 1] {
+                for regen0 in [3, 30 + lag, 60 + lag] { // regen landing on a hit tick too (a 2 reads as 1)
+                    let mut w = bot(99, 13034431); // base 99: never dies, regen always applies
+                    let hits = run(&mut w, sev, lag, regen0, 30 + lag + 30 * sev as u64 + 5);
+                    for (i, (t, _, left)) in hits.iter().enumerate() {
+                        let truth = poison_due(sev - 1 - i as u32);
+                        assert!(*left >= truth, "sev {sev} lag {lag} regen {regen0}: hit {i} at {t}: read {left} < truth {truth}");
+                        assert!(*left <= poison_due(sev - 1 - i as u32 + 6), "sev {sev} lag {lag} regen {regen0}: hit {i}: read {left} vs {truth}");
+                    }
+                    w.frames += 5 * POISON_HIT_TICKS; // the most a band read high runs over
+                    assert_eq!(w.poison_left(), 0, "sev {sev} lag {lag} regen {regen0}: run out");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fresh_stronger_poison_mid_poison_is_caught_by_its_hits() {
+        // triffid's 10, then two hits in a tribesman re-poisons (no message: %poison = max(%poison, 55))
+        let mut w = bot(40, 37224);
+        msg(&mut w, "You have been poisoned!");
+        w.frames += 30; hp(&mut w, 38);
+        w.frames += 30; hp(&mut w, 36);
+        assert_eq!(w.poison_left(), 11);
+        w.frames += 30; hp(&mut w, 25); // 11: %poison was 55
+        assert_eq!(w.poison_sev(), 59, "read as the top of the band (a regen could hide one)");
+        assert!(w.poison_left() >= 330 - 11);
+    }
+
+    /// the gatherer's case end to end: 10 hp, two shrimps, a triffid's poison, eating whenever survive::poison_cure
+    /// says (events::interrupt does): it lives, whatever the regen phase. With no food it dies.
+    #[test]
+    fn ten_hp_gatherer_with_two_shrimps_survives_a_triffid_poison() {
+        for food in [2usize, 0] {
+            for regen0 in [1u64, 50, 99, 1000] { // 1000: no regen at all inside the 300 ticks
+                let mut w = bot(10, 1154);
+                for i in 0..food { w.inv.slots[i] = Some((315, 1)); }
+                let t0 = w.frames;
+                msg(&mut w, "You have been poisoned!");
+                let (mut p, mut min, mut eaten) = (10u32, 10i32, 0);
+                for t in 1..=330 {
+                    w.frames = t0 + t;
+                    let mut cur = w.level(3) as i32;
+                    if p > 0 && t >= 30 && t % 30 == 0 { cur -= poison_hit(p) as i32; p -= 1; }
+                    if t >= regen0 && (t - regen0) % 100 == 0 && cur < 10 { cur += 1; }
+                    let cur = cur.max(0) as u8;
+                    if cur != w.level(3) { hp(&mut w, cur); }
+                    min = min.min(cur as i32);
+                    if cur == 0 { break; }
+                    if let Some(o) = crate::quest::survive::poison_cure(&w) {
+                        let slot = w.inv.first_slot(o).unwrap();
+                        w.inv.slots[slot] = None; eaten += 1;
+                        let heal = crate::quest::survive::FOOD.iter().find(|(f, _)| *f == o).unwrap().1;
+                        let n = (w.level(3) + heal).min(10); hp(&mut w, n);
+                    }
+                }
+                if food == 2 { assert!(min > 0, "regen {regen0}: died (ate {eaten})"); assert_eq!(eaten, 2); }
+                else if regen0 == 1000 { assert_eq!(min, 0, "no food, no regen: 15 damage on 10 hp kills"); }
+            }
+        }
     }
 }

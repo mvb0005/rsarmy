@@ -91,6 +91,10 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
 - **The journal reads the wrong stage:** a one-word fragment ("ashes") or a line that an earlier stage also contains
   (Goblin Diplomacy). `stage_of` ignores both now. A test checks every stage of every quest reads as itself: extend
   it for a new quest.
+- **A loc op that's already "done":** `OpLocChoose` finishes on `land`, and its OpLoc checks `until` before the first
+  send, so `land == at` (a knock or a talk through a door that moves nobody) never sends the op. The Steel stands still
+  re-reading the journal (`exec button <quest com>`) into a LIVELOCK. Priest in Peril's temple-door knock (Ada, Gus, Kit,
+  Vic Steel at 3408,3489, 2026-11-22). Use `Do::OpLocTalk` (done when the chat closes) for an op that doesn't move you.
 - **False COMPLETE:** done only when the quest list is green or the game said "Quest complete".
 - **Wrong sub-step for the place:** `dungeon()` called `pebble_and_tomb()` inside the tomb (23 climbs).
 - **Re-buying:** a second rum after a reload, 4 bronze pickaxes. Check what's done before buying.

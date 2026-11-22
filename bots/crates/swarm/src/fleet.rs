@@ -100,8 +100,65 @@ pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPE
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 /// what the Quartermaster trades: the three note stacks (couriers' and Diggers' notes in, iron to the smelters)
 const QM_TRADES: [u16; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON];
-/// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one)
-pub const KEEP: [u16; 13] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT];
+/// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
+/// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
+pub const KEEP: [u16; 23] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
+    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315];
+
+/// Food a gatherer carries against poison (survive::poison_cure eats it; d89c4ee): a triffid's poison deals 15 over
+/// 180 s and a 10-hp gatherer regenerates ~3 of it, so two shrimps (3 each) carry it through (world.rs
+/// `ten_hp_gatherer_with_two_shrimps_survives_a_triffid_poison`). Two slots of 28.
+pub const GATHER_FOOD: u32 = 2;
+/// food trips at once, fleet-wide (a deploy found ~250 gatherers with none: not all to the cooks' room at once)
+const FOOD_TRIPS_MAX: usize = 24;
+/// a trip not done by then is dropped, and that bot tries again this much later
+const FOOD_TRIP_FOR: Duration = Duration::from_secs(600);
+const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
+/// bot → when its food trip started; bot → when it gave one up
+static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+static FOOD_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+fn is_food(o: u16) -> bool { crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) }
+pub fn food_held(inv: &[(u16, u32)]) -> u32 { inv.iter().filter(|(o, _)| is_food(*o)).map(|(_, n)| *n).sum() }
+
+/// Short of GATHER_FOOD pieces: take shrimps the cooks dropped in their Rimmington room (courier::cooks_shrimp). It's
+/// free (the cooks drop every fish they cook: ~18k an hour) and already the couriers' food; the food shops don't
+/// stock enough (Wydin's: 3 bananas, no bread) and no gatherer banks food. A mainland trip is 1-3 min each way
+/// (webwalk ETA, 2026-11-22: Varrock 99 s, Draynor 154 s, Rimmington's own fishers 0), once per bot: the food is
+/// kept (KEEP) and only eaten on a poison. The western hub is two boats away: not from there. At most
+/// FOOD_TRIPS_MAX at once; a bot already beside the cooks (the fish desk's fishers) goes without a slot.
+fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let held = food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>());
+    let mut done = None;
+    {
+        let mut trips = FOOD_TRIPS.lock().unwrap();
+        if held >= GATHER_FOOD { done = trips.remove(name); }
+    }
+    if let Some(t) = done { sh.lock().unwrap().event(format!("{name}: food {held}/{GATHER_FOOD} held (a {} s trip to the Rimmington cooks)", t.elapsed().as_secs())); }
+    if held >= GATHER_FOOD || w.free_slots() == 0 || !w.pos().is_some_and(|p| p.0 >= 2900 && p.2 == 0) { return None; }
+    if FOOD_SKIP.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < FOOD_SKIP_FOR) { return None; }
+    let near = crate::courier::by_cooks(w, 20);
+    let gave_up = {
+        let mut trips = FOOD_TRIPS.lock().unwrap();
+        match trips.get(name).map(|t| t.elapsed()) {
+            Some(e) if e > FOOD_TRIP_FOR => { trips.remove(name); true }
+            Some(_) => false,
+            None => {
+                if !near && trips.values().filter(|t| t.elapsed() < FOOD_TRIP_FOR).count() >= FOOD_TRIPS_MAX { return None; }
+                trips.insert(name.to_string(), Instant::now());
+                false
+            }
+        }
+    };
+    if gave_up {
+        FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now());
+        sh.lock().unwrap().event(format!("{name}: food trip over {} s with {held}/{GATHER_FOOD}: back to work, again in {} min", FOOD_TRIP_FOR.as_secs(), FOOD_SKIP_FOR.as_secs() / 60));
+        return None;
+    }
+    crate::courier::cooks_shrimp(name, w, rt)
+}
+/// food trips under way (status)
+fn food_trips() -> usize { FOOD_TRIPS.lock().unwrap().values().filter(|t| t.elapsed() < FOOD_TRIP_FOR).count() }
 
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
@@ -422,6 +479,9 @@ pub fn status(s: &Shared) -> serde_json::Value {
     for m in &members { *jobs.entry(format!("{:?}", m.job)).or_default() += 1; if let Some(x) = &m.site { *by_site.entry(x.clone()).or_default() += 1; } }
     let online = members.iter().filter(|m| s.live.get(&m.name).is_some_and(|l| l.online)).count();
     let xp: u64 = members.iter().filter_map(|m| f.stats.get(&m.name)).map(|(_, x)| x.iter().map(|v| *v as u64).sum::<u64>()).sum();
+    // the gatherers' poison food (food_trip): online Woodcutters/Diggers/Fishers, how many hold GATHER_FOOD
+    let gatherers: Vec<_> = members.iter().filter(|m| matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher)).filter_map(|m| s.live.get(&m.name).filter(|l| l.online)).collect();
+    let fed = gatherers.iter().filter(|l| food_held(&l.inv) >= GATHER_FOOD).count();
     let bots: Vec<serde_json::Value> = members.iter().map(|m| {
         let l = s.live.get(&m.name);
         let (lv, x) = f.stats.get(&m.name).copied().unwrap_or_default();
@@ -439,6 +499,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
         "carriers": carriers,
         "fletching": fletch_status(s),
+        "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
@@ -754,7 +815,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     let b = crate::courier::PICKUP_BOOTH;
                     let Some(v) = go(rt, w, (b.1, b.2 + 1), &[], 3) else { return lost("the iron pickup") };
                     if !v.is_empty() { return v; }
-                    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o) && *o != CERT_IRON).collect();
+                    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o) && *o != CERT_IRON && !is_food(*o)).collect();
                     kinds.sort(); kinds.dedup();
                     let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
                     ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 });
@@ -775,6 +836,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 }
             }
             // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
+            // two pieces of food against poison, once (kept, eaten only on a poison)
+            if let Some(v) = food_trip(&m.name, w, rt, sh) { return v; }
             // a full pack: a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
             let process = if m.job == Job::Woodcutter { fletch_action(w) } else { None };
             let source = match m.job {
@@ -1096,10 +1159,10 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         let road = site.hub.is_none() && reachable(w, qm, 3);
-        // everything but our pickaxes: ore, gems, notes (un-noted on deposit), coins (a miner needs none at the rocks;
+        // everything but our pickaxes (and the poison food, food_trip): ore, gems, notes (un-noted on deposit), coins (a miner needs none at the rocks;
         // boat fares and pickaxe money come from the treasury or a pickpocketed fare), other jobs' tools (a net or axe
         // from an old job took an ore slot every trip: user, 2026-11-17), then the iron back as notes to deliver
-        let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o)).collect();
+        let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o) && !is_food(*o)).collect();
         kinds.sort(); kinds.dedup();
         let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
         if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
@@ -2259,6 +2322,52 @@ mod fletch_tests {
         assert_eq!(fletch_pick(WILLOW_LOGS, 35), Some((IF_MULTI2, MULTI2_MAKEX_SHORT)));
         assert_eq!(fletch_pick(WILLOW_LOGS, 40), Some((IF_MULTI2, MULTI2_MAKEX_LONG)));
         assert!(KEEP.contains(&KNIFE) && KEEP.contains(&ARROW_SHAFT), "never dropped or banked as junk");
+    }
+
+    /// a gatherer short of food takes the cooks' shrimps once, up to GATHER_FOOD, and keeps them; slots are capped
+    /// fleet-wide except beside the cooks; the western hub and a full pack don't go
+    #[test]
+    fn gatherer_food_trip() {
+        load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        let rt = Routes::new();
+        let s = sites().sites.iter().find(|x| x.cook_room.is_some()).unwrap();
+        let room = s.cook_room.unwrap();
+        let wait = s.cook_wait.unwrap();
+        let bot = |at: (i32, i32), held: &[u16]| {
+            let mut w = World::default();
+            w.me.pos = Some((at.0, at.1, 0));
+            w.inv.slots = vec![None; 28];
+            w.inv.slots[0] = Some((AXE, 1));
+            for (i, o) in held.iter().enumerate() { w.inv.slots[1 + i] = Some((*o, 1)); }
+            w.objs.insert((room[0] + 1, room[1] + 1), vec![(crate::courier::SHRIMPS, 1)]);
+            w
+        };
+        let at_cooks = (wait[0], wait[1]);
+        let v = food_trip("Fay Fisher", &bot(at_cooks, &[]), &rt, &sh);
+        assert!(matches!(v.as_deref(), Some([Action::TakeObj { obj: 315, .. }])), "{v:?}");
+        let v = food_trip("Fay Fisher", &bot(at_cooks, &[315]), &rt, &sh);
+        assert!(matches!(v.as_deref(), Some([Action::TakeObj { obj: 315, .. }])), "one more: {v:?}");
+        assert!(food_trip("Fay Fisher", &bot(at_cooks, &[315, 315]), &rt, &sh).is_none(), "two held: done");
+        assert!(sh.lock().unwrap().events.iter().any(|e| e.contains("Fay Fisher: food 2/2 held")), "booked once done");
+        assert!(!FOOD_TRIPS.lock().unwrap().contains_key("Fay Fisher"));
+        // any food counts; it's kept from drops and deposits
+        assert!(food_trip("Fay Fisher", &bot(at_cooks, &[2309, 315]), &rt, &sh).is_none());
+        assert!(crate::quest::survive::FOOD.iter().all(|(f, _)| KEEP.contains(f)), "food never dropped or banked as junk");
+        assert!(deposit_junk(&bot(at_cooks, &[315, 315, 1511])).len() == 1, "logs banked, the shrimps kept");
+        // a full pack, the western hub: no trip
+        let mut full = bot(at_cooks, &[]); full.inv.slots = vec![Some((1511, 1)); 28];
+        assert!(food_trip("Fay Fisher", &full, &rt, &sh).is_none());
+        assert!(food_trip("Wes Delver", &bot((2613, 3094), &[]), &rt, &sh).is_none(), "two boats away");
+        // the fleet-wide cap: FOOD_TRIPS_MAX away from the cooks hold every slot; a bot beside the cooks still goes
+        { let mut t = FOOD_TRIPS.lock().unwrap(); for i in 0..FOOD_TRIPS_MAX { t.insert(format!("Far {i}"), Instant::now()); } }
+        assert!(food_trip("Late Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "every slot taken");
+        assert!(food_trip("Kit Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "beside the cooks: no slot needed");
+        { let mut t = FOOD_TRIPS.lock().unwrap(); t.retain(|k, _| !k.starts_with("Far ")); }
+        // a trip over FOOD_TRIP_FOR is given up and skipped a while
+        FOOD_TRIPS.lock().unwrap().insert("Old Hewer".into(), Instant::now() - FOOD_TRIP_FOR - Duration::from_secs(1));
+        assert!(food_trip("Old Hewer", &bot(at_cooks, &[]), &rt, &sh).is_none());
+        assert!(food_trip("Old Hewer", &bot(at_cooks, &[]), &rt, &sh).is_none(), "skipped");
     }
 
     /// the wood pod deals only woodcutting sites, the fleet pod everything else, one process all of them
