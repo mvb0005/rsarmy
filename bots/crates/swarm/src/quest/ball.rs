@@ -53,14 +53,18 @@ const OUT_BACK: (i32, i32) = (2901, 3465);
 const AT_FOUNTAIN: (u8, i32, i32) = (0, 2909, 3470);
 /// outside the shed door (2934,3463); inside is east of it
 const OUT_SHED: (u8, i32, i32) = (0, 2933, 3463);
-const IN_SHED: (i32, i32) = (2935, 3463);
+const IN_SHED: (i32, i32) = (2934, 3463);
 const AT_BALL: (u8, i32, i32) = (0, 2935, 3460);
 /// Thessalia's clothes shop sells leather gloves (varrock.inv clotheshop stock3 → slot 2); Wydin sells cheese (stock9)
 const GLOVES_SLOT: usize = 2;
 const CHEESE_SLOT: usize = 8;
 
+/// a weapon for the shapeshifter, if one is carried and none is worn: Silverlight (a Steel's from Demon Slayer), scimitars,
+/// the starter bronze sword (an unarmed test account took 68 hp from the glob and the spider alone)
+const WEAPONS: &[u16] = &[2402, 1333, 1331, 1329, 1325, 1323, 1321, 1277];
 /// Items this quest keeps through the bank rule.
-pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY];
+pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY,
+    2402, 1333, 1331, 1329, 1325, 1323, 1321, 1277];
 
 fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
     w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
@@ -72,7 +76,7 @@ pub fn in_house(w: &World) -> bool {
 pub fn in_cellar(w: &World) -> bool { within(w, 0, 2890, 2915, 9865, 9885) }
 /// the cellar west of the shock gate (the cupboard side)
 fn past_gate(w: &World) -> bool { within(w, 0, 2890, 2902, 9865, 9885) }
-pub fn in_shed(w: &World) -> bool { within(w, 0, 2935, 2939, 3459, 3467) }
+pub fn in_shed(w: &World) -> bool { within(w, 0, 2934, 2937, 3459, 3467) }
 pub fn in_garden(w: &World) -> bool {
     !in_house(w) && (within(w, 0, 2901, 2933, 3460, 3467) || within(w, 0, 2908, 2912, 3466, 3475))
 }
@@ -234,6 +238,10 @@ fn step(stage: usize, w: &World) -> Do {
             Do::UseOnLocAt { obj: CHEESE, loc: MOUSE_HOLE, x: 2903, z: 3466, at: PORCH, r: 0, done: Done::Chat }
         }
         3 => {
+            // armed for the fight
+            if !WEAPONS.iter().any(|o| w.worn.count(*o) > 0) {
+                if let Some(o) = WEAPONS.iter().find(|o| w.has(**o)) { return Do::Wear { obj: *o }; }
+            }
             if !in_property(w) { return enter_house(w); }
             if in_cellar(w) { return if past_gate(w) { through_gate(w) } else { cellar_up() }; }
             if in_house(w) {
@@ -259,7 +267,7 @@ fn step(stage: usize, w: &World) -> Do {
             }
             if w.dist(OUT_SHED.1, OUT_SHED.2) > 0 { if let Some(d) = to_shed(w) { return d; } }
             if !witch_clear(w, (OUT_SHED.1, OUT_SHED.2)) { return wait_witch(); }
-            Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, x: 2934, z: 3463, at: OUT_SHED, r: 0, done: Done::Near(IN_SHED.0, IN_SHED.1, 1) }
+            Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, x: 2934, z: 3463, at: OUT_SHED, r: 0, done: Done::Near(IN_SHED.0 + 1, IN_SHED.1, 1) }
         }
         4 => {
             let has_ball = w.has(BALL);
@@ -305,7 +313,7 @@ mod tests {
         assert!(!in_property(&at(2900, 3473, 0)), "outside the front door");
         assert!(in_cellar(&at(2907, 9877, 0)) && past_gate(&at(2898, 9873, 0)) && !past_gate(&at(2903, 9873, 0)));
         assert!(in_garden(&at(2901, 3464, 0)) && in_garden(&at(2910, 3470, 0)) && in_garden(&at(2933, 3463, 0)));
-        assert!(in_shed(&at(2935, 3463, 0)) && !in_garden(&at(2935, 3463, 0)));
+        assert!(in_shed(&at(2934, 3463, 0)) && !in_garden(&at(2934, 3463, 0)) && in_garden(&at(2933, 3463, 0)));
     }
 
     #[test]
