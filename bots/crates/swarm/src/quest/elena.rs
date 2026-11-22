@@ -115,8 +115,10 @@ pub fn in_cellar(w: &World) -> bool { within(w, 0, 2528, 2546, 9662, 9680) }
 pub fn in_cell(w: &World) -> bool { in_cellar(w) && w.pos().is_some_and(|(x, _, _)| x >= 2540) }
 /// the plague house's ground floor (barrel 2534,3268, stairs 2536,3268; its door at 2533,3272)
 pub fn in_plague_house(w: &World) -> bool { within(w, 0, 2532, 2539, 3264, 3271) }
-/// Bravek's office behind the clerk (its door at 2530,3314)
-pub fn in_bravek_room(w: &World) -> bool { within(w, 0, 2530, 2540, 3309, 3319) }
+/// Bravek's office behind the clerk (its door at 2530,3314): x 2530..2539, z 3312..3316, its walkable tiles from the
+/// webwalk graph. The old box (z 3309..3319) took in the building south of it (2530,3311, door 2548 at 2526,3311):
+/// Rex Steel looped "op1 loc 2528 … timed out at 2530,3311" ("I can't reach that!") on biohazard (2026-11-21)
+pub fn in_bravek_room(w: &World) -> bool { within(w, 0, 2530, 2539, 3312, 3316) }
 /// the Rehnisons' timber house (both floors; its door at 2531,3328)
 pub fn in_rehnisons(w: &World) -> bool {
     w.pos().is_some_and(|(x, z, l)| l <= 1 && (2525..=2535).contains(&x) && (3329..=3336).contains(&z))
@@ -409,6 +411,19 @@ mod tests {
         w.me.pos = Some((x, z, l));
         w.bank_seen = true;
         w
+    }
+
+    #[test]
+    fn bravek_office_is_only_the_office() {
+        // Rex Steel on biohazard at 2530,3311 (the building south, door 2548): not the office, so no door op from there
+        assert!(!in_bravek_room(&at(2530, 3311, 0, &[])));
+        assert!(!matches!(leave(&at(2530, 3311, 0, &[])), Some(Do::OpLocLand { loc: BRAVEK_DOOR, .. })));
+        assert!(!in_bravek_room(&at(2534, 3317, 0, &[])));
+        // inside: the door's inside tile, Bravek's tile, the far corner
+        for (x, z) in [(2530, 3314), (2536, 3314), (2539, 3313), (2531, 3312), (2532, 3316)] {
+            assert!(in_bravek_room(&at(x, z, 0, &[])), "{x},{z}");
+        }
+        assert!(matches!(leave(&at(2530, 3314, 0, &[])), Some(Do::OpLocLand { loc: BRAVEK_DOOR, land: (2529, 3314), .. })));
     }
 
     #[test]

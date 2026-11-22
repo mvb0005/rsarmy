@@ -43,6 +43,10 @@ The engine's reach rules are stricter than "within 1 tile":
   another room's door it can't reach (Waterfall raised room: the key lands on 2604,9901, the box began at 9902). Check
   every box against the script's `p_teleport` targets. Likewise the Waterfall ledge can't reach the tree (blocked row
   between): its exit is the barrel on the ledge (2026-11-20).
+- **A room box too big:** a pocket box that spills into the next building makes the escape op a door the bot can't
+  reach from there (Bravek's office box took in 2530,3311, the building south: "op1 loc 2528 … timed out", "I can't
+  reach that!" ×6 → relog loop, biohazard). Fit every room box to its walkable tiles (`webwalk route` from inside,
+  "0 doors" = same room) (2026-11-21).
 - **Blocking:** the bot can block the npc it needs (Sir Vyvin beside the only cupboard search tile: wait on the
   room's west side). Shared spots need spreading (imp spots: `IMP_SPOTS`, rotated every ~3 min).
 - **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
