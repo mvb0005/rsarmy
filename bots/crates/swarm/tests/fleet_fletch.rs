@@ -67,7 +67,9 @@ fn tier_woodcutters_claim_their_own_trees() {
     let rt: std::collections::HashMap<String, swarm::routes::Route> = Default::default();
     let mut s = Shared::default();
     s.roster_path = std::env::temp_dir().join("fleet_fletch_tiers.json").to_string_lossy().into_owned();
-    let t = fleet::sites().site("trees_normal").unwrap().locs[0];
+    // a mainland tree: one west of White Wolf Mountain sends a coinless woodcutter to earn its boat fare first (05c6d38),
+    // and the tier's first tree is there since the hostile-reach filter (e5a472a) reordered the catalog
+    let t = *fleet::sites().site("trees_normal").unwrap().locs.iter().find(|l| l[1] >= 2970).unwrap();
     let mk = |n: &str| Member { name: n.into(), job: Job::Woodcutter, stage: swarm::army::stage::DONE, retired: false, site: Some("trees_normal".into()) };
     let (a, b) = (mk("Ada Hewer"), mk("Bo Hewer"));
     s.roster = vec![a.clone(), b.clone()];
