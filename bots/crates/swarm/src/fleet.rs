@@ -2028,8 +2028,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 .and_then(|(x, z)| Some((x.trim().parse::<i32>().ok()?, z.trim().parse::<i32>().ok()?))) {
                 let mut b = BAD_TAKES.lock().unwrap(); b.retain(|e| e.2.elapsed() < Duration::from_secs(600)); b.push((x, z, Instant::now()));
             }
-            // "op3 npc #N: gone or timed out": a thief's mark out of reach (indoors behind a door)
-            if m.job == Job::Thief {
+            // "op3 npc #N: gone or timed out": a mark out of reach (indoors behind a door); the fare-earners (earn_fare:
+            // Yanille woodcutters, Otto Baker 2026-11-21) pick the same marks, so every job skips it for a while
+            {
                 if let Some(nid) = why.strip_prefix("op3 npc #").and_then(|r| r.split_once(':')).and_then(|(n, _)| n.parse::<u16>().ok()) {
                     let mut b = BAD_NPCS.lock().unwrap(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now()));
                 }
