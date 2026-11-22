@@ -148,20 +148,76 @@ pub const AXES: &[u16] = &[crate::fleet::AXE, 1349, 1353, 1361, 1355, 1357, 1359
 const BOB_AXE_SLOT: usize = 1;
 /// lumbridge.inv [generalshop1] stock5=tinderbox → slot 4
 const LUMBRIDGE_TINDERBOX_SLOT: usize = 4;
-/// normal trees (loc 1278) west of Lumbridge castle (fleet-sites.json trees_normal), near Bob and the general store
+/// normal trees (loc 1278) near the fire field west of Lumbridge castle, from the generated fleet-sites.json
+/// trees_normal (gen-fleet-sites.py: only trees clear of hostile spawns that webwalk reaches), near Bob and the general
+/// store. Replaced the hand list (2026-11-22): it kept 3183,3238 after the site filter dropped it (a hostile spawn
+/// nearby), and its three x=3200 trees timed out (Ora, Ula, Zed Steel). Every tree falls after one log (120-200 ticks:
+/// woodcut.rs2 get_logs), so take every one within TREE_R.
 const TREE: u16 = 1278;
-/// (every tree there always falls after one log, 120-200 ticks: woodcut.rs2 get_logs, respawnrate 0; two Steels need
-/// more than five trees: the three 1278s north of them added 2026-11-22, map m49_50; four Steels timed out on every tree
-/// alike (8-19 each, contention plus a bronze axe), so the three 1278s on x=3200 (map m50_50, approach from x=3199,
-/// `webwalk route` checked) added 2026-11-22. A tree is 2x2: its tile and the three NE of it are blocked)
-const TREES: &[(u8, i32, i32)] = &[(0, 3183, 3238), (0, 3185, 3241), (0, 3187, 3239), (0, 3186, 3249), (0, 3191, 3252), (0, 3190, 3255), (0, 3188, 3259), (0, 3200, 3255), (0, 3200, 3240), (0, 3200, 3243), (0, 3200, 3246)];
-/// open field between the trees and the castle: where a fire goes when the tile we stand on refuses one. Not 3193,3244:
-/// tree loc 1276 stands there (m49_50 57,44), "webwalk: no path", every walk timed out at 3193,3243 (2026-11-22)
-pub const FIRE_TILES: &[(i32, i32)] = &[(3195, 3235), (3196, 3240), (3197, 3245), (3198, 3230), (3199, 3238)];
+const TREE_AT: (i32, i32) = (3192, 3248);
+const TREE_R: i32 = 25;
+pub fn trees() -> &'static [(u8, i32, i32)] {
+    static T: std::sync::OnceLock<Vec<(u8, i32, i32)>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        if crate::fleet::try_sites().is_none() {
+            // questbot and the unit tests don't load the sites at startup (rcarmy does)
+            for p in ["bots/data/fleet-sites.json", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")] {
+                if std::path::Path::new(p).exists() && crate::fleet::load_sites(p).is_ok() { break; }
+            }
+        }
+        trees_near(crate::fleet::try_sites().and_then(|s| s.site("trees_normal")).map(|s| s.locs.as_slice()).unwrap_or(&[]))
+    })
+}
+fn trees_near(locs: &[[i32; 3]]) -> Vec<(u8, i32, i32)> {
+    locs.iter().filter(|l| l[0] == TREE as i32 && (l[1] - TREE_AT.0).abs().max((l[2] - TREE_AT.1).abs()) <= TREE_R)
+        .map(|l| (0u8, l[1], l[2])).collect()
+}
+/// the open field between the trees and the castle (x0, z0, x1, z1) where the logs are lit: quest::Do::Light picks a
+/// free tile in it (standable, no interactive loc on it, no fire burning there)
+pub const FIRE_FIELD: (i32, i32, i32, i32) = (3189, 3228, 3199, 3250);
+
+/// a fire (or any loc the server added) burns on this tile now: world.rs's loc changes, u16::MAX = deleted
+fn loc_added(w: &World, x: i32, z: i32) -> bool { w.locs.get(&(x, z)).is_some_and(|v| v.iter().any(|(_, id)| *id != u16::MAX)) }
+
+/// the map refuses a fire here: not standable, or an interactive loc covers it (firemaking.rs2 area_allow_loc_add:
+/// map_locaddunsafe = any active loc's footprint, map_blocked). The field is full of 2x2 trees (webwalk locs.json:
+/// 1276s at 3192,3238 / 3196,3242 / 3198,3236 …). Without the graph (unit tests) nothing is known: the refusal decides.
+fn map_refuses(x: i32, z: i32) -> bool {
+    let Some(g) = crate::webwalk::graph() else { return false };
+    if !g.map.standable(x, z, 0) { return true; }
+    (-3..=0).any(|dx| (-3..=0).any(|dz| g.locs.get(&(0, x + dx, z + dz)).is_some_and(|v| v.iter().any(|&(_, wd, ln, angle, _, _)| {
+        let (wd, ln) = if angle == 1 || angle == 3 { (ln, wd) } else { (wd, ln) };
+        -dx < wd && -dz < ln
+    }))))
+}
+
+/// a fire can go here as far as we know: inside `field`, the map allows it, nothing burns there
+pub fn fire_ok(w: &World, field: (i32, i32, i32, i32), x: i32, z: i32) -> bool {
+    let (x0, z0, x1, z1) = field;
+    (x0..=x1).contains(&x) && (z0..=z1).contains(&z) && !loc_added(w, x, z) && !map_refuses(x, z)
+}
+
+/// The tile to light the next log on: where we stand (fire_ok allows it and the last try wasn't refused there), else
+/// the nearest other allowed tile of `field` (the adjacent ones first, rotated by time among equals so two Steels
+/// don't pick one). `refused`: the last firemaking message was "You can't light a fire here." The step always lights
+/// after moving, so the refusal is never read twice (the old step walked tile to tile on one refusal forever: Zed
+/// Steel bounced 3197,3245 ↔ 3198,3230 for 22 min, 2026-11-22). None: no allowed tile left in the field.
+pub fn fire_spot(w: &World, field: (i32, i32, i32, i32), refused: bool) -> Option<(i32, i32)> {
+    let (px, pz, _) = w.pos()?;
+    if !refused && fire_ok(w, field, px, pz) { return Some((px, pz)); }
+    let (x0, z0, x1, z1) = field;
+    let mut c: Vec<(i32, i32, i32)> = (x0..=x1).flat_map(|x| (z0..=z1).map(move |z| (x, z)))
+        .filter(|&(x, z)| (x, z) != (px, pz) && fire_ok(w, field, x, z)).map(|(x, z)| (w.dist(x, z), x, z)).collect();
+    let best = c.iter().map(|t| t.0).min()?;
+    c.retain(|t| t.0 == best);
+    let t = c[(w.frames as usize / 7) % c.len()];
+    Some((t.1, t.2))
+}
 
 fn axe(w: &World) -> Result<Option<Do>, ()> { tool(w, AXES, super::prince::BOB, super::prince::AT_BOB, BOB_AXE_SLOT) }
 
-fn chop() -> Do { Do::OpLocAny { loc: TREE, op: 1, at: TREES, gives: LOGS } }
+/// None: no trees (fleet sites missing), so no logs to fletch or burn
+fn chop() -> Option<Do> { let t = trees(); (!t.is_empty()).then_some(Do::OpLocAny { loc: TREE, op: 1, at: t, gives: LOGS }) }
 
 fn fletch(w: &World) -> Option<Do> {
     // the knife: held, else banked (see the module header: no source the Steels reach)
@@ -172,7 +228,7 @@ fn fletch(w: &World) -> Option<Do> {
     // a full load of logs: shafts (one Make X for the load; the shafts stack in one slot)
     if w.free_slots() == 0 && w.has(LOGS) { return Some(Do::Fletch { log: LOGS }); }
     if let Some(d) = room(w, &[LOGS, crate::fleet::ARROW_SHAFT]) { return Some(d); }
-    Some(chop())
+    chop()
 }
 
 /// burning, not cutting: the last woodcut/firemaking message was a fire's (stateless hysteresis: a full load is burnt
@@ -187,10 +243,10 @@ fn burning(w: &World) -> bool {
 
 fn firemake(w: &World) -> Option<Do> {
     if let Some(d) = tool(w, &[TINDERBOX], super::vampire::LUMBRIDGE_SHOPKEEPER, super::vampire::AT_LUMBRIDGE_SHOP, LUMBRIDGE_TINDERBOX_SLOT).ok()? { return Some(d); }
-    if w.has(LOGS) && (w.free_slots() == 0 || burning(w)) { return Some(Do::Light { log: LOGS, tiles: FIRE_TILES }); }
+    if w.has(LOGS) && (w.free_slots() == 0 || burning(w)) { return Some(Do::Light { log: LOGS, field: FIRE_FIELD }); }
     if let Some(d) = axe(w).ok()? { return Some(d); }
     if let Some(d) = room(w, &[LOGS]) { return Some(d); }
-    Some(chop())
+    chop()
 }
 
 // ---------- Thieving ----------
@@ -267,13 +323,15 @@ mod tests {
         assert_eq!(l, "training Fletching 1/10");
         assert_eq!(d, Do::Buy { npc: super::super::prince::BOB, at: super::super::prince::AT_BOB, obj: crate::fleet::AXE, slot: 1 });
         give(&mut w, 1353, 1); // a steel axe will do
-        assert_eq!(train("auto:desertrescue", &w, 0).unwrap().1, chop());
+        assert_eq!(Some(train("auto:desertrescue", &w, 0).unwrap().1), chop());
         give(&mut w, LOGS, 26);
         assert_eq!(train("auto:desertrescue", &w, 0).unwrap().1, Do::Fletch { log: LOGS });
     }
 
     #[test]
     fn firemaking_cuts_a_load_then_burns_it_all() {
+        // empty_tinderbox_shop_skips_firemaking marks the shop sold out meanwhile
+        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut w = steel(&[(STAT_FIREMAKING, 1)]);
         assert_eq!(label("auto:seaslug", &w), "training Firemaking 1/30");
         assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, Do::Buy { npc: 520, at: (0, 3209, 3247), obj: TINDERBOX, slot: 4 });
@@ -282,12 +340,12 @@ mod tests {
         give(&mut w, crate::fleet::AXE, 1);
         give(&mut w, LOGS, 3);
         w.recent.push_back((1, "You get some logs.".into()));
-        assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, chop(), "cutting until the pack is full");
+        assert_eq!(Some(train("auto:seaslug", &w, 0).unwrap().1), chop(), "cutting until the pack is full");
         give(&mut w, LOGS, 23);
-        assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, Do::Light { log: LOGS, tiles: FIRE_TILES });
+        assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, Do::Light { log: LOGS, field: FIRE_FIELD });
         w.inv.slots[5] = None; // one lit: still burning
         w.recent.push_back((2, "The fire catches and the logs begin to burn.".into()));
-        assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, Do::Light { log: LOGS, tiles: FIRE_TILES });
+        assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, Do::Light { log: LOGS, field: FIRE_FIELD });
     }
 
     #[test]
@@ -327,11 +385,37 @@ mod tests {
     }
 
     #[test]
-    fn no_fire_tile_is_under_a_tree() {
-        // every 1278 is 2x2 (its tile and the three NE); 3193,3244 is under tree 1276 (m49_50 57,44): no path there
-        for &(x, z) in FIRE_TILES {
-            assert_ne!((x, z), (3193, 3244));
-            for &(_, tx, tz) in TREES { assert!(!((0..=1).contains(&(x - tx)) && (0..=1).contains(&(z - tz))), "{x},{z} under tree {tx},{tz}"); }
-        }
+    fn trees_come_from_the_generated_site_list() {
+        let t = trees();
+        assert!(t.len() >= 6, "{t:?}");
+        let gen: Vec<(i32, i32)> = crate::fleet::sites().site("trees_normal").unwrap().locs.iter().filter(|l| l[0] == TREE as i32).map(|l| (l[1], l[2])).collect();
+        for &(l, x, z) in t { assert!(l == 0 && gen.contains(&(x, z)), "{x},{z} not a generated trees_normal 1278"); }
+        // dropped by the site filter (hostile spawns near): never chopped
+        assert!(!t.iter().any(|&(_, x, z)| (x, z) == (3183, 3238)));
+        assert_eq!(trees_near(&[[1278, 3185, 3241], [1276, 3187, 3254], [1278, 3300, 3241]]), vec![(0, 3185, 3241)], "1278s within TREE_R only");
+    }
+
+    fn at(x: i32, z: i32) -> World { let mut w = World::default(); w.me.pos = Some((x, z, 0)); w }
+
+    #[test]
+    fn a_fire_goes_where_we_stand_unless_refused_or_burning() {
+        let mut w = at(3195, 3240);
+        assert_eq!(fire_spot(&w, FIRE_FIELD, false), Some((3195, 3240)), "a free tile: light here");
+        let s = fire_spot(&w, FIRE_FIELD, true).unwrap();
+        assert!(s != (3195, 3240) && w.dist(s.0, s.1) == 1, "refused: an adjacent tile, {s:?}");
+        // a fire on our tile (LOC_ADD_CHANGE seen): move; a fire next to us: not that tile
+        w.locs.insert((3195, 3240), vec![(10, 2732)]);
+        let s = fire_spot(&w, FIRE_FIELD, false).unwrap();
+        assert!(s != (3195, 3240) && w.dist(s.0, s.1) == 1);
+        for x in 3194..=3196 { for z in 3239..=3241 { if (x, z) != (3195, 3240) { w.locs.insert((x, z), vec![(10, 2732)]); } } }
+        let s = fire_spot(&w, FIRE_FIELD, false).unwrap();
+        assert_eq!(w.dist(s.0, s.1), 2, "ring 1 all burning: ring 2, {s:?}");
+        // a burnt-out fire (LOC_DEL) is free again
+        w.locs.insert((3195, 3240), vec![(10, u16::MAX)]);
+        assert_eq!(fire_spot(&w, FIRE_FIELD, false), Some((3195, 3240)));
+        // outside the field (at the trees): to the field
+        let w = at(3186, 3256);
+        let (x, z) = fire_spot(&w, FIRE_FIELD, false).unwrap();
+        assert!(fire_ok(&w, FIRE_FIELD, x, z));
     }
 }

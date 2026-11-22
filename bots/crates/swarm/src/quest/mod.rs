@@ -282,9 +282,10 @@ pub enum Do {
     FishSpot { ntype: u16, at: &'static [(i32, i32)] },
     // added for quest::train: knife on the held `log`s, the make-menu's Make X for the whole load (fleet's fletch recipe)
     Fletch { log: u16 },
-    // added for quest::train: light one held `log` with the tinderbox where we stand; a tile that refuses ("You can't
-    // light a fire here.") sends us to one of `tiles` first
-    Light { log: u16, tiles: &'static [(i32, i32)] },
+    // added for quest::train: light one held `log` with the tinderbox on a free tile of `field` (x0, z0, x1, z1):
+    // where we stand unless a fire or loc is there or it refused ("You can't light a fire here."), else the nearest
+    // free tile (train::fire_spot)
+    Light { log: u16, field: (i32, i32, i32, i32) },
     // added for quest::train: pickpocket the nearest man or woman at Lumbridge (fleet::earn_fare, the Thieves' loop)
     Pickpocket,
     Done,
@@ -972,22 +973,23 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             let Some((menu, button)) = crate::fleet::fletch_pick(log, w.level(train::STAT_FLETCHING)) else { return Plan::Stuck(format!("{}: nothing to fletch from {log}", title)) };
             Plan::Act(vec![Action::Fletch { knife: crate::fleet::KNIFE, log, menu, button, timeout: 150 }])
         }
-        Do::Light { log, tiles } => {
-            let refused = w.recent.iter().rev().find(|(_, m)| m.contains("can't light a fire") || m.starts_with("The fire catches") || m.starts_with("You get some"))
+        Do::Light { log, field } => {
+            if !w.has(log) { return Plan::Wait; }
+            let refused = w.recent.iter().rev().find(|(_, m)| m.contains("can't light a fire") || m.starts_with("The fire catches") || m.starts_with("You get some") || m.starts_with("You attempt to light"))
                 .is_some_and(|(_, m)| m.contains("can't light a fire"));
-            if refused {
-                // another tile: the next of `tiles` we don't stand on, rotated by time (two Steels don't share one)
-                let here = w.pos().map(|p| (p.0, p.1));
-                let free: Vec<&(i32, i32)> = tiles.iter().filter(|t| Some(**t) != here).collect();
-                let &(x, z) = free[(w.frames as usize / 7) % free.len().max(1)];
-                if w.dist(x, z) > 12 { return Plan::Act(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 0))]); }
-                return Plan::Act(vec![Action::WalkTo(x, z)]);
-            }
+            let Some((x, z)) = train::fire_spot(w, field, refused) else { return Plan::Stuck(format!("{}: no free tile for a fire in {field:?}", title)) };
+            let mut v = vec![];
+            if w.dist(x, z) > 12 { v.push(Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 0))); }
+            else if w.dist(x, z) > 0 { v.push(Action::WalkTo(x, z)); }
+            // always light after a move, so a refusal is read once. The use ends on the server's first answer: exec
+            // re-sends a UseOnHeld every 3 s, and a re-send after the log hit the floor drops another log (stopping the
+            // first) or fails "not both held" on the last one (Ora, Ula Steel, 2026-11-22). Then wait for the catch.
             let seq = w.msg_seq;
-            // over on the fire catching (the dropped log burns, we're pushed a tile) or the refusal; not on the log count,
-            // which drops as the log hits the floor, before it's lit
-            Plan::Act(vec![Action::UseOnHeld { obj: crate::fleet::TINDERBOX, onto: log, timeout: 45,
-                until: Cond::Any(vec![Cond::MsgAfter(seq, "The fire catches"), Cond::MsgAfter(seq, "can't light a fire")]) }])
+            let lit = || vec![Cond::MsgAfter(seq, "The fire catches"), Cond::MsgAfter(seq, "can't light a fire")];
+            let mut first = lit(); first.push(Cond::MsgAfter(seq, "You attempt to light"));
+            v.push(Action::UseOnHeld { obj: crate::fleet::TINDERBOX, onto: log, timeout: 15, until: Cond::Any(first) });
+            v.push(Action::Wait { until: Cond::Any(lit()), timeout: 45 });
+            Plan::Act(v)
         }
         Do::Pickpocket => match crate::fleet::earn_fare(w, rt) {
             Some(v) => Plan::Act(v),
@@ -1744,6 +1746,29 @@ mod tests {
         assert!(matches!(v.as_slice(), [Action::Travel(_), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
         assert!(matches!(take(&run, &w, (0, 3252, 3278), 2132).as_slice(), [Action::TakeObj { .. }]));
+    }
+
+    #[test]
+    fn light_lights_once_per_answer_and_moves_on_a_refusal() {
+        // added for quest::train Firemaking: the use ends on the server's first answer (no re-send drops a second log),
+        // a refusal moves a tile and lights there in the same plan (never walks tile to tile on one refusal)
+        static Q: Quest = Quest { id: "auto:seaslug", step: |_, _| Do::Done };
+        let mut w = World::default();
+        w.me.pos = Some((3195, 3240, 0));
+        w.inv.slots = vec![None; 28];
+        let mut run = Run::new(&Q);
+        let d = Do::Light { log: crate::fleet::LOGS, field: train::FIRE_FIELD };
+        assert!(matches!(act(&mut run, &w, &HashMap::new(), "t", d.clone()), Plan::Wait), "no logs held: nothing to light");
+        w.inv.slots[0] = Some((crate::fleet::TINDERBOX, 1));
+        w.inv.slots[1] = Some((crate::fleet::LOGS, 1));
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
+        assert!(matches!(v.as_slice(), [Action::UseOnHeld { timeout: 15, until: Cond::Any(c), .. }, Action::Wait { .. }] if c.len() == 3), "{v:?}");
+        w.recent.push_back((1, "You can't light a fire here.".into()));
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
+        assert!(matches!(v.as_slice(), [Action::WalkTo(..), Action::UseOnHeld { .. }, Action::Wait { .. }]), "{v:?}");
+        w.recent.push_back((2, "You attempt to light the logs.".into()));
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d) else { panic!("no plan") };
+        assert!(matches!(v.as_slice(), [Action::UseOnHeld { .. }, Action::Wait { .. }]), "a newer attempt: the refusal is old, {v:?}");
     }
 
     #[test]
