@@ -105,8 +105,11 @@ pub fn in_throw_zone(w: &World) -> bool { within(w, 0, 2510, 2514, 3476, 3481) }
 pub fn at_rock(w: &World) -> bool { within(w, 0, 2510, 2516, 3466, 3471) }
 /// the ledge under the overhanging tree (the tree's rope drops us at 2511,3463)
 pub fn on_ledge(w: &World) -> bool { within(w, 0, 2508, 2514, 3460, 3464) }
-/// the waterfall dungeon (Baxtorian's home), puzzle and raised rooms included
-pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9850, 9925) }
+/// the waterfall dungeon (Baxtorian's home), puzzle and raised rooms included: map square 40_154 (and 39_154's east
+/// edge), so z from 9856. From z 9850 it took in the Dwarf Cannon cave's crate room (40_153, crate 2571,9850): every
+/// Steel there off Waterfall was sent to Baxtorian's door in another cave, "no path from (0, 2570, 9850) to
+/// 0,2575,9862~3" (Cy, Fen Steel, 2026-11-21)
+pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9856, 9925) }
 pub fn in_puzzle_room(w: &World) -> bool { within(w, 0, 2558, 2573, 9902, 9918) }
 /// from z 9901: the door (2604,9900) is a wall on its tile's north edge, and the key's teleport lands on 2604,9901
 /// (^waterfall_raised_room_door_coord = 0_40_154_44_45). From 9902 the Steels on the landing tile read as "dungeon",
@@ -119,8 +122,9 @@ fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
 pub fn in_golrie_room(w: &World) -> bool { within(w, 0, 2508, 2522, 9576, 9590) }
 /// any of the quest's pockets (no supply trip from inside one: quest::survive)
 pub fn in_pocket(w: &World) -> bool { in_dungeon(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) || in_golrie_room(w) }
-/// Glarial's tomb (the tombstone's ladder lands at 2554,9844; the coffin is at 2542,9811)
-pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2566, 9800, 9852) }
+/// Glarial's tomb (the tombstone's ladder lands at 2554,9844; the coffin is at 2542,9811): map square 39_153, so x up
+/// to 2559 (x 2560.. is the Dwarf Cannon cave, which walks to 2563,9848)
+pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2559, 9800, 9852) }
 
 /// The way out of a waterfall pocket, for a Steel on any other quest (quest::role) or this quest's own steps.
 pub fn escape(w: &World) -> Option<Do> {
@@ -399,6 +403,18 @@ mod tests {
         for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
         w.me.pos = Some((x, z, level));
         w
+    }
+
+    #[test]
+    fn the_dwarf_cannon_cave_is_no_waterfall_pocket() {
+        // the cannon crate (2571,9850) and the cave's west end (2563,9848) are in 40_153, not the dungeon or the tomb
+        for (x, z) in [(2570, 9850), (2571, 9851), (2563, 9848), (2565, 9845)] {
+            let w = at(x, z, 0, &[]);
+            assert!(!in_dungeon(&w) && !in_tomb(&w) && !in_pocket(&w), "({x},{z})");
+            assert!(escape_actions(&w).is_none(), "({x},{z}): no escape to Baxtorian's door");
+        }
+        assert!(in_dungeon(&at(2575, 9862, 0, &[])), "Baxtorian's door's landing");
+        assert!(in_tomb(&at(2554, 9844, 0, &[])) && in_tomb(&at(2542, 9811, 0, &[])), "the tomb ladder and coffin");
     }
 
     #[test]
