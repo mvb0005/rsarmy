@@ -1,7 +1,7 @@
 //! Random-event teleport recovery test (docs/RECOVERY.md). LOCAL ENGINE ONLY: it uses `::tele`, a staff cheat that a
 //! production=false world grants every login. Never point it at world-0: no cheats for the army.
-//! For each spot in routes.json `_recovery`: teleport there, then let the army planner (Duelist, guards off: to_tower →
-//! tower_to_duel_lobby) bring the bot back. Pass = it stands in the Wizards' Tower ladder room or has started a job
+//! For each spot in routes.json `_recovery`: teleport there, then let the army planner (Duelist: to_tower → its farm pen)
+//! bring the bot back. Pass = it stands in the Wizards' Tower ladder room or has started a job
 //! route, within the time limit.
 //!   cargo run --release --bin rectest -- --port 53594 --web-port 18888 [--only m18,f3] [--limit-secs 1500]
 use anyhow::{Context, Result};

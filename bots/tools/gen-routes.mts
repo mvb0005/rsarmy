@@ -181,15 +181,6 @@ const ROUTES: Record<string, [number, P, P]> = {
     falador_bank_to_air_ruins: [0, [3013, 3356], [2985, 3289]],
     air_exit_to_falador_bank: [0, [2983, 3288], [3013, 3356]],
     tower_to_varrock_bank: [0, [3105, 3162], [3253, 3420]],           // first switch from the Sedridor loop
-    // combat family (docs/COMBAT.md): Lumbridge spawn → Duel Arena lobby (post-duel teleport zone 3355-3379, 3267-3279)
-    spawn_to_duel_lobby: [0, [3222, 3222], [3365, 3272]],
-    tower_to_duel_lobby: [0, [3105, 3162], [3365, 3272]],              // lost duelist (random-event teleport): to_tower, then here
-    // guard pack (docs/COMBAT.md): multi-combat guards in NW Falador, 5 at 2950-2968,3379-3384 (+3 north gate, +3 at 3006,3322)
-    duel_lobby_to_fal_guards: [0, [3365, 3272], [2958, 3383]],
-    spawn_to_fal_guards: [0, [3222, 3222], [2958, 3383]],
-    tower_to_fal_guards: [0, [3105, 3162], [2958, 3383]],
-    // body talismans (docs/BODY.md): the collector carries the notes from the guard pack's bank to the BankFerries' bank
-    fal_west_bank_to_fal_east_bank: [0, [2946, 3368], [3013, 3356]],
     // body runes (docs/BODY.md): ruins 2457 (3052,3444) 3x3, exit portal lands (3050,3442); BankFerries loop Edgeville bank
     edgeville_bank_to_body_ruins: [0, [3094, 3491], [3050, 3442]],
     body_exit_to_edgeville_bank: [0, [3050, 3442], [3094, 3491]],
