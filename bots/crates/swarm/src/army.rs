@@ -855,6 +855,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                         v.push(Action::Shop { npc: NPC_GENERAL_STORE, sell, buy: None, until: Cond::Has(COINS), timeout: 60 });
                         v
                     }
+                    // the bank was opened and holds no coins: the withdraw below finishes at once and the plan re-planned it
+                    // forever (Cinnabar, Draynor bank, LIVELOCK x3, 2026-11-22). Pickpocket the pickaxe money instead.
+                    Region::Surface if w.inv.count(COINS) == 0 && w.bank_seen && w.bank.count(COINS) == 0 => {
+                        crate::fleet::earn_fare(w, rt).unwrap_or_default()
+                    }
                     Region::Surface if w.inv.count(COINS) == 0 => {
                         let mut v = vec![];
                         if w.dist(3092, 3243) > 6 {
