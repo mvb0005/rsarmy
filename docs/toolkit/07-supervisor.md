@@ -31,7 +31,7 @@ they differ today, the winner is noted.
 | 7 | watchdogs: trade window 20 s, interface/chat 30 s | both, duplicated | one copy |
 | 8 | random events + mime/cube stage (`EventCtl`) | both | one copy |
 | 9 | death (respawn handling, the nav death map) | both, different | fleet's "only deaths on the road block roads" rule wins |
-| 10 | teleported / stranded recovery (`recovery.rs`) | session only | fleet gets it: fleet bots far from home today rely on webwalk replans |
+| 10 | teleported / stranded recovery | session only (`recovery.rs`: `rec_*` routes to the Wizards' Tower, the RC army's home) | the destination comes from the role spec: the RC family keeps `rec_*`; every other family web-walks (`Travel`) to its own site or desk. Never send a fleet bot to the tower |
 | 11 | survival: eat / escape (`quest::survive`, `courier::tick`'s eater) | split | one guard; any role whose limits set `food_min` |
 | 12 | trade requests → desk routing | both | desk.rs only (slice 5) |
 | 13 | wield tool | both | one copy; from the role spec's tool |

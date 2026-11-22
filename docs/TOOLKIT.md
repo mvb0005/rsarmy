@@ -72,7 +72,7 @@ Rules from the user and memory that every slice obeys:
                 │                       └──────────▶ 8 quests          ▲
                 └───────────────────────────────────────────────────────┘
 ```
-Numbering is build order. Slice 5 (trade) only needs slice 2, so it can run in parallel with slices 3–4 in another
+Numbering is the **recommended** build order (decision 1 below; the ROADMAP tick on slice 1 assumes it). If the planner goes first instead, slices are renumbered and an ADR records the choice. Slice 5 (trade) only needs slice 2, so it can run in parallel with slices 3–4 in another
 worktree.
 
 **Changed from the first design** (slice 1's evidence; ADR to follow on approval):

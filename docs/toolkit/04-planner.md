@@ -77,13 +77,16 @@ p99 < 2 ms per plan on the session task, enforced by a bench test. Anything slow
 renders.
 
 ## CLI
-- `errand plan --goal 'have pickaxe:mithril' --from 0,3222,3218 --stats mining:41 --coins 900 [--bank obj:n]` prints:
+- `errand plan --goal 'have pickaxe:mithril' --from 0,3222,3218 --stats mining:41 --coins 900 [--bank obj:n]` prints
+  the steps in execution order, each with its cost, and every rejected alternative with its reason. The layout below
+  is **illustrative only: the names, prices and tick counts are placeholders, not content facts**. Golden tests take
+  their values from `items.json` and webwalk renders, never from this block.
   ```
-  goal: have 1 mithril_pickaxe · ETA 214t (2.1 min)
-   1. travel 0,3222,3218 → Nurmof (dwarven mine)      176t
-   2. shop Nurmof: buy mithril_pickaxe (1300 gp)        6t   needs coins: have 900 → step 0
-   0. withdraw 400 coins at Lumbridge? no bank coins  → pickpocket men ×≈27 (calibrated 41t/coin-batch)
-  rejected: Bob's Axes (no mithril tier) · bank (none seen) · desk Treasurer (offline)
+  goal: have 1 mithril_pickaxe · ETA <T>t
+   1. pickpocket men at Lumbridge until <price> coins     <t1>t   (coins: have 900, need <price>)
+   2. travel → <shop npc> (<place>)                       <t2>t
+   3. shop <shop npc>: buy mithril_pickaxe (<price> gp)   <t3>t
+  rejected: <shop A> (no mithril tier) · bank (none seen) · desk Treasurer (offline)
   ```
 - `errand why <bot>` reads `/status`: the live plan, the current step, predicted against actual, and the next
   fallback.

@@ -55,7 +55,7 @@ impl Exec {
     pub fn outcome(&mut self) -> Option<Outcome>;                // drained by the supervisor, routed to the owner
 }
 ```
-`Exec::set` stays for one slice as a shim that wraps its actions in an anonymous step, then goes away in slice 7.
+`Exec::set` stays until slice 7 as a shim that wraps its actions in an anonymous step; slice 7 removes it.
 
 **Done means the expectations hold.** An action chain that finishes without its `expect` deltas is `Failed`, with
 `kind = NoEffect`. This is desk.rs's "success is the items, not the window", made general.
