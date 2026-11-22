@@ -263,11 +263,12 @@ fn override_jungle(_id: &str, stage: usize, w: &World) -> Option<Do> {
     use jungle::*;
     let purse = w.has(UNID_PURSE) || w.has(PURSE);
     if in_cave(w) {
-        // stage 9 = ^junglepotion_get_rogues_purse: pick it here; anything else (picked, or relogged in here): out
-        if stage == 9 && !purse { return None; }
+        // stage 9 = ^junglepotion_get_rogues_purse, 10 = found (and lost since: the wall gives another from 9 up): pick
+        // it here; anything else (picked, or relogged in here): out
+        if matches!(stage, 9 | 10) && !purse { return None; }
         return Some(Do::OpLocChoose { loc: ROCKS_OUT.0, op: 1, x: ROCKS_OUT.1, z: ROCKS_OUT.2, at: ROCKS_OUT_AT, choices: &[], land: OUT_LAND });
     }
-    if stage == 9 && !purse {
+    if matches!(stage, 9 | 10) && !purse {
         return Some(Do::OpLocChoose { loc: POTHOLE.0, op: 2, x: POTHOLE.1, z: POTHOLE.2, at: POTHOLE_AT, choices: &["Yes, I'll enter the cave."], land: CAVE_LAND });
     }
     None
@@ -638,6 +639,12 @@ mod tests {
         // progress 10 outside: identify, then to Trufitus
         assert_eq!((q.step)(10, &village(&[(UNID_PURSE, 1)])), Do::OpHeld { obj: UNID_PURSE, at: None, r: 0, done: Done::Has(PURSE) });
         assert!(matches!((q.step)(10, &village(&[(PURSE, 1)])), Do::UseOnNpcOnce { npc: 740, obj: PURSE, .. }));
+        // found, then lost: back into the cave for another (the wall picks from progress 9 up)
+        assert!(matches!((q.step)(10, &village(&[])), Do::OpLocChoose { loc: 2584, op: 2, land: CAVE_LAND, .. }));
+        match (q.step)(10, &at(2830, 9520, 0, &[])) {
+            Do::OpLocOnce { loc: 2583, op: 2, .. } | Do::OpLocAny { loc: 2583, op: 2, .. } => {}
+            d => panic!("{d:?}"),
+        }
         // a Steel left in the cave on another quest climbs out
         assert!(escape_actions(&at(2840, 9500, 0, &[])).is_some());
         assert!(escape_actions(&village(&[])).is_none());
