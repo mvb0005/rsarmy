@@ -845,6 +845,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if v["reload"] == true && !s.reload && !RELOAD_REQ.swap(true, std::sync::atomic::Ordering::SeqCst) { s.event("control: hot reload requested; preflighting the new binary".into()); }
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     // "chat_test": "<bot name>" → that bot says "hello from <name>" once per new value (toolkit 09 phase 1)
+    // "coin_test": "<Steel>" → that questing Steel asks the treasury for coins once per new value (toolkit 09 phase 2)
+    if let Some(n) = v["coin_test"].as_str().filter(|n| !n.is_empty()) { if s.coin_test_seen.as_deref() != Some(n) { s.coin_test_seen = Some(n.to_string()); s.event(format!("control: coin_test → {n}")); swarm::quest::role::coins_want(n); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);
     if ct != s.chat_test_seen { s.chat_test_seen = ct.clone(); if ct.is_some() { s.event(format!("control: chat_test → {}", ct.as_deref().unwrap_or(""))); s.chat_test = ct; } }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();

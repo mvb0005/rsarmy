@@ -371,6 +371,7 @@ pub struct Shared {
     pub shutdown: bool,
     /// control key `chat_test: "<bot name>"`: the last value seen, and the bot told to say hello once (toolkit 09 phase 1)
     pub chat_test_seen: Option<String>,
+    pub coin_test_seen: Option<String>,
     pub chat_test: Option<String>,
 }
 

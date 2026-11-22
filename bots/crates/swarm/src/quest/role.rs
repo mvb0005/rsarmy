@@ -346,6 +346,8 @@ static COIN_REFUSED: LazyLock<Mutex<HashMap<String, (Instant, String)>>> = LazyL
 const COIN_RETRY: Duration = Duration::from_secs(600);
 /// the coins this Steel is collecting at the treasury now, if any
 pub fn coin_ask(name: &str) -> Option<u32> { COIN_ASK.lock().unwrap().get(name).copied() }
+/// control key `coin_test`: put this Steel on the treasury's book as if a quest lacked fare money (toolkit 09 phase 2 test)
+pub fn coins_want(name: &str) { COIN_ASK.lock().unwrap().insert(name.to_string(), QUEST_COINS); }
 /// topped up (or the ask ended): stop collecting
 pub fn coins_done(name: &str) { COIN_ASK.lock().unwrap().remove(name); }
 /// the treasury can't pay now: the next plan gives the quest up (retried later like any stuck quest)
