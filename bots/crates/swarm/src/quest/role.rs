@@ -108,7 +108,46 @@ struct Bot {
     /// scratch for `act`; the label is what quest::status shows
     train: Option<(Run, String)>,
     train_fails: u32,
+    /// the placeholder left in BOTS while `plan` runs with this bot's state taken out: the quest (ORDER id) it was on,
+    /// so the other Steels' cap counts still see it
+    planning: Option<&'static str>,
 }
+
+impl Bot {
+    /// the ORDER id of the quest this bot is on (counted against `cap` and SCOUTS)
+    fn on_quest(&self) -> Option<&'static str> { self.run.as_ref().map(|r| order_id(r.quest.id)).or(self.planning) }
+}
+
+/// The ORDER id of a running quest. A Run carries the spec's id, which for "auto:<id>" is the bare `<id>` (the compiled
+/// runner keys quests.json by it), while `done`, `stuck` and the cap counts are keyed by ORDER ids. Mixing the two froze
+/// the swarm (2026-11-22): Mae Steel completed Hazeel Cult, `Plan::Done` put "hazeelcult" in `done`, `pick` looked for
+/// "auto:hazeelcult", re-picked it, got Done again, and spun forever with BOTS held: 13 crash-restarts in 50 min.
+fn order_id(qid: &'static str) -> &'static str {
+    ORDER.iter().copied().find(|o| super::qkey(o) == qid).unwrap_or(qid)
+}
+
+/// where BOTS was last taken (the FREEZE line names it: locks.rs)
+pub(crate) static BOTS_SITE: crate::locks::Site = crate::locks::Site::new();
+/// BOTS, with the caller's file:line recorded for the freeze report
+#[track_caller]
+fn lock_bots() -> std::sync::MutexGuard<'static, HashMap<String, Bot>> {
+    let g = BOTS.lock().unwrap_or_else(|e| e.into_inner());
+    BOTS_SITE.mark();
+    g
+}
+
+/// a bot's state taken out of BOTS for one plan (`plan` runs the quest planner with the map released): put back on drop,
+/// a panic included
+struct Taken<'a> { name: &'a str, b: Option<Bot> }
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if let Some(b) = self.b.take() { lock_bots().insert(self.name.to_string(), b); }
+    }
+}
+
+/// the most passes `plan_bot`'s loop makes in one think: each pass either returns or ends one quest (STUCK, done), so
+/// more than ORDER's length means a pass that changes nothing (the 2026-11-22 freeze): rest instead of spinning
+const MAX_PASSES: usize = ORDER.len() + 8;
 
 /// Training (nothing open, a quest only blocked by a skill: quest::train), one step. None: nothing to train, or the
 /// training failed MAX_FAILS actions in a row (then rest and fight; the next rest's end tries again).
@@ -153,7 +192,7 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
 /// what this Steel is training now (quest::status), if anything
 pub fn training(name: &str) -> Option<String> {
     if let Some(n) = bar_ask(name) { return Some(format!("collecting {n} iron bars at the bar desk")); }
-    BOTS.lock().unwrap().get(name).and_then(|b| b.train.as_ref()).map(|t| t.1.clone())
+    lock_bots().get(name).and_then(|b| b.train.as_ref()).map(|t| t.1.clone())
 }
 
 /// food a sturdy Steel fetches before retrying a trip that failed "no path" with the fare in hand
@@ -321,7 +360,7 @@ pub fn refresh(s: &Shared) {
         .filter(|m| m.job == Job::Duelist && !m.retired)
         .map(|m| m.name.as_str()).collect();
     names.sort();
-    let bots = BOTS.lock().unwrap();
+    let bots = lock_bots();
     // a bot that finished every quest gives its slot to the next one
     let pick: HashMap<String, usize> = names.into_iter().filter(|n| !bots.get(*n).is_some_and(|b| b.finished)).take(n)
         .enumerate().map(|(i, n)| (n.to_string(), i % ORDER.len())).collect();
@@ -331,7 +370,7 @@ pub fn refresh(s: &Shared) {
 /// This Steel is questing now (the session skips its combat ticks, recovery and the stranded check).
 pub fn active(name: &str) -> bool {
     (DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some())
-        && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
+        && !lock_bots().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
 }
 
 /// What a Steel takes next.
@@ -358,13 +397,13 @@ fn pick(b: &Bot, offset: usize, on: &HashMap<&'static str, usize>, now: Instant,
 
 /// This Steel's current quest is Ernest the Chicken (its own steps handle the manor pockets).
 pub fn on_ernest(name: &str) -> bool {
-    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
+    lock_bots().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
 }
 
 /// This Steel's quest is taking its gear off right now (its last planned step is an Unwield), or keeps it off on the way
 /// to Glarial's tomb (`waterfall::gear_off`: the bank trip after the Unwield isn't one).
 pub fn unwielding(name: &str, w: &World) -> bool {
-    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| gear_off(r, w))
+    lock_bots().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| gear_off(r, w))
 }
 
 pub(super) fn gear_off(r: &super::Run, w: &World) -> bool {
@@ -377,15 +416,17 @@ pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) ||
 
 /// This Steel's current quest id, if it's on one.
 pub fn current(name: &str) -> Option<&'static str> {
-    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)
+    lock_bots().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)
 }
 
 /// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
 pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
     if !active(name) { return None; }
+    // the quest it's on (one BOTS lock for the escape checks below)
+    let cur = current(name);
     // stranded in one of Draynor Manor's closed pockets (closet, hidden room, oil room: quest/haunted.rs escape) while on
     // another quest: every trip from there fails, so out first. Ernest's own step handles them itself.
-    let on_ernest = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted");
+    let on_ernest = cur == Some("haunted");
     if !on_ernest { if let Some(v) = super::haunted::escape_actions(name, w) { return Some(v); } }
     // on Ernest but somewhere in the lever basement other than the ladder room / oil room (an interrupted puzzle, a
     // reload mid-way): back to the ladder room, where the puzzle starts over from the reset (haunted OIL_PUZZLE)
@@ -393,29 +434,29 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
         if let Some(v) = super::manor::toward(name, w, super::manor::Room::S) { return Some(v); }
     }
     // the same for the Waterfall Quest's pockets (island, rock, ledge, Golrie's room, the dungeon)
-    let on_waterfall = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "waterfall");
+    let on_waterfall = cur == Some("waterfall");
     if !on_waterfall { if let Some(v) = super::waterfall::escape_actions(w) { return Some(v); } }
     // and out of the Witch's House or its cellar (a relog or a STUCK left the Steel in there on another quest)
-    let on_ball = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "ball");
+    let on_ball = cur == Some("ball");
     if !on_ball { if let Some(v) = super::ball::escape_actions(w) { return Some(v); } }
     // and Prince Ali's cell (its door opens from inside only; web walking can't leave it)
-    let on_prince = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "prince");
+    let on_prince = cur == Some("prince");
     if !on_prince { if let Some(v) = super::prince::escape_actions(w) { return Some(v); } }
     // and Gertrude's Cat's lumber mill yard (its broken fence is the only way in or out)
-    let on_fluffs = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "fluffs");
+    let on_fluffs = cur == Some("fluffs");
     if !on_fluffs { if let Some(v) = super::fluffs::escape_actions(w) { return Some(v); } }
     // and Plague City's (West Ardougne, the sewer, McGrubor's Wood: none of their ways out is in web walking)
     // and Biohazard's (the mourner HQ and its yard, Varrock's east pocket); on Biohazard, West Ardougne is where the quest
     // is, so Plague City's escape (the manhole) doesn't pull it out either
-    let on_biohazard = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "biohazard");
+    let on_biohazard = cur == Some("biohazard");
     if !on_biohazard { if let Some(v) = super::biohazard::escape_actions(w) { return Some(v); } }
-    let on_elena = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "elena");
+    let on_elena = cur == Some("elena");
     if !on_elena && !on_biohazard { if let Some(v) = super::elena::escape_actions(w) { return Some(v); } }
     // and Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates)
-    let on_pip = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "priestperil");
+    let on_pip = cur == Some("priestperil");
     if !on_pip { if let Some(v) = super::priestperil::escape_actions(w) { return Some(v); } }
     // and Hazeel Cult's hideout and sewer islands (rafts only: quest::auto::hazeel)
-    let on_hazeel = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "hazeelcult");
+    let on_hazeel = cur == Some("hazeelcult");
     if !on_hazeel { if let Some(v) = super::auto::hazeel::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
@@ -429,15 +470,29 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
         }
     }
     let confirmed = confirmed();
-    let mut bots = BOTS.lock().unwrap();
-    // how many other Steels are on each quest right now (cap)
-    let mut on: HashMap<&'static str, usize> = HashMap::new();
-    for (n, o) in bots.iter() { if n != name { if let Some(r) = &o.run { *on.entry(r.quest.id).or_default() += 1; } } }
-    let b = bots.entry(name.to_string()).or_default();
-    loop {
+    // how many other Steels are on each quest right now (cap), then this bot's state out of BOTS: the planner below runs
+    // with the map released (it held BOTS for the whole call, so one spinning planner parked every tokio worker on it,
+    // the status writer's included: the 2026-11-22 freeze). A placeholder keeps its quest in the others' cap counts.
+    let (on, b) = {
+        let mut bots = lock_bots();
+        let mut on: HashMap<&'static str, usize> = HashMap::new();
+        for (n, o) in bots.iter() { if n != name { if let Some(q) = o.on_quest() { *on.entry(q).or_default() += 1; } } }
+        let e = bots.entry(name.to_string()).or_default();
+        let b = std::mem::take(e);
+        e.planning = b.on_quest();
+        (on, b)
+    };
+    let mut taken = Taken { name, b: Some(b) };
+    plan_bot(name, taken.b.as_mut().unwrap(), w, rt, offset, &on, &confirmed)
+}
+
+/// `plan` for one bot's state (taken out of BOTS): pick a quest, plan its step, account for the result.
+fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, offset: usize, on: &HashMap<&'static str, usize>,
+    confirmed: &HashSet<&'static str>) -> Option<Vec<Action>> {
+    for _ in 0..MAX_PASSES {
         if b.run.is_none() {
             let only = guest_of(name);
-            let id = match pick(b, offset, &on, Instant::now(), &confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
+            let id = match pick(b, offset, on, Instant::now(), confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     b.finished = true;
@@ -605,13 +660,19 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     continue;
                 }
                 if b.stage.is_some() { log(format!("{name}: QUEST {id} COMPLETE")); }
-                b.done.insert(id);
-                b.stuck.remove(id);
+                b.done.insert(order_id(id));
+                b.stuck.remove(order_id(id));
                 b.run = None;
             }
             Plan::Stuck(why) => { give_up(name, b, id, &why); }
         }
     }
+    // every pass ended a quest and the next pick changed nothing: a bug (a key mismatch like 2026-11-22's), never a spin
+    b.run = None;
+    b.rest_until = Some(Instant::now() + REST);
+    log(format!("{name}: QUEST planner made {MAX_PASSES} passes without a step (last seen: {}): resting {} min, combat meanwhile",
+        b.seen, REST.as_secs() / 60));
+    None
 }
 
 /// Give up a quest for this bot: report why and the last observed state (army events + `.tui/quest-stuck.jsonl`), then
@@ -622,7 +683,7 @@ fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
         "bot": name, "quest": id, "why": why, "seen": b.seen });
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(".tui/quest-stuck.jsonl") { let _ = writeln!(f, "{line}"); }
-    b.stuck.insert(id, Instant::now());
+    b.stuck.insert(order_id(id), Instant::now());
     b.run = None;
     b.stage = None;
     b.fails = 0;
@@ -630,7 +691,7 @@ fn give_up(name: &str, b: &mut Bot, id: &'static str, why: &str) {
 
 /// The session's executor failed an action of a questing Steel.
 pub fn failed(name: &str, why: &str) {
-    let mut bots = BOTS.lock().unwrap();
+    let mut bots = lock_bots();
     let Some(b) = bots.get_mut(name) else { return };
     super::note_failure(why);
     // (an empty shop isn't the training's fault: train() moves on to the next skill while the shop restocks)
@@ -649,7 +710,7 @@ pub fn failed(name: &str, why: &str) {
 /// an hour with nothing in quest-stuck.jsonl (2026-11-18). Training's failure count takes it the same way.
 pub const LIVELOCK_FAILS: u32 = 3;
 pub fn livelock(name: &str, why: &str) {
-    let mut bots = BOTS.lock().unwrap();
+    let mut bots = lock_bots();
     let Some(b) = bots.get_mut(name) else { return };
     if b.run.is_none() && b.train.is_some() { b.train_fails += LIVELOCK_FAILS; return; }
     let Some(id) = b.run.as_ref().map(|r| r.quest.id) else { return };
@@ -659,12 +720,12 @@ pub fn livelock(name: &str, why: &str) {
 
 /// the items this Steel's current quest needs (never dropped as junk, never banked)
 pub fn keeps(name: &str) -> &'static [u16] {
-    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| super::keep_items(r.quest.id)).unwrap_or(&[])
+    lock_bots().get(name).and_then(|b| b.run.as_ref()).map(|r| super::keep_items(r.quest.id)).unwrap_or(&[])
 }
 
 /// The survival need (quest::survive) of the stage this Steel is on, if it tanks monsters.
 pub fn survival(name: &str) -> Option<super::survive::Need> {
-    let bots = BOTS.lock().unwrap();
+    let bots = lock_bots();
     let r = bots.get(name)?.run.as_ref()?;
     super::survive::need(r.quest.id, r.stage?)
 }
@@ -694,7 +755,7 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
 
 /// what a questing Steel is on, for the status line
 pub fn label(name: &str) -> Option<String> {
-    let bots = BOTS.lock().unwrap();
+    let bots = lock_bots();
     let b = bots.get(name)?;
     let r = b.run.as_ref()?;
     Some(format!("quest {} stage {}", r.quest.id, r.stage.map(|s| s.to_string()).unwrap_or_else(|| "?".into())))
@@ -724,19 +785,54 @@ mod tests {
         b
     }
 
+    /// done, stuck and the cap counts are keyed by ORDER ids; a Run's quest id maps back to exactly one
+    #[test]
+    fn order_ids_round_trip() {
+        for o in ORDER {
+            let run_id = super::super::quest(o).map(|q| q.id).unwrap_or(super::super::qkey(o));
+            assert_eq!(order_id(run_id), *o, "{o}: its Run's id {run_id:?} maps back");
+            assert_eq!(ORDER.iter().filter(|p| super::super::qkey(p) == super::super::qkey(o)).count(), 1, "{o}: one ORDER entry per quest");
+        }
+        assert_eq!(order_id("hazeelcult"), "auto:hazeelcult");
+    }
+
+    /// The 2026-11-22 freeze: Mae Steel's Hazeel Cult (ORDER "auto:hazeelcult", Run id "hazeelcult") went green, Done
+    /// marked "hazeelcult" done, pick re-picked "auto:hazeelcult", Done again: an endless loop with BOTS held. Now the
+    /// next quest gets its step. On a thread with a timeout, so a regression fails instead of hanging the test run.
+    #[test]
+    fn a_completed_auto_quest_moves_on() {
+        let Some(d) = super::super::db() else { return }; // no quests.json in this checkout
+        if super::super::quest("auto:hazeelcult").is_none() { return; } // no compiled quest graph
+        let name = "test hazeel done Steel";
+        DRAFT.lock().unwrap().insert(name.to_string(), ORDER.iter().position(|q| *q == "auto:hazeelcult").unwrap());
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((3222, 3218, 0));
+        w.if_colours.insert(d.quests["hazeelcult"].com, super::super::GREEN_FOR_TESTS);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let r = plan(name, &w, &HashMap::new()); let _ = tx.send(r); });
+        let r = rx.recv_timeout(Duration::from_secs(10)).expect("plan returned (no endless loop)");
+        let bots = lock_bots();
+        let b = &bots[name];
+        assert!(b.done.contains("auto:hazeelcult"), "done under its ORDER id: {:?}", b.done);
+        let next = b.run.as_ref().map(|r| r.quest.id);
+        assert!(r.is_some_and(|v| !v.is_empty()) && next.is_some_and(|q| q != "hazeelcult"), "the next quest's step: {next:?}");
+        assert!(b.planning.is_none(), "the bot's own state back in BOTS, not the placeholder");
+    }
+
     #[test]
     fn two_livelocks_make_a_stuck_quest() {
         // a name no other test uses: BOTS is shared
         let name = "test livelock Steel";
         {
-            let mut bots = BOTS.lock().unwrap();
+            let mut bots = lock_bots();
             let b = bots.entry(name.to_string()).or_default();
             b.run = Some(Run::new(super::super::quest("runemysteries").unwrap()));
         }
         livelock(name, "20 actions in 300 s with no change (exec dialogue)");
-        assert!(BOTS.lock().unwrap()[name].run.is_some(), "one livelock: keep trying");
+        assert!(lock_bots()[name].run.is_some(), "one livelock: keep trying");
         livelock(name, "no progress for 600 s (exec dialogue)");
-        let bots = BOTS.lock().unwrap();
+        let bots = lock_bots();
         let b = &bots[name];
         assert!(b.run.is_none() && b.stuck.contains_key("runemysteries"), "the second: STUCK, next quest");
         assert_eq!(MAX_FAILS, 2 * LIVELOCK_FAILS);
