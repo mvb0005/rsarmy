@@ -8,8 +8,10 @@
 //!   desk), and no shop the Steels reach stocks one (karamja junglestore is Shilo, gutanoth is Gu'Tanoth).
 //! - Firemaking: normal logs from the same trees, lit with a tinderbox (Lumbridge general store) on the field beside them.
 //! - Thieving: men and women at Lumbridge (fleet::earn_fare, the Thieves' mark and op).
-//! - Agility, Herblore: no method (the Gnome course has no web walking path; herbs are members drops), so a quest that
-//!   needs them isn't trained for at all.
+//! - Agility: laps of the Gnome Stronghold course (skill_agility/scripts/gnome_course.rs2), 86.5 xp a lap; in through
+//!   the Stronghold's south gate (gen-webwalk CURATED gnomegate-n/-s), answering Femi's boxes chat on a first entry.
+//! - Herblore: no method (herbs are members drops, no shop the Steels reach sells them), so a quest that needs it isn't
+//!   trained for at all.
 //!
 //! Every step of one skill, tool fetches included, carries the same label "training <Skill> n/m": quest::role restarts
 //! its failure count on a label change.
@@ -40,12 +42,15 @@ pub const REQS: &[(&str, &[(u8, u8)])] = &[
     ("auto:itexam", &[(STAT_AGILITY, 10), (STAT_HERBLORE, 10), (STAT_THIEVING, 25)]),
     // ikov_dungeon.rs2:158 `stat(thieving) >= 42`
     ("auto:ikov", &[(STAT_THIEVING, 42)]),
+    // quest_grandtree.rs2:25 `stat(agility) < 25` (King Narnode's start: the only skill check)
+    ("auto:grandtree", &[(STAT_AGILITY, 25)]),
 ];
 
 /// The quests outside ORDER that the Steels train toward, nearest to runnable first (docs/quest-auto-coverage.md:
-/// fishingcompo 2/5, desertrescue, seaslug 3/10). Not troll (a level-113 troll; Agility has no method), itexam (Agility,
-/// Herblore) or ikov (dead stage 2: 47k Thieving xp toward a quest that can't run would replace the Steels' combat).
-pub const TRAIN_FOR: &[&str] = &["auto:fishingcompo", "auto:desertrescue", "auto:seaslug"];
+/// fishingcompo 2/5, desertrescue, seaslug 3/10, grandtree 5/15: Agility 25 is the one level that alone blocks a quest).
+/// Not troll (a level-113 troll), itexam (Herblore has no method) or ikov (dead stage 2: 47k Thieving xp toward a quest
+/// that can't run would replace the Steels' combat).
+pub const TRAIN_FOR: &[&str] = &["auto:fishingcompo", "auto:desertrescue", "auto:seaslug", "auto:grandtree"];
 
 pub fn reqs(id: &str) -> Option<&'static [(u8, u8)]> { REQS.iter().find(|(q, _)| *q == id).map(|(_, r)| *r) }
 
@@ -82,7 +87,7 @@ pub fn train(id: &str, w: &World, _seed: usize) -> Option<(String, Do)> {
     })
 }
 
-pub fn has_method(stat: u8) -> bool { matches!(stat, STAT_FISHING | STAT_FLETCHING | STAT_FIREMAKING | STAT_THIEVING) }
+pub fn has_method(stat: u8) -> bool { matches!(stat, STAT_FISHING | STAT_FLETCHING | STAT_FIREMAKING | STAT_THIEVING | STAT_AGILITY) }
 
 fn method(stat: u8, w: &World) -> Option<Do> {
     match stat {
@@ -90,6 +95,7 @@ fn method(stat: u8, w: &World) -> Option<Do> {
         STAT_FLETCHING => fletch(w),
         STAT_FIREMAKING => firemake(w),
         STAT_THIEVING => thieve(w),
+        STAT_AGILITY => Some(Do::Agility),
         _ => None,
     }
 }
@@ -290,6 +296,92 @@ fn thieve(w: &World) -> Option<Do> {
     (hp >= THIEVE_MIN_HP).then_some(Do::Pickpocket)
 }
 
+// ---------- Agility (Gnome Stronghold course, skill_agility/scripts/gnome_course.rs2) ----------
+
+/// one course obstacle: op1 on loc `loc` at (x, z), done when `done` holds
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Obstacle { pub name: &'static str, pub loc: u16, pub x: i32, pub z: i32, pub done: super::Done }
+use super::Done as D;
+/// [oploc1,gnome_log_balance1] (2474,3435; locs.json lists it on level 1, a bridge tile: the player is on 0): forcemove
+/// 7 south from the approach (2474,3436 → 2474,3429), then "...You make it safely to the other side."
+pub const LOG: Obstacle = Obstacle { name: "log balance", loc: 2295, x: 2474, z: 3435, done: D::Msg("You make it safely") };
+/// [oploc1,obstical_net2] (2471/2473/2475,3425): from the north only (coordz > the loc's), climbs to level 1, z - 2
+pub const NET_UP: Obstacle = Obstacle { name: "obstacle net up", loc: 2285, x: 2473, z: 3425, done: D::Level(1) };
+/// [oploc1,gnome_tree_branch_1] (1,2473,3422): to level 2 at the loc + (0, -2), 2473,3420
+pub const BRANCH: Obstacle = Obstacle { name: "tree branch", loc: 2313, x: 2473, z: 3422, done: D::Level(2) };
+/// [oploc1,balancing_rope] (2,2478,3420): forcemove 6 east, 2477 → 2483
+pub const ROPE: Obstacle = Obstacle { name: "balancing rope", loc: 2312, x: 2478, z: 3420, done: D::Near(2483, 3420, 1) };
+/// [oploc1,climbing_tree2] (2,2487,3420) → @climbdown_gnome_tree_branch: down to 0_38_53_55_28 = 2487,3420
+pub const TREE_DOWN: Obstacle = Obstacle { name: "tree down", loc: 2315, x: 2487, z: 3420, done: D::Level(0) };
+/// [oploc1,obstical_net3] (2483/2485/2487,3426): from the south only, lands z + 2 (3425 → 3427) on our x
+pub const NET_OVER: Obstacle = Obstacle { name: "obstacle net over", loc: 2286, x: 2485, z: 3426, done: D::Near(2485, 3427, 1) };
+/// [oploc1,gnome_obstacle_pipe] / [oploc1,loc_154] (2487,3431 / 2484,3431, the z 3435 ends refuse "can't enter the
+/// pipe from this side"): in from loc + (0, -1), out at loc + (0, 6) (exactmove +3, teleport +1, exactmove +3, 3437).
+/// Busy 12 ticks after anyone enters ("The pipe is being used"): the other pipe then.
+pub const PIPES: [Obstacle; 2] = [
+    Obstacle { name: "obstacle pipe", loc: 4058, x: 2487, z: 3431, done: D::Near(2487, 3437, 0) },
+    Obstacle { name: "obstacle pipe", loc: 154, x: 2484, z: 3431, done: D::Near(2484, 3437, 0) },
+];
+/// the course's ground (x0, z0, x1, z1), every level: on it, the next obstacle is op'd from where we stand (the server
+/// walks to it); off it, a trip to the log
+pub const COURSE: (i32, i32, i32, i32) = (2466, 3412, 2492, 3442);
+/// the log balance's approach tile
+pub const COURSE_START: (u8, i32, i32) = (0, 2474, 3436);
+/// the Stronghold's south gate (gnome_areagate 190, 5x2 at 2459,3383): its south entrance tile, where its op lands us
+/// (loc + (2, 2)), and how near the south tile we cross ourselves instead of web walking it (Femi's chat)
+pub const GATE: (u16, i32, i32) = (190, 2459, 3383);
+pub const GATE_SOUTH: (i32, i32) = (2461, 3382);
+pub const GATE_NORTH: (i32, i32) = (2461, 3385);
+const GATE_NEAR: i32 = 12;
+/// gnome_gate.rs2: a first entry from the south (%femi_help = 0) with Femi (grandtree_femi, she spawns at 2459,3382)
+/// within 6 opens @grandtree_femi_boxes instead. "OK then." sets %femi_help = 2 (she also sneaks a Grand Tree quester in
+/// for free later; "Sorry, I'm a bit busy." would cost 1000 coins then), forcewalks us to 2461,3380, and the next op crosses.
+pub const FEMI_CHOICE: &str = "OK then.";
+
+fn in_box(b: (i32, i32, i32, i32), x: i32, z: i32) -> bool { (b.0..=b.2).contains(&x) && (b.1..=b.3).contains(&z) }
+
+/// The obstacle to take from (level, x, z): by level, then the ground boxes between the obstacles. None: off the course.
+pub fn obstacle(w: &World) -> Option<Obstacle> {
+    let (x, z, l) = w.pos()?;
+    if !in_box(COURSE, x, z) { return None; }
+    Some(match l {
+        2 if x >= 2483 => TREE_DOWN,
+        2 => ROPE,
+        1 => BRANCH,
+        _ if (2480..=2492).contains(&x) && z <= 3425 => NET_OVER,
+        _ if (2480..=2492).contains(&x) && (3426..=3430).contains(&z) => {
+            // the nearer pipe, the other one while the last op said it's in use
+            let busy = w.recent.iter().rev().take(3).any(|(_, m)| m.contains("The pipe is being used"));
+            let near = if (x - PIPES[0].x).abs() <= (x - PIPES[1].x).abs() { 0 } else { 1 };
+            PIPES[if busy { 1 - near } else { near }]
+        }
+        _ if (2466..=2479).contains(&x) && (3426..=3430).contains(&z) => NET_UP,
+        _ => LOG,
+    })
+}
+
+/// the actions of one agility step: the next obstacle, else the trip to the course (inside the Stronghold), else the
+/// gate (near its south side), else the trip to the gate
+pub fn agility_actions(w: &World) -> Vec<crate::exec::Action> {
+    use crate::exec::{Action, Cond};
+    use crate::webwalk::render::Goal;
+    if let Some(o) = obstacle(w) {
+        return vec![Action::OpLoc { op: 1, id: o.loc, x: o.x, z: o.z, until: o.done.cond(), timeout: 30, resend: 20 }];
+    }
+    let Some((x, z, l)) = w.pos() else { return vec![] };
+    // the Stronghold's walls: x 2380..2500 north of the gate (Baxtorian Falls, 2511,3463, is outside)
+    let inside = l == 0 && z >= GATE_NORTH.1 && (2380..=2500).contains(&x) && z <= 3520;
+    if inside || l > 0 { return vec![Action::Travel(Goal::near(COURSE_START.0, COURSE_START.1, COURSE_START.2, 2))]; }
+    if w.dist(GATE_SOUTH.0, GATE_SOUTH.1) <= GATE_NEAR && z < GATE.2 {
+        // through, or Femi's chat (answered; the next step's op crosses)
+        return vec![
+            Action::OpLoc { op: 1, id: GATE.0, x: GATE.1, z: GATE.2, until: Cond::Any(vec![Cond::ChatOpen, Cond::Near(GATE_NORTH.0, GATE_NORTH.1, 0)]), timeout: 30, resend: 10 },
+            Action::Dialog { choices: vec![FEMI_CHOICE], until: Cond::Lacks(u16::MAX), timeout: 30 },
+        ];
+    }
+    vec![Action::Travel(Goal::near(0, GATE_SOUTH.0, GATE_SOUTH.1 - 1, 1))]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,7 +499,75 @@ mod tests {
         // itexam: thieving is trainable but agility and herblore aren't, so training can't unlock it
         let w = steel(&[(STAT_AGILITY, 1), (STAT_HERBLORE, 1), (STAT_THIEVING, 5)]);
         assert_eq!(train("auto:itexam", &w, 0), None);
-        assert_eq!(train("auto:troll", &w, 0), None);
+        // troll is Agility only (not in TRAIN_FOR, for its level-113 troll, but trainable)
+        assert_eq!(train("auto:troll", &w, 0), Some(("training Agility 1/15".into(), Do::Agility)));
+    }
+
+    #[test]
+    fn grandtree_trains_agility_to_25() {
+        let w = steel(&[(STAT_AGILITY, 7)]);
+        assert_eq!(missing("auto:grandtree", &w).as_deref(), Some("Agility 25 (have 7)"));
+        assert_eq!(train("auto:grandtree", &w, 0), Some(("training Agility 7/25".into(), Do::Agility)));
+        assert_eq!(train("auto:grandtree", &steel(&[(STAT_AGILITY, 25)]), 0), None);
+    }
+
+    fn pos_l(x: i32, z: i32, l: u8) -> World { let mut w = World::default(); w.me.pos = Some((x, z, l)); w }
+    fn op_of(v: &[crate::exec::Action]) -> Option<(u16, i32, i32)> {
+        match v.first() { Some(crate::exec::Action::OpLoc { id, x, z, .. }) => Some((*id, *x, *z)), _ => None }
+    }
+
+    /// one obstacle per landing, in the course's order (gnome_course.rs2's movecoords)
+    #[test]
+    fn the_course_goes_obstacle_by_obstacle_from_where_we_stand() {
+        let o = |x, z, l| obstacle(&pos_l(x, z, l));
+        assert_eq!(o(2474, 3436, 0), Some(LOG), "the start");
+        assert_eq!(o(2474, 3429, 0), Some(NET_UP), "after the log");
+        assert_eq!(o(2473, 3424, 1), Some(BRANCH), "up the net");
+        assert_eq!(o(2473, 3420, 2), Some(ROPE), "up the branch");
+        assert_eq!(o(2483, 3420, 2), Some(TREE_DOWN), "across the rope");
+        assert_eq!(o(2487, 3420, 0), Some(NET_OVER), "down the tree");
+        assert_eq!(o(2486, 3427, 0), Some(PIPES[0]), "over the net: the nearer pipe");
+        assert_eq!(o(2483, 3427, 0), Some(PIPES[1]));
+        assert_eq!(o(2487, 3437, 0), Some(LOG), "out of the pipe: the next lap");
+        assert_eq!(o(2461, 3386, 0), None, "inside the gate: off the course");
+        // each landing meets its own obstacle's done (and not the one before's start)
+        let lands = [(LOG, (2474, 3429, 0)), (NET_UP, (2473, 3424, 1)), (BRANCH, (2473, 3420, 2)), (ROPE, (2483, 3420, 2)),
+            (TREE_DOWN, (2487, 3420, 0)), (NET_OVER, (2486, 3427, 0)), (PIPES[0], (2487, 3437, 0)), (PIPES[1], (2484, 3437, 0))];
+        for (ob, (x, z, l)) in lands {
+            if let D::Msg(_) = ob.done { continue; }
+            assert!(ob.done.cond().eval(&pos_l(x, z, l), 0), "{} landing {x},{z},{l}", ob.name);
+        }
+        assert!(!NET_OVER.done.cond().eval(&pos_l(2486, 3425, 0), 0), "the net's start isn't its landing");
+        assert!(!ROPE.done.cond().eval(&pos_l(2477, 3420, 2), 0));
+    }
+
+    #[test]
+    fn a_busy_pipe_takes_the_other() {
+        let mut w = pos_l(2486, 3427, 0);
+        w.recent.push_back((1, "The pipe is being used".into()));
+        assert_eq!(obstacle(&w), Some(PIPES[1]));
+    }
+
+    #[test]
+    fn agility_gets_there_through_the_gate() {
+        use crate::exec::Action;
+        // the course: the obstacle op alone
+        assert_eq!(op_of(&agility_actions(&pos_l(2473, 3420, 2))), Some((ROPE.loc, ROPE.x, ROPE.z)));
+        // far away (Lumbridge): to the gate's south side, not through it (Femi)
+        let v = agility_actions(&pos_l(3222, 3218, 0));
+        assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center() == (0, GATE_SOUTH.0, GATE_SOUTH.1 - 1)), "{v:?}");
+        // at the gate (or where Femi's boxes left us): its op, then her chat answered
+        for (x, z) in [GATE_SOUTH, (2461, 3380)] {
+            let v = agility_actions(&pos_l(x, z, 0));
+            assert_eq!(op_of(&v), Some(GATE), "{x},{z}");
+            assert!(matches!(&v[1], Action::Dialog { choices, .. } if choices == &vec![FEMI_CHOICE]));
+        }
+        // inside: to the log
+        let v = agility_actions(&pos_l(GATE_NORTH.0, GATE_NORTH.1, 0));
+        assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center() == COURSE_START), "{v:?}");
+        // Baxtorian Falls (east of the Stronghold wall) is outside
+        let v = agility_actions(&pos_l(2511, 3463, 0));
+        assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center().1 == GATE_SOUTH.0), "{v:?}");
     }
 
     #[test]

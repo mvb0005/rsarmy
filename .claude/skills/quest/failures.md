@@ -189,6 +189,11 @@ Leela's key, a new pebble from Golrie) rather than fail.
   28/28 (watchdog "interface main Some(8134)" every 30 s: only the journal re-read, not the cause). Identify the held
   herb first (2026-11-22). The last herb (progress 10, the cave's Rogue's Purse) had been left out: outside the cave the
   graph's in-cave pick read as a "path" STUCK ("no path … to loc0,2850,9476"); check every get/found pair, not most.
+- A transport edge whose op sometimes talks instead of moving: the Gnome Stronghold's south gate (gen-webwalk CURATED
+  gnomegate-n) opens Femi's boxes chat on the first entry from the south (%femi_help = 0, she spawns at 2459,3382), so a
+  web-walking trip through it waits out the transport. quest::train's Agility step crosses it itself (op, then "OK
+  then."); any other quest routed into the Stronghold (Grand Tree) needs the same, and the gate also refuses entry at
+  %grandtree = obtained_lumber_order and exit at released_prison (2026-11-22).
 
 ## 7. survival and combat (deaths: White Wolf Mountain 34, Delrith 22, ice dungeon 7)
 Tick-eat whenever carrying food; count attackers within 10 tiles (wizards cast from range); flee once, at half hp
