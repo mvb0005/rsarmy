@@ -69,7 +69,7 @@ const IF_SCROLL: u16 = 1136;
 /// wall: from outside (3008,3207) it's "I can't reach that!" (Ned Steel on foot, 2026-11-18; a teleport landed inside).
 pub fn in_storeroom(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3009..=3011).contains(&x) && (3204..=3209).contains(&z)) }
 
-pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x < 2990 && z > 2880 && z < 3200) }
+pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x < super::role::KARAMJA_EAST_X && z > 2880 && z < 3200) }
 
 /// Get the rum out of Wydin's storeroom: the crate from inside; outside, in through his door (an apron, bought: the one
 /// spawn is inside; worn; hired: "Can I get a job here?" needs one held or worn, hired already = his employee menu)

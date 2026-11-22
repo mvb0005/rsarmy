@@ -212,6 +212,8 @@ pub const FARE_COINS: u32 = 60;
 /// + Musa Point: recovery's spots only know the Brimhaven officer, so a Steel at Luthas's plantation (2942,3151) wasn't
 /// "on Karamja", never earned its fare, and failed every quest with "no path" (Vic Steel, 2026-11-18). Officers from the
 /// maps' NPC sections (customs_officer: 2772,3231 Brimhaven; 2953,3147 Musa Point).
+/// west of this x is Karamja's side of the strait (its land ends ≈ 2972; Mudskipper Point's starts ≈ 2984)
+pub const KARAMJA_EAST_X: i32 = 2980;
 pub fn on_karamja(w: &World) -> bool {
     const OFFICERS: [(i32, i32); 2] = [(2772, 3231), (2953, 3147)];
     // + the island's south and middle as a box (x 2740..=2990, z 2870..=3195; the mainland's Rimmington/Port Sarim are
@@ -220,7 +222,10 @@ pub fn on_karamja(w: &World) -> bool {
     crate::recovery::on_karamja(w)
         .is_some()
         || w.pos().is_some_and(|p| {
-            p.2 == 0 && p.1 < 6400
+            // - the mainland's Mudskipper Point strip south of Port Sarim (x ≥ 2984, z 3160..3195): 34 from the Musa officer
+            // and inside the box, so Tam Steel (2987,3176, 0 coins) "earned the fare" at banana trees he could only reach by
+            // boat: 63 "no path" an hour (2026-11-22). Karamja's land ends at x ≈ 2972 (webwalk route grid, 2026-11-22).
+            p.2 == 0 && p.1 < 6400 && p.0 < KARAMJA_EAST_X
                 && (OFFICERS.iter().any(|(x, z)| w.dist(*x, *z) <= 40) || ((2740..=2990).contains(&p.0) && (2870..=3195).contains(&p.1)))
         })
 }
@@ -798,6 +803,19 @@ pub fn label(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn mudskipper_point_is_not_karamja() {
+        let mut w = World::default();
+        w.me.pos = Some((2987, 3176, 0)); // Tam Steel, 2026-11-22: mainland, walks to Falador with 0 coins
+        assert!(!super::on_karamja(&w));
+        assert!(!super::super::hunt::on_karamja(&w));
+        w.me.pos = Some((2967, 3142, 0)); // Karamja's east shore by Musa Point
+        assert!(super::on_karamja(&w));
+        w.me.pos = Some((2909, 3157, 0)); // Vic Steel's tile (2026-11-18)
+        assert!(super::on_karamja(&w));
+        assert!(super::super::hunt::on_karamja(&w));
+    }
     use super::*;
 
     #[test]

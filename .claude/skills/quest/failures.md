@@ -44,6 +44,9 @@ Usually not web walking's fault. Find which of these it is before touching the g
   beside it, so a Steel outside planned the house's door from inside: `elena::in_rehnisons` (x 2525..2535) held
   biohazard's rotten apples tile 2535,3333, "no path … to 0,2531,3329" (Bo, Kit, Ned, Tam Steel, 2026-11-22). Draw
   ground-floor boxes from the tiles reachable from inside and not from the street (`webwalk route` per tile).
+  Same for islands: `role::on_karamja`'s box and its 40-tile Musa officer radius took in Mudskipper Point (mainland,
+  x ≥ 2984 south of Port Sarim), so Tam Steel at 2987,3176 with 0 coins walked to Luthas's banana trees: "no path … to
+  loc0,2930,3155" 63 times an hour (2026-11-22). Karamja ends at x ≈ 2972 (`role::KARAMJA_EAST_X`).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 
