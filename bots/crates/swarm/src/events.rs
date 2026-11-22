@@ -96,6 +96,9 @@ pub struct EventCtl {
     fled: Option<Instant>,
     /// flee episode: where the hostile first stood, when we last fled, how many tries (the direction must not flip as the npc circles us)
     flee_ep: Option<(i32, i32, Instant, usize)>,
+    /// the tile the last flee walked to, and when: a walk there that times out (a wall short of it) is a flee that ended
+    /// short, not a failure of the bot's job (flee_ended_short)
+    flee_to: Option<(i32, i32, Instant)>,
     mime_emote: Option<usize>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
@@ -131,6 +134,11 @@ pub const PICKAXE_HEADS: [u16; 6] = [480, 482, 484, 486, 488, 490];
 const WEARPOS_RHAND: usize = 3;
 
 impl EventCtl {
+    /// `f` is our own flee walk timing out short of its tile (a wall, a river): the danger is behind us, so it is not a
+    /// failure to count toward a relog or report as "reach" (Kit Weaver, Lumbridge thieves, 2026-11-21)
+    pub fn flee_ended_short(&self, f: &crate::exec::Fail) -> bool {
+        matches!((&f.action, self.flee_to), (Some(Action::WalkNear(x, z, _)), Some((tx, tz, t))) if *x == tx && *z == tz && t.elapsed() < Duration::from_secs(90))
+    }
     /// Leftovers from random events, one packet per 1.2 s, only outside trades and dialogues:
     /// rub the genie lamp (Runecraft for the crafter, Mining for everyone else), put a lost pickaxe head back on its
     /// handle, drop junk rewards. Returns 0 = nothing, 1 = sent, 2 = sent and the bot must stand still (walking would
@@ -231,7 +239,9 @@ impl EventCtl {
                         let (dx, dz) = ((x as i32 - ox).signum(), (z as i32 - oz).signum());
                         let base = RING.iter().position(|d| *d == (dx, dz)).unwrap_or(0);
                         let (rx, rz) = RING[(base + [0, 2, 6, 4, 1, 7, 3, 5][tries % 8]) % 8];
-                        return Some(vec![Action::WalkNear(x + rx * 10, z + rz * 10, 3)]);
+                        let to = (x + rx * 10, z + rz * 10);
+                        self.flee_to = Some((to.0, to.1, Instant::now()));
+                        return Some(vec![Action::WalkNear(to.0, to.1, 3)]);
                     },
                 }
             }
@@ -421,5 +431,18 @@ mod tests {
         e.tick(&w, &mut o);
         assert!(!o.buf.is_empty(), "the old resume walks back toward step 0");
         assert!(maze_resume(2880, 4544).is_none() && maze_resume(3200, 3200).is_none(), "off the maze: no room");
+    }
+
+    /// a flee walk that times out short of its tile is not a job failure; any other walk failure still is
+    #[test]
+    fn flee_walk_ending_short_is_not_a_failure() {
+        use crate::exec::{Action, Fail};
+        let mut e = EventCtl::default();
+        e.flee_to = Some((3247, 3222, std::time::Instant::now()));
+        let fail = |a: Action| Fail::new("walk near 3247,3222 timed out at Some((3247, 3225, 0))".into(), Some(a));
+        assert!(e.flee_ended_short(&fail(Action::WalkNear(3247, 3222, 3))));
+        assert!(!e.flee_ended_short(&fail(Action::WalkNear(3226, 3222, 3))), "the job's own walk still fails");
+        e.flee_to = None;
+        assert!(!e.flee_ended_short(&fail(Action::WalkNear(3247, 3222, 3))));
     }
 }
