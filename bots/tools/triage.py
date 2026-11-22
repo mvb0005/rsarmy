@@ -64,6 +64,7 @@ CLASSES = [
     ("wait",           0.5, r"FAIL wait timed out"),
     ("login",          0.5, r"login failed"),
     ("target-gone",    0.1, r"gone or timed out|taken or unreachable"),
+    ("chat",           0.1, r"CHAT fallback"),
     ("fail-other",     1,   r"FAIL "),
 ]
 # from the status roster, not the event stream: an online bot on one step far too long (no FAIL line at all: the

@@ -2136,7 +2136,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         }
         crate::desk::owner_tick(name, &[&iron, &notes], w, out, sh, &mut ss.dctl, &qm_load);
     }
-    else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
+    else if m.job == Job::Treasurer && at_desk { crate::chatmarket::owner_tick(name, &cout, w, out, sh); crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
     else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
     else if let (Some(spec), true) = (&courier_desk, at_desk) {

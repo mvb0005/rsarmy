@@ -145,6 +145,12 @@ pub fn heard_request(sh: &Arc<Mutex<Shared>>, specs: &[&DeskSpec], who: &str, fr
     for spec in specs { state(&mut s, spec).req = Some((who.to_string(), Instant::now(), frame)); }
 }
 
+/// put `name` at the back of the line (chat answered it: chatmarket)
+pub fn enqueue(s: &mut Shared, spec: &DeskSpec, name: &str) {
+    let d = state(s, spec);
+    if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) { d.queue.push_back(name.to_string()); }
+}
+
 fn counts(w: &World, load: &Load) -> Vec<u32> { load.iter().map(|(o, _)| w.inv.count(*o)).collect() }
 
 /// Offer `want` of `obj` (0 = all we hold) into the trade: offer-all when that's everything we hold, offer-1, else

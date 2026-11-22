@@ -597,7 +597,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         let have = w.inv.count(swarm::ids::COINS);
                         let trading = army::in_trade(&w);
                         if have >= target && !trading {
-                            swarm::quest::role::coins_done(name);
+                            swarm::quest::role::coins_done(name); swarm::chatmarket::clear(name);
                             let mut s = sh.lock().unwrap();
                             s.fleet.coin_need.remove(name);
                             s.event(format!("{name}: QUEST coins from the treasury: holding {have}"));
@@ -608,7 +608,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             let (why, owner) = { let s = sh.lock().unwrap(); (swarm::fleet::coins_unpayable(&s, &w, target), swarm::fleet::treasurer(&s)) };
                             match (why, owner) {
                                 (Some(why), _) if !trading => {
-                                    swarm::quest::role::coins_refused(name, &why);
+                                    swarm::quest::role::coins_refused(name, &why); swarm::chatmarket::clear(name);
                                     let mut s = sh.lock().unwrap();
                                     s.fleet.coin_need.remove(name);
                                     s.event(format!("{name}: QUEST no coins from the treasury ({why})"));
@@ -618,7 +618,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                                 (_, Some(owner)) => {
                                     sh.lock().unwrap().fleet.coin_need.insert(name.to_string(), target);
                                     let at_spot = w.region() == swarm::world::Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius;
-                                    if at_spot && (!exec.busy() || trading) { swarm::desk::partner_tick(name, &owner, &cout, &vec![(swarm::ids::COINS, 0)], &w, &mut ss.out, sh, &mut qcoin); }
+                                    if at_spot && (!exec.busy() || trading) && (trading || swarm::chatmarket::asker_tick(name, &owner, cout.at, swarm::ids::COINS, target.saturating_sub(have), &w, &mut ss.out, sh)) { swarm::desk::partner_tick(name, &owner, &cout, &vec![(swarm::ids::COINS, 0)], &w, &mut ss.out, sh, &mut qcoin); }
                                 }
                                 _ => {}
                             }
