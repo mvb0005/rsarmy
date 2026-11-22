@@ -896,9 +896,6 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "smiths": bronze smiths (fleet.rs Job::Smith), drafted from the Diggers
     let fsm = f["smiths"].as_u64().unwrap_or(4) as usize;
     if fsm != s.fleet.smiths { s.event(format!("control: fleet smiths {fsm}")); s.fleet.smiths = fsm; }
-    // "haulers": per iron site (fleet.rs Job::Hauler)
-    let fh = f["haulers"].as_u64().unwrap_or(0) as usize; // 0: iron Diggers bank their own ore (user, 2026-11-17)
-    if fh != s.fleet.haulers { s.event(format!("control: fleet haulers {fh} per iron site")); s.fleet.haulers = fh; }
     // "carriers": generic couriers (courier.rs, docs/COURIER.md; user 2026-11-18: "3ish"), drafted from the best Thieves
     let fca = f["carriers"].as_u64().unwrap_or(3) as usize;
     if fca != s.fleet.carriers { s.event(format!("control: fleet carriers {fca}")); s.fleet.carriers = fca; }

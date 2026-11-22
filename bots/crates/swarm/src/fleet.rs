@@ -124,7 +124,7 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub cook_room: Option<[i32; 4]>, #[serde(default)] pub cook_wait: Option<[i32; 2]>,
     /// where idle cooks stand (the range's approach tile); the fishers' line (swarm::line, named after the site) starts beside it
     #[serde(default)] pub cook_idle: Option<[i32; 2]>,
-    /// iron: the bank booth [loc, x, z] the site's Hauler notes the ore at (gen-fleet-sites.py iron_sites)
+    /// iron: the bank booth [loc, x, z] the site's Diggers bank their ore at (gen-fleet-sites.py iron_sites)
     #[serde(default)] pub haul_bank: Option<[i32; 3]>,
     /// a regional hub ("ardougne"): the iron stays in the haul bank for local smelters, never walked to Falador
     #[serde(default)] pub hub: Option<String> }
@@ -182,8 +182,6 @@ pub struct FleetState {
     pub cooks_max: usize, pub cook_target: usize, pub loads_turned_away: u64,
     /// bronze smiths to keep (control "fleet.smiths")
     pub smiths: usize,
-    /// Haulers per iron site (control "fleet.haulers")
-    pub haulers: usize,
     /// generic couriers to keep (control "fleet.carriers", courier.rs), drafted from the best Thieves
     pub carriers: usize,
     /// coins a worker is collecting at the treasury (a pickaxe purchase): name → the total it must hold. The desk gives
@@ -308,25 +306,9 @@ fn rebalance(s: &mut Shared) {
         }
         fletch_swaps(s, &mut moves);
     }
-    // everything else: haulers, carriers, smiths, cooks (never in the wood process: its roster file
+    // everything else: carriers, smiths, cooks (never in the wood process: its roster file
     // still lists the other groups' accounts)
     if mode != FleetMode::Wood {
-        // a Hauler per iron site that has Diggers (user, 2026-11-17: "make sure they are staffed, with a courier"), drafted
-        // from online Woodcutters (the most crowded job)
-        // over the target (0 by default now: the iron Diggers bank their own ore): back to site work
-        while s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired).count() > s.fleet.haulers * sites().sites.iter().filter(|x| x.haul_bank.is_some()).count() && moves < 4 {
-            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired).map(|m| m.name.clone()).min() else { break };
-            s.event(format!("{n}: hauler over target → site work")); assign_job(s, &n); moves += 1;
-        }
-        let haul_sites: Vec<String> = sites().sites.iter().filter(|x| x.haul_bank.is_some()).map(|x| x.name.clone()).collect();
-        for hs in haul_sites {
-            if moves >= 4 { break; }
-            let have = s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired && m.site.as_deref() == Some(hs.as_str())).count();
-            if have >= s.fleet.haulers || site_load(s, &hs, "") == 0 || site_unreachable(&hs) { continue; }
-            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min() else { break };
-            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Hauler; mm.site = Some(hs.clone()); }
-            s.event(format!("{n}: woodcutter → Hauler at {hs}")); s.save_roster(); moves += 1;
-        }
         // the treasury: one Treasurer, drafted from the thief holding the most coins
         if count(s, Job::Treasurer) == 0 && moves < 4 {
             let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
@@ -611,7 +593,6 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     let lost = |what: &str| {
         let mut s = sh.lock().unwrap();
         // our own work site out of reach: mark it and take another site rather than hold
-        let hauler = m.job == Job::Hauler && what == "its iron site";
         // unreachable for everyone only if even Lumbridge (with the boat fares) has no safe chain there; otherwise it's
         // where this bot stands (it holds and calls for help). 2026-11-17: one stray bot per site marked fishing,
         // the copper mine and every oak/willow site unreachable and the fleet reassigned itself away from them.
@@ -623,7 +604,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 None => crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some(),
             }
         };
-        let worker = hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what));
+        let worker = matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what);
         if worker && !from_spawn() {
             let what = m.site.as_deref().unwrap_or(what);
             let first = !site_unreachable(what);
@@ -691,7 +672,6 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
         }
         Job::Smith => smith_plan(m, w, rt, rot, sh).unwrap_or_else(|| lost("the smithy")),
-        Job::Hauler => hauler_plan(m, w, rt).unwrap_or_else(|| lost("its iron site")),
         Job::Cutler => cutler_plan(w),
         Job::Carrier => crate::courier::plan(m, w, rt, sh).unwrap_or_else(|| lost("its courier trip")),
         Job::Treasurer => {
@@ -773,7 +753,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     return vec![Action::BankOps { booth: b, ops, timeout: 60 }];
                 }
             }
-            // an iron Digger banks its own ore (cheaper than a Hauler picking dropped ore up one by one; user 2026-11-17)
+            // an iron Digger banks its own ore (user 2026-11-17)
             if m.job == Job::Digger && site.haul_bank.is_some() {
                 if let Some(v) = iron_bank_trip(&site, w, rt) { return v; }
             }
@@ -1061,12 +1041,14 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     let s = sites();
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
-        Job::Hauler | Job::Digger | Job::Carrier => has_notes(w) || in_trade(w),
+        Job::Digger | Job::Carrier => has_notes(w) || in_trade(w),
         _ => false,
     }
 }
 
-// ---------------------------------------------------------------- iron banking (Diggers and Haulers)
+// ---------------------------------------------------------------- iron banking (Diggers)
+/// iron notes a Digger carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
+const HAUL_BATCH: u32 = 150;
 /// both boat fares (nav.rs FARE)
 const BOAT_FARE: u32 = 30;
 
@@ -1115,49 +1097,6 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         return Some(vec![Action::BankOps { booth: (bid as u16, bx, bz), ops, timeout: 60 }]);
     }
     None
-}
-
-// ---------------------------------------------------------------- iron haulers (Job::Hauler)
-/// notes a Hauler carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
-const HAUL_BATCH: u32 = 150;
-
-/// An iron site's courier: pick up the ore its Diggers drop (TakeObj), note it at the site's bank, and bring the notes
-/// to the Quartermaster at Falador west (the existing gatherer handover: wants_desk → partner_tick). A site with no
-/// safe road to Falador (nav finds none under MAX_RISK) keeps its iron in that bank for a regional smelter.
-fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    let site = sites().site(m.site.as_deref()?)?;
-    let [bid, bx, bz] = site.haul_bank?;
-    let booth = (bid as u16, bx, bz);
-    let qm = sites().qm();
-    let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
-    let notes = w.inv.count(CERT_IRON);
-    let ore = w.inv.count(IRON);
-    // deliver: a batch (or every load, when this is the Quartermaster's own bank); a hub's iron stays in its bank
-    if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
-        if let Some(v) = go(rt, w, qm, &[], 3) { return Some(v); } // empty at the desk: partner_tick trades
-    }
-    let mut keep = KEEP.to_vec(); keep.extend([IRON, CERT_IRON]);
-    if w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) { return Some(vec![Action::Drop { keep }]); }
-    if w.free_slots() == 0 || (ore > 0 && w.dist(bx, bz) <= 6) {
-        let v = go(rt, w, (bx, bz + 1), &[], 3)?;
-        if !v.is_empty() { return Some(v); }
-        // notes are un-noted on deposit; withdraw them all back as notes when we can deliver, else leave them banked
-        let road = site.hub.is_none() && reachable(w, qm, 3);
-        let mut ops = vec![BankOp::DepositAll(IRON), BankOp::DepositAll(CERT_IRON)];
-        if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
-        return Some(vec![Action::BankOps { booth, ops, timeout: 60 }]);
-    }
-    let c = (site.center[0], site.center[1]);
-    let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower", "doric", "qm"]), 10)?;
-    if !v.is_empty() && w.dist(c.0, c.1) > 12 { return Some(v); }
-    let skip = |x: i32, z: i32| BAD_TAKES.lock().unwrap().iter().any(|(bx, bz, t)| *bx == x && *bz == z && t.elapsed() < Duration::from_secs(600));
-    if let Some((x, z)) = w.objs.iter().filter(|(_, v)| v.iter().any(|(o, _)| *o == IRON)).map(|(p, _)| *p)
-        .filter(|(x, z)| w.dist(*x, *z) <= 15 && !skip(*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z)) {
-        return Some(vec![Action::TakeObj { x, z, obj: IRON, timeout: 20 }]);
-    }
-    // nothing on the ground yet: stay by the rocks (the Diggers drop a load every few minutes). A Wait that times out
-    // would count as a failure every 3 s (12 in a row relog); WalkNear is done at once when we're there.
-    Some(vec![Action::WalkNear(c.0, c.1, 6)])
 }
 
 // ---------------------------------------------------------------- bronze smithing (Job::Smith)
