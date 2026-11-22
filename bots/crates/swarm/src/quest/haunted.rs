@@ -132,19 +132,14 @@ pub fn escape(w: &World, doing_oil: bool) -> Option<Do> {
     None
 }
 
-/// `escape` as executor actions (for quest::role, whatever quest the bot is on): the ops walk within the pocket by
-/// themselves (MOVE_OPCLICK), no travel needed. Any room of the lever basement (the oil room included) goes through the
+/// `escape` as executor actions (for quest::role, whatever quest the bot is on): to each step's stand tile first, then
+/// the op (super::escape_plan). Any room of the lever basement (the oil room included) goes through the
 /// belief-state solver (quest/manor.rs) to the ladder room and up: Eli Steel sat in room 5, behind lever-locked doors
 /// every way, with recovery reporting "no known way down" (2026-11-18).
 pub fn escape_actions(name: &str, w: &World) -> Option<Vec<crate::exec::Action>> {
-    use crate::exec::Action;
     if super::manor::room_of(w).is_some() { return super::manor::escape(name, w); }
     super::manor::forget(name);
-    Some(match escape(w, false)? {
-        Do::UseOnLocAt { obj, loc, x, z, done, .. } => vec![Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 20 }],
-        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
-        _ => return None,
-    })
+    super::escape_plan(w, escape(w, false)?)
 }
 
 fn step(stage: usize, w: &World) -> Do {
@@ -202,6 +197,17 @@ fn tube(w: &World) -> Do {
 mod tests {
     use super::*;
 
+    /// every way out from off its stand tile walks there before the op (outside the manor's lever basement)
+    #[test]
+    fn escape_walks_to_each_stand_tile() {
+        let tiles = super::super::box_tiles(&[(0, 3085, 3130, 3330, 3380), (1, 3085, 3130, 3350, 3375), (2, 3085, 3130, 3350, 3375), (0, 3085, 3125, 9740, 9775)]);
+        for objs in [&[][..], &[KEY][..]] {
+            let esc = |w: &World| if super::super::manor::room_of(w).is_none() { escape(w, false) } else { None };
+            let acts = |w: &World| escape_actions("stand", w);
+            super::super::check_escape_stands(&tiles, &|x, z, l| with(objs, (x, z, l)), &esc, &acts);
+        }
+    }
+
     fn with(objs: &[u16], pos: (i32, i32, u8)) -> World {
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
@@ -246,7 +252,7 @@ mod tests {
     #[test]
     fn escape_from_pockets_on_other_quests() {
         // whatever the bot is doing now: the closet (with the key), the hidden room, the oil room all lead out
-        assert!(escape_actions("t1", &with(&[KEY], (3111, 3367, 0))).is_some_and(|v| v.len() == 1));
+        assert!(escape_actions("t1", &with(&[KEY], (3111, 3367, 0))).is_some_and(|v| v.len() == 2), "to the closet door, the key");
         assert!(escape_actions("t2", &with(&[], (3092, 3361, 0))).is_some_and(|v| v.len() == 1));
         // the lever basement (oil room, Eli's room 5, the ladder room): one solver step at a time (quest/manor.rs)
         assert!(escape_actions("t3", &with(&[], (3093, 9755, 0))).is_some_and(|v| v.len() == 1));

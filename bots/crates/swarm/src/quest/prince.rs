@@ -212,7 +212,7 @@ fn cell_out() -> Do {
 /// `cell_out` as executor actions, for a Steel in the cell on any other quest (quest::role)
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
     if !in_cell(w) { return None; }
-    Some(vec![crate::exec::Action::OpLoc { op: 1, id: ALIDOOR, x: AT_ALIDOOR.0, z: AT_ALIDOOR.1, until: Done::Near(AT_DOOR_NORTH.1, AT_DOOR_NORTH.2, 0).cond(), timeout: 30, resend: 10 }])
+    super::escape_plan(w, cell_out())
 }
 
 /// Lady Keli within 10 tiles of the cell door (the door's own check), as far as we see npcs
@@ -346,6 +346,14 @@ fn gather(w: &World, has: &dyn Fn(u16) -> bool, n: &dyn Fn(u16) -> u32) -> Do {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// the cell door from off its stand tile: there first (cell_out's `at`, r 1)
+    #[test]
+    fn escape_walks_to_each_stand_tile() {
+        let tiles = super::super::box_tiles(&[(0, AT_ALIDOOR.0 - 6, AT_ALIDOOR.0 + 6, AT_ALIDOOR.1 - 6, AT_ALIDOOR.1 + 6)]);
+        let esc = |w: &World| in_cell(w).then(cell_out);
+        super::super::check_escape_stands(&tiles, &|x, z, l| { let mut w = inv(&[]); w.me.pos = Some((x, z, l)); w }, &esc, &escape_actions);
+    }
 
     fn inv(items: &[(u16, u32)]) -> World {
         let mut w = World::default();

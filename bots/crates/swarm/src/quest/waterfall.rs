@@ -183,19 +183,10 @@ pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
             ]);
         }
     }
-    Some(match escape(w)? {
-        // web-walk to the steps' spot first, as the quest runner's Do::Locs does (go): the bare op left the server's own
-        // pathing to cross the dungeon, and it can't open door 1516 on the way to Baxtorian's door: Ula Steel, "I can't
-        // reach that!" from 2568,9891 (2026-11-20)
-        Do::Locs { at, r, steps } => {
-            let (l, x, z) = pos(w);
-            let mut v = vec![];
-            if l != at.0 || (x - at.1).abs().max((z - at.2).abs()) > r { v.push(Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))); }
-            v.extend(steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }));
-            v
-        }
-        _ => return None,
-    })
+    // web-walk to the steps' spot first (super::escape_plan): the bare op left the server's own pathing to cross the
+    // dungeon, and it can't open door 1516 on the way to Baxtorian's door: Ula Steel, "I can't reach that!" from
+    // 2568,9891 (2026-11-20)
+    super::escape_plan(w, escape(w)?)
 }
 
 fn swim_off() -> Do {
@@ -413,6 +404,14 @@ fn dungeon(w: &World) -> Do {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// every way out from off its stand tile walks there before the op (no key: the key branches are their own)
+    #[test]
+    fn escape_walks_to_each_stand_tile() {
+        let tiles = super::super::box_tiles(&[(0, 2500, 2620, 3455, 3480), (0, 2540, 2620, 9860, 9920)]);
+        let n = super::super::check_escape_stands(&tiles, &|x, z, l| at(x, z, l, &[]), &escape, &escape_actions);
+        assert!(n > 0, "no off-tile escape checked");
+    }
 
     fn at(x: i32, z: i32, level: u8, items: &[(u16, u32)]) -> World {
         let mut w = World::default();

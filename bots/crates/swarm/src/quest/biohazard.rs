@@ -358,22 +358,22 @@ pub fn missing(w: &World) -> Option<String> {
 /// For quest::role: a Steel on another quest still in the HQ, its yard or Varrock's east pocket leaves first (West
 /// Ardougne's street is Plague City's escape)
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
-    use crate::exec::{Action, Cond};
     if !in_pocket(w) { return None; }
-    Some(match out_of_varrock(w).or_else(|| out_of_hq(w))? {
-        Do::OpLocLand { loc, op, x, z, land, .. } => vec![Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 }],
-        Do::OpLocChoose { loc, op, x, z, land, .. } => vec![
-            Action::OpLoc { op, id: loc, x, z, until: Cond::Any(vec![Cond::ChatOpen, Cond::Near(land.0, land.1, 0)]), timeout: 30, resend: 10 },
-            Action::Dialog { choices: vec![], until: Cond::Near(land.0, land.1, 0), timeout: 30 },
-        ],
-        Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
-        _ => return None,
-    })
+    super::escape_plan(w, out_of_varrock(w).or_else(|| out_of_hq(w))?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// every way out from off its stand tile walks there before the op (the HQ doors, Varrock's east gate)
+    #[test]
+    fn escape_walks_to_each_stand_tile() {
+        let tiles = super::super::box_tiles(&[(0, 2535, 2560, 3315, 3340), (1, 2535, 2560, 3315, 3335), (0, 3260, 3290, 3372, 3410)]);
+        let esc = |w: &World| if in_pocket(w) { out_of_varrock(w).or_else(|| out_of_hq(w)) } else { None };
+        let n = super::super::check_escape_stands(&tiles, &|x, z, l| at(x, z, l, &[]), &esc, &escape_actions);
+        assert!(n > 0, "no off-tile escape checked");
+    }
 
     fn at(x: i32, z: i32, l: u8, items: &[(u16, u32)]) -> World {
         let mut w = World::default();
@@ -530,7 +530,7 @@ mod tests {
     fn escapes() {
         assert!(escape_actions(&at(2600, 3320, 0, &[])).is_none());
         assert!(escape_actions(&at(2540, 3300, 0, &[])).is_none(), "the street is Plague City's escape");
-        assert!(escape_actions(&at(3270, 3390, 0, &[])).is_some_and(|v| v.len() == 2));
+        assert!(escape_actions(&at(3270, 3390, 0, &[])).is_some_and(|v| v.len() == 3), "to the gate, the op, its chat");
         assert!(escape_actions(&at(2552, 3325, 1, &[])).is_some());
         assert!(escape_actions(&at(2545, 3330, 0, &[])).is_some());
     }

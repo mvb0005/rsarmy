@@ -200,26 +200,11 @@ pub fn escape(w: &World) -> Option<Do> {
     None
 }
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
-    use crate::exec::Action;
-    Some(match escape(w)? {
-        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
-        Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
-        // the shed door from inside with its key
-        Do::UseOnLocAt { obj, loc, x, z, done, .. } => vec![Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 }],
-        // the front door from inside: from its own tile, then one op, done outside. Not from the porch: door 1530
-        // (2902,3468) shuts it off from the rooms, so the server can't reach the front door ("I can't reach that!"):
-        // Zed Steel, porch 2901,3467, "op1 loc 2861 at 2901,3473: timed out" ×19 and two relogs, 2026-11-22. Web
-        // walking routes the porch to the door tile through 1530.
-        Do::OpLocLand { loc, op, x, z, at, land } => {
-            let mut v = Vec::new();
-            if w.pos().is_none_or(|p| p.2 != at.0) || w.dist(at.1, at.2) > 0 {
-                v.push(Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, 0)));
-            }
-            v.push(Action::OpLoc { op, id: loc, x, z, until: crate::exec::Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 });
-            v
-        }
-        _ => return None,
-    })
+    // the front door from inside: from its own tile, then one op, done outside. Not from the porch: door 1530
+    // (2902,3468) shuts it off from the rooms, so the server can't reach the front door ("I can't reach that!"):
+    // Zed Steel, porch 2901,3467, "op1 loc 2861 at 2901,3473: timed out" x19 and two relogs, 2026-11-22. Web
+    // walking routes the porch to the door tile through 1530 (super::escape_plan walks to each step's stand tile).
+    super::escape_plan(w, escape(w)?)
 }
 
 /// Stages (quests.json): 0 not started, 1 started, 2 found the magnet, 3 back door unlocked (varp 3, or 5 once the diary
@@ -333,6 +318,13 @@ fn step(stage: usize, w: &World) -> Do {
 mod tests {
     use super::*;
 
+    /// every way out from off its stand tile walks there before the op (the porch, Zed Steel 2026-11-22)
+    #[test]
+    fn escape_walks_to_each_stand_tile() {
+        let n = super::super::check_escape_stands(&super::super::box_tiles(&[(0, 2890, 2945, 3450, 3485)]), &|x, z, l| at(x, z, l), &escape, &escape_actions);
+        assert!(n > 0, "no off-tile escape checked");
+    }
+
     fn at(x: i32, z: i32, l: u8) -> World {
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
@@ -353,9 +345,9 @@ mod tests {
         assert!(matches!(escape_actions(&at(2901, 3467, 0)).as_deref(), Some([Action::Travel(_), Action::OpLoc { id: FRONT_DOOR, .. }])));
         assert!(matches!(escape_actions(&at(IN_FRONT.0, IN_FRONT.1, 0)).as_deref(), Some([Action::OpLoc { id: FRONT_DOOR, .. }])), "on the door tile: just the op");
         let mut w = at(2935, 3460, 0);
-        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::OpLoc { id: SHED_DOOR, op: 1, .. }])), "shed, no key");
+        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::Travel(_), Action::OpLoc { id: SHED_DOOR, op: 1, .. }])), "shed, no key: to the door first");
         w.inv.slots[0] = Some((SHEDKEY, 1));
-        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::UseOnLoc { id: SHED_DOOR, obj: SHEDKEY, .. }])), "shed, the key");
+        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::Travel(_), Action::UseOnLoc { id: SHED_DOOR, obj: SHEDKEY, .. }])), "shed, the key");
         // outside the property: nothing (the boy's spot, just north of the garden's upper lane)
         assert!(escape_actions(&at(AT_BOY.1, AT_BOY.2, 0)).is_none() && escape_actions(&at(2920, 3468, 0)).is_none());
     }

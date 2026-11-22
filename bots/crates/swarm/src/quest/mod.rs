@@ -781,6 +781,53 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     act(run, w, rt, &q.title, d)
 }
 
+/// A pocket's way out (a `Do` from a quest's own `escape`/`leave`) as executor actions, for quest::role to run whatever
+/// quest the bot is on. The one conversion every per-quest `escape_actions` uses: web-walk to the step's stand tile
+/// `at` first (unless already within `r`), then the op. Dropping `at` and sending the bare op left the server to path
+/// to the loc, and it can't from the wrong side of another door: Zed Steel on the Witch's House porch, "I can't reach
+/// that!" and "op1 loc 2861 timed out" ×19 with two relogs (2026-11-22); Ula Steel at Baxtorian's door (2026-11-20).
+/// None for a `Do` that isn't a loc/travel step (the caller's quest escape has no such way out).
+pub fn escape_plan(w: &World, d: Do) -> Option<Vec<Action>> {
+    use crate::webwalk::render::Goal;
+    let to = |at: (u8, i32, i32), r: i32| -> Vec<Action> {
+        let there = w.pos().is_some_and(|p| p.2 == at.0) && w.dist(at.1, at.2) <= r;
+        if there { vec![] } else { vec![Action::Travel(Goal::near(at.0, at.1, at.2, r))] }
+    };
+    let mut v;
+    match d {
+        Do::Travel { at, r } => return Some(vec![Action::Travel(Goal::near(at.0, at.1, at.2, r))]),
+        Do::OpLocLand { loc, op, x, z, at, land } => {
+            v = to(at, 0);
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 });
+        }
+        Do::OpLocChoose { loc, op, x, z, at, choices, land } => {
+            v = to(at, 0);
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Any(vec![Cond::ChatOpen, Cond::Near(land.0, land.1, 0)]), timeout: 30, resend: 10 });
+            v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Near(land.0, land.1, 0), timeout: 60 });
+        }
+        // `at` is the loc's own tile here: its reach from the map data (as go_loc), else the bare op
+        Do::OpLocOnce { loc, op, at, timeout } => {
+            v = vec![];
+            if let (Some(g), Some((px, pz, pl))) = (crate::webwalk::graph(), w.pos()) {
+                if let Some(goal) = g.loc_goal(loc, at.0, at.1, at.2) {
+                    if !goal.reached(g, pl, px, pz) { v.push(Action::Travel(goal)); }
+                }
+            }
+            v.push(Action::OpLocOnce { op, id: loc, x: at.1, z: at.2, timeout });
+        }
+        Do::UseOnLocAt { obj, loc, x, z, at, r, done } => {
+            v = to(at, r);
+            v.push(Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 });
+        }
+        Do::Locs { at, r, steps } => {
+            v = to(at, r);
+            v.extend(steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }));
+        }
+        _ => return None,
+    }
+    Some(v)
+}
+
 /// One step's actions (the second half of `plan`, after the stage and the bank-first rule): also used directly by
 /// quest::role for chores outside a quest (earning the Karamja fare). `title` names the quest in Stuck reasons.
 pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d: Do) -> Plan {
@@ -1557,9 +1604,72 @@ pub fn tele(at: (u8, i32, i32), r: i32) -> Action {
     Action::Cheat { cmd: format!("tele {level},{},{},{},{}", x >> 6, z >> 6, x & 63, z & 63), until: Cond::All(vec![Cond::Level(level), Cond::Near(x, z, r)]), timeout: 15 }
 }
 
+/// For each quest's escape test: every tile of `tiles` where `esc` (the quest's own way-out `Do`) is a stand-tile step
+/// (OpLocLand, OpLocChoose, Locs, UseOnLocAt) from off its `at` must get, from `actions` (the quest's
+/// `escape_actions`), a walk to `at` before the op; on `at` the op alone. Returns how many off-tile cases it checked.
+/// every tile of the boxes (level, x0, x1, z0, z1), for `check_escape_stands`
+#[cfg(test)]
+pub(crate) fn box_tiles(boxes: &[(u8, i32, i32, i32, i32)]) -> Vec<(i32, i32, u8)> {
+    boxes.iter().flat_map(|&(l, x0, x1, z0, z1)| (x0..=x1).flat_map(move |x| (z0..=z1).map(move |z| (x, z, l)))).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn check_escape_stands(tiles: &[(i32, i32, u8)], world: &dyn Fn(i32, i32, u8) -> World,
+    esc: &dyn Fn(&World) -> Option<Do>, actions: &dyn Fn(&World) -> Option<Vec<Action>>) -> usize {
+    use crate::webwalk::render::Goal;
+    let mut off = 0;
+    for &(x, z, l) in tiles {
+        let w = world(x, z, l);
+        let Some(d) = esc(&w) else { continue };
+        let (at, r) = match d {
+            Do::OpLocLand { at, .. } | Do::OpLocChoose { at, .. } => (at, 0),
+            Do::Locs { at, r, .. } | Do::UseOnLocAt { at, r, .. } => (at, r),
+            _ => continue,
+        };
+        let v = actions(&w).unwrap_or_else(|| panic!("({x},{z},{l}): {d:?} but no escape actions"));
+        let there = l == at.0 && (x - at.1).abs().max((z - at.2).abs()) <= r;
+        let op = v.iter().position(|a| matches!(a, Action::OpLoc { .. } | Action::UseOnLoc { .. })).unwrap_or_else(|| panic!("({x},{z},{l}): no op in {v:?}"));
+        if there {
+            assert_eq!(op, 0, "({x},{z},{l}) on the stand tile {at:?}: the op alone, got {v:?}");
+        } else {
+            off += 1;
+            let walk = v[..op].iter().any(|a| match a {
+                Action::Travel(Goal::Near { level, x, z, r: gr }) => (*level, *x, *z) == at && *gr <= r,
+                Action::WalkTo(wx, wz) => (*wx, *wz) == (at.1, at.2),
+                _ => false,
+            });
+            assert!(walk, "({x},{z},{l}): {d:?} from off its stand tile {at:?} must walk there first, got {v:?}");
+        }
+    }
+    off
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pos(x: i32, z: i32, l: u8) -> World { let mut w = World::default(); w.me.pos = Some((x, z, l)); w }
+
+    #[test]
+    fn escape_plan_walks_to_the_stand_tile_first() {
+        use crate::webwalk::render::Goal;
+        let land = || Do::OpLocLand { loc: 2861, op: 1, x: 2901, z: 3473, at: (0, 2901, 3472), land: (2901, 3474) };
+        // the porch (Zed Steel): to the door's tile, then the op
+        assert!(matches!(escape_plan(&pos(2901, 3467, 0), land()).as_deref(),
+            Some([Action::Travel(Goal::Near { level: 0, x: 2901, z: 3472, r: 0 }), Action::OpLoc { id: 2861, .. }])));
+        // on it: the op alone; on another level at the same x,z: the walk too
+        assert!(matches!(escape_plan(&pos(2901, 3472, 0), land()).as_deref(), Some([Action::OpLoc { id: 2861, .. }])));
+        assert!(matches!(escape_plan(&pos(2901, 3472, 1), land()).as_deref(), Some([Action::Travel(_), Action::OpLoc { .. }])));
+        let choose = Do::OpLocChoose { loc: 1, op: 1, x: 10, z: 10, at: (0, 10, 11), choices: &[], land: (10, 9) };
+        assert!(matches!(escape_plan(&pos(15, 15, 0), choose).as_deref(), Some([Action::Travel(_), Action::OpLoc { .. }, Action::Dialog { .. }])));
+        let locs = || Do::Locs { at: (0, 10, 11), r: 2, steps: &[LocOp { loc: 1, x: 10, z: 10, op: 1, done: Done::Near(10, 9, 0) }] };
+        assert!(matches!(escape_plan(&pos(10, 13, 0), locs()).as_deref(), Some([Action::OpLoc { .. }])), "within r");
+        assert!(matches!(escape_plan(&pos(10, 14, 0), locs()).as_deref(), Some([Action::Travel(_), Action::OpLoc { .. }])));
+        let use_on = Do::UseOnLocAt { obj: 5, loc: 1, x: 10, z: 10, at: (0, 10, 11), r: 0, done: Done::Has(6) };
+        assert!(matches!(escape_plan(&pos(12, 11, 0), use_on).as_deref(), Some([Action::Travel(_), Action::UseOnLoc { .. }])));
+        assert!(matches!(escape_plan(&pos(12, 11, 0), Do::Travel { at: (0, 1, 1), r: 2 }).as_deref(), Some([Action::Travel(_)])));
+        assert!(escape_plan(&pos(12, 11, 0), Do::Wait { done: Done::Has(1), timeout: 5 }).is_none());
+    }
 
     fn rjq() -> &'static QData { db().expect("quests.json").quests.get("romeojuliet").unwrap() }
 

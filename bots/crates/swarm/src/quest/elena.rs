@@ -434,19 +434,24 @@ fn leave_building(w: &World) -> Option<Do> {
 
 /// For quest::role: a Steel on another quest still in one of these pockets (a STUCK mid-quest) leaves first
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
-    use crate::exec::{Action, Cond};
     if !in_pocket(w) { return None; }
-    Some(match leave(w)? {
-        Do::OpLocLand { loc, op, x, z, land, .. } => vec![Action::OpLoc { op, id: loc, x, z, until: Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 }],
-        Do::OpLocOnce { loc, op, at, timeout } => vec![Action::OpLocOnce { op, id: loc, x: at.1, z: at.2, timeout }],
-        Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
-        _ => return None,
-    })
+    super::escape_plan(w, leave(w)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// every way out from off its stand tile walks there before the op (the cell gate, the plague house, Bravek's and the
+    /// Rehnisons' doors, the mud pile, the railing)
+    #[test]
+    fn escape_walks_to_each_stand_tile() {
+        let tiles = super::super::box_tiles(&[(0, 2440, 2560, 3255, 3345), (0, 2505, 2580, 9685, 9755), (0, 2525, 2550, 9660, 9682),
+            (0, 2640, 2680, 3480, 3520), (1, 2525, 2535, 3325, 3337)]);
+        let esc = |w: &World| if in_pocket(w) { leave(w) } else { None };
+        let n = super::super::check_escape_stands(&tiles, &|x, z, l| at(x, z, l, &[]), &esc, &escape_actions);
+        assert!(n > 0, "no off-tile escape checked");
+    }
 
     fn at(x: i32, z: i32, l: u8, items: &[(u16, u32)]) -> World {
         let mut w = World::default();

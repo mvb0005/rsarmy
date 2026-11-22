@@ -87,8 +87,9 @@ The engine's reach rules are stricter than "within 1 tile":
   "0 doors" = same room) (2026-11-21).
 - **An escape that drops its stand tile:** a box spanning two rooms (the Witch's House: porch + rooms, inner door 1530)
   turned the exit's `OpLocLand` into a bare `OpLoc`, so the porch op'd the front door through a shut door ("op1 loc
-  2861 … timed out" ×19, two relogs, Zed Steel). `ball::escape_actions` now travels to `at` first; any escape action
-  built from a `Do` must keep its stand tile (2026-11-22).
+  2861 … timed out" ×19, two relogs, Zed Steel). Every `escape_actions` now converts its `Do` with the one
+  `quest::escape_plan` (travel to `at` first, then the op; `check_escape_stands` sweeps each quest's pockets in its
+  tests). Never hand-build escape actions from a `Do` (2026-11-22). `priestperil` still hand-builds bare ops.
 - **Blocking:** the bot can block the npc it needs (Sir Vyvin beside the only cupboard search tile: wait on the
   room's west side). Shared spots need spreading (imp spots: `IMP_SPOTS`, rotated every ~3 min).
 - **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
