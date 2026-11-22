@@ -1859,7 +1859,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
       // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s
       let orphan = match m.job {
-        Job::Fisher => { let s = sh.lock().unwrap(); serving(&s, name).is_none() }
+        // only a fisher holding raw fish is at the fish desk; empty-handed it is paid at the treasury (coin_out), not orphaned (2026-11-21)
+        Job::Fisher => { let s = sh.lock().unwrap(); serving(&s, name).is_none() && raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) > 0 }
         Job::Cook => { let s = sh.lock().unwrap(); s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) }
         _ => false };
       let lim = if orphan { 5 } else { 20 };
