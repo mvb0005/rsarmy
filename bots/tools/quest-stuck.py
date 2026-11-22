@@ -8,24 +8,16 @@ characters, so a triage pass costs a screenful instead of a log grep. The reason
 failure catalog (.claude/skills/quest/failures.md).
 """
 
-# the army runs in swarm pods (scripts/swarm.sh: swarm-0, swarm-rc-0): run this tool in each (or only $SWARM's, e.g.
-# SWARM=swarm-rc), on its state, unless we are a pod; each pod's output under a header
-import os as _os, subprocess as _sp, sys as _sys
-if not _os.environ.get("RSARMY_IN_POD"):
-    _pods = [p for p in _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pods", "-o",
-             "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"], capture_output=True, text=True).stdout.split()
-             if p.startswith("swarm-") and p.endswith("-0") and p == _os.environ.get("SWARM", p[:-2]) + "-0"]
-    if _pods:
-        for _p in _pods:
-            print(f"===== {_p}", flush=True)
-            _sp.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", _p, "-c", "rcarmy", "--", "python3",
-                     "/app/bots/tools/" + _os.path.basename(__file__)] + _sys.argv[1:])
-        _sys.exit(0)
+# runs itself in every swarm pod on that pod's state, streaming this checkout's tools (podrun.py; $SWARM picks one pod)
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import podrun
+podrun.dispatch(__file__)
 
 import argparse, collections, json, re, time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = podrun.state_root()
 ap = argparse.ArgumentParser()
 ap.add_argument("--since", type=float, default=120, help="minutes back (default 120; 0 = all)")
 ap.add_argument("--quest"); ap.add_argument("--bot")

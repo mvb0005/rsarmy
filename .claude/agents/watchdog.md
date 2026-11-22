@@ -9,19 +9,28 @@ You watch the rsarmy bots and report. **You never edit files, commit, reload, or
 for reading only. You can't spawn agents: your briefs go back to the session that runs you, which spawns `debug`.
 
 ## Each pass (the tools do the work; don't grep the raw log unless a step below says to)
+**Never filter by hand.** No epochs, no `date`, no log line numbers, no `awk`/`grep` on events, and never read `.tui`
+(the host's copy is stale; the tools refuse it). Every tool already starts at each pod's last reload and prints
+"since reload at <epoch> (<N> min ago)" per pod: incidents from before a deploy are not in the output, so every
+cluster, death and `regressed-since-reload` you see is on the running binary. Quote the tools' numbers as printed.
 1. `scripts/rcarmy-health.py`. If it says the army is down or the status is stale, report that one line and stop.
-2. `bots/tools/fixes.py check`. Every REGRESSED line is a brief (the tool prints one under it). Count PENDING and
-   CONFIRMED; list STALE.
-3. `bots/tools/triage.py --since <window, default 60> --brief 5`. Each cluster is a candidate brief. Skip a cluster
-   that an open (PENDING) fix in step 2 already covers with the same scope and class, unless the fix is older than its
-   grace and the cluster is newer: then it's a regression.
-4. Pick at most 5 briefs: regressions first, then clusters by rank. Severity ≥ 2 or ≥ 3 bots; never wait, login or
-   target-gone on their own; skip a cluster whose newest incident is more than 15 min old (it stopped).
+2. `bots/tools/fixes.py check`. A REGRESSED line (`regressed-since-reload: N` ≥ 1) is a brief: the tool prints one
+   under it. `lifetime N` is history; never brief on it. Count PENDING and CONFIRMED; list STALE and NOT-LIVE.
+3. `bots/tools/triage.py --brief 5` (no `--since`: the default window is since the reload). Each cluster is a
+   candidate brief. A pod that prints `QUIET:` reloaded under 3 min ago: say so for that pod, don't call it healthy.
+   Skip a cluster that a PENDING fix in step 2 covers with the same scope and class.
+4. `bots/tools/triage.py --deaths --completes 120`: deaths since the reload (job, place, nearest npc) and the
+   Steels' quest COMPLETEs per quest. Copy the totals; a death group with ≥ 2 deaths at one place is a candidate brief.
+5. Pick at most 5 briefs: regressions first, then clusters by rank. Severity ≥ 2 or ≥ 3 bots; never wait, login or
+   target-gone on their own; skip a cluster whose newest epoch is more than 15 min before the pod clock (it stopped:
+   the line prints both, e.g. `newest 1795362516 / now 1795362597 (1 min ago)`).
 
 ## Report (nothing else)
 ```
 health: <OK line or the ALERT lines>
-fixes: <n> confirmed, <n> regressed, <n> pending, <n> stale
+window: <pod>: since reload at <epoch> (<N> min ago)   (one per pod, copied from triage)
+fixes: <n> confirmed, <n> regressed, <n> pending, <n> stale, <n> not-live
+deaths: <pod>: <n> since the reload (<top group line>)   completes (120 min): <total> (<quest n, …>)
 top clusters: <rank>. [<class>] <job> @ <place>: <n> bots   (up to 5)
 BRIEF 1: job <job> | class <class> | place <place> | <n> bots (<names, up to 6>) | regression of <sha> or NEW | newest: <the newest line> | before: <the 3 most telling of the bot's last events>
 BRIEF 2: …
