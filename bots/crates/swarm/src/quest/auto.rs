@@ -43,6 +43,9 @@ struct Q {
 #[derive(Deserialize, Clone)]
 struct T {
     frm: i64,
+    #[serde(default)] to: i64,
+    /// the path checks the progress varp (false: it "opens" from any value, so it's a last resort)
+    #[serde(default = "yes")] qg: bool,
     kind: String,
     #[serde(default)] choices: Vec<String>,
     #[serde(default)] needs: HashMap<String, u32>,
@@ -52,6 +55,8 @@ struct T {
     #[serde(default)] msgs: Vec<String>,
     #[serde(default)] guards: Vec<serde_json::Value>,
 }
+
+fn yes() -> bool { true }
 
 #[derive(Deserialize, Clone)]
 struct Src {
@@ -127,12 +132,15 @@ fn override_cog(_id: &str, stage: usize, w: &World) -> Option<Do> {
     const DROP: [&[u16]; 4] = [&[22], &[20], &[23], &[21]];
     if stage != 1 { return None; }
     let j = super::db().map(|d| super::journal_text(w, d)).unwrap_or_default();
-    if !j.contains("coloured cogs") { return None; } // journal not read yet: the planner reads it first
+    // the journal's interface text may be gone (closed since it was read): then nothing counts as placed yet, the cogs
+    // go blue → white → red → black, and a spindle that's already done says so ("already placed": the spare is dropped
+    // once the journal shows it). Bailing out here let the graph pick the hot black cog first on a fresh account.
     let placed = |c: &str| j.contains(&format!("successfully placed the {c} cog"));
     // holding a cog: onto its spindle, or drop a spare
     for (i, (c, cog, pole, pole_at, _)) in COGS.iter().enumerate() {
         if w.has(*cog) {
-            return Some(if placed(c) { Do::DropAll { objs: DROP[i] } } else { Do::UseOnLoc { obj: *cog, loc: *pole, at: *pole_at } });
+            let spare = placed(c) || (w.recent.iter().rev().take(4).any(|(_, t)| t.contains("already placed a cog")));
+            return Some(if spare { Do::DropAll { objs: DROP[i] } } else { Do::UseOnLoc { obj: *cog, loc: *pole, at: *pole_at } });
         }
     }
     // the refusal and the cooling are mesboxes (interface text, not game messages): look in both
@@ -345,7 +353,9 @@ pub fn step(stage: usize, w: &World) -> Do {
     };
     let mut cands: Vec<(&T, Vec<String>, u32)> = open.iter().map(|t| { let k = reps(t); (*t, missing_x(q, w, &t.needs, &t.used, k), k) }).collect();
     // fewest missing items first; then the shortest dialogue (a longer path is usually a detour)
-    cands.sort_by_key(|(t, m, _)| (m.len(), t.choices.len()));
+    // fewest missing items; a transition that checks the progress varp before one that doesn't; the smallest jump
+    // (a late-stage kill "open" from every value isn't the next step); the shortest dialogue
+    cands.sort_by_key(|(t, m, _)| (m.len(), !t.qg, (t.to - t.frm).max(0), t.choices.len()));
     // two passes: skip steps that keep failing at this stage; if every candidate does, take the first anyway
     for pass in 0..2 {
         for (t, m, k) in &cands {

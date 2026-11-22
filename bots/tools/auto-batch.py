@@ -101,6 +101,7 @@ def summarize(qid, txt, g, done, cut, secs):
         else:
             miss = sorted({o for t in out for o in t['needs'] if not g['items'].get(o)})
             gap = f'no source for {", ".join(miss[:3])}' if miss else 'runtime (see failure)'
+        if g.get('requires') and gap.startswith('runtime'): gap = 'prerequisite quests not done: ' + ', '.join(g['requires'][:4])
         f = fails[-1][:90] if fails else (last_plan[-1].split('→', 1)[-1].strip()[:90] if last_plan else 'no login / no plan')
         blocker = f'{gap}; {f}' + (f' [{cut}]' if cut else '')
     row = f'{reached}/{n - 1} | {"yes" if done else "no"} | {blocker}'

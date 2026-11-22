@@ -559,6 +559,10 @@ def main():
                     setters.append(n)
         else:
             qvar = q['var'].lstrip('%')
+            # setter procs on a plain varp too: Plague City's ~quest_elena_set_progress($stage) is "%elenaquest = $stage"
+            for (k, n), (pp, nodes) in ix.blocks.items():
+                if k == 'proc' and re.search(r'%' + re.escape(qvar) + r'\s*=\s*\$\w+', json.dumps(nodes)):
+                    setters.append(n)
         if not re.fullmatch(r'\w+', qvar): continue
         w = Walker(ix, qvar, c.const, getter, setters)
         # every handler that mentions the varp, or jumps into a label/queue/proc that does (one hop is enough to seed:
@@ -609,7 +613,9 @@ def main():
                 tk = (f, to, kind, subj, tuple(t['choices']), tuple(sorted(t['needs'].items())))
                 if tk in seen: continue
                 seen.add(tk)
-                trans.append(dict(frm=f, to=to, kind=kind, subj=subj, choices=t['choices'], needs=t['needs'], takes=t['takes'],
+                # qg: the path checks the progress varp (a death handler or a generic op that sets the varp whatever it
+                # was "opens" from every value: General Khazard's kill at Fight Arena's stage 0)
+                trans.append(dict(qg=any(g[0] == 'q' for g in t['guards']), frm=f, to=to, kind=kind, subj=subj, choices=t['choices'], needs=t['needs'], takes=t['takes'],
                                   gives=t['gives'], msgs=t['msgs'], guards=[g for g in t['guards'] if g[0] != 'q'], sets=t['sets']))
         # resolve subjects to ids + positions
         def _ent_unused(kind, subj):
@@ -655,7 +661,15 @@ def main():
                     for o2 in ([src['used']] if src.get('used') else []) + list(src.get('needs', {})):
                         if o2 and o2 not in items: items[o2] = srcs(o2)
         objs = {o: ix.name_id['obj'].get(o) for o in items}
-        graph[qid] = dict(var=qvar, done=done_v, stages=stages, trans=trans, items=items, objs=objs)
+        # prerequisites: other quests whose progress varp this quest's handlers check (Holy Grail reads Merlin's
+        # Crystal's, Eadgar's Ruse reads Druidic Ritual's and Troll Stronghold's): a fresh account sees the
+        # "not yet" dialogue branch
+        others = {q2['var'].lstrip('%'): id2 for id2, q2 in qj.items() if id2 != qid and q2['var'].startswith('%')}
+        # the quest's own blocks only: the quest list / journal / cheat scripts read every quest's varp
+        blob = ' '.join(json.dumps(ix.blocks[k][1]) for k in touching
+                        if k[0] != 'if_button' and not re.search(r'/(general|_test|player|interfaces)/', ix.blocks[k][0]))
+        requires = sorted({others[v] for v in re.findall(r'%(\w+)\s*(?:<=|>=|=|!|<|>)', blob) if v in others})
+        graph[qid] = dict(var=qvar, done=done_v, stages=stages, trans=trans, items=items, objs=objs, requires=requires)
         # coverage: a transition is full when its target has an id + a position and every needed obj has a source
         held = lambda t: t['kind'].startswith('opheld')
         full = sum(1 for t in trans if t['id'] is not None and (t['at'] or held(t)) and all(items.get(o) for o in t['needs']))
