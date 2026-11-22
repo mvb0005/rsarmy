@@ -110,7 +110,8 @@ pub const KEEP: [u16; 23] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1
 /// `ten_hp_gatherer_with_two_shrimps_survives_a_triffid_poison`). Two slots of 28.
 pub const GATHER_FOOD: u32 = 2;
 /// food trips at once, fleet-wide (a deploy found ~250 gatherers with none: not all to the cooks' room at once)
-const FOOD_TRIPS_MAX: usize = 24;
+/// (per pod; 24 had a quarter of the 104 woodcutters off their trees, normal-tree xp/h 3.9k vs 7.0k, 2026-11-22)
+const FOOD_TRIPS_MAX: usize = 10;
 /// a trip not done by then is dropped, and that bot tries again this much later
 const FOOD_TRIP_FOR: Duration = Duration::from_secs(600);
 const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
@@ -140,7 +141,7 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if let Some(t) = done { sh.lock().unwrap().event(format!("{name}: food {held}/{GATHER_FOOD} held (a {} s trip to the Rimmington cooks)", t.elapsed().as_secs())); }
     if held >= GATHER_FOOD || w.free_slots() == 0 || !w.pos().is_some_and(|p| p.0 >= 2900 && p.2 == 0) { return None; }
     if FOOD_SKIP.lock().unwrap().get(name).is_some_and(|t| Instant::now() < *t) { return None; }
-    if crate::courier::by_cooks(w, 3) && !crate::courier::shrimp_in_sight(w) {
+    if crate::courier::by_cooks(w, 3) && !crate::courier::shrimp_in_sight(name, w) {
         FOOD_TRIPS.lock().unwrap().remove(name);
         FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_NONE_FOR);
         return None;
@@ -2372,6 +2373,22 @@ mod fletch_tests {
         assert!(food_trip("Late Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "every slot taken");
         assert!(food_trip("Kit Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "beside the cooks: no slot needed");
         { let mut t = FOOD_TRIPS.lock().unwrap(); t.retain(|k, _| !k.starts_with("Far ")); }
+        // a tile whose take timed out (picked again 18 s+ later) is skipped by that bot; the next shrimp tile is taken
+        let mut two = bot(at_cooks, &[]); two.objs.insert((room[0] + 3, room[1] + 3), vec![(crate::courier::SHRIMPS, 1)]);
+        let first = food_trip("Hal Fisher", &two, &rt, &sh);
+        let Some([Action::TakeObj { x, z, .. }]) = first.as_deref() else { panic!("{first:?}") };
+        let t0 = (*x, *z);
+        crate::courier::backdate_pick("Hal Fisher", Duration::from_secs(25));
+        let again = food_trip("Hal Fisher", &two, &rt, &sh);
+        assert!(matches!(again.as_deref(), Some([Action::WalkNear(..)])), "{again:?}");
+        let next = food_trip("Hal Fisher", &two, &rt, &sh);
+        assert!(matches!(next.as_deref(), Some([Action::TakeObj { x, z, .. }]) if (*x, *z) != t0), "{next:?}");
+        // two bots, two piles: one claims the nearest, the other the next
+        let mut piles = bot(at_cooks, &[]); piles.objs.insert((room[0] + 2, room[1] + 2), vec![(crate::courier::SHRIMPS, 1)]);
+        let pa = food_trip("Ann Fisher", &piles, &rt, &sh);
+        let pb = food_trip("Bob Fisher", &piles, &rt, &sh);
+        let tile = |p: &Option<Vec<Action>>| match p.as_deref() { Some([Action::TakeObj { x, z, .. }]) => Some((*x, *z)), _ => None };
+        assert!(tile(&pa).is_some() && tile(&pb).is_some() && tile(&pa) != tile(&pb), "{pa:?} / {pb:?}");
         // at the cooks with no shrimp on the floor: no waiting there (the desk's fishers sell their catch instead)
         let mut bare = bot(at_cooks, &[]); bare.objs.clear();
         assert!(food_trip("Bea Fisher", &bare, &rt, &sh).is_none());

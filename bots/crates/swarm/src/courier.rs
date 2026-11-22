@@ -361,25 +361,53 @@ fn shrimps(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
 }
 
 /// One step of taking a shrimp the cooks dropped in their room (couriers' food, and the gatherers' poison food:
-/// fleet::food_trip): there, else the way there. The stack is one of the 4 nearest by name, so a crowd doesn't race
-/// for one tile.
+/// fleet::food_trip): there, else the way there. Each bot takes a pile no other bot is taking.
 pub fn cooks_shrimp(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    let (room, wait) = cooks()?;
+    let (_, wait) = cooks()?;
     let v = crate::fleet::go(rt, w, wait, &[], 3)?;
     if !v.is_empty() { return Some(v); }
-    let mut tiles: Vec<(i32, i32)> = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
-        .map(|(p, _)| *p).collect();
-    tiles.sort_by_key(|(x, z)| (w.dist(*x, *z), *x, *z));
-    let pick = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % tiles.len().clamp(1, 4);
-    Some(match tiles.get(pick) {
-        Some(&(x, z)) => vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }],
+    // each bot claims its own pile (PICKED: another bot's pick in the last 25 s is theirs), nearest first, so two
+    // don't race for one tile (94 fishers and cooks plus 24 woodcutters timed out on one tile, 2026-11-22)
+    let tiles = shrimp_tiles(name, w);
+    let pick = {
+        let picked = PICKED.lock().unwrap();
+        let theirs = |t: &(i32, i32)| picked.iter().any(|(n, (p, at))| n != name && p == t && at.elapsed() < Duration::from_secs(25));
+        tiles.iter().find(|t| !theirs(t)).copied()
+    };
+    Some(match pick.as_ref() {
+        Some(&(x, z)) => {
+            // the same tile again 18 s or more after the last pick: that take timed out (20 s), so the tile is out of
+            // our reach: skip it 10 min. 2026-11-22: 92 takes timed out on 2969,3209 (the cooks' idle tile by the range)
+            // from 2968,3211, 2 tiles short. A take that works ends in a few seconds.
+            let mut picked = PICKED.lock().unwrap();
+            if let Some((t, at)) = picked.get(name) {
+                if *t == (x, z) && at.elapsed() >= Duration::from_secs(18) && at.elapsed() < Duration::from_secs(120) {
+                    BAD_TILES.lock().unwrap().insert((name.to_string(), (x, z)), Instant::now());
+                    picked.remove(name);
+                    return Some(vec![Action::WalkNear(wait.0, wait.1, 2)]);
+                }
+            }
+            picked.insert(name.to_string(), ((x, z), Instant::now()));
+            vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }]
+        }
         None => vec![Action::WalkNear(wait.0, wait.1, 2)],
     })
 }
-/// a shrimp on the cooks' room floor that we can see
-pub fn shrimp_in_sight(w: &World) -> bool {
-    cooks().is_some_and(|(room, _)| w.objs.iter().any(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS)))
+static PICKED: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant)>>> = LazyLock::new(Default::default);
+static BAD_TILES: LazyLock<Mutex<HashMap<(String, (i32, i32)), Instant>>> = LazyLock::new(Default::default);
+/// the shrimps on the cooks' room floor we can see and haven't failed to take lately, nearest first
+fn shrimp_tiles(name: &str, w: &World) -> Vec<(i32, i32)> {
+    let Some((room, _)) = cooks() else { return vec![] };
+    let bad = BAD_TILES.lock().unwrap();
+    let mut tiles: Vec<(i32, i32)> = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
+        .map(|(p, _)| *p).filter(|p| bad.get(&(name.to_string(), *p)).is_none_or(|t| t.elapsed() > Duration::from_secs(600))).collect();
+    tiles.sort_by_key(|(x, z)| (w.dist(*x, *z), *x, *z));
+    tiles
 }
+#[cfg(test)]
+pub fn backdate_pick(name: &str, by: Duration) { if let Some(p) = PICKED.lock().unwrap().get_mut(name) { p.1 -= by; } }
+/// a shrimp on the cooks' room floor we can take
+pub fn shrimp_in_sight(name: &str, w: &World) -> bool { !shrimp_tiles(name, w).is_empty() }
 /// within `r` tiles of the cooks' waiting tile
 pub fn by_cooks(w: &World, r: i32) -> bool { cooks().is_some_and(|(_, (x, z))| w.dist(x, z) <= r) }
 
