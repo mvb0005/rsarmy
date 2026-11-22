@@ -24,9 +24,7 @@ impl Buf {
     // ---- reads (from pos)
     pub fn remaining(&self) -> usize { self.data.len().saturating_sub(self.pos) }
     pub fn g1(&mut self) -> u8 { let v = self.data[self.pos]; self.pos += 1; v }
-    pub fn g1s(&mut self) -> i8 { self.g1() as i8 }
     pub fn g2(&mut self) -> u16 { let v = u16::from_be_bytes([self.data[self.pos], self.data[self.pos + 1]]); self.pos += 2; v }
-    pub fn g2s(&mut self) -> i16 { self.g2() as i16 }
     pub fn g4(&mut self) -> i32 {
         let v = i32::from_be_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap());
         self.pos += 4;

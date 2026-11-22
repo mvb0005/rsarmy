@@ -1,8 +1,8 @@
 # Kubernetes layout: minikube profile `rsarmy`
 
 **Isolation:** the `minikube` profile/context = the user's MTG site. Don't touch it. Every command uses
-`-p rsarmy` / `--context rsarmy`. After `minikube start -p rsarmy`, restore the user's context with
-`kubectl config use-context minikube`.
+`-p rsarmy` / `--context rsarmy`. The default context is `rsarmy` (user, 2026-11-21); the explicit flag stays
+because starting MTG flips the default back to `minikube`.
 
 ## Cluster
 Start command: **`scripts/up.sh` owns it** (see the ADR "MBP access = minikube `--ports` bound to 127.0.0.1 + the
@@ -10,7 +10,7 @@ Tailscale IP"). As of 2026-11-14 it runs:
 ```
 minikube start -p rsarmy --driver=docker --container-runtime=docker --cpus=10 --memory=24g --disk-size=60g \
   --ports=127.0.0.1:8888:30888,127.0.0.1:43594:30594,127.0.0.1:8899:30899,100.123.76.47:8888:30888,...
-kubectl config use-context minikube                 # up.sh restores the previous context in an EXIT trap
+kubectl config use-context rsarmy                   # the default (2026-11-21); up.sh restores the previous context in an EXIT trap
 ```
 - **Resource budget:** the host has 16 cores / 62 GB, shared with MTG minikube (16 GB cap), the `atm10`
   Minecraft container (~12 GB), and immich. 10 CPU / 24 GB is the starting point. Revisit it after phase-1 benchmarks.

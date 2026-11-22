@@ -349,6 +349,60 @@ mod tests {
     }
 
     #[test]
+    fn stage_three_diary_key_shed_fight() {
+        let npc = |ntype: u16, x: i32, z: i32| rs_proto::npc::Npc { nid: 2, ntype, x, z, anim: 0xffff, anim_n: 0, face: 0xffff };
+        // a carried weapon is wielded first
+        let mut w = at(2928, 3456, 0);
+        w.worn.slots = vec![None; 14];
+        w.inv.slots[0] = Some((1333, 1));
+        assert!(matches!(step(3, &w), Do::Wear { obj: 1333 }));
+        // in the house, diary unread: take it upstairs, then read it
+        let mut w = at(2904, 3471, 0);
+        assert!(matches!(step(3, &w), Do::TakeAt { obj: DIARY, .. }));
+        w.inv.slots[0] = Some((DIARY, 1));
+        assert!(matches!(step(3, &w), Do::OpHeld { obj: DIARY, .. }));
+        // diary read: out the back door from the porch
+        w.texts.insert(1, "12th of Pentember".into());
+        w.me.pos = Some((PORCH.1, PORCH.2, 0));
+        assert!(matches!(step(3, &w), Do::OpLocLand { loc: BACK_DOOR, .. }));
+        // garden without the shed key: to the fountain, then search it
+        let w = at(2910, 3469, 0);
+        assert!(matches!(step(3, &w), Do::OpLoc { loc: FOUNTAIN, op: 2, .. }));
+        // at the shed door with the key, the witch far: unlock it
+        let mut w = at(OUT_SHED.1, OUT_SHED.2, 0);
+        w.inv.slots[0] = Some((SHEDKEY, 1));
+        w.npcs.list.push(npc(WITCH, 2905, 3463));
+        assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, .. }));
+        // in the shed: fight whichever form is up; none up: reach for the ball (calls the glob)
+        let mut w = at(2935, 3463, 0);
+        assert!(matches!(step(3, &w), Do::TakeAt { obj: BALL, .. }));
+        w.npcs.list.push(npc(SHAPES[2], 2935, 3462));
+        assert!(matches!(step(3, &w), Do::Clear { npc: 899, .. }));
+    }
+
+    #[test]
+    fn stage_four_ball_home() {
+        // in the shed without the ball: take it; with it: out the shed door
+        let mut w = at(2935, 3461, 0);
+        assert!(matches!(step(4, &w), Do::TakeAt { obj: BALL, .. }));
+        w.inv.slots[0] = Some((BALL, 1));
+        assert!(matches!(step(4, &w), Do::Locs { .. }));
+        // at the back door with the ball: in; in the house: out the front; outside: the boy
+        let mut w = at(OUT_BACK.0, OUT_BACK.1, 0);
+        w.inv.slots[0] = Some((BALL, 1));
+        assert!(matches!(step(4, &w), Do::OpLocLand { loc: BACK_DOOR, .. }));
+        w.me.pos = Some((2904, 3471, 0));
+        assert!(matches!(step(4, &w), Do::OpLocLand { loc: FRONT_DOOR, land: (2900, 3473), .. }));
+        w.me.pos = Some((2900, 3473, 0));
+        assert!(matches!(step(4, &w), Do::Talk { npc: BOY, .. }));
+        // caught by the witch (ball taken, teleported out): back in for another
+        w.inv.slots[0] = None;
+        w.inv.slots[1] = Some((DOORKEY, 1));
+        assert!(matches!(step(4, &w), Do::OpLocLand { loc: FRONT_DOOR, .. }));
+        assert!(matches!(step(5, &w), Do::Done));
+    }
+
+    #[test]
     fn spec_is_registered() {
         assert!(super::super::quest("ball").is_some());
         assert!(super::super::role::ORDER.contains(&"ball"));

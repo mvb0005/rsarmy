@@ -31,7 +31,7 @@ DIR = os.path.join(ROOT, ".tui", "metrics")
 DB = os.path.join(DIR, "metrics.db")
 
 KINDS = [  # (kind, regex on the message) — first match wins
-    ("death", r"DIED"), ("job", r"job →|→ (Woodcutter|Fisher|Digger|Miner|BankFerry|Runner|Quester|Gatherer)"),
+    ("death", r"DIED"), ("job", r"job →|→ (Woodcutter|Fisher|Digger|Miner|BankFerry|Runner)"),
     ("relog", r"relog"), ("retire", r"retir"), ("stuck", r"stuck|stranded"), ("kit", r"desk:|kit"),
     ("quest", r"quest stage|Doric"), ("control", r"^control:"), ("trade", r"trade"), ("talisman", r"talisman"),
     ("event_npc", r"random event|event npc"), ("reload", r"hot reload|army up"), ("retool", r"retool|buy"),

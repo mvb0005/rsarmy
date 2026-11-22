@@ -52,7 +52,7 @@ pub const HUB: (i32, i32) = (3270, 3167);
 /// the booth beside it (pack/loc.pack 2213 bankbooth, m51_49.jm2)
 pub const BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 3268, 3167);
 pub fn desk() -> DeskSpec {
-    DeskSpec { name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
+    DeskSpec { level: 0, name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
 }
 /// an order not refreshed for this long is dropped (its orderer went questing, logged out, or got the item elsewhere)
 /// (30 min: a Steel orders during a 5-minute rest between quests and collects at a later one; 2 min dropped every order
@@ -155,7 +155,7 @@ pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains_key(name) 
 /// the delivery desk: wherever the Buyer stands
 fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..desk() } }
 /// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
-fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
+pub(crate) fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
 
 /// The orderer's think (session loop, every Steel): keep its order on the book (placed in combat mode; a questing Steel
 /// only keeps one it has), take a delivery, and wield the scimitar.
@@ -167,7 +167,16 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let att = level(w, 0);
     // wield a ladder scimitar we carry that beats what we wear (a delivery, or one a quest banked and gave back)
     let worn = w.worn.slots.iter().flatten().filter_map(|(o, _)| weapon_rank(*o)).min();
-    if !trading && !exec.in_dialog() {
+    // a questing Steel wielding a weapon off the ladder wields it for the quest (Silverlight for Delrith): leave it. The
+    // ladder doesn't rank Silverlight, so "beats what we wear" swapped the scimitar straight back and the quest planned
+    // its Wear again: "loop: Wear 2402 planned 13 times" for Ada, Wyn, Zed, Ivo (2026-11-19). Right hand = worn slot 3.
+    let quest_weapon = questing && crate::quest::role::current(name) == Some("demon")
+        && w.worn.slots.get(3).copied().flatten().is_some_and(|(o, _)| weapon_rank(o).is_none());
+    // Waterfall takes weapons off for Glarial's tomb and Baxtorian's dungeon: re-wielding the best scimitar undid the
+    // quest's Unwield ("loop: Unwield 1329 planned 13 times", Sol Steel, who then died in the dungeon, 2026-11-19)
+    // only while the quest's step is that Unwield: after the tomb the scimitar comes back on for the fire giants
+    let quest_weapon = quest_weapon || (questing && crate::quest::role::unwielding(name, w));
+    if !trading && !exec.in_dialog() && !quest_weapon {
         if let Some((o, slot)) = LADDER.iter().rev().filter(|x| x.att <= att).find_map(|x| w.inv.first_slot(x.obj).map(|sl| (x.obj, sl))) {
             if worn.is_none_or(|r| weapon_rank(o).is_some_and(|ro| ro < r)) && WIELD.lock().unwrap().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
                 out.wield_slot(o, slot); WIELD.lock().unwrap().insert(name.to_string(), Instant::now());
@@ -425,6 +434,9 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     let now = Instant::now();
     let me = w.pos()?;
     let live: HashMap<String, (i32, i32, u8)> = { let s = sh.lock().unwrap(); s.live.iter().filter(|(_, l)| l.online).filter_map(|(n, l)| l.pos.map(|p| (n.clone(), p))).collect() };
+    // read under Shared BEFORE taking BOOK: Shared then BOOK is the order (status() runs under Shared). Locking Shared with BOOK held
+    // deadlocked the whole army against the status writer (all 4 workers parked, rcarmy.json stale 15 min, 2026-11-19 16:33)
+    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(&m.name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
     let mut b = BOOK.lock().unwrap();
     b.skip.retain(|_, t| now < *t);
     // the current one: still wanted, still ours to give, not overdue
@@ -437,7 +449,6 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
         }
     }
     // the last trip to them failed as unsafe (Live.last_error, set by the session on an exec failure): skip them a while
-    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(&m.name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
     if let (Some(d), Some((fails, true))) = (b.deliver.clone(), unsafe_now) {
         if b.unsafe_seen != fails {
             b.unsafe_seen = fails;
@@ -486,6 +497,15 @@ pub fn status(s: &Shared) -> serde_json::Value {
 mod tests {
     use super::*;
     #[test]
+    fn lock_probe_sees_a_held_book() {
+        let mut v = vec![]; lock_probe(&mut v);
+        assert!(v.iter().any(|(n, h)| n.ends_with("::BOOK") && !h), "free: not held");
+        let _g = BOOK.lock().unwrap();
+        let mut v = vec![]; lock_probe(&mut v);
+        assert!(v.iter().any(|(n, h)| *n == "swarm::supply::BOOK" && *h), "held: {v:?}");
+    }
+
+    #[test]
     fn ladder_picks_the_best_wieldable_upgrade() {
         let r = |o: u16| weapon_rank(o);
         // fresh (bronze sword): Attack 1 → iron scimitar; Attack 5 → steel; Attack 20 → mithril
@@ -508,4 +528,11 @@ mod tests {
         // every ladder ware is a duel weapon (duel.rs wields it)
         assert!(LADDER.iter().all(|x| r(x.obj).is_some()));
     }
+}
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, BOOK);
+    crate::held!(v, HOLDING);
 }

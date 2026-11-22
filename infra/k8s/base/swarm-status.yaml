@@ -1,0 +1,23 @@
+# Each army pod's status over HTTP (rcarmy: GET /status on :9300). The spectate feed in swarm-0 merges them (the
+# control file's "feed_sources"), so the RC pod's crafter stats reach the dashboard. Separate objects: adding them
+# needs no pod restart.
+apiVersion: v1
+kind: Service
+metadata: {name: swarm-status}
+spec:
+  selector: {app: swarm}
+  ports: [{name: status, port: 9300}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: swarm-rc-status}
+spec:
+  selector: {app: swarm-rc}
+  ports: [{name: status, port: 9300}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: swarm-wood-status}
+spec:
+  selector: {app: swarm-wood}
+  ports: [{name: status, port: 9300}]

@@ -26,8 +26,6 @@ pub const ALMERA: u16 = 304;
 pub const HUDON: u16 = 305;
 pub const GOLRIE: u16 = 306;
 pub const AT_ALMERA: (u8, i32, i32) = (0, 2522, 3498);
-pub const AT_HUDON: (u8, i32, i32) = (0, 2511, 3484);
-pub const AT_GOLRIE: (u8, i32, i32) = (0, 2515, 9581);
 // objs (pack/obj.pack)
 pub const BOOK: u16 = 292;
 pub const GOLRIE_KEY: u16 = 293;
@@ -72,6 +70,7 @@ const BAX_CRATE: u16 = 1999;
 const AT_BAX_CRATE: (u8, i32, i32) = (0, 2589, 9888);
 const KEY_DOOR: u16 = 2002;
 const AT_SOUTH_DOOR: (i32, i32) = (2568, 9893);
+const AT_RAISED_DOOR: (i32, i32) = (2604, 9900);
 const AT_PUZZLE_DOOR: (i32, i32) = (2566, 9901);
 const PILLAR: u16 = 2004;
 const STATUE: u16 = 2006;
@@ -109,8 +108,12 @@ pub fn on_ledge(w: &World) -> bool { within(w, 0, 2508, 2514, 3460, 3464) }
 /// the waterfall dungeon (Baxtorian's home), puzzle and raised rooms included
 pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9850, 9925) }
 pub fn in_puzzle_room(w: &World) -> bool { within(w, 0, 2558, 2573, 9902, 9918) }
-pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9902, 9918) }
+/// from z 9901: the door (2604,9900) is a wall on its tile's north edge, and the key's teleport lands on 2604,9901
+/// (^waterfall_raised_room_door_coord = 0_40_154_44_45). From 9902 the Steels on the landing tile read as "dungeon",
+/// went for Baxtorian's door (unreachable from here) and relogged on "op1 loc 2000" timeouts (Cy, Zed, 2026-11-20)
+pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9901, 9918) }
 /// between the two key doors (north of the south door, south of the puzzle door)
+fn on_south_door_tile(w: &World) -> bool { pos(w) == (0, AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1) }
 fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
 /// Golrie's locked room (north of his gate)
 pub fn in_golrie_room(w: &World) -> bool { within(w, 0, 2508, 2522, 9576, 9590) }
@@ -122,9 +125,16 @@ pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2566, 9800, 9852) }
 /// The way out of a waterfall pocket, for a Steel on any other quest (quest::role) or this quest's own steps.
 pub fn escape(w: &World) -> Option<Do> {
     if on_island(w) { return Some(swim_off()); }
-    if at_rock(w) || on_ledge(w) { return Some(slip_off()); }
+    if at_rock(w) { return Some(slip_off()); }
+    if on_ledge(w) { return Some(barrel_off()); }
     if in_golrie_room(w) { return Some(golrie_out()); }
-    if in_dungeon(w) && !in_puzzle_room(w) && !in_raised_room(w) && !between_doors(w) {
+    // the raised (chalice) room is a closed pocket: op1 on its door from inside (not on the door's line, z 9901) teleports
+    // to the puzzle door (baxtorian_door_2, x > 2600 → ^waterfall_original_room_door_coord). Every finished Steel sat here
+    // relogging: "no path from (0, 2602, 9910)" (2026-11-19)
+    if in_raised_room(w) {
+        return Some(Do::Locs { at: (0, AT_RAISED_DOOR.0, AT_RAISED_DOOR.1 + 1), r: 1, steps: &[LocOp { loc: KEY_DOOR, x: AT_RAISED_DOOR.0, z: AT_RAISED_DOOR.1, op: 1, done: Done::Near(AT_PUZZLE_DOOR.0, AT_PUZZLE_DOOR.1, 3) }] });
+    }
+    if in_dungeon(w) && !in_puzzle_room(w) && !in_raised_room(w) && !between_doors(w) && !on_south_door_tile(w) {
         return Some(Do::Locs { at: (0, AT_BAX_DOOR.0, AT_BAX_DOOR.1 + 1), r: 3, steps: &[LocOp { loc: BAX_DOOR, x: AT_BAX_DOOR.0, z: AT_BAX_DOOR.1, op: 1, done: Done::Near(2511, 3463, 2) }] });
     }
     None
@@ -133,8 +143,36 @@ pub fn escape(w: &World) -> Option<Do> {
 /// `escape` as executor actions (quest::role runs it whatever quest the bot is on)
 pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
     use crate::exec::Action;
+    // between the two key doors (the teleport above lands here): the south door is locked on both sides for op1, so the key
+    // opens it (a Steel past stage 5 still carries it; without it, nothing here helps)
+    // the key from the north side only steps ONTO the door tile (open_and_close_door: entering = standing on the door's row,
+    // so from 9894 dest = the door tile) and the wall is gone for 3 ticks; the bot must walk south at once. It used to wait
+    // for Near(2568,9891) with no walk, stood on the tile with the wall back, and "can't reach" Baxtorian's door forever
+    // (z 9893 isn't between_doors, so escape() sent it to the ledge door: 85 incidents, 2026-11-19)
+    if w.has(BAX_KEY) {
+        let (l, x, z) = pos(w);
+        if l == 0 && x == AT_SOUTH_DOOR.0 && z == AT_SOUTH_DOOR.1 {
+            // on the tile with the wall back: the key from here steps through to the north (between the doors)
+            return Some(vec![Action::UseOnLoc { id: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, obj: BAX_KEY, until: Done::Near(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 + 1, 0).cond(), timeout: 20 }]);
+        }
+        if between_doors(w) {
+            return Some(vec![
+                Action::UseOnLoc { id: KEY_DOOR, x: AT_SOUTH_DOOR.0, z: AT_SOUTH_DOOR.1, obj: BAX_KEY, until: Done::Near(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1, 0).cond(), timeout: 30 },
+                Action::WalkTo(AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1 - 2),
+            ]);
+        }
+    }
     Some(match escape(w)? {
-        Do::Locs { steps, .. } => steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }).collect(),
+        // web-walk to the steps' spot first, as the quest runner's Do::Locs does (go): the bare op left the server's own
+        // pathing to cross the dungeon, and it can't open door 1516 on the way to Baxtorian's door: Ula Steel, "I can't
+        // reach that!" from 2568,9891 (2026-11-20)
+        Do::Locs { at, r, steps } => {
+            let (l, x, z) = pos(w);
+            let mut v = vec![];
+            if l != at.0 || (x - at.1).abs().max((z - at.2).abs()) > r { v.push(Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))); }
+            v.extend(steps.iter().map(|s| Action::OpLoc { op: s.op, id: s.loc, x: s.x, z: s.z, until: s.done.cond(), timeout: 30, resend: 10 }));
+            v
+        }
         _ => return None,
     })
 }
@@ -146,6 +184,14 @@ fn swim_off() -> Do {
 fn slip_off() -> Do {
     // op1 on the overhanging tree: "You slip and tumble over the water fall." → FAIL, 8 damage
     Do::Locs { at: (0, 2512, 3466), r: 3, steps: &[LocOp { loc: TREE, x: AT_TREE.0, z: AT_TREE.1, op: 1, done: Done::Near(FAIL.0, FAIL.1, 3) }] }
+}
+/// The ledge (2510-2512,3463, bridged tiles) can't reach the tree: it stands at 2512,3465 behind the blocked row 3464, so
+/// op1 on it timed out forever (12 Steels relogging at 2511,3463, 2026-11-20). The ledge's own way out is the barrel on
+/// it (barrel_waterfall_quest, 2512,3463, map m39_54 "1 16 7" on a bridge tile): "The barrel falls of the ledge." → FAIL
+const BARREL: u16 = 2022;
+const AT_BARREL: (i32, i32) = (2512, 3463);
+fn barrel_off() -> Do {
+    Do::Locs { at: (0, AT_BARREL.0 - 1, AT_BARREL.1), r: 1, steps: &[LocOp { loc: BARREL, x: AT_BARREL.0, z: AT_BARREL.1, op: 1, done: Done::Near(FAIL.0, FAIL.1, 3) }] }
 }
 fn golrie_out() -> Do {
     // from inside the gate's op1 just opens it and walks us out (waterfall_golrie_door, not outside)
@@ -169,7 +215,10 @@ pub fn keep(stage: usize) -> &'static [u16] {
 /// with the pillar runes held, 2026-11-18)
 pub fn keep_for(stage: usize, w: &World) -> &'static [u16] {
     // what the tombstone lets through (waterfall_can_enter_glarials_tomb: no runes, weapons, armour, arrows, wool…)
-    const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY];
+    // + Golrie's key: a stage-5+ bot that lost the amulet/urn and the pebble goes back for a new pebble (Golrie re-issues
+    // it whenever none is held), and without the key on this list the bank-first rule banked it straight after the crate
+    // gave it: Ula Steel searched Golrie's crate ("and find a large key") for 120 min (2026-11-19). Keys aren't refused.
+    const TOMB_KEEP: &[u16] = &[COINS, PEBBLE, AMULET, URN, ROPE, BAX_KEY, GOLRIE_KEY];
     // inside the tomb too: with stage 4's list the take-banked-items-back rule walked qpt2 out of the tomb to fetch its
     // runes from Draynor before it had opened the chest (live)
     if needs_tomb(stage, w) { TOMB_KEEP } else { keep(stage) }
@@ -184,6 +233,14 @@ fn needs_tomb(stage: usize, w: &World) -> bool {
 /// Slayer's Silverlight (a slash weapon) rode along that way and the tombstone answered "But nothing happens." until
 /// Zed and Pip Steel gave up, 6 failures each (2026-11-19). The quests that own those items fetch them back themselves.
 pub fn tomb_entry(stage: usize, w: &World) -> bool { (stage == 3 && !in_tomb(w)) || needs_tomb(stage, w) }
+
+/// The gear stays off from the Unwield to the tombstone: the steps after it (the bank trip for the unwielded scimitar,
+/// the walk to the tombstone) aren't Unwields, so supply's "wield the best scimitar we carry" put it straight back on
+/// before the deposit; the deposit found nothing, the spec unwielded again: Ula Steel, "bank: [DepositAll(1329)]" ×730
+/// at Varrock west bank (2026-11-20). Same condition as `pebble_and_tomb`'s Unwield (pebble held, out of Golrie's room).
+pub fn gear_off(stage: usize, w: &World) -> bool {
+    tomb_entry(stage, w) && !in_tomb(w) && w.has(PEBBLE) && !in_golrie_room(w) && !on_island(w)
+}
 
 /// coins for the trip west and the shopping, from the bank (while not in a pocket)
 fn coins(w: &World) -> Option<Do> {
@@ -308,7 +365,10 @@ fn dungeon(w: &World) -> Do {
             // fetches a new one first (Golrie's floor gives one to anyone not holding it, golrie.rs2; the chest and the
             // coffin re-issue the amulet and urn the same way). This used to return Done: the role logged "waterfall
             // COMPLETE" and marked it done with the quest still yellow (Ula Steel, over and over, 2026-11-19)
-            return pebble_and_tomb(w);
+            // tomb(), not pebble_and_tomb(): inside the tomb that one still says "pebble on the tombstone", so qkm1 climbed
+            // down and straight back up 23 times (live, 2026-11-19). tomb() searches the chest/coffin when in it and goes
+            // through the tombstone (pebble first) when not.
+            return tomb(w);
         }
         return into_waterfall(w);
     }
@@ -342,6 +402,18 @@ mod tests {
     }
 
     #[test]
+    fn stage5_back_for_the_pebble_keeps_golries_key() {
+        // stage 5, no amulet/urn/pebble, at Golrie's crate holding the key it just found: the key must survive the
+        // bank-first rule (Ula Steel searched the crate for 120 min while the key went to the bank each time)
+        let w = at(2548, 9566, 0, &[(COINS, 500), (GOLRIE_KEY, 1)]);
+        assert!(keep_for(5, &w).contains(&GOLRIE_KEY));
+        assert!(matches!(step(5, &w), Do::UseOnLocAt { loc: GOLRIE_GATE, .. }), "key held: on to Golrie's gate, not the crate again");
+        // in the tomb with the new pebble (just climbed down at 2554,9844): the chest, not back up to the tombstone
+        let w = at(2554, 9844, 0, &[(COINS, 500), (PEBBLE, 1)]);
+        assert!(matches!(step(5, &w), Do::OpLocOnce { loc: CHEST_SHUT, .. } | Do::OpLoc { loc: CHEST_OPEN, .. }), "{:?}", step(5, &w));
+    }
+
+    #[test]
     fn tomb_journal_is_stage_four_not_done() {
         // live (qwater2): "...amulet and ashes" matched the complete stage's wrap fragment "ashes" → Done in the tomb
         use crate::quest::{db, norm, stage_of};
@@ -359,6 +431,29 @@ mod tests {
             if let Link::UseOnLoc { obj, at, .. } = l { seen.insert((*obj, at.1, at.2)); }
         }
         assert_eq!(seen.len(), 18);
+    }
+
+    #[test]
+    fn gear_stays_off_to_the_tombstone() {
+        // Ula Steel at Varrock west bank, stage 5, the urn lost: the scimitar unwielded for the bank trip must not go back
+        // on before the deposit (supply re-wielded it: "bank: [DepositAll(1329)]" x730, 2026-11-20)
+        let unarmed = at(3185, 3438, 0, &[(COINS, 3073), (PEBBLE, 1), (GOLRIE_KEY, 1), (1329, 1)]);
+        assert!(gear_off(5, &unarmed), "on the way to the tomb: keep it off");
+        assert!(matches!(step(5, &unarmed), Do::UseOnLocAt { loc: TOMBSTONE, .. }), "the spec's own step isn't an Unwield");
+        let mut run = super::super::Run::new(super::super::quest("waterfall").unwrap());
+        run.stage = Some(5);
+        run.last = Some(step(5, &unarmed));
+        assert!(super::super::role::gear_off(&run, &unarmed), "so the role still says unwielding (supply leaves it off)");
+        run.stage = Some(3);
+        assert!(super::super::role::gear_off(&run, &unarmed), "stage 3 with the pebble too");
+        // not before the pebble (Golrie's dungeon), not inside the tomb, not with the amulet and urn (fire giants next)
+        assert!(!gear_off(3, &at(3185, 3438, 0, &[(COINS, 500)])));
+        assert!(!gear_off(5, &at(2540, 9811, 0, &[(PEBBLE, 1)])));
+        let done = at(3185, 3438, 0, &[(COINS, 500), (PEBBLE, 1), (AMULET, 1), (URN, 1)]);
+        assert!(!gear_off(5, &done));
+        run.stage = Some(5);
+        run.last = Some(step(5, &done));
+        assert!(!super::super::role::gear_off(&run, &done));
     }
 
     #[test]
@@ -449,9 +544,27 @@ mod tests {
 
     #[test]
     fn every_pocket_has_an_exit() {
-        for (x, z) in [(2512, 3481), (2513, 3468), (2511, 3463), (2515, 9580), (2580, 9870)] {
+        for (x, z) in [(2512, 3481), (2513, 3468), (2511, 3463), (2515, 9580), (2580, 9870), (2602, 9910)] {
             assert!(escape(&at(x, z, 0, &[])).is_some(), "{x},{z}");
         }
         assert!(escape(&at(3222, 3218, 0, &[])).is_none());
+        assert!(escape_actions(&at(2566, 9898, 0, &[(BAX_KEY, 1)])).is_some());
+        assert_eq!(escape_actions(&at(2566, 9898, 0, &[(BAX_KEY, 1)])).unwrap().len(), 2);
+        assert_eq!(escape_actions(&at(2568, 9893, 0, &[(BAX_KEY, 1)])).unwrap().len(), 1);
+        assert!(escape_actions(&at(2568, 9893, 0, &[])).is_none());
+    }
+
+    #[test]
+    fn ledge_exits_by_the_barrel_and_the_raised_landing_by_its_door() {
+        // the ledge can't reach the tree (op1 loc 2020 timed out for 12 Steels): the barrel on the ledge
+        let a = escape_actions(&at(2511, 3463, 0, &[])).unwrap();
+        assert!(matches!(a.as_slice(), [crate::exec::Action::OpLoc { id: BARREL, x: 2512, z: 3463, .. }]));
+        // the rock still slips off by the tree
+        assert!(matches!(escape(&at(2513, 3468, 0, &[])), Some(Do::Locs { steps: [LocOp { loc: TREE, .. }], .. })));
+        // the key's teleport lands on 2604,9901: the raised room's door, not Baxtorian's (op1 loc 2000 timed out)
+        let a = escape_actions(&at(2604, 9901, 0, &[])).unwrap();
+        assert!(matches!(a.as_slice(), [crate::exec::Action::OpLoc { id: KEY_DOOR, x: 2604, z: 9900, .. }]));
+        // and a Steel on the quest itself uses the urn on the chalice from there
+        assert!(matches!(dungeon(&at(2604, 9901, 0, &[(URN, 1), (AMULET, 1), (BAX_KEY, 1)])), Do::UseOnLocAt { loc: CHALICE, .. }));
     }
 }

@@ -99,616 +99,132 @@
     3450
    ]
   ],
-  "f_tower_to_wc_draynor_manor": [
+  "f_tower_to_trees_normal": [
    0,
    [
     3105,
     3162
    ],
    [
-    3095,
-    3336
+    3222,
+    3222
    ]
   ],
-  "f_doric_to_wc_draynor_manor": [
+  "f_doric_to_trees_normal": [
    0,
    [
     2951,
     3450
    ],
    [
-    3095,
-    3336
+    3222,
+    3222
    ]
   ],
-  "f_spawn_to_wc_draynor_manor": [
+  "f_spawn_to_trees_normal": [
    0,
    [
     3222,
     3222
    ],
    [
-    3095,
-    3336
+    3222,
+    3222
    ]
   ],
-  "f_wc_draynor_manor_to_spawn": [
+  "f_trees_normal_to_spawn": [
    0,
    [
-    3095,
-    3336
+    3222,
+    3222
    ],
    [
     3222,
     3222
    ]
   ],
-  "f_tower_to_wc_draynor_manor_2": [
+  "f_tower_to_trees_oak": [
    0,
    [
     3105,
     3162
    ],
    [
-    3095,
-    3383
+    3222,
+    3222
    ]
   ],
-  "f_doric_to_wc_draynor_manor_2": [
+  "f_doric_to_trees_oak": [
    0,
    [
     2951,
     3450
    ],
    [
-    3095,
-    3383
+    3222,
+    3222
    ]
   ],
-  "f_spawn_to_wc_draynor_manor_2": [
+  "f_spawn_to_trees_oak": [
    0,
    [
     3222,
     3222
    ],
    [
-    3095,
-    3383
+    3222,
+    3222
    ]
   ],
-  "f_wc_draynor_manor_2_to_spawn": [
+  "f_trees_oak_to_spawn": [
    0,
    [
-    3095,
-    3383
+    3222,
+    3222
    ],
    [
     3222,
     3222
    ]
   ],
-  "f_tower_to_wc_cooks_guild": [
+  "f_tower_to_trees_willow": [
    0,
    [
     3105,
     3162
    ],
    [
-    3142,
-    3400
+    3222,
+    3222
    ]
   ],
-  "f_doric_to_wc_cooks_guild": [
+  "f_doric_to_trees_willow": [
    0,
    [
     2951,
     3450
    ],
    [
-    3142,
-    3400
+    3222,
+    3222
    ]
   ],
-  "f_spawn_to_wc_cooks_guild": [
+  "f_spawn_to_trees_willow": [
    0,
    [
     3222,
     3222
    ],
    [
-    3142,
-    3400
-   ]
-  ],
-  "f_wc_cooks_guild_to_spawn": [
-   0,
-   [
-    3142,
-    3400
-   ],
-   [
     3222,
     3222
    ]
   ],
-  "f_tower_to_wc_varrock": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3276,
-    3449
-   ]
-  ],
-  "f_doric_to_wc_varrock": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3276,
-    3449
-   ]
-  ],
-  "f_spawn_to_wc_varrock": [
+  "f_trees_willow_to_spawn": [
    0,
    [
     3222,
     3222
-   ],
-   [
-    3276,
-    3449
-   ]
-  ],
-  "f_wc_varrock_to_spawn": [
-   0,
-   [
-    3276,
-    3449
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_wc_rimmington": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    2986,
-    3206
-   ]
-  ],
-  "f_doric_to_wc_rimmington": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    2986,
-    3206
-   ]
-  ],
-  "f_spawn_to_wc_rimmington": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    2986,
-    3206
-   ]
-  ],
-  "f_wc_rimmington_to_spawn": [
-   0,
-   [
-    2986,
-    3206
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_wc_draynor_manor_3": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3048,
-    3320
-   ]
-  ],
-  "f_doric_to_wc_draynor_manor_3": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3048,
-    3320
-   ]
-  ],
-  "f_spawn_to_wc_draynor_manor_3": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3048,
-    3320
-   ]
-  ],
-  "f_wc_draynor_manor_3_to_spawn": [
-   0,
-   [
-    3048,
-    3320
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_wc_market": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3044,
-    3273
-   ]
-  ],
-  "f_doric_to_wc_market": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3044,
-    3273
-   ]
-  ],
-  "f_spawn_to_wc_market": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3044,
-    3273
-   ]
-  ],
-  "f_wc_market_to_spawn": [
-   0,
-   [
-    3044,
-    3273
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_wc_varrock_2": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3212,
-    3448
-   ]
-  ],
-  "f_doric_to_wc_varrock_2": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3212,
-    3448
-   ]
-  ],
-  "f_spawn_to_wc_varrock_2": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3212,
-    3448
-   ]
-  ],
-  "f_wc_varrock_2_to_spawn": [
-   0,
-   [
-    3212,
-    3448
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_oak_dig_site": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3307,
-    3432
-   ]
-  ],
-  "f_doric_to_oak_dig_site": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3307,
-    3432
-   ]
-  ],
-  "f_spawn_to_oak_dig_site": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3307,
-    3432
-   ]
-  ],
-  "f_oak_dig_site_to_spawn": [
-   0,
-   [
-    3307,
-    3432
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_oak_rimmington": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    2982,
-    3204
-   ]
-  ],
-  "f_doric_to_oak_rimmington": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    2982,
-    3204
-   ]
-  ],
-  "f_spawn_to_oak_rimmington": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    2982,
-    3204
-   ]
-  ],
-  "f_oak_rimmington_to_spawn": [
-   0,
-   [
-    2982,
-    3204
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_oak_varrock": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3176,
-    3467
-   ]
-  ],
-  "f_doric_to_oak_varrock": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3176,
-    3467
-   ]
-  ],
-  "f_spawn_to_oak_varrock": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3176,
-    3467
-   ]
-  ],
-  "f_oak_varrock_to_spawn": [
-   0,
-   [
-    3176,
-    3467
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_willow_rimmington": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    2966,
-    3192
-   ]
-  ],
-  "f_doric_to_willow_rimmington": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    2966,
-    3192
-   ]
-  ],
-  "f_spawn_to_willow_rimmington": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    2966,
-    3192
-   ]
-  ],
-  "f_willow_rimmington_to_spawn": [
-   0,
-   [
-    2966,
-    3192
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_willow_market": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3060,
-    3254
-   ]
-  ],
-  "f_doric_to_willow_market": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3060,
-    3254
-   ]
-  ],
-  "f_spawn_to_willow_market": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3060,
-    3254
-   ]
-  ],
-  "f_willow_market_to_spawn": [
-   0,
-   [
-    3060,
-    3254
-   ],
-   [
-    3222,
-    3222
-   ]
-  ],
-  "f_tower_to_willow_draynor_village": [
-   0,
-   [
-    3105,
-    3162
-   ],
-   [
-    3165,
-    3270
-   ]
-  ],
-  "f_doric_to_willow_draynor_village": [
-   0,
-   [
-    2951,
-    3450
-   ],
-   [
-    3165,
-    3270
-   ]
-  ],
-  "f_spawn_to_willow_draynor_village": [
-   0,
-   [
-    3222,
-    3222
-   ],
-   [
-    3165,
-    3270
-   ]
-  ],
-  "f_willow_draynor_village_to_spawn": [
-   0,
-   [
-    3165,
-    3270
    ],
    [
     3222,

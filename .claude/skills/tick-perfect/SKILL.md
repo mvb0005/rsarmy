@@ -33,7 +33,9 @@ Consequences that cost us ticks:
   logged in later. Design so **both orders work**, or check which order you're in; a relog can flip it.
   Iteration is head-first and `add` appends at the tail (`datastruct/HashTable.ts`), so **earlier login = read first**.
   The crafter's 8-tick cycle needs it read *after* its giver. **After a world restart, relog Runelord once every ferry
-  is back online** (pause, then unpause him in the control file). Measured 2026-11-17: Runelord came back early, and
+  is back online** (pause, then unpause him: `kubectl --context rsarmy -n rsarmy patch bot runelord --type merge -p
+  '{"spec":{"paused":true}}'`, then `false`). A keeper deploy keeps the order (no one relogs); a recreate rebuilds it
+  (the crafter logs in last). Measured 2026-11-17: Runelord came back early, and
   3-tick closes went from 20–28% of loads to 85%. One relog brought them to 0 of 60.
 - **`p_delay(n)`** (`engine/script/handlers/PlayerOps.ts`): `delayedUntil = tick + 1 + n`; the delay is cleared in
   step 3 of that tick, *after* packets were read. **Ops sent while delayed are dropped**
@@ -76,11 +78,11 @@ screen, rules → confirm, confirm → teleport, the countdown, and lobby → ne
   logged as `TT <bot>: cycle N ms (~T ticks): c.click 0 · c.xp 601 · g.req 2982 …` (`c.` = desk/crafter side, `g.` = giver).
   Add `tt` calls at every send and every observed state change of a new interaction before optimizing it.
 - **Ratings** (`MainStats::rate_landing`): one `RATE <partner>: 27 ess · craft 1t · open 5t · close 2t · cycle 8t (100%)`
-  line per trade, from the crafter's own frame clock. Rolling averages are in `.tui/rcarmy.json` under
-  `main.trades`, and in the TUI "trade ticks" line. Give every new interaction type a RATE line.
-- Collect after a hot reload (`scripts/rcarmy.sh reload`; bots stay logged in):
+  line per trade, from the crafter's own frame clock. Rolling averages are in the RC pod's status under `main.trades`
+  (`SWARM=swarm-rc scripts/swarm.sh state`). Give every new interaction type a RATE line.
+- Collect after a deploy (`SWARM=swarm-rc scripts/swarm.sh deploy`; bots stay logged in, login order is kept):
   ```bash
-  timeout 100 tail -n0 -f .tui/rcarmy.log | grep --line-buffered -E "RATE |TT " > /tmp/x.log
+  kubectl --context rsarmy -n rsarmy logs swarm-rc-0 -c rcarmy --since=3m | grep -aE "RATE |TT " > /tmp/x.log
   grep RATE /tmp/x.log | sed -E 's/.*open ([0-9]+)t · close ([0-9]+)t · cycle ([0-9]+)t.*/open \1 close \2 cycle \3/' | sort | uniq -c
   ```
   Success signal: the most common bucket equals the ideal. Long outliers with late `g.req`/`c.req` mean the partner
