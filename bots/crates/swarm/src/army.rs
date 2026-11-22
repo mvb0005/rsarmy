@@ -612,7 +612,7 @@ fn chrono_hms() -> String { let s = epoch() % 86400; format!("{:02}:{:02}:{:02}"
 
 fn nearest(points: &[(i32, i32)], w: &World) -> (i32, i32) { *points.iter().min_by_key(|(x, z)| w.dist(*x, *z)).unwrap() }
 
-const TOWER_OUT: (i32, i32) = (3105, 3162); // ladder-room tile: basement ladder arrival + laddertop approach
+pub const TOWER_OUT: (i32, i32) = (3105, 3162); // ladder-room tile: basement ladder arrival + laddertop approach
 pub const SPAWN: (i32, i32) = (3222, 3222);
 const RUINS_OUTSIDE: (i32, i32) = (2983, 3288);
 pub const CRAFTER_SPOT: (i32, i32) = (2842, 4833); // engine-verified approach tile of the air altar
@@ -646,13 +646,11 @@ fn hold(why: &str) -> Vec<Action> {
 /// or is being rendered, Some(hold) when there is none (hold and call for help, never a blind walk). None: no map
 /// data (the named routes below).
 fn travel_to(w: &World, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Action>> {
-    let svc = crate::webwalk::service::Service::get()?;
+    crate::webwalk::service::Service::get()?;
     let p = w.pos()?;
     let goal = crate::webwalk::render::Goal::near(0, dest.0, dest.1, r);
     if goal.reached_pos((p.2, p.0, p.1)) { return Some(vec![]); }
-    let mut caps = crate::webwalk::graph::Caps::of(w);
-    caps.fast = true;
-    match svc.lookup((p.2, p.0, p.1), &goal, &caps, &crate::travel::avoid()) {
+    match crate::travel::ask(w, &goal)? {
         crate::webwalk::service::Lookup::Failed(e) => Some(hold(&format!("no way to {what}: {e}"))),
         _ => Some(vec![Action::Travel(goal)]),
     }
@@ -706,7 +704,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         if let Some(v) = crate::quest::role::plan(&m.name, w, rt) { return v; }
     }
     // teleported somewhere (a failed random event, docs/RECOVERY.md): get down and back to the mainland first
-    match crate::recovery::plan(&m.name, m.job, w, rt) {
+    match crate::recovery::plan(m, w, rt) {
         Some(Ok(v)) => return v,
         Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }], // the session logs RECOVER HELP
         None => {}

@@ -137,7 +137,7 @@ async fn main() -> Result<()> {
                             results.push(format!("ok   {} in {secs} s{}", s.name, if died > 0 { format!(" (died {died}x on the way)") } else { String::new() })); println!("{}", results.last().unwrap());
                             cur = None; next += 1; exec.set(vec![]);
                         } else if t0.elapsed() > Duration::from_secs(limit) {
-                            results.push(format!("FAIL {}: not back after {secs} s at {:?} (exec {label}; recovery {:?})", s.name, w.pos(), swarm::recovery::plan(&user, Job::Duelist, &w, &Default::default()).map(|r| r.err())));
+                            results.push(format!("FAIL {}: not back after {secs} s at {:?} (exec {label}; recovery {:?})", s.name, w.pos(), swarm::recovery::plan(&member, &w, &Default::default()).map(|r| r.err())));
                             println!("{}", results.last().unwrap()); cur = None; next += 1; exec.set(vec![]);
                         } else {
                             if let Status::Failed(why) = exec.tick(&w, &mut ss.out) { println!("   {}: fail {why}", s.name); }

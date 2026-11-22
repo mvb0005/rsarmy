@@ -364,7 +364,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             sh.lock().unwrap().event(format!("{name}: RECOVER ok: back from {from} in {} s", t.elapsed().as_secs()));
                             rec = None;
                         } else if !*help {
-                            let why = match recovery::plan(name, job, &w, &exec.routes) { Some(Err(why)) => Some(why), _ if t.elapsed() > Duration::from_secs(1500) => Some(format!("still lost after 25 min at {:?}", w.pos())), _ => None };
+                            let why = match recovery::plan(&member, &w, &exec.routes) { Some(Err(why)) => Some(why), _ if t.elapsed() > Duration::from_secs(1500) => Some(format!("still lost after 25 min at {:?}", w.pos())), _ => None };
                             if let Some(why) = why { sh.lock().unwrap().event(format!("{name}: RECOVER HELP: {why}")); *help = true; }
                         }
                     }

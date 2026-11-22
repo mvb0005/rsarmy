@@ -10,7 +10,9 @@
 //! - Karamja (an island): walk to the customs officer, pay 30 coins, cross the gangplank off the Ardougne deck, then walk.
 //! Runtime: `plan` takes over while the bot is `Region::Elsewhere` (any floor but the Duke's, an unknown cellar) or
 //! on Karamja. Back on the mainland, `to_tower` resumes the nearest `rec_*` route.
-use crate::army::Job;
+use crate::army::{Job, Member};
+use crate::webwalk::render::Goal;
+use crate::webwalk::service::Lookup;
 use crate::exec::{Action, Cond};
 use crate::world::{Region, World};
 use std::sync::OnceLock;
@@ -95,7 +97,8 @@ static CAME_DOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap
 /// ship), to Entrana
 const DECK_PLANKS: [(u16, i32, i32); 6] = [(2086, 2683, 3269), (2088, 2774, 3234), (2415, 2834, 3333), (2082, 2956, 3144), (2084, 3031, 3217), (2413, 3048, 3232)];
 
-pub fn plan(name: &str, job: Job, w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<Result<Vec<Action>, String>> {
+pub fn plan(m: &Member, w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<Result<Vec<Action>, String>> {
+    let (name, job) = (m.name.as_str(), m.job);
     if !lost(job, w) { return None; }
     let (x, z, l) = w.pos()?;
     let ug = z >= 6400;
@@ -136,14 +139,50 @@ pub fn plan(name: &str, job: Job, w: &World, rt: &std::collections::HashMap<Stri
         v.push(Action::OpLoc { op: h.op, id: h.loc.0, x: h.loc.1, z: h.loc.2, until: Cond::LeftFloor(l, ug), timeout: 40, resend: 6 });
         return Some(Ok(v));
     }
-    // Carnillean house upstairs (Hazeel Cult's cupboard/Ceril): no precomputed spot, but webwalk knows the stairs
-    // (stairstop 2568,3268 L1 -> 2568,3271 L0). "no known way down" at 2573,3268 L1, 2026-11-21
-    if l == 1 && !ug && w.dist(2570, 3268) <= 10 {
-        return Some(Ok(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 2560, 3264, 3))]));
-    }
     // the Duke's floor for a fighter: down the castle stairs like everyone else
     if w.region() == Region::CastleUpstairs || w.region() == Region::Basement { return None; }
-    Some(Err(format!("no known way down from level {l} at {x},{z}")))
+    // no precomputed hop: web walking knows every parsed stair, ladder, door and boat (the Carnillean house upstairs,
+    // 1,2573,3268: five Steels "no known way down", 2026-11-21). HELP only when it refuses too, with its reason.
+    let base = format!("no known way down from level {l} at {x},{z}");
+    Some(via_webwalk(base, home(m), (x, z, l), |g| crate::travel::ask(w, g)))
+}
+
+/// Where a lost bot web-walks to when no precomputed hop knows its floor: its job's own home. The RC family and the
+/// fighters: the Wizards' Tower ladder room (every `to_tower` ends there); desks and the farm: their spot. A fleet bot:
+/// its own site, never the tower (user, 2026-11-17); with no site, nothing (it keeps the old HELP).
+pub fn home(m: &Member) -> Option<(i32, i32, i32, &'static str)> {
+    if m.job.is_fleet() {
+        let s = crate::fleet::try_sites()?;
+        if m.job == Job::Quartermaster { let q = s.qm(); return Some((q.0, q.1, 2, "the Quartermaster desk")); }
+        let site = s.site(m.site.as_deref()?)?;
+        // a tier of trees anywhere has no centre to walk to
+        if site.spread { return None; }
+        return Some((site.center[0], site.center[1], 3, "its site"));
+    }
+    Some(match m.job {
+        Job::Buyer => (crate::supply::HUB.0, crate::supply::HUB.1, 2, "the Buyer's hub"),
+        Job::HideRunner => (crate::farm::DESK.0, crate::farm::DESK.1, 3, "the hide desk"),
+        Job::Mule => { let b = crate::site::site().bank; (b.0, b.1, 2, "the ferry bank") }
+        _ => (crate::army::TOWER_OUT.0, crate::army::TOWER_OUT.1, 1, "the Wizards' Tower"),
+    })
+}
+
+/// The web-walking fallback, given how the render service answers (`ask`: None = no map data). Home first; if webwalk
+/// refuses that (no path, or over the bot's risk cap: White Wolf Mountain for an hp-30 Steel), just the ground below,
+/// and the job's own planner takes it from there. Pending counts as a way: the Travel waits for the render, and a
+/// refusal comes back here as Failed (cached) on the next plan.
+fn via_webwalk(base: String, home: Option<(i32, i32, i32, &'static str)>, at: (i32, i32, u8), ask: impl Fn(&Goal) -> Option<Lookup>) -> Result<Vec<Action>, String> {
+    let (x, z, _) = at;
+    let mut why = vec![];
+    let ground = Goal::near(0, x, if z >= 6400 { z - 6400 } else { z }, 15);
+    for (goal, what) in home.map(|h| (Goal::near(0, h.0, h.1, h.2), h.3)).into_iter().chain([(ground, "the ground below")]) {
+        match ask(&goal) {
+            None => return Err(base), // no map data: the old HELP
+            Some(Lookup::Failed(e)) => why.push(format!("webwalk to {what}: {e}")),
+            Some(_) => return Ok(vec![Action::Travel(goal)]),
+        }
+    }
+    Err(format!("{base}; {}", why.join("; ")))
 }
 
 /// Just came down a precomputed stair/ladder (the landing is inside a building): its own door-aware ground route out.
@@ -188,13 +227,89 @@ mod tests {
         let _ = SPOTS.set(load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/routes.json")));
         let rt = Default::default();
         // no coins, empty pack: the banana job (not Err)
-        let r = plan("T", Job::Miner, &karamja(&[]), &rt).expect("lost on Karamja");
+        let r = plan(&member(Job::Miner), &karamja(&[]), &rt).expect("lost on Karamja");
         assert!(r.is_ok(), "{r:?}");
         // a full pack of ore: drop it first (keeps coins/bananas)
-        let r = plan("T", Job::Miner, &karamja(&[(440, 28)]), &rt).unwrap().unwrap();
+        let r = plan(&member(Job::Miner), &karamja(&[(440, 28)]), &rt).unwrap().unwrap();
         assert!(matches!(r.as_slice(), [Action::Drop { .. }]), "{r:?}");
         // the fare in hand: the boat
-        let r = plan("T", Job::Miner, &karamja(&[(COINS, 30)]), &rt).unwrap().unwrap();
+        let r = plan(&member(Job::Miner), &karamja(&[(COINS, 30)]), &rt).unwrap().unwrap();
         assert!(r.iter().any(|a| matches!(a, Action::OpNpc { .. })), "{r:?}");
+    }
+
+    fn member(job: Job) -> Member { Member { name: "T".into(), job, stage: 0, retired: false, site: None } }
+
+    fn travel_goal(r: &Result<Vec<Action>, String>) -> Option<Goal> {
+        match r { Ok(v) => match v.as_slice() { [Action::Travel(g)] => Some(g.clone()), _ => None }, _ => None }
+    }
+
+    const TOWER: (i32, i32, i32, &str) = (3105, 3162, 1, "the Wizards' Tower");
+
+    #[test]
+    fn unknown_floor_falls_back_to_webwalk() {
+        let base = || "no known way down from level 1 at 2573,3268".to_string();
+        let home = Goal::near(0, 3105, 3162, 1);
+        // a render on its way (or ready) counts as a way: Travel home
+        let r = via_webwalk(base(), Some(TOWER), (2573, 3268, 1), |_| Some(Lookup::Pending));
+        assert_eq!(travel_goal(&r), Some(home.clone()), "{r:?}");
+        // home refused (over the risk cap): the ground below instead
+        let r = via_webwalk(base(), Some(TOWER), (2573, 3268, 1), |g| Some(if *g == home { Lookup::Failed("no safe path: exposed 418 > 330".into()) } else { Lookup::Pending }));
+        assert_eq!(travel_goal(&r), Some(Goal::near(0, 2573, 3268, 15)), "{r:?}");
+        // a cellar: the ground below is 6400 tiles north
+        let r = via_webwalk(base(), None, (3100, 9700, 0), |_| Some(Lookup::Pending));
+        assert_eq!(travel_goal(&r), Some(Goal::near(0, 3100, 3300, 15)), "{r:?}");
+        // webwalk refuses both: HELP, with its reasons
+        let r = via_webwalk(base(), Some(TOWER), (2573, 3268, 1), |_| Some(Lookup::Failed("no path (8 tiles searched)".into())));
+        let e = r.unwrap_err();
+        assert!(e.starts_with("no known way down from level 1 at 2573,3268; webwalk to the Wizards' Tower: no path"), "{e}");
+        assert!(e.contains("webwalk to the ground below: no path"), "{e}");
+        // no map data: the old HELP, unchanged
+        assert_eq!(via_webwalk(base(), Some(TOWER), (2573, 3268, 1), |_| None).unwrap_err(), base());
+    }
+
+    #[test]
+    fn fleet_home_is_never_the_tower() {
+        // no fleet sites loaded / no site: no home (the old HELP), not the tower
+        let mut m = member(Job::Woodcutter);
+        assert_eq!(home(&m), None);
+        m.site = Some("nowhere".into());
+        assert_eq!(home(&m), None);
+        assert_eq!(home(&member(Job::Duelist)).map(|h| (h.0, h.1)), Some(crate::army::TOWER_OUT));
+    }
+
+    /// With the real map data (scripts/gen-webwalk.sh): an upstairs spot no precomputed hop knows plans a Travel
+    fn wait_ready(w: &World, g: &Goal) -> bool {
+        for _ in 0..600 {
+            match crate::travel::ask(w, g) { Some(Lookup::Pending) => std::thread::sleep(std::time::Duration::from_millis(50)), Some(Lookup::Ready(_)) => return true, _ => return false }
+        }
+        false
+    }
+
+    #[test]
+    fn unknown_upstairs_spot_travels_with_graph() {
+        if crate::webwalk::service::Service::get().is_none() { eprintln!("SKIPPED: no bots/data/webwalk/collision.bin (scripts/gen-webwalk.sh)"); return; }
+        let _ = SPOTS.set(load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/routes.json")));
+        let rt = Default::default();
+        // the Carnillean house upstairs (Hazeel Cult), 2026-11-21: no rec_* hop on that floor
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((2573, 3268, 1));
+        assert!(lost(Job::Duelist, &w));
+        // a sturdy Steel (60s): the tower across White Wolf Mountain is within its risk cap
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (273_742, 60)); }
+        let home = Goal::near(0, 3105, 3162, 1);
+        assert!(wait_ready(&w, &home), "webwalk should route 1,2573,3268 to the tower for a 60-hp bot");
+        let r = plan(&member(Job::Duelist), &w, &rt).expect("lost upstairs");
+        assert_eq!(travel_goal(&r), Some(home), "{r:?}");
+        // the Carnillean level-2 floor (2,2572,3271): its ladder lands in a level-1 room webwalk sees as sealed (wall 2854,
+        // the Hazeel Cult passage, isn't a parsed door). Webwalk refuses both goals: HELP with its reason. (If the map
+        // data learns that wall, pick another sealed spot for this check.)
+        let mut c = World::default();
+        c.inv.slots = vec![None; 28];
+        c.me.pos = Some((2572, 3271, 2));
+        for s in [0u8, 1, 2, 3] { c.stats.insert(s, (273_742, 60)); }
+        assert!(!wait_ready(&c, &Goal::near(0, 3105, 3162, 1)) && !wait_ready(&c, &Goal::near(0, 2572, 3271, 15)));
+        let e = plan(&member(Job::Duelist), &c, &rt).unwrap().unwrap_err();
+        assert!(e.starts_with("no known way down from level 2 at 2572,3271; webwalk to the Wizards' Tower: "), "{e}");
     }
 }
