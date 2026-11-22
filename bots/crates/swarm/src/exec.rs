@@ -367,7 +367,8 @@ impl Exec {
     }
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
-    pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() }
+    /// (a parked status counts: the session reports it before the planner may set the next plan)
+    pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() || self.held.is_some() }
     /// the npc the running action works: an OpNpcId's nid, or the one an OpNpc last clicked (events: never fled from)
     pub fn npc_target(&self) -> Option<u16> {
         match &self.current { Some(Action::OpNpcId { nid, .. }) => Some(*nid), Some(Action::OpNpc { .. }) => self.st.clicked.map(|(n, _, _)| n), _ => None }
@@ -473,7 +474,14 @@ impl Exec {
         let since_send = self.st.last_send.map(|t| now.duration_since(t)).unwrap_or(Duration::MAX);
         let run = self.run(w);
         let r = match &a {
-            Action::Travel(goal) => crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run && !(self.walk && w.inv.count(crate::ids::ESSENCE) > 0), self.fast),
+            Action::Travel(goal) => match crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run && !(self.walk && w.inv.count(crate::ids::ESSENCE) > 0), self.fast) {
+                // a failed trip ends like any failed action: it stayed current and re-failed "no path" every frame (4/s),
+                // so the planner (the quest role's fare check: coins, then the trip again) never ran until the 210 s
+                // wedge, and its stale render wait turned the next lookup into an instant "no render after 120 s"
+                // (Ora, Zed, Kit Steel to Trufitus with 0 coins after a death, 2026-11-21)
+                Status::Failed(f) => { self.current = None; self.queue.clear(); Status::Failed(f) }
+                r => r,
+            },
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
                 if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 && route.exact {
@@ -1189,6 +1197,23 @@ mod tests {
         e.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 3300, 3300, 0))]);
         let a = Action::Travel(crate::webwalk::render::Goal::near(0, 3300, 3300, 0));
         assert!(e.deadline(&a) >= Duration::from_secs(120));
+    }
+
+    /// A failed trip ends the action and its queue (like every other failure), so the planner runs next: it stayed
+    /// current and re-failed every frame, and the quest role's fare check never ran (Ora, Zed Steel, 2026-11-21)
+    #[test]
+    fn failed_travel_is_not_current() {
+        let (mut o, w) = (out(), world());
+        let mut e = exec();
+        // a parked status keeps the bot busy until the session reports it (the planner waits for the report)
+        e.held = Some(Status::Failed("webwalk: test".into()));
+        assert!(e.busy());
+        assert!(matches!(e.tick(&w, &mut o), Status::Failed(_)));
+        assert!(!e.busy());
+        e.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 2809, 3086, 1)), Action::WalkTo(3200, 3200)]);
+        if crate::webwalk::service::Service::get().is_some() { return; } // map data loaded: no deterministic failure here
+        assert!(matches!(e.tick(&w, &mut o), Status::Failed(_)));
+        assert!(!e.busy(), "the failed trip and the rest of its plan are gone");
     }
 
     /// A status parked by the session's travel fast path is returned by the next tick exactly once, then cleared
