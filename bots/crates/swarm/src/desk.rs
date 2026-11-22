@@ -227,6 +227,8 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 let Some(mut load) = load_for(&s, spec, &n) else { continue };
                 // a giver is picked only if its live inventory holds the load (coin_in thieves were picked empty-handed after a trade, a death or a stale queue entry, 2026-11-22)
                 if spec.flow == Flow::ToOwner && !s.live.get(&n).is_some_and(|l| d_holds(l, &load)) { continue; }
+                // ...and not one about to die: coin_in thieves are hit by the men they pickpocket, and a death mid-window closes it (Ike Thatch, Pia Wright at hp 0-2, 2026-11-22); it re-queues itself via partner_tick once it has healed
+                if spec.flow == Flow::ToOwner && s.live.get(&n).is_some_and(|l| l.hp.1 > 0 && l.hp.0 <= 2) { continue; }
                 // what the owner gives can't exceed what it really holds: load_for sizes from Live, which can trail
                 // World (a stale bigger count made offer() give everything, the delta never reached the load, and a
                 // completed trade counted as failed: rsarmy-3f's review, 2026-11-17)
