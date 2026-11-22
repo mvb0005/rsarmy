@@ -295,7 +295,13 @@ impl EventCtl {
                         const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
                         let (dx, dz) = ((x as i32 - ox).signum(), (z as i32 - oz).signum());
                         let base = RING.iter().position(|d| *d == (dx, dz)).unwrap_or(0);
-                        let (rx, rz) = RING[(base + [0, 2, 6, 4, 1, 7, 3, 5][tries % 8]) % 8];
+                        // not into a known hostile spawn's reach: a swarm event at the Taverley trees sent Lena Reeve and Hal Fisher
+                        // 10 tiles north into the white wolves (2870,3438), which chased and killed them (2026-11-22)
+                        let order = [0usize, 2, 6, 4, 1, 7, 3, 5];
+                        let pick = (0..8).map(|i| (tries + i) % 8).map(|i| RING[(base + order[i]) % 8])
+                            .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0))
+                            .unwrap_or(RING[(base + order[tries % 8]) % 8]);
+                        let (rx, rz) = pick;
                         let to = (x + rx * 10, z + rz * 10);
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
