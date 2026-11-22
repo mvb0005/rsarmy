@@ -241,6 +241,8 @@ impl EventCtl {
                         let (rx, rz) = RING[(base + [0, 2, 6, 4, 1, 7, 3, 5][tries % 8]) % 8];
                         let to = (x + rx * 10, z + rz * 10);
                         self.flee_to = Some((to.0, to.1, Instant::now()));
+                        // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
+                        self.log.push(format!("flee: from {x},{z} to {},{} (origin {ox},{oz}, try {tries}, hp {:?}, poisoned {})", to.0, to.1, w.stats.get(&3), w.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 180)));
                         return Some(vec![Action::WalkNear(to.0, to.1, 3)]);
                     },
                 }

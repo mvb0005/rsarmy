@@ -116,10 +116,12 @@ deploy() {
   done
   sleep 2
   local sig res
-  sig=$(k logs $POD -c rcarmy --previous --timestamps 2>/dev/null | grep -a "signal: container restart" | tail -1 | cut -d' ' -f1)
-  res=$(k logs $POD -c rcarmy --timestamps | grep -a "hot reload: resumed" | head -1 | cut -d' ' -f1)
-  k logs $POD -c rcarmy --previous 2>/dev/null | grep -aE "handover" | tail -1
-  k logs $POD -c rcarmy | grep -aE "keeper:|hot reload: resumed" | head -2
+  # (each grep may match nothing, e.g. after a frozen rcarmy was SIGKILLed: || true, or set -e/pipefail ends deploy
+  # right here without the LOGOUT count or the feed update, 2026-11-22)
+  sig=$(k logs $POD -c rcarmy --previous --timestamps 2>/dev/null | grep -a "signal: container restart" | tail -1 | cut -d' ' -f1 || true)
+  res=$(k logs $POD -c rcarmy --timestamps | grep -a "hot reload: resumed" | head -1 | cut -d' ' -f1 || true)
+  k logs $POD -c rcarmy --previous 2>/dev/null | grep -aE "handover" | tail -1 || true
+  k logs $POD -c rcarmy | grep -aE "keeper:|hot reload: resumed" | head -2 || true
   if [[ -n "$sig" && -n "$res" ]]; then
     echo "silent gap: $(( $(date -d "$res" +%s) - $(date -d "$sig" +%s) )) s (the server's no-response logout is ~60-70 s)"
   fi

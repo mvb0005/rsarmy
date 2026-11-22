@@ -496,16 +496,18 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
 /// (quest, stage) → how often each step was planned at it: a step planned over and over without the stage moving is
 /// failing (Clock Tower's red-hot black cog: "take timed out" forever while three other cogs waited), so after
 /// TRIES it's skipped for a while and the next candidate gets a turn
-static TRIED: LazyLock<Mutex<HashMap<(String, usize), (std::time::Instant, HashMap<String, u32>)>>> = LazyLock::new(Default::default);
+/// Keyed per bot (the player index): a fleet-wide count made 20 Steels' first Ceril talks at Hazeel Cult stage 0 skip
+/// to the next candidate, Alomone's kill in the raft-only hideout ("no path … 2609,9670", relog loops, 2026-11-21).
+static TRIED: LazyLock<Mutex<HashMap<(String, usize, Option<u16>), (std::time::Instant, HashMap<String, u32>)>>> = LazyLock::new(Default::default);
 const TRIES: u32 = 8;
 const RESET: std::time::Duration = std::time::Duration::from_secs(600);
-fn tried(id: &str, stage: usize, d: &Do) -> u32 {
+fn tried(id: &str, stage: usize, w: &World, d: &Do) -> u32 {
     let k = format!("{d:?}");
-    TRIED.lock().unwrap().get(&(id.to_string(), stage)).and_then(|(_, m)| m.get(&k).copied()).unwrap_or(0)
+    TRIED.lock().unwrap().get(&(id.to_string(), stage, w.pid)).and_then(|(_, m)| m.get(&k).copied()).unwrap_or(0)
 }
-fn note(id: &str, stage: usize, d: Do) -> Do {
+fn note(id: &str, stage: usize, w: &World, d: Do) -> Do {
     let mut m = TRIED.lock().unwrap();
-    let e = m.entry((id.to_string(), stage)).or_insert_with(|| (std::time::Instant::now(), HashMap::new()));
+    let e = m.entry((id.to_string(), stage, w.pid)).or_insert_with(|| (std::time::Instant::now(), HashMap::new()));
     if e.0.elapsed() > RESET { *e = (std::time::Instant::now(), HashMap::new()); }
     *e.1.entry(format!("{d:?}")).or_default() += 1;
     d
@@ -525,7 +527,10 @@ pub fn step(stage: usize, w: &World) -> Do {
         g.get(0).and_then(|k| k.as_str()) != Some("lacks")
             || g.get(1).and_then(|o| o.as_str()).and_then(|o| obj_id(q, o)).is_none_or(|i| !w.has(i))
     });
-    let open: Vec<&T> = q.trans.iter().filter(|t| vals.contains(&t.frm) && t.id.is_some() && (!t.at.is_empty() || t.kind.starts_with("opheld")) && lacks_ok(t)).collect();
+    // Hazeel Cult's Alomone (his death "opens" from every progress value) is in the raft-only hideout: override_hazeel
+    // goes there itself at stages 7/8; from the graph he is a doomed Travel ("no path … 2609,9670")
+    let reachable = |t: &T| !(id == "hazeelcult" && t.id == Some(hazeel::ALOMONE));
+    let open: Vec<&T> = q.trans.iter().filter(|t| vals.contains(&t.frm) && t.id.is_some() && (!t.at.is_empty() || t.kind.starts_with("opheld")) && lacks_ok(t) && reachable(t)).collect();
     // a counter: the same trigger with the same single need at several values of this stage (hand in one per value);
     // gather them all before going (the npc takes every one we carry in one talk)
     let reps = |t: &T| -> u32 {
@@ -541,9 +546,9 @@ pub fn step(stage: usize, w: &World) -> Do {
     for pass in 0..2 {
         for (t, m, k) in &cands {
             let d = if m.is_empty() { act(q, w, t) }
-                else { m.iter().filter_map(|o| get_n(q, w, vals, o, t.needs.get(o).copied().unwrap_or(1) * k, 0)).find(|d| pass == 1 || tried(id, stage, d) < TRIES) };
+                else { m.iter().filter_map(|o| get_n(q, w, vals, o, t.needs.get(o).copied().unwrap_or(1) * k, 0)).find(|d| pass == 1 || tried(id, stage, w, d) < TRIES) };
             if let Some(d) = d {
-                if pass == 1 || tried(id, stage, &d) < TRIES { return note(id, stage, d); }
+                if pass == 1 || tried(id, stage, w, &d) < TRIES { return note(id, stage, w, d); }
             }
         }
     }
@@ -674,6 +679,27 @@ mod tests {
         // on another quest, left in the hideout: the raft out
         assert!(escape_actions(&at(2608, 9675, 0, &[])).is_some());
         assert!(escape_actions(&at(2566, 9683, 0, &[])).is_none());
+    }
+
+    #[test]
+    fn hazeel_never_plans_the_hideout_from_the_graph() {
+        let Some(q) = quest("hazeelcult") else { return };
+        set_current(q.id);
+        let mut w = at(2580, 3250, 0, &[]);
+        w.pid = Some(7);
+        // another Steel planned Ceril's talk many times: ours still talks (the skip count is per bot)
+        let mut other = at(2580, 3250, 0, &[]);
+        other.pid = Some(8);
+        for _ in 0..TRIES + 2 { let _ = (q.step)(0, &other); }
+        assert!(matches!((q.step)(0, &w), Do::Talk { npc: 885, .. }), "{:?}", (q.step)(0, &w));
+        // and even after our own tries run out, no stage before 7 sends us to Alomone in the hideout
+        for stage in 0..7 {
+            for _ in 0..TRIES + 2 {
+                let d = (q.step)(stage, &w);
+                let to_hideout = match &d { Do::Clear { at, .. } | Do::Kill { at, .. } | Do::Talk { at, .. } => *at == hazeel::AT_ALOMONE, _ => false };
+                assert!(!to_hideout, "stage {stage}: {d:?}");
+            }
+        }
     }
 
     #[test]

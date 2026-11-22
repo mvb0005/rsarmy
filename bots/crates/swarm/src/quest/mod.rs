@@ -269,6 +269,12 @@ pub enum Do {
     // Waits for the result before the next plan: re-opping during the delay would interrupt the script, and counters
     // fed by those messages (World::mcannon_rails) would double up
     OpLocTry { loc: u16, op: u8, at: (u8, i32, i32), choices: &'static [&'static str], results: &'static [&'static str] },
+    // added for biohazard: a Talk that ends once we hold `gets`, or on `msg` (an npc that only mes()es "isn't in a fit
+    // state to talk" and opens no chat: the Varrock errand boy with nothing for us)
+    TalkFor { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str], gets: u16, msg: &'static str },
+    // added for biohazard: attack `npc` near `at` until we hold `gets` (a kill whose loot goes straight into the pack:
+    // the sick mourner's key, defeat_biohazard_mourner's inv_add)
+    KillFor { npc: u16, at: (u8, i32, i32), gets: u16 },
     Done,
 }
 
@@ -371,6 +377,7 @@ pub mod fluffs;
 pub mod elena;
 pub mod ball;
 pub mod mcannon;
+pub mod biohazard;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -398,6 +405,7 @@ pub const QUESTS: &[Quest] = &[
     squire::QUEST,
     sheepherder::QUEST,
     priestperil::QUEST,
+    biohazard::QUEST,
 ];
 /// the quests.json key of a quest id: "auto:<id>" (quest::auto's compiled runner, which quest::role can put in ORDER)
 /// is the same quest as "<id>"
@@ -414,6 +422,7 @@ pub fn quest(id: &str) -> Option<&'static Quest> {
 pub fn missing(id: &str, w: &World) -> Option<String> {
     match id {
         "squire" => squire::missing(w),
+        "biohazard" => biohazard::missing(w),
         // stage 9's fifty essence come from Aubury's mine, whose teleport needs Rune Mysteries
         "priestperil" => match db().and_then(|d| d.quests.get("runemysteries")).and_then(|q| qstate(w, q.com)) {
             Some(QState::Done) => None,
@@ -641,6 +650,17 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
     auto::set_current(run.quest.id);
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
+    // added for pen-exit: sheepherder ends inside its pen (a pocket webwalk can't leave: "no path", 184 tiles searched, Wyn
+    // Steel 2026-11-21). Any other quest first walks out through the gate, which needs the suit worn.
+    let in_pen = run.quest.id != "sheepherder" && w.pos().is_some_and(|p| p.2 == 0 && sheepherder::in_pen(p.0, p.1));
+    let d = if in_pen {
+        let suit = [sheepherder::JACKET, sheepherder::TROUSERS];
+        match suit.iter().find(|o| w.worn.count(**o) == 0 && w.has(**o)) {
+            Some(o) => Do::Wear { obj: *o },
+            None => Do::OpLocLand { loc: sheepherder::GATE, op: 1, x: sheepherder::GATE_XZ.0, z: sheepherder::GATE_XZ.1,
+                at: sheepherder::INSIDE_GATE, land: sheepherder::GATE_XZ },
+        }
+    } else { d };
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
@@ -673,7 +693,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         // space", Ivo "no free slot for coins" (28 bones), 2026-11-18. Demon Slayer re-withdraws banked bones itself.
         .filter(|o| w.inv.count(*o) <= 2)
         .collect();
-    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).chain(started).collect();
+    let pen_suit: &[u16] = if in_pen { &[sheepherder::JACKET, sheepherder::TROUSERS] } else { &[] };
+    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).chain(started).chain(pen_suit.iter().copied()).collect();
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
         // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left
@@ -703,7 +724,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // from there, "no path … (18 tiles searched)" (2026-11-19)
     // + the Witch's House, its cellar, garden and shed (behind quest-locked doors; ball::escape is the way out)
     // + Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates web walking can't pass)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w);
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -749,6 +770,30 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 }
                 p => p,
             }
+        }
+        Do::TalkFor { npc, at, choices, gets, msg } => {
+            let seq = w.msg_seq;
+            let end = Cond::Any(vec![Cond::Has(gets), Cond::MsgAfter(seq, msg)]);
+            match act(run, w, rt, title, Do::Talk { npc, at, choices }) {
+                Plan::Act(mut v) => {
+                    for a in v.iter_mut() {
+                        match a {
+                            Action::OpNpc { until, .. } => *until = Cond::Any(vec![Cond::ChatOpen, end.clone()]),
+                            Action::Dialog { until, .. } => *until = end.clone(),
+                            _ => {}
+                        }
+                    }
+                    Plan::Act(v)
+                }
+                p => p,
+            }
+        }
+        Do::KillFor { npc, at, gets } => {
+            let Some(mut v) = go(run, w, rt, at, 2) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
+            // fighting back an attacker already (auto-retaliate): wait for the loot instead of clicking another npc
+            if v.is_empty() && w.hurt_recently(6) { return Plan::Act(vec![Action::Wait { until: Cond::Has(gets), timeout: 8 }]); }
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::Has(gets), timeout: 90 });
+            Plan::Act(v)
         }
         Do::Sheep { npc, bones, spawns } => {
             let lvl = w.pos().map(|p| p.2).unwrap_or(0);
@@ -1155,7 +1200,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         Do::OpLocChoose { loc, op, x, z, at, choices, land } => {
             let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
             if !v.is_empty() { return Plan::Act(v); }
-            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::ChatOpen, timeout: 30, resend: 10 });
+            // (or straight through: the script talks only sometimes, e.g. Varrock's east gate searches us only at
+            // biohazard varp 10..12; added for biohazard)
+            v.push(Action::OpLoc { op, id: loc, x, z, until: Cond::Any(vec![Cond::ChatOpen, Cond::Near(land.0, land.1, 0)]), timeout: 30, resend: 10 });
             v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Near(land.0, land.1, 0), timeout: 60 });
             Plan::Act(v)
         }
@@ -1263,6 +1310,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "elena" => elena::KEEP,
         "ball" => ball::KEEP,
         "mcannon" => mcannon::KEEP,
+        "biohazard" => biohazard::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "priestperil" => priestperil::KEEP,
@@ -1377,7 +1425,7 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
     // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
-    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) { return None; }
+    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;
@@ -1504,6 +1552,25 @@ mod tests {
         assert!(matches!(v.as_slice(), [Action::Travel(_), Action::TakeObj { x: 3252, z: 3278, obj: 2132, .. }]), "{:?}", v.iter().map(|a| a.label()).collect::<Vec<_>>());
         w.me.pos = Some((3252, 3278, 0));
         assert!(matches!(take(&run, &w, (0, 3252, 3278), 2132).as_slice(), [Action::TakeObj { .. }]));
+    }
+
+    #[test]
+    fn talk_for_and_kill_for_end_on_the_item_or_the_refusal() {
+        // added for biohazard: the Varrock errand boy gives a vial in a chat, or only mes()es a refusal (no chat); the sick
+        // mourner's key goes straight into the pack
+        static Q: Quest = Quest { id: "biohazard", step: |_, _| Do::Done };
+        let mut w = World::default();
+        w.me.pos = Some((3268, 3389, 0));
+        w.inv.slots = vec![None; 28];
+        let mut run = Run::new(&Q);
+        run.teleport = true;
+        let d = Do::TalkFor { npc: 341, at: (0, 3268, 3389), choices: &[], gets: 417, msg: "isn't in a fit state" };
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d) else { panic!("no plan") };
+        assert!(v.iter().any(|a| matches!(a, Action::OpNpc { op: 1, until: Cond::Any(c), .. } if c.len() == 2)), "{v:?}");
+        assert!(matches!(v.last(), Some(Action::Dialog { until: Cond::Any(_), .. })), "{v:?}");
+        let d = Do::KillFor { npc: 370, at: (0, 3268, 3389), gets: 423 };
+        let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d) else { panic!("no plan") };
+        assert!(matches!(v.last(), Some(Action::OpNpc { op: 2, until: Cond::Has(423), .. })), "{v:?}");
     }
 
     #[test]

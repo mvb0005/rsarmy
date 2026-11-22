@@ -1865,6 +1865,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         _ => false };
       let lim = if orphan { 5 } else { 20 };
       if t.elapsed() > Duration::from_secs(lim) {
+        if orphan { let mut s = sh.lock().unwrap();
+          let cooks: Vec<String> = s.fleet.cook_desks.iter().filter(|(_, d)| d.current.is_some()).map(|(c, d)| format!("{c}→{}", d.current.clone().unwrap_or_default())).collect();
+          let was_cook = s.fleet.cook_desks.contains_key(name);
+          let msg = format!("{name}: orphan trade (other offers {} items, mine {}): job {:?} was_cook_desk {was_cook} raw {} line {} line_has_me {} serving_pairs {}", w.trade_other.used(), w.trade_mine.used(), m.job, raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()), s.fleet.fish_line.len(), s.fleet.fish_line.iter().any(|x| x == name), cooks.join(","));
+          s.event(msg); }
         sh.lock().unwrap().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
@@ -2028,8 +2033,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 .and_then(|(x, z)| Some((x.trim().parse::<i32>().ok()?, z.trim().parse::<i32>().ok()?))) {
                 let mut b = BAD_TAKES.lock().unwrap(); b.retain(|e| e.2.elapsed() < Duration::from_secs(600)); b.push((x, z, Instant::now()));
             }
-            // "op3 npc #N: gone or timed out": a thief's mark out of reach (indoors behind a door)
-            if m.job == Job::Thief {
+            // "op3 npc #N: gone or timed out": a mark out of reach (indoors behind a door); the fare-earners (earn_fare:
+            // Yanille woodcutters, Otto Baker 2026-11-21) pick the same marks, so every job skips it for a while
+            {
                 if let Some(nid) = why.strip_prefix("op3 npc #").and_then(|r| r.split_once(':')).and_then(|(n, _)| n.parse::<u16>().ok()) {
                     let mut b = BAD_NPCS.lock().unwrap(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now()));
                 }

@@ -938,7 +938,7 @@ impl Exec {
             Action::BankOps { booth, ops, timeout } => {
                 let open = w.main_if == Some(crate::ids::IF_BANK);
                 // (no "loc" in this text: fleet.rs counts "loc … timed out" failures as quiet depleted rocks)
-                if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank ops at booth {} ({},{}) timed out at op {} of {ops:?} (open {open}, at {:?})", booth.0, booth.1, booth.2, self.st.idx, w.pos())); }
+                if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank ops at booth {} ({},{}) timed out at op {} of {ops:?} (open {open}, at {:?}); sends {} bank_seen {} bank slots {} used {} free {} · op obj in bank {} slot {:?} inv {}", booth.0, booth.1, booth.2, self.st.idx, w.pos(), self.st.sends, w.bank_seen, w.bank.slots.len(), w.bank.used(), w.free_slots(), match ops.get(self.st.idx) { Some(BankOp::Withdraw { obj, .. }) | Some(BankOp::WithdrawN { obj, .. }) | Some(BankOp::WithdrawOne(obj)) => w.bank.count(*obj), _ => 0 }, match ops.get(self.st.idx) { Some(BankOp::Withdraw { obj, .. }) | Some(BankOp::WithdrawN { obj, .. }) | Some(BankOp::WithdrawOne(obj)) => w.bank.first_slot(*obj), _ => None }, w.inv.slots.iter().flatten().map(|(o, c)| format!("{o}x{c}")).collect::<Vec<_>>().join(","))); }
                 if !open {
                     if self.st.idx > 0 { return Status::Done; } // closed after the last op
                     if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) {
