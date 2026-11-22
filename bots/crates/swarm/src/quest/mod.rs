@@ -789,9 +789,19 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
 /// None for a `Do` that isn't a loc/travel step (the caller's quest escape has no such way out).
 pub fn escape_plan(w: &World, d: Do) -> Option<Vec<Action>> {
     use crate::webwalk::render::Goal;
+    // A walk the server's own move click makes (the exact port, doors shut) is a WalkTo: the pockets' insides aren't
+    // in web walking, and a short in-room leg needs no trip. Anything else (a door between, as on the
+    // Witch's House porch; another level) is a web-walking trip.
     let to = |at: (u8, i32, i32), r: i32| -> Vec<Action> {
-        let there = w.pos().is_some_and(|p| p.2 == at.0) && w.dist(at.1, at.2) <= r;
-        if there { vec![] } else { vec![Action::Travel(Goal::near(at.0, at.1, at.2, r))] }
+        let Some((px, pz, pl)) = w.pos() else { return vec![Action::Travel(Goal::near(at.0, at.1, at.2, r))] };
+        if pl == at.0 && w.dist(at.1, at.2) <= r { return vec![]; }
+        if pl == at.0 {
+            if let Some(g) = crate::webwalk::graph() {
+                let path = crate::webwalk::pathfinder::PathFinder::new().move_click(&g.map, pl, (px, pz), (at.1, at.2));
+                if path.last() == Some(&(at.1, at.2)) { return vec![Action::WalkTo(at.1, at.2)]; }
+            }
+        }
+        vec![Action::Travel(Goal::near(at.0, at.1, at.2, r))]
     };
     let mut v;
     match d {

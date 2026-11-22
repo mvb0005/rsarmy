@@ -448,6 +448,11 @@ mod tests {
     fn escape_walks_to_each_stand_tile() {
         let tiles = super::super::box_tiles(&[(0, 2440, 2560, 3255, 3345), (0, 2505, 2580, 9685, 9755), (0, 2525, 2550, 9660, 9682),
             (0, 2640, 2680, 3480, 3520), (1, 2525, 2535, 3325, 3337)]);
+        // inside the cell, a walk the server's own move click makes: a WalkTo to the gate's tile, no web-walking trip
+        if crate::webwalk::graph().is_some() {
+            let v = escape_actions(&at(2542, 9672, 0, &[]));
+            assert!(matches!(v.as_deref(), Some([crate::exec::Action::WalkTo(2540, 9672), crate::exec::Action::OpLoc { id: GATE, .. }])), "{v:?}");
+        }
         let esc = |w: &World| if in_pocket(w) { leave(w) } else { None };
         let n = super::super::check_escape_stands(&tiles, &|x, z, l| at(x, z, l, &[]), &esc, &escape_actions);
         assert!(n > 0, "no off-tile escape checked");

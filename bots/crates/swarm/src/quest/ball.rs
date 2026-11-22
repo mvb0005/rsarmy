@@ -345,9 +345,9 @@ mod tests {
         assert!(matches!(escape_actions(&at(2901, 3467, 0)).as_deref(), Some([Action::Travel(_), Action::OpLoc { id: FRONT_DOOR, .. }])));
         assert!(matches!(escape_actions(&at(IN_FRONT.0, IN_FRONT.1, 0)).as_deref(), Some([Action::OpLoc { id: FRONT_DOOR, .. }])), "on the door tile: just the op");
         let mut w = at(2935, 3460, 0);
-        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::Travel(_), Action::OpLoc { id: SHED_DOOR, op: 1, .. }])), "shed, no key: to the door first");
+        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::Travel(_) | Action::WalkTo(..), Action::OpLoc { id: SHED_DOOR, op: 1, .. }])), "shed, no key: to the door first");
         w.inv.slots[0] = Some((SHEDKEY, 1));
-        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::Travel(_), Action::UseOnLoc { id: SHED_DOOR, obj: SHEDKEY, .. }])), "shed, the key");
+        assert!(matches!(escape_actions(&w).as_deref(), Some([Action::Travel(_) | Action::WalkTo(..), Action::UseOnLoc { id: SHED_DOOR, obj: SHEDKEY, .. }])), "shed, the key");
         // outside the property: nothing (the boy's spot, just north of the garden's upper lane)
         assert!(escape_actions(&at(AT_BOY.1, AT_BOY.2, 0)).is_none() && escape_actions(&at(2920, 3468, 0)).is_none());
     }

@@ -352,7 +352,8 @@ mod tests {
     fn escape_walks_to_each_stand_tile() {
         let tiles = super::super::box_tiles(&[(0, AT_ALIDOOR.0 - 6, AT_ALIDOOR.0 + 6, AT_ALIDOOR.1 - 6, AT_ALIDOOR.1 + 6)]);
         let esc = |w: &World| in_cell(w).then(cell_out);
-        super::super::check_escape_stands(&tiles, &|x, z, l| { let mut w = inv(&[]); w.me.pos = Some((x, z, l)); w }, &esc, &escape_actions);
+        let n = super::super::check_escape_stands(&tiles, &|x, z, l| { let mut w = inv(&[]); w.me.pos = Some((x, z, l)); w }, &esc, &escape_actions);
+        assert!(n > 0, "no off-tile escape checked");
     }
 
     fn inv(items: &[(u16, u32)]) -> World {

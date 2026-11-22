@@ -201,11 +201,13 @@ mod tests {
     #[test]
     fn escape_walks_to_each_stand_tile() {
         let tiles = super::super::box_tiles(&[(0, 3085, 3130, 3330, 3380), (1, 3085, 3130, 3350, 3375), (2, 3085, 3130, 3350, 3375), (0, 3085, 3125, 9740, 9775)]);
+        let mut n = 0;
         for objs in [&[][..], &[KEY][..]] {
             let esc = |w: &World| if super::super::manor::room_of(w).is_none() { escape(w, false) } else { None };
             let acts = |w: &World| escape_actions("stand", w);
-            super::super::check_escape_stands(&tiles, &|x, z, l| with(objs, (x, z, l)), &esc, &acts);
+            n += super::super::check_escape_stands(&tiles, &|x, z, l| with(objs, (x, z, l)), &esc, &acts);
         }
+        assert!(n > 0, "no off-tile escape checked (the closet with the key)");
     }
 
     fn with(objs: &[u16], pos: (i32, i32, u8)) -> World {
