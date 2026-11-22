@@ -72,6 +72,7 @@ CLASSES = [
     ("bank",           2,   r"bank: |the bank has no"),
     ("shop",           1,   r"shop at npc"),
     ("dialogue",       2,   r"dialogue (timed out|options did not match)"),
+    ("flee-short",     0.1, r"flee ended short"),
     ("reach",          1.5, r"op\d (loc|npc) \d+.*timed out|take \d+ at|use \d+ on|walk near .* timed out"),
     ("stranded",       2,   r"stranded"),
     ("wait",           0.5, r"FAIL wait timed out"),
