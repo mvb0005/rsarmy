@@ -1050,12 +1050,12 @@ fn wants_desk(m: &Member, w: &World) -> bool {
 /// iron notes a Digger carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
 const HAUL_BATCH: u32 = 150;
 /// both boat fares (nav.rs FARE)
-const BOAT_FARE: u32 = 30;
+pub(crate) const BOAT_FARE: u32 = 30;
 
 /// Pickpocket men/women at the Lumbridge thieving site until we can pay the boats (thief plan's mark, one pick per action)
 /// men and women west of White Wolf Mountain (map spawns of npc types 1-4): Yanille's east and west streets
 const WEST_MARKS: [(i32, i32); 2] = [(2596, 3105), (2567, 3083)];
-fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
+pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
     // Lumbridge when we can get there; past White Wolf Mountain without the two boat fares we can't (the mountain's
     // exposure is over MAX_RISK), so the nearest reachable men and women west of it (Yanille). Rhea Hewer, 14 coins at
