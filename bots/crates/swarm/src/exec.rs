@@ -550,7 +550,7 @@ impl Exec {
             }
             Action::OpLoc { op, id, x, z, until, timeout, resend } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op{op} loc {id} at {x},{z}: timed out at {:?}", w.pos())); }
+                else if elapsed > Duration::from_secs(*timeout) { let d = if *id == 2491 || *id == 2492 { format!(" [diag ess {} inv {:?} worn {:?} msgs {:?} since_send {}s]", w.inv.count(1436), w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<std::collections::BTreeSet<_>>(), w.worn.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>(), w.recent.iter().rev().take(6).map(|(_, m)| m.chars().take(50).collect::<String>()).collect::<Vec<_>>(), since_send.as_secs()) } else { String::new() }; return self.fail(format!("op{op} loc {id} at {x},{z}: timed out at {:?}{d}", w.pos())); }
                 else {
                     if since_send >= Duration::from_secs(*resend) && still >= Duration::from_millis(1200) { let a = self.appr(*id, *x, *z); out.op_loc_from(*op, *id, *x, *z, a, run); self.st.last_send = Some(now); }
                     Status::Running
