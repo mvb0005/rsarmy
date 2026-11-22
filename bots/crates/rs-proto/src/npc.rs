@@ -120,4 +120,35 @@ mod tests {
         assert_eq!((npcs.list[0].anim, npcs.list[0].anim_n), (1130, 1));
         assert_eq!(npcs.says, vec![(5, "Hi Bob".to_string())]);
     }
+
+    /// the engine sends FACE_ENTITY (0x4) only on change (lowdefinition on add, then highdefinition when it changes): the
+    /// face must survive ticks without the mask (a wolf biting us keeps `face` = our slot + 32768), and 0xffff clears it
+    #[test]
+    fn face_entity_kept_between_masks() {
+        let mut npcs = Npcs::default();
+        // add nid 5 with update flag: mask 0x84 = face entity 0x80f2 + face coord (4 bytes), as NpcInfoEncoder.lowdefinition
+        let mut b = Bits::new();
+        b.put(8, 0); b.put(14, 5); b.put(11, 96); b.put(5, 3); b.put(5, 2); b.put(1, 0); b.put(1, 1); b.put(14, 16383);
+        let mut body = b.v.clone();
+        body.extend([0x84, 0x80, 0xf2, 0, 0, 0, 0]);
+        npcs.on_npc_info(&body, Some((2870, 3440)));
+        assert_eq!(npcs.list[0].face, 0x80f2);
+        // idle tick (no update), then a walking tick without the extend bit: face kept
+        let mut b = Bits::new(); b.put(8, 1); b.put(1, 0);
+        npcs.on_npc_info(&b.v, Some((2870, 3440)));
+        assert_eq!(npcs.list[0].face, 0x80f2);
+        let mut b = Bits::new(); b.put(8, 1); b.put(1, 1); b.put(2, 1); b.put(3, 4); b.put(1, 0);
+        npcs.on_npc_info(&b.v, Some((2870, 3440)));
+        assert_eq!(npcs.list[0].face, 0x80f2);
+        // an update with only the anim mask (0x2) keeps it too
+        let mut b = Bits::new(); b.put(8, 1); b.put(1, 1); b.put(2, 0); b.put(14, 16383);
+        let mut body = b.v.clone(); body.extend([0x02, 0x04, 0x6a, 0x00]);
+        npcs.on_npc_info(&body, Some((2870, 3440)));
+        assert_eq!(npcs.list[0].face, 0x80f2);
+        // the npc loses its target: FACE_ENTITY 0xffff
+        let mut b = Bits::new(); b.put(8, 1); b.put(1, 1); b.put(2, 0); b.put(14, 16383);
+        let mut body = b.v.clone(); body.extend([0x04, 0xff, 0xff]);
+        npcs.on_npc_info(&body, Some((2870, 3440)));
+        assert_eq!(npcs.list[0].face, 0xffff);
+    }
 }
