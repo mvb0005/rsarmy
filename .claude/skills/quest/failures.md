@@ -136,6 +136,10 @@ Leela's key, a new pebble from Golrie) rather than fail.
 - A started quest that reads stage 0 (the npc shows its in-progress menu to the start choices): gen-guides files the
   journal's shared started-header under stage 0, and an inventory-dependent branch can hide every other line (Jungle
   Potion at progress 2 holding the unidentified snake weed). Infer the stage from the held item (2026-11-22).
+- The reverse: a found stage that reads as the get stage. Jungle Potion's progress 4/6/8 without the identified herb
+  repeats the "I need to pick" line, so the Steels searched the palm again and again, one unidentified herb each, to
+  28/28 (watchdog "interface main Some(8134)" every 30 s: only the journal re-read, not the cause). Identify the held
+  herb first (2026-11-22).
 
 ## 7. survival and combat (deaths: White Wolf Mountain 34, Delrith 22, ice dungeon 7)
 Tick-eat whenever carrying food; count attackers within 10 tiles (wizards cast from range); flee once, at half hp

@@ -283,6 +283,16 @@ fn override_jungle(_id: &str, stage: usize, w: &World) -> Option<Do> {
     if stage == 0 && w.has(UNID_SNAKE) {
         return Some(Do::OpHeld { obj: UNID_SNAKE, at: None, r: 0, done: Done::Has(SNAKE) });
     }
+    // progress 4/6/8 holding only the unidentified herb reads as 3/5/7 (the journal's `else` branch repeats the "I need to
+    // pick" line): identify it, then the journal reads the found stage. Searching again picked one more each time, until a
+    // full pack got "no place to store it" (Bo, Cy, Fen, Sol, Mae Steel at the palm, 28/28, 2026-11-22)
+    if let Some(&(_, unid, _)) = HERBS.iter().find(|(get, unid, _)| *get == stage && matches!(stage, 3 | 5 | 7) && w.has(*unid)) {
+        return Some(Do::OpHeld { obj: unid, at: None, r: 0, done: Done::Has(unid + 1) });
+    }
+    // the surplus of herbs already given (those extra searches): drop them, they fill the pack the next herb needs
+    let given = HERBS.iter().filter(|(get, ..)| stage >= get + 2 && stage <= 11).count();
+    let junk = &HERB_OBJS[..2 * given];
+    if junk.iter().any(|o| w.has(*o)) { return Some(Do::DropAll { objs: junk }); }
     let purse = w.has(UNID_PURSE) || w.has(PURSE);
     if in_cave(w) {
         // stage 9 = ^junglepotion_get_rogues_purse, 10 = found (and lost since: the wall gives another from 9 up): pick
@@ -314,6 +324,10 @@ pub mod jungle {
     pub const PURSE: u16 = 1534; // rogues_purse
     pub const UNID_SNAKE: u16 = 1525; // unidentified_snake_weed
     pub const SNAKE: u16 = 1526; // snake_weed
+    /// (the `^junglepotion_get_x` stage, unidentified, identified = unidentified + 1), pack/obj.pack
+    pub const HERBS: [(usize, u16, u16); 5] = [(1, 1525, 1526), (3, 1527, 1528), (5, 1529, 1530), (7, 1531, 1532), (9, 1533, 1534)];
+    /// HERBS' objs in stage order: the first 2n are the herbs of the first n stages
+    pub const HERB_OBJS: [u16; 10] = [1525, 1526, 1527, 1528, 1529, 1530, 1531, 1532, 1533, 1534];
     /// 3doseantipoison, 2doseantipoison, 1doseantipoison, 4doseantipoison (pack/obj.pack); bought as 3 doses
     pub const ANTIPOISON: [u16; 4] = crate::quest::survive::ANTIPOISON;
     /// Jiminua (560, m43_48 15,50, indoors), shop_keeper of `junglestore`; antipoison is stock14 → slot 13
@@ -692,6 +706,13 @@ mod tests {
             Do::OpLocOnce { loc: 2583, op: 2, .. } | Do::OpLocAny { loc: 2583, op: 2, .. } => {}
             d => panic!("{d:?}"),
         }
+        // progress 4 holding only the unidentified ardrigal reads as 3: identify it, don't search the palm again
+        assert_eq!((q.step)(3, &village(&[(177, 1), (1527, 1)])), Do::OpHeld { obj: 1527, at: None, r: 0, done: Done::Has(1528) });
+        assert_eq!((q.step)(7, &village(&[(177, 1), (1531, 3)])), Do::OpHeld { obj: 1531, at: None, r: 0, done: Done::Has(1532) });
+        // the surplus of herbs already given: dropped (snake weed and ardrigal at progress 5), the current one kept
+        assert!(matches!((q.step)(5, &village(&[(177, 1), (1527, 1), (1528, 1)])), Do::DropAll { objs } if objs == &[1525, 1526, 1527, 1528]));
+        assert!(!matches!((q.step)(4, &village(&[(177, 1), (1528, 1), (1527, 1)])), Do::DropAll { objs } if objs.contains(&1527)));
+        assert!(!matches!((q.step)(2, &village(&[(177, 1), (1526, 1)])), Do::DropAll { .. }));
         // progress 2 with the unidentified herb held reads as stage 0 (the journal shows only the shared header): identify
         assert_eq!((q.step)(0, &village(&[(UNID_SNAKE, 1)])), Do::OpHeld { obj: UNID_SNAKE, at: None, r: 0, done: Done::Has(SNAKE) });
         // a herb stage with the coins and no antipoison: one from Jiminua first; with one held, the herb
