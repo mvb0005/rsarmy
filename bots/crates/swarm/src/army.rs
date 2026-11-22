@@ -38,6 +38,12 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
+    /// leaves any npc that attacks it (events::EventCtl::flee_attackers): the gather and non-combat jobs. Not the
+    /// fighters (Duelist, Buyer), the Crafter (its altar exit is its own), a new Runner, or the desks
+    pub fn flees_attackers(self) -> bool {
+        matches!(self, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Smith | Job::Cook | Job::Thief | Job::Miner | Job::BankFerry
+            | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler)
+    }
     pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
 

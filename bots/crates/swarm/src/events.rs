@@ -99,6 +99,14 @@ pub struct EventCtl {
     /// the tile the last flee walked to, and when: a walk there that times out (a wall short of it) is a flee that ended
     /// short, not a failure of the bot's job (flee_ended_short)
     flee_to: Option<(i32, i32, Instant)>,
+    /// set by the caller each think: this job leaves any npc that attacks it, not only random-event npcs (gather and
+    /// non-combat jobs, army::Job::flees_attackers). Fighting jobs (Duelist, Buyer, questing Steels) leave it off.
+    pub flee_attackers: bool,
+    /// the npc our running action works (a pickpocket mark, an attack target) and when we last saw it so (note_target):
+    /// never fled from. A failed pickpocket stuns and hits us, and the mark keeps facing us after the op ends
+    engaged: Option<(u16, Instant)>,
+    /// an ordinary attacker we just fled: (npc type, x, z). The caller drains it to mark the work locs there bad
+    pub fled_from: Option<(u16, i32, i32)>,
     mime_emote: Option<usize>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
@@ -121,6 +129,11 @@ pub struct EventCtl {
     pub log: Vec<String>,
 }
 
+/// an ordinary npc counts as attacking us when we lost hitpoints this recently (it hits every ~4 ticks)
+const ATTACK_SECS: u64 = 6;
+/// the npc we worked (a pickpocket mark) is never taken for an attacker this long after the op
+const ENGAGED_FOR: Duration = Duration::from_secs(30);
+
 /// event rewards with no use to the army: dropped so loads stay full (drunken dwarf, old man gift, triffid)
 pub const JUNK: [u16; 5] = [1971 /* kebab */, 1917 /* beer */, 1969 /* spinach roll */, 405 /* casket */, OBJ_TRIFFID_FRUIT];
 pub const OBJ_GENIE_LAMP: u16 = 2528;
@@ -137,6 +150,9 @@ impl EventCtl {
     /// `f` is our own flee walk timing out short of its tile (a wall, a river): the danger is behind us, so it is not a
     /// failure to count toward a relog or report as "reach" (Kit Weaver, Lumbridge thieves, 2026-11-21)
     /// seconds since our last flee walk was ordered, and its target (death instrumentation)
+    /// the npc our running action works (Exec::npc_target), kept ENGAGED_FOR after the action ends
+    pub fn note_target(&mut self, nid: Option<u16>) { if let Some(n) = nid { self.engaged = Some((n, Instant::now())); } }
+    fn engaged_with(&self, nid: u16) -> bool { self.engaged.is_some_and(|(n, t)| n == nid && t.elapsed() < ENGAGED_FOR) }
     pub fn flee_note(&self) -> String { self.flee_to.map(|(x, z, t)| format!("{}s ago to {x},{z}", t.elapsed().as_secs())).unwrap_or_else(|| "none".into()) }
     pub fn flee_ended_short(&self, f: &crate::exec::Fail) -> bool {
         matches!((&f.action, self.flee_to), (Some(Action::WalkNear(x, z, _)), Some((tx, tz, t))) if *x == tx && *z == tz && t.elapsed() < Duration::from_secs(90))
@@ -222,10 +238,20 @@ impl EventCtl {
         let mine = w.pid.map(|p| p + 32768);
         let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype) || NPC_GUARDIANS.contains(&n.ntype))
             && w.dist(n.x, n.z) <= 3 && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
+        // any other npc hitting a gatherer (a nasty tree a site filter missed killed Max Miller at Draynor Manor still
+        // chopping, "last flee none", 2026-11-21): hurt within ATTACK_SECS by an npc within 2 tiles that faces our slot,
+        // not the npc we work ourselves (a pickpocket mark's stun)
+        let attacker = if hostile.is_none() && self.flee_attackers && w.hurt_recently(ATTACK_SECS) {
+            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= 2 && !self.engaged_with(n.nid)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
+        } else { None };
+        let hostile = hostile.or(attacker);
         if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
                 self.fled = Some(Instant::now());
-                self.log.push(format!("danger ({}); leaving", hostile.map(|h| format!("npc {} at {},{}", h.2, h.0, h.1)).unwrap_or_else(|| "poisoned".into())));
+                match attacker {
+                    Some((ax, az, t)) => { self.log.push(format!("flee (attacked by npc {t} at {ax},{az}, hp {:?})", w.stats.get(&3))); self.fled_from = Some((t, ax, az)); }
+                    None => self.log.push(format!("danger ({}); leaving", hostile.map(|h| format!("npc {} at {},{}", h.2, h.0, h.1)).unwrap_or_else(|| "poisoned".into()))),
+                }
                 match region {
                     r if crate::site::of_region(r).is_some() => return Some(vec![crate::site::exit_altar(w)]),
                     Region::Mine => { let p = crate::army::nearest_portal(w); return Some(vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 }]); }
@@ -435,6 +461,50 @@ mod tests {
         e.tick(&w, &mut o);
         assert!(!o.buf.is_empty(), "the old resume walks back toward step 0");
         assert!(maze_resume(2880, 4544).is_none() && maze_resume(3200, 3200).is_none(), "off the maze: no room");
+    }
+
+    /// an ordinary npc (a nasty tree, 152) hitting us beside our work: (bot, the npc's nid)
+    fn attacked(face_us: bool) -> World {
+        let mut w = World::default();
+        w.me.pos = Some((3100, 3340, 0));
+        w.pid = Some(7);
+        w.hurt_at = Some(Instant::now());
+        w.npcs.list = vec![rs_proto::npc::Npc { nid: 40, ntype: 152, x: 3101, z: 3340, anim: 0, anim_n: 0, face: if face_us { 7 + 32768 } else { 0xffff } }];
+        w
+    }
+    fn flees(p: &Option<Vec<Action>>) -> bool { matches!(p.as_deref(), Some([Action::WalkNear(..)])) }
+
+    /// a Woodcutter hurt by a facing npc flees, says so, and reports where it was attacked; not when unhurt or not faced
+    #[test]
+    fn gatherer_flees_an_attacking_npc() {
+        let none = std::collections::HashMap::new();
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = attacked(true);
+        let p = ev.interrupt("Max Miller", &mut w, false, true, &none, &[]);
+        assert!(flees(&p), "{p:?}");
+        assert!(ev.log.iter().any(|l| l.starts_with("flee (attacked by npc 152")), "{:?}", ev.log);
+        assert_eq!(ev.fled_from, Some((152, 3101, 3340)));
+        assert!(ev.flee_note() != "none", "the DIED line shows the flee");
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        assert!(!flees(&ev.interrupt("Max Miller", &mut attacked(false), false, true, &none, &[])), "not facing us: not ours");
+        let mut w = attacked(true); w.hurt_at = None;
+        assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "not hurt: nothing to leave");
+    }
+
+    /// a Duelist (flee_attackers off) fights its target; a thief stunned by its own mark keeps picking, but still flees
+    /// anything else that hits it
+    #[test]
+    fn fighters_and_stunned_thieves_stay() {
+        let none = std::collections::HashMap::new();
+        let mut duel = EventCtl::default();
+        duel.note_target(Some(40));
+        assert!(duel.interrupt("Ivo Steel", &mut attacked(true), false, true, &none, &[]).is_none());
+        let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
+        thief.note_target(Some(40)); // our pickpocket mark
+        thief.note_target(None);     // between picks: the exemption outlives the op
+        assert!(thief.interrupt("Kit Thief", &mut attacked(true), false, true, &none, &[]).is_none(), "stunned by our mark");
+        let mut w = attacked(true); w.npcs.list[0].nid = 41; // someone else
+        assert!(flees(&thief.interrupt("Kit Thief", &mut w, false, true, &none, &[])));
     }
 
     /// a flee walk that times out short of its tile is not a job failure; any other walk failure still is
