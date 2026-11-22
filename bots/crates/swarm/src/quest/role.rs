@@ -170,6 +170,8 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
         b.train = None; b.train_fails = 0;
         return None;
     }
+    // collecting coins at the treasury (a control-key test or a training NeedCoins): stand there, the desk runs in the session
+    if coin_ask(name).is_some() { if let Some(v) = coin_trip(name, w) { return Some(v); } }
     let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(super::qkey(q))).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
     // a guest trains only for its own quest: Mira Tanner (a courier, Plague City given up at a sold-out shop) went to
     // collect The Knight's Sword's iron bars from the fleet's keeper (2026-11-20)
