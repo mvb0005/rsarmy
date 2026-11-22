@@ -243,6 +243,11 @@ The user moved the guard pack (~1,650 deaths at Falador with Defence 1) to cows 
   An npc that's being fought by someone else is skipped for 10 s; one we can't reach (the field has trees and rocks inside) for 60 s.
 - **Loot:** cow fighters pick up cow hides only (capped at 13), chicken fighters only feathers (they stack; kept for fishing).
   A loot tile clicked for 10 s without the item landing is skipped. Stale piles had all 10 cow fighters standing still.
+- **Prayer** (2026-11-21): every kill drops bones (`npc_combat.param` death_drop). Only in the respawn gap (no free npc
+  to fight), a fighter takes the bones on its own confirmed kills' tiles (tracked for 55 s, inside the killer's 100-tick
+  private window) and buries them (`bury_bone.rs2`: op1 on the held obj, one tick, 4.5 xp). It buries only the bones
+  it picked up there (a counter), never quest bones (Demon Slayer keeps 25). Same loot rules: the 10 s stale-pile skip,
+  barred tiles, and duel::tick never runs within 3 s of a trade window. Status: `duel.prayer_gained`, `duel.bots[].pray`.
 - **Hide runners** (`Job::HideRunner`, recruited from surplus RC Miners): one holds the hide desk (`farm::HIDE_DESK`, on
   the shared trade engine `swarm::desk`) at (3253,3280). The holder is resolved from the roster each think (first runner
   at the desk with room; kept mid-turn) and stored in `Shared.desks`. A cow fighter with 10+ hides waits in line next to
