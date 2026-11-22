@@ -67,6 +67,8 @@ pub const REQS: &[(&str, &[(u8, u8)])] = &[
 /// Not troll (a level-113 troll), itexam (Herblore has no method) or ikov (dead stage 2: 47k Thieving xp toward a quest
 /// that can't run would replace the Steels' combat). Crafting: Elemental Workshop (20, the cheapest of the seven quests
 /// Crafting blocks: 4 stages; it also needs Mining and Smithing 20), else Nature Spirit (18) for a Steel short of Mining.
+/// Both are level targets only: their auto runs don't complete yet (docs/quest-auto-coverage.md: elemental_workshop
+/// 0/4 dead stage, druidspirit 0/21 on the silver sickle); the levels are the user's goal in themselves.
 /// Not regicide (Agility 56), mortton or zanaris (their levels come with these, or need Woodcutting 36).
 pub const TRAIN_FOR: &[&str] = &["auto:fishingcompo", "auto:desertrescue", "auto:seaslug", "auto:grandtree", "auto:elemental_workshop", "auto:druidspirit"];
 

@@ -1026,11 +1026,12 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 v.push(Action::UseOnHeld { obj: train::NEEDLE, onto: train::LEATHER, until: Cond::MainIf(train::IF_LEATHER), timeout: 15 });
             }
             // the button closes the menu and starts the batch (leather.rs2 craft_leather: if_close, then a weakqueue
-            // item every 2 ticks): the first item, then the rest of the ten (or the load, or the last reel)
+            // item every 2 ticks): the first item, then the rest of the ten (or the load, the last reel, or a chat such as
+            // a level-up box ending the batch early, exec's Fletch)
             v.push(Action::Button { com: button, until: Cond::CountBelow(train::LEATHER, n), timeout: 15 });
             let left = n.saturating_sub(10);
             let seq = w.msg_seq;
-            v.push(Action::Wait { until: Cond::Any(vec![Cond::CountBelow(train::LEATHER, left + 1), Cond::MsgAfter(seq, "your last reel")]), timeout: 40 });
+            v.push(Action::Wait { until: Cond::Any(vec![Cond::CountBelow(train::LEATHER, left + 1), Cond::MsgAfter(seq, "your last reel"), Cond::ChatOpen]), timeout: 40 });
             Plan::Act(v)
         }
         Do::Pickpocket => match crate::fleet::earn_fare(w, rt) {
