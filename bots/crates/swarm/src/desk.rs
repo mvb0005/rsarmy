@@ -363,7 +363,14 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
         // nothing to offer, and the empty window sat until the 20 s watchdog: Pia Wright, Juno Brewer at coin_in, 2026-11-22)
         let has_load = spec.flow != Flow::ToOwner || load.iter().any(|(o, _)| w.inv.count(*o) > 0);
         if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) && has_load { d.queue.push_back(name.to_string()); }
-        if d.current.as_deref() != Some(name) { ctl.turn = None; return true; }
+        if d.current.as_deref() != Some(name) {
+            ctl.turn = None;
+            // an open confirm screen with the owner that no turn of ours owns (the engine desk lost the turn mid-window and the
+            // legacy Quartermaster desk followed it): accept it, or it sits 20 s to the watchdog (Tia Glazer at qm_iron, 13 incidents, 2026-11-22)
+            if spec.flow == Flow::ToPartner && w.main_if == Some(IF_TRADECONFIRM) && window_partner(w).is_some_and(|p| p.eq_ignore_ascii_case(owner))
+                && ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now()); }
+            return true;
+        }
         let pick = d.pick_id;
         (s.live.get(owner).and_then(|l| l.pid), pick, s.live.get(owner).and_then(|l| l.pos))
     };
@@ -479,6 +486,17 @@ mod tests {
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
         assert!(!owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
         assert!(current(&sh, &sp).is_none());
+    }
+
+    /// a ToPartner partner whose turn ended while the confirm screen was up still accepts it
+    #[test]
+    fn partner_accepts_unowned_confirm() {
+        let (sp, sh) = (spec(Flow::ToPartner), shared((3201, 3200)));
+        let mut w = World::default(); w.me.pos = Some((3200, 3200, 0));
+        w.main_if = Some(IF_TRADECONFIRM); w.texts.insert(COM_TRADE_OTHERPLAYER, "Trading With: Q".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(partner_tick("P", "Q", &sp, &vec![(441, 0)], &w, &mut out, &sh, &mut ctl));
+        assert!(!out.buf.is_empty(), "did not accept the confirm");
     }
 
     /// to-owner: done when the owner's count rose by the load
