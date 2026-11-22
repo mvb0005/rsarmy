@@ -517,7 +517,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
-                        consecutive_fails += 1;
+                        // a questing Steel's "no path" belongs to the quest role's budget (fare, food, then MAX_FAILS and a
+                        // STUCK report): counted here too, the 6th relogged one failure before the role could give up
+                        // (Wyn, Rex, Bo Steel looped on Hazeel Cult's hideout, 2026-11-21)
+                        if !(questing && why.contains("no path")) { consecutive_fails += 1; }
                         if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
                         if broke >= 2 {
                             sh.lock().unwrap().retire(name, "broke: no pickaxe, no coins, empty bank");
