@@ -11,7 +11,7 @@
 //! The user's rules for anything training with runes (2026-11-18), as hard gates here:
 //! - never take too many runes at once: on the farm (chickens hit 0) the user lifted this for training (2026-11-19:
 //!   "buy the whole rune stock"); a visit buys what finishing Magic 50 needs. Trips that carry runes stay small;
-//! - always have food: no casting under FOOD_MIN pieces; the cooks' dropped shrimps at the Rimmington range;
+//! - always have food: no casting under FOOD_MIN pieces; the cooks' food desk at the Rimmington range;
 //! - always have an escape plan: the tick-eater runs every frame (think), and out of food at low hp → the nearest bank.
 
 use std::collections::HashMap;
@@ -117,7 +117,7 @@ const FOOD_CARRY: u32 = 5;
 const FOOD_MIN: u32 = 3;
 /// food carried into Plague City at least (more when the stage asks: survive::need, 12 at the cure's snape grass), so the
 /// quest role's own supply never fights cows for more
-const QUEST_FOOD: u32 = 8;
+pub const QUEST_FOOD: u32 = 8;
 /// out of food at this hp or less: off to the nearest bank (the escape plan)
 const FLEE_HP: u8 = 4;
 /// Magic the couriers train to: Ardougne Teleport (51, with Plague City done: user, 2026-11-20); Falador Teleport (37)
@@ -282,7 +282,7 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
             return Some(vec![Action::Shop { npc: NPC_ZAFF, sell: vec![], buy: Some((STAFF_OF_AIR, STAFF_SLOT)), until: Cond::Has(STAFF_OF_AIR), timeout: 60 }]);
         }
     }
-    // food: never cast without it. The cooks drop their cooked shrimps at the Rimmington range: pick some up
+    // food: never cast without it. The Rimmington cooks' desk hands out cooked shrimps
     let food = survive::food_count(w);
     if food < FOOD_MIN || (food < FOOD_CARRY && near_cooks(w)) { return shrimps(m, w, rt); }
     // the shop visit (user, 2026-11-19: "fall back to worse spells as we can, and buy the whole rune stock"): at the
@@ -354,68 +354,23 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
     Some(vec![Action::CastOnNpc { spell: sp.com, nid: c.nid, until: Cond::CountBelow(sp.runes[0].0, w.inv.count(sp.runes[0].0)), timeout: 15 }])
 }
 
-/// Food: pick up the cooks' dropped shrimps at the Rimmington range (no fighting, no coins)
+/// Food: the cooks' food desk at the Rimmington range (no fighting, no coins)
 fn shrimps(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    note(m, w, "fetching food (Rimmington cooks' shrimps)", 0);
-    cooks_shrimp(&m.name, w, rt)
+    note(m, w, "fetching food (the Rimmington cooks' desk)", 0);
+    to_cook_food(&m.name, w, rt)
 }
 
-/// One step of taking a shrimp the cooks dropped in their room (couriers' food, and the gatherers' poison food:
-/// fleet::food_trip): there, else the way there. Each bot takes a pile no other bot is taking.
-pub fn cooks_shrimp(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+/// Walk to the cooks' waiting tile (couriers' food, and the gatherers' poison food: fleet::food_trip). Standing there, the
+/// fleet think takes over: the owner cook's food desk (fleet::cook_food_desk) hands cooked shrimps over.
+pub fn to_cook_food(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let (_, wait) = cooks()?;
-    let v = crate::fleet::go(rt, w, wait, &[], 3)?;
-    if !v.is_empty() { return Some(v); }
-    // each bot claims its own pile (PICKED: another bot's pick in the last 25 s is theirs), nearest first, so two
-    // don't race for one tile (94 fishers and cooks plus 24 woodcutters timed out on one tile, 2026-11-22)
-    let tiles = shrimp_tiles(name, w);
-    let pick = {
-        let picked = PICKED.lock().unwrap();
-        let theirs = |t: &(i32, i32)| picked.iter().any(|(n, (p, at))| n != name && p == t && at.elapsed() < Duration::from_secs(25));
-        tiles.iter().find(|t| !theirs(t)).copied()
-    };
-    Some(match pick.as_ref() {
-        Some(&(x, z)) => {
-            // the same tile again 18 s or more after the last pick: that take timed out (20 s), so the tile is out of
-            // our reach: skip it 10 min. 2026-11-22: 92 takes timed out on 2969,3209 (the cooks' idle tile by the range)
-            // from 2968,3211, 2 tiles short. A take that works ends in a few seconds.
-            let mut picked = PICKED.lock().unwrap();
-            if let Some((t, at)) = picked.get(name) {
-                if *t == (x, z) && at.elapsed() >= Duration::from_secs(18) && at.elapsed() < Duration::from_secs(120) {
-                    BAD_TILES.lock().unwrap().insert((name.to_string(), (x, z)), Instant::now());
-                    picked.remove(name);
-                    return Some(vec![Action::WalkNear(wait.0, wait.1, 2)]);
-                }
-            }
-            picked.insert(name.to_string(), ((x, z), Instant::now()));
-            vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }]
-        }
-        None => vec![Action::WalkNear(wait.0, wait.1, 2)],
-    })
+    ERRAND.lock().unwrap().insert(name.to_string(), Instant::now());
+    crate::fleet::go(rt, w, wait, &[], 3)
 }
-static PICKED: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant)>>> = LazyLock::new(Default::default);
-static BAD_TILES: LazyLock<Mutex<HashMap<(String, (i32, i32)), Instant>>> = LazyLock::new(Default::default);
-/// the shrimps on the cooks' room floor we can see and haven't failed to take lately, nearest first
-fn shrimp_tiles(name: &str, w: &World) -> Vec<(i32, i32)> {
-    let Some((room, _)) = cooks() else { return vec![] };
-    let bad = BAD_TILES.lock().unwrap();
-    let mut tiles: Vec<(i32, i32)> = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
-        .map(|(p, _)| *p).filter(|p| bad.get(&(name.to_string(), *p)).is_none_or(|t| t.elapsed() > Duration::from_secs(600))).collect();
-    tiles.sort_by_key(|(x, z)| (w.dist(*x, *z), *x, *z));
-    tiles
-}
-#[cfg(test)]
-pub fn backdate_pick(name: &str, by: Duration) { if let Some(p) = PICKED.lock().unwrap().get_mut(name) { p.1 -= by; } }
-/// (shrimp tiles in the room we see, those we skip after a timed-out take, objs of any kind in the room): diagnostics
-pub fn shrimp_census(name: &str, w: &World) -> (usize, usize, usize) {
-    let Some((room, _)) = cooks() else { return (0, 0, 0) };
-    let inside = |x: i32, z: i32| x >= room[0] && x <= room[2] && z >= room[1] && z <= room[3];
-    let seen = w.objs.iter().filter(|((x, z), v)| inside(*x, *z) && v.iter().any(|(o, _)| *o == SHRIMPS)).count();
-    let any = w.objs.iter().filter(|((x, z), _)| inside(*x, *z)).map(|(_, v)| v.len()).sum();
-    (seen, seen - shrimp_tiles(name, w).len(), any)
-}
-/// a shrimp on the cooks' room floor we can take
-pub fn shrimp_in_sight(name: &str, w: &World) -> bool { !shrimp_tiles(name, w).is_empty() }
+/// bot → when it last set out for the cooks' food (only a bot on the errand stands at the desk: others pass the room)
+static ERRAND: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+pub fn food_errand(name: &str) -> bool { ERRAND.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(900)) }
+pub fn food_errand_end(name: &str) { ERRAND.lock().unwrap().remove(name); }
 /// within `r` tiles of the cooks' waiting tile
 pub fn by_cooks(w: &World, r: i32) -> bool { cooks().is_some_and(|(_, (x, z))| w.dist(x, z) <= r) }
 
@@ -582,7 +537,7 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
             note(m, w, &format!("banking {notes} collected notes at the pickup"), 0);
             return Some(vec![Action::BankOps { booth: PICKUP_BOOTH, ops: vec![BankOp::DepositAll(cert)], timeout: 60 }]);
         }
-        // at the Quartermaster: the desk takes them (fleet think: wants_desk)
+        // at the Quartermaster: the desk takes them (fleet think: wants_desk → desk::partner_tick at qm_in)
         if at_qm { note(m, w, &format!("handing {notes} iron notes to the Quartermaster"), 0); return Some(vec![]); }
         // anywhere else (a reload or an escape mid-errand): into the nearest bank, never carried on a trip
         note(m, w, &format!("banking {notes} notes before travelling"), 0);

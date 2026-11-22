@@ -37,8 +37,6 @@ pub const AXE: u16 = 1351;
 /// Gerrant's Fishing Supplies, Port Sarim (3013,3225): stock slot 0 = net (5 gp)
 pub const NPC_GERRANT: u16 = 558;
 pub const TINDERBOX: u16 = 590;
-/// trademain:otherplayer ("Trading With: <name>", interface.pack 3417): who the open trade window is really with
-const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub const STAT_WOODCUTTING: u8 = 8;
 pub const STAT_FISHING: u8 = 10;
 pub const STAT_COOKING: u8 = 7;
@@ -92,8 +90,6 @@ const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
 const VAR_W_BOOTH: (u16, i32, i32) = (2213, 3186, 3436);
 /// iron bars banked before a smelter takes them to the anvils
 const SMITH_AT: u32 = 100;
-/// Doric wants 6 clay, 4 copper ore, 2 iron ore: the kit, as (note, ore, count)
-pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPER, 4), (CERT_IRON, IRON, 2)];
 /// never dropped or banked by the jobs
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
@@ -109,30 +105,32 @@ pub const KEEP: [u16; 23] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1
 /// 180 s and a 10-hp gatherer regenerates ~3 of it, so two shrimps (3 each) carry it through (world.rs
 /// `ten_hp_gatherer_with_two_shrimps_survives_a_triffid_poison`). Two slots of 28.
 pub const GATHER_FOOD: u32 = 2;
-/// food trips at once, fleet-wide (a deploy found ~250 gatherers with none: not all to the cooks' room at once)
-/// (per pod; 24 had a quarter of the 104 woodcutters off their trees, normal-tree xp/h 3.9k vs 7.0k, 2026-11-22).
-/// 0 for now: the census line at fca5df4 found the room bare (0 shrimp tiles seen, 1 obj, every arrival), so a trip
-/// from the trees only costs throughput. Bots beside the cooks (the desk's fishers) still take what they see.
-const FOOD_TRIPS_MAX: usize = 0;
+/// food trips at once, fleet-wide, per pod (24 had a quarter of the 104 woodcutters off their trees, normal-tree xp/h 3.9k vs
+/// 7.0k, 2026-11-22; with the cooks' desk serving two shrimps a trip, 10)
+const FOOD_TRIPS_MAX: usize = 10;
 /// a trip not done by then is dropped, and that bot tries again this much later
 const FOOD_TRIP_FOR: Duration = Duration::from_secs(600);
 const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
-/// at the cooks with no shrimp in sight: back to work, and try again this much later (5 min had the unfed woodcutters back every 5 min) (no waiting there: 85 of the desk's
-/// fishers stood in the room for shrimps with their catch unsold, so the cooks had nothing to cook and drop, 2026-11-22)
+/// at the cooks' desk this long unserved (no cook, none cooked yet): back to work, and try again this much later
 const FOOD_NONE_FOR: Duration = Duration::from_secs(1200);
+const FOOD_WAIT: Duration = Duration::from_secs(150);
+/// the cook that owns the food desk keeps this many cooked shrimps (its pack also takes the fishers' raw catch) and drops the rest
+pub const COOK_FOOD_KEEP: u32 = 12;
 /// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// bot → when it first stood at the cooks' food desk short of food
+static FOOD_AT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static FOOD_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 fn is_food(o: u16) -> bool { crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) }
 pub fn food_held(inv: &[(u16, u32)]) -> u32 { inv.iter().filter(|(o, _)| is_food(*o)).map(|(_, n)| *n).sum() }
 
-/// Short of GATHER_FOOD pieces: take shrimps the cooks dropped in their Rimmington room (courier::cooks_shrimp). It's
-/// free (the cooks drop every fish they cook: ~18k an hour) and already the couriers' food; the food shops don't
-/// stock enough (Wydin's: 3 bananas, no bread) and no gatherer banks food. A mainland trip is 1-3 min each way
-/// (webwalk ETA, 2026-11-22: Varrock 99 s, Draynor 154 s, Rimmington's own fishers 0), once per bot: the food is
-/// kept (KEEP) and only eaten on a poison. The western hub is two boats away: not from there. At most
-/// FOOD_TRIPS_MAX at once; a bot already beside the cooks (the fish desk's fishers) goes without a slot.
+/// Short of GATHER_FOOD pieces: walk to the cooks' food desk (cook_food_desk: the owner cook keeps cooked shrimps and
+/// hands them out, `think` runs the trade once we stand there). It's free (the cooks cook ~18k fish an hour) and already
+/// the couriers' food; the food shops don't stock enough (Wydin's: 3 bananas, no bread) and no gatherer banks food. A
+/// mainland trip is 1-3 min each way (webwalk ETA, 2026-11-22: Varrock 99 s, Draynor 154 s, Rimmington's own fishers 0),
+/// once per bot: the food is kept (KEEP) and only eaten on a poison. The western hub is two boats away: not from there.
+/// At most FOOD_TRIPS_MAX at once; a bot already beside the cooks (the fish desk's fishers) goes without a slot.
 fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let held = food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>());
     let mut done = None;
@@ -143,14 +141,6 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if let Some(t) = done { sh.lock().unwrap().event(format!("{name}: food {held}/{GATHER_FOOD} held (a {} s trip to the Rimmington cooks)", t.elapsed().as_secs())); }
     if held >= GATHER_FOOD || w.free_slots() == 0 || !w.pos().is_some_and(|p| p.0 >= 2900 && p.2 == 0) { return None; }
     if FOOD_SKIP.lock().unwrap().get(name).is_some_and(|t| Instant::now() < *t) { return None; }
-    if crate::courier::by_cooks(w, 3) && !crate::courier::shrimp_in_sight(name, w) {
-        FOOD_TRIPS.lock().unwrap().remove(name);
-        FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_NONE_FOR);
-        // instrument (2026-11-22: trips arrive and find none while the cooks drop ~a third of their fish as shrimps)
-        let (seen, skipped, objs) = crate::courier::shrimp_census(name, w);
-        sh.lock().unwrap().event(format!("{name}: food: none to take at the cooks ({seen} shrimp tiles seen, {skipped} skipped after a timed-out take, {objs} objs in the room; {held}/{GATHER_FOOD} held): back to work"));
-        return None;
-    }
     let near = crate::courier::by_cooks(w, 20);
     let gave_up = {
         let mut trips = FOOD_TRIPS.lock().unwrap();
@@ -169,8 +159,12 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         sh.lock().unwrap().event(format!("{name}: food trip over {} s with {held}/{GATHER_FOOD}: back to work, again in {} min", FOOD_TRIP_FOR.as_secs(), FOOD_SKIP_FOR.as_secs() / 60));
         return None;
     }
-    crate::courier::cooks_shrimp(name, w, rt)
+    crate::courier::to_cook_food(name, w, rt)
 }
+/// the food a job carries: gatherers GATHER_FOOD against poison, couriers a quest's worth
+fn food_want(job: Job) -> u32 { match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, _ => 0 } }
+/// a cook mid-trade with a fisher at the legacy fish desk (the food desk waits for it)
+fn in_trade_legacy(sh: &Arc<Mutex<Shared>>, name: &str) -> bool { sh.lock().unwrap().fleet.cook_desks.get(name).is_some_and(|d| d.current.is_some()) }
 /// food trips under way (status)
 fn food_trips() -> usize { FOOD_TRIPS.lock().unwrap().values().filter(|t| t.elapsed() < FOOD_TRIP_FOR).count() }
 
@@ -224,10 +218,9 @@ pub fn sites() -> &'static Sites { SITES.get().expect("fleet sites not loaded") 
 pub fn try_sites() -> Option<&'static Sites> { SITES.get() }
 
 // ---------------------------------------------------------------- shared state (army::Shared::fleet)
-/// The Quartermaster's trade desk: one partner at a time, picked from the queue of bots standing at the desk.
+/// A cook's fish desk (one per cook): one fisher at a time, picked from the fishers' line.
 #[derive(Default)]
-pub struct Desk { pub queue: VecDeque<String>, pub current: Option<String>, pub picked: Option<Instant>, pub req: Option<(String, Instant)>,
-    pub stock_before: [u32; 3],
+pub struct Desk { pub current: Option<String>, pub picked: Option<Instant>, pub req: Option<(String, Instant)>,
     /// "Accepted trade." seen: book it once the inventory update lands (it can trail the message)
     pub done_at: Option<Instant> }
 
@@ -245,7 +238,6 @@ impl FleetMode {
 #[derive(Default)]
 pub struct FleetState {
     pub mode: FleetMode,
-    pub desk: Desk,
     /// notes the Quartermaster holds: clay, copper, iron
     pub stock: [u32; 3],
     pub ore_in: [u64; 3],
@@ -508,9 +500,9 @@ pub fn status(s: &Shared) -> serde_json::Value {
     serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site,
         "target": { "size": f.size },
         "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] },
-                "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
+                "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] } },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
-        "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
+        "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "qm_in": crate::desk::status(s, &qm_in_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()), "cook_food": crate::desk::status(s, &cook_food_desk()) },
         "carriers": carriers,
         "fletching": fletch_status(s),
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
@@ -643,7 +635,7 @@ fn deposit_junk(w: &World) -> Vec<BankOp> {
     v.into_iter().map(BankOp::DepositAll).collect()
 }
 
-fn has_notes(w: &World) -> bool { KIT.iter().any(|(c, _, _)| w.has(*c)) }
+fn has_notes(w: &World) -> bool { QM_TRADES.iter().any(|c| w.has(*c)) }
 
 /// Per-session planner state: failures in a row, and the gather loop's own state (task::gather)
 #[derive(Default)]
@@ -707,8 +699,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // gifts, runes, fish and tools next to the three note stacks it trades. Only between partners: never with a
             // window open or a partner picked (the desks run in think)
             // (two locks of Shared in one expression deadlock: one at a time)
-            let legacy_free = sh.lock().unwrap().fleet.desk.current.is_none();
-            let idle = legacy_free && crate::desk::current(sh, &qm_iron_desk()).is_none() && !in_trade(w);
+            let idle = crate::desk::current(sh, &qm_iron_desk()).is_none() && crate::desk::current(sh, &qm_in_desk()).is_none() && !in_trade(w);
             if idle && w.inv.slots.iter().flatten().any(|(o, _)| !QM_TRADES.contains(o)) {
                 let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !QM_TRADES.contains(o)).collect();
                 junk.sort(); junk.dedup();
@@ -997,129 +988,6 @@ pub struct FTrade { requested: Option<Instant>, last: Option<Instant>, acc_main:
 impl FTrade { fn due(&self, ms: u64) -> bool { self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(ms)) } }
 
 fn in_trade(w: &World) -> bool { crate::army::in_trade(w) }
-
-/// A gatherer (giving notes) or quester (receiving a kit) at the desk.
-fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
-    let qm_pid = {
-        let mut s = sh.lock().unwrap();
-        let qm = s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired).map(|m| m.name.clone());
-        let q = &mut s.fleet.desk;
-        let business = has_notes(w);
-        if business && !in_trade(w) && q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
-        if q.current.as_deref() != Some(name) { return; }
-        qm.and_then(|qm| s.live.get(&qm).and_then(|l| l.pid))
-    };
-    let Some(qm_pid) = qm_pid else { return };
-    if in_trade(w) { ft.seen = Some(Instant::now()); }
-    match w.main_if {
-        Some(IF_TRADEMAIN) => {
-            let mut all_in = true;
-            for (c, _, _) in KIT {
-                if w.inv.count(c) > 0 { all_in = false; if ft.due(900) { if let Some(slot) = w.inv.first_slot(c) { out.trade_offer_all(c, slot); ft.last = Some(Instant::now()); } } }
-            }
-            if all_in && w.trade_mine.used() > 0 && (!ft.acc_main || ft.due(3000)) { out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now()); }
-        }
-        Some(IF_TRADECONFIRM) => { if !ft.acc_conf || ft.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); ft.acc_conf = true; ft.last = Some(Instant::now()); } }
-        _ => {
-            ft.acc_main = false; ft.acc_conf = false;
-            // exactly one pending request: re-ask only after 5 s with nothing open (a second op in flight closes the window),
-            // and never in the gap between the two trade screens
-            let gap = ft.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-            if w.chat.is_none() && !gap && ft.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) { out.op_player_trade(qm_pid); ft.requested = Some(Instant::now()); }
-        }
-    }
-}
-
-/// The Quartermaster: pick the next partner standing at the desk, answer its request once, hand out a kit or take notes.
-fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
-    let qm_spot = sites().qm();
-    let mut s = sh.lock().unwrap();
-    if !in_trade(w) && s.fleet.desk.done_at.is_none() { s.fleet.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
-    let near = |l: &crate::army::Live| l.online && l.pos.is_some_and(|(x, z, _)| (x - qm_spot.0).abs().max((z - qm_spot.1).abs()) <= 6);
-    if s.fleet.desk.current.is_none() {
-        for _ in 0..s.fleet.desk.queue.len() {
-            let Some(c) = s.fleet.desk.queue.pop_front() else { break };
-            if !s.roster.iter().any(|m| m.name == c) { continue; }
-            if !s.live.get(&c).is_some_and(near) { continue; } // walked off: it re-queues when it's back
-            // read the stock from our own inventory (after a reload s.fleet.stock is still 0: booked a whole stock as a delivery)
-            let stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
-            let d = &mut s.fleet.desk;
-            d.current = Some(c); d.picked = Some(Instant::now()); d.stock_before = stock; d.done_at = None;
-            *ft = FTrade::default();
-            break;
-        }
-    }
-    // the window says who we're trading with. After a hot reload (desk state is in memory) the desk had picked a gatherer
-    // while the window was a quester's: it never offered/accepted right and kits stopped (2026-11-16). Believe the window.
-    if in_trade(w) && s.fleet.desk.done_at.is_none() {
-        let who = w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string()));
-        if let Some(n) = who.and_then(|who| s.roster.iter().find(|m| m.name.eq_ignore_ascii_case(&who)).map(|m| m.name.clone())) {
-            if s.fleet.desk.current.as_deref() != Some(n.as_str()) {
-                let before: [u32; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON].map(|c| w.inv.count(c) + w.trade_mine.count(c));
-                let was = s.fleet.desk.current.clone();
-                s.event(format!("desk: the open window is with {n}, not {was:?}; following the window"));
-                let d = &mut s.fleet.desk;
-                if let Some(old) = d.current.replace(n.clone()) { d.queue.push_front(old); }
-                d.queue.retain(|x| x != &n); d.picked = Some(Instant::now()); d.stock_before = before;
-            }
-        }
-    }
-    let Some(partner) = s.fleet.desk.current.clone() else { return };
-    // a completed trade: book it when the stock moved (or after 2 s)
-    if let Some(t) = s.fleet.desk.done_at {
-        let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
-        if !in_trade(w) && (now != s.fleet.desk.stock_before || t.elapsed() > Duration::from_secs(2)) { book_trade(&mut s, now); }
-        return;
-    }
-    if !in_trade(w) && !s.live.get(&partner).is_some_and(near) { s.event(format!("desk: {partner} left; next")); s.fleet.desk.current = None; return; }
-    if in_trade(w) { s.fleet.desk.picked = Some(Instant::now()); }
-    if s.fleet.desk.picked.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
-        s.event(format!("desk: {partner} never traded (15 s); back of the queue"));
-        s.fleet.desk.current = None; s.fleet.desk.queue.push_back(partner);
-        drop(s); if in_trade(w) { out.close_modal(); } return;
-    }
-    let pid = s.live.get(&partner).and_then(|l| l.pid);
-    let req = s.fleet.desk.req.clone();
-    drop(s);
-    if in_trade(w) { ft.seen = Some(Instant::now()); }
-    if in_trade(w) && ft.due(2500) {
-        sh.lock().unwrap().event(format!("desk: in {} with {partner}: offered {:?}, they offer {} items, inv notes {:?}, accepted {}/{}",
-            if w.main_if == Some(IF_TRADEMAIN) { "trade" } else { "confirm" }, KIT.map(|(c, _, _)| w.trade_mine.count(c)), w.trade_other.used(),
-            KIT.map(|(c, _, _)| w.inv.count(c)), ft.acc_main, ft.acc_conf));
-    }
-    match w.main_if {
-        Some(IF_TRADEMAIN) => {
-            if w.trade_other.used() > 0 && (!ft.acc_main || ft.due(3000)) {
-                out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
-            }
-        }
-        Some(IF_TRADECONFIRM) => { if !ft.acc_conf || ft.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); ft.acc_conf = true; ft.last = Some(Instant::now()); } }
-        _ => {
-            ft.acc_main = false; ft.acc_conf = false;
-            let gap = ft.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-            if let (Some((who, at)), Some(pid)) = (req, pid) {
-                if who == partner && at.elapsed() < Duration::from_secs(4) && ft.answered != Some(at) && w.chat.is_none() && !gap {
-                    out.op_player_trade(pid); ft.answered = Some(at); ft.last = Some(Instant::now());
-                    sh.lock().unwrap().event(format!("desk: answering {partner}'s trade request"));
-                } else if who != partner && at.elapsed() < Duration::from_millis(400) {
-                    sh.lock().unwrap().event(format!("desk: request from {who} ignored (current partner {partner})"));
-                }
-            }
-            // idle: back to the spot (answering a request walks us next to the partner)
-            if ft.answered.is_none_or(|t| t.elapsed() > Duration::from_secs(6)) && w.dist(qm_spot.0, qm_spot.1) > 2 && ft.due(2000) { out.move_click(qm_spot.0, qm_spot.1, false); ft.last = Some(Instant::now()); }
-        }
-    }
-}
-
-fn book_trade(s: &mut Shared, now: [u32; 3]) {
-    s.fleet.desk.done_at = None;
-    let Some(p) = s.fleet.desk.current.take() else { return };
-    let before = s.fleet.desk.stock_before;
-    s.fleet.stock = now;
-    let got: Vec<u32> = now.iter().zip(before.iter()).map(|(a, b)| a.saturating_sub(*b)).collect();
-    for i in 0..3 { s.fleet.ore_in[i] += got[i] as u64; }
-    s.event(format!("desk: {p} → {} clay, {} copper, {} iron (stock {} / {} / {})", got[0], got[1], got[2], now[0], now[1], now[2]));
-}
 
 /// standing at the desk with something to trade
 fn wants_desk(m: &Member, w: &World) -> bool {
@@ -1621,6 +1489,42 @@ fn dwarf_plan(w: &World) -> Vec<Action> {
 pub fn qm_iron_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { level: 0, name: "qm_iron", flow: crate::desk::Flow::ToPartner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
+/// the Quartermaster's notes desk (swarm::desk): Diggers and carriers hand it their ore notes (clay, copper, iron)
+pub fn qm_in_desk() -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { level: 0, name: "qm_in", flow: crate::desk::Flow::ToOwner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
+}
+/// every note stack we hold (the partner's load at qm_in)
+fn qm_notes_held(w: &World) -> crate::desk::Load { QM_TRADES.iter().filter(|c| w.inv.count(**c) > 0).map(|c| (*c, 0)).collect() }
+/// the notes a Digger or carrier holds (the owner's load at qm_in, from its live inventory)
+fn qm_in_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    if !s.roster.iter().any(|m| m.name == partner && matches!(m.job, Job::Digger | Job::Carrier)) { return None; }
+    let l = s.live.get(partner)?;
+    let v: crate::desk::Load = QM_TRADES.iter().filter(|c| l.inv.iter().any(|(o, n)| o == *c && *n > 0)).map(|c| (*c, 0)).collect();
+    (!v.is_empty()).then_some(v)
+}
+fn qm_load(s: &Shared, spec: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    if spec.name == "qm_in" { qm_in_load(s, spec, partner) } else { qm_iron_load(s, spec, partner) }
+}
+/// the cooks' food desk (swarm::desk): the owner cook hands cooked shrimps to gatherers and couriers short of food
+pub fn cook_food_desk() -> crate::desk::DeskSpec {
+    // (at the cook's idle tile; radius 12 takes in the fishers' arrival tile outside the room)
+    let at = cook_site().and_then(|st| st.cook_idle).map(|t| (t[0], t[1])).unwrap_or((2969, 3209));
+    crate::desk::DeskSpec { level: 0, name: "cook_food", flow: crate::desk::Flow::ToPartner, at, radius: 12, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Never }
+}
+/// the cook that owns the food desk: the first in name order (the others drop their cooked fish)
+fn cook_food_owner(s: &Shared) -> Option<String> { s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired).map(|m| m.name.clone()).min() }
+/// shrimps the owner cook holds (its live inventory)
+fn cook_food_stock(s: &Shared) -> u32 { cook_food_owner(s).and_then(|o| s.live.get(&o).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::courier::SHRIMPS).map(|(_, n)| *n).sum())).unwrap_or(0) }
+/// what the owner cook gives a gatherer or courier short of food: shrimps up to its want (and its pack's room)
+fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    let job = s.roster.iter().find(|m| m.name == partner)?.job;
+    let l = s.live.get(partner)?;
+    let need = food_want(job).saturating_sub(food_held(&l.inv));
+    let room = 28u32.saturating_sub(l.inv.len() as u32);
+    let stock = cook_food_stock(s);
+    let n = need.min(room).min(stock);
+    (n > 0).then(|| vec![(crate::courier::SHRIMPS, n)])
+}
 /// what the Quartermaster gives a smelter: up to 300 of its iron-ore notes (none under a load's worth)
 fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     if !s.roster.iter().any(|m| m.name == partner && m.job == Job::Smith) { return None; }
@@ -1847,6 +1751,8 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
 
 // ---------------------------------------------------------------- one think of a fleet bot's session (called by rcarmy)
 pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_since: Option<Instant>, trade_seen: Option<Instant>,
+    /// the Quartermaster's note counts at the last think outside a trade (ore_in books the rises)
+    qm_stock: Option<[u32; 3]>,
     ui_seen: (Option<u16>, Option<u16>, Instant), last_dismiss: Instant, last_wield: Instant,
     /// a fisher at the fish desk since (COOK_WAIT)
     desk_since: Option<Instant>,
@@ -1857,7 +1763,7 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     /// the shared trade engine's per-session control (swarm::desk)
     dctl: crate::desk::DeskCtl }
 impl Default for Sess {
-    fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None,
+    fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None, qm_stock: None,
         ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default() } }
 }
 
@@ -1875,15 +1781,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Cutler { crate::desk::heard_request(sh, &[&knife_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Carrier { crate::courier::heard_request(sh, w, who); } }
-        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster {
-            sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now()));
-            crate::desk::heard_request(sh, &[&qm_iron_desk()], who, w.frames);
-        } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { crate::desk::heard_request(sh, &[&qm_iron_desk(), &qm_in_desk()], who, w.frames); } }
         if m.job == Job::Cook {
-            if let Some(who) = msg.strip_suffix(":tradereq:") { sh.lock().unwrap().fleet.cook_desks.entry(name.into()).or_default().req = Some((who.to_string(), Instant::now())); }
+            if let Some(who) = msg.strip_suffix(":tradereq:") {
+                sh.lock().unwrap().fleet.cook_desks.entry(name.into()).or_default().req = Some((who.to_string(), Instant::now()));
+                let owner = cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name);
+                if owner { crate::desk::heard_request(sh, &[&cook_food_desk()], who, w.frames); }
+            }
             if msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); let d = s.fleet.cook_desks.entry(name.into()).or_default(); if d.current.is_some() { d.done_at = Some(Instant::now()); } }
         }
-        if m.job == Job::Quartermaster && msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); if s.fleet.desk.current.is_some() { s.fleet.desk.done_at = Some(Instant::now()); } }
         // the server says "Oh dear you are dead!" (no comma)
         if msg.contains("you are dead") {
             let killer = w.killer_npc();
@@ -2108,6 +2014,27 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
+    // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
+    // the owner cook serves it between fish trades
+    let food = cook_food_desk();
+    let food_owner = m.job == Job::Cook && cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name);
+    let food_role = food_want(m.job) > 0 && crate::courier::food_errand(name) && !fish_desk && w.region() == Region::Surface && w.dist(food.at.0, food.at.1) <= food.radius
+        && (in_trade(w) || (food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) < food_want(m.job) && w.free_slots() > 0))
+        && FOOD_SKIP.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t);
+    if food_role {
+        let since = *FOOD_AT.lock().unwrap().entry(name.to_string()).or_insert_with(Instant::now);
+        if since.elapsed() > FOOD_WAIT && !in_trade(w) {
+            FOOD_AT.lock().unwrap().remove(name); FOOD_TRIPS.lock().unwrap().remove(name); crate::courier::food_errand_end(name);
+            FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_NONE_FOR);
+            crate::desk::leave(sh, &food, name);
+            sh.lock().unwrap().event(format!("{name}: food: not served in {} s at the cooks (the owner holds {}): back to work, again in {} min", FOOD_WAIT.as_secs(), cook_food_stock(&sh.lock().unwrap()), FOOD_NONE_FOR.as_secs() / 60));
+        } else if !at_desk && !exec.busy() { at_desk = true; }
+    } else {
+        FOOD_AT.lock().unwrap().remove(name);
+        if !in_trade(w) && food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) >= food_want(m.job) { crate::courier::food_errand_end(name); }
+        if !in_trade(w) && crate::desk::in_line(sh, &food, name) { crate::desk::leave(sh, &food, name); }
+    }
+    let food_serving = food_owner && at_desk && !in_trade_legacy(sh, name) && (crate::desk::current(sh, &food).is_some() || crate::desk::has_work(sh, &food));
     // the bar keeper at its spot with bars while Steels are owed some (or mid-trade): the bar desk, not the plan
     let keeping = m.job == Job::Smith && {
         let s = sh.lock().unwrap();
@@ -2180,7 +2107,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // is resent after 1.2 s. Cheaper than handing the food back in the trade (offer clicks, room checks) or a Drop step.
     if m.job == Job::Cook && !in_trade(w) {
         ss.food_drops.retain(|(_, t)| t.elapsed() < Duration::from_millis(1200));
-        let slot = w.inv.slots.iter().enumerate().find_map(|(i, x)| match x { Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) => Some((i, *o)), _ => None });
+        // (the food desk's owner keeps COOK_FOOD_KEEP shrimps for the gatherers, and drops the rest)
+        let keep_shrimps = if cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name) { COOK_FOOD_KEEP } else { 0 };
+        let held_shrimps = (w.inv.count(crate::courier::SHRIMPS) as usize).saturating_sub(ss.food_drops.len());
+        let slot = w.inv.slots.iter().enumerate().find_map(|(i, x)| match x {
+            Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) && (*o != crate::courier::SHRIMPS || held_shrimps > keep_shrimps as usize) => Some((i, *o)),
+            _ => None });
         if let Some((i, o)) = slot { out.drop_slot(o, i); ss.food_drops.push((i, Instant::now())); }
     }
     // stray chat boxes (level-ups) make us "busy" to other players
@@ -2188,16 +2120,17 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         out.resume(); out.close_modal(); w.chat = None; ss.last_dismiss = Instant::now();
     }
     if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 {
-        // one partner at a time across both desks: the engine's iron desk (smelters) when it has someone and the legacy
-        // desk (Diggers' and couriers' notes) isn't mid-trade, else the legacy desk
-        let spec = qm_iron_desk();
-        if !in_trade(w) { sh.lock().unwrap().fleet.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
-        let engine = crate::desk::current(sh, &spec).is_some() || (sh.lock().unwrap().fleet.desk.current.is_none() && crate::desk::has_work(sh, &spec));
-        // a window neither desk owns (a reload mid-trade drops the engine's state): close it after a 3 s grace
-        let orphan = in_trade(w) && crate::desk::current(sh, &spec).is_none() && sh.lock().unwrap().fleet.desk.current.is_none()
-            && ss.trade_since.is_some_and(|t| t.elapsed() > Duration::from_secs(3));
-        if orphan { out.close_modal(); }
-        if engine { crate::desk::owner_tick(name, &[&spec], w, out, sh, &mut ss.dctl, &qm_iron_load); } else { qm_tick(w, out, sh, &mut ss.ft); }
+        // the iron desk (to smelters) before the notes desk (from Diggers and carriers): one partner at a time
+        let (iron, notes) = (qm_iron_desk(), qm_in_desk());
+        // the stock is what it holds; a rise between two thinks outside a trade is a delivery (ore_in). The first look after a
+        // (re)load only sets the baseline: a whole stock is not a delivery
+        if !in_trade(w) {
+            let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
+            let mut s = sh.lock().unwrap();
+            if let Some(was) = ss.qm_stock { for i in 0..3 { s.fleet.ore_in[i] += now[i].saturating_sub(was[i]) as u64; } }
+            s.fleet.stock = now; ss.qm_stock = Some(now);
+        }
+        crate::desk::owner_tick(name, &[&iron, &notes], w, out, sh, &mut ss.dctl, &qm_load);
     }
     else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
@@ -2220,9 +2153,17 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
         if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
     }
+    else if food_serving { crate::desk::owner_tick(name, &[&food], w, out, sh, &mut ss.dctl, &cook_food_load); }
+    else if food_role && at_desk {
+        let owner = cook_food_owner(&sh.lock().unwrap());
+        if let Some(o) = owner { crate::desk::partner_tick(name, &o, &food, &vec![], w, out, sh, &mut ss.dctl); }
+    }
     else if m.job == Job::Cook && at_desk { cook_tick(name, w, out, sh, &mut ss.ft); }
     else if m.job == Job::Fisher && at_desk { fish_give_tick(name, w, out, sh, &mut ss.ft); }
-    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft); }
+    else if at_desk && !exec.busy() {
+        let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
+        if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_in_desk(), &qm_notes_held(w), w, out, sh, &mut ss.dctl); }
+    }
     {
         let mut s = sh.lock().unwrap();
         let l = s.live.entry(name.into()).or_default();
@@ -2348,15 +2289,14 @@ mod fletch_tests {
         assert!(KEEP.contains(&KNIFE) && KEEP.contains(&ARROW_SHAFT), "never dropped or banked as junk");
     }
 
-    /// a gatherer short of food takes the cooks' shrimps once, up to GATHER_FOOD, and keeps them; slots are capped
-    /// fleet-wide except beside the cooks; the western hub and a full pack don't go
+    /// a gatherer short of food walks to the cooks' food desk once, up to GATHER_FOOD, and keeps what it gets; trips are
+    /// capped fleet-wide except beside the cooks; the western hub and a full pack don't go
     #[test]
     fn gatherer_food_trip() {
         load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         let sh = Arc::new(Mutex::new(Shared::default()));
         let rt = Routes::new();
         let s = sites().sites.iter().find(|x| x.cook_room.is_some()).unwrap();
-        let room = s.cook_room.unwrap();
         let wait = s.cook_wait.unwrap();
         let bot = |at: (i32, i32), held: &[u16]| {
             let mut w = World::default();
@@ -2364,14 +2304,11 @@ mod fletch_tests {
             w.inv.slots = vec![None; 28];
             w.inv.slots[0] = Some((AXE, 1));
             for (i, o) in held.iter().enumerate() { w.inv.slots[1 + i] = Some((*o, 1)); }
-            w.objs.insert((room[0] + 1, room[1] + 1), vec![(crate::courier::SHRIMPS, 1)]);
             w
         };
         let at_cooks = (wait[0], wait[1]);
-        let v = food_trip("Fay Fisher", &bot(at_cooks, &[]), &rt, &sh);
-        assert!(matches!(v.as_deref(), Some([Action::TakeObj { obj: 315, .. }])), "{v:?}");
-        let v = food_trip("Fay Fisher", &bot(at_cooks, &[315]), &rt, &sh);
-        assert!(matches!(v.as_deref(), Some([Action::TakeObj { obj: 315, .. }])), "one more: {v:?}");
+        assert!(food_trip("Fay Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "short: to the desk");
+        assert!(crate::courier::food_errand("Fay Fisher"), "on the errand: it stands at the desk");
         assert!(food_trip("Fay Fisher", &bot(at_cooks, &[315, 315]), &rt, &sh).is_none(), "two held: done");
         assert!(sh.lock().unwrap().events.iter().any(|e| e.contains("Fay Fisher: food 2/2 held")), "booked once done");
         assert!(!FOOD_TRIPS.lock().unwrap().contains_key("Fay Fisher"));
@@ -2386,36 +2323,48 @@ mod fletch_tests {
         // the fleet-wide cap: FOOD_TRIPS_MAX away from the cooks hold every slot; a bot beside the cooks still goes
         { let mut t = FOOD_TRIPS.lock().unwrap(); for i in 0..FOOD_TRIPS_MAX { t.insert(format!("Far {i}"), Instant::now()); } }
         assert!(food_trip("Late Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "every slot taken");
-        #[allow(clippy::absurd_extreme_comparisons)]
-        if FOOD_TRIPS_MAX == 0 { assert!(food_trip("Far Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "far trips off"); }
         assert!(food_trip("Kit Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "beside the cooks: no slot needed");
         { let mut t = FOOD_TRIPS.lock().unwrap(); t.retain(|k, _| !k.starts_with("Far ")); }
-        // a tile whose take timed out (picked again 18 s+ later) is skipped by that bot; the next shrimp tile is taken
-        let mut two = bot(at_cooks, &[]); two.objs.clear(); // piles no one else here claimed
-        for d in [4, 5] { two.objs.insert((room[0] + d, room[1] + d), vec![(crate::courier::SHRIMPS, 1)]); }
-        let first = food_trip("Hal Fisher", &two, &rt, &sh);
-        let Some([Action::TakeObj { x, z, .. }]) = first.as_deref() else { panic!("{first:?}") };
-        let t0 = (*x, *z);
-        crate::courier::backdate_pick("Hal Fisher", Duration::from_secs(25));
-        let again = food_trip("Hal Fisher", &two, &rt, &sh);
-        assert!(matches!(again.as_deref(), Some([Action::WalkNear(..)])), "{again:?}");
-        let next = food_trip("Hal Fisher", &two, &rt, &sh);
-        assert!(matches!(next.as_deref(), Some([Action::TakeObj { x, z, .. }]) if (*x, *z) != t0), "{next:?}");
-        // two bots, two piles: one claims the nearest, the other the next
-        let mut piles = bot(at_cooks, &[]); piles.objs.clear(); // (the piles above are still claimed for 25 s)
-        for d in [2, 6] { piles.objs.insert((room[0] + d, room[1] + d), vec![(crate::courier::SHRIMPS, 1)]); }
-        let pa = food_trip("Ann Fisher", &piles, &rt, &sh);
-        let pb = food_trip("Bob Fisher", &piles, &rt, &sh);
-        let tile = |p: &Option<Vec<Action>>| match p.as_deref() { Some([Action::TakeObj { x, z, .. }]) => Some((*x, *z)), _ => None };
-        assert!(tile(&pa).is_some() && tile(&pb).is_some() && tile(&pa) != tile(&pb), "{pa:?} / {pb:?}");
-        // at the cooks with no shrimp on the floor: no waiting there (the desk's fishers sell their catch instead)
-        let mut bare = bot(at_cooks, &[]); bare.objs.clear();
-        assert!(food_trip("Bea Fisher", &bare, &rt, &sh).is_none());
-        assert!(food_trip("Bea Fisher", &bot(at_cooks, &[]), &rt, &sh).is_none(), "and not again for FOOD_NONE_FOR");
         // a trip over FOOD_TRIP_FOR is given up and skipped a while
         FOOD_TRIPS.lock().unwrap().insert("Old Hewer".into(), Instant::now() - FOOD_TRIP_FOR - Duration::from_secs(1));
         assert!(food_trip("Old Hewer", &bot(at_cooks, &[]), &rt, &sh).is_none());
         assert!(food_trip("Old Hewer", &bot(at_cooks, &[]), &rt, &sh).is_none(), "skipped");
+    }
+
+    /// qm_in: the Quartermaster takes every note stack a Digger or carrier holds (not a Smith's), and a smelter's iron
+    /// still comes first; cook_food: the owner cook (first by name) gives a short bot shrimps up to its want and its pack's room
+    #[test]
+    fn qm_in_and_cook_food_loads() {
+        load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        let mut s = Shared::default();
+        let mem = |n: &str, job: Job| Member { name: n.into(), job, stage: 0, retired: false, site: None };
+        s.roster = vec![mem("Dig Ger", Job::Digger), mem("Sam Smith", Job::Smith), mem("Car Rier", Job::Carrier), mem("Ann Cook", Job::Cook), mem("Zed Cook", Job::Cook), mem("Wes Hewer", Job::Woodcutter)];
+        let live = |s: &mut Shared, n: &str, inv: &[(u16, u32)]| { s.live.entry(n.into()).or_default().inv = inv.to_vec(); };
+        live(&mut s, "Dig Ger", &[(CERT_CLAY, 30), (CERT_IRON, 100), (AXE, 1)]);
+        live(&mut s, "Sam Smith", &[(CERT_IRON, 100)]);
+        live(&mut s, "Car Rier", &[]);
+        let spec = qm_in_desk();
+        assert_eq!(spec.flow, crate::desk::Flow::ToOwner);
+        assert_eq!(qm_load(&s, &spec, "Dig Ger"), Some(vec![(CERT_CLAY, 0), (CERT_IRON, 0)]), "every stack it holds, all of it");
+        assert_eq!(qm_load(&s, &spec, "Sam Smith"), None, "a smelter takes iron, it doesn't hand notes in");
+        assert_eq!(qm_load(&s, &spec, "Car Rier"), None, "nothing held");
+        // the owner is the first cook by name; gatherers are given up to GATHER_FOOD
+        assert_eq!(cook_food_owner(&s).as_deref(), Some("Ann Cook"));
+        let food = cook_food_desk();
+        assert_eq!(food.flow, crate::desk::Flow::ToPartner);
+        live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12)]);
+        live(&mut s, "Wes Hewer", &[(AXE, 1)]);
+        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), Some(vec![(crate::courier::SHRIMPS, GATHER_FOOD)]));
+        live(&mut s, "Wes Hewer", &[(AXE, 1), (crate::courier::SHRIMPS, 1)]);
+        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), Some(vec![(crate::courier::SHRIMPS, GATHER_FOOD - 1)]), "tops up");
+        live(&mut s, "Wes Hewer", &[(crate::courier::SHRIMPS, GATHER_FOOD)]);
+        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), None, "fed");
+        live(&mut s, "Ann Cook", &[]);
+        live(&mut s, "Wes Hewer", &[(AXE, 1)]);
+        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), None, "the owner has none");
+        assert_eq!(cook_food_load(&s, &food, "Car Rier").is_none(), true);
+        live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12)]);
+        assert_eq!(cook_food_load(&s, &food, "Car Rier"), Some(vec![(crate::courier::SHRIMPS, crate::courier::QUEST_FOOD)]), "a courier's want");
     }
 
     /// the wood pod deals only woodcutting sites, the fleet pod everything else, one process all of them
