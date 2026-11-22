@@ -37,6 +37,7 @@ drift).
   short. `deploy` prints it (1–11 s measured) and any server LOGOUTs (0 since the feed fix).
 - Lost on a deploy: in-flight exec plans, trade queues and desk owners, all rebuilt within seconds.
 - **Pitfall (2026-11-22): a Shared deadlock looks like a failed hot reload.** `sh.lock().unwrap().event(format!(.. sh.lock() ..))` (two locks in one expression) hangs every think thread; the liveness restart then kills rcarmy before it hands over, so the next deploy finds the keeper "holding nothing; fresh logins" and the whole pod relogs at the login-gate rate. Snapshot structs are already tolerant (`serde(default)`, world.rs); look for a lock hang (`rcarmy` restarts, silent log) first. Bind first, then lock.
+  A crash fix goes to **every pod whose running sha contains the bug** (`scripts/swarm.sh status`, `git merge-base --is-ancestor <bug> <sha>`): c313061 shipped to swarm only, and swarm-wood (still on 77dcf4a, which had the bug) crashed and relogged 105 bots 20 min later (2026-11-22).
 - **Deploy time (2026-11-19):** about 40 s in all.
   - Image: 16 s, from cargo profile `deploy` (no LTO, incremental, cached target dir). It was 79 s under `release`; a
     cold build is ~120 s.
