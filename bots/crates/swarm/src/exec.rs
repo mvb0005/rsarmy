@@ -106,6 +106,8 @@ pub enum Action {
     Wait { until: Cond, timeout: u64 },
     /// take a ground stack of `obj` at (x, z) (OPOBJ3); done when it's gone from that tile
     TakeObj { x: i32, z: i32, obj: u16, timeout: u64 },
+    /// use an inventory item on a ground item (OPOBJU), resent every 4 s until `until`
+    UseOnObj { x: i32, z: i32, obj: u16, use_obj: u16, until: Cond, timeout: u64 },
     AcceptDesign,
     /// open a shop (OPNPC3), sell every item in `sell` one at a time, then buy `buy` (obj, shop slot) until `until`
     Shop { npc: u16, sell: Vec<u16>, buy: Option<(u16, usize)>, until: Cond, timeout: u64 },
@@ -158,7 +160,7 @@ impl Action {
     pub fn kind(&self) -> &'static str {
         match self {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
-            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj",
+            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj", Action::UseOnObj { .. } => "use_on_obj",
             Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
@@ -178,6 +180,7 @@ impl Action {
             Action::CastOnNpc { spell, nid, .. } => format!("cast {spell} on npc #{nid}"),
             Action::UseOnNpc { ntype, obj, .. } => format!("use {obj} on npc {ntype}"),
             Action::TakeObj { x, z, obj, .. } => format!("take {obj} at {x},{z}"),
+            Action::UseOnObj { x, z, obj, use_obj, .. } => format!("use {use_obj} on obj {obj} at {x},{z}"),
             Action::Dialog { .. } => "dialogue".into(),
             Action::Drop { .. } => "drop junk".into(),
             Action::Wait { .. } => "wait".into(),
@@ -383,7 +386,7 @@ impl Exec {
     fn deadline(&self, a: &Action) -> Duration {
         let s = match a {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
-            | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::Shop { timeout, .. }
+            | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::UseOnObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
             | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
@@ -795,6 +798,19 @@ impl Exec {
                         // on the tile: the op alone; anywhere else the client's move click first (net.rs take_obj_walk)
                         if w.dist(*x, *z) == 0 { out.take_obj(*x, *z, *obj); } else { out.take_obj_walk(*x, *z, *obj, run); }
                         self.st.last_send = Some(now);
+                    }
+                    Status::Running
+                }
+            }
+            Action::UseOnObj { x, z, obj, use_obj, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {use_obj} on obj {obj} at {x},{z}: timed out at {:?}", w.pos())); }
+                else {
+                    if since_send >= Duration::from_secs(4) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) {
+                        match w.inv.first_slot(*use_obj) {
+                            Some(slot) => { if w.chat.is_some() { out.resume(); } out.op_obj_u(*x, *z, *obj, *use_obj, slot, run); self.st.last_send = Some(now); }
+                            None => return self.fail(format!("use {use_obj}: not in inventory")),
+                        }
                     }
                     Status::Running
                 }

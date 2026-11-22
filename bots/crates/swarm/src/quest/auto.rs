@@ -19,6 +19,27 @@
 //!
 //! Registered as "auto:<id>" (quest::quest resolves it), so `questbot --quest auto:cook` runs the compiled graph next
 //! to the hand spec "cook" without touching it.
+//!
+//! Status (2026-11-21, handoff): not production-ready; nothing in `quest::role::ORDER` is an `auto:` quest. Local batch
+//! runs (`bots/tools/auto-batch.py`, teleport mode, Steel stats; table in `docs/quest-auto-coverage.md`, 2026-11-19,
+//! before the qg/to/requires graph fields: re-run auto-batch.py before ranking quests by it) completed only quests that already have hand specs (cook 315 s,
+//! romeojuliet 711 s on foot) and 0 of the 44 quests without one. What's missing, by batch blocker:
+//! - dead stages (15 quests): a stage with no transition out. Stage 0 of upass and elemental_workshop has 0 transitions
+//!   (unverified: progress isn't one plain varp, bit-packed or several varps?); legends/death stage 0 and arthur 1,2,4 likewise;
+//!   mid-quest dead stages (blackarmgang 1, crest 4, hazeelcult 4, ikov 2, itexam 2, itwatchtower 2, scorpcatcher 3,
+//!   tree 4) are progress set by a path the walker doesn't follow (unverified guess: timers, login triggers, other varps).
+//! - dialogue (dragon, grail, murder, tbwt, troll): the path's p_choice text isn't on screen (conditional options,
+//!   multi-page menus, an option chosen earlier in the same chat); the runner needs to re-plan per menu, not per path.
+//! - targets (arena, biohazard, desertrescue, fluffs, priestperil, itgronigen, zanaris): npc op / use-on-npc time out
+//!   with the npc not visible: script-spawned npcs, instanced or wrong-floor spawns; the graph has no position for them.
+//! - item sources (druidspirit silver_sickle, hero lava_eel, eadgar thistle potion, totem tribal_totem): multi-step
+//!   crafts the source index doesn't chain (more than two levels, or skill steps).
+//! - `requires` overmatches: any other quest's varp the quest's handlers read counts (elena lists biohazard), so it's a
+//!   hint, not a prerequisite list.
+//! - never run on foot in a batch, and never run under quest::role's failure budget / MAX_STAGE.
+//! Next useful step: pick the 2–3 quests not in ORDER that got furthest (viking 2/2 stuck on its last talk, crest 4/4
+//! and hazeelcult 4/4 at a dead last stage), fix those blockers, re-run `auto-batch.py` for them, and only then add `auto:<id>` to ORDER.
+//! Alternatively use the graph as a draft generator for hand specs (ids, tiles, choices) rather than as the runtime.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -43,6 +64,9 @@ struct Q {
 #[derive(Deserialize, Clone)]
 struct T {
     frm: i64,
+    #[serde(default)] to: i64,
+    /// the path checks the progress varp (false: it "opens" from any value, so it's a last resort)
+    #[serde(default = "yes")] qg: bool,
     kind: String,
     #[serde(default)] choices: Vec<String>,
     #[serde(default)] needs: HashMap<String, u32>,
@@ -52,6 +76,8 @@ struct T {
     #[serde(default)] msgs: Vec<String>,
     #[serde(default)] guards: Vec<serde_json::Value>,
 }
+
+fn yes() -> bool { true }
 
 #[derive(Deserialize, Clone)]
 struct Src {
@@ -102,7 +128,56 @@ fn recipe_wool(n: u32, w: &World) -> Option<Do> {
 
 /// a per-quest puzzle override: Some(step) takes the stage over
 pub type Override = fn(&str, usize, &World) -> Option<Do>;
-const OVERRIDES: &[(&str, Override)] = &[];
+const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog)];
+/// items an override needs kept (not banked by the bank-first rule)
+const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929])];
+
+/// Clock Tower, placing the four cogs (progress 1..=4). What the static graph can't see:
+/// - which spindles already have a cog: `%cog_bits`, but the journal lists each ("I have successfully placed the Blue
+///   Cog on its spindle"), so the journal decides;
+/// - one cog at a time ("The cogs are too heavy to carry more than one"): place the held cog, or drop it when its
+///   spindle is done (a respawned spare);
+/// - the black cog is red hot (`[opobj3,blackcog]` needs `%cog_bits` cooled or worn ice gloves): pour a bucket of water
+///   on it first (`[opobju,blackcog]`), the bucket filled at the nearest sink.
+fn override_cog(_id: &str, stage: usize, w: &World) -> Option<Do> {
+    const BUCKET: u16 = 1925;
+    const WATER: u16 = 1929;
+    const SINK: (u16, i32, i32) = (874, 2591, 3188); // sink2 east of the tower
+    // (colour, cog, spindle loc, spindle spot, cog spawn): gen-quest-graph's positions
+    const COGS: [(&str, u16, u16, (u8, i32, i32), (u8, i32, i32)); 4] = [
+        ("blue", 22, 32, (1, 2569, 3240), (0, 2574, 9633)),
+        ("white", 20, 31, (2, 2567, 3241), (0, 2577, 9655)),
+        ("red", 23, 29, (0, 2568, 3243), (0, 2583, 9613)),
+        ("black", 21, 30, (0, 2570, 9642), (0, 2613, 9639)),
+    ];
+    const DROP: [&[u16]; 4] = [&[22], &[20], &[23], &[21]];
+    if stage != 1 { return None; }
+    let j = super::db().map(|d| super::journal_text(w, d)).unwrap_or_default();
+    // the journal's interface text may be gone (closed since it was read): then nothing counts as placed yet, the cogs
+    // go blue → white → red → black, and a spindle that's already done says so ("already placed": the spare is dropped
+    // once the journal shows it). Bailing out here let the graph pick the hot black cog first on a fresh account.
+    let placed = |c: &str| j.contains(&format!("successfully placed the {c} cog"));
+    // holding a cog: onto its spindle, or drop a spare
+    for (i, (c, cog, pole, pole_at, _)) in COGS.iter().enumerate() {
+        if w.has(*cog) {
+            let spare = placed(c) || (w.recent.iter().rev().take(4).any(|(_, t)| t.contains("already placed a cog")));
+            return Some(if spare { Do::DropAll { objs: DROP[i] } } else { Do::UseOnLoc { obj: *cog, loc: *pole, at: *pole_at } });
+        }
+    }
+    // the refusal and the cooling are mesboxes (interface text, not game messages): look in both
+    let recent = |m: &str| w.recent.iter().rev().take(12).any(|(_, t)| t.contains(m)) || w.texts.values().any(|t| t.contains(m));
+    for (c, cog, _, _, spawn) in COGS.iter() {
+        if placed(c) { continue; }
+        // the hot cog: water on it once the take was refused (and not since cooled)
+        if *c == "black" && recent("red hot") && !recent("cools down") {
+            if w.has(WATER) { return Some(Do::UseOnObj { obj: WATER, onto: *cog, at: *spawn, done: Done::Msg("cools down") }); }
+            if w.has(BUCKET) { return Some(Do::UseOnLocAt { obj: BUCKET, loc: SINK.0, x: SINK.1, z: SINK.2, at: (0, SINK.1, SINK.2 + 1), r: 2, done: Done::Has(WATER) }); }
+            return Some(Do::Withdraw { obj: BUCKET, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
+        }
+        return Some(Do::TakeAt { obj: *cog, at: *spawn });
+    }
+    None
+}
 
 thread_local! { static CURRENT: RefCell<&'static str> = const { RefCell::new("") }; }
 /// quest::plan sets this before calling a quest's step (the step fn has no id argument)
@@ -124,7 +199,12 @@ pub fn keep(id: &str) -> &'static [u16] {
     static K: LazyLock<Mutex<HashMap<String, &'static [u16]>>> = LazyLock::new(Default::default);
     let Some(q) = graph().and_then(|g| g.quests.get(id)) else { return &[] };
     let mut m = K.lock().unwrap();
-    m.entry(id.to_string()).or_insert_with(|| Box::leak(q.objs.values().flatten().copied().collect::<Vec<_>>().into_boxed_slice()))
+    m.entry(id.to_string()).or_insert_with(|| {
+        let mut v: Vec<u16> = q.objs.values().flatten().copied().collect();
+        // + what an override uses (Clock Tower's bucket: banked by the bank-first rule, withdrawn again, 25 times)
+        if let Some((_, k)) = OVERRIDE_KEEP.iter().find(|(q, _)| *q == id) { v.extend_from_slice(k); }
+        Box::leak(v.into_boxed_slice())
+    })
 }
 
 /// `&'static` strings/slices for the Do steps, leaked once each
@@ -169,12 +249,17 @@ fn missing_x(q: &Q, w: &World, needs: &HashMap<String, u32>, used: &Option<Strin
 /// a transition we can act on now: its trigger turned into a step
 fn act(q: &Q, w: &World, t: &T) -> Option<Do> {
     let id = t.id?;
-    let at = nearest(w, &t.at)?;
+    // a held item needs no place (opheld*: use it where we stand)
+    let here = w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 3222, 3218));
+    let at = if t.kind.starts_with("opheld") { here } else { nearest(w, &t.at)? };
     let used = t.used.as_deref().and_then(|u| obj_id(q, u));
     let done = t.msgs.last().map(|m| Done::Msg(s(&m.chars().take(40).collect::<String>()))).unwrap_or(Done::Chat);
     let op = |k: &str| k.trim_start_matches(|c: char| c.is_alphabetic()).parse::<u8>().unwrap_or(1);
     Some(match t.kind.as_str() {
         "opnpc1" | "apnpc1" | "opnpc3" | "opnpc4" | "opnpc5" => Do::Talk { npc: id, at, choices: ss(&t.choices) },
+        // op2 is "Attack" on a fighting npc but often "Talk-to" on a quest npc: fight only what has combat stats and no
+        // dialogue on the path (the batch: Fight Arena's, Chompy Bird's, Tourist Trap's op2 npcs timed out as kills)
+        "opnpc2" if !t.choices.is_empty() || !super::survive::combat().contains_key(&id) => Do::Fight { npc: id, at, choices: ss(&t.choices) },
         "opnpc2" | "ai_queue3" => Do::Clear { npc: id, at, r: 8 },
         "opnpcu" | "apnpcu" => Do::UseOnNpcOnce { npc: id, obj: used?, at, r: 8 },
         // UseOnLoc walks to the loc's own reach (UseOnLocAt stood on the loc's tile: Clock Tower's red pole timed out)
@@ -219,7 +304,9 @@ fn get_n(q: &Q, w: &World, vals: &[i64], o: &str, n: u32, depth: u8) -> Option<D
             if let Some(d) = get(q, w, vals, n, depth + 1) { return Some(d); }
             continue;
         }
-        let Some(at) = nearest(w, &src.at) else { continue };
+        let held = src.how.starts_with("opheld") || src.kind.as_deref().is_some_and(|k| k.starts_with("opheld"));
+        let here = w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 3222, 3218));
+        let Some(at) = (if held { Some(here) } else { nearest(w, &src.at) }) else { continue };
         let used = src.used.as_deref().and_then(|u| obj_id(q, u));
         let d = match src.how.as_str() {
             "buy" if n > 1 => Do::BuyN { npc: src.id?, at, obj: oid, slot: src.slot.unwrap_or(0), n },
@@ -278,7 +365,7 @@ pub fn step(stage: usize, w: &World) -> Do {
         g.get(0).and_then(|k| k.as_str()) != Some("lacks")
             || g.get(1).and_then(|o| o.as_str()).and_then(|o| obj_id(q, o)).is_none_or(|i| !w.has(i))
     });
-    let open: Vec<&T> = q.trans.iter().filter(|t| vals.contains(&t.frm) && t.id.is_some() && !t.at.is_empty() && lacks_ok(t)).collect();
+    let open: Vec<&T> = q.trans.iter().filter(|t| vals.contains(&t.frm) && t.id.is_some() && (!t.at.is_empty() || t.kind.starts_with("opheld")) && lacks_ok(t)).collect();
     // a counter: the same trigger with the same single need at several values of this stage (hand in one per value);
     // gather them all before going (the npc takes every one we carry in one talk)
     let reps = |t: &T| -> u32 {
@@ -287,7 +374,9 @@ pub fn step(stage: usize, w: &World) -> Do {
     };
     let mut cands: Vec<(&T, Vec<String>, u32)> = open.iter().map(|t| { let k = reps(t); (*t, missing_x(q, w, &t.needs, &t.used, k), k) }).collect();
     // fewest missing items first; then the shortest dialogue (a longer path is usually a detour)
-    cands.sort_by_key(|(t, m, _)| (m.len(), t.choices.len()));
+    // fewest missing items; a transition that checks the progress varp before one that doesn't; the smallest jump
+    // (a late-stage kill "open" from every value isn't the next step); the shortest dialogue
+    cands.sort_by_key(|(t, m, _)| (m.len(), !t.qg, (t.to - t.frm).max(0), t.choices.len()));
     // two passes: skip steps that keep failing at this stage; if every candidate does, take the first anyway
     for pass in 0..2 {
         for (t, m, k) in &cands {
@@ -304,6 +393,17 @@ pub fn step(stage: usize, w: &World) -> Do {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_ids_resolve_for_the_role() {
+        // quest::role can put "auto:<id>" in ORDER: it resolves to the compiled runner, keyed as "<id>" in quests.json
+        assert_eq!(super::super::qkey("auto:cog"), "cog");
+        assert_eq!(super::super::qkey("cook"), "cook");
+        if graph().is_none() { return; } // no compiled graph in this checkout
+        let q = super::super::quest("auto:cog").expect("auto:cog");
+        assert_eq!(q.id, "cog");
+        assert!(super::super::db().is_some_and(|d| d.quests.contains_key(q.id)));
+    }
+
     #[test]
     fn cook_compiles_to_talk_then_ingredients() {
         let Some(q) = quest("cook") else { return }; // no graph in this checkout (gitignored data): nothing to test

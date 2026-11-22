@@ -100,9 +100,22 @@ def parse(s):
         if m:
             p = i + m.end() - 1; q = match_paren(s, p); expr = s[p + 1:q].strip()
             j = s.find('{', q); e = match_paren(s, j, '{', '}'); inner = s[j + 1:e]; i = e + 1
+            # case labels at this switch's own brace depth only: a nested switch (Witch's House's boy: a p_choice
+            # switch inside the progress switch) has its own "case 1 :" that must not split the outer arms
+            depth_at = []; d = 0; in_str = False; esc = False
+            for ch in inner:
+                if in_str:
+                    if esc: esc = False
+                    elif ch == '\\': esc = True
+                    elif ch == '"': in_str = False
+                elif ch == '"': in_str = True
+                elif ch == '{': d += 1
+                elif ch == '}': d -= 1
+                depth_at.append(d)
             cases = []
-            for cm in re.finditer(r'case\s+([^:]+?)\s*:(?!:)', inner):
-                cases.append((cm.start(), cm.end(), [x.strip() for x in cm[1].split(',')]))
+            for cm in re.finditer(r'(?<![\w])case\s+([^:]+?)\s*:(?!:)', inner):
+                if cm.start() < len(depth_at) and depth_at[cm.start()] == 0:
+                    cases.append((cm.start(), cm.end(), [x.strip() for x in cm[1].split(',')]))
             arms = []
             for idx, (cs, ce, labels) in enumerate(cases):
                 end = cases[idx + 1][0] if idx + 1 < len(cases) else len(inner)
@@ -158,6 +171,7 @@ class Index:
     def __init__(self, c):
         self.c = c
         self.blocks = {}                       # (kind, name) -> (path, nodes)
+        self.params = {}                       # proc name -> [param names]
         self.handlers = []                     # (kind, subject, path, nodes)
         for path in c.files:
             if not path.endswith('.rs2') or '/_unpack/' in path: continue
@@ -166,7 +180,10 @@ class Index:
                 if len(parts) != 2: continue
                 kind, name = parts[0].strip(), parts[1].strip()
                 name = re.sub(r'\(.*$', '', name).strip()
-                body = re.sub(r'^\s*\([^)]*\)(\([^)]*\))?', '', body, count=1) if kind == 'proc' else body
+                if kind == 'proc':
+                    pm = re.match(r'^\s*\(([^)]*)\)', body)
+                    self.params[name] = [x.strip().split()[-1].lstrip('$') for x in pm[1].split(',') if x.strip()] if pm else []
+                    body = re.sub(r'^\s*\([^)]*\)(\([^)]*\))?', '', body, count=1)
                 try: nodes = parse(body)
                 except Exception: continue
                 self.blocks[(kind, name)] = (path, nodes)
@@ -195,6 +212,31 @@ class Index:
                     stocks = sorted(((int(k[5:]), v[0]) for k, v in idef.items() if re.fullmatch(r'stock\d+', k)))
                     for slot, (num, v) in enumerate(stocks):
                         self.shops[v.split(',')[0].strip()].append((npc, slot, inv))
+        # script spawns: npc_add / loc_add / loc_change(coord, name, ...) with a literal coord or a ^constant one
+        self.script_spawns = {'npc': collections.defaultdict(list), 'loc': collections.defaultdict(list)}
+        def coord(expr):
+            expr = expr.strip()
+            if expr.startswith('^'): expr = c.const.get(expr[1:], '')
+            m = re.fullmatch(r'(\d+)_(\d+)_(\d+)_(\d+)_(\d+)', expr.strip())
+            return (int(m[1]), int(m[2]) * 64 + int(m[4]), int(m[3]) * 64 + int(m[5])) if m else None
+        for (kind, name), (path, nodes) in self.blocks.items():
+            for t in flat_stmts(nodes):
+                for m in re.finditer(r'\b(npc_add|loc_add|loc_change)\(\s*([^,]+),\s*(\w+)', t):
+                    pt = coord(m[2])
+                    if pt:
+                        k = 'npc' if m[1] == 'npc_add' else 'loc'
+                        if pt not in self.script_spawns[k][m[3]]: self.script_spawns[k][m[3]].append(pt)
+        for (kind, name), (path, nodes) in self.blocks.items():
+            if kind == 'ai_queue3': continue
+            for t in flat_stmts(nodes):
+                for m in re.finditer(r'\bobj_add\(\s*([^,]+),\s*(\w+)', t):
+                    pt = coord(m[1])
+                    if pt and pt not in self.obj_spawns[m[2]]: self.obj_spawns[m[2]].append(pt)
+        # categories: "_<category>" handlers apply to every config of that category
+        self.category = {'npc': collections.defaultdict(list), 'loc': collections.defaultdict(list), 'obj': collections.defaultdict(list)}
+        for k in ('npc', 'loc', 'obj'):
+            for name, d in c.defs[k].items():
+                for cat in d.get('category', []): self.category[k][cat.strip()].append(name)
         # npc drops: param death_drop + obj_add in [ai_queue3,npc] (one proc level deep)
         self.drops = collections.defaultdict(set)     # obj -> {npc}
         for npc, d in c.defs['npc'].items():
@@ -214,6 +256,14 @@ class Index:
                 if nd[0] == 'stmt':
                     t = nd[1]
                     for m in re.finditer(r'inv_add\(inv,\s*(\w+)', t): acc.add((m[1], used))
+                    # ~proc(a, b, ...) whose body inv_adds one of its parameters: the matching argument
+                    for m in re.finditer(r'~(\w+)\(([^()]*)\)', t):
+                        ps = self.params.get(m[1]); b = self.blocks.get(('proc', m[1]))
+                        if not ps or not b: continue
+                        args = [a.strip() for a in m[2].split(',')]
+                        for am in re.finditer(r'inv_add\(inv,\s*\$(\w+)', json.dumps(b[1])):
+                            if am[1] in ps and ps.index(am[1]) < len(args) and re.fullmatch(r'\w+', args[ps.index(am[1])]):
+                                acc.add((args[ps.index(am[1])], used))
                     if depth > 0:
                         for m in re.finditer(r'(?<![\w$])@(\w+)', t):
                             k = ('label', m[1])
@@ -253,7 +303,20 @@ class Index:
         if kind == 'npc': pts = self.c.spawns['NPC'].get(name, [])
         elif kind == 'loc': pts = self.c.spawns['LOC'].get(name, [])
         else: pts = self.obj_spawns.get(name, [])
+        # an npc / loc a script spawns (npc_add / loc_add / loc_change) is found where it's spawned
+        if not pts and kind in self.script_spawns: pts = self.script_spawns[kind].get(name, [])
         return pts
+
+    def resolve(self, kind, name):
+        """(id, positions, real name) for a handler subject; "_cat" subjects → the member with the most spawns"""
+        if name.startswith('_'):
+            cat = name[1:]
+            best = None
+            for mem in self.category.get(kind, {}).get(cat, []):
+                i = self.name_id.get(kind, {}).get(mem); pts = self.pos(kind, mem)
+                if i is not None and (best is None or len(pts) > len(best[1])): best = (i, pts, mem)
+            if best: return best
+        return self.name_id.get(kind, {}).get(name), self.pos(kind, name), name
 
 def terminates(nodes):
     """does this branch never fall through (return / a jump at its end, or an if whose branches both terminate)?"""
@@ -496,6 +559,10 @@ def main():
                     setters.append(n)
         else:
             qvar = q['var'].lstrip('%')
+            # setter procs on a plain varp too: Plague City's ~quest_elena_set_progress($stage) is "%elenaquest = $stage"
+            for (k, n), (pp, nodes) in ix.blocks.items():
+                if k == 'proc' and re.search(r'%' + re.escape(qvar) + r'\s*=\s*\$\w+', json.dumps(nodes)):
+                    setters.append(n)
         if not re.fullmatch(r'\w+', qvar): continue
         w = Walker(ix, qvar, c.const, getter, setters)
         # every handler that mentions the varp, or jumps into a label/queue/proc that does (one hop is enough to seed:
@@ -532,8 +599,8 @@ def main():
         stages = [sv if sv is not None else [v for v in domain if v not in covered] for sv in stages]
         def ent(kind, subj):
             k = 'npc' if 'npc' in kind or kind == 'ai_queue3' else 'loc' if 'loc' in kind else 'obj'
-            i = ix.name_id.get(k, {}).get(subj)
-            return k, i, ix.pos(k, subj)[:6]
+            i, pts, _ = ix.resolve(k, subj)
+            return k, i, pts[:6]
         trans = []; seen = set()
         for t in w.found:
             froms = [v for v in domain if all(q_allows(g[1], g[2], qvar, w.val, v) for g in t['guards'] if g[0] == 'q')]
@@ -546,7 +613,9 @@ def main():
                 tk = (f, to, kind, subj, tuple(t['choices']), tuple(sorted(t['needs'].items())))
                 if tk in seen: continue
                 seen.add(tk)
-                trans.append(dict(frm=f, to=to, kind=kind, subj=subj, choices=t['choices'], needs=t['needs'], takes=t['takes'],
+                # qg: the path checks the progress varp (a death handler or a generic op that sets the varp whatever it
+                # was "opens" from every value: General Khazard's kill at Fight Arena's stage 0)
+                trans.append(dict(qg=any(g[0] == 'q' for g in t['guards']), frm=f, to=to, kind=kind, subj=subj, choices=t['choices'], needs=t['needs'], takes=t['takes'],
                                   gives=t['gives'], msgs=t['msgs'], guards=[g for g in t['guards'] if g[0] != 'q'], sets=t['sets']))
         # resolve subjects to ids + positions
         def _ent_unused(kind, subj):
@@ -592,13 +661,22 @@ def main():
                     for o2 in ([src['used']] if src.get('used') else []) + list(src.get('needs', {})):
                         if o2 and o2 not in items: items[o2] = srcs(o2)
         objs = {o: ix.name_id['obj'].get(o) for o in items}
-        graph[qid] = dict(var=qvar, done=done_v, stages=stages, trans=trans, items=items, objs=objs)
+        # prerequisites: other quests whose progress varp this quest's handlers check (Holy Grail reads Merlin's
+        # Crystal's, Eadgar's Ruse reads Druidic Ritual's and Troll Stronghold's): a fresh account sees the
+        # "not yet" dialogue branch
+        others = {q2['var'].lstrip('%'): id2 for id2, q2 in qj.items() if id2 != qid and q2['var'].startswith('%')}
+        # the quest's own blocks only: the quest list / journal / cheat scripts read every quest's varp
+        blob = ' '.join(json.dumps(ix.blocks[k][1]) for k in touching
+                        if k[0] != 'if_button' and not re.search(r'/(general|_test|player|interfaces)/', ix.blocks[k][0]))
+        requires = sorted({others[v] for v in re.findall(r'%(\w+)\s*(?:<=|>=|=|!|<|>)', blob) if v in others})
+        graph[qid] = dict(var=qvar, done=done_v, stages=stages, trans=trans, items=items, objs=objs, requires=requires)
         # coverage: a transition is full when its target has an id + a position and every needed obj has a source
-        full = sum(1 for t in trans if t['id'] is not None and t['at'] and all(items.get(o) for o in t['needs']))
+        held = lambda t: t['kind'].startswith('opheld')
+        full = sum(1 for t in trans if t['id'] is not None and (t['at'] or held(t)) and all(items.get(o) for o in t['needs']))
         gaps = collections.Counter()
         for t in trans:
             if t['id'] is None: gaps['no-id'] += 1
-            elif not t['at']: gaps['no-pos'] += 1
+            elif not t['at'] and not held(t): gaps['no-pos'] += 1
             for o in t['needs']:
                 if not items.get(o): gaps['no-source:' + o] += 1
         # stages with no way forward (the last stage aside)
@@ -632,8 +710,8 @@ def sources(ix, o):
     n = 0
     for kind, subj, used in ix.handler_gives().get(o, []):
         k = 'npc' if 'npc' in kind else 'loc' if 'loc' in kind else 'obj'
-        i = ix.name_id.get(k, {}).get(subj); pts = ix.pos(k, subj)
-        if i is None or not pts or (used and used == o): continue
+        i, pts, _ = ix.resolve(k, subj)
+        if i is None or (not pts and not kind.startswith('opheld')) or (used and used == o): continue
         s.append(dict(how=kind, subj=subj, ent=k, id=i, at=pts[:12], used=used)); n += 1
         if n >= 8: break
     return s
