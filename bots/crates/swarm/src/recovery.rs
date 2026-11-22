@@ -136,6 +136,11 @@ pub fn plan(name: &str, job: Job, w: &World, rt: &std::collections::HashMap<Stri
         v.push(Action::OpLoc { op: h.op, id: h.loc.0, x: h.loc.1, z: h.loc.2, until: Cond::LeftFloor(l, ug), timeout: 40, resend: 6 });
         return Some(Ok(v));
     }
+    // Carnillean house upstairs (Hazeel Cult's cupboard/Ceril): no precomputed spot, but webwalk knows the stairs
+    // (stairstop 2568,3268 L1 -> 2568,3271 L0). "no known way down" at 2573,3268 L1, 2026-11-21
+    if l == 1 && !ug && w.dist(2570, 3268) <= 10 {
+        return Some(Ok(vec![Action::Travel(crate::webwalk::render::Goal::near(0, 2560, 3264, 3))]));
+    }
     // the Duke's floor for a fighter: down the castle stairs like everyone else
     if w.region() == Region::CastleUpstairs || w.region() == Region::Basement { return None; }
     Some(Err(format!("no known way down from level {l} at {x},{z}")))
