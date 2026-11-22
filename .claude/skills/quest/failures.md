@@ -139,7 +139,8 @@ Leela's key, a new pebble from Golrie) rather than fail.
 - The reverse: a found stage that reads as the get stage. Jungle Potion's progress 4/6/8 without the identified herb
   repeats the "I need to pick" line, so the Steels searched the palm again and again, one unidentified herb each, to
   28/28 (watchdog "interface main Some(8134)" every 30 s: only the journal re-read, not the cause). Identify the held
-  herb first (2026-11-22).
+  herb first (2026-11-22). The last herb (progress 10, the cave's Rogue's Purse) had been left out: outside the cave the
+  graph's in-cave pick read as a "path" STUCK ("no path … to loc0,2850,9476"); check every get/found pair, not most.
 
 ## 7. survival and combat (deaths: White Wolf Mountain 34, Delrith 22, ice dungeon 7)
 Tick-eat whenever carrying food; count attackers within 10 tiles (wizards cast from range); flee once, at half hp

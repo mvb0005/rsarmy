@@ -283,10 +283,12 @@ fn override_jungle(_id: &str, stage: usize, w: &World) -> Option<Do> {
     if stage == 0 && w.has(UNID_SNAKE) {
         return Some(Do::OpHeld { obj: UNID_SNAKE, at: None, r: 0, done: Done::Has(SNAKE) });
     }
-    // progress 4/6/8 holding only the unidentified herb reads as 3/5/7 (the journal's `else` branch repeats the "I need to
-    // pick" line): identify it, then the journal reads the found stage. Searching again picked one more each time, until a
-    // full pack got "no place to store it" (Bo, Cy, Fen, Sol, Mae Steel at the palm, 28/28, 2026-11-22)
-    if let Some(&(_, unid, _)) = HERBS.iter().find(|(get, unid, _)| *get == stage && matches!(stage, 3 | 5 | 7) && w.has(*unid)) {
+    // progress 4/6/8/10 holding only the unidentified herb reads as 3/5/7/9 (the journal's `else` branch repeats the "I
+    // need to pick" line): identify it, then the journal reads the found stage. Searching again picked one more each time,
+    // until a full pack got "no place to store it" (Bo, Cy, Fen, Sol, Mae Steel at the palm, 28/28, 2026-11-22). Progress
+    // 10 with the unidentified purse, outside the cave, fell through to the graph's in-cave pick: "no path from (0, 2823,
+    // 3120) to loc0,2850,9476" (Kit Steel, 2026-11-22)
+    if let Some(&(_, unid, _)) = HERBS.iter().find(|(get, unid, _)| *get == stage && matches!(stage, 3 | 5 | 7 | 9) && w.has(*unid)) {
         return Some(Do::OpHeld { obj: unid, at: None, r: 0, done: Done::Has(unid + 1) });
     }
     // the surplus of herbs already given (those extra searches): drop them, they fill the pack the next herb needs
@@ -709,6 +711,10 @@ mod tests {
         // progress 4 holding only the unidentified ardrigal reads as 3: identify it, don't search the palm again
         assert_eq!((q.step)(3, &village(&[(177, 1), (1527, 1)])), Do::OpHeld { obj: 1527, at: None, r: 0, done: Done::Has(1528) });
         assert_eq!((q.step)(7, &village(&[(177, 1), (1531, 3)])), Do::OpHeld { obj: 1531, at: None, r: 0, done: Done::Has(1532) });
+        // progress 10 holding only the unidentified purse reads as 9: identify it (out of the cave too), don't plan the
+        // in-cave wall from the surface
+        assert_eq!((q.step)(9, &village(&[(177, 1), (1533, 1)])), Do::OpHeld { obj: 1533, at: None, r: 0, done: Done::Has(1534) });
+        assert_eq!((q.step)(9, &at(2823, 3120, 0, &[(177, 1), (1533, 1)])), Do::OpHeld { obj: 1533, at: None, r: 0, done: Done::Has(1534) });
         // the surplus of herbs already given: dropped (snake weed and ardrigal at progress 5), the current one kept
         assert!(matches!((q.step)(5, &village(&[(177, 1), (1527, 1), (1528, 1)])), Do::DropAll { objs } if objs == &[1525, 1526, 1527, 1528]));
         assert!(!matches!((q.step)(4, &village(&[(177, 1), (1528, 1), (1527, 1)])), Do::DropAll { objs } if objs.contains(&1527)));
