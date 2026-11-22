@@ -358,6 +358,7 @@ pub mod drunkmonk;
 pub mod murder;
 pub mod fluffs;
 pub mod elena;
+pub mod ball;
 pub mod mcannon;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
@@ -381,6 +382,7 @@ pub const QUESTS: &[Quest] = &[
     elena::QUEST,
     drunkmonk::QUEST,
     murder::QUEST,
+    ball::QUEST,
     mcannon::QUEST,
     squire::QUEST,
 ];
@@ -659,7 +661,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // "no path" ×6 → STUCK (2026-11-18). The quest's own steps leave the pocket; the bank waits till then
     // + Prince Ali's cell (its door opens only from inside, prince::cell_out): after the rescue qbeer1 tried to bank food
     // from there, "no path … (18 tiles searched)" (2026-11-19)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w);
+    // + the Witch's House, its cellar, garden and shed (behind quest-locked doors; ball::escape is the way out)
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -1152,6 +1155,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "waterfall" => waterfall::keep(4),
         "murder" => murder::KEEP,
         "elena" => elena::KEEP,
+        "ball" => ball::KEEP,
         "mcannon" => mcannon::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
@@ -1266,7 +1270,7 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
     // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
-    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) { return None; }
+    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;
