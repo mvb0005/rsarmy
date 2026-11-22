@@ -368,6 +368,10 @@ impl Exec {
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
     pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() }
+    /// the npc the running action works: an OpNpcId's nid, or the one an OpNpc last clicked (events: never fled from)
+    pub fn npc_target(&self) -> Option<u16> {
+        match &self.current { Some(Action::OpNpcId { nid, .. }) => Some(*nid), Some(Action::OpNpc { .. }) => self.st.clicked.map(|(n, _, _)| n), _ => None }
+    }
     pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
     /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
     pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }

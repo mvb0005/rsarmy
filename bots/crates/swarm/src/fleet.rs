@@ -1899,7 +1899,19 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
-        if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) { if trading { out.close_modal(); w.main_if = None; } exec.set(p); }
+        ev.flee_attackers = m.job.flees_attackers() && !crate::quest::role::active(name);
+        ev.note_target(exec.npc_target());
+        if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) {
+            if trading { out.close_modal(); w.main_if = None; }
+            exec.set(p);
+            // fled an npc attacking us: leave the locs beside it for a while, so the gather loop doesn't walk straight back
+            if let Some((t, x, z)) = ev.fled_from.take() {
+                let pool: Vec<crate::claims::Key> = m.site.as_deref().and_then(|n| sites().site(n)).map(|st| keys(&st.locs)).unwrap_or_default();
+                let mut s = sh.lock().unwrap();
+                let bad = gather::on_danger(name, (x, z), &pool, &mut ss.rot.gather, &mut s.fleet.claims);
+                if !bad.is_empty() { s.event(format!("{name}: npc {t} attacked us at {x},{z}: {} work locs there skipped for {} min", bad.len(), crate::claims::REFUSED_FOR.as_secs() / 60)); }
+            }
+        }
         else if !exec.in_dialog() && ev.housekeeping(w, out, false, trading, &[]) == 2 && !exec.label().starts_with("wait") {
             exec.set(vec![Action::Wait { until: Cond::All(vec![Cond::Lacks(crate::events::OBJ_GENIE_LAMP), Cond::Lacks(crate::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
         }

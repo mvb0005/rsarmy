@@ -178,6 +178,25 @@ pub fn on_refused(who: &str, loc: Key, st: &mut State, claims: &mut Claims) -> (
     (ours, ev)
 }
 
+/// how near an attacker a loc is left alone after we fled it (the next tree over is still in its reach)
+pub const DANGER_NEAR: i32 = 5;
+
+/// We fled an npc attacking us at (x, z) (events: "flee (attacked by npc N)"). Refuse the loc we were working and every
+/// one of `pool` within DANGER_NEAR of it, so the loop doesn't walk straight back: each stays ours to skip for
+/// claims::REFUSED_FOR, and fleet-wide once UNREACH_BOTS bots fled there (a nasty tree on a site, 2026-11-21).
+/// Returns the locs marked.
+pub fn on_danger(who: &str, at: (i32, i32), pool: &[Key], st: &mut State, claims: &mut Claims) -> Vec<Key> {
+    let near = |k: &Key| (k.1 - at.0).abs().max((k.2 - at.1).abs()) <= DANGER_NEAR;
+    let mut bad: Vec<Key> = pool.iter().filter(|k| near(k)).copied().collect();
+    if let Some(l) = st.last { if !bad.contains(&l) { bad.push(l); } }
+    for k in &bad {
+        claims.refuse(who, *k);
+        if st.home == Some(*k) { st.home_dead = Some((*k, Instant::now())); st.home_fails = 0; }
+    }
+    st.started = None; st.last = None;
+    bad
+}
+
 /// The executor finished an action. If it was our op, record the yield.
 pub fn on_done(w: &World, st: &mut State) {
     st.home_fails = 0;
@@ -218,6 +237,19 @@ mod tests {
         // a second bot refused there: skipped fleet-wide, and said so once
         assert!(on_refused("Bo", A, &mut State::default(), &mut c).1.is_some());
         assert_eq!(op_at(&step(&g, "Cy", &w, &mut State::default(), &mut c)), Some(B));
+    }
+
+    /// attacked at A (an npc beside it): A and B (4 tiles off) are left; the far tree C is worked next
+    #[test]
+    fn danger_skips_the_locs_near_the_attacker() {
+        const C: Key = (1276, 3220, 3200);
+        let (mut st, mut c) = (State::default(), Claims::default());
+        let g = trees(&[A, B, C]);
+        let w = bot((3200, 3201), 10);
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(A));
+        let bad = on_danger("Ada", (3201, 3200), &[A, B, C], &mut st, &mut c);
+        assert!(bad.contains(&A) && bad.contains(&B) && !bad.contains(&C), "{bad:?}");
+        assert!(matches!(step(&g, "Ada", &w, &mut st, &mut c).first(), Some(Action::Travel(_))), "C is out of sight: walk there, not back to A");
     }
 
     /// every loc marked unreachable: work them all rather than plan nothing

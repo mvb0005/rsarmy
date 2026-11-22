@@ -482,6 +482,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if !on_stage {
                     let trading = army::in_trade(&w);
                     let (owners, plant_turn) = army::events_observe(name, &w, sh, &mut ev);
+                    // a questing bot fights its quest's Kill steps: only random-event npcs for it
+                    ev.flee_attackers = member.job.flees_attackers() && !questing;
+                    ev.note_target(exec.npc_target());
+                    ev.fled_from = None; // no claimed work locs on this path (fleet.rs marks its own)
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy(), &owners, &plant_turn) { if trading { ss.out.close_modal(); w.main_if = None; } exec.set(p); }
                     else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading, if questing { swarm::quest::role::keeps(name) } else { &[] }) == 2 && !exec.label().starts_with("wait") {
                         exec.set(vec![swarm::exec::Action::Wait { until: swarm::exec::Cond::All(vec![swarm::exec::Cond::Lacks(swarm::events::OBJ_GENIE_LAMP), swarm::exec::Cond::Lacks(swarm::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
