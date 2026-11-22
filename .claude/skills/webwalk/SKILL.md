@@ -46,8 +46,11 @@ bot with nothing on it. `--hp N --combat N` renders as a bot with those base lev
 risk is capped at `MAX_RISK`. At 25+ hp it's level-relative: a spawn weighs ⌊16·maxhit/hp⌋ on the tiles where it would
 attack (outside the wilderness the engine skips players over 2× the npc's level for most hunt modes), weights add up,
 and a box holds only while a spawn in it weighs `BOX_WEIGHT` (2) and attacks. No wilderness box for sturdy bots.
-Npc threats come from `bots/tools/gen-danger-npcs.py` → `bots/data/danger-npcs.json` (run by `scripts/gen-webwalk.sh`);
-an npc missing there counts as deadly. A sturdy bot's risk cap is `MAX_RISK × (hp + food heal) / hp` (`Caps::risk_budget`,
+Npc threats come from `bots/tools/gen-danger-npcs.py` → `bots/data/danger-npcs.json` (run by `scripts/gen-webwalk.sh`;
+`[name, vislevel, maxhit, nottoostrong, huntmode, reach, size, wall]` for every npc that hunts, has an attack handler or
+walls its tile, from the content alone); an npc missing there counts as deadly. `reach` (config attackrange with an
+ai_applayer2 handler, else 1) feeds the gatherers' flee (events.rs `attack_reach`) and danger.json's spawn reach
+(gen-fleet-sites.py `spawn_r`); `wall` (blockwalk=all + nomove) walls a hostile spawn's tile (graph.rs `Danger::wall`). A sturdy bot's risk cap is `MAX_RISK × (hp + food heal) / hp` (`Caps::risk_budget`,
 food from its inventory via `quest::survive::FOOD`): supply food *before* the trip is planned. Render a profile matrix
 with `--hp/--combat [--food HEAL]` after changing any of it.
 `WEBWALK_NOCAP=1` shows the over-risk path instead of refusing it (debug only).

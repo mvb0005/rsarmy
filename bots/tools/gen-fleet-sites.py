@@ -50,32 +50,40 @@ for fn in os.listdir(os.path.join(C, 'maps')):
 # 2026-11-16: a jail guard (lv 26) at the Draynor jail trees and young dark wizards (lv 7) at the Draynor shrimps killed
 # ~10 fleet bots in 5 minutes. They respawn, so the site moves rather than an escort camping them.
 DANGER_R = 16
-npc_cfg, cur = {}, None
-for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
-    for fn in fns:
-        if not fn.endswith('.npc'): continue
-        for line in open(os.path.join(dp, fn), errors='ignore'):
-            m = re.match(r'^\[(\w+)\]', line)
-            if m: cur = m[1]; npc_cfg.setdefault(cur, {}); continue
-            if cur and '=' in line: k, v = line.strip().split('=', 1); npc_cfg[cur].setdefault(k, v)
-def hostile(name):
-    c = npc_cfg.get(name, {})
-    # any hunt mode: 'cowardly' only skips players too strong for it (check_nottoostrong), never a level-3 bot
-    # vislevel=hide is no exemption: the Draynor Manor nasty trees (aggressive_melee, vislevel hide, 10 spawns at
-    # 3103-3122,3337-3348) killed 4 woodcutters at trees there (2026-11-21), the filter had skipped them
-    return c.get('huntmode', 'none') not in ('none', 'null', '')
+# the npc configs, hunt rule and attack reach come from the npc data generator (bots/data/danger-npcs.json)
+import importlib.util
+_spec = importlib.util.spec_from_file_location('gen_danger_npcs', os.path.join(HERE, 'gen-danger-npcs.py'))
+NPCDATA = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(NPCDATA)
+npc_cfg = NPCDATA.npc
+# any hunt mode: 'cowardly' only skips players too strong for it (check_nottoostrong), never a level-3 bot.
+# vislevel=hide is no exemption: the Draynor Manor nasty trees (aggressive_melee, vislevel hide, 10 spawns at
+# 3103-3122,3337-3348) killed 4 woodcutters at trees there (2026-11-21), the filter had skipped them
+hostile = NPCDATA.HOSTILE
 id_name = {v: k for k, v in ids['npc'].items()}
 def num(v, d): return int(v) if str(v).lstrip('-').isdigit() else d
 def danger_r(name):  # aggressive/ranged hunters wander far (jail guard: wanderrange 11 + huntrange 5); cowardly ones less so
     h = npc_cfg[name].get('huntmode', '')
+    # and never under how far from its spawn its attack lands (NPCDATA.spawn_reach: chase to maxrange, then hit from its
+    # attack reach; a dark wizard casts from 5 tiles)
+    hit = NPCDATA.spawn_reach(name)
     if npc_cfg[name].get('wanderrange') == '0' and npc_cfg[name].get('moverestrict') == 'nomove':  # rooted (nasty tree): only its hunt range
-        return max(4, num(npc_cfg[name].get('huntrange'), 5) + 3)
-    if h.startswith('aggressive') or h == 'ranged': return DANGER_R
+        return max(4, num(npc_cfg[name].get('huntrange'), 5) + 3, hit)
+    if h.startswith('aggressive') or h == 'ranged': return max(DANGER_R, hit)
     # cowardly/other hunters still attack a level-3 bot and wander: the scorpions at 3048,3567 killed a woodcutter at a
-    # tree 10 tiles off (2026-11-21), while the old flat 6 let it through. Same reach as danger.json (huntrange + wanderrange).
+    # tree 10 tiles off (2026-11-21), while the old flat 6 let it through. Same reach as danger.json (spawn_r).
+    return max(6, spawn_r(name))
+def spawn_r(name):
+    """danger.json's reach of a spawn: how far it hunts (huntrange + wanderrange) or hits from (spawn_reach), capped"""
     c = npc_cfg[name]
-    return max(6, min(24, num(c.get('huntrange'), 5) + num(c.get('wanderrange'), 5)))
+    return min(24, max(num(c.get('huntrange'), 5) + num(c.get('wanderrange'), 5), NPCDATA.spawn_reach(name)))
 DANGER = [(x, z, danger_r(id_name[i])) for i, pts in npcs.items() if hostile(id_name.get(i, '')) for x, z in pts]
+# walking safety (nav.rs, webwalk graph.rs Danger): every monster that attacks a level-3 bot on sight ('cowardly' too:
+# white wolves and pack wolves are cowardly and killed ~100 bots on White Wolf Mountain, 2026-11-17), reach = spawn_r.
+# Written here, before tree_tier: its webwalk routes read it.
+os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
+json.dump([[x, z, spawn_r(id_name[i]), i] for i, pts in npcs.items() if hostile(id_name.get(i, '')) for x, z in pts],
+          open(os.path.join(ROOT, 'bots/data/danger.json'), 'w'))
+print(f'danger.json: {sum(len(p) for i, p in npcs.items() if hostile(id_name.get(i, "")))} hostile spawns')
 
 def ok_tile(x, z):
     # members areas are fine (user, 2026-11-17: "you don't need to worry about f2p spots"); never the Wilderness
@@ -399,18 +407,6 @@ for s in sites:
 
 out = {'smithy': smithy, 'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
 os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
-# walking safety (nav.rs): every monster that attacks a level-3 bot on sight ('cowardly' too: white wolves and pack
-# wolves are cowardly and killed ~100 bots on White Wolf Mountain, 2026-11-17), reach = huntrange + wanderrange
-def num(v, d): return int(v) if str(v).lstrip('-').isdigit() else d
-reach = []
-for i, pts in npcs.items():
-    nm = id_name.get(i, '')
-    if not hostile(nm): continue
-    c = npc_cfg[nm]
-    r = min(24, num(c.get('huntrange'), 5) + num(c.get('wanderrange'), 5))
-    reach += [[x, z, r, i] for x, z in pts]
-json.dump(reach, open(os.path.join(ROOT, 'bots/data/danger.json'), 'w'))
-print(f'danger.json: {len(reach)} hostile spawns')
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
 # desk lines (gen-lines.mts): where bots stand waiting their turn, k-th in line on tile k (swarm::line)
 lines = {s['name']: {'via': s['cook_line']} for s in sites if s.get('cook_line')}

@@ -825,3 +825,21 @@ commit. Every deletion was user-approved.
 have wiped a pod's roster on its next start. `army::parse_roster` now parses entry by entry and re-maps deleted jobs.
 It was checked against all three live rosters (518/518/517 entries, 1 re-mapped).
 **Reverse.** git history. Each feature is its own commit.
+
+## 2026-11-22: npc attack reach and walls are generated from content
+**Decision.** `bots/tools/gen-danger-npcs.py` now gives every npc that hunts, has an attack handler or walls its tile
+three more fields: `reach` (config `attackrange` when it has an `ai_applayer2` handler under its name or `_<category>`,
+else 1), `size`, and `wall` (blockwalk=all + moverestrict=nomove). The hand-picked lists they replace are deleted:
+events.rs `NPC_CASTERS` (the gatherers' flee reads `reach + size - 1 + 1`), and webwalk graph.rs `WALL_NPCS` (any
+hostile spawn whose npc is a wall). gen-fleet-sites.py imports the same module: danger.json's spawn reach and the site
+filter are at least `wanderrange + reach + size - 1` (`spawn_reach`). RENDER_VERSION 12.
+**Surprises.**
+- `~npc_cast_spell(spell, 4)`: the 4 is the attack speed, not a range. Dark wizards cast from attackrange 5.
+- The "stray one-line diff" from gen-webwalk.sh wasn't randomness. danger-npcs.json took its ids from danger.json,
+  and gen-fleet-sites.py had changed those (84767a4) without regenerating it. The key set now comes from content alone,
+  and the config walk is sorted.
+- 68 npc types reach past 2, but the casters next to work sites were already 16 tiles off (ranged hunters get
+  DANGER_R). The 43 trees dropped (39 normal, 2 oak, 2 willow) are next to size-2 melee npcs (giant rats, brown and
+  dark bears), whose footprint reaches one tile further.
+**Open.** Walls only come from hostile spawns (danger.json). Gertrude's kittens (767) and the grail realm's titan (221)
+wall tiles but don't hunt, so they aren't walled yet.

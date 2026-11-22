@@ -143,9 +143,18 @@ const ATTACK_SECS: u64 = 6;
 /// Aubury's mugger (npc 175, max hit 1, wander 12 around 3249,3391): fleeing it in circles beside Aubury's door cost Galena
 /// 8 hp over 60 s and a death (2026-11-22); at the door the plan's one-click teleport is the escape, so it isn't fled there
 const NPC_MUGGER: u16 = 175;
-/// dark wizards (bearded 172, young 174) cast from up to 4 tiles (npc_cast_spell range, dark_wizard.rs2): Vic Smith died at Draynor trees, hurt from 4 tiles with no flee
-const NPC_CASTERS: [u16; 2] = [172, 174];
-fn attack_reach(ntype: u16) -> i32 { if NPC_CASTERS.contains(&ntype) { 5 } else { 2 } }
+/// How far from an npc's SW tile its attack lands, plus a tile of slack (it may have stepped since the hit): its reach
+/// (config attackrange with an ai_applayer2 handler, else 1) + size - 1 + 1, from bots/data/danger-npcs.json
+/// (gen-danger-npcs.py). Melee 2, dark wizards 6 (attackrange 5: Vic Smith died at Draynor trees, hurt from 4 tiles with
+/// no flee, 2026-11-22). An npc missing there is taken for melee.
+fn attack_reach(ntype: u16) -> i32 {
+    static REACH: std::sync::OnceLock<std::collections::HashMap<u16, i32>> = std::sync::OnceLock::new();
+    let m = REACH.get_or_init(|| {
+        let raw: std::collections::HashMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../../data/danger-npcs.json")).expect("danger-npcs.json");
+        raw.iter().filter_map(|(k, v)| Some((k.parse().ok()?, (v[5].as_i64()? + v[6].as_i64()? - 1) as i32))).collect()
+    });
+    m.get(&ntype).copied().unwrap_or(1) + 1
+}
 /// the npc we worked (a pickpocket mark) is never taken for an attacker this long after the op
 const ENGAGED_FOR: Duration = Duration::from_secs(30);
 
@@ -450,7 +459,14 @@ impl EventCtl {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn casters_reach_beyond_melee() { assert_eq!(super::attack_reach(174), 5); assert_eq!(super::attack_reach(172), 5); assert_eq!(super::attack_reach(3), 2); }
+    fn casters_reach_beyond_melee() {
+        // dark wizards cast from attackrange 5 (+1 slack); a jail guard and an unknown npc hit from next to us; a white
+        // wolf (size 2) bites from next to its footprint, 2 from its SW tile
+        assert!(super::attack_reach(174) >= 5 && super::attack_reach(172) >= 5, "{} {}", super::attack_reach(174), super::attack_reach(172));
+        assert_eq!(super::attack_reach(917), 2);
+        assert_eq!(super::attack_reach(97), 3);
+        assert_eq!(super::attack_reach(60000), 2);
+    }
 
     use super::*;
 

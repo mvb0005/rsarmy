@@ -141,9 +141,10 @@ pub fn food_heal(slots: &[Option<(u16, u32)>]) -> u16 {
     slots.iter().flatten().map(|(o, n)| heal(*o) * n).sum::<u32>().min(u16::MAX as u32) as u16
 }
 
-/// One hostile npc type (bots/data/danger-npcs.json from gen-danger-npcs.py: [name, vislevel, maxhit, nottoostrong, huntmode])
+/// One npc type (bots/data/danger-npcs.json from gen-danger-npcs.py: [name, vislevel, maxhit, nottoostrong, huntmode,
+/// reach, size, wall])
 #[derive(Clone, Copy, Debug)]
-pub struct Npc { pub level: u16, pub maxhit: u16, pub too_strong: bool }
+pub struct Npc { pub level: u16, pub maxhit: u16, pub too_strong: bool, pub wall: bool }
 
 /// A spawn's weight on a sturdy bot is ⌊16·maxhit / hp⌋ per tile in its reach: 16 = one max hit kills, 0 = it takes over
 /// 16 max hits (goblins, chickens on a Steel: "the cheap monsters don't count", user via the quester, 2026-11-18).
@@ -213,20 +214,13 @@ fn add(grid: &mut Grid, sx: i32, sz: i32, r: i32, w: u8, only: Option<fn(i32, i3
 /// (danger-npcs.json), and the planning no-go boxes. `view(caps)` is the layer one bot walks over.
 pub struct Danger {
     spawns: Vec<[i32; 4]>,
-    /// level-0 tiles walled by a WALL_NPCS spawn
+    /// level-0 tiles walled by a wall npc's spawn
     walls: std::collections::HashSet<(i32, i32)>,
     npcs: HashMap<u16, Npc>,
     fragile: Arc<View>,
     none: Arc<View>,
     views: Mutex<HashMap<u64, Arc<View>>>,
 }
-
-/// Npcs that wall their own tile, which the static collision map can't see: blockwalk=all + moverestrict=nomove
-/// (World.ts addNpc: changeBlockCollision), so the server never lets a player onto it. 151 flytrap (Karamja,
-/// 2755,3156 and 2761,3155 in m43_49, huntrange 1, aggressive_melee) and 152 nasty_tree (Draynor Manor grounds): the
-/// only two in the npc configs. A route through 2761,3155 left Ula Steel walking 1 tile into the trap for 5 min,
-/// beside it, until it killed her (fishingcompo training, 2026-11-22).
-pub const WALL_NPCS: &[u16] = &[151, 152];
 
 /// No-go boxes for low-level bots (copied from gen-routes.mts AVOID, with its sources): dark wizards south of Varrock,
 /// highwaymen on the tower → air ruins road, Al Kharid mine scorpions, giant spiders, dark/brown bears, the aggressive
@@ -244,7 +238,7 @@ impl Danger {
         let npath = path.with_file_name("danger-npcs.json");
         let raw: HashMap<String, serde_json::Value> = std::fs::read_to_string(&npath).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let npcs: HashMap<u16, Npc> = raw.iter().filter_map(|(k, v)| Some((k.parse().ok()?, Npc {
-            level: v[1].as_u64()? as u16, maxhit: v[2].as_u64()?.max(1) as u16, too_strong: v[3].as_u64()? == 1 }))).collect();
+            level: v[1].as_u64()? as u16, maxhit: v[2].as_u64()?.max(1) as u16, too_strong: v[3].as_u64()? == 1, wall: v[7].as_u64()? == 1 }))).collect();
         if npcs.is_empty() && !spawns.is_empty() {
             eprintln!("[webwalk] WARNING: {} missing or empty: every hostile spawn weighs {UNKNOWN_WEIGHT} for sturdy bots (run bots/tools/gen-danger-npcs.py)", npath.display());
         }
@@ -252,10 +246,15 @@ impl Danger {
         for [sx, sz, r, _] in &spawns { add(&mut grid, *sx, *sz, *r, 1, None); }
         let fragile = Arc::new(View { grid, boxes: vec![true; AVOID.len()], key: 1, empty: spawns.is_empty() && AVOID.is_empty() });
         let none = Arc::new(View { grid: Grid::new(), boxes: vec![false; AVOID.len()], key: 0, empty: true });
-        let walls = spawns.iter().filter(|s| WALL_NPCS.contains(&(s[3] as u16))).map(|s| (s[0], s[1])).collect();
+        // npcs that wall their own tile, which the static collision map can't see: blockwalk=all + moverestrict=nomove
+        // (World.ts addNpc: changeBlockCollision), so the server never lets a player onto it (the Brimhaven fly traps,
+        // the Draynor Manor and Mort Myre nasty trees). A route through 2761,3155 left Ula Steel walking 1 tile into a
+        // fly trap for 5 min, beside it, until it killed her (fishingcompo training, 2026-11-22). Only hostile spawns
+        // are in danger.json: a harmless wall npc (Gertrude's kittens) isn't walled here.
+        let walls = spawns.iter().filter(|s| npcs.get(&(s[3] as u16)).is_some_and(|n| n.wall)).map(|s| (s[0], s[1])).collect();
         Danger { spawns, walls, npcs, fragile, none, views: Mutex::new(HashMap::new()) }
     }
-    /// a WALL_NPCS spawn stands here: no step onto it, whatever the bot's profile (level 0: the spawn table is level 0)
+    /// a wall npc's spawn stands here: no step onto it, whatever the bot's profile (level 0: the spawn table is level 0)
     #[inline]
     pub fn wall(&self, level: u8, x: i32, z: i32) -> bool { level == 0 && !self.walls.is_empty() && self.walls.contains(&(x, z)) }
     /// (weight, attacks it outside the wilderness) of npc `id` on a sturdy bot
@@ -505,11 +504,24 @@ mod danger_tests {
     fn caps(hp: u8, combat: u8) -> Caps { Caps { fragile: hp < FRAGILE_HP, hp, combat, ..Default::default() } }
     // an aggressive black knight (lvl 33, max 4, too-strong skip) in its box, and a goblin-like (lvl 2, max 1) one
     const SPAWNS: &str = "[[3030, 3510, 2, 179], [3100, 3300, 2, 9], [3100, 3600, 2, 9], [3200, 3200, 2, 4242]]";
-    const NPCS: &str = r#"{"179": ["aggressive_black_knight", 33, 4, 1, "cowardly"], "9": ["goblin", 2, 1, 1, "cowardly"]}"#;
+    const NPCS: &str = r#"{"179": ["aggressive_black_knight", 33, 4, 1, "cowardly", 1, 1, 0], "9": ["goblin", 2, 1, 1, "cowardly", 1, 1, 0]}"#;
+
+    /// the generated npc data (gen-danger-npcs.py): attack reach and the wall flag read from the content
+    #[test]
+    fn generated_npc_reach_and_walls() {
+        let raw: HashMap<String, serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/danger-npcs.json")).unwrap()).unwrap();
+        let f = |id: &str, i: usize| raw[id][i].as_u64().unwrap();
+        assert!(f("172", 5) >= 4 && f("174", 5) >= 4, "dark wizards cast from attackrange 5");
+        assert_eq!(f("917", 5), 1, "a jail guard hits from next to you");
+        assert_eq!((f("151", 7), f("152", 7), f("1226", 7)), (1, 1, 1), "fly trap, nasty trees: walls");
+        assert_eq!(f("917", 7), 0, "a wandering npc isn't a wall");
+    }
 
     #[test]
     fn wall_npcs_wall_their_tile_only() {
-        let d = danger("[[2761, 3155, 1, 151], [3107, 3337, 1, 152], [3030, 3510, 2, 179]]", Some(NPCS));
+        // the walls come from the generated data, not the fixture
+        let npcs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/danger-npcs.json")).unwrap();
+        let d = danger("[[2761, 3155, 1, 151], [3107, 3337, 1, 152], [3030, 3510, 2, 179]]", Some(&npcs));
         assert!(d.wall(0, 2761, 3155), "flytrap");
         assert!(d.wall(0, 3107, 3337), "nasty tree");
         assert!(!d.wall(0, 2761, 3154), "its neighbour is reach, not a wall");
@@ -524,7 +536,7 @@ mod danger_tests {
     fn trips_never_step_onto_a_fly_trap() {
         let Some(g) = crate::webwalk::graph() else { return };
         let steel = Caps { hp: 38, combat: 33, coins: 300, items: [(995, 300)].into_iter().collect(), ..Default::default() };
-        // no danger layer (hp 0): the shortest way, whose 60-tile leg from 2876,3120 ended on 2761,3155 before WALL_NPCS
+        // no danger layer (hp 0): the shortest way, whose 60-tile leg from 2876,3120 ended on 2761,3155 before the wall npcs
         let sturdy = Caps { hp: 0, fragile: false, ..steel.clone() };
         let goal = g.loc_goal(crate::ids::LOC_BANK_BOOTH, 0, 2656, 3283).expect("Ardougne south booth");
         let mut s = super::super::render::Search::new(g);
@@ -580,7 +592,7 @@ mod danger_tests {
     #[test]
     fn wilderness_ignores_the_too_strong_skip() {
         // a weak hunter (lvl 2, max 4) on the wilderness line: combat 60 is too strong for it outside, not inside
-        let d = danger("[[3100, 3520, 3, 9]]", Some(r#"{"9": ["x", 2, 4, 1, "cowardly"]}"#));
+        let d = danger("[[3100, 3520, 3, 9]]", Some(r#"{"9": ["x", 2, 4, 1, "cowardly", 1, 1, 0]}"#));
         let v = d.view(&caps(30, 60));
         assert_eq!(v.spawns(0, 3100, 3519), 0);
         assert_eq!(v.spawns(0, 3100, 3521), 2);
