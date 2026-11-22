@@ -30,6 +30,8 @@ pub struct Others {
     /// the pids in view, in the order the server's build area lists them (the packet gives a count, not the pids; the
     /// real client keeps the same list: appended on add, compacted on remove, cut to the count when it shrinks)
     pub order: Vec<u16>,
+    /// packets skipped because the list was behind the count (a desync that only a view-emptying packet heals)
+    pub desynced: u32,
 }
 
 impl Others {
@@ -53,10 +55,10 @@ impl Others {
         // players already in view, in our build area's order: the packet doesn't name them, so we track the list
         let count = r.g_bits(8) as usize;
         // the encoder walks build.players in insertion order; mirror it with our own ordered list
-        let order = std::mem::take(&mut self.order);
+        let order = self.order.clone();
         // a count above our list: we missed its history (a hot-reloaded session, or a lost packet). The bit stream can't
         // be walked without the pids, so skip this packet; the next one that empties the view (count 0) resyncs us
-        if count > order.len() { return Vec::new(); }
+        if count > order.len() { self.desynced += 1; return Vec::new(); } // the list stays as it was (never wiped by a skip)
         let mut keep: Vec<u16> = Vec::with_capacity(order.len() + 8);
         for i in 0..count {
             let Some(&pid) = order.get(i) else { break };
@@ -79,7 +81,10 @@ impl Others {
         }
         removed.extend(order.iter().skip(count).copied()); // count below our list: the tail left view
         self.order = keep;
-        for pid in removed { self.names.remove(&pid); }
+        // names are NOT dropped on removal: the server sends an appearance block only when this viewer lacks that version
+        // (build.ts hasAppearance / saveAppearance, cleared only at login), so a player who leaves view and returns comes
+        // back without one. The real client keeps its appearance cache per pid the same way.
+        let _ = removed;
 
         // blocks
         let mut chats = Vec::new();
@@ -187,7 +192,34 @@ mod tests {
         let c = o.on_player_info(&b.0);
         assert!(c.is_empty());
         assert_eq!(o.order, vec![9]);
-        assert!(!o.names.contains_key(&5));
+        assert!(o.names.contains_key(&5), "a name outlives the view: the server doesn't resend the appearance on a return");
+    }
+
+    #[test]
+    fn snapshot_restore_then_next_packet_decodes() {
+        let mut o = Others::default();
+        let mut b = Bits::new();
+        b.put(1, 0); b.put(8, 0);
+        b.put(11, 5); b.put(5, 1); b.put(5, 2); b.put(1, 0); b.put(1, 1);
+        b.put(11, 2047);
+        let mut body = b.0;
+        body.push(0x61);
+        body.extend(hex(APP)); body.extend(hex(FACE)); body.extend(hex(CHAT_HAL));
+        o.on_player_info(&body);
+        // the hot reload: through JSON (as World does), then pid 5 says something with no appearance block
+        let mut o: Others = serde_json::from_value(serde_json::to_value(&o).unwrap()).unwrap();
+        let mut b = Bits::new();
+        b.put(1, 0); b.put(8, 1); b.put(1, 1); b.put(2, 0); b.put(11, 2047);
+        let mut body = b.0;
+        body.push(0x40);
+        body.extend(hex(CHAT_HAL));
+        let c = o.on_player_info(&body);
+        assert_eq!((c.len(), c[0].name.as_deref()), (1, Some("akvoninv")));
+        // a skipped (desynced) packet keeps the list
+        let mut b = Bits::new();
+        b.put(1, 0); b.put(8, 3); b.put(3, 0);
+        assert!(o.on_player_info(&b.0).is_empty());
+        assert_eq!((o.order.clone(), o.desynced), (vec![5], 1));
     }
 
     #[test]
@@ -211,6 +243,6 @@ mod tests {
         let mut b = Bits::new();
         b.put(1, 0); b.put(8, 3); b.put(3, 0);
         assert!(o.on_player_info(&b.0).is_empty());
-        assert!(o.order.is_empty());
+        assert!(o.order.is_empty() && o.desynced == 1);
     }
 }

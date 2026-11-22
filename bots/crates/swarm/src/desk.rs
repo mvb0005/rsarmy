@@ -132,6 +132,13 @@ pub fn has_work(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec) -> bool { sh.lock().un
 pub fn in_line(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec, name: &str) -> bool {
     sh.lock().unwrap().desks.get(spec.name).is_some_and(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name))
 }
+/// paid: leave the line but NOT the counter. The owner books the trade (RATE line, done, CHAT served) on its own think
+/// once the window closed and "Accepted trade." arrived; clearing `current` from our side first (we see the coins a
+/// moment before it does) made it skip the booking: Mae Steel's answered ask, 2026-11-22
+pub fn leave_paid(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec, name: &str) {
+    let mut s = sh.lock().unwrap();
+    state(&mut s, spec).queue.retain(|n| n != name);
+}
 /// leave the line (and the counter): a partner that walked off or no longer needs the trade
 pub fn leave(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec, name: &str) {
     let mut s = sh.lock().unwrap();

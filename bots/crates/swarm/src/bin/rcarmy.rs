@@ -602,7 +602,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             s.fleet.coin_need.remove(name);
                             s.event(format!("{name}: QUEST coins from the treasury: holding {have}"));
                             drop(s);
-                            swarm::desk::leave(sh, &cout, name);
+                            swarm::desk::leave_paid(sh, &cout, name);
                         } else {
                             // (bind first: no Shared guard may be held while a desk function locks again)
                             let (why, owner) = { let s = sh.lock().unwrap(); (swarm::fleet::coins_unpayable(&s, &w, target), swarm::fleet::treasurer(&s)) };
