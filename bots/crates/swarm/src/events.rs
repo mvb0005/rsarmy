@@ -116,6 +116,7 @@ pub struct EventCtl {
     mime_emote: Option<usize>,
     /// the plant we last logged as 'within 2 tiles but not our turn' (once per plant)
     plant_skip_logged: Option<u16>,
+    hurt_logged: Option<Instant>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
@@ -264,6 +265,13 @@ impl EventCtl {
             w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= 2 && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
         } else { None };
         let hostile = hostile.or(attacker);
+        // instrument (Digger deaths at mine_exam_centre 2026-11-22: hp 10 to 0 in under a minute, no flee, no npc seen): every hp
+        // drop of a gatherer that did not trigger a flee, with each npc within 4 tiles (type, dist, face vs our slot) and the poison
+        if hostile.is_none() && self.flee_attackers && w.hurt_recently(2) && self.hurt_logged.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+            self.hurt_logged = Some(Instant::now());
+            let near: Vec<String> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).take(6).map(|n| format!("{}#{}@{} face {:x}", n.ntype, n.nid, w.dist(n.x, n.z), n.face)).collect();
+            self.log.push(format!("hurt, no flee: hp {:?} at {:?} slot {:?} poison {} npcs [{}]", w.stats.get(&3), w.pos(), mine, w.poison_sev(), near.join(", ")));
+        }
         if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
             if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
                 self.fled = Some(Instant::now());
