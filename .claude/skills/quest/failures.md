@@ -40,6 +40,11 @@ Usually not web walking's fault. Find which of these it is before touching the g
 - **A quest's garden left behind:** the Witch's House garden (x 2901..2933, z 3460..3467, a hedge maze behind the back
   door) is a 100-tile pocket; `ball::escape` now walks a Steel on another quest to the back door and the shed by its key
   (Mae Steel at 2920,3466 on Jungle Potion, 1326 fails, 2026-11-21).
+- **A pocket trip outliving a teleport out:** a trip planned inside a pocket to a goal in it kept running after the
+  Witch's catch teleported the Steel out (witch.rs2 p_teleport, by the boy): its walk leg re-clicked the back door tile
+  2901,3465 from outside, the server walked it round to 2899,3465, and the re-plan failed "no path from (0, 2899, 3465)
+  to 0,2901,3465~0" (Eli, Zed Steel, 2026-11-22). `role::pocket_trip_tick` now drops a trip whose start and goal share a
+  quest box once the bot is out of that box.
 - **A fight inside a pocket the graph can't leave:** the Witch's shed (24 tiles, x 2934..2937) is entered with the shed
   key, which also opens it from inside, but the graph had no edge out, so the survival flee, the gate's rest under attack
   and the no-path food trip all failed "no path from (0, 2934, 3463) (24 tiles searched)" while the shapeshifter killed
