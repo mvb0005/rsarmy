@@ -15,8 +15,9 @@
 //! The east gate leads into a pocket (Guidor, the Dancing Donkey's errand boys) web walking can't leave either.
 //!
 //! Hidden state: %bioerrand (which boy holds which vial) is server-only. A vial we don't hold is with its boy unless a
-//! later message says otherwise: the Varrock boy's refusal or the guard's search ("He takes the vial of …"). Then Elena
-//! replaces it ("I've lost some of the stuff").
+//! later message says otherwise: the Varrock boy's refusal or the guard's search ("He takes the vial of …", going east
+//! only). Then Elena replaces it ("I've lost some of the stuff"), before any vial goes back to a Rimmington boy: she adds
+//! every vial we don't hold, and a boy who already holds his ("given" bit) won't take another.
 use super::{Do, Done, Quest, Until};
 use crate::world::World;
 
@@ -127,15 +128,17 @@ fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
 }
 /// the stew yard north of the HQ (fence 2541,3331 west, the HQ's north wall z 3328 south, railing z 3334 north)
 pub fn in_yard(w: &World) -> bool { within(w, 0, 2542, 2555, 3328, 3333) }
-/// the HQ's ground floor (doors 2551,3320 south and 2551,3328 north; the spiral stairs at 2542,3324)
-pub fn in_hq(w: &World) -> bool { within(w, 0, 2541, 2556, 3321, 3327) }
+/// the HQ's ground floor (doors 2551,3320 south and 2551,3328 north; the spiral stairs at 2542,3324). Web walking reaches
+/// 2540..2542,3321 and x 2556 from the street: not in it
+pub fn in_hq(w: &World) -> bool { within(w, 0, 2543, 2555, 3321, 3327) }
 /// the HQ's upper floor: the stairs' side (x <= 2546), the sick mourners' room, the crate room past the gate (x >= 2552)
 pub fn in_hq_up(w: &World) -> bool { within(w, 1, 2538, 2558, 3318, 3332) }
 fn up_side(w: &World) -> bool { in_hq_up(w) && w.pos().is_some_and(|p| p.0 <= 2546) }
 fn in_store(w: &World) -> bool { in_hq_up(w) && w.pos().is_some_and(|p| p.0 >= 2552) }
 /// Varrock's east pocket behind the members' gate (3264,3405): the Dancing Donkey, Guidor's house (web walking: 626
-/// tiles from 3265,3405, none of them reachable from outside; 3288,3395 is outside again)
-pub fn in_varrock_east(w: &World) -> bool { within(w, 0, 3264, 3286, 3375, 3409) }
+/// tiles from 3265,3405, none of them reachable from outside; 3288,3395 is outside again, and so is z 3375: Romeo &
+/// Juliet's berry spot 3273,3375)
+pub fn in_varrock_east(w: &World) -> bool { within(w, 0, 3264, 3286, 3376, 3409) }
 /// Guidor's room (brick walls: west x 3282 with the door, south z 3380, north z 3385, east x 3287)
 pub fn in_guidor(w: &World) -> bool { within(w, 0, 3283, 3286, 3380, 3384) }
 /// the quest's own pockets web walking can't leave (West Ardougne itself is elena::in_west)
@@ -245,16 +248,18 @@ fn smuggle(w: &World) -> Do {
             for o in [PRIEST_GOWN, PRIEST_ROBE] { if !worn(w, o) && w.has(o) { return Do::Wear { obj: o }; } }
             if priest { return op_land(GUIDOR_DOOR, 3282, 3382, (0, 3282, 3382), (3283, 3382)); }
         }
-        // something's lost (or the clothes): out, to Elena (the guard takes whatever vials we still carry; she replaces them)
+        // something's lost (or the clothes): out (the guard searches only going east), to Elena
         return out_of_varrock(w).unwrap_or(Do::Done);
     }
     if let Some(d) = to_east(w, 13) { return d; }
+    // a lost vial first: Elena adds every vial we don't hold, so none may be with a boy then (a boy holding his own
+    // refuses another: "I suppose I'd better get going", and the Talk would loop)
+    if !w.has(SAMPLE) || ERRANDS.iter().any(|e| !w.has(e.vial) && lost(w, e)) {
+        return Do::Talk { npc: ELENA, at: AT_ELENA, choices: &["lost some of the stuff"] };
+    }
     // every vial we carry to its boy in Rimmington (never through the east gate: its guard takes them)
     if let Some(e) = ERRANDS.iter().find(|e| w.has(e.vial)) {
         return Do::Talk { npc: e.boy, at: e.at_boy, choices: e.choice };
-    }
-    if !w.has(SAMPLE) || ERRANDS.iter().any(|e| !w.has(e.vial) && lost(w, e)) {
-        return Do::Talk { npc: ELENA, at: AT_ELENA, choices: &["lost some of the stuff"] };
     }
     if !w.has(PAPER) { return Do::Talk { npc: CHEMIST, at: AT_CHEMIST, choices: &[] }; }
     for (o, slot) in [(PRIEST_GOWN, GOWN_SLOT), (PRIEST_ROBE, ROBE_SLOT)] {
@@ -446,6 +451,14 @@ mod tests {
         assert!(matches!(step(13, &w), Do::Talk { npc: ELENA, .. }));
         msg(&mut w, REPLACED);
         assert!(!lost(&w, &ERRANDS[0]), "replaced: the next give counts again");
+        // mixed: Hops refused, the honey and ethenea came back; outside, Elena first (not Chancy, who'd hold his again)
+        let mut w = at(3266, 3400, 0, &[(SAMPLE, 1), (PAPER, 1), (HONEY, 1), (ETHENEA, 1)]);
+        msg(&mut w, "You give him the vial of sulphuric broline.");
+        msg(&mut w, "He isn't in a fit state to talk.");
+        msg(&mut w, "He gives you the vial of liquid honey.");
+        assert!(matches!(step(13, &w), Do::OpLocChoose { loc: EAST_GATE, .. }));
+        w.me.pos = Some((3263, 3405, 0));
+        assert!(matches!(step(13, &w), Do::Talk { npc: ELENA, .. }));
         // Guidor's findings: out of his room and the pocket, Elena, then the king
         assert!(matches!(step(14, &at(3284, 3382, 0, &[])), Do::OpLocLand { loc: GUIDOR_DOOR, land: (3282, 3382), .. }));
         assert!(matches!(step(14, &at(3270, 3390, 0, &[])), Do::OpLocChoose { loc: EAST_GATE, land: (3263, 3405), .. }));
