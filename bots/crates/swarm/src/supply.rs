@@ -136,6 +136,15 @@ pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
 /// the Buyer (resolved from the roster each think)
 pub fn buyer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Buyer && !m.retired).map(|m| m.name.clone()) }
 
+/// The weapons a quest wields itself (off the ladder): supply leaves them in the right hand while that quest runs.
+const QUEST_WEAPONS: &[(&str, u16)] = &[("demon", crate::quest::demon::SILVERLIGHT), ("sheepherder", crate::quest::sheepherder::PROD)];
+
+/// The current quest's own weapon is in the right hand (worn slot 3).
+fn wields_quest_weapon(quest: Option<&str>, w: &World) -> bool {
+    let Some(q) = quest else { return false };
+    w.worn.slots.get(3).copied().flatten().is_some_and(|(o, _)| weapon_rank(o).is_none() && QUEST_WEAPONS.contains(&(q, o)))
+}
+
 fn weapon_rank(o: u16) -> Option<usize> { crate::duel::WEAPONS.iter().position(|&x| x == o) }
 /// best (lowest) weapon rank we carry or wear
 fn best_carried(w: &World) -> Option<usize> {
@@ -170,8 +179,8 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // a questing Steel wielding a weapon off the ladder wields it for the quest (Silverlight for Delrith): leave it. The
     // ladder doesn't rank Silverlight, so "beats what we wear" swapped the scimitar straight back and the quest planned
     // its Wear again: "loop: Wear 2402 planned 13 times" for Ada, Wyn, Zed, Ivo (2026-11-19). Right hand = worn slot 3.
-    let quest_weapon = questing && crate::quest::role::current(name) == Some("demon")
-        && w.worn.slots.get(3).copied().flatten().is_some_and(|(o, _)| weapon_rank(o).is_none());
+    // Sheep Herder's prod too: "loop: Wear { obj: 278 } planned 13 times", Ned Steel, stage 4 (2026-11-21)
+    let quest_weapon = questing && wields_quest_weapon(crate::quest::role::current(name), w);
     // Waterfall takes weapons off for Glarial's tomb and Baxtorian's dungeon: re-wielding the best scimitar undid the
     // quest's Unwield ("loop: Unwield 1329 planned 13 times", Sol Steel, who then died in the dungeon, 2026-11-19)
     // only while the quest's step is that Unwield: after the tomb the scimitar comes back on for the fire giants
@@ -508,6 +517,24 @@ mod tests {
         let _g = BOOK.lock().unwrap();
         let mut v = vec![]; lock_probe(&mut v);
         assert!(v.iter().any(|(n, h)| *n == "swarm::supply::BOOK" && *h), "held: {v:?}");
+    }
+
+    #[test]
+    fn a_quest_weapon_in_hand_stays_there() {
+        // Ned Steel, Sheep Herder stage 4: prod wielded, mithril scimitar back in the pack (2026-11-21)
+        let mut w = World::default();
+        w.worn.slots = vec![None; 14];
+        w.worn.slots[3] = Some((crate::quest::sheepherder::PROD, 1));
+        w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((1329, 1));
+        assert!(wields_quest_weapon(Some("sheepherder"), &w));
+        assert!(!wields_quest_weapon(Some("cook"), &w), "another quest: the prod isn't its weapon");
+        assert!(!wields_quest_weapon(None, &w));
+        w.worn.slots[3] = Some((crate::quest::demon::SILVERLIGHT, 1));
+        assert!(wields_quest_weapon(Some("demon"), &w));
+        assert!(!wields_quest_weapon(Some("sheepherder"), &w));
+        w.worn.slots[3] = Some((1329, 1));
+        assert!(!wields_quest_weapon(Some("sheepherder"), &w), "a ladder scimitar: supply manages it");
     }
 
     #[test]
