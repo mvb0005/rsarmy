@@ -6,8 +6,25 @@ the aim is "something is stuck", not tuning.
 """
 import collections, json, os, re, sys, time
 
+# The army runs in the swarm pods (scripts/swarm.sh): on the host, run this script in each pod (only $SWARM's when set) on
+# that pod's state, one section each. The host's .tui went stale when the army moved into pods (2026-11-19), so the
+# host-side check reported "status stale / online 0 / Runelord no xp" for two days (found 2026-11-21).
+import subprocess
+if not os.environ.get("RSARMY_IN_POD"):
+    pods = [p for p in subprocess.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", "pods", "-o",
+            "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"], capture_output=True, text=True).stdout.split()
+            if p.startswith("swarm-") and p.endswith("-0") and p == os.environ.get("SWARM", p[:-2]) + "-0"]
+    if pods:
+        worst = 0
+        for p in pods:
+            print(f"===== {p}", flush=True)
+            # this script, streamed in (the image's copy may be older), run on the pod's state
+            worst = max(worst, subprocess.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "exec", "-i", p, "-c", "rcarmy", "--",
+                                               "env", "RSARMY_TUI=/app/.tui", "python3", "-"] + sys.argv[1:],
+                                              stdin=open(os.path.abspath(__file__))).returncode)
+        sys.exit(worst)
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-TUI = os.path.join(ROOT, ".tui")
+TUI = os.environ.get("RSARMY_TUI") or os.path.join(ROOT, ".tui")
 now = time.time()
 alerts = []
 
@@ -19,22 +36,35 @@ except Exception as e:
 if now - st.get("updated", 0) > 90:
     alerts.append(f"status stale {int(now - st.get('updated', 0))} s (army process down?)")
 
-# Runelord xp: last change in the 5 s sample log
-last_change, prev = None, None
-with open(os.path.join(TUI, "rcarmy-xp.log")) as f:
-    lines = f.readlines()[-2000:]
-for ln in lines:
-    t, xp = ln.split()[:2]
-    if xp != prev: last_change = int(t)
-    prev = xp
-quiet = int(now - last_change) if last_change else 9999
-if quiet > 180: alerts.append(f"Runelord no xp for {quiet} s")
-
 bots = st.get("bots", [])
+# only the bots this process runs: every pod's status lists the whole roster, so filter by the control file's "groups"
+# (job → group as in bots/tools/bots-import.py; the wood pod runs Woodcutters and the Cutler)
+GROUP = {**{j: "rc" for j in ["Crafter", "Runner", "Miner", "BankFerry", "Courier", "Mule", "HideRunner"]},
+         "Duelist": "steels", "Buyer": "supply", "Woodcutter": "wood", "Cutler": "wood"}
+try: groups = set(json.load(open(os.path.join(TUI, "rcarmy-control.json"))).get("groups") or [])
+except Exception: groups = set()
+if groups:
+    bots = [b for b in bots if GROUP.get(b.get("job"), "fleet") in groups]
+# the RC checks (Runelord's xp, couriers, crafter trades) only where the crafter runs (the swarm-rc pod)
+rc = any(b.get("job") == "Crafter" for b in bots)
+# Runelord xp: last change in the 5 s sample log
+quiet = 0
+xpp = os.path.join(TUI, "rcarmy-xp.log")
+if rc and os.path.exists(xpp):
+    last_change, prev = None, None
+    with open(xpp) as f:
+        lines = f.readlines()[-2000:]
+    for ln in lines:
+        t, xp = ln.split()[:2]
+        if xp != prev: last_change = int(t)
+        prev = xp
+    quiet = int(now - last_change) if last_change else 9999
+    if quiet > 180: alerts.append(f"Runelord no xp for {quiet} s")
+
 online = sum(1 for b in bots if b.get("online"))
 if online < len(bots): alerts.append(f"online {online}/{len(bots)}: offline " + ",".join(b["name"] for b in bots if not b.get("online"))[:200])
 couriers = [b for b in bots if b.get("job") == "Courier"]
-if len(couriers) < 2: alerts.append(f"couriers {len(couriers)}/2")
+if rc and len(couriers) < 2: alerts.append(f"couriers {len(couriers)}/2")
 notes = lambda b: sum(n for o, n in b.get("inv", []) if o == 1437)
 
 # recent log: ~last 10 minutes at current volume
@@ -50,8 +80,10 @@ start = old[-1][1] if old else (samples[0][1] if samples else max(0, size - 400_
 samples.append([now, size])
 try: json.dump(samples, open(statep, "w"))
 except Exception: pass
-with open(logp, errors="replace") as f:
-    f.seek(start); log = f.read().splitlines()[1:] if start else f.read().splitlines()
+log = []
+if os.path.exists(logp):
+    with open(logp, errors="replace") as f:
+        f.seek(start); log = f.read().splitlines()[1:] if start else f.read().splitlines()
 window_min = (now - (old[-1][0] if old else (samples[0][0] if len(samples) > 1 else now - 600))) / 60
 c = collections.Counter()
 fails = collections.Counter()
@@ -68,7 +100,7 @@ if c["panic"] > 3: alerts.append(f"{c['panic']} PANIC lines")
 if c["help"]: alerts.append(f"{c['help']} HELP calls")
 if c["danger"] > 40: alerts.append(f"{c['danger']} flee lines (mass flee?)")
 if c["loot"] > 40: alerts.append(f"{c['loot']} loot lines (loot loop?)")
-if window_min >= 3 and c["trades"] < 4 * window_min: alerts.append(f"only {c['trades']} crafter trades in {window_min:.0f} min")
+if log and rc and window_min >= 3 and c["trades"] < 4 * window_min: alerts.append(f"only {c['trades']} crafter trades in {window_min:.0f} min")
 # Shale's sedridor dialogue is a known long-standing case: reported, not alerted
 known = {"Shale"}
 stuck = [f"{n}×{k}" for n, k in fails.most_common() if k >= 8 and n not in known]

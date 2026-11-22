@@ -201,7 +201,9 @@ def main():
             if a.bot and a.bot.lower() not in r["name"].lower(): continue
             state, fs = r.get("state", ""), r.get("for_s", 0)
             idle = r.get("idle_s", 0)
-            k = ("help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT)
+            # a farm fighter in its pen is "thinking" for hours by design (exec idle, fighting): stalled only without xp/items too
+            working = state == "thinking" and idle < STALL_S["thinking"]
+            k = ("help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT) and not working
                  else "no-progress" if idle > NO_PROGRESS_S else None)
             if k == "no-progress": state, fs = f"no xp or items for {idle // 60} min, now: {state}", idle
             if not k or (a.cls and k != a.cls): continue

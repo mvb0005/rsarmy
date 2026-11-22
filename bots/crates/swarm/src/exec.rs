@@ -28,6 +28,10 @@ pub enum Cond {
     Near(i32, i32, i32),
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
+    /// a game message containing this text arrived after message number `seq` (World::msg_seq when the step was
+    /// planned): spans the step's actions, so a result printed after a chat closes (p_delay, then mes) is still
+    /// waited for by the next action (added for mcannon: railing and cannon repairs that randomly fail)
+    MsgAfter(u64, &'static str),
     ChatOpen,
     /// this main interface is open (e.g. the bank: the mule idles with it open)
     MainIf(u16),
@@ -64,6 +68,7 @@ impl Cond {
             Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
             Cond::Msg(m) => w.msg_since(since_msg, m),
+            Cond::MsgAfter(seq, m) => w.msg_since(*seq, m),
             Cond::ChatOpen => w.chat.is_some(),
             Cond::CountBelow(o, n) => w.inv.count(*o) < *n,
             Cond::TextAfter(c, f) => w.text_frame.get(c).is_some_and(|t| t > f),
@@ -984,6 +989,23 @@ impl Exec {
 
 /// Executor harness (audit step 2): a fake World and a real Out, no server. Each test pins one invariant the
 /// session loop relies on.
+#[cfg(test)]
+mod msg_after_tests {
+    use super::Cond;
+    use crate::world::World;
+
+    // added for mcannon: MsgAfter counts only messages after its own seq, whatever the action's start
+    #[test]
+    fn msg_after_ignores_messages_up_to_its_seq() {
+        let mut w = World::default();
+        w.recent.push_back((5, "You replace the railing with no problems.".into()));
+        let c = Cond::MsgAfter(5, "no problems");
+        assert!(!c.eval(&w, 0), "message 5 was before the step was planned");
+        w.recent.push_back((6, "You replace the railing with no problems.".into()));
+        assert!(c.eval(&w, 99), "message 6 counts even when the action started after it");
+    }
+}
+
 #[cfg(test)]
 mod attack_tests {
     use super::{attack_target, attacker_of};

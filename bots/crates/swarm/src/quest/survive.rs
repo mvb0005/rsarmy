@@ -97,6 +97,11 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // Demon Slayer: the stone circle's dark wizards (172, 174: max 4 each, five at once) and Delrith himself; a fresh
         // test account at hp 12 and a 35-hp one both died there (qdemon3). Flee to Varrock square.
         // 15, not 10: 22 deaths at the circle (Zed, Kit, Ivo, Ned, Gus, …, 2026-11-19)
+        // Dwarf Cannon: the camp and the watchtower are exposed ~375 from Lumbridge for a Steel (330 without food), and a
+        // failed railing repair cuts up to 3 hp (stat_random(crafting, 60, 150): ~25% success at Crafting 1, so ~20 cuts
+        // for six railings): food on every stage, more for the railings
+        ("mcannon", 1) => Some(Need { food: 10, safe: (0, super::mcannon::AT_LAWGOF.1, super::mcannon::AT_LAWGOF.2), pocket: |_| false }),
+        ("mcannon", 0..=10) => Some(Need { food: 6, safe: (0, super::mcannon::AT_LAWGOF.1, super::mcannon::AT_LAWGOF.2), pocket: |w| super::mcannon::in_cave(w) || super::mcannon::in_shed(w) || super::mcannon::in_nul_room(w) }),
         ("demon", 3) => Some(Need { food: 15, safe: (0, 3213, 3428), pocket: |_| false }),
         // Plague City: no fights, but Ardougne is far from everything the quest sends us for (Ned's rope in Draynor, the
         // cure's bar in Port Sarim, its pestle in Taverley, the snape grass by Falador): "Lumbridge → Edmond: exposed 375
