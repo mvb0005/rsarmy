@@ -354,7 +354,10 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
     let (owner_pid, pick, owner_at) = {
         let mut s = sh.lock().unwrap();
         let d = state(&mut s, spec);
-        if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) { d.queue.push_back(name.to_string()); }
+        // (a giver that just finished its trade holds none of the load: re-queueing it at once got it picked again with
+        // nothing to offer, and the empty window sat until the 20 s watchdog: Pia Wright, Juno Brewer at coin_in, 2026-11-22)
+        let has_load = spec.flow != Flow::ToOwner || load.iter().any(|(o, _)| w.inv.count(*o) > 0);
+        if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) && has_load { d.queue.push_back(name.to_string()); }
         if d.current.as_deref() != Some(name) { ctl.turn = None; return true; }
         let pick = d.pick_id;
         (s.live.get(owner).and_then(|l| l.pid), pick, s.live.get(owner).and_then(|l| l.pos))
