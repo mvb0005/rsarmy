@@ -382,7 +382,7 @@ fn override_cog(_id: &str, stage: usize, w: &World) -> Option<Do> {
         }
     }
     // the refusal and the cooling are mesboxes (interface text, not game messages): look in both
-    let recent = |m: &str| w.recent.iter().rev().take(12).any(|(_, t)| t.contains(m)) || w.texts.values().any(|t| t.contains(m));
+    let recent = |m: &str| w.recent.iter().rev().take(12).any(|(_, t)| t.contains(m)) || w.text_has(m);
     for (c, cog, _, _, spawn) in COGS.iter() {
         if placed(c) { continue; }
         // the hot cog: water on it once the take was refused (and not since cooled)

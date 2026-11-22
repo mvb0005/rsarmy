@@ -122,11 +122,11 @@ static ERRANDS: [Errand; 3] = [
     Errand { vial: HONEY, choice: &["vial of liquid honey"], boy: 338, at_boy: (0, 2935, 3219), back: 339, at_back: (0, 3270, 3391),
         refused: "Chancy doesn't feel like talking", taken: "He takes the vial of liquid honey",
         given: "You give him the vial of liquid honey", got: "He gives you the vial of liquid honey",
-        holds: "Look, I've got your vial" },
+        holds: "Look, I've got your vial but I'm not taking two" },
     Errand { vial: ETHENEA, choice: &["vial of ethenea"], boy: 336, at_boy: (0, 2933, 3219), back: 337, at_back: (0, 3274, 3390),
         refused: "does not feel sufficiently moved to talk", taken: "He takes the vial of ethenea",
         given: "You give him the vial of ethenea", got: "He gives you the vial of ethenea",
-        holds: "Please don't distract me" },
+        holds: "Please don't distract me now, I'm contemplating the sublime" },
 ];
 const REPLACED: &str = "Elena replaces your items";
 
@@ -177,7 +177,8 @@ fn lost(w: &World, e: &Errand) -> bool {
 /// the chat said this within the last HOLDS_FRAMES ticks: just now, by the talk that ended the last step (each boy's line
 /// is his own; a stale line from an earlier visit must not count, so only a fresh one does, and a missed one costs a talk)
 fn said_now(w: &World, needle: &str) -> bool {
-    w.texts.iter().any(|(c, t)| t.contains(needle) && w.text_frame.get(c).is_some_and(|f| w.frames.saturating_sub(*f) <= HOLDS_FRAMES))
+    let fresh = w.joined_text(|c| w.text_frame.get(&c).is_some_and(|f| w.frames.saturating_sub(*f) <= HOLDS_FRAMES));
+    crate::world::text_has_norm(&fresh, needle)
 }
 /// 30 s: the dialog's last page, its click, the chat closing and the journal re-read come between (12 was tight). Nothing
 /// at the Rimmington boys can make a line this fresh stale: only Elena, far away, hands out a vial again
@@ -488,7 +489,25 @@ mod tests {
         let mut w = at(2934, 3219, 0, &[(SAMPLE, 1), (PAPER, 1), (HONEY, 1)]);
         w.texts.insert(4884, "Look, I've got your vial but I'm not".into());
         w.text_frame.insert(4884, 0);
+        w.texts.insert(4885, "taking two.".into());
+        w.text_frame.insert(4885, 0);
         assert!(matches!(step(13, &w), Do::DropAll { objs: &[HONEY] }));
+    }
+
+    #[test]
+    fn said_now_needs_fresh_frames() {
+        let mut w = at(2934, 3219, 0, &[]);
+        w.frames = 1000;
+        w.texts.insert(4884, "I'm contemplating the".into());
+        w.texts.insert(4885, "sublime.".into());
+        w.text_frame.insert(4884, 975);
+        w.text_frame.insert(4885, 975);
+        assert!(said_now(&w, "contemplating the sublime"));
+        assert!(!said_now(&w, "contemplating the sublime and more"));
+        w.text_frame.insert(4885, 900); // one half stale: the joined fresh text no longer holds the phrase
+        assert!(!said_now(&w, "contemplating the sublime"));
+        w.text_frame.insert(4884, 900);
+        assert!(!said_now(&w, "contemplating"));
     }
 
     #[test]

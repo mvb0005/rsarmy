@@ -111,7 +111,7 @@ fn lift(w: &World, item: u16, dust: u16, print: u16) -> Option<Do> {
 /// this suspect's print was compared and didn't match ("They don't seem to be the same. I guess that clears <Name>")
 fn cleared(w: &World, s: &Suspect) -> bool {
     w.recent.iter().any(|(_, m)| m.contains("clears") && m.contains(s.name))
-        || w.texts.values().any(|t| t.contains("clears") && t.contains(s.name))
+        || w.text_has(&format!("clears {}", s.name))
 }
 
 fn step(stage: usize, w: &World) -> Do {

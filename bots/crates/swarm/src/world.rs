@@ -410,6 +410,25 @@ impl World {
         }
     }
 
+    /// Component texts (those passing `keep`) in component-id order, joined with " ", `|` separators stripped:
+    /// ~chatnpc wraps each line at 380 px into its own component, so a phrase can cross a component boundary.
+    pub fn joined_text(&self, keep: impl Fn(u16) -> bool) -> String {
+        let mut v: Vec<(&u16, &String)> = self.texts.iter().filter(|(c, _)| keep(**c)).collect();
+        v.sort_by_key(|(c, _)| **c);
+        v.iter().map(|(_, t)| t.replace('|', " ")).collect::<Vec<_>>().join(" ")
+    }
+    /// The current NPC chat's text: the open chat interface's components (its id up to +9), or every component when no
+    /// chat id is known.
+    pub fn chat_text(&self) -> String {
+        match self.chat { Some(c) => self.joined_text(|k| k >= c && k < c.saturating_add(10)), None => self.all_text() }
+    }
+    /// Every component's text (journal, mesbox, chat), joined as in `chat_text`.
+    pub fn all_text(&self) -> String { self.joined_text(|_| true) }
+    /// `chat_text` contains `needle`, ignoring case and whitespace runs
+    pub fn chat_has(&self, needle: &str) -> bool { text_has_norm(&self.chat_text(), needle) }
+    /// `all_text` contains `needle`, ignoring case and whitespace runs
+    pub fn text_has(&self, needle: &str) -> bool { text_has_norm(&self.all_text(), needle) }
+
     /// The open multiN chat (if any): (option components with their texts).
     pub fn choice_options(&self) -> Option<Vec<(u16, String)>> {
         let chat = self.chat?;
@@ -631,5 +650,28 @@ mod poison_tests {
                 else if regen0 == 1000 { assert_eq!(min, 0, "no food, no regen: 15 damage on 10 hp kills"); }
             }
         }
+    }
+}
+
+/// case-insensitive containment with whitespace runs collapsed on both sides
+pub fn text_has_norm(hay: &str, needle: &str) -> bool {
+    let n = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    n(hay).contains(&n(needle))
+}
+
+#[cfg(test)]
+mod chat_text_tests {
+    use super::*;
+    fn w() -> World { World::default() }
+    #[test]
+    fn phrase_across_wrap_matches() {
+        let mut w = w();
+        w.texts.insert(4884, "Please don't distract me now, I'm contemplating the".into());
+        w.texts.insert(4885, "sublime.|Go away".into());
+        w.texts.insert(4900, "unrelated".into());
+        assert!(w.chat_has("contemplating the  SUBLIME"));
+        assert!(w.text_has("distract me now, i'm contemplating the sublime."));
+        assert!(!w.chat_has("sublime unrelated"));
+        assert!(!w.chat_has("contemplating sublime"));
     }
 }

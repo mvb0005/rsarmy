@@ -1280,7 +1280,7 @@ fn sedridor_talk(choices: Vec<&'static str>, until: Cond) -> Vec<Action> {
 }
 
 /// some interface text the server set (mesbox, chatnpc, options) contains `needle`
-fn text_has(w: &World, needle: &str) -> bool { w.texts.values().any(|t| t.contains(needle)) }
+fn text_has(w: &World, needle: &str) -> bool { w.text_has(needle) }
 
 /// Advance the persisted quest stage from what the bot now holds/where it is.
 pub fn update_stage(m: &Member, w: &World) -> Option<u8> {

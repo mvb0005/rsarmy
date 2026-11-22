@@ -89,7 +89,7 @@ pub fn in_garden(w: &World) -> bool { GARDEN.at(w) }
 pub fn in_property(w: &World) -> bool { in_house(w) || in_cellar(w) || in_garden(w) || in_shed(w) }
 
 /// Read the diary this session: its pages' text stays in the client's text components (relog: read again, harmless)
-fn diary_read(w: &World) -> bool { w.texts.values().any(|t| t.contains("Pentember")) }
+fn diary_read(w: &World) -> bool { w.text_has("Pentember") }
 
 /// The garden is a hedge maze with three lanes: Nora T. Hagg's corridor (she patrols z 3463 between x 2904 and 2930), a
 /// south lane (z 3460) behind the hedge row z 3461, an upper lane (z 3466) behind the row z 3465. She catches anyone
