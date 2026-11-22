@@ -1,4 +1,4 @@
-# Slice 4: the item planner (`swarm::errand`, "web walking for items")
+# Slice 3: the item planner (`swarm::errand`, "web walking for items")
 
 **Goal:** a role says what it needs, for example *have a mithril pickaxe*, *have 2·fare+10 coins*, or *deliver 500
 iron notes to the Quartermaster*. The planner returns the whole plan: every step, its predicted ticks, the
@@ -33,7 +33,9 @@ pub enum Goal {
 pub struct Limits { pub risk: u32, pub rune_batch: Option<u32>, pub food_min: u32, pub keep: Vec<u16>,
                     pub bank_to_bank: bool, pub bank_non_essentials: bool, pub max_depth: u8 }
 pub struct Plan { pub goal: Goal, pub steps: Vec<PlanStep>, pub eta_t: u32, pub rejected: Vec<Alt>, pub pending: bool }
-pub struct PlanStep { pub label: String, pub step: step::Step, pub cost_t: u32, pub why: String }
+pub struct PlanStep { pub label: String, pub actions: Vec<Action>, pub check: Check, pub cost_t: u32, pub cost_src: CostSrc, pub why: String }
+pub enum Check { Holds { obj: u16, n: u32 }, Banked { obj: u16, n: u32 }, At(webwalk::Goal), Varp { id: u16, value: i32 } }  // read from World
+pub enum CostSrc { Static, Measured }   // shown per step; slice 4 turns Static into Measured
 pub struct Alt { pub desc: String, pub cost_t: Option<u32>, pub why_not: String }   // "Nurmof: out of stock (known, 12 min)"
 
 pub fn plan(goal: &Goal, w: &World, me: &BotFacts, items: &Items, known: &Known, eta: &dyn Eta, lim: &Limits) -> Result<Plan, NoPlan>;
@@ -57,7 +59,7 @@ Not a general AND-OR planner.
    - **Ground:** cost = travel + respawn wait × ⌈n / count⌉.
    - **Pickpocket:** for coins. Cost from the calibrated cycle.
    - **Desk:** an online owner with stock, from `known.desk_stock`. Cost = travel + queue estimate + 8-tick trade.
-   - **Recipe:** inputs + station (slice 6 adds this kind; slice 4 plans with what exists).
+   - **Recipe:** inputs + station (slice 6 adds this kind; slice 3 plans with what exists).
 3. **Choice:** lowest ticks. Ties go to lower risk, then fewer steps (consistency over tick-perfect). Every losing
    option is kept as an `Alt` with its cost or reason.
 4. **Constraints prune before costing.** Each one is named in `why_not`:
@@ -66,11 +68,53 @@ Not a general AND-OR planner.
    - `BankToBank`: valuables are never carried across a leg with risk > 0;
    - `BankNonEssentials`: a deposit step is prepended when the pack holds things the plan doesn't need;
    - `Risk(budget)`: webwalk risk per leg. The Wilderness is costed, not banned.
-5. **Compile:** each chosen option emits `step::Step`s made of existing `Action`s and `Travel`. There is no new
-   action vocabulary.
-6. **Running it** (`task::errand`): steps run in order through `Exec::run`. On a step failure, re-plan from the real
-   World, at most twice per goal, then `Stuck(reason)`. The role holds and calls for help. A stock-out or refusal
-   learned on the way is written to `known` before re-planning, so the next plan avoids it.
+5. **Compile:** each chosen option emits a `PlanStep`: existing `Action`s and `Travel`, plus the World `Check` that
+   says it's done. There is no new action vocabulary. (Slice 4 wraps each `PlanStep` in a `step::Step`, adding an id
+   and STEP lines; the `Check` becomes its `Expect`.)
+6. **Running it** (`task::errand`): see "Progress from World" below. On a failed step, re-plan from the real World,
+   at most twice per goal, then `Stuck(reason)`. The role holds and calls for help. A stock-out or refusal learned on
+   the way is written to `known` before re-planning, so the next plan avoids it.
+
+## Costs before calibration (planner first, user 2026-11-21)
+Every source has a **static per-item cost** from slice 2. The planner then adds the cycle overhead.
+
+| source | static per-item ticks | from |
+|---|---|---|
+| gather (tree, rock) | `1 / p(success at level)` × roll interval, + respawn share when depleting | dbtable success curves, `respawnrate` |
+| fishing spot | as gather, + the spot-move share (280–530 t period) | fishing params, movement script |
+| shop | 1 buy tick per item, + restock wait if base stock < n | `.inv` stock, `stockrate` |
+| ground spawn | respawn ticks per pickup | map OBJ + engine respawn |
+| bank | 3 t per op (open, withdraw, close) | measured LINK bank_ops |
+| desk | 8 t trade + queue × 8 t | RATE (the Crafter's cycle is the measured template) |
+| pickpocket | `1 / p(success)` × 2 t + stun share | pickpocket.dbtable |
+
+The YIELD lines from slice 1 already measure op time per gather source. Where a YIELD exists, the planner uses it
+instead of the formula, tagged `cost: measured(op)`. Cycle overhead is `travel + empty + queue`, computed, not
+measured, until slice 4.
+
+**Guard against bad static costs:** the planner may prefer a source over a measured one only when it is ≥ 25%
+cheaper. That stops a wrong formula from moving every bot at once. And `errand diff` (slice 4) lists every goal
+whose choice changes when measured costs arrive.
+
+## Progress from World, not exec (planner first)
+Until slice 4, exec's Done can belong to the wrong owner. `fleet::think` and the interrupts replace the queue; that
+is the fish YIELD undercount. So `task::errand`:
+- **after any exec outcome, and at least every 5 frames,** reads the World against the current step's `Check`. If
+  it holds, the step is done, however it got there. If a *later* step's `Check` already holds (another bot traded
+  it over, the bank had it), it skips ahead;
+- **never re-sends** a step whose `Check` became true while an interrupt ran;
+- **on no progress** (no `Check` change, no movement, no inventory change) for `max(2 × cost_t, 30 s)`, fails the
+  step and re-plans. That's a slow fallback, never on a tick-perfect timer.
+
+This makes the errand robust to stolen Dones from day one. Slice 4 adds identities on top; it doesn't replace the
+World check.
+
+## Measurement before slice 4: `ERRAND` lines
+One line per finished or stuck goal, from World frames alone (no step ids needed):
+`ERRAND <bot> have mithril_pickaxe: predicted 214t (static 3, measured 1), actual 260t (+46) · 3 steps · 0 replans`
+- These are aggregated per goal kind per minute in the log, like LINK.
+- The ratio p50 per goal kind is the planner's first accuracy signal.
+- `bots/tools/triage.py` gets a class for `ERRAND … stuck`.
 
 Cost is planning-time arithmetic over a few hundred sources; webwalk ETAs come from its cache. The target is
 p99 < 2 ms per plan on the session task, enforced by a bench test. Anything slower moves off-task like webwalk's
@@ -115,7 +159,7 @@ renders.
 ## Live acceptance
 - Triage clusters for retool, coins, shop and "lost" fall, with a fix-ledger entry per migrated function.
 - xph.py no worse (≥ 4 min windows) for every job touched.
-- STEP `errand/*` predicted vs actual ratio p50 within 0.8–1.25 after an hour of calibration.
+- ERRAND predicted vs actual ratio p50 within 0.67–1.5 on static costs (before slice 4). Slice 4's acceptance tightens it to 0.8–1.25 on measured costs.
 
 ## Risks and rollback
 - **A wrong plan at scale,** where 100 bots go to the same empty shop. Mitigations:

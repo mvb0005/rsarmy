@@ -1,7 +1,7 @@
-# Slice 3: knowledge
+# Slice 2: knowledge
 
 **Goal:** one generated, tested description of where every item comes from and what every station makes, plus the
-live and calibrated facts the bots learn. It feeds the planner (slice 4), the recipes (slice 6) and the guides.
+live and calibrated facts the bots learn. It feeds the planner (slice 3), the recipes (slice 6) and the guides.
 
 ## Three layers
 | layer | changes | source | lives in |
@@ -48,7 +48,7 @@ statics move into it:
 | claims' refused/unreach | claims.rs | stay in claims (per-resource occupancy is claims' job) and are read by planner through `known` |
 | bot banks | `World.bank` (per session, only once seen) | `known.bank(name) → (counts, seen_at)`, persisted, so a plan can say "you have 3 pickaxes in Draynor bank" |
 | desk stock | `Shared.desks` / fleet stock | read through `known.desk_stock(desk, obj)` |
-| measured cycles | (new, slice 2 CYCLE) | `known.cycle(source) → ticks/item, n, updated`; persisted `.tui/known-cycles.json` |
+| measured cycles | (new, slice 4 CYCLE) | `known.cycle(source) → ticks/item, n, updated`; persisted `.tui/known-cycles.json` |
 
 Every entry has an expiry, so a stale fact fades instead of misleading forever. Persisted entries survive reloads
 and restarts.

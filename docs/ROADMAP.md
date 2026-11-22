@@ -67,12 +67,12 @@ before containerizing.
 
 ## Track: bot toolkit (overview `docs/TOOLKIT.md`; one design doc per slice in `docs/toolkit/`)
 - [x] Slice 1: `task::gather` (Woodcutter/Digger/Fisher/Gatherer/Smith), typed `exec::Fail`, YIELD lines, `xph.py` (2026-11-21). Leftovers listed in `toolkit/01-gather.md`.
-- [ ] Slice 2: step contract (step ids, STEP/CYCLE lines, per-step fallback ladder, first send ungated). Exit: LINK gate ≤ 0.3f; YIELD fish ≈ desk trades.
-- [ ] Slice 3: knowledge (`content.py` loader, `items.json`, `swarm::known` live layer, levels in every key). Exit: every planner obj has a source; facts survive reloads.
-- [ ] Slice 4: item planner (`swarm::errand`, `errand plan|why|sim`). Exit: 9 fetch functions deleted; fleet_retool states pass via the planner.
+- [ ] Slice 2: knowledge (`content.py` loader, `items.json`, `swarm::known` live layer, levels in every key). Exit: every planner obj has a source; facts survive reloads.
+- [ ] Slice 3: item planner (`swarm::errand`, `errand plan|why|sim`, static costs, progress judged from World, ERRAND lines). Exit: 9 fetch functions deleted; fleet_retool states pass via the planner; ERRAND ratio p50 0.67–1.5.
+- [ ] Slice 4: step contract (step ids, STEP/CYCLE lines, per-step fallback ladder, first send ungated; planner switches to measured costs). Exit: LINK gate ≤ 0.3f; YIELD fish ≈ desk trades; ERRAND ratio p50 0.8–1.25.
 - [ ] Slice 5: one trade engine (every army/fleet desk on desk.rs; Crafter last, RATE ≤ 8.2t).
 - [ ] Slice 6: recipes + pipelines (`task::process`; QM/iron hub/smiths/cooks as goals).
-- [ ] Slice 7: one supervisor (ordered guards) + `jobs.json`; ownership statics into Shared.
+- [ ] Slice 7: one supervisor (ordered guards) + everything as data (`jobs.json` rules, hooks, staffing); ownership statics into Shared.
 - [ ] Slice 8: quests on the planner (`Do::Need`), adopted by the quester's owner.
 - **Exit:** a new gather/craft/delivery job is a spec, not a file; every step logs predicted vs actual ticks.
 

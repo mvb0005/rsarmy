@@ -1,11 +1,11 @@
-# Slice 2: the step contract
+# Slice 4: the step contract
 
 **Goal:** every unit of work a task hands to the executor is a **Step** with an identity, a prediction, and an
 expected effect. The executor credits Done/Fail/Preempted to the step that owns them. Every step logs predicted
-against actual. One fallback ladder applies per step. This is the measuring stick every later slice is costed and
-judged with.
+against actual. One fallback ladder applies per step. It turns the planner's static costs (slice 3) into measured
+ones, and it is the measuring stick slices 5–7 are judged with.
 
-## Why first
+## Why it matters (it follows the planner, by the user's choice of order)
 - **Attribution.** Slice 1's fish YIELD counted ~1 load a minute against ~29 desk trades: `fleet::think` replaces the
   exec queue (food drop, interrupts, desk hand-offs), and the next Done or Fail belongs to someone else. Today the
   owner can't tell its step from a stranger's.
@@ -14,6 +14,8 @@ judged with.
 - **The first-send gate.** It is still live. LINK on 2026-11-21 shows the stillness gate at `gate 2.13–2.32f` for
   `op_loc` and `op_npc`, the same ~2 ticks per click the 2026-11-17 audit measured (finding 1, target ≈ 0). The
   contract makes "first send at once, gate only resends" a property of every step, not of each Action arm.
+- **Calibrating the planner.** Slice 3 plans on static costs and judges progress from World. This slice adds the
+  measured per-source CYCLE costs it switches to, and `errand diff` to show what that changes.
 
 ## Scope
 **Deletes or replaces:**
@@ -79,7 +81,7 @@ Frame-based (audit finding 2): `World.frames`, not wall time, for everything on 
   `STEP gather/wc: n 812 · done 790 failed 18 preempted 4 · predicted p50 7t · actual p50 8t p90 15t · ratio 1.12`
 - **`CYCLE` lines,** once a minute per `(owner, source)`: one cycle = the steps from one "pack emptied" to the next.
   `CYCLE gather/wc 1281: n 31 · items 27/cycle · p50 412t · 236 items/h per bot`. This is the number the planner
-  costs sources with (slice 3 stores it).
+  costs sources with (slice 2 stores it).
 - **The per-bot ring buffer** of the last 50 outcomes goes into `/status` (`steps: [...]`). That feeds `errand why`,
   triage briefs and spectate.
 
@@ -91,6 +93,10 @@ Frame-based (audit finding 2): `World.frames`, not wall time, for everything on 
 4. Remove the first-send stillness gate per arm (op_loc, op_npc, take_obj, shop, bank). One arm per deploy, each
    checked on LINK.
 5. The RC miners (`army::mine_plan`) go onto `task::gather` with step ids, in a separate deploy on `swarm-rc`.
+6. **The planner switches to measured costs.** `task::errand`'s `PlanStep`s run as `step::Step`s (their `Check`
+   becomes `Expect`). `known.cycle(source)` (slice 2) fills from CYCLE lines, and the planner prefers
+   `cost: measured`. Before the switch, `errand diff --fleet` replays every live goal of the last hour on static and
+   measured costs and lists each one whose choice changes. Read it before enabling.
 
 ## Tests
 - `exec.rs` harness: a preempted step reports `Preempted`, never `Done`. A Done without its expected delta is
@@ -104,6 +110,8 @@ Frame-based (audit finding 2): `World.frames`, not wall time, for everything on 
 - xph.py (windows ≥ 4 min) no worse than slice 1 for any job: Woodcutter 9.3k, Digger 7.1k, Fisher 9.1k medians,
   with zero-xp bots at 0.
 - Triage: no new cluster, and `wedged` count no higher.
+- After the switch: ERRAND predicted vs actual ratio p50 within 0.8–1.25 per goal kind (slice 3 accepted 0.67–1.5 on
+  static costs).
 
 ## Risks and rollback
 - **Removing the stillness gate** could re-introduce double clicks: a re-click ends fishing loops, and a second op

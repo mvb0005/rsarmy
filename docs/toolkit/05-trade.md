@@ -50,7 +50,7 @@ The port keeps all four, in order, as the desk's `on_receive` and answer policy,
 ≤ 8.2 ticks over 30 min.
 
 ## Desks in the planner
-`known.desk_stock(desk, obj)` (slice 3) plus the desk's queue length gives a source cost of
+`known.desk_stock(desk, obj)` (slice 2) plus the desk's queue length gives a source cost of
 `travel + queue × measured cycle + 8t`. `Deliver { to: Sink::Desk }` compiles to "walk within 4 tiles of the owner,
 then `partner_tick` until the delta". That walk-before-asking rule exists because the server drops an op on a player
 outside the 15-tile view (failure catalog).

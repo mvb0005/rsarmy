@@ -751,3 +751,22 @@ Not measured: tick time. The YIELD fish counts undercount, because a fish-desk h
 Done, so roughly 1 load per minute is recorded against ~29 desk trades.
 
 **Reverse.** Revert the branch merge. Fail derefs to the old text.
+
+## 2026-11-21: Toolkit design: planner before the step contract, every role as data, the Crafter last
+**Context.** The user asked for every toolkit phase to be designed before more is built (`docs/TOOLKIT.md`,
+`docs/toolkit/01-08`). This supersedes the 6-slice list in the ADR "The bot toolkit" earlier today.
+**Decisions (user).**
+1. **Order:** knowledge (2) → item planner (3) → step contract (4) → trade (5) → recipes (6) → supervisor + jobs (7),
+   with quests (8) after slice 3. The recommendation had been the step contract first, because the fish YIELD
+   undercount shows the executor's Done can be stolen. The design covers that gap:
+   - the planner runs on static content-derived costs, tagged per step;
+   - it judges progress from World checks, not exec outcomes;
+   - it logs ERRAND predicted-vs-actual lines;
+   - slice 4 switches it to measured costs after `errand diff`.
+2. **`jobs.json` holds everything,** the Crafter, Mule and Cutler included. Slice 7 defines a closed rule language:
+   ordered rules over fixed predicates and verbs, `else` required, and tick-exact moves only through a fixed set
+   of frame hooks (`on_receive`/`on_window`/`on_frame`). The three unique roles are transcribed in the doc as its
+   acceptance cases.
+3. **The Crafter moves to desk.rs last,** in its own deploy, kept only if RATE ≤ 8.2 ticks over 30 min.
+
+**Reverse.** Docs only. Re-order by editing `TOOLKIT.md`/`ROADMAP.md`, and append an ADR.

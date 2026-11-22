@@ -2,7 +2,7 @@
 
 **Goal:**
 - One task runs every "use inputs at a station, get products" flow: smelt, smith, cook, fletch, spin, craft,
-  runecraft. Its data comes from slice 3's recipes.
+  runecraft. Its data comes from slice 2's recipes.
 - The multi-bot pipelines become chains of planner goals over desks and banks: ore → notes → Quartermaster; bars →
   smiths; courier shipments; the iron hub.
 
@@ -64,6 +64,6 @@ pub fn step(p: &Process, w: &World, st: &mut State) -> Vec<step::Step>;   // wal
 - **Rollback:** per recipe family.
 
 ## Open questions (unverified)
-- Smelting data comes from `smelting.rs2`, with no dbtable (slice 3 open question).
+- Smelting data comes from `smelting.rs2`, with no dbtable (slice 2 open question).
 - Does the Ardougne sitter's feed rate need a dedicated hauler, or do `Deliver` goals from the hub Diggers suffice?
   Decide from `errand sim`.
