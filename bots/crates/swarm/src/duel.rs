@@ -30,6 +30,7 @@ const ATTACK: u8 = 0;
 const DEFENCE: u8 = 1;
 const STRENGTH: u8 = 2;
 const HITPOINTS: u8 = 3;
+pub const PRAYER: u8 = 5;
 pub fn names() -> Vec<String> { crate::army::GIVEN.iter().take(DEFAULT_COUNT).map(|g| format!("{g} {FAMILY}")).collect() }
 
 /// Fleet-wide combat bookkeeping (in Shared): levels and xp gained, for the status page
@@ -43,6 +44,8 @@ pub struct DuelBoard {
     pub samples: VecDeque<(u64, u64)>,
     /// current hitpoints per fighter
     pub hp_now: HashMap<String, u8>,
+    /// name → (prayer xp now, prayer xp when this process first saw the fighter): farm.rs buries its kills' bones
+    pub prayer: HashMap<String, (u64, u64)>,
 }
 
 impl DuelBoard {
@@ -53,13 +56,15 @@ impl DuelBoard {
     }
     pub fn json(&self) -> serde_json::Value {
         let mut bots: Vec<_> = self.stats.iter().map(|(k, v)| serde_json::json!({"name": k, "att": v.0, "str": v.1, "def": v.2, "hp": v.3, "xp": v.4,
-            "hp_now": self.hp_now.get(k).copied().unwrap_or(v.3), "gained": v.4.saturating_sub(self.base.get(k).copied().unwrap_or(v.4))})).collect();
+            "hp_now": self.hp_now.get(k).copied().unwrap_or(v.3), "gained": v.4.saturating_sub(self.base.get(k).copied().unwrap_or(v.4)),
+            "pray": self.prayer.get(k).map(|p| p.0).unwrap_or(0), "pray_gained": self.prayer.get(k).map(|p| p.0.saturating_sub(p.1)).unwrap_or(0)})).collect();
         bots.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         // fleet combat xp per minute, last 30 minutes (from the 10 s samples)
         let at = |t: u64| self.samples.iter().rev().find(|(ts, _)| *ts <= t).map(|s| s.1);
         let now = self.samples.back().map(|s| s.0).unwrap_or(0);
         let per_min: Vec<u64> = (0..30u64).rev().map(|i| match (at(now.saturating_sub((i + 1) * 60)), at(now.saturating_sub(i * 60))) { (Some(a), Some(b)) => b.saturating_sub(a), _ => 0 }).collect();
-        serde_json::json!({ "mode": "farm", "xph_fleet_10m": self.xp_rate(600).round(), "xph_fleet_60m": self.xp_rate(3600).round(),
+        let pray_gained: u64 = self.prayer.values().map(|p| p.0.saturating_sub(p.1)).sum();
+        serde_json::json!({ "mode": "farm", "prayer_gained": pray_gained, "xph_fleet_10m": self.xp_rate(600).round(), "xph_fleet_60m": self.xp_rate(3600).round(),
             "xp_per_min_30": per_min, "bots": bots })
     }
 }
@@ -76,6 +81,11 @@ pub struct DuelCtl {
     pub g_tal: u32, pub g_target: Option<u16>,
     pub g_wait: Option<Instant>, pub g_follow: Option<Instant>, pub g_op_seq: u64,
     pub g_loot_tile: Option<(i32, i32)>, pub g_bad_tiles: Vec<((i32, i32), Instant)>,
+    /// Prayer (farm.rs bones): our target's last tile (the npc has left the list by the time we see it gone), our
+    /// confirmed kills' tiles and when, the bones we picked up and still owe a bury (only those are buried: a Steel
+    /// can hold Demon Slayer's bones), the held count last think, and the last bone pickup / bury op
+    pub g_target_at: Option<(i32, i32)>, pub g_kills: Vec<((i32, i32), Instant)>,
+    pub g_bones_owed: u32, pub g_bones_held: u32, pub g_bone_take: Option<Instant>, pub g_bury: Option<Instant>, pub g_buried: u32,
 }
 
 fn combat_xp(w: &World) -> u64 { [ATTACK, STRENGTH, DEFENCE, HITPOINTS].iter().map(|s| w.stats.get(s).map(|x| x.0 as u64).unwrap_or(0)).sum() }
@@ -129,6 +139,15 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
         s.duel.stats.insert(name.to_string(), (att, str_, def, hp, xp));
         s.duel.base.entry(name.to_string()).or_insert(xp);
         if let Some(h) = w.stats.get(&HITPOINTS) { s.duel.hp_now.insert(name.to_string(), h.1); }
+        // prayer xp, and a log line on the first bury that landed and every 10th after (the server applied it, not just the op)
+        if let Some(p) = w.stats.get(&PRAYER).map(|x| x.0 as u64) {
+            let e = s.duel.prayer.entry(name.to_string()).or_insert((p, p));
+            let prev = e.0; e.0 = p;
+            if p > prev && c.g_bury.is_some_and(|t| t.elapsed().as_secs() < 5) {
+                c.g_buried += 1;
+                if c.g_buried % 10 == 1 { s.event(format!("{name}: FARM buried bones (#{} this session): prayer xp {prev} -> {p}", c.g_buried)); }
+            }
+        }
         let now = crate::army::epoch();
         if s.duel.samples.back().is_none_or(|b| now >= b.0 + 10) {
             let tot = s.duel.stats.iter().map(|(n, v)| v.4.saturating_sub(s.duel.base.get(n).copied().unwrap_or(v.4))).sum();

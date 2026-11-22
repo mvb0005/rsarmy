@@ -26,6 +26,13 @@ use crate::world::{Region, World};
 pub const COW_HIDE: u16 = 1739;
 pub const FEATHER: u16 = 314;
 const FOOD: [u16; 2] = [315, 2309]; // shrimp, bread (tutorial kit)
+/// Prayer (2026-11-21): cows and chickens drop bones (skill_combat npc_combat.param death_drop, default bones); a
+/// fighter takes its own kills' bones and buries them (skill_prayer bury_bone.rs2: opheld1 "Bury", one tick, 4.5 xp),
+/// only in the respawn gap (bone_step)
+pub const BONES: u16 = 526;
+/// how long we look for a kill's bones: drops last 200 ticks (drop tables lootdrop.constant) and are the killer's
+/// alone for the first 100 (World.ts reveal), so 55 s stays inside the private window
+const BONES_FOR: Duration = Duration::from_secs(55);
 
 pub struct Pen {
     pub name: &'static str,
@@ -85,8 +92,35 @@ pub fn in_pen(w: &World) -> bool { COWS.here(w) || CHICKENS.here(w) }
 
 /// npc nid → (fighter, last confirmed): one fighter per npc. A claim nobody refreshed for 5 s is free.
 static CLAIMS: LazyLock<Mutex<HashMap<u16, (String, Instant)>>> = LazyLock::new(Default::default);
-/// per fighter: the loot tile being tried, since when, and how many of the item we held then
-static LOOT_TRY: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant, u32)>>> = LazyLock::new(Default::default);
+/// per (fighter, item): the loot tile being tried, since when, and how many of the item we held then
+static LOOT_TRY: LazyLock<Mutex<HashMap<(String, u16), ((i32, i32), Instant, u32)>>> = LazyLock::new(Default::default);
+/// A pile we keep clicking that never lands (a stale obj, or one we can't path to without a message): true once we
+/// have tried `tile` for 10 s without the held count of `obj` changing (8 tiles of walking is ~5 s); the caller bars it.
+/// 2026-11-17: all 10 cow fighters stood still clicking hide tiles for 10+ min.
+fn stale_pile(name: &str, obj: u16, tile: (i32, i32), held: u32) -> bool {
+    let mut tries = LOOT_TRY.lock().unwrap();
+    let key = (name.to_string(), obj);
+    let e = tries.entry(key.clone()).or_insert((tile, Instant::now(), held));
+    if e.0 != tile || held != e.2 { *e = (tile, Instant::now(), held); }
+    if e.1.elapsed() > Duration::from_secs(10) { tries.remove(&key); return true; }
+    false
+}
+
+/// what a fighter does for Prayer in the respawn gap
+#[derive(Debug, PartialEq)]
+pub enum BoneStep { Bury(usize), Take(i32, i32) }
+/// Prayer in the respawn gap (call it only when there is nothing to fight): bury a bone the farm picked up (`c.g_bones_owed`;
+/// never with `keep` set, a quest that keeps bones), else take the bones on one of our own recent kill tiles (within
+/// a tile: a cow is 2x2) that isn't barred, with a free slot.
+pub fn bone_step(w: &World, pen: &Pen, c: &DuelCtl, keep: bool) -> Option<BoneStep> {
+    if c.g_target.is_some() { return None; }
+    if !keep && c.g_bones_owed > 0 { if let Some(slot) = w.inv.first_slot(BONES) { return Some(BoneStep::Bury(slot)); } }
+    if w.free_slots() == 0 { return None; }
+    let bad = |t: (i32, i32)| c.g_bad_tiles.iter().any(|(b, _)| *b == t);
+    let mine = |t: (i32, i32)| c.g_kills.iter().any(|(k, at)| at.elapsed() < BONES_FOR && (k.0 - t.0).abs().max((k.1 - t.1).abs()) <= 1);
+    w.objs.iter().filter(|(t, v)| pen.contains(t.0, t.1) && w.dist(t.0, t.1) <= 12 && v.iter().any(|(o, _)| *o == BONES) && !bad(**t) && mine(**t))
+        .map(|(t, _)| *t).min_by_key(|t| (w.dist(t.0, t.1), *t)).map(|(x, z)| BoneStep::Take(x, z))
+}
 /// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
 static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
@@ -109,6 +143,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
     if w.main_if.is_some() { if throttle(&c.g_close, 1200) { out.close_modal(); c.g_close = Some(Instant::now()); } return true; }
     if !pen.here(w) { release(name); return false; }
+
+    // bones we owe a bury: what the held count rose by just after our own bone pickup (never a quest's bones)
+    let held_bones = w.inv.count(BONES);
+    if held_bones > c.g_bones_held && c.g_bone_take.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { c.g_bones_owed += held_bones - c.g_bones_held; }
+    else if held_bones < c.g_bones_held { c.g_bones_owed = c.g_bones_owed.saturating_sub(c.g_bones_held - held_bones); }
+    c.g_bones_owed = c.g_bones_owed.min(held_bones);
+    c.g_bones_held = held_bones;
+    c.g_kills.retain(|(_, t)| t.elapsed() < BONES_FOR);
 
     if hp_now * 2 < hp_max {
         if let Some((o, slot)) = FOOD.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
@@ -136,13 +178,17 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             if (busy || npc_unreachable) && !gone {
                 c.g_bad_tiles.push(((if busy { -1 } else { -2 }, t as i32), Instant::now()));
                 c.g_op_seq = w.msg_seq;
-                claims.remove(&t); c.g_target = None;
+                claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else if gone {
                 if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
                     let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name));
+                    if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); } // its bones land here
                 }
-                claims.remove(&t); c.g_target = None;
-            } else { claims.insert(t, (name.to_string(), Instant::now())); }
+                claims.remove(&t); c.g_target = None; c.g_target_at = None;
+            } else {
+                claims.insert(t, (name.to_string(), Instant::now()));
+                c.g_target_at = w.npcs.list.iter().find(|n| n.nid == t).map(|n| (n.x, n.z));
+            }
         }
     }
 
@@ -153,18 +199,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
             .filter(|(_, v)| v.iter().any(|(o, _)| *o == pen.loot)).map(|((x, z), _)| (*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z));
         if let Some((x, z)) = loot {
-            // a pile we keep clicking that never lands (a stale obj, or one we can't path to without a message): skip it.
-            // 2026-11-17: all 10 cow fighters stood still clicking hide tiles for 10+ min.
-            let held = w.inv.count(pen.loot);
-            let mut tries = LOOT_TRY.lock().unwrap();
-            let e = tries.entry(name.to_string()).or_insert(((x, z), Instant::now(), held));
-            if e.0 != (x, z) || held != e.2 { *e = ((x, z), Instant::now(), held); }
-            if e.1.elapsed() > Duration::from_secs(10) { // 8 tiles of walking is ~5 s
-                c.g_bad_tiles.push(((x, z), Instant::now()));
-                tries.remove(name);
-                return true;
-            }
-            drop(tries);
+            if stale_pile(name, pen.loot, (x, z), w.inv.count(pen.loot)) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
             if throttle(&c.g_loot, 1200) { out.take_obj(x, z, pen.loot); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
             return true;
         }
@@ -175,11 +210,24 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
         let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
-            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z)));
         match pick {
-            Some(nid) => { claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.last_op = None; }
+            Some((nid, at)) => { claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
                 drop(claims);
+                // the respawn gap: Prayer from our own kills' bones (the same loot rules: 10 s stale-pile skip, barred tiles)
+                let keep = c.g_bones_owed > 0 && crate::quest::role::keeps(name).contains(&BONES);
+                match bone_step(w, pen, c, keep) {
+                    Some(BoneStep::Bury(slot)) => { if throttle(&c.g_bury, 1200) { out.op_held1(BONES, slot); c.g_bury = Some(Instant::now()); } return true; }
+                    Some(BoneStep::Take(x, z)) => {
+                        if stale_pile(name, BONES, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
+                        if throttle(&c.g_loot, 1200) {
+                            out.take_obj(x, z, BONES); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
+                        }
+                        return true;
+                    }
+                    None => {}
+                }
                 if w.dist(pen.camp.0, pen.camp.1) > 4 && throttle(&c.g_walk, 3000) { out.move_click(pen.camp.0, pen.camp.1, true); c.g_walk = Some(Instant::now()); }
                 return true;
             }
@@ -430,6 +478,101 @@ mod tests {
         // nobody at the desk: nobody holds it
         s.live.insert("B".into(), live((3100, 3240), 5, vec![]));
         assert_eq!(resolve_owner(&mut s), None);
+    }
+
+    // ---- Prayer: bones from our own kills, in the respawn gap ----
+    /// a chicken fighter at `pos` with `inv` (sword, food), bone piles at `piles`
+    fn pen_world(pos: (i32, i32), inv: Vec<(u16, u32)>, piles: &[(i32, i32)]) -> World {
+        let mut w = World::default(); w.me.pos = Some((pos.0, pos.1, 0));
+        w.inv.slots = inv.into_iter().map(Some).collect();
+        for t in piles { w.objs.insert(*t, vec![(BONES, 1), (FEATHER, 5)]); }
+        w
+    }
+    fn npc(nid: u16, ntype: u16, x: i32, z: i32) -> rs_proto::npc::Npc { rs_proto::npc::Npc { nid, ntype, x, z, anim: 0, anim_n: 0, face: 0xffff } }
+    const KILL: (i32, i32) = (3229, 3299);
+    fn ctl_killed(at: (i32, i32), ago: u64) -> DuelCtl { let mut c = DuelCtl::default(); c.g_kills.push((at, Instant::now() - Duration::from_secs(ago))); c }
+
+    /// bones on our own recent kill tile (or the tile next to it: a cow is 2x2) are taken; anyone else's are not
+    #[test]
+    fn takes_only_its_own_kills_bones() {
+        let w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1)], &[(KILL.0 + 1, KILL.1), (3224, 3295)]);
+        assert_eq!(bone_step(&w, &CHICKENS, &ctl_killed(KILL, 3), false), Some(BoneStep::Take(KILL.0 + 1, KILL.1)));
+        // nobody's kill of ours: leave every pile (after 100 ticks other fighters' bones are visible to us too)
+        assert_eq!(bone_step(&w, &CHICKENS, &DuelCtl::default(), false), None);
+        // our kill, but older than the private window
+        assert_eq!(bone_step(&w, &CHICKENS, &ctl_killed(KILL, 60), false), None);
+        // outside the pen
+        let w2 = pen_world((3230, 3298), vec![], &[(3221, 3299)]);
+        assert_eq!(bone_step(&w2, &CHICKENS, &ctl_killed((3221, 3299), 1), false), None);
+    }
+
+    /// the loot rules: a barred tile (the 10 s stale-pile skip, "I can't reach that") is skipped, and no free slot, no take
+    #[test]
+    fn bones_follow_the_loot_rules() {
+        let w = pen_world((3230, 3298), vec![], &[KILL]);
+        let mut c = ctl_killed(KILL, 2);
+        c.g_bad_tiles.push((KILL, Instant::now()));
+        assert_eq!(bone_step(&w, &CHICKENS, &c, false), None);
+        let full = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1); 28], &[KILL]);
+        assert_eq!(bone_step(&full, &CHICKENS, &ctl_killed(KILL, 2), false), None);
+        // the stale-pile skip: the same tile with nothing landing for 10 s gives up (per item: a hide try doesn't reset it)
+        assert!(!stale_pile("stale-test", BONES, KILL, 0));
+        assert!(!stale_pile("stale-test", COW_HIDE, (1, 1), 0));
+        LOOT_TRY.lock().unwrap().get_mut(&("stale-test".to_string(), BONES)).unwrap().1 = Instant::now() - Duration::from_secs(11);
+        assert!(stale_pile("stale-test", BONES, KILL, 0));
+        assert!(!stale_pile("stale-test", BONES, KILL, 0), "a fresh try after the skip");
+    }
+
+    /// a held bone the farm picked up is buried before the next pickup; quest bones (never picked up by the farm, or a
+    /// quest that keeps them) never are; and a live target means no Prayer at all (the kill loop comes first)
+    #[test]
+    fn buries_only_the_farms_bones() {
+        let w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1), (BONES, 1)], &[KILL]);
+        let mut c = ctl_killed(KILL, 2);
+        c.g_bones_owed = 1;
+        assert_eq!(bone_step(&w, &CHICKENS, &c, false), Some(BoneStep::Bury(1)));
+        assert_eq!(bone_step(&w, &CHICKENS, &c, true), Some(BoneStep::Take(KILL.0, KILL.1)), "a quest keeps bones: take, never bury");
+        c.g_bones_owed = 0;
+        assert_eq!(bone_step(&w, &CHICKENS, &c, false), Some(BoneStep::Take(KILL.0, KILL.1)), "Demon Slayer's bones stay");
+        c.g_bones_owed = 1; c.g_target = Some(7);
+        assert_eq!(bone_step(&w, &CHICKENS, &c, false), None);
+    }
+
+    /// the whole think: with a chicken free to fight, the fighter attacks it even with bones waiting; with every chicken
+    /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
+    #[test]
+    fn prayer_only_in_the_respawn_gap() {
+        let me = "Prayer Gap Test";
+        ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
+        let mut w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1)], &[KILL]);
+        w.objs.insert(KILL, vec![(BONES, 1)]); // (feathers would come first: the pen's loot, before any target)
+        w.npcs.list.push(npc(4001, 41, 3233, 3299));
+        let mut c = ctl_killed(KILL, 2);
+        let mut o = out();
+        assert!(tick(me, &w, &mut o, &mut c, 10, 10));
+        let mut fight = out(); fight.op_npc(2, 4001);
+        assert_eq!(o.buf, fight.buf, "a free chicken comes first");
+        assert_eq!(c.g_target, Some(4001));
+        assert_eq!(c.g_target_at, Some((3233, 3299)), "the target's tile is tracked for its bones");
+        // the chicken is someone else's: nothing to fight, so take our bones
+        release(me); c = ctl_killed(KILL, 2);
+        CLAIMS.lock().unwrap().insert(4001, ("someone else".into(), Instant::now()));
+        let mut o = out();
+        assert!(tick(me, &w, &mut o, &mut c, 10, 10));
+        let mut take = out(); take.take_obj(KILL.0, KILL.1, BONES);
+        assert_eq!(o.buf, take.buf);
+        // the bone lands: owed, and buried next think
+        w.objs.clear(); w.inv.slots.push(Some((BONES, 1)));
+        let mut o = out();
+        assert!(tick(me, &w, &mut o, &mut c, 10, 10));
+        assert_eq!(c.g_bones_owed, 1);
+        let mut bury = out(); bury.op_held1(BONES, 1);
+        assert_eq!(o.buf, bury.buf);
+        // buried: nothing owed
+        w.inv.slots.pop();
+        assert!(tick(me, &w, &mut out(), &mut c, 10, 10));
+        assert_eq!(c.g_bones_owed, 0);
+        CLAIMS.lock().unwrap().remove(&4001);
     }
 
     /// the runner only takes a fighter that still holds hides
