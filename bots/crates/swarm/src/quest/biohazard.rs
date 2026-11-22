@@ -107,19 +107,24 @@ struct Errand {
     taken: &'static str,
     given: &'static str,
     got: &'static str,
+    /// the Rimmington boy's chat when he already holds his vial (%bioerrand's given bit): he won't take a second
+    holds: &'static str,
 }
 /// %bioerrand's "correct" boys: Hops takes the broline, Chancy the honey, DeVinci the ethenea (any other vial is drunk,
 /// gambled or painted away)
 static ERRANDS: [Errand; 3] = [
     Errand { vial: BROLINE, choice: &["vial of sulphuric broline"], boy: 340, at_boy: (0, 2931, 3219), back: 341, at_back: (0, 3268, 3389),
         refused: "He isn't in a fit state to talk", taken: "He takes the vial of sulphuric broline",
-        given: "You give him the vial of sulphuric broline", got: "He gives you the vial of sulphuric broline" },
+        given: "You give him the vial of sulphuric broline", got: "He gives you the vial of sulphuric broline",
+        holds: "I suppose I'd better get going" },
     Errand { vial: HONEY, choice: &["vial of liquid honey"], boy: 338, at_boy: (0, 2935, 3219), back: 339, at_back: (0, 3270, 3391),
         refused: "Chancy doesn't feel like talking", taken: "He takes the vial of liquid honey",
-        given: "You give him the vial of liquid honey", got: "He gives you the vial of liquid honey" },
+        given: "You give him the vial of liquid honey", got: "He gives you the vial of liquid honey",
+        holds: "I'm not taking two" },
     Errand { vial: ETHENEA, choice: &["vial of ethenea"], boy: 336, at_boy: (0, 2933, 3219), back: 337, at_back: (0, 3274, 3390),
         refused: "does not feel sufficiently moved to talk", taken: "He takes the vial of ethenea",
-        given: "You give him the vial of ethenea", got: "He gives you the vial of ethenea" },
+        given: "You give him the vial of ethenea", got: "He gives you the vial of ethenea",
+        holds: "contemplating the sublime" },
 ];
 const REPLACED: &str = "Elena replaces your items";
 
@@ -166,6 +171,13 @@ fn lost(w: &World, e: &Errand) -> bool {
     let bad = last(w, e.refused).max(last(w, e.taken));
     bad > 0 && bad > last(w, e.given).max(last(w, e.got)).max(last(w, REPLACED))
 }
+
+/// the chat said this within the last HOLDS_FRAMES ticks: just now, by the talk that ended the last step (each boy's line
+/// is his own; a stale line from an earlier visit must not count, so only a fresh one does, and a missed one costs a talk)
+fn said_now(w: &World, needle: &str) -> bool {
+    w.texts.iter().any(|(c, t)| t.contains(needle) && w.text_frame.get(c).is_some_and(|f| w.frames.saturating_sub(*f) <= HOLDS_FRAMES))
+}
+const HOLDS_FRAMES: u64 = 12;
 
 fn op_land(loc: u16, x: i32, z: i32, at: (u8, i32, i32), land: (i32, i32)) -> Do { Do::OpLocLand { loc, op: 1, x, z, at, land } }
 /// through a door whose script may talk first (the HQ's "In you go doc.", the east gate's search)
@@ -269,6 +281,12 @@ fn smuggle(w: &World) -> Do {
     // refuses another: "I suppose I'd better get going", and the Talk would loop)
     if !w.has(SAMPLE) || ERRANDS.iter().any(|e| !w.has(e.vial) && lost(w, e)) {
         return Do::Talk { npc: ELENA, at: AT_ELENA, choices: &["lost some of the stuff"] };
+    }
+    // a vial whose boy already holds his (Elena replaced every vial we didn't hold, his too): he refuses a second, and the
+    // Talk looped into a LIVELOCK (Ada Steel at 2932,3219, 2026-11-22). Drop it: the boy brings his to Varrock, and the
+    // east gate's guard would take this one
+    if let Some(e) = ERRANDS.iter().find(|e| w.has(e.vial) && said_now(w, e.holds)) {
+        return Do::DropAll { objs: std::slice::from_ref(&e.vial) };
     }
     // every vial we carry to its boy in Rimmington (never through the east gate: its guard takes them)
     if let Some(e) = ERRANDS.iter().find(|e| w.has(e.vial)) {
@@ -432,6 +450,27 @@ mod tests {
         assert!(matches!(step(9, &gowned(EAST.0, EAST.1, 0, &full)), Do::MakeRoom { slots: 4, .. }));
         // lost it on the way east: back over, the crate again
         assert!(matches!(step(9, &gowned(EAST.0, EAST.1, 0, &[])), Do::TalkUntil { npc: OMART, .. }));
+    }
+
+    #[test]
+    fn a_boy_holding_his_vial_refuses_a_second() {
+        // Elena replaced the broline Hops already holds: his "get going" just now drops ours, then Chancy's honey
+        let kit = &[(SAMPLE, 1), (PAPER, 1), (BROLINE, 1), (HONEY, 1)];
+        let mut w = at(2932, 3219, 0, kit);
+        w.frames = 1000;
+        w.texts.insert(4885, "I suppose I'd better get going.|I'll meet you at the Dancing Donkey Inn.".into());
+        w.text_frame.insert(4885, 995);
+        assert!(matches!(step(13, &w), Do::DropAll { objs: &[BROLINE] }));
+        // a stale line (an earlier visit) doesn't count: the talk again
+        w.frames = 1100;
+        assert!(matches!(step(13, &w), Do::Talk { npc: 340, .. }));
+        // Chancy's and DeVinci's own lines, each for his vial only
+        let mut w = at(2934, 3219, 0, &[(SAMPLE, 1), (PAPER, 1), (HONEY, 1), (ETHENEA, 1)]);
+        w.texts.insert(4885, "Look, I've got your vial but I'm not taking two.|I always like to play the percentages.".into());
+        w.text_frame.insert(4885, 0);
+        assert!(matches!(step(13, &w), Do::DropAll { objs: &[HONEY] }));
+        w.texts.insert(4885, "Oh, it's you again.|Please don't distract me now, I'm contemplating the sublime.".into());
+        assert!(matches!(step(13, &w), Do::DropAll { objs: &[ETHENEA] }));
     }
 
     #[test]

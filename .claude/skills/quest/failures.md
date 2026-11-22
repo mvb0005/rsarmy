@@ -106,6 +106,10 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
   send, so `land == at` (a knock or a talk through a door that moves nobody) never sends the op. The Steel stands still
   re-reading the journal (`exec button <quest com>`) into a LIVELOCK. Priest in Peril's temple-door knock (Ada, Gus, Kit,
   Vic Steel at 3408,3489, 2026-11-22). Use `Do::OpLocTalk` (done when the chat closes) for an op that doesn't move you.
+- **An npc that already holds the item refuses a second, in chat only:** Elena replaces every Biohazard vial we don't
+  hold, also one an errand boy holds (server-only %bioerrand), and the boy's refusal is a chatnpc line, no message, so
+  the Talk to him looped into a LIVELOCK (Ada Steel, stage 13 at 2932,3219, 2026-11-22). Read the refusal line from
+  `w.texts` while fresh (`text_frame`), and act on it (drop the surplus vial).
 - **False COMPLETE:** done only when the quest list is green or the game said "Quest complete".
 - **Wrong sub-step for the place:** `dungeon()` called `pebble_and_tomb()` inside the tomb (23 climbs).
 - **Re-buying:** a second rum after a reload, 4 bronze pickaxes. Check what's done before buying.
