@@ -986,7 +986,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // first) or fails "not both held" on the last one (Ora, Ula Steel, 2026-11-22). Then wait for the catch.
             let seq = w.msg_seq;
             let lit = || vec![Cond::MsgAfter(seq, "The fire catches"), Cond::MsgAfter(seq, "can't light a fire")];
-            let mut first = lit(); first.push(Cond::MsgAfter(seq, "You attempt to light"));
+            // the log leaving the pack (inv_dropslot, before any message) is the answer of every branch: a log lit
+            // right after a catch prints no "You attempt" (%action_delay still ahead) and rolls for seconds
+            let mut first = lit(); first.push(Cond::MsgAfter(seq, "You attempt to light")); first.push(Cond::CountBelow(log, w.inv.count(log)));
             v.push(Action::UseOnHeld { obj: crate::fleet::TINDERBOX, onto: log, timeout: 15, until: Cond::Any(first) });
             v.push(Action::Wait { until: Cond::Any(lit()), timeout: 45 });
             Plan::Act(v)
@@ -1762,7 +1764,11 @@ mod tests {
         w.inv.slots[0] = Some((crate::fleet::TINDERBOX, 1));
         w.inv.slots[1] = Some((crate::fleet::LOGS, 1));
         let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
-        assert!(matches!(v.as_slice(), [Action::UseOnHeld { timeout: 15, until: Cond::Any(c), .. }, Action::Wait { .. }] if c.len() == 3), "{v:?}");
+        let [Action::UseOnHeld { timeout: 15, until, .. }, Action::Wait { .. }] = v.as_slice() else { panic!("{v:?}") };
+        assert!(!until.eval(&w, 0));
+        w.inv.slots[1] = None;
+        assert!(until.eval(&w, 0), "the log left the pack, no message (chained light): the use is answered");
+        w.inv.slots[1] = Some((crate::fleet::LOGS, 1));
         w.recent.push_back((1, "You can't light a fire here.".into()));
         let Plan::Act(v) = act(&mut run, &w, &HashMap::new(), "t", d.clone()) else { panic!("no plan") };
         assert!(matches!(v.as_slice(), [Action::WalkTo(..), Action::UseOnHeld { .. }, Action::Wait { .. }]), "{v:?}");
