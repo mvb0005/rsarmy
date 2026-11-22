@@ -99,6 +99,9 @@ stall during an event as a quest bug. A refused strange plant is remembered for 
 - Retired early: "all done" must mean all completed; a stuck quest is retried after 30 min.
 - Requirements: `quest::missing` skips a quest the bot can't do yet (skills, quest points, combat 40 for the
   fortress) without marking it stuck.
+- Skill-blocked quests: `quest::train` (squire's own, else `quest/train.rs`: `REQS` per quest, one method per skill)
+  trains them while nothing is open, for ORDER quests and the `TRAIN_FOR` list outside it. A quest whose short skill has
+  no method (Agility, Herblore) isn't trained for at all (2026-11-21).
 - Shared resources run out: Bob's 5 pickaxes (shop stops on "out of stock"), the coin desk's 3-tile radius (now 20),
   the bar desk keeper with no bars.
 

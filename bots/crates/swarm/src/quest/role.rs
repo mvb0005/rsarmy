@@ -162,7 +162,9 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     // collect The Knight's Sword's iron bars from the fleet's keeper (2026-11-20)
     let only = guest_of(name);
     let mine = |q: &&&str| only.is_none_or(|g| g == **q);
-    let Some((id, label, d)) = ORDER.iter().filter(mine).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
+    // ORDER's quests first, then the ones outside it that only a skill blocks (quest::train::TRAIN_FOR)
+    let targets = ORDER.iter().chain(super::train::TRAIN_FOR.iter().filter(|q| !ORDER.contains(q)));
+    let Some((id, label, d)) = targets.filter(mine).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
         if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
         // trained as far as the Steel can: what's left comes from the fleet (iron bars)
         if let Some(v) = bar_trip(name, w, only) {
@@ -179,6 +181,8 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     // a level gained is progress: the failure count starts over
     if b.train.as_ref().is_some_and(|t| t.1 != label) { b.train_fails = 0; }
     let q = super::quest(id)?;
+    // a new target quest: its own Run (MakeRoom keeps that quest's items, not the last target's)
+    if b.train.as_ref().is_some_and(|t| t.0.quest.id != q.id) { b.train = None; }
     let (run, l) = b.train.get_or_insert_with(|| (Run::new(q), label.clone()));
     *l = label.clone();
     b.seen = format!("{label}: {d:?} at {:?}", w.pos());
@@ -498,6 +502,8 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
             let id = match pick(b, offset, on, Instant::now(), confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
+                    // every ORDER quest done: still train toward the quests outside it (quest::train::TRAIN_FOR)
+                    if let Some(v) = train_step(name, b, w, rt, offset) { return Some(v); }
                     b.finished = true;
                     log(format!("{name}: QUEST all done ({} quests completed), back to combat", ORDER.len()));
                     return None;

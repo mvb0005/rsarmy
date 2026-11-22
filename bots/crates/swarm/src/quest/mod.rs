@@ -277,6 +277,16 @@ pub enum Do {
     // added for biohazard: attack `npc` near `at` until we hold `gets` (a kill whose loot goes straight into the pack:
     // the sick mourner's key, defeat_biohazard_mourner's inv_add)
     KillFor { npc: u16, at: (u8, i32, i32), gets: u16 },
+    // added for quest::train: one op on a fishing spot npc of type `ntype` until the pack is full or the spot moves; none
+    // in view: to the nearest of its `at` tiles (task::gather's Spot source)
+    FishSpot { ntype: u16, at: &'static [(i32, i32)] },
+    // added for quest::train: knife on the held `log`s, the make-menu's Make X for the whole load (fleet's fletch recipe)
+    Fletch { log: u16 },
+    // added for quest::train: light one held `log` with the tinderbox where we stand; a tile that refuses ("You can't
+    // light a fire here.") sends us to one of `tiles` first
+    Light { log: u16, tiles: &'static [(i32, i32)] },
+    // added for quest::train: pickpocket the nearest man or woman at Lumbridge (fleet::earn_fare, the Thieves' loop)
+    Pickpocket,
     Done,
 }
 
@@ -369,6 +379,7 @@ pub mod hunt;
 pub mod prince;
 pub mod gobdip;
 pub mod squire;
+pub mod train;
 pub mod sheepherder;
 pub mod priestperil;
 pub mod demon;
@@ -425,6 +436,7 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
     match id {
         "squire" => squire::missing(w),
         "biohazard" => biohazard::missing(w),
+        id if train::reqs(id).is_some() => train::missing(id, w),
         // stage 9's fifty essence come from Aubury's mine, whose teleport needs Rune Mysteries
         "priestperil" => match db().and_then(|d| d.quests.get("runemysteries")).and_then(|q| qstate(w, q.com)) {
             Some(QState::Done) => None,
@@ -531,7 +543,7 @@ mod shop_out_tests {
 pub fn train(id: &str, w: &World, seed: usize) -> Option<(String, Do)> {
     match id {
         "squire" if missing(id, w).is_some() => squire::train(w, seed),
-        _ => None,
+        _ => train::train(id, w, seed),
     }
 }
 
@@ -871,6 +883,36 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             v.push(Action::BankOps { booth, ops: objs.into_iter().map(BankOp::DepositAll).collect(), timeout: 90 });
             Plan::Act(v)
         }
+        Do::FishSpot { ntype, at } => {
+            let g = crate::task::gather::Gather { task: "fish", source: crate::task::gather::Source::Spot { ntype, at: at.to_vec() }, full: crate::task::gather::Full::Caller };
+            let v = crate::task::gather::step(&g, title, w, &mut crate::task::gather::State::default(), &mut crate::claims::Claims::default());
+            if v.is_empty() { Plan::Wait } else { Plan::Act(v) }
+        }
+        Do::Fletch { log } => {
+            let Some((menu, button)) = crate::fleet::fletch_pick(log, w.level(train::STAT_FLETCHING)) else { return Plan::Stuck(format!("{}: nothing to fletch from {log}", title)) };
+            Plan::Act(vec![Action::Fletch { knife: crate::fleet::KNIFE, log, menu, button, timeout: 150 }])
+        }
+        Do::Light { log, tiles } => {
+            let refused = w.recent.iter().rev().find(|(_, m)| m.contains("can't light a fire") || m.starts_with("The fire catches") || m.starts_with("You get some"))
+                .is_some_and(|(_, m)| m.contains("can't light a fire"));
+            if refused {
+                // another tile: the next of `tiles` we don't stand on, rotated by time (two Steels don't share one)
+                let here = w.pos().map(|p| (p.0, p.1));
+                let free: Vec<&(i32, i32)> = tiles.iter().filter(|t| Some(**t) != here).collect();
+                let &(x, z) = free[(w.frames as usize / 7) % free.len().max(1)];
+                if w.dist(x, z) > 12 { return Plan::Act(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 0))]); }
+                return Plan::Act(vec![Action::WalkTo(x, z)]);
+            }
+            let seq = w.msg_seq;
+            // over on the fire catching (the dropped log burns, we're pushed a tile) or the refusal; not on the log count,
+            // which drops as the log hits the floor, before it's lit
+            Plan::Act(vec![Action::UseOnHeld { obj: crate::fleet::TINDERBOX, onto: log, timeout: 45,
+                until: Cond::Any(vec![Cond::MsgAfter(seq, "The fire catches"), Cond::MsgAfter(seq, "can't light a fire")]) }])
+        }
+        Do::Pickpocket => match crate::fleet::earn_fare(w, rt) {
+            Some(v) => Plan::Act(v),
+            None => Plan::Stuck(format!("{}: no men or women to pickpocket within reach", title)),
+        },
         Do::DropAll { objs } => {
             // exec's Drop keeps a list: everything we hold that isn't one of `objs`
             let mut keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !objs.contains(o)).collect();
