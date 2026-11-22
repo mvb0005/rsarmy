@@ -50,7 +50,11 @@ pub const KEEP: &[u16] = &[crate::ids::COINS, FEED, PROD, JACKET, TROUSERS, 280,
 const ORD: [&str; 4] = ["first", "second", "third", "fourth"];
 
 /// inside the pen (sheepherder_in_pen)
-pub fn in_pen(x: i32, z: i32) -> bool { (2595..=2609).contains(&x) && (3351..=3364).contains(&z) }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&PEN];
+pub const PEN: Area = Area::room("sheepherder::in_pen", &[(0, 2595, 2609, 3351, 3364)], &[INSIDE_GATE, (0, 2604, 3359)]);
+pub fn in_pen(x: i32, z: i32) -> bool { PEN.has(x, z, 0) }
 /// a prod of a sheep standing here jumps it into the pen (sheepherder_pen_gate)
 pub fn in_gate_zone(x: i32, z: i32) -> bool { (2592..=2594).contains(&x) && (3360..=3363).contains(&z) }
 

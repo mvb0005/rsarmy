@@ -191,11 +191,16 @@ fn step(stage: usize, w: &World) -> Do {
 }
 
 /// inside Prince Ali's cell (south of its door, Draynor jail)
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&CELL];
+pub const CELL: Area = Area::room("prince::in_cell", &[(0, 3121, 3125, 3240, AT_ALIDOOR.1)], &[(0, AT_PRINCE.1, AT_PRINCE.2)]);
 pub fn in_cell(w: &World) -> bool {
     // x 3121..=3125: the cell is an 18-tile pocket reached from its door tile (webwalk route), and (3126,3243) is the
     // jail corridor just east of it. Counting that as the cell sent a bot whose key-on-door use had timed out straight
-    // to the prince talk ("no path" to his side, the cell is locked; qbeer1, 2026-11-19)
-    w.pos().is_some_and(|(x, z, l)| l == 0 && (3121..=3125).contains(&x) && (3239..=AT_ALIDOOR.1).contains(&z))
+    // to the prince talk ("no path" to his side, the cell is locked; qbeer1, 2026-11-19). z 3239 is the corridor south of
+    // its wall (quest::boxes, 2026-11-22)
+    CELL.at(w)
 }
 
 /// Out of the cell: its door opens from inside with op1 (quest_prince.rs2 oploc1,alidoor) and web walking doesn't model

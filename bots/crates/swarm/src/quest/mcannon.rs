@@ -71,11 +71,21 @@ pub const KEEP: &[u16] = &[COINS, RAILING, REMAINS, TOOLKIT, NOTES, MOULD];
 
 /// in the Goblin cave under the Fishing Guild (map square 40_153: x from 2560, z to 9855; past those are Glarial's tomb
 /// and the Waterfall dungeon, other caves)
-pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2560..=2650).contains(&x) && (9780..=9855).contains(&z)) }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&CAVE_BOX, &SHED, &NUL_ROOM];
+pub const CAVE_BOX: Area = Area::region("mcannon::in_cave", &[(0, 2560, 2650, 9780, 9855)], &[(0, CAVE_IN.0, CAVE_IN.1), (0, 2570, 9850)],
+    "the goblin cave's passages")
+    // x 2639..2650 z 9842..9855 is a cave open to the south and east, not the goblins' (quest::boxes, 2026-11-22)
+    .minus(&[(0, 2639, 2650, 9842, 9855), (0, 2650, 2650, 9828, 9829)]);
+pub fn in_cave(w: &World) -> bool { CAVE_BOX.at(w) }
 /// in the cannon shed (the two tiles west of the cannon; webwalk_routes probe: closed by its quest door)
-pub fn in_shed(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x == 2576 && (3460..=3464).contains(&z)) }
+pub const SHED: Area = Area::room("mcannon::in_shed", &[(0, 2576, 2576, 3460, 3464)], &[]);
+pub fn in_shed(w: &World) -> bool { SHED.at(w) }
 /// in Nulodion's room (x 3008..=3014, z 3449..=3454: the tiles reachable from inside its quest door)
-pub fn in_nul_room(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3008..=3014).contains(&x) && (3449..=3454).contains(&z)) }
+/// (quest::boxes, 2026-11-22: x 3011..3014 z 3449..3451 is the yard outside, not the room)
+pub const NUL_ROOM: Area = Area::room("mcannon::in_nul_room", &[(0, 3008, 3014, 3452, 3454), (0, 3008, 3010, 3449, 3451)], &[(0, AT_NULODION.1, AT_NULODION.2)]);
+pub fn in_nul_room(w: &World) -> bool { NUL_ROOM.at(w) }
 
 fn talk(choices: &'static [&'static str]) -> Do { Do::Talk { npc: LAWGOF, at: AT_LAWGOF, choices } }
 

@@ -47,6 +47,13 @@ Usually not web walking's fault. Find which of these it is before touching the g
   Same for islands: `role::on_karamja`'s box and its 40-tile Musa officer radius took in Mudskipper Point (mainland,
   x ≥ 2984 south of Port Sarim), so Tam Steel at 2987,3176 with 0 coins walked to Luthas's banana trees: "no path … to
   loc0,2930,3155" 63 times an hour (2026-11-22). Karamja ends at x ≈ 2972 (`role::KARAMJA_EAST_X`).
+- **Every box goes through the registry and its test (2026-11-22, after the four above):** a quest's room or pocket box
+  is an `Area` in its module's `BOXES` (`quest::boxes`), and its `in_*` fn is `AREA.at(w)`; an island's tile test goes in
+  `boxes::ISLANDS`. `cargo test -p swarm quest::boxes` checks each against collision.bin: its seeds stand inside, its
+  edge cuts no open floor, and a `Room` is one component with the doors closed (a `Region`, with its reason, one with
+  every door open); islands have no tile reachable on foot from Lumbridge. `every_box_is_registered` fails on a new
+  unregistered `in_*`/`on_*`/`at_*` helper. Debug a box with `BOX=<name> … quest::boxes::tests::draw -- --ignored
+  --nocapture` (the map around it) and `…::fit` (rects for the area its seeds reach). The first run fixed 17 boxes and both Karamja tests (the mainland shore south of Rimmington).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 

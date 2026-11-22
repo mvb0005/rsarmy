@@ -43,9 +43,20 @@ pub const FENCE_AT: (i32, i32) = (3305, 3493);
 pub const KEEP: &[u16] = &[crate::ids::COINS, MILK, BUCKET, SARDINE, DOOGLE, SEASONED, KITTENS];
 
 /// Inside the lumber mill's fenced yard (or its upper floor): the broken fence is the only way in or out.
-pub fn in_mill(w: &World) -> bool {
-    w.pos().is_some_and(|(x, z, _)| (3290..=3320).contains(&x) && (3493..=3520).contains(&z))
-}
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&MILL];
+/// The ground floor is the fenced yard's tiles (quest::boxes `fit`, 2026-11-22): the old box x 3290..3320 z 3493..3520
+/// took in 159 tiles outside the fence at its corners and cut off the yard's east side (x 3321..3325)
+pub const MILL: Area = Area::region("fluffs::in_mill", &[
+    (0, 3300, 3313, 3493, 3493), (0, 3299, 3314, 3494, 3494), (0, 3298, 3315, 3495, 3495), (0, 3297, 3316, 3496, 3496),
+    (0, 3296, 3317, 3497, 3497), (0, 3296, 3318, 3498, 3498), (0, 3296, 3319, 3499, 3499), (0, 3296, 3320, 3500, 3500),
+    (0, 3296, 3321, 3501, 3501), (0, 3295, 3322, 3502, 3502), (0, 3294, 3323, 3503, 3503), (0, 3293, 3324, 3504, 3504),
+    (0, 3293, 3325, 3505, 3512), (0, 3294, 3325, 3513, 3513), (0, 3295, 3324, 3514, 3514), (0, 3296, 3323, 3515, 3515),
+    (0, 3297, 3322, 3516, 3516), (0, 3298, 3316, 3517, 3517),
+    (1, 3290, 3325, 3493, 3520), (2, 3290, 3325, 3493, 3520), (3, 3290, 3325, 3493, 3520),
+], &[(0, 3305, 3494), AT_FLUFFS], "the yard, the mill and its upper floor");
+pub fn in_mill(w: &World) -> bool { MILL.at(w) }
 
 /// The mill's ladder (laddertop 1746 at 3310,3509 on the upper floor). Climbing down lands on the tile below wherever
 /// we stood (ladders.rs2: movecoord(coord, 0, -1, 0)), so stand on 3309,3509 first: it's the tile we climbed up from.
@@ -68,7 +79,7 @@ pub fn yard_path(here: (i32, i32), to: (i32, i32), r: i32) -> Option<Vec<(i32, i
     const HOP: usize = 3;
     let g = crate::webwalk::graph()?;
     let crate_at = |x: i32, z: i32| CRATES.iter().any(|(_, cx, cz)| (*cx, *cz) == (x, z));
-    let inside = |x: i32, z: i32| (3288..=3322).contains(&x) && (3490..=3522).contains(&z);
+    let inside = |x: i32, z: i32| MILL.has(x, z, 0);
     let goal = |x: i32, z: i32| (x - to.0).abs().max((z - to.1).abs()) <= r;
     let mut prev: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
     let mut q = VecDeque::from([here]);

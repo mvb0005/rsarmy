@@ -181,7 +181,12 @@ pub fn wants(w: &World) -> Option<(u16, u32)> {
 }
 
 /// under Thurgo's cliff (the blurite rocks' dungeon): no food trip from in here (quest::survive pocket)
-pub fn in_ice_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, _)| (2990..=3080).contains(&x) && (9540..=9600).contains(&z)) }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&ICE_DUNGEON];
+pub const ICE_DUNGEON: Area = Area::region("squire::in_ice_dungeon", &[(-1, 2984, 3080, 9540, 9600)], &[(0, 2995, 9575)],
+    "the ice dungeon's caves");
+pub fn in_ice_dungeon(w: &World) -> bool { ICE_DUNGEON.at(w) }
 
 fn talk(npc: u16, at: (u8, i32, i32), choices: &'static [&'static str]) -> Do { Do::Talk { npc, at, choices } }
 

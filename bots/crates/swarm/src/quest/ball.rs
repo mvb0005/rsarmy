@@ -67,20 +67,24 @@ const WEAPONS: &[u16] = &[2402, 1333, 1331, 1329, 1325, 1323, 1321, 1277];
 pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY];
 fn unarmed(w: &World) -> bool { w.worn.slots.get(3).is_none_or(|s| s.is_none()) }
 
-fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
-    w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
-}
-/// inside the house: the rooms, the porch, upstairs
-pub fn in_house(w: &World) -> bool {
-    within(w, 0, 2901, 2907, 3468, 3477) || within(w, 0, 2901, 2903, 3466, 3467) || within(w, 1, 2899, 2908, 3465, 3477)
-}
-pub fn in_cellar(w: &World) -> bool { within(w, 0, 2890, 2915, 9865, 9885) }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&HOUSE, &CELLAR, &PAST_GATE, &SHED, &GARDEN];
+/// inside the house: the rooms, the porch, upstairs. The ground floor ends at z 3476: row 3477 is the street north of
+/// its wall (quest::boxes: the box's edge cut open floor at 2901,3477 and 2904..2905,3477, 2026-11-22)
+const HOUSE_RECTS: &[super::boxes::Rect] = &[(0, 2901, 2907, 3468, 3476), (0, 2901, 2903, 3466, 3467), (1, 2899, 2908, 3465, 3477)];
+pub const HOUSE: Area = Area::region("ball::in_house", HOUSE_RECTS, &[], "the house's rooms, its porch and upstairs");
+pub fn in_house(w: &World) -> bool { HOUSE.at(w) }
+pub const CELLAR: Area = Area::region("ball::in_cellar", &[(0, 2890, 2915, 9865, 9885)], &[], "both sides of the shock gate");
+pub fn in_cellar(w: &World) -> bool { CELLAR.at(w) }
 /// the cellar west of the shock gate (the cupboard side)
-fn past_gate(w: &World) -> bool { within(w, 0, 2890, 2902, 9865, 9885) }
-pub fn in_shed(w: &World) -> bool { within(w, 0, 2934, 2937, 3459, 3467) }
-pub fn in_garden(w: &World) -> bool {
-    !in_house(w) && (within(w, 0, 2901, 2933, 3460, 3467) || within(w, 0, 2908, 2912, 3466, 3475))
-}
+pub const PAST_GATE: Area = Area::room("ball::past_gate", &[(0, 2890, 2902, 9865, 9885)], &[]);
+fn past_gate(w: &World) -> bool { PAST_GATE.at(w) }
+pub const SHED: Area = Area::room("ball::in_shed", &[(0, 2934, 2937, 3459, 3467)], &[(0, 2934, 3459)]);
+pub fn in_shed(w: &World) -> bool { SHED.at(w) }
+pub const GARDEN: Area = Area::room("ball::in_garden", &[(0, 2901, 2933, 3460, 3467), (0, 2908, 2912, 3466, 3475)],
+    &[(0, 2908, 3469)]).minus(HOUSE_RECTS);
+pub fn in_garden(w: &World) -> bool { GARDEN.at(w) }
 /// anywhere behind the locked doors: no supply trips from here (quest::survive Need.pocket)
 pub fn in_property(w: &World) -> bool { in_house(w) || in_cellar(w) || in_garden(w) || in_shed(w) }
 

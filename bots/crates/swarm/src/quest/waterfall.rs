@@ -96,35 +96,52 @@ fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
     let (l, x, z) = pos(w);
     l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z)
 }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&ISLAND, &ROCK_BOX, &LEDGE, &DUNGEON, &PUZZLE_ROOM, &RAISED_ROOM, &BETWEEN_DOORS, &GOLRIE_ROOM, &TOMB];
 /// Hudon's island (the raft lands at 2512,3481; the rope can only be thrown from 2510-2514,3476-3481)
-pub fn on_island(w: &World) -> bool { within(w, 0, 2506, 2518, 3474, 3490) }
+/// (quest::boxes, 2026-11-22: the raft's landing pocket only, x 2510..2514 z 3474..3482; the old box x 2506..2518 z ..3490
+/// took in tiles joined on foot to the west bank (x 2506..2511 z 3481..3490) and the east bank strip at x 2518)
+pub const ISLAND: Area = Area::room("waterfall::on_island", &[(0, 2510, 2514, 3474, 3482)], &[(0, 2512, 3481)]);
+pub fn on_island(w: &World) -> bool { ISLAND.at(w) }
 /// where Hudon can hear us and the rope can be thrown from (hudon.rs2 / crossing_rock: inzone 0_39_54_14_20..18_25); his
 /// spawn (2511,3484) is outside it: "Hudon can't hear you because of the noise of the waterfall"
 pub fn in_throw_zone(w: &World) -> bool { within(w, 0, 2510, 2514, 3476, 3481) }
 /// the rock in the river after the rope crossing (2513,3468), short of the tree
-pub fn at_rock(w: &World) -> bool { within(w, 0, 2510, 2516, 3466, 3471) }
+pub const ROCK_BOX: Area = Area::room("waterfall::at_rock", &[(0, 2510, 2516, 3466, 3471)], &[(0, 2513, 3468)]);
+pub fn at_rock(w: &World) -> bool { ROCK_BOX.at(w) }
 /// the ledge under the overhanging tree (the tree's rope drops us at 2511,3463)
-pub fn on_ledge(w: &World) -> bool { within(w, 0, 2508, 2514, 3460, 3464) }
+pub const LEDGE: Area = Area::room("waterfall::on_ledge", &[(0, 2508, 2514, 3460, 3464)], &[(0, 2511, 3463)]);
+pub fn on_ledge(w: &World) -> bool { LEDGE.at(w) }
 /// the waterfall dungeon (Baxtorian's home), puzzle and raised rooms included: map square 40_154 (and 39_154's east
 /// edge), so z from 9856. From z 9850 it took in the Dwarf Cannon cave's crate room (40_153, crate 2571,9850): every
 /// Steel there off Waterfall was sent to Baxtorian's door in another cave, "no path from (0, 2570, 9850) to
 /// 0,2575,9862~3" (Cy, Fen Steel, 2026-11-21)
-pub fn in_dungeon(w: &World) -> bool { within(w, 0, 2555, 2615, 9856, 9925) }
-pub fn in_puzzle_room(w: &World) -> bool { within(w, 0, 2558, 2573, 9902, 9918) }
+pub const DUNGEON: Area = Area::region("waterfall::in_dungeon", &[(0, 2555, 2615, 9856, 9925)], &[(0, AT_BAX_DOOR.0, AT_BAX_DOOR.1), (0, 2604, 9901)],
+    "the dungeon's halls and its key-door rooms (puzzle, raised, between the doors)");
+pub fn in_dungeon(w: &World) -> bool { DUNGEON.at(w) }
+pub const PUZZLE_ROOM: Area = Area::room("waterfall::in_puzzle_room", &[(0, 2558, 2573, 9902, 9918)], &[(0, 2564, 9915)]);
+pub fn in_puzzle_room(w: &World) -> bool { PUZZLE_ROOM.at(w) }
 /// from z 9901: the door (2604,9900) is a wall on its tile's north edge, and the key's teleport lands on 2604,9901
 /// (^waterfall_raised_room_door_coord = 0_40_154_44_45). From 9902 the Steels on the landing tile read as "dungeon",
 /// went for Baxtorian's door (unreachable from here) and relogged on "op1 loc 2000" timeouts (Cy, Zed, 2026-11-20)
-pub fn in_raised_room(w: &World) -> bool { within(w, 0, 2596, 2611, 9901, 9918) }
+pub const RAISED_ROOM: Area = Area::room("waterfall::in_raised_room", &[(0, 2596, 2611, 9901, 9918)], &[(0, 2604, 9901), (0, 2602, 9909)]);
+pub fn in_raised_room(w: &World) -> bool { RAISED_ROOM.at(w) }
 /// between the two key doors (north of the south door, south of the puzzle door)
 fn on_south_door_tile(w: &World) -> bool { pos(w) == (0, AT_SOUTH_DOOR.0, AT_SOUTH_DOOR.1) }
-fn between_doors(w: &World) -> bool { within(w, 0, 2560, 2575, 9894, 9901) }
+/// (quest::boxes, 2026-11-22: x 2572..2575 is the hall east of the corridor, not between the doors)
+pub const BETWEEN_DOORS: Area = Area::room("waterfall::between_doors", &[(0, 2560, 2571, 9894, 9901)], &[(0, AT_PUZZLE_DOOR.0, AT_PUZZLE_DOOR.1)]);
+fn between_doors(w: &World) -> bool { BETWEEN_DOORS.at(w) }
 /// Golrie's locked room (north of his gate)
-pub fn in_golrie_room(w: &World) -> bool { within(w, 0, 2508, 2522, 9576, 9590) }
+pub const GOLRIE_ROOM: Area = Area::room("waterfall::in_golrie_room", &[(0, 2508, 2522, 9576, 9590)], &[(0, AT_GOLRIE_GATE.0, AT_GOLRIE_GATE.1 + 1)]);
+pub fn in_golrie_room(w: &World) -> bool { GOLRIE_ROOM.at(w) }
 /// any of the quest's pockets (no supply trip from inside one: quest::survive)
 pub fn in_pocket(w: &World) -> bool { in_dungeon(w) || in_tomb(w) || on_island(w) || at_rock(w) || on_ledge(w) || in_golrie_room(w) }
 /// Glarial's tomb (the tombstone's ladder lands at 2554,9844; the coffin is at 2542,9811): map square 39_153, so x up
 /// to 2559 (x 2560.. is the Dwarf Cannon cave, which walks to 2563,9848)
-pub fn in_tomb(w: &World) -> bool { within(w, 0, 2518, 2559, 9800, 9852) }
+pub const TOMB: Area = Area::region("waterfall::in_tomb", &[(0, 2518, 2559, 9800, 9852)], &[(0, 2554, 9844), (0, 2541, 9810)],
+    "the tomb's halls and the chest room");
+pub fn in_tomb(w: &World) -> bool { TOMB.at(w) }
 
 /// The way out of a waterfall pocket, for a Steel on any other quest (quest::role) or this quest's own steps.
 pub fn escape(w: &World) -> Option<Do> {
@@ -479,7 +496,10 @@ mod tests {
         assert!(matches!(step(0, &at(2522, 3496, 0, &[])), Do::Withdraw { obj: COINS, .. }), "coins for the trip first");
         assert!(matches!(step(1, &at(2515, 3495, 0, &rich)), Do::Locs { .. }), "the raft");
         assert!(matches!(step(1, &at(2512, 3481, 0, &[])), Do::TalkHere { npc: HUDON, .. }), "in the throw zone: talk from here");
-        assert!(matches!(step(1, &at(2511, 3484, 0, &[])), Do::Locs { .. }), "beside Hudon: into the zone first");
+        // beside Hudon's spawn (2511,3484) is joined on foot to the west bank, not to the raft's landing (quest::boxes;
+        // webwalk route 0,2511,3484 → 0,2522,3496 walks): the raft, not a walk into the zone
+        assert!(matches!(step(1, &at(2511, 3484, 0, &rich)), Do::Locs { steps: [LocOp { loc: RAFT, .. }], .. }), "beside Hudon: the raft");
+        assert!(matches!(step(1, &at(2511, 3479, 0, &[])), Do::TalkHere { npc: HUDON, .. }), "in the zone");
         assert!(matches!(step(2, &at(2512, 3481, 0, &[])), Do::Locs { .. }), "swim off the island");
         assert!(matches!(step(2, &at(2525, 3420, 0, &rich)), Do::OpLoc { loc: BOOKCASE, .. }));
         assert!(matches!(step(2, &at(2525, 3420, 0, &[(COINS, 500), (BOOK, 1)])), Do::OpHeld { obj: BOOK, .. }));

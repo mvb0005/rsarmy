@@ -123,24 +123,37 @@ static ERRANDS: [Errand; 3] = [
 ];
 const REPLACED: &str = "Elena replaces your items";
 
-fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
-    w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
-}
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&YARD, &HQ, &HQ_UP, &UP_SIDE, &STORE, &VARROCK_EAST, &GUIDOR_ROOM];
 /// the stew yard north of the HQ (fence 2541,3331 west, the HQ's north wall z 3328 south, railing z 3334 north)
-pub fn in_yard(w: &World) -> bool { within(w, 0, 2542, 2555, 3328, 3333) }
+pub const YARD: Area = Area::room("biohazard::in_yard", &[(0, 2542, 2555, 3328, 3333)], &[(0, 2542, 3331)]);
+pub fn in_yard(w: &World) -> bool { YARD.at(w) }
 /// the HQ's ground floor (doors 2551,3320 south and 2551,3328 north; the spiral stairs at 2542,3324). Web walking reaches
 /// 2540..2542,3321 and x 2556 from the street: not in it
-pub fn in_hq(w: &World) -> bool { within(w, 0, 2543, 2555, 3321, 3327) }
+pub const HQ: Area = Area::region("biohazard::in_hq", &[(0, 2543, 2555, 3321, 3327), (0, 2542, 2542, 3326, 3327)], &[(0, 2551, 3321)],
+    "the hall and the stairs room west of its inner door (2546,3325), with the nook by the stairs at x 2542");
+pub fn in_hq(w: &World) -> bool { HQ.at(w) }
 /// the HQ's upper floor: the stairs' side (x <= 2546), the sick mourners' room, the crate room past the gate (x >= 2552)
-pub fn in_hq_up(w: &World) -> bool { within(w, 1, 2538, 2558, 3318, 3332) }
-fn up_side(w: &World) -> bool { in_hq_up(w) && w.pos().is_some_and(|p| p.0 <= 2546) }
-fn in_store(w: &World) -> bool { in_hq_up(w) && w.pos().is_some_and(|p| p.0 >= 2552) }
+pub const HQ_UP: Area = Area::region("biohazard::in_hq_up", &[(1, 2538, 2558, 3318, 3332)], &[AT_MOURNER_UP],
+    "the upper floor's three rooms: up_side, the sick mourners' room, in_store");
+pub fn in_hq_up(w: &World) -> bool { HQ_UP.at(w) }
+pub const UP_SIDE: Area = Area::room("biohazard::up_side", &[(1, 2538, 2546, 3318, 3332)], &[(1, 2546, 3325)]);
+fn up_side(w: &World) -> bool { UP_SIDE.at(w) }
+/// the crate room past the gate (2551,3325..3326) only: x 2552..2555 z 3321..3323 is the sick mourners' room's east end,
+/// whose Steels were sent to the gate from the crate side (quest::boxes, 2026-11-22)
+pub const STORE: Area = Area::room("biohazard::in_store", &[(1, 2552, 2558, 3324, 3332)], &[(1, 2553, 3326)]);
+fn in_store(w: &World) -> bool { STORE.at(w) }
 /// Varrock's east pocket behind the members' gate (3264,3405): the Dancing Donkey, Guidor's house (web walking: 626
 /// tiles from 3265,3405, none of them reachable from outside; 3288,3395 is outside again, and so is z 3375: Romeo &
-/// Juliet's berry spot 3273,3375)
-pub fn in_varrock_east(w: &World) -> bool { within(w, 0, 3264, 3286, 3376, 3409) }
+/// Juliet's berry spot 3273,3375). quest::boxes (2026-11-22): x 3287 is inside its east wall; z 3408..3409 is the street
+/// north of it, outside
+pub const VARROCK_EAST: Area = Area::region("biohazard::in_varrock_east", &[(0, 3264, 3287, 3376, 3407)], &[(0, 3265, 3405)],
+    "the streets behind the gate and the houses on them");
+pub fn in_varrock_east(w: &World) -> bool { VARROCK_EAST.at(w) }
 /// Guidor's room (brick walls: west x 3282 with the door, south z 3380, north z 3385, east x 3287)
-pub fn in_guidor(w: &World) -> bool { within(w, 0, 3283, 3286, 3380, 3384) }
+pub const GUIDOR_ROOM: Area = Area::room("biohazard::in_guidor", &[(0, 3283, 3286, 3380, 3384)], &[(0, AT_GUIDOR.1, AT_GUIDOR.2)]);
+pub fn in_guidor(w: &World) -> bool { GUIDOR_ROOM.at(w) }
 /// the quest's own pockets web walking can't leave (West Ardougne itself is elena::in_west)
 pub fn in_pocket(w: &World) -> bool { in_yard(w) || in_hq(w) || in_hq_up(w) || in_varrock_east(w) }
 

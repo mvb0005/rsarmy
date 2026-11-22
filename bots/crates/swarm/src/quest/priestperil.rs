@@ -57,16 +57,30 @@ pub const KEEP: &[u16] = &[crate::ids::COINS, GOLD_KEY, IRON_KEY, MURKY_WATER, B
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Area { Cell, Temple, Outside, North, Monuments, Drezel }
 
+use super::boxes::Area as Box_;
+const DREZEL_RECT: super::boxes::Rect = (0, 3432, 3446, 9875, 9912);
+const NORTH_RECT: super::boxes::Rect = (0, 3395, 3408, 9895, 9912);
+/// the top floor east of the cell door is all cell: qpp1 freed Drezel standing at (3416,3492), read as the temple, and
+/// tried the temple door from inside the cell ("no path … 28 tiles searched")
+const CELL_RECT: super::boxes::Rect = (2, 3416, 3421, 3480, 3496);
+pub const DREZEL_BOX: Box_ = Box_::room("priestperil::Drezel", &[DREZEL_RECT], &[AT_DREZEL_DOWN]);
+pub const NORTH_BOX: Box_ = Box_::room("priestperil::North", &[NORTH_RECT], &[AT_DOG]);
+pub const MONUMENTS_BOX: Box_ = Box_::room("priestperil::Monuments", &[(0, 3395, 3446, 9875, 9912)], &[(0, 3419, 9889)]).minus(&[DREZEL_RECT, NORTH_RECT]);
+pub const CELL_BOX: Box_ = Box_::room("priestperil::Cell", &[CELL_RECT], &[AT_DREZEL]);
+pub const TEMPLE_BOX: Box_ = Box_::region("priestperil::Temple",
+    // level 0: the hall x 3409..3420 z 3484..3493, its corners on z 3483 and 3494, and the nooks at x 3408 by the west
+    // doors; not the entrance porches outside its north and south walls (x 3412..3415, and 3418,3483) (quest::boxes,
+    // 2026-11-22; the old test took in z 3483..3494 whole)
+    &[(0, 3409, 3420, 3484, 3493), (0, 3409, 3411, 3483, 3483), (0, 3416, 3417, 3483, 3483), (0, 3409, 3411, 3494, 3494),
+      (0, 3416, 3420, 3494, 3494), (0, 3408, 3408, 3491, 3492), (0, 3408, 3408, 3485, 3486), (1, 3409, 3421, 3480, 3496),
+      (1, 3408, 3408, 3491, 3492), (1, 3408, 3408, 3485, 3486), (2, 3408, 3408, 3491, 3492), (2, 3408, 3408, 3485, 3486), (2, 3409, 3421, 3480, 3496), (3, 3409, 3421, 3480, 3496)],
+    &[AT_MONKS], "the temple's floors, joined by stairs").minus(&[CELL_RECT]);
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Box_] = &[&DREZEL_BOX, &NORTH_BOX, &MONUMENTS_BOX, &CELL_BOX, &TEMPLE_BOX];
+
 pub fn area(w: &World) -> Area {
-    let Some((x, z, l)) = w.pos() else { return Area::Outside };
-    if l == 0 && (3395..=3446).contains(&x) && (9875..=9912).contains(&z) {
-        return if x >= 3432 { Area::Drezel } else if z >= 9895 && x <= 3408 { Area::North } else { Area::Monuments };
-    }
-    if (3409..=3421).contains(&x) && (3480..=3496).contains(&z) {
-        // the top floor east of the cell door is all cell: qpp1 freed Drezel standing at (3416,3492), read as the temple,
-        // and tried the temple door from inside the cell ("no path … 28 tiles searched")
-        if l == 2 && x >= 3416 { return Area::Cell; }
-        if l >= 1 || (3483..=3494).contains(&z) && x <= 3420 { return Area::Temple; }
+    for (b, a) in [(&DREZEL_BOX, Area::Drezel), (&NORTH_BOX, Area::North), (&MONUMENTS_BOX, Area::Monuments), (&CELL_BOX, Area::Cell), (&TEMPLE_BOX, Area::Temple)] {
+        if b.at(w) { return a; }
     }
     Area::Outside
 }

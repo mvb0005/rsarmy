@@ -391,6 +391,7 @@ pub mod elena;
 pub mod ball;
 pub mod mcannon;
 pub mod biohazard;
+pub mod boxes;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -1533,7 +1534,7 @@ pub fn go(run: &Run, w: &World, rt: &HashMap<String, Route>, at: (u8, i32, i32),
         return Some(v);
     }
     // the yard's ground floor: hop around the kitten crates (fluffs::yard_hop), the server's click path ignores them
-    if level == 0 && here.2 == 0 && fluffs::in_mill(w) && (3290..=3320).contains(&x) && (3493..=3520).contains(&z) {
+    if level == 0 && here.2 == 0 && fluffs::in_mill(w) && fluffs::MILL.has(x, z, 0) {
         if let Some(hops) = fluffs::yard_path((here.0, here.1), (x, z), r) { return Some(hops.into_iter().map(|(hx, hz)| Action::WalkTo(hx, hz)).collect()); }
     }
     // up to the mill's upper floor from the yard: to the ladder's foot by the same crate-free path, then web walking

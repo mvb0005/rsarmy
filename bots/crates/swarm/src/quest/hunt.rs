@@ -67,9 +67,14 @@ const IF_SCROLL: u16 = 1136;
 
 /// Wydin's storeroom: a closed room of 14 tiles (x 3009-3011, z 3204-3209) behind his door. The crate is against its west
 /// wall: from outside (3008,3207) it's "I can't reach that!" (Ned Steel on foot, 2026-11-18; a teleport landed inside).
-pub fn in_storeroom(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3009..=3011).contains(&x) && (3204..=3209).contains(&z)) }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&super::boxes::Area] = &[&STOREROOM];
+pub const STOREROOM: Area = Area::room("hunt::in_storeroom", &[(0, 3009, 3011, 3204, 3209)], &[(0, 3010, 3207)]);
+pub fn in_storeroom(w: &World) -> bool { STOREROOM.at(w) }
 
-pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x < super::role::KARAMJA_EAST_X && z > 2880 && z < 3200) }
+pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| karamja_at(x, z, l)) }
+pub fn karamja_at(x: i32, z: i32, l: u8) -> bool { l == 0 && x < super::role::KARAMJA_EAST_X && z > 2880 && z < 3200 && !super::role::mainland_shore(x, z) }
 
 /// Get the rum out of Wydin's storeroom: the crate from inside; outside, in through his door (an apron, bought: the one
 /// spawn is inside; worn; hired: "Can I get a job here?" needs one held or worn, hired already = his employee menu)

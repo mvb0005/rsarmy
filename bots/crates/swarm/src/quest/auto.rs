@@ -229,9 +229,12 @@ pub mod hazeel {
     fn pos(w: &World) -> Option<(i32, i32)> { w.pos().filter(|p| p.2 == 0).map(|p| (p.0, p.1)) }
     /// the cult hideout (Alomone, the cultists, the hideout raft): reached only by the raft. Inside m40_151 (z from 9664):
     /// m40_150 below is the Clock Tower dungeon, whose bots must not be sent to this raft
-    pub fn in_hideout(w: &World) -> bool {
-        pos(w).is_some_and(|(x, z)| (2598..=2623).contains(&x) && (9664..=9700).contains(&z))
-    }
+    use super::super::boxes::Area;
+    /// this quest's boxes (quest::boxes checks them against the map)
+    pub const BOXES: &[&Area] = &[&HIDEOUT];
+    pub const HIDEOUT: Area = Area::region("auto::hazeel::in_hideout", &[(0, 2598, 2623, 9664, 9700)], &[AT_ALOMONE],
+        "the hideout's halls and Alomone's room");
+    pub fn in_hideout(w: &World) -> bool { HIDEOUT.at(w) }
     /// on a sewer island (a raft trip with some valves wrong): its raft
     pub fn island_raft(w: &World) -> Option<(i32, i32)> {
         let (x, z) = pos(w)?;
@@ -325,7 +328,11 @@ pub mod jungle {
     /// "You have been poisoned!" seen and not cured since (a drink or a death clears `World::poisoned_at`). Poison at
     /// severity 55 lasts 55 × 30 ticks (~16 min) and prints nothing when it wears off, so 20 min bounds it.
     pub fn poisoned(w: &World) -> bool { w.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 1200) }
-    pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2816..2880).contains(&x) && (9472..9536).contains(&z)) }
+    /// this quest's boxes (quest::boxes checks them against the map)
+    pub const BOXES: &[&super::super::boxes::Area] = &[&CAVE];
+    pub const CAVE: super::super::boxes::Area = super::super::boxes::Area::region("auto::jungle::in_cave", &[(0, 2816, 2879, 9472, 9535)],
+        &[(0, CAVE_LAND.0, CAVE_LAND.1), ROCKS_OUT_AT], "the cave's passages");
+    pub fn in_cave(w: &World) -> bool { CAVE.at(w) }
     /// a Steel left in the cave (another quest's turn, a relog): climb the rocks out
     pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
         use crate::exec::{Action, Cond};

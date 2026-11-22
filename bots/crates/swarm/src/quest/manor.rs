@@ -23,15 +23,23 @@ pub enum Room { S, Oil, R5, R6, R14, R2, R3 }
 use Room::*;
 
 /// (room, x0, x1, z0, z1) on level 0
-const ROOMS: [(Room, i32, i32, i32, i32); 7] = [
-    (S, 3100, 3118, 9745, 9757), (Oil, 3090, 3099, 9753, 9757), (R5, 3100, 3104, 9758, 9762), (R6, 3096, 3099, 9758, 9762),
-    (R14, 3105, 3112, 9758, 9767), (R2, 3100, 3104, 9763, 9767), (R3, 3096, 3099, 9763, 9767),
-];
-fn bbox(r: Room) -> (i32, i32, i32, i32) { let b = ROOMS.iter().find(|b| b.0 == r).unwrap(); (b.1, b.2, b.3, b.4) }
+use super::boxes::Area;
+const S_BOX: Area = Area::room("manor::S", &[(0, 3100, 3118, 9745, 9757)], &[(0, 3116, 9754)]);
+const OIL_BOX: Area = Area::room("manor::Oil", &[(0, 3090, 3099, 9753, 9757)], &[(0, 3092, 9755)]);
+const R5_BOX: Area = Area::room("manor::R5", &[(0, 3100, 3104, 9758, 9762)], &[(0, 3102, 9760)]);
+const R6_BOX: Area = Area::room("manor::R6", &[(0, 3096, 3099, 9758, 9762)], &[(0, 3097, 9760)]);
+const R14_BOX: Area = Area::room("manor::R14", &[(0, 3105, 3112, 9758, 9767)], &[(0, 3108, 9760)]);
+const R2_BOX: Area = Area::room("manor::R2", &[(0, 3100, 3104, 9763, 9767)], &[(0, 3102, 9765)]);
+const R3_BOX: Area = Area::room("manor::R3", &[(0, 3096, 3099, 9763, 9767)], &[(0, 3097, 9765)]);
+/// the basement's rooms (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&S_BOX, &OIL_BOX, &R5_BOX, &R6_BOX, &R14_BOX, &R2_BOX, &R3_BOX];
+/// each room's box on level 0 (one rect each)
+const ROOMS: [(Room, &Area); 7] = [(S, &S_BOX), (Oil, &OIL_BOX), (R5, &R5_BOX), (R6, &R6_BOX), (R14, &R14_BOX), (R2, &R2_BOX), (R3, &R3_BOX)];
+fn bbox(r: Room) -> (i32, i32, i32, i32) { let b = ROOMS.iter().find(|b| b.0 == r).unwrap().1.rects[0]; (b.1, b.2, b.3, b.4) }
 
 pub fn room_at(x: i32, z: i32, level: u8) -> Option<Room> {
     if level != 0 { return None; }
-    ROOMS.iter().find(|(_, x0, x1, z0, z1)| (*x0..=*x1).contains(&x) && (*z0..=*z1).contains(&z)).map(|b| b.0)
+    ROOMS.iter().find(|(_, a)| a.has(x, z, level)).map(|b| b.0)
 }
 pub fn room_of(w: &World) -> Option<Room> { let (x, z, l) = w.pos()?; room_at(x, z, l) }
 

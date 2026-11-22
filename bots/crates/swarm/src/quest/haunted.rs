@@ -83,10 +83,11 @@ pub const OIL_PUZZLE: &[LocOp] = &[
     door(141, 3100, 9755, R9),              // 8to9
 ];
 
-fn inside(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
-    w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
-}
-pub fn in_closet(w: &World) -> bool { inside(w, 0, 3108, 3112, 3366, 3368) }
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&CLOSET, &OIL_ROOM, &SECRET_ROOM, &BASEMENT];
+pub const CLOSET: Area = Area::room("haunted::in_closet", &[(0, 3108, 3112, 3366, 3368)], &[(0, AT_TUBE.1, AT_TUBE.2)]);
+pub fn in_closet(w: &World) -> bool { CLOSET.at(w) }
 /// The closet's only way out is the key on its door again (`[oplocu,closet_door]` → open_and_close_door2 walks us
 /// through either way; op1 is "locked"), which web walking doesn't model: a bot left in there sees a 10-tile pocket,
 /// every trip fails, and the closet skeleton wears it down (Lux Steel: hp 33 → 1, 2026-11-18). Done once outside.
@@ -94,12 +95,16 @@ pub fn exit_closet() -> Do {
     let (id, x, z) = CLOSET_DOOR;
     Do::UseOnLocAt { obj: KEY, loc: id, x, z, at: (0, x + 1, z), r: 0, done: Done::Near(x - 1, z, 1) }
 }
-pub fn in_oil_room(w: &World) -> bool { inside(w, 0, 3090, 3099, 9753, 9757) }
+pub const OIL_ROOM: Area = Area::room("haunted::in_oil_room", &[(0, 3090, 3099, 9753, 9757)], &[(0, AT_OIL.1, AT_OIL.2)]);
+pub fn in_oil_room(w: &World) -> bool { OIL_ROOM.at(w) }
 /// behind the library bookcases: the basement ladder top (3092,3362) and the exit lever (flood fill of the web walking
 /// collision, tests/manor_pockets.rs: 36 tiles)
-pub fn in_secret_room(w: &World) -> bool { inside(w, 0, 3091, 3096, 3354, 3363) }
+pub const SECRET_ROOM: Area = Area::room("haunted::in_secret_room", &[(0, 3091, 3096, 3354, 3363)], &[(0, 3096, 3358)]);
+pub fn in_secret_room(w: &World) -> bool { SECRET_ROOM.at(w) }
 /// the lever-puzzle basement (R7 with the ladder, and the other rooms)
-pub fn in_basement(w: &World) -> bool { inside(w, 0, 3090, 3118, 9745, 9770) }
+pub const BASEMENT: Area = Area::region("haunted::in_basement", &[(0, 3090, 3118, 9745, 9770)], &[(0, 3116, 9754)],
+    "the lever puzzle's rooms (manor::ROOMS)");
+pub fn in_basement(w: &World) -> bool { BASEMENT.at(w) }
 
 /// Into the hidden room on foot: Search the library bookcase from its east side (`[oploc1,_manor_bookcase]`: from the
 /// west it does nothing; the secret door walks us to end_coord 3096,3358). Web walking has no transport for it, and

@@ -103,35 +103,72 @@ const AT_COWS: (u8, i32, i32) = (0, 2660, 3344); // north-east of East Ardougne
 pub const KEEP: &[u16] = &[COINS, DWELLBERRIES, GASMASK, PICTURE, BOOK, NOTE, CURE, WARRANT, KEY, CHOC_MILK, CHOC_DUST, CHOC_BAR,
     SNAPE, MILK, BUCKET_WATER, BUCKET, SPADE, ROPE, PESTLE];
 
-fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
-    w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
-}
+use super::boxes::Area;
+/// this quest's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&WOOD, &SEWER, &CELLAR, &CELL, &PLAGUE_HOUSE, &BRAVEK_ROOM, &REHNISONS, &WEST];
 /// McGrubor's Wood, inside its fence (the railing's outside tile 2661,3500 is a notch of the fence: not inside)
-pub fn in_wood(w: &World) -> bool { within(w, 0, 2628, 2672, 3466, 3505) && w.pos().is_some_and(|(x, z, _)| (x, z) != (2661, 3500)) }
+/// The wood's tiles inside its fence (quest::boxes `fit`, 2026-11-22: 829 tiles, as web walking searches from inside). The
+/// old box (x 2628..2672, z 3466..3505) took in the house pocket north-east of it (x 2652..2661 z 3489..3505, open to
+/// the north) and the strip outside its east fence (x 2669..2672 z 3466..3478), and cut off its rim (x 2624..2627, to
+/// x 2676, z 3506..3507)
+pub const WOOD: Area = Area::region("elena::in_wood", &[
+    (0, 2662, 2662, 3468, 3468), (0, 2641, 2645, 3469, 3469), (0, 2660, 2663, 3469, 3469),
+    (0, 2640, 2664, 3470, 3470), (0, 2639, 2665, 3471, 3471), (0, 2624, 2667, 3472, 3472),
+    (0, 2624, 2665, 3473, 3474), (0, 2624, 2667, 3475, 3475), (0, 2627, 2670, 3476, 3478),
+    (0, 2629, 2669, 3479, 3480), (0, 2628, 2669, 3481, 3482), (0, 2624, 2670, 3483, 3483),
+    (0, 2628, 2670, 3484, 3484), (0, 2628, 2671, 3485, 3485), (0, 2626, 2671, 3486, 3486),
+    (0, 2626, 2673, 3487, 3487), (0, 2627, 2676, 3488, 3488), (0, 2628, 2655, 3489, 3489),
+    (0, 2660, 2675, 3489, 3489), (0, 2629, 2654, 3490, 3490), (0, 2661, 2675, 3490, 3490),
+    (0, 2629, 2653, 3491, 3491), (0, 2664, 2675, 3491, 3491), (0, 2630, 2653, 3492, 3492),
+    (0, 2631, 2653, 3493, 3494), (0, 2666, 2675, 3492, 3494), (0, 2635, 2653, 3495, 3495),
+    (0, 2671, 2675, 3495, 3495), (0, 2634, 2653, 3496, 3496), (0, 2668, 2673, 3496, 3496),
+    (0, 2632, 2653, 3497, 3497), (0, 2662, 2672, 3497, 3497), (0, 2630, 2653, 3498, 3498),
+    (0, 2629, 2653, 3499, 3499), (0, 2662, 2671, 3498, 3499), (0, 2662, 2673, 3500, 3500),
+    (0, 2629, 2651, 3500, 3501), (0, 2662, 2671, 3501, 3501), (0, 2663, 2671, 3502, 3502),
+    (0, 2628, 2647, 3502, 3503), (0, 2666, 2675, 3503, 3503), (0, 2665, 2675, 3504, 3504),
+    (0, 2629, 2647, 3504, 3505), (0, 2665, 2674, 3505, 3505), (0, 2630, 2645, 3506, 3506),
+    (0, 2666, 2673, 3506, 3506), (0, 2638, 2645, 3507, 3507), (0, 2671, 2672, 3507, 3507),
+], &[(0, 2644, 3484)], "the wood and the huts inside its fence");
+pub fn in_wood(w: &World) -> bool { WOOD.at(w) }
 /// the Ardougne sewer under Edmond's garden (the dig lands at 2562,9737; the pipe is at 2530,9701)
-pub fn in_sewer(w: &World) -> bool { within(w, 0, 2510, 2575, 9690, 9750) }
+pub const SEWER: Area = Area::region("elena::in_sewer", &[(0, 2510, 2575, 9690, 9750)], &[(0, SEWER_LANDING.0, SEWER_LANDING.1), (0, PIPE_LANDING.0, PIPE_LANDING.1)],
+    "the sewer's passages, split by its gates and grills")
+    // x 2572..2575 z 9741..9750 is another passage, open to the east (quest::boxes, 2026-11-22)
+    .minus(&[(0, 2572, 2575, 9741, 9750)]);
+pub fn in_sewer(w: &World) -> bool { SEWER.at(w) }
 /// the plague house's cellar (the stairs land at 2537,9670); the cell beyond the gate is x >= 2540
-pub fn in_cellar(w: &World) -> bool { within(w, 0, 2528, 2546, 9662, 9680) }
-pub fn in_cell(w: &World) -> bool { in_cellar(w) && w.pos().is_some_and(|(x, _, _)| x >= 2540) }
+pub const CELLAR: Area = Area::region("elena::in_cellar", &[(0, 2528, 2546, 9662, 9680)], &[(0, 2537, 9670), (0, AT_ELENA.1, AT_ELENA.2)],
+    "the cellar and Elena's cell past its gate (in_cell)");
+pub fn in_cellar(w: &World) -> bool { CELLAR.at(w) }
+pub const CELL: Area = Area::room("elena::in_cell", &[(0, 2540, 2546, 9662, 9680)], &[(0, AT_ELENA.1, AT_ELENA.2)]);
+pub fn in_cell(w: &World) -> bool { CELL.at(w) }
 /// the plague house's ground floor (barrel 2534,3268, stairs 2536,3268; its door at 2533,3272)
-pub fn in_plague_house(w: &World) -> bool { within(w, 0, 2532, 2539, 3264, 3271) }
+/// (quest::boxes, 2026-11-22: the house is x 2532..2541 z 3268..3271 and 2540..2541,3272; the old box x 2532..2539 z 3264..
+/// took in the alley south of its wall, z 3266..3267, and missed its east end)
+pub const PLAGUE_HOUSE: Area = Area::room("elena::in_plague_house", &[(0, 2532, 2541, 3268, 3271), (0, 2540, 2541, 3272, 3272)], &[(0, 2533, 3271)]);
+pub fn in_plague_house(w: &World) -> bool { PLAGUE_HOUSE.at(w) }
 /// Bravek's office behind the clerk (its door at 2530,3314): x 2530..2539, z 3312..3316, its walkable tiles from the
 /// webwalk graph. The old box (z 3309..3319) took in the building south of it (2530,3311, door 2548 at 2526,3311):
 /// Rex Steel looped "op1 loc 2528 … timed out at 2530,3311" ("I can't reach that!") on biohazard (2026-11-21)
-pub fn in_bravek_room(w: &World) -> bool { within(w, 0, 2530, 2539, 3312, 3316) }
+pub const BRAVEK_ROOM: Area = Area::room("elena::in_bravek_room", &[(0, 2530, 2539, 3312, 3316)], &[(0, AT_BRAVEK.1, AT_BRAVEK.2)]);
+pub fn in_bravek_room(w: &World) -> bool { BRAVEK_ROOM.at(w) }
 /// the Rehnisons' timber house (both floors; its door at 2531,3328). The ground floor is its walkable tiles from the
 /// webwalk graph (reached from 2531,3329, not from the street): x 2530..2533 z 3329..3330 and x 2527..2533 z 3331..3333.
 /// The old box (x 2525..2535, z 3329..3336) took in the street east and west of it, where biohazard's rotten apples lie
 /// (2535,3333): Bo, Kit, Ned, Tam Steel planned the door from inside and failed "no path … to 0,2531,3329" (2026-11-22)
-pub fn in_rehnisons(w: &World) -> bool {
-    w.pos().is_some_and(|(x, z, l)| match l {
-        0 => ((2530..=2533).contains(&x) && (3329..=3330).contains(&z)) || ((2527..=2533).contains(&x) && (3331..=3333).contains(&z)),
-        1 => (2525..=2535).contains(&x) && (3329..=3336).contains(&z),
-        _ => false,
-    })
-}
+pub const REHNISONS: Area = Area::room("elena::in_rehnisons",
+    &[(0, 2530, 2533, 3329, 3330), (0, 2527, 2533, 3331, 3333), (1, 2525, 2535, 3329, 3336)],
+    &[(0, 2531, 3329), (0, AT_MARTHA.1, AT_MARTHA.2), (1, AT_MILLI.1, AT_MILLI.2)]);
+pub fn in_rehnisons(w: &World) -> bool { REHNISONS.at(w) }
 /// West Ardougne inside the wall (the city east of x 2557 is East Ardougne)
-pub fn in_west(w: &World) -> bool { within(w, 0, 2440, 2557, 3256, 3345) || within(w, 1, 2525, 2535, 3329, 3336) }
+/// Inside the wall only (quest::boxes, 2026-11-22): the old box (x 2440..2557, z 3256..3345) took in the fields outside
+/// the north-west wall (x <= 2461, z >= 3323), the south-west corner outside it (x <= 2460 z <= 3304, x <= 2508 z <= 3280)
+/// and the strip under the south wall (z <= 3265), where a Steel walking past was "in West Ardougne" and sent to the
+/// manhole from outside. The city reaches x 2435 at z 3307..3322.
+pub const WEST: Area = Area::region("elena::in_west",
+    &[(0, 2464, 2557, 3323, 3334), (0, 2430, 2557, 3307, 3322), (0, 2461, 2557, 3281, 3306), (0, 2511, 2557, 3266, 3280), (1, 2525, 2535, 3329, 3336)],
+    &[(0, WEST_LANDING.0, WEST_LANDING.1)], "the city inside its wall, every house in it");
+pub fn in_west(w: &World) -> bool { WEST.at(w) }
 /// anywhere the bot can only leave by the quest's own ways out (web walking has none of them)
 pub fn in_pocket(w: &World) -> bool { in_wood(w) || in_sewer(w) || in_cellar(w) || in_west(w) }
 
