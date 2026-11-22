@@ -67,6 +67,9 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
   is an Unwield" drops on the bank trip that follows, so Waterfall's Unwield and DepositAll alternated forever (Ula
   Steel, "bank: [DepositAll(1329)]" ×730; the alternation also beats the repeat guard). Key such guards to the state
   (`waterfall::gear_off`), not the last step.
+- **Supply swaps a quest weapon back:** a weapon off the ladder (Silverlight, Sheep Herder's prod 278) reads as
+  "unarmed", so supply re-wields the scimitar and the quest's `Wear` plans 13 times. Add the weapon to
+  `supply::QUEST_WEAPONS` (Ned Steel, sheepherder stage 4, 2026-11-21).
 
 ## 5. bank-missing: "the bank has no N" (51, 6%)
 Another quest's bank-first rule banked this quest's item (Prince Ali's key and disguise, Golrie's key), or it was
