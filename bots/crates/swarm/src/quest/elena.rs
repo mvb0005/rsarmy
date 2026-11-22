@@ -119,9 +119,16 @@ pub fn in_plague_house(w: &World) -> bool { within(w, 0, 2532, 2539, 3264, 3271)
 /// webwalk graph. The old box (z 3309..3319) took in the building south of it (2530,3311, door 2548 at 2526,3311):
 /// Rex Steel looped "op1 loc 2528 … timed out at 2530,3311" ("I can't reach that!") on biohazard (2026-11-21)
 pub fn in_bravek_room(w: &World) -> bool { within(w, 0, 2530, 2539, 3312, 3316) }
-/// the Rehnisons' timber house (both floors; its door at 2531,3328)
+/// the Rehnisons' timber house (both floors; its door at 2531,3328). The ground floor is its walkable tiles from the
+/// webwalk graph (reached from 2531,3329, not from the street): x 2530..2533 z 3329..3330 and x 2527..2533 z 3331..3333.
+/// The old box (x 2525..2535, z 3329..3336) took in the street east and west of it, where biohazard's rotten apples lie
+/// (2535,3333): Bo, Kit, Ned, Tam Steel planned the door from inside and failed "no path … to 0,2531,3329" (2026-11-22)
 pub fn in_rehnisons(w: &World) -> bool {
-    w.pos().is_some_and(|(x, z, l)| l <= 1 && (2525..=2535).contains(&x) && (3329..=3336).contains(&z))
+    w.pos().is_some_and(|(x, z, l)| match l {
+        0 => ((2530..=2533).contains(&x) && (3329..=3330).contains(&z)) || ((2527..=2533).contains(&x) && (3331..=3333).contains(&z)),
+        1 => (2525..=2535).contains(&x) && (3329..=3336).contains(&z),
+        _ => false,
+    })
 }
 /// West Ardougne inside the wall (the city east of x 2557 is East Ardougne)
 pub fn in_west(w: &World) -> bool { within(w, 0, 2440, 2557, 3256, 3345) || within(w, 1, 2525, 2535, 3329, 3336) }
@@ -411,6 +418,19 @@ mod tests {
         w.me.pos = Some((x, z, l));
         w.bank_seen = true;
         w
+    }
+
+    #[test]
+    fn rehnisons_house_is_only_its_rooms() {
+        // the street by the rotten apples (biohazard) is West Ardougne, not the house
+        for (x, z) in [(2535, 3333), (2534, 3333), (2526, 3329), (2529, 3330), (2530, 3334)] {
+            assert!(!in_rehnisons(&at(x, z, 0, &[])), "{x},{z}");
+            assert!(in_west(&at(x, z, 0, &[])));
+        }
+        for (x, z) in [(2531, 3329), (2530, 3330), (2531, 3333), (AT_MARTHA.1, AT_MARTHA.2), (2527, 3331)] {
+            assert!(in_rehnisons(&at(x, z, 0, &[])), "{x},{z}");
+        }
+        assert!(in_rehnisons(&at(AT_MILLI.1, AT_MILLI.2, 1, &[])));
     }
 
     #[test]

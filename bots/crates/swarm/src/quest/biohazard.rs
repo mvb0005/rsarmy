@@ -385,6 +385,13 @@ mod tests {
         assert!(matches!(step(6, &west(&[])), Do::Take { obj: APPLES, .. }));
         assert!(matches!(step(6, &west(&[(APPLES, 1)])), Do::OpLocLand { loc: FENCE, land: (2542, 3331), .. }));
         assert!(matches!(step(6, &at(2542, 3331, 0, &[(APPLES, 1)])), Do::UseOnLocAt { loc: CAULDRON, .. }));
+        // the apples' street tile (2535,3333) is outside the Rehnisons' house: never their door from inside
+        for st in [6, 7, 8] {
+            for inv in [&[][..], &[(APPLES, 1)][..]] {
+                let d = step(st, &at(2535, 3333, 0, inv));
+                assert!(!matches!(d, Do::OpLocLand { loc: super::super::elena::REHNISON_DOOR, .. }), "stage {st}: {d:?}");
+            }
+        }
         // stage 7: out of the yard, the gown from the nurse, worn, into the HQ
         assert!(matches!(step(7, &at(2542, 3331, 0, &[])), Do::OpLocLand { loc: FENCE, land: (2541, 3331), .. }));
         assert!(matches!(step(7, &west(&[])), Do::OpLocOnce { loc: NURSE_CUPBOARD_SHUT, .. }));
