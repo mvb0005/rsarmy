@@ -83,6 +83,15 @@ cutover() {
 }
 
 deploy() {
+  # one deploy at a time on this host (2026-11-22: during a freeze/crash loop, three agents deployed to swarm-0 within
+  # minutes and every deploy logged the pod's 259 bots in fresh). Waits up to 10 min for the other deploy to finish.
+  local lockf="${XDG_RUNTIME_DIR:-/tmp}/rsarmy-swarm-deploy.lock"
+  exec 9>"$lockf"
+  if ! flock -n 9; then
+    echo "another swarm deploy is running (lock $lockf held by: $(cat "$lockf.who" 2>/dev/null)); waiting up to 10 min…"
+    flock -w 600 9 || { echo "gave up waiting for the deploy lock" >&2; return 1; }
+  fi
+  echo "$$ $(date -u +%T) ${STS:-?} ${1:-main}" > "$lockf.who"
   # without logouts: patch the running pod's rcarmy image; the kubelet restarts only that container, the old rcarmy
   # hands its sockets to the keeper on SIGTERM, the new one takes them back and resumes (keeper.rs). The server logs a
   # player out after 100 ticks (~60-70 s) with no bytes from it, so the whole gap must stay well under that: rcarmy
