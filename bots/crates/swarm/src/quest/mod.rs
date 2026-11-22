@@ -288,6 +288,9 @@ pub enum Do {
     Light { log: u16, field: (i32, i32, i32, i32) },
     // added for quest::train: pickpocket the nearest man or woman at Lumbridge (fleet::earn_fare, the Thieves' loop)
     Pickpocket,
+    // added for quest::train: one log from train::trees(), one Steel a tree (task::gather's loop and claims:
+    // train::chop_actions; role::train_step passes the bot's name and its gather state)
+    Chop,
     Done,
 }
 
@@ -992,6 +995,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             v.push(Action::UseOnHeld { obj: crate::fleet::TINDERBOX, onto: log, timeout: 15, until: Cond::Any(first) });
             v.push(Action::Wait { until: Cond::Any(lit()), timeout: 45 });
             Plan::Act(v)
+        }
+        // (role::train_step runs it with the bot's own gather state; here, e.g. questbot, an unnamed one)
+        Do::Chop => {
+            let v = train::chop_actions("", w, &mut Default::default());
+            if v.is_empty() { Plan::Wait } else { Plan::Act(v) }
         }
         Do::Pickpocket => match crate::fleet::earn_fare(w, rt) {
             Some(v) => Plan::Act(v),
