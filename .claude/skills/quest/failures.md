@@ -108,12 +108,17 @@ Leela's key, a new pebble from Golrie) rather than fail.
 - An interface left open blocks the next one: re-reading the journal blocked the reward; Wield/Unwield close
   interfaces first. Never close a trade window.
 - The chat closing once isn't the end: Traiborn's bone loop needs `Do::TalkUntil`.
+- A started quest that reads stage 0 (the npc shows its in-progress menu to the start choices): gen-guides files the
+  journal's shared started-header under stage 0, and an inventory-dependent branch can hide every other line (Jungle
+  Potion at progress 2 holding the unidentified snake weed). Infer the stage from the held item (2026-11-22).
 
 ## 7. survival and combat (deaths: White Wolf Mountain 34, Delrith 22, ice dungeon 7)
 Tick-eat whenever carrying food; count attackers within 10 tiles (wizards cast from range); flee once, at half hp
 with 2 food; no fight below 2× the target's max hit (`survive::gate`); give a dangerous stage enough food
 (`survive::need`). Target contention: `exec::attack_target` (attacker first, then nearest unfought), and fight back
 the attacker on "I'm already under attack!". A fresh 10-hp account isn't a Steel: test with Steel stats.
+Poison kills after the fight, wherever the Steel stops next (Jungle Potion's vine tribesmen, severity 55: ~330 hp over
+16 min; six deaths beside Trufitus, 2026-11-22): carry an antipoison and drink it on "You have been poisoned!".
 
 ## 8. random events
 The mime, strange box and strange plant interrupt questbot runs (only rcarmy handles events). Don't read a questbot
