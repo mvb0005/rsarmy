@@ -118,6 +118,8 @@ struct Bot {
     train_xp: u32,
     /// the training chop's gather loop state (task::gather, train::chop_actions): its claimed tree among the Steels
     gather: crate::task::gather::State,
+    /// training-tree chop timeouts since the last counted one (chop_quiet: 1 in CHOP_QUIET counts)
+    chop_quiet: u32,
     /// the placeholder left in BOTS while `plan` runs with this bot's state taken out: the quest (ORDER id) it was on,
     /// so the other Steels' cap counts still see it
     planning: Option<&'static str>,
@@ -216,6 +218,20 @@ fn train_progress(b: &mut Bot, w: &World) {
 pub fn training(name: &str) -> Option<String> {
     if let Some(n) = bar_ask(name) { return Some(format!("collecting {n} iron bars at the bar desk")); }
     lock_bots().get(name).and_then(|b| b.train.as_ref()).map(|t| t.1.clone())
+}
+
+/// A training chop timed out on a training tree (train::chop_timed_out): a missed bronze-axe roll or a tree felled
+/// under someone else, expected, so rcarmy logs no FAIL and counts it nowhere, except 1 in CHOP_QUIET (as fleet.rs
+/// does its loc timeouts) so a chop that never lands still ends in the relog / training stop. Before, every one
+/// counted: Fen Steel relogged on 6 in a row, then stopped Firemaking on 6 more (2026-11-22). true: skip it.
+pub const CHOP_QUIET: u32 = 5;
+pub fn chop_quiet(name: &str, f: &crate::exec::Fail) -> bool {
+    let mut bots = lock_bots();
+    let Some(b) = bots.get_mut(name) else { return false };
+    if b.run.is_some() || b.train.is_none() || !super::train::chop_timed_out(f) { return false; }
+    b.chop_quiet += 1;
+    if b.chop_quiet >= CHOP_QUIET { b.chop_quiet = 0; return false; }
+    true
 }
 
 /// food a sturdy Steel fetches before retrying a trip that failed "no path" with the fare in hand
@@ -900,6 +916,25 @@ mod tests {
         w.stats.insert(super::super::train::STAT_WOODCUTTING, (250, 1));
         super::train_progress(&mut b, &w);
         assert_eq!(b.train_fails, 0, "a log (25 xp) is progress");
+    }
+
+    #[test]
+    fn a_training_chop_timeout_counts_one_in_five() {
+        let name = "Test Chop Steel";
+        let mut b = super::Bot::default();
+        b.train = Some((super::Run::new(&super::super::QUESTS[0]), "training Woodcutting".into()));
+        super::lock_bots().insert(name.into(), b);
+        let w = World::default();
+        let v = super::super::train::chop_actions(name, &w, &mut Default::default());
+        let (id, x, z) = super::super::train::trees()[0];
+        let op = crate::exec::Action::OpLoc { op: 1, id, x, z, until: crate::exec::Cond::InvFull, timeout: 30, resend: 5 };
+        let f = crate::exec::Fail::new(format!("op1 loc {id} at {x},{z}: timed out"), Some(op));
+        let quiet: Vec<bool> = (0..super::CHOP_QUIET).map(|_| super::chop_quiet(name, &f)).collect();
+        assert_eq!(quiet, vec![true, true, true, true, false], "{v:?}");
+        // on a quest (not training) every timeout counts
+        super::lock_bots().get_mut(name).unwrap().run = Some(super::Run::new(&super::super::QUESTS[0]));
+        assert!(!super::chop_quiet(name, &f));
+        super::lock_bots().remove(name);
     }
 
     #[test]

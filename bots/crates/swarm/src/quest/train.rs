@@ -151,7 +151,7 @@ const LUMBRIDGE_TINDERBOX_SLOT: usize = 4;
 /// normal trees (loc 1278) near the fire field west of Lumbridge castle, from the generated fleet-sites.json
 /// trees_normal (gen-fleet-sites.py: only trees clear of hostile spawns that webwalk reaches), near Bob and the general
 /// store. Replaced the hand list (2026-11-22): it kept 3183,3238 after the site filter dropped it (a hostile spawn
-/// nearby), and its three x=3200 trees timed out (Ora, Ula, Zed Steel). Every tree falls after one log (120-200 ticks:
+/// nearby). 3200,3255 is in the generated list: its timeouts were the bronze axe's misses (CHOP_SECS), not the tree. Every tree falls after one log (120-200 ticks:
 /// woodcut.rs2 get_logs), so take every one within TREE_R, of every normal-tree id (the 1276s too: task::gather ops
 /// each loc by its own id; OpLocAny took one id only). The farthest (3217,3231 / 3217,3269) cost a ~70-tick trip.
 const TREE_AT: (i32, i32) = (3192, 3248);
@@ -189,8 +189,20 @@ pub fn chop_actions(who: &str, w: &World, st: &mut crate::task::gather::State) -
     let v = crate::task::gather::step(&g, who, w, st, &mut CLAIMS.lock().unwrap_or_else(|e| e.into_inner()));
     match v.first() {
         Some(crate::exec::Action::OpLoc { id, x, z, .. }) if w.loc_changed(*x, *z).is_some_and(|c| c != *id) => vec![],
-        _ => v,
+        // a bronze axe at level 1 rolls 64..200/256 (trees.dbrow successchance), ~25% every 4 ticks: gather's 15 s (with
+        // the walk in it) left ~5 rolls, a log missed 1 time in 4, every one a "FAIL op1 loc … timed out" (Fen, Kit,
+        // Mae, Ned Steel, 2026-11-22). CHOP_SECS gives ~12 rolls (3% miss)
+        _ => v.into_iter().map(|a| match a {
+            crate::exec::Action::OpLoc { op, id, x, z, until, resend, .. } => crate::exec::Action::OpLoc { op, id, x, z, until, timeout: CHOP_SECS, resend },
+            a => a,
+        }).collect(),
     }
+}
+pub const CHOP_SECS: u64 = 30;
+/// a training chop timed out on one of the training trees: expected (a missed roll, the tree felled under someone
+/// else), not a failure (rcarmy and role::failed skip it, as fleet.rs does its own loc timeouts)
+pub fn chop_timed_out(f: &crate::exec::Fail) -> bool {
+    f.kind == crate::exec::FailKind::Timeout && f.loc().is_some_and(|l| trees().contains(&l))
 }
 /// the open field between the trees and the castle (x0, z0, x1, z1) where the logs are lit: quest::Do::Light picks a
 /// free tile in it (standable, no interactive loc on it, no fire burning there)
@@ -442,6 +454,19 @@ mod tests {
         let v = chop_actions("TestA Steel", &w, &mut a);
         assert!(op_at(&v).is_none_or(|k| (k.1, k.2) != (sx, sz)), "op'd the stump: {v:?}");
         let _ = id;
+    }
+
+    #[test]
+    fn a_chop_waits_out_a_bronze_axe_and_its_timeout_is_no_failure() {
+        let w = at(3190, 3250);
+        let v = chop_actions("TestC Steel", &w, &mut crate::task::gather::State::default());
+        let Some(crate::exec::Action::OpLoc { id, x, z, timeout, .. }) = v.first().cloned() else { panic!("no chop: {v:?}") };
+        assert_eq!(timeout, CHOP_SECS);
+        let f = crate::exec::Fail::new(format!("op1 loc {id} at {x},{z}: timed out at None"), v.first().cloned());
+        assert!(chop_timed_out(&f));
+        let door = crate::exec::Action::OpLoc { op: 1, id: 1530, x: 3190, z: 3250, until: crate::exec::Cond::InvFull, timeout: 15, resend: 5 };
+        assert!(!chop_timed_out(&crate::exec::Fail::new("op1 loc 1530 at 3190,3250: timed out".into(), Some(door))), "a quest loc's timeout counts");
+        assert!(!chop_timed_out(&crate::exec::Fail::new(format!("op1 loc {id} at {x},{z}: I can't reach that"), v.first().cloned())));
     }
 
     #[test]

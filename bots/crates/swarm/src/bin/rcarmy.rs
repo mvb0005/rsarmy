@@ -519,6 +519,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // and a hunt that timed out without its drop (op2 … timed out): imp beads are 5/128 a kill each, ~53 kills
                     // for all four, so a hunter making kills would hit 6 "failures" long before its beads (2026-11-18)
                     Status::Failed(why) if questing && (why == "wait timed out" || (why.starts_with("op2 npc") && why.contains("timed out"))) => {}
+                    // a training chop's timeout on a training tree: a missed roll, expected (quest::role::chop_quiet; 1 in 5
+                    // still counts below). Fen Steel relogged on 6 in a row (2026-11-22)
+                    Status::Failed(why) if questing && swarm::quest::role::chop_quiet(name, &why) => {}
                     Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }

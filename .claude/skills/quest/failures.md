@@ -113,6 +113,11 @@ The engine's reach rules are stricter than "within 1 tile":
   ("FAIL op1 loc 1278 … timed out" from a tile beside the tree, 8 Steels, 2026-11-22). Training trees now go through
   `task::gather` with claims (`train::chop_actions`). The "I can't reach that!" lines next to them came from the
   combat filler after "training stopped", not from the trees.
+- **A skilling roll counted as a failure:** with claims the chops still timed out from the adjacent tile, because a
+  bronze axe at level 1 hits ~25% a roll (trees.dbrow 64,200) and gather's 15 s left ~5 rolls. Each counted toward the
+  relog and `train_fails` (Fen Steel relogged, then stopped Firemaking, 2026-11-22). Training chops now get
+  `train::CHOP_SECS` (30 s), and a training-tree timeout counts 1 in 5 (`role::chop_quiet`, as fleet.rs does).
+  A skilling timeout is never a FAIL: match the fleet's quiet counting.
 - **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
   coffin open. The world model tracks loc changes: target the current id.
 
