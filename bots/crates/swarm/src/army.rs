@@ -845,6 +845,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                     Region::Surface if w.inv.count(COINS) == 0 && w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, COINS].contains(o)) => {
                         let mut v = vec![];
                         if w.dist(3210, 3246) > 10 {
+                            if let Some(t) = travel_to(w, (3210, 3246), 3, "the general store") { return t; }
                             if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_general_store".into())); }
                             else { if !on_route(rt, "tower_to_general_store", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_general_store".into())); }
                         }
@@ -855,6 +856,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                     Region::Surface if w.inv.count(COINS) == 0 => {
                         let mut v = vec![];
                         if w.dist(3092, 3243) > 6 {
+                            if let Some(t) = travel_to(w, (3093, 3243), 2, "Draynor bank") { return t; }
                             if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_draynor_bank".into())); }
                             else { if !on_route(rt, "tower_to_draynor_bank", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_draynor_bank".into())); }
                         }
@@ -864,6 +866,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                     Region::Surface => {
                         let mut v = vec![];
                         if w.dist(3231, 3204) > 10 {
+                            // webwalk first: its danger layer knows the Draynor jail guard (npc 917, aggressive, level 26).
+                            // The fixed routes (draynor_bank_to_bob passes 3127,3251, spawn_to_draynor_bank 3134,3254)
+                            // cut through his wander box: Fen Beryl and Nia Fluorite (10 hp) died there 15 min apart,
+                            // 2026-11-22. The routes stay as the fallback while the service is unreachable.
+                            if let Some(t) = travel_to(w, (3231, 3204), 2, "Bob's Axes") { return t; }
                             if on_route(rt, "draynor_bank_to_bob", w, 25) { v.push(Action::Route("draynor_bank_to_bob".into())); }
                             else if w.dist(3210, 3246) <= 25 { v.push(Action::Route("general_store_to_bob".into())); }
                             // anywhere else (e.g. Varrock, ~200 tiles: past the server's 104-tile pathfinding): tower → store → Bob
