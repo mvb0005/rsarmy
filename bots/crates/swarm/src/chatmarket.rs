@@ -19,7 +19,9 @@ pub fn item_id(name: &str) -> Option<u16> { ITEMS.iter().find(|(n, _)| n.eq_igno
 pub fn item_name(obj: u16) -> Option<&'static str> { ITEMS.iter().find(|(_, o)| *o == obj).map(|(n, _)| *n) }
 
 /// the asker must be this close to the desk spot to be heard and served
-pub const EARSHOT: i32 = 10;
+pub const EARSHOT: i32 = 8;
+/// the owner hears public chat this far (PLAYER_INFO's view is 15 tiles)
+const HEARING: i32 = 14;
 pub const ASK_EVERY: Duration = Duration::from_secs(30);
 pub const ASK_WAIT: Duration = Duration::from_secs(120);
 const SERVED_QUIET: Duration = Duration::from_secs(30);
@@ -69,6 +71,8 @@ pub fn clear(name: &str) { ASKS.lock().unwrap().remove(name); }
 /// in-process partner flow (desk::partner_tick) should run: the owner answered us, or chat gave up (the fallback).
 pub fn asker_tick(name: &str, owner: &str, spot: (i32, i32), obj: u16, n: u32, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) -> bool {
     let Some(item) = item_name(obj) else { return true };
+    // earshot is the owner's: it stands off the spot (Hal Forger 13 tiles from the treasury's centre), and only hears what is in its view
+    let spot = sh.lock().unwrap().live.get(owner).and_then(|l| l.pos).map(|(x, z, _)| (x, z)).unwrap_or(spot);
     let mut a = ASKS.lock().unwrap();
     let st = a.entry(name.to_string()).or_insert_with(|| Ask { since: Instant::now(), first: w.frames, last: None, answered: false, fell: false, walked: None });
     if st.answered || st.fell { return true; }
@@ -135,7 +139,7 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
             }
             continue;
         };
-        let near = s.live.get(&m.name).and_then(|l| l.pos).is_some_and(|(x, z, lv)| lv == spec.level && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= EARSHOT);
+        let near = s.live.get(&m.name).and_then(|l| l.pos).is_some_and(|(x, z, lv)| lv == spec.level && w.dist(x, z) <= HEARING);
         if !near { continue; }
         // first speaker wins: someone already answered this asker (in this batch or before it), or we did lately
         let said = |t: &str| matches!(parse(t), Some(Msg::Trade { who }) if norm_name(&who) == *speaker);
