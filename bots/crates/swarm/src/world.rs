@@ -362,6 +362,8 @@ impl World {
         let frames = self.frames;
         if let Some(p) = self.poison.as_mut() { p.on_drop(frames, (old - lvl) as u32); }
     }
+    /// the bank was seen and holds none of `obj` (what a Bank withdraw's FailKind::BankLacks learned; planners take their buy / earn path)
+    pub fn bank_lacks(&self, obj: u16) -> bool { self.bank_seen && self.bank.count(obj) == 0 }
     /// %poison now as tracked (0: not poisoned, or run out)
     pub fn poison_sev(&self) -> u32 { self.poison.map_or(0, |p| p.sev_at(self.frames)) }
     /// poison damage still to come (World::poison, from the hits seen). Poison takes hp to 0 and kills (`applyDamage`
