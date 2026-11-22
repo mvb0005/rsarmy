@@ -1805,7 +1805,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // the 15-tile work radius) blocked every route out of it, and the fishers couldn't reach the fish desk.
             let travelling = { let l = exec.label(); l.starts_with("walk ") && !l.starts_with("walk near") };
             if let (Some(p), false, true) = (w.pos(), at_work, travelling) { crate::nav::death_at(p.0, p.1); }
-            s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?})", w.pos(), m.job, m.site));
+            s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?}; doing {}; last flee {}; hp {:?})", w.pos(), m.job, m.site, exec.label(), ev.flee_note(), w.stats.get(&3)));
         }
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)

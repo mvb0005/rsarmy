@@ -136,6 +136,8 @@ const WEARPOS_RHAND: usize = 3;
 impl EventCtl {
     /// `f` is our own flee walk timing out short of its tile (a wall, a river): the danger is behind us, so it is not a
     /// failure to count toward a relog or report as "reach" (Kit Weaver, Lumbridge thieves, 2026-11-21)
+    /// seconds since our last flee walk was ordered, and its target (death instrumentation)
+    pub fn flee_note(&self) -> String { self.flee_to.map(|(x, z, t)| format!("{}s ago to {x},{z}", t.elapsed().as_secs())).unwrap_or_else(|| "none".into()) }
     pub fn flee_ended_short(&self, f: &crate::exec::Fail) -> bool {
         matches!((&f.action, self.flee_to), (Some(Action::WalkNear(x, z, _)), Some((tx, tz, t))) if *x == tx && *z == tz && t.elapsed() < Duration::from_secs(90))
     }
