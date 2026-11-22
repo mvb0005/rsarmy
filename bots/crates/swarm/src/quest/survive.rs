@@ -116,6 +116,9 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // supply trip (its door is one-way, prince::in_cell).
         ("prince", 3) => Some(Need { food: 6, safe: (0, 3092, 3245), pocket: |_| false }),
         ("prince", 5) => Some(Need { food: 6, safe: (0, 3092, 3245), pocket: super::prince::in_cell }),
+        // Witch's House: the shapeshifter's four forms back to back in the shed (levels 19-53, max hits 2-5, 144 hp in all).
+        // Food from stage 1 on, bought before the house (no supply trips from behind its locked doors).
+        ("ball", 1..=3) => Some(Need { food: 14, safe: (0, super::ball::AT_BOY.1, super::ball::AT_BOY.2), pocket: super::ball::in_property }),
         _ => None,
     }
 }
