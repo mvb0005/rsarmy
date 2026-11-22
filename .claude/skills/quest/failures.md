@@ -21,6 +21,12 @@ Usually not web walking's fault. Find which of these it is before touching the g
   count the retry after fetching coins. Without coins anywhere the bot sits on Travel: report it, don't wait.
 - **Off the surface:** relogged mid-voyage on a ship deck, upstairs, or in a dungeon. Recovery knows the gangplanks
   (`recovery::DECK_PLANKS`, 2026-11-19); add other ways down there, not in the quest.
+- **An auto quest's fallback candidate:** `quest::auto` skips a step planned `TRIES` times and takes the next
+  transition, which may be a doomed one (Hazeel Cult's Alomone, "open" from every progress value, in the raft-only
+  hideout). The count was fleet-wide until 2026-11-21 (20 Steels' first Ceril talks used it up); it is per bot now,
+  and a target only an override can reach is filtered out of the graph's candidates in `auto::step`.
+- **A relog before the budget:** rcarmy relogs after 6 executor failures in a row, the role gives up after
+  `MAX_FAILS` = 6 counted one plan later: a questing "no path" no longer counts toward the relog (2026-11-21).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 
