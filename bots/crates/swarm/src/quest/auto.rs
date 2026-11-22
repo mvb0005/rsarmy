@@ -149,7 +149,7 @@ fn recipe_wool(n: u32, w: &World) -> Option<Do> {
 pub type Override = fn(&str, usize, &World) -> Option<Do>;
 const OVERRIDES: &[(&str, Override)] = &[("cog", override_cog), ("hazeelcult", override_hazeel), ("junglepotion", override_jungle)];
 /// items an override needs kept (not banked by the bank-first rule)
-const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929]), ("hazeelcult", &[hazeel::ARMOUR])];
+const OVERRIDE_KEEP: &[(&str, &[u16])] = &[("cog", &[1925, 1929]), ("hazeelcult", &[hazeel::ARMOUR]), ("junglepotion", &jungle::ANTIPOISON)];
 
 /// Hazeel Cult, the good side (Clivet refused: the graph's shortest choice). Journal stages (quests.json, gen-guides'
 /// side split): 0 Ceril, 1 Clivet, 2 Clivet again, 3..=6 the evil side (never taken), 7 = progress 4 good ("he jumped
@@ -259,14 +259,38 @@ pub mod hazeel {
 /// nor out is in web walking: `[oploc2,pothole_cave_entrance]` (a "Would you like to enter the caves?" choice, then
 /// p_telejump into the cave) and `[oploc1,jp_caverocksout]` (a mesbox, then p_telejump out). Inside, the graph's own
 /// step picks the herb (oploc2 on rogues_purse_cave_full; the cave walks fine).
+///
+/// Poison (2026-11-22: Ula, Ada, Zed, Tam, Lux, Ned Steel died beside Trufitus): the tribesmen by the snake vine
+/// (m43_47 spawns 2771,3014 and 2773,3017; tribesman `poison_severity=55`, poison.rs2: (sev + 4) / 5 damage every 30
+/// ticks, ~330 hp in all) poison a Steel picking the snake weed, and the poison kills it at the next stop. Drink an
+/// antipoison when poisoned (`%poison = min(%poison, -5)`: cured, ~90 s immune), and carry one from Jiminua's Jungle
+/// Store in the village (karamja.inv `junglestore` stock14) for every herb stage.
+///
+/// Stage 0 holding the unidentified snake weed is progress 2 (`^junglepotion_found_snake_weed`): with that herb held the
+/// journal shows only the shared header ("I spoke to Trufitus ...", `else if (inv_total(inv, unidentified_snake_weed) = 0)`
+/// hides the rest), which quests.json lists under stage 0, so the Steels talked to Trufitus with the start choices and
+/// got his "Of course!" menu (6 dialogue STUCKs, 2026-11-22). Identify it: the journal then reads stage 2.
 fn override_jungle(_id: &str, stage: usize, w: &World) -> Option<Do> {
     use jungle::*;
+    if poisoned(w) {
+        if let Some(&o) = ANTIPOISON.iter().find(|o| w.has(**o)) {
+            return Some(Do::OpHeld { obj: o, at: None, r: 0, done: Done::Msg(DRANK) });
+        }
+    }
+    if stage == 0 && w.has(UNID_SNAKE) {
+        return Some(Do::OpHeld { obj: UNID_SNAKE, at: None, r: 0, done: Done::Has(SNAKE) });
+    }
     let purse = w.has(UNID_PURSE) || w.has(PURSE);
     if in_cave(w) {
         // stage 9 = ^junglepotion_get_rogues_purse, 10 = found (and lost since: the wall gives another from 9 up): pick
         // it here; anything else (picked, or relogged in here): out
         if matches!(stage, 9 | 10) && !purse { return None; }
         return Some(Do::OpLocChoose { loc: ROCKS_OUT.0, op: 1, x: ROCKS_OUT.1, z: ROCKS_OUT.2, at: ROCKS_OUT_AT, choices: &[], land: OUT_LAND });
+    }
+    // the herb stages: an antipoison from the village store first, when the coins are there (no treasury trip for it)
+    let coins = w.inv.count(crate::ids::COINS) + w.bank.count(crate::ids::COINS);
+    if (1..=10).contains(&stage) && !ANTIPOISON.iter().any(|o| w.has(*o)) && coins >= ANTIPOISON_PRICE {
+        return Some(Do::Buy { npc: JIMINUA, at: AT_JIMINUA, obj: ANTIPOISON[0], slot: ANTIPOISON_SLOT });
     }
     if matches!(stage, 9 | 10) && !purse {
         return Some(Do::OpLocChoose { loc: POTHOLE.0, op: 2, x: POTHOLE.1, z: POTHOLE.2, at: POTHOLE_AT, choices: &["Yes, I'll enter the cave."], land: CAVE_LAND });
@@ -285,6 +309,21 @@ pub mod jungle {
     pub const OUT_LAND: (i32, i32) = (2823, 3120); // p_telejump(0_44_48_7_48)
     pub const UNID_PURSE: u16 = 1533; // unidentified_rogues_purse
     pub const PURSE: u16 = 1534; // rogues_purse
+    pub const UNID_SNAKE: u16 = 1525; // unidentified_snake_weed
+    pub const SNAKE: u16 = 1526; // snake_weed
+    /// 3doseantipoison, 2doseantipoison, 1doseantipoison, 4doseantipoison (pack/obj.pack); bought as 3 doses
+    pub const ANTIPOISON: [u16; 4] = [175, 177, 179, 2446];
+    /// Jiminua (560, m43_48 15,50, indoors), shop_keeper of `junglestore`; antipoison is stock14 → slot 13
+    pub const JIMINUA: u16 = 560;
+    pub const AT_JIMINUA: (u8, i32, i32) = (0, 2767, 3122);
+    pub const ANTIPOISON_SLOT: usize = 13;
+    /// cost 288 × the store's shop_sell_multiplier 1500 / 1000 (karamja.npc), rounded up
+    pub const ANTIPOISON_PRICE: u32 = 440;
+    /// consume_messages.dbrow antipoison_potion_consume_messages
+    pub const DRANK: &str = "You drink some of your antipoison potion";
+    /// "You have been poisoned!" seen and not cured since (a drink or a death clears `World::poisoned_at`). Poison at
+    /// severity 55 lasts 55 × 30 ticks (~16 min) and prints nothing when it wears off, so 20 min bounds it.
+    pub fn poisoned(w: &World) -> bool { w.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 1200) }
     pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2816..2880).contains(&x) && (9472..9536).contains(&z)) }
     /// a Steel left in the cave (another quest's turn, a relog): climb the rocks out
     pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
@@ -645,6 +684,17 @@ mod tests {
             Do::OpLocOnce { loc: 2583, op: 2, .. } | Do::OpLocAny { loc: 2583, op: 2, .. } => {}
             d => panic!("{d:?}"),
         }
+        // progress 2 with the unidentified herb held reads as stage 0 (the journal shows only the shared header): identify
+        assert_eq!((q.step)(0, &village(&[(UNID_SNAKE, 1)])), Do::OpHeld { obj: UNID_SNAKE, at: None, r: 0, done: Done::Has(SNAKE) });
+        // a herb stage with the coins and no antipoison: one from Jiminua first; with one held, the herb
+        assert_eq!((q.step)(1, &village(&[(crate::ids::COINS, 1000)])), Do::Buy { npc: JIMINUA, at: AT_JIMINUA, obj: 175, slot: 13 });
+        assert!(matches!((q.step)(1, &village(&[(crate::ids::COINS, 1000), (177, 1)])), Do::OpLocOnce { loc: 2575, .. }));
+        // poisoned (the vine's tribesmen): drink whatever dose is held, before anything else
+        let mut p = village(&[(UNID_SNAKE, 1), (177, 1)]);
+        p.poisoned_at = Some(std::time::Instant::now());
+        assert_eq!((q.step)(0, &p), Do::OpHeld { obj: 177, at: None, r: 0, done: Done::Msg(DRANK) });
+        // the antipoison is kept from the bank-first rule
+        assert!(super::keep("junglepotion").contains(&175));
         // a Steel left in the cave on another quest climbs out
         assert!(escape_actions(&at(2840, 9500, 0, &[])).is_some());
         assert!(escape_actions(&village(&[])).is_none());

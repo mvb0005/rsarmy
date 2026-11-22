@@ -590,6 +590,7 @@ pub fn shop_price(obj: u16) -> u32 {
         1101 => 210,                        // iron chainbody (Wayne)
         431 => 30,                          // karamja rum (Zambo)
         554..=566 => 4,                     // elemental runes (Betty)
+        175 => 333,                         // antipoison(3) (Jiminua: 288 × 1.5)
         _ => 0,
     };
     cost * 13 / 10 + 1

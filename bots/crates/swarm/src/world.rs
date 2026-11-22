@@ -163,7 +163,7 @@ impl World {
                 if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
                 if m == "After some tinkering you manage to fix it." || m == "You've already fixed this part of the cannon." { self.mcannon_parts += 1; }
                 if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
-                if m.contains("poison has worn off") || m.contains("dead") { self.poisoned_at = None; }
+                if m.contains("poison has worn off") || m.contains("dead") || m.contains("You drink some of your antipoison") { self.poisoned_at = None; }
                 self.messages.push(m);
             }
             prot::server::TUT_OPEN => { self.tutorial = true; }
