@@ -96,6 +96,11 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
     reach" though it's reachable from the other (wc_varrock_2's x 3214 trees). It needs an `_approach` entry. Draynor
     Manor's dead forest walls in trees (wc_draynor_manor 11/30, wc_draynor_manor_2 17/30 from its arrival side).
 
+- Poison food (2026-11-22): poison kills (no 1-hp floor), so every Woodcutter/Digger/Fisher keeps `GATHER_FOOD` = 2 food
+  (`KEEP`), taken once from the shrimps the cooks drop in the Rimmington room (`fleet::food_trip`, ≤24 trips at once,
+  the fish desk's fishers free). `state` → `fleet.gather_food` (`fed` / `online`, `trips`). The poison itself is tracked
+  from its hits (`world::Poison`: any severity, the first hit's damage gives it). Smiths and the western hub carry none.
+
 ## Fletching and the wood pod (2026-11-20)
 - The woodcutters run in pod **`swarm-wood`** (group `wood`, control `fleet.mode: "wood"`; swarm runs `"nowood"`):
   `SWARM=swarm-wood scripts/swarm.sh logs|state|ctl|deploy`. Created by `scripts/swarm.sh split wood`.

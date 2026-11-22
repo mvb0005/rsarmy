@@ -582,24 +582,25 @@ mod tests {
     /// poison.rs2 → 15 damage over 180 s and it kills (no 1-hp floor): the peril rule and what each holder consumes
     #[test]
     fn poison_peril_and_cure() {
-        use std::time::{Duration, Instant};
-        assert_eq!(crate::world::poison_left_after(0), 15);
-        assert_eq!(crate::world::poison_left_after(17), 15, "the first hit lands 30 ticks in");
-        assert_eq!(crate::world::poison_left_after(18 * 5), 5);
-        assert_eq!(crate::world::poison_left_after(180), 0);
+        use crate::world::{poison_due, Poison};
+        assert_eq!(poison_due(10), 15);
+        assert_eq!(poison_due(5), 5);
+        assert_eq!(poison_due(55), 330, "a tribesman's");
+        assert_eq!(poison_due(0), 0);
         let at = |hp: u8, secs: u64, held: &[u16]| {
             let mut w = World::default();
             w.inv.slots = vec![None; 28];
             for (i, o) in held.iter().enumerate() { w.inv.slots[i] = Some((*o, 1)); }
             w.stats.insert(3, (1154, hp)); // base 10
-            w.poisoned_at = Instant::now().checked_sub(Duration::from_secs(secs));
+            w.poison = Some(Poison { sev: crate::world::POISON_PRIOR, at: 0, hits: 0 });
+            w.frames = secs * 10 / 6;
             w
         };
         // a full 10-hp bot freshly poisoned is in peril (15 due): poison alone kills it, so it must eat or cure
         assert!(poison_peril(&at(10, 0, &[])));
-        assert!(!poison_peril(&at(10, 162, &[])), "1 due");
+        assert!(!poison_peril(&at(10, 162, &[])), "2 due");
         assert!(!poison_peril(&at(0, 0, &[])), "stats not sent yet");
-        let mut w = at(10, 0, &[]); w.poisoned_at = None;
+        let mut w = at(10, 0, &[]); w.poison = None;
         assert!(!poison_peril(&w) && poison_cure(&w).is_none(), "not poisoned");
         // antipoison first, then the fruit, then food that fits or the last hits
         assert_eq!(poison_cure(&at(9, 0, &[315, crate::events::OBJ_TRIFFID_FRUIT, 177])), Some(177));

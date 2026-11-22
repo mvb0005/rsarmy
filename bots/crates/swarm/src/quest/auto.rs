@@ -322,9 +322,9 @@ pub mod jungle {
     pub const ANTIPOISON_COINS: u32 = 600;
     /// consume_messages.dbrow antipoison_potion_consume_messages
     pub const DRANK: &str = "You drink some of your antipoison potion";
-    /// "You have been poisoned!" seen and not cured since (a drink or a death clears `World::poisoned_at`). Poison at
-    /// severity 55 lasts 55 × 30 ticks (~16 min) and prints nothing when it wears off, so 20 min bounds it.
-    pub fn poisoned(w: &World) -> bool { w.poisoned_at.is_some_and(|t| t.elapsed().as_secs() < 1200) }
+    /// poison still due (World::poison, tracked from its hits: severity 55 reads as 55 from its first 11-damage hit and
+    /// lasts its 55 × 30 ticks, ~16 min; a drink or a death ends it)
+    pub fn poisoned(w: &World) -> bool { w.poison_left() > 0 }
     pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2816..2880).contains(&x) && (9472..9536).contains(&z)) }
     /// a Steel left in the cave (another quest's turn, a relog): climb the rocks out
     pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
@@ -692,7 +692,7 @@ mod tests {
         assert!(matches!((q.step)(1, &village(&[(crate::ids::COINS, 1000), (177, 1)])), Do::OpLocOnce { loc: 2575, .. }));
         // poisoned (the vine's tribesmen): drink whatever dose is held, before anything else
         let mut p = village(&[(UNID_SNAKE, 1), (177, 1)]);
-        p.poisoned_at = Some(std::time::Instant::now());
+        p.poison = Some(crate::world::Poison { sev: 55, at: 0, hits: 1 });
         assert_eq!((q.step)(0, &p), Do::OpHeld { obj: 177, at: None, r: 0, done: Done::Msg(DRANK) });
         // the antipoison is kept from the bank-first rule
         assert!(super::keep("junglepotion").contains(&175));

@@ -357,16 +357,27 @@ fn train(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<
 /// Food: pick up the cooks' dropped shrimps at the Rimmington range (no fighting, no coins)
 fn shrimps(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     note(m, w, "fetching food (Rimmington cooks' shrimps)", 0);
+    cooks_shrimp(&m.name, w, rt)
+}
+
+/// One step of taking a shrimp the cooks dropped in their room (couriers' food, and the gatherers' poison food:
+/// fleet::food_trip): there, else the way there. The stack is one of the 4 nearest by name, so a crowd doesn't race
+/// for one tile.
+pub fn cooks_shrimp(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let (room, wait) = cooks()?;
     let v = crate::fleet::go(rt, w, wait, &[], 3)?;
     if !v.is_empty() { return Some(v); }
-    let shrimp = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
-        .map(|(p, _)| *p).min_by_key(|(x, z)| w.dist(*x, *z));
-    Some(match shrimp {
-        Some((x, z)) => vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }],
+    let mut tiles: Vec<(i32, i32)> = w.objs.iter().filter(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS))
+        .map(|(p, _)| *p).collect();
+    tiles.sort_by_key(|(x, z)| (w.dist(*x, *z), *x, *z));
+    let pick = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % tiles.len().clamp(1, 4);
+    Some(match tiles.get(pick) {
+        Some(&(x, z)) => vec![Action::TakeObj { x, z, obj: SHRIMPS, timeout: 20 }],
         None => vec![Action::WalkNear(wait.0, wait.1, 2)],
     })
 }
+/// within `r` tiles of the cooks' waiting tile
+pub fn by_cooks(w: &World, r: i32) -> bool { cooks().is_some_and(|(_, (x, z))| w.dist(x, z) <= r) }
 
 /// the cooks' room and the courier's waiting tile in it (fleet-sites.json: the first fishing site with a cook room)
 fn cooks() -> Option<([i32; 4], (i32, i32))> {
@@ -375,7 +386,7 @@ fn cooks() -> Option<([i32; 4], (i32, i32))> {
     let wait = s.cook_wait.or(s.cook_idle).map(|[x, z]| (x, z)).unwrap_or(((room[0] + room[2]) / 2, (room[1] + room[3]) / 2));
     Some((room, wait))
 }
-fn near_cooks(w: &World) -> bool { cooks().is_some_and(|(_, (x, z))| w.dist(x, z) <= 8) }
+fn near_cooks(w: &World) -> bool { by_cooks(w, 8) }
 
 /// Every frame (fleet think): the tick-eater; out of food under attack → drop the action and escape to the nearest bank
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>) {
