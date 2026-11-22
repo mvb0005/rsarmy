@@ -561,6 +561,15 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     }
     let mine = shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str());
     if !mine || qm_iron(sh) >= IRON_WANT { return None; }
+    // our own bank may hold the notes we collected (banks are per account): a fresh session has never seen it, so
+    // `banked` read 0 and the delivery above never ran, while ~84k notes sat in Mira Tanner's bank (2026-11-22). Look first.
+    if !w.bank_seen {
+        note(m, w, "checking our bank for collected notes", 0);
+        return match crate::fleet::nearest_bank(rt, w)? {
+            Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![], timeout: 30 }]),
+            Err(trip) => Some(trip),
+        };
+    }
     if hub_iron_total() == 0 && !HUB_IRON.lock().unwrap().is_empty() { return None; } // the hub is dry (as last seen)
     // the collection: empty to the pickup
     if at_pickup(w) {
