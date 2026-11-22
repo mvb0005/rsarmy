@@ -61,11 +61,15 @@ for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
 def hostile(name):
     c = npc_cfg.get(name, {})
     # any hunt mode: 'cowardly' only skips players too strong for it (check_nottoostrong), never a level-3 bot
-    return c.get('vislevel', 'hide').isdigit() and c.get('huntmode', 'none') not in ('none', 'null', '')
+    # vislevel=hide is no exemption: the Draynor Manor nasty trees (aggressive_melee, vislevel hide, 10 spawns at
+    # 3103-3122,3337-3348) killed 4 woodcutters at trees there (2026-11-21), the filter had skipped them
+    return c.get('huntmode', 'none') not in ('none', 'null', '')
 id_name = {v: k for k, v in ids['npc'].items()}
 def num(v, d): return int(v) if str(v).lstrip('-').isdigit() else d
 def danger_r(name):  # aggressive/ranged hunters wander far (jail guard: wanderrange 11 + huntrange 5); cowardly ones less so
     h = npc_cfg[name].get('huntmode', '')
+    if npc_cfg[name].get('wanderrange') == '0' and npc_cfg[name].get('moverestrict') == 'nomove':  # rooted (nasty tree): only its hunt range
+        return max(4, num(npc_cfg[name].get('huntrange'), 5) + 3)
     if h.startswith('aggressive') or h == 'ranged': return DANGER_R
     # cowardly/other hunters still attack a level-3 bot and wander: the scorpions at 3048,3567 killed a woodcutter at a
     # tree 10 tiles off (2026-11-21), while the old flat 6 let it through. Same reach as danger.json (huntrange + wanderrange).
