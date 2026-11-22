@@ -1861,6 +1861,10 @@ impl Default for Sess {
 pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ss: &mut Sess, ev: &mut EventCtl) -> Option<String> {
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     let msgs: Vec<String> = w.messages.drain(..).collect();
+    // events::interrupt reads the strange plant's answers from w.messages: draining them here hid every "not here for you" and
+    // "You pick the fruit" from it, so no try was ever answered, the first trier kept the rotation's turn, and the owner died
+    // beside an unpicked plant (Wyn Weaver, 2026-11-22: 109 tries, 0 answers)
+    w.messages.extend(msgs.iter().filter(|m| m.contains("not here for you") || m.contains("You pick the fruit")).cloned());
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
@@ -2004,6 +2008,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             exec.set(vec![Action::Wait { until: Cond::All(vec![Cond::Lacks(crate::events::OBJ_GENIE_LAMP), Cond::Lacks(crate::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
         }
     }
+    w.messages.clear(); // the plant answers re-queued above were for interrupt alone
     for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
     if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);

@@ -1665,6 +1665,9 @@ pub struct RandEvent { pub ntype: u16, pub owner: Option<String>, pub how: &'sta
 /// Every bot, every think: report the random-event npcs it sees to the fleet, and pin each to its owner as soon as anyone
 /// can tell: the npc faces a player's slot (all of them target one player), it calls a bot's name, or the owner claims
 /// it (talked to it / picked the fruit). Returns the fleet's view nid → owner, so no bot acts on another's event.
+/// After this long every bot that hasn't been told "not here for you" may try a strange plant, whatever the rotation says.
+pub const PLANT_ANYONE_SECS: u64 = 6;
+
 pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut crate::events::EventCtl) -> (HashMap<u16, String>, Vec<u16>) {
     let claims = std::mem::take(&mut ev.claims);
     let mut s = sh.lock().unwrap();
@@ -1712,9 +1715,9 @@ pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut c
     let rank = |s: &Shared, n: &str, (px, pz): (i32, i32)| s.live.get(n).filter(|l| l.online).and_then(|l| l.pos)
         .map(|(x, z, _)| (x - px).abs().max((z - pz).abs()) + if crafter.as_deref() == Some(n) { 100 } else { 0 });
     let plant_turn: Vec<u16> = s.rand_events.iter().filter(|(_, e)| e.ntype == crate::events::NPC_PLANT && e.owner.as_deref().is_none_or(|o| o == name)
-        && !e.not_owners.iter().any(|n| n == name) && e.trying.as_ref().is_none_or(|t| t.0 == name || t.1.elapsed() > Duration::from_secs(5))
-        // (closest first; after 20 s anyone may go, in case the closest bot is stuck in a trade)
-        && (e.first.elapsed() > Duration::from_secs(20) || rank(&s, name, e.pos).is_some_and(|me| !s.live.keys().any(|o| o != name && !e.not_owners.iter().any(|n| n == o)
+        && !e.not_owners.iter().any(|n| n == name) && (e.first.elapsed() > Duration::from_secs(PLANT_ANYONE_SECS) || e.trying.as_ref().is_none_or(|t| t.0 == name || t.1.elapsed() > Duration::from_secs(3)))
+        // (closest first; after PLANT_ANYONE_SECS anyone may go: a try is answered within a second, and the plant turns hostile ~56 s after it springs)
+        && (e.first.elapsed() > Duration::from_secs(PLANT_ANYONE_SECS) || rank(&s, name, e.pos).is_some_and(|me| !s.live.keys().any(|o| o != name && !e.not_owners.iter().any(|n| n == o)
             && rank(&s, o, e.pos).is_some_and(|r| r < me || (r == me && o.as_str() < name))))))
         .map(|(k, _)| *k).collect();
     s.rand_events.retain(|_, e| e.seen.elapsed() < Duration::from_secs(60));
@@ -1978,5 +1981,48 @@ mod stage_tests {
     fn rune_shop_at_sedridor2_heals_to_aubury() {
         let mut w = at_aubury(vec![]); w.main_if = Some(IF_SHOP);
         assert_eq!(update_stage(&runner(stage::SEDRIDOR2), &w), Some(stage::AUBURY));
+    }
+}
+
+#[cfg(test)]
+mod plant_turn_tests {
+    use super::*;
+    fn world_at(x: i32) -> World {
+        let mut w = World::default();
+        w.me.pos = Some((x, 3200, 0));
+        w.npcs.list = vec![rs_proto::npc::Npc { nid: 7, ntype: crate::events::NPC_PLANT, x: 3200, z: 3200, anim: 0, anim_n: 0, face: 0xffff }];
+        w
+    }
+    fn shared() -> Arc<Mutex<Shared>> {
+        let mut s = Shared::default();
+        for (n, x) in [("Near", 3201), ("Owner", 3198)] {
+            let mut l = Live::default(); l.online = true; l.pos = Some((x, 3200, 0)); s.live.insert(n.into(), l);
+        }
+        Arc::new(Mutex::new(s))
+    }
+    /// A plant's rotation must not starve its owner (Wyn Weaver died beside #10324, 2026-11-22): the closest bot goes first,
+    /// its "not here for you" takes it out of the rotation at once, and the next bot has the turn. After
+    /// PLANT_ANYONE_SECS anyone that wasn't turned down may go whatever the rotation says.
+    #[test]
+    fn rotation_reaches_the_owner() {
+        let sh = shared();
+        let (mut ea, mut eb) = (crate::events::EventCtl::default(), crate::events::EventCtl::default());
+        let (wa, wb) = (world_at(3201), world_at(3198));
+        assert!(events_observe("Near", &wa, &sh, &mut ea).1.contains(&7), "closest first");
+        assert!(!events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "farther bot waits");
+        ea.trying.push(7);
+        events_observe("Near", &wa, &sh, &mut ea);
+        assert!(!events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "a try in flight holds the turn");
+        ea.not_mine.push(7); // "It's not here for you."
+        events_observe("Near", &wa, &sh, &mut ea);
+        assert!(events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "turned down: the owner's turn");
+        // a closest bot that never answers (stuck): after PLANT_ANYONE_SECS the farther one goes anyway
+        let sh = shared();
+        let mut ea = crate::events::EventCtl::default();
+        events_observe("Near", &wa, &sh, &mut ea);
+        ea.trying.push(7);
+        events_observe("Near", &wa, &sh, &mut ea);
+        sh.lock().unwrap().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
+        assert!(events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "after the grace anyone may try");
     }
 }
