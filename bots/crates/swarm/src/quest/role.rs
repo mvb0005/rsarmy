@@ -441,6 +441,17 @@ pub fn active(name: &str) -> bool {
         && !lock_bots().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
 }
 
+/// Claim `id` for `name` against the live counts under the BOTS lock: false when other Steels already fill its cap (or its
+/// scout slots while unconfirmed). On success the bot's placeholder holds the quest for the others' counts.
+fn reserve(name: &str, id: &'static str, confirmed: &HashSet<&'static str>) -> bool {
+    let mut bots = lock_bots();
+    let n = bots.iter().filter(|(o, b)| o.as_str() != name && b.on_quest() == Some(id)).count();
+    let limit = cap(id).or(if confirmed.contains(id) { None } else { Some(SCOUTS) });
+    if limit.is_some_and(|c| n >= c) { return false; }
+    bots.entry(name.to_string()).or_default().planning = Some(id);
+    true
+}
+
 /// What a Steel takes next.
 #[derive(Debug, PartialEq)]
 enum Pick { Quest(&'static str), Rest, Finished }
@@ -595,7 +606,18 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
                 if let Some(v) = escape_plan(name, w, None) { b.escaping = true; return Some(v); }
             }
             let only = guest_of(name);
-            let id = match pick(b, offset, on, Instant::now(), confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
+            // `on` is a snapshot from before this (slow) plan: several Steels planning at once (every Steel after a reload)
+            // all saw ball empty and all started it (cap 1: Mae, Ada, Cy, Eli, 2026-11-22). The pick is claimed under the
+            // BOTS lock (`reserve`); a refusal marks the quest full in this local copy and re-picks.
+            let mut live = on.clone();
+            let picked = loop {
+                let p = pick(b, offset, &live, Instant::now(), confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none());
+                match p {
+                    Pick::Quest(id) if !reserve(name, id, confirmed) => { live.insert(id, usize::MAX / 2); }
+                    p => break p,
+                }
+            };
+            let id = match picked {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     // every ORDER quest done: still train toward the quests outside it (quest::train::TRAIN_FOR)
@@ -1193,6 +1215,35 @@ mod tests {
         // a confirmed quest has no scout limit
         let b = bot(&["squire"], &[]);
         assert_eq!(pick(&b, 0, &on, now, &conf, |_| true), Pick::Quest("waterfall"));
+    }
+
+    /// Four Steels all picking ball at once (each planning with an empty snapshot): only `cap` keep it.
+    #[test]
+    fn the_cap_holds_for_simultaneous_picks() {
+        let conf: HashSet<&'static str> = ORDER.iter().copied().collect();
+        for n in ["cap a Steel", "cap b Steel", "cap c Steel", "cap d Steel"] { lock_bots().remove(n); }
+        let won: Vec<bool> = ["cap a Steel", "cap b Steel", "cap c Steel", "cap d Steel"].iter().map(|n| reserve(n, "ball", &conf)).collect();
+        assert_eq!(won.iter().filter(|x| **x).count(), cap("ball").unwrap(), "{won:?}");
+        for n in ["cap a Steel", "cap b Steel", "cap c Steel", "cap d Steel"] { lock_bots().remove(n); }
+    }
+
+    /// Lux Steel on Karamja: two banana trees equally near, the pick rotating by time, so the walk flipped between them
+    /// for 21 min. The spot chosen stays while it gives.
+    #[test]
+    fn the_fare_chore_keeps_its_tree() {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((2917, 3169, 0));
+        let mut run = Run::new(&super::super::QUESTS[0]);
+        let rt = HashMap::new();
+        w.frames = 0;
+        super::super::act(&mut run, &w, &rt, "fare", earn_karamja_fare(&w));
+        let first = run.any_at.expect("a tree chosen");
+        for f in [10, 20, 30, 40] {
+            w.frames = f;
+            super::super::act(&mut run, &w, &rt, "fare", earn_karamja_fare(&w));
+            assert_eq!(run.any_at, Some(first), "frame {f}");
+        }
     }
 
     #[test]

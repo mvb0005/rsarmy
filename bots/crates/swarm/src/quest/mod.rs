@@ -590,6 +590,9 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     /// "op1 npc #6019: gone or timed out", 2026-11-22)
     pushed: Option<(u16, (i32, i32), (i32, i32))>,
     herd_block: Vec<((i32, i32), std::time::Instant)>,
+    /// OpLocAny's chosen spot, kept while it still gives (the time rotation flipped between two equally near trees every
+    /// 6 s and Lux Steel walked 2 tiles back and forth for 21 min on Karamja, 2026-11-22)
+    any_at: Option<(i32, i32)>,
     /// consecutive Talk waits at an unreachable npc: ((npc, spawn), count) (see `talk_wait_step`)
     talk_waits: Option<((u16, (u8, i32, i32)), u32)>,
     /// one-off lines for the army log (role.rs prints them with the bot's name)
@@ -607,7 +610,7 @@ impl Run {
         self.talk_waits = Some((key, k + 1)); k
     }
 }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], talk_waits: None, notes: vec![] } } }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -1155,7 +1158,11 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // nearest, rotated by time among the equally near (two Steels don't both queue on one tree forever)
             let best = live.iter().map(|s| w.dist(s.1, s.2)).min().unwrap_or(0);
             let near: Vec<_> = live.iter().filter(|s| w.dist(s.1, s.2) <= best + 2).collect();
-            let &(l, x, z, cur) = near[(w.frames as usize / 10) % near.len()];
+            let &(l, x, z, cur) = match run.any_at.and_then(|(ax, az)| live.iter().find(|s| (s.1, s.2) == (ax, az))) {
+                Some(s) => s,
+                None => near[(w.frames as usize / 10) % near.len()],
+            };
+            run.any_at = Some((x, z));
             let Some(mut v) = go_loc(run, w, rt, loc, (l, x, z), 3) else { return Plan::Stuck(format!("{}: no way to loc {loc} at {x},{z}", title)) };
             // one more (a slot fills), not "holds one": picking banana after banana (added for hunt)
             let free = w.free_slots();
