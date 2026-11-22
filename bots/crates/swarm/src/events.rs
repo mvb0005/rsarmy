@@ -143,6 +143,9 @@ const ATTACK_SECS: u64 = 6;
 /// Aubury's mugger (npc 175, max hit 1, wander 12 around 3249,3391): fleeing it in circles beside Aubury's door cost Galena
 /// 8 hp over 60 s and a death (2026-11-22); at the door the plan's one-click teleport is the escape, so it isn't fled there
 const NPC_MUGGER: u16 = 175;
+/// dark wizards (bearded 172, young 174) cast from up to 4 tiles (npc_cast_spell range, dark_wizard.rs2): Vic Smith died at Draynor trees, hurt from 4 tiles with no flee
+const NPC_CASTERS: [u16; 2] = [172, 174];
+fn attack_reach(ntype: u16) -> i32 { if NPC_CASTERS.contains(&ntype) { 5 } else { 2 } }
 /// the npc we worked (a pickpocket mark) is never taken for an attacker this long after the op
 const ENGAGED_FOR: Duration = Duration::from_secs(30);
 
@@ -262,7 +265,7 @@ impl EventCtl {
         // chopping, "last flee none", 2026-11-21): hurt within ATTACK_SECS by an npc within 2 tiles that faces our slot,
         // not the npc we work ourselves (a pickpocket mark's stun)
         let attacker = if hostile.is_none() && self.flee_attackers && w.hurt_recently(ATTACK_SECS) {
-            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= 2 && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
+            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
         } else { None };
         let hostile = hostile.or(attacker);
         // instrument (Digger deaths at mine_exam_centre 2026-11-22: hp 10 to 0 in under a minute, no flee, no npc seen): every hp
@@ -446,6 +449,9 @@ impl EventCtl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn casters_reach_beyond_melee() { assert_eq!(super::attack_reach(174), 5); assert_eq!(super::attack_reach(172), 5); assert_eq!(super::attack_reach(3), 2); }
+
     use super::*;
 
     /// Someone else's strange plant: one try, "It's not here for you.", then left alone, even after it drops out of
