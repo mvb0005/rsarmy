@@ -518,6 +518,10 @@ static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// BAD_NPC_FOR, then tries again (they wander back out)
 static BAD_NPCS: Mutex<Vec<(u16, Instant)>> = Mutex::new(Vec::new());
 const BAD_NPC_FOR: Duration = Duration::from_secs(90);
+/// goal keys ("0,2596,3105~3") a Travel failed on with "no safe path": earn_fare skips them for 10 min instead of
+/// retrying until the 12th failure relogs (Wyn Dyer at Yanille, 2026-11-22)
+static BAD_GOALS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+const BAD_GOAL_FOR: Duration = Duration::from_secs(600);
 
 /// Danger exposure (nav.rs risk: tiles in reach × hostile spawns) above which a bot banks what it carries first.
 /// Median route 74; Lumbridge → Draynor bank 300.
@@ -1063,6 +1067,7 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     // exposure is over MAX_RISK), so the nearest reachable men and women west of it (Yanille). Rhea Hewer, 14 coins at
     // Yanille, retried the Lumbridge trip once a minute and relogged on the failures (2026-11-17).
     let c = std::iter::once((site.center[0], site.center[1])).chain(WEST_MARKS.iter().copied())
+        .filter(|c| { let k = Goal::near(0, c.0, c.1, 3).key(); !BAD_GOALS.lock().unwrap().iter().any(|(g, t)| *g == k && t.elapsed() < BAD_GOAL_FOR) })
         .filter(|c| w.dist(c.0, c.1) <= 25 || reachable(w, *c, 3)).min_by_key(|c| w.dist(c.0, c.1))?;
     let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3)?;
     if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
@@ -2049,6 +2054,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if let Some((x, z)) = why.strip_prefix("take ").and_then(|r| r.split_once(" at ")).and_then(|(_, r)| r.split_once(':')).and_then(|(xy, _)| xy.split_once(','))
                 .and_then(|(x, z)| Some((x.trim().parse::<i32>().ok()?, z.trim().parse::<i32>().ok()?))) {
                 let mut b = BAD_TAKES.lock().unwrap(); b.retain(|e| e.2.elapsed() < Duration::from_secs(600)); b.push((x, z, Instant::now()));
+            }
+            if let Some(k) = why.strip_prefix("webwalk: no safe path to ").and_then(|r| r.split_once(':')).map(|(k, _)| k.to_string()) {
+                let mut b = BAD_GOALS.lock().unwrap(); b.retain(|e| e.1.elapsed() < BAD_GOAL_FOR); b.push((k, Instant::now()));
             }
             // "op3 npc #N: gone or timed out": a mark out of reach (indoors behind a door); the fare-earners (earn_fare:
             // Yanille woodcutters, Otto Baker 2026-11-21) pick the same marks, so every job skips it for a while
