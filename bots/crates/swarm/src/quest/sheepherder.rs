@@ -105,8 +105,20 @@ fn dispose(w: &World) -> Do {
     let d = Do::Sheep { npc: SHEEP[i], bones: BONES[i], spawns: SPAWNS[i] };
     match st[i] {
         SheepState::Free => outside(w, d),
+        _ if lost(w, i) => outside(w, d),
         _ => inside(w, d),
     }
+}
+
+/// Penned (or killed) by the journal, but at the pen there is neither that sheep in it nor its bones on the ground: the
+/// penned copy is temporary (`npc_add(.., 150)`: 90 s) and any Steel's feed kills any penned sheep of its colour, while
+/// the varp bit stays set. Herd another one (the prod only refuses a disposed colour). Waiting in the pen for it was a
+/// livelock: Pip Steel 600 s at 2595,3362, Tam Steel "20 actions in 300 s" (2026-11-22). Decided only at the pen (inside,
+/// or at the gate outside, both in view of the pen's sheep spots) so the two sides of the gate agree.
+fn lost(w: &World, i: usize) -> bool {
+    let Some((x, z)) = me(w) else { return false };
+    let near = in_pen(x, z) || (x - OUTSIDE_GATE.1).abs().max((z - OUTSIDE_GATE.2).abs()) <= 3;
+    near && !w.npcs.list.iter().any(|n| n.ntype == SHEEP[i] && in_pen(n.x, n.z)) && w.nearest_obj(&[BONES[i]]).is_none()
 }
 
 fn me(w: &World) -> Option<(i32, i32)> { w.pos().filter(|p| p.2 == 0).map(|p| (p.0, p.1)) }
@@ -248,6 +260,43 @@ mod tests {
         assert_eq!(step(5, &at(TOWN.0, TOWN.1, &[], &[])), Do::Done);
     }
 
+    fn sheep(w: &mut World, ntype: u16, x: i32, z: i32) {
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 9, ntype, x, z, anim: 0, anim_n: 0, face: 0xffff });
+    }
+
+    #[test]
+    fn a_penned_sheep_gone_is_herded_again() {
+        let kit = [JACKET, TROUSERS, PROD];
+        let penned = "i have herded the first sheep to the pen now i must kill it safely";
+        assert_eq!(states(penned)[0], SheepState::Penned);
+        let pick = |w: &World| {
+            let st = states(penned);
+            let i = (0..4).find(|i| st[*i] != SheepState::Done).unwrap();
+            if st[i] != SheepState::Free && lost(w, i) { outside(w, Do::Sheep { npc: SHEEP[i], bones: BONES[i], spawns: SPAWNS[i] }) }
+            else { inside(w, Do::Sheep { npc: SHEEP[i], bones: BONES[i], spawns: SPAWNS[i] }) }
+        };
+        // in the pen, no sheep of ours in it: out through the gate to herd another
+        let w = at(INSIDE_GATE.1, INSIDE_GATE.2, &[(FEED, 1)], &kit);
+        assert!(lost(&w, 0));
+        assert!(matches!(pick(&w), Do::OpLocLand { loc: GATE, land: GATE_XZ, .. }));
+        // at the gate outside, none in the pen: herd (not back in)
+        let w = at(OUTSIDE_GATE.1, OUTSIDE_GATE.2, &[(FEED, 1)], &kit);
+        assert!(matches!(pick(&w), Do::Sheep { npc: 292, .. }));
+        // our sheep in the pen: in to feed it, from either side
+        let mut w = at(OUTSIDE_GATE.1, OUTSIDE_GATE.2, &[(FEED, 1)], &kit);
+        sheep(&mut w, SHEEP[0], 2596, 3362);
+        assert!(!lost(&w, 0));
+        assert!(matches!(pick(&w), Do::OpLocLand { loc: GATE, land: (2595, 3362), .. }));
+        // another colour's sheep in the pen doesn't count; a sheep of ours outside the pen doesn't either
+        let mut w = at(INSIDE_GATE.1, INSIDE_GATE.2, &[(FEED, 1)], &kit);
+        sheep(&mut w, SHEEP[1], 2596, 3362);
+        sheep(&mut w, SHEEP[0], 2590, 3366);
+        assert!(lost(&w, 0));
+        // far from the pen: walk to it first (the sheep there can't be seen from here)
+        let w = at(TOWN.0, TOWN.1, &[(FEED, 1)], &kit);
+        assert!(!lost(&w, 0));
+    }
+
     #[test]
     fn a_vanished_herded_sheep_waits_for_the_jump() {
         // the sheep we pushed jumped the gate (deleted outside, re-added in the pen): wait for the message, don't walk
@@ -259,6 +308,30 @@ mod tests {
         let p = super::super::act(&mut run, &w, &std::collections::HashMap::new(), "Sheep Herder", d);
         assert!(matches!(p, super::super::Plan::Act(ref v) if matches!(v[..], [crate::exec::Action::Wait { until: crate::exec::Cond::Msg("jumps over the gate"), .. }])), "{p:?}");
         assert_eq!(run.herd, None);
+    }
+
+    #[test]
+    fn a_prod_that_moved_nothing_avoids_its_target() {
+        // we prodded the sheep at 2600,3366 from 2601,3366 (towards 2599,3366); next think it's still there: that tile is
+        // taken (a Steel on it), so it's avoided, with a log note, instead of the same prod again
+        let mut w = at(2601, 3366, &[(FEED, 1)], &[JACKET, TROUSERS, PROD]);
+        sheep(&mut w, SHEEP[0], 2600, 3366);
+        let mut run = super::super::Run::new(&QUEST);
+        run.herd = Some(9);
+        run.pushed = Some((9, (2600, 3366), (2599, 3366)));
+        let d = Do::Sheep { npc: SHEEP[0], bones: BONES[0], spawns: SPAWNS[0] };
+        let _ = super::super::act(&mut run, &w, &std::collections::HashMap::new(), "Sheep Herder", d);
+        assert!(run.herd_block.iter().any(|(p, _)| *p == (2599, 3366)));
+        assert_eq!(run.notes.len(), 1);
+        if crate::webwalk::graph().is_some() {
+            assert!(run.pushed.is_none_or(|(_, _, tg)| tg != (2599, 3366)), "{:?}", run.pushed);
+        }
+        // it moved: nothing blocked
+        let mut run2 = super::super::Run::new(&QUEST);
+        run2.pushed = Some((9, (2601, 3366), (2600, 3366)));
+        let d = Do::Sheep { npc: SHEEP[0], bones: BONES[0], spawns: SPAWNS[0] };
+        let _ = super::super::act(&mut run2, &w, &std::collections::HashMap::new(), "Sheep Herder", d);
+        assert!(run2.herd_block.is_empty() && run2.notes.is_empty());
     }
 
     /// Every spawn has a push path into the gate zone on the real map (skipped without map data)

@@ -565,8 +565,16 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     read_at: u64,
     /// the sheep being herded (npc nid): each colour has three copies a few tiles apart, and pushing whichever was
     /// nearest each think pushed each one once while all wandered back to their spawn (qsh5, 79 prods, 2026-11-19)
-    herd: Option<u16> }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None } } }
+    herd: Option<u16>,
+    /// the last prod planned: (sheep nid, its tile, the tile the push sends it to). Found on the same tile next think:
+    /// the push didn't move it (another Steel or npc on the target tile, which blocks a sheep), so that target is
+    /// avoided for a while (`herd_block`) instead of re-prodding the same way 6 times into a STUCK (Lux, Wyn Steel
+    /// "op1 npc #6019: gone or timed out", 2026-11-22)
+    pushed: Option<(u16, (i32, i32), (i32, i32))>,
+    herd_block: Vec<((i32, i32), std::time::Instant)>,
+    /// one-off lines for the army log (role.rs prints them with the bot's name)
+    pub notes: Vec<String> }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], notes: vec![] } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -828,12 +836,24 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                     return Plan::Act(vec![Action::Wait { until: Cond::Msg("jumps over the gate"), timeout: 3 }]);
                 }
             }
+            // the last prod left the sheep where it was: its target tile is taken (a player or npc there blocks a sheep;
+            // we see npcs, not other players), so push around it for 30 s
+            if let Some((nid, st, tg)) = run.pushed.take() {
+                if w.npcs.list.iter().any(|n| n.nid == nid && (n.x, n.z) == st) {
+                    run.notes.push(format!("sheep #{nid} didn't move from {},{} towards {},{} (we stood at {mx},{mz}): avoiding that tile", st.0, st.1, tg.0, tg.1));
+                    run.herd_block.push((tg, std::time::Instant::now()));
+                }
+            }
+            run.herd_block.retain(|(_, t)| t.elapsed() < std::time::Duration::from_secs(30));
+            let taken: Vec<(i32, i32)> = run.herd_block.iter().map(|(p, _)| *p)
+                .chain(w.npcs.list.iter().filter(|n| n.ntype != npc).map(|n| (n.x, n.z))).collect();
+            let ok = |x: i32, z: i32, dx: i32, dz: i32| !taken.contains(&(x + dx, z + dz)) && sheepherder::step_ok(x, z, dx, dz);
             let mut outside: Vec<&rs_proto::npc::Npc> = ours.filter(|n| !sheepherder::in_pen(n.x, n.z)).collect();
             // the one we were herding first, then the nearest; skip any standing where no push works (a sheep that
             // wandered into a corner: "no herding path from 2612,3349", qsh6) until it wanders out again
             outside.sort_by_key(|n| (Some(n.nid) != run.herd, w.dist(n.x, n.z)));
             let any = !outside.is_empty();
-            let picked = outside.into_iter().find_map(|n| sheepherder::push_from((n.x, n.z), &sheepherder::step_ok).map(|p| (n, p)));
+            let picked = outside.into_iter().find_map(|n| sheepherder::push_from((n.x, n.z), &ok).map(|p| (n, p)));
             run.herd = picked.map(|(n, _)| n.nid);
             if picked.is_none() && any { return Plan::Act(vec![Action::Wait { until: Cond::Msg("\0"), timeout: 3 }]); }
             let Some((n, (px, pz))) = picked else {
@@ -849,6 +869,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 }
                 return Plan::Act(vec![Action::WalkTo(px, pz)]);
             }
+            run.pushed = Some((n.nid, (n.x, n.z), (2 * n.x - px, 2 * n.z - pz)));
             Plan::Act(vec![Action::OpNpcId { op: 1, nid: n.nid, until: Cond::NpcGone(npc, n.x, n.z, 0), timeout: 4 }])
         }
         Do::OpLocTry { loc, op, at, choices, results } => {

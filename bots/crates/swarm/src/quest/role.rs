@@ -622,6 +622,7 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
             }
         }
         let p = super::plan(run, w, rt);
+        for n in std::mem::take(&mut run.notes) { log(format!("{name}: QUEST {id} {n}")); }
         b.seen = observe(b.run.as_ref().unwrap(), w);
         let run = b.run.as_ref().unwrap();
         match p {

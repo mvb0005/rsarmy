@@ -87,6 +87,11 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
 - **Supply swaps a quest weapon back:** a weapon off the ladder (Silverlight, Sheep Herder's prod 278) reads as
   "unarmed", so supply re-wields the scimitar and the quest's `Wear` plans 13 times. Add the weapon to
   `supply::QUEST_WEAPONS` (Ned Steel, sheepherder stage 4, 2026-11-21).
+- **Journal state outlives a temporary or shared npc:** Sheep Herder's penned sheep is `npc_add(.., 150)` (90 s) and
+  any Steel's feed kills any penned sheep of its colour, but the varp keeps "herded". The Steel waited in the pen forever
+  (Pip, Tam Steel at 2595,3362). Decide at the spot from what is visible (`sheepherder::lost`), on both sides of the gate.
+  Likewise a prod that leaves the sheep in place means its target tile is taken (players and npcs block npcs): avoid it
+  for 30 s instead of six identical prods into a STUCK (Lux, Wyn Steel, 2026-11-22).
 
 ## 5. bank-missing: "the bank has no N" (51, 6%)
 Another quest's bank-first rule banked this quest's item (Prince Ali's key and disguise, Golrie's key), or it was
