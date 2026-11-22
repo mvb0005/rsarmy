@@ -20,9 +20,11 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 9; // 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
+pub const RENDER_VERSION: u32 = 10; // 10: close a just-opened door behind you when its open variant walls off the way on (flush_to); 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
+/// refused steps one render searches round before it gives up
+const MAX_BANNED: usize = 3;
 const ROUND_EXTRA: usize = 6;
 pub const STEP_MT: u32 = 750;
 pub const DOOR_MT: u32 = 1000;
@@ -153,12 +155,18 @@ const VIA_TELEPORT: u32 = 0x2000_0000;
 const DIRS: [(i32, i32); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)];
 
 /// A render worker's search state: dense arrays over every node, reused across renders (generation-stamped).
-pub struct Search { dist: Vec<u32>, prev: Vec<u32>, gen: Vec<u16>, spent: Vec<u16>, via: std::collections::HashMap<u32, u32>, cur: u16, pf: PathFinder }
+pub struct Search {
+    dist: Vec<u32>, prev: Vec<u32>, gen: Vec<u16>, spent: Vec<u16>, via: std::collections::HashMap<u32, u32>, cur: u16, pf: PathFinder,
+    /// walking steps (level, from, to) the leg certification refused in this render: the search avoids them on its retry
+    banned: Vec<(u8, (i32, i32), (i32, i32))>,
+    /// the step the last certification refused
+    refused: Option<(u8, (i32, i32), (i32, i32))>,
+}
 
 impl Search {
     pub fn new(g: &Graph) -> Self {
         let n = g.map.nodes();
-        Search { dist: vec![0; n], prev: vec![0; n], gen: vec![0; n], spent: vec![0; n], via: Default::default(), cur: 0, pf: PathFinder::new() }
+        Search { dist: vec![0; n], prev: vec![0; n], gen: vec![0; n], spent: vec![0; n], via: Default::default(), cur: 0, pf: PathFinder::new(), banned: vec![], refused: None }
     }
     #[inline]
     fn d(&self, n: u32) -> u32 { if self.gen[n as usize] == self.cur { self.dist[n as usize] } else { u32::MAX } }
@@ -172,8 +180,17 @@ impl Search {
         let mut unsafe_path: Option<String> = None;
         // the danger layer as this bot sees it (fragile: every spawn and box; sturdy: the monsters that can hurt it)
         let dv = g.danger.view(caps);
+        self.banned.clear();
         for mult in [1, 4, 16] {
-            match self.render_once(g, from, goal, caps, avoid, mult) {
+            // a step the server can't take (the leg certification refused it): search again without it, a few times,
+            // instead of failing the same way on every retry (Rex Steel relogged 408 times on one, 2026-11-21)
+            let mut once = self.render_once(g, from, goal, caps, avoid, mult);
+            while once.is_err() && self.banned.len() < MAX_BANNED {
+                let Some(bad) = self.refused.take() else { break };
+                self.banned.push(bad);
+                once = self.render_once(g, from, goal, caps, avoid, mult).map_err(|e| format!("{e} (after refusing {:?})", self.banned));
+            }
+            match once {
                 Ok(r) if dv.empty || caps.fast || r.risk <= caps.risk_budget() || std::env::var("WEBWALK_NOCAP").is_ok() => return Ok(r),
                 Ok(r) => unsafe_path = Some(format!("no safe path to {}: the shortest is exposed {} > {} (danger weight {mult}x)", goal.key(), r.risk, caps.risk_budget())),
                 // a heavier danger weight can push the only path past MAX_COST: the unsafe one is the real answer
@@ -186,6 +203,7 @@ impl Search {
 
     fn render_once(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, caps: &Caps, avoid: &Avoid, mult: u32) -> Result<Render, String> {
         let t0 = std::time::Instant::now();
+        self.refused = None;
         let dv = g.danger.view(caps);
         self.cur = self.cur.wrapping_add(1);
         if self.cur == 0 { self.gen.fill(0); self.cur = 1; }
@@ -228,6 +246,7 @@ impl Search {
                 let (nx, nz) = (x + dx, z + dz);
                 if avoid.dead(l, nx, nz) || (!in_box && dv.no_go_but(l, nx, nz, gbox)) { continue; }
                 let Some(v) = g.map.node(nx, nz, l) else { continue };
+                if !self.banned.is_empty() && self.banned.iter().any(|b| *b == (l, (x, z), (nx, nz))) { continue; }
                 let mut c = STEP_MT;
                 let mut via = VIA_WALK;
                 if !can_travel(&g.map, l, x, z, dx, dz, 0) {
@@ -357,8 +376,9 @@ impl Search {
     }
 
     fn flush_to(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], open: &[u32], steps: &mut Vec<Step>, goal: Option<&Goal>) -> Result<(), String> {
+        let mut open = open;
         let mut i = 0;
-        while i + 1 < run.len() {
+        'legs: while i + 1 < run.len() {
             let mut j = (i + MAX_LEG).min(run.len() - 1);
             // just past a door, its open variant can block a step the search took (it plans with doors closed): the
             // server goes round, so legs there may run up to 2 steps longer; the ETA counts the server's steps
@@ -381,6 +401,18 @@ impl Search {
                             return Ok(());
                         }
                     }
+                    // past the door, its open variant walls off the only way on (Mourner HQ: door 1530 at
+                    // 2546,3325 swings onto the south edge of 2547,3325, a one-tile vestibule; Rex Steel relogged
+                    // 408 times, 2026-11-21): close it behind you, then walk on as the search planned (doors closed)
+                    if i >= 1 && !open.is_empty() {
+                        if let Some((id, ox, oz)) = open.iter().find_map(|&d| g.doors[d as usize].open)
+                            .filter(|_| can_travel(&g.map, level, run[i].0, run[i].1, run[i + 1].0 - run[i].0, run[i + 1].1 - run[i].1, 0)) {
+                            steps.push(Step::Door { id, x: ox, z: oz, level });
+                            open = &[];
+                            continue 'legs;
+                        }
+                    }
+                    self.refused = Some((level, run[i], run[j]));
                     return Err(format!("leg {:?} → {:?} on level {level}: the server can't take that step", run[i], run[j]));
                 }
                 j -= 1;

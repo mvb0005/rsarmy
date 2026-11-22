@@ -99,6 +99,16 @@ deploy() {
   local sha=${1:-$(git rev-parse --short=12 main)} t0; t0=$(date +%s)
   dock image inspect "rsarmy/swarm:$sha" >/dev/null 2>&1 || image "$sha"
   local img="rsarmy/swarm:$sha" t1; t1=$(date +%s)
+  # the web-walking service must render on the same graph the bots carry: a deploy whose image has a different graph
+  # (gen-webwalk.sh ran since) rolls the service too. 2026-11-22: the swarm pods shipped a regenerated doors.json while
+  # webwalk-0 kept the old one, and quest bots failed "webwalk: no render after 120 s" ~50 times in 10 min.
+  local gimg gsvc
+  gimg=$(dock run --rm --entrypoint md5sum "$img" /app/bots/data/webwalk/doors.json /app/bots/data/webwalk/collision.bin /app/bots/data/webwalk/locs.json 2>/dev/null | awk '{print $1}' | tr -d '\n')
+  gsvc=$(k exec webwalk-0 -- md5sum /app/bots/data/webwalk/doors.json /app/bots/data/webwalk/collision.bin /app/bots/data/webwalk/locs.json 2>/dev/null | awk '{print $1}' | tr -d '\n')
+  if [[ -n "$gimg" && "$gimg" != "$gsvc" ]]; then
+    echo "web-walking graph differs from the service's: rolling webwalk to $sha first"
+    k set image sts/webwalk "webwalkd=$img" >/dev/null && k rollout status sts/webwalk --timeout=120s | tail -1
+  fi
   # every swarm StatefulSet's template gets the new image (OnDelete: no restart). Only $STS's running pod is forced
   # onto it now; the others take it the next time their pod is recreated (a container crash restarts the pod's own
   # current image, not the template's: `status` shows the drift)

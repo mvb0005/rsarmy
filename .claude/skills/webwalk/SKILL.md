@@ -87,3 +87,6 @@ For walking, doors and stairs, d = 0 is the baseline (2026-11-17); boats run abo
   there, and legs just past a door get 2 steps of slack.
 - The Musa Point sailor tile has a one-sided wall: boats board from any tile within 2.
 - A test harness that resumes every chat box makes boats fail at "talk".
+- (2026-11-21) A door whose open variant walls off the only way on (Mourner HQ door 1530 at 2546,3325 → a one-tile
+  vestibule): renders now close it behind them (`door 1531 at 2547,3325`, doors.json [10] = the open variant, gen 9).
+  A leg the certification refuses is banned and re-searched (up to 3) before "the server can't take that step".
