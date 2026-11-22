@@ -635,6 +635,17 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
     auto::set_current(run.quest.id);
     let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
+    // added for pen-exit: sheepherder ends inside its pen (a pocket webwalk can't leave: "no path", 184 tiles searched, Wyn
+    // Steel 2026-11-21). Any other quest first walks out through the gate, which needs the suit worn.
+    let in_pen = run.quest.id != "sheepherder" && w.pos().is_some_and(|p| p.2 == 0 && sheepherder::in_pen(p.0, p.1));
+    let d = if in_pen {
+        let suit = [sheepherder::JACKET, sheepherder::TROUSERS];
+        match suit.iter().find(|o| w.worn.count(**o) == 0 && w.has(**o)) {
+            Some(o) => Do::Wear { obj: *o },
+            None => Do::OpLocLand { loc: sheepherder::GATE, op: 1, x: sheepherder::GATE_XZ.0, z: sheepherder::GATE_XZ.1,
+                at: sheepherder::INSIDE_GATE, land: sheepherder::GATE_XZ },
+        }
+    } else { d };
     // low hp: no fight (or, on a stage that tanks, no step at all) until we've eaten, banked food, or rested back up
     // (Ula Steel walked from a flee into the cows' fight at 2 hp with no food, Waterfall 2026-11-18)
     // waterfall's keep list depends on the stage (Glarial's tomb refuses runes; the pillars need them)
@@ -667,7 +678,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         // space", Ivo "no free slot for coins" (28 bones), 2026-11-18. Demon Slayer re-withdraws banked bones itself.
         .filter(|o| w.inv.count(*o) <= 2)
         .collect();
-    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).chain(started).collect();
+    let pen_suit: &[u16] = if in_pen { &[sheepherder::JACKET, sheepherder::TROUSERS] } else { &[] };
+    let keep: Vec<u16> = base.iter().copied().chain(survive::keep()).chain(started).chain(pen_suit.iter().copied()).collect();
     let mut extra = vec![];
     for (obj, _) in w.inv.slots.iter().flatten() {
         // random-event objects can't be banked (the events code opens / uses them): a strange box from an event left
