@@ -694,6 +694,14 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
                 if !ours.clone().any(|n| sheepherder::in_pen(n.x, n.z)) { return Plan::Act(vec![Action::Wait { until: Cond::ObjNear(bones, KILL_LOOT_R), timeout: 3 }]); }
                 return Plan::Act(vec![Action::UseOnNpc { ntype: npc, obj: sheepherder::FEED, until: Cond::ObjNear(bones, KILL_LOOT_R), timeout: 20 }]);
             }
+            // the sheep we were pushing vanished: it jumped the gate (deleted, re-added in the pen). Wait for the jump's
+            // message (the journal then changes) instead of walking back to the spawn for another copy (qsh6, twice)
+            if let Some(h) = run.herd {
+                if !w.npcs.list.iter().any(|n| n.nid == h) {
+                    run.herd = None;
+                    return Plan::Act(vec![Action::Wait { until: Cond::Msg("jumps over the gate"), timeout: 3 }]);
+                }
+            }
             let mut outside: Vec<&rs_proto::npc::Npc> = ours.filter(|n| !sheepherder::in_pen(n.x, n.z)).collect();
             // the one we were herding first, then the nearest; skip any standing where no push works (a sheep that
             // wandered into a corner: "no herding path from 2612,3349", qsh6) until it wanders out again
