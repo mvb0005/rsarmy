@@ -109,7 +109,7 @@ fn dispose(w: &World) -> Do {
     let d = Do::Sheep { npc: SHEEP[i], bones: BONES[i], spawns: SPAWNS[i] };
     match st[i] {
         SheepState::Free => outside(w, d),
-        _ if lost(w, i) => outside(w, d),
+        _ if lost(w, i) || free_in_view(w, i) => outside(w, d),
         _ => inside(w, d),
     }
 }
@@ -121,9 +121,18 @@ fn dispose(w: &World) -> Do {
 /// or at the gate outside, both in view of the pen's sheep spots) so the two sides of the gate agree.
 fn lost(w: &World, i: usize) -> bool {
     let Some((x, z)) = me(w) else { return false };
-    let near = in_pen(x, z) || (x - OUTSIDE_GATE.1).abs().max((z - OUTSIDE_GATE.2).abs()) <= 3;
-    near && !w.npcs.list.iter().any(|n| n.ntype == SHEEP[i] && in_pen(n.x, n.z)) && w.nearest_obj(&[BONES[i]]).is_none()
+    near_pen(x, z) && !w.npcs.list.iter().any(|n| n.ntype == SHEEP[i] && in_pen(n.x, n.z)) && w.nearest_obj(&[BONES[i]]).is_none()
 }
+
+/// Away from the pen, a sheep of this colour in view outside it is the one to herd, whatever the journal says. `lost` can
+/// only be decided at the pen, so at the sheep's spawn (not near the pen) a Penned colour sent us back to the gate, and
+/// the gate (lost) sent us to the spawn again: Ivo Steel walked 2593,3362 <-> 2613,3348 for 23 min (2026-11-22).
+fn free_in_view(w: &World, i: usize) -> bool {
+    let Some((x, z)) = me(w) else { return false };
+    !near_pen(x, z) && w.npcs.list.iter().any(|n| n.ntype == SHEEP[i] && !in_pen(n.x, n.z))
+}
+
+fn near_pen(x: i32, z: i32) -> bool { in_pen(x, z) || (x - OUTSIDE_GATE.1).abs().max((z - OUTSIDE_GATE.2).abs()) <= 3 }
 
 fn me(w: &World) -> Option<(i32, i32)> { w.pos().filter(|p| p.2 == 0).map(|p| (p.0, p.1)) }
 
@@ -299,6 +308,21 @@ mod tests {
         // far from the pen: walk to it first (the sheep there can't be seen from here)
         let w = at(TOWN.0, TOWN.1, &[(FEED, 1)], &kit);
         assert!(!lost(&w, 0));
+    }
+
+    #[test]
+    fn a_penned_colour_seen_at_its_spawn_is_herded_not_left() {
+        // Ivo Steel: the gate said lost -> walk to the spawn; at the spawn (far from the pen) the journal's Penned sent
+        // him back to the gate: a 23 min ping-pong. A sheep of the colour in view outside the pen is herded.
+        let kit = [JACKET, TROUSERS, PROD];
+        let mut w = at(2613, 3348, &[(FEED, 1)], &kit);
+        assert!(!lost(&w, 0) && !free_in_view(&w, 0));
+        sheep(&mut w, SHEEP[0], 2610, 3345);
+        assert!(free_in_view(&w, 0));
+        // at the gate, the same sheep outside is not "in view": the pen decides
+        let mut g = at(OUTSIDE_GATE.1, OUTSIDE_GATE.2, &[(FEED, 1)], &kit);
+        sheep(&mut g, SHEEP[0], 2600, 3340);
+        assert!(!free_in_view(&g, 0));
     }
 
     #[test]

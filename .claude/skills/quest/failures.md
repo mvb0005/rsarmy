@@ -167,6 +167,7 @@ The repeat guard gives up after a one-shot step is planned 12 times in a row. Kn
 - **Journal state outlives a temporary or shared npc:** Sheep Herder's penned sheep is `npc_add(.., 150)` (90 s) and
   any Steel's feed kills any penned sheep of its colour, but the varp keeps "herded". The Steel waited in the pen forever
   (Pip, Tam Steel at 2595,3362). Decide at the spot from what is visible (`sheepherder::lost`), on both sides of the gate.
+  A decision made only at one spot ping-pongs when the other spot decides the opposite: at the spawn, a sheep of the colour in view outside the pen is herded whatever the journal says (`free_in_view`; Ivo Steel 2593,3362 <-> 2613,3348, 23 min, 2026-11-22).
   Likewise a prod that leaves the sheep in place means its target tile is taken (players and npcs block npcs): avoid it
   for 30 s instead of six identical prods into a STUCK (Lux, Wyn Steel, 2026-11-22).
 
