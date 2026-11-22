@@ -148,12 +148,16 @@ fn step(stage: usize, w: &World) -> Do {
     let has = |o: u16| w.has(o);
     match stage {
         0 => at(w, Area::Outside, Do::Talk { npc: KING_ROALD, at: AT_ROALD, choices: &["Sure."] }),
-        1 => at(w, Area::Outside, Do::OpLocChoose { loc: TEMPLE_DOOR, op: 2, x: 3408, z: 3489, at: (0, 3408, 3489),
-            choices: &["Roald sent me", "Sure."], land: (3408, 3489) }),
+        // knock-at talks only from the door's own tile (temple_doors.rs2 check_axis) and moves nobody: OpLocTalk, done when
+        // the chat closes. An OpLocChoose with land == at was done before the knock was sent, so it never knocked: Ada, Gus,
+        // Kit, Vic Steel stood on (3408,3489) re-reading the journal into a LIVELOCK (2026-11-22)
+        1 => at(w, Area::Outside, Do::OpLocTalk { loc: TEMPLE_DOOR, op: 2, x: 3408, z: 3489, at: (0, 3408, 3489),
+            choices: &["Roald sent me", "Sure."] }),
         2 => at(w, Area::North, Do::Clear { npc: GUARD_DOG, at: AT_DOG, r: 8 }),
         3 => at(w, Area::Outside, Do::Talk { npc: KING_ROALD, at: AT_ROALD, choices: &[] }),
-        4 => at(w, Area::Temple, Do::OpLocChoose { loc: CELL_DOOR, op: 2, x: 3415, z: 3489, at: (2, 3415, 3489),
-            choices: &["Tell me anyway", "Yes."], land: (3415, 3489) }),
+        // talk to Drezel through the cell door (trapped_drezel.rs2 oploc2): the same stand-still chat as the knock
+        4 => at(w, Area::Temple, Do::OpLocTalk { loc: CELL_DOOR, op: 2, x: 3415, z: 3489, at: (2, 3415, 3489),
+            choices: &["Tell me anyway", "Yes."] }),
         5 => {
             // the iron key in hand: into the temple, onto the cell door
             if has(IRON_KEY) {
@@ -221,6 +225,13 @@ mod tests {
         assert!(matches!(toward(&at_pos(2, 3417, 3489, &[]), Area::Drezel), Some(Do::OpLocLand { loc: CELL_DOOR, .. })));
         assert!(toward(&at_pos(0, 3416, 9891, &[]), Area::Monuments).is_none());
         assert!(in_pocket(&at_pos(0, 3416, 9891, &[])) && !in_pocket(&at_pos(0, 3405, 9902, &[])));
+    }
+
+    #[test]
+    fn knocks_are_talks_not_lands() {
+        // standing on the knock tile, the step must still knock: OpLocChoose's land == at finished before the op (LIVELOCK)
+        assert!(matches!(step(1, &at_pos(0, 3408, 3489, &[])), Do::OpLocTalk { loc: TEMPLE_DOOR, op: 2, x: 3408, z: 3489, at: (0, 3408, 3489), .. }));
+        assert!(matches!(step(4, &at_pos(2, 3415, 3489, &[])), Do::OpLocTalk { loc: CELL_DOOR, op: 2, x: 3415, z: 3489, .. }));
     }
 
     #[test]
