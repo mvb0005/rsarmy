@@ -519,8 +519,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if questing { swarm::quest::role::failed(name, &why); }
                         // a questing Steel's "no path" belongs to the quest role's budget (fare, food, then MAX_FAILS and a
                         // STUCK report): counted here too, the 6th relogged one failure before the role could give up
-                        // (Wyn, Rex, Bo Steel looped on Hazeel Cult's hideout, 2026-11-21)
-                        if !(questing && why.contains("no path")) { consecutive_fails += 1; }
+                        // (Wyn, Rex, Bo Steel looped on Hazeel Cult's hideout, 2026-11-21). So does a render the leg
+                        // certification refused: deterministic, a relog renders it the same (Rex Steel, 408 relogs at the
+                        // Mourner HQ, 2026-11-21)
+                        if !(questing && (why.contains("no path") || why.contains("can't take that step"))) { consecutive_fails += 1; }
                         if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
                         if broke >= 2 {
                             sh.lock().unwrap().retire(name, "broke: no pickaxe, no coins, empty bank");

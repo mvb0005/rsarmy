@@ -140,7 +140,7 @@ function opTicks(text: string): number {
 }
 
 // ---------------------------------------------------------------- doors
-type Door = { id: number; level: number; x: number; z: number; shape: number; angle: number; kind: string; script: string; bits: [number, number, number][]; added: [number, number, number][] };
+type Door = { id: number; level: number; x: number; z: number; shape: number; angle: number; kind: string; script: string; bits: [number, number, number][]; added: [number, number, number][]; open: [number, number, number] | null };
 const mapsDir = path.join(root, 'server/content/maps');
 const locs: { id: number; level: number; x: number; z: number; shape: number; angle: number }[] = [];
 for (const fn of fs.readdirSync(mapsDir)) {
@@ -234,7 +234,7 @@ for (const l of locs) {
     setDoor(l, true);
     const bits: [number, number, number][] = [], added: [number, number, number][] = [];
     near.forEach(([x, z], i) => { const r = (before[i] & ~after[i]) >>> 0, a = (after[i] & ~before[i]) >>> 0; if (r) bits.push([x, z, r]); if (a) added.push([x, z, a]); });
-    doors.push({ ...l, kind, script, bits, added });
+    doors.push({ ...l, kind, script, bits, added, open: ov ? [ov.id, ov.x, ov.z] : null });
     kinds[kind] = (kinds[kind] ?? 0) + 1;
 }
 console.log(`doors: ${doors.length} wall locs with op1=Open: ${JSON.stringify(kinds)}`);
@@ -285,7 +285,7 @@ console.log(`collision.bin: ${keys.length} zones (${uniform} uniform), ${(bin.le
     fs.writeFileSync(path.join(outDir, 'locs.json'), JSON.stringify(out) + '\n');
     console.log(`locs: ${out.length} interactive`);
 }
-fs.writeFileSync(path.join(outDir, 'doors.json'), JSON.stringify(doors.map(d => [d.id, d.level, d.x, d.z, d.shape, d.angle, d.kind, d.script, d.bits, d.added])) + '\n');
+fs.writeFileSync(path.join(outDir, 'doors.json'), JSON.stringify(doors.map(d => [d.id, d.level, d.x, d.z, d.shape, d.angle, d.kind, d.script, d.bits, d.added, d.open])) + '\n');
 console.log(`doors: ${doors.filter(d => d.added.length).length} open states simulated (the open variant's collision added)`);
 
 // ---------------------------------------------------------------- transports
@@ -582,7 +582,8 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
+const GEN_VERSION = 9; // 9: doors.json [10] = the open variant [id, x, z] (renders close a door behind them when its open variant walls off the way on)
+// was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)
 const meta = {

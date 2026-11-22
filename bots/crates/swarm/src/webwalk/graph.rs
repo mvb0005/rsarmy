@@ -12,7 +12,11 @@ use super::pathfinder::Flags;
 pub enum DoorKind { Door, Special }
 
 #[derive(Clone, Debug)]
-pub struct Door { pub id: u16, pub level: u8, pub x: i32, pub z: i32, pub kind: DoorKind }
+pub struct Door {
+    pub id: u16, pub level: u8, pub x: i32, pub z: i32, pub kind: DoorKind,
+    /// the open variant the door's script puts down (loc id, x, z): op1 on it closes the door again (gen 9+)
+    pub open: Option<(u16, i32, i32)>,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Req {
@@ -365,7 +369,8 @@ impl Graph {
             let kind = if d[6].as_str() == Some("door") { DoorKind::Door } else { DoorKind::Special };
             let k = doors.len() as u32;
             let level = i(&d[1]) as u8;
-            doors.push(Door { id: i(&d[0]) as u16, level, x: i(&d[2]), z: i(&d[3]), kind });
+            let open = d.get(10).and_then(|o| o.as_array()).filter(|o| o.len() == 3).map(|o| (i(&o[0]) as u16, i(&o[1]), i(&o[2])));
+            doors.push(Door { id: i(&d[0]) as u16, level, x: i(&d[2]), z: i(&d[3]), kind, open });
             if kind != DoorKind::Door { continue; }
             for b in d[8].as_array().into_iter().flatten() {
                 let (x, z, bits) = (i(&b[0]), i(&b[1]), b[2].as_u64().unwrap_or(0) as u32);
