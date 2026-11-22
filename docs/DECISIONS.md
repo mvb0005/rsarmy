@@ -780,3 +780,23 @@ Done, so roughly 1 load per minute is recorded against ~29 desk trades.
 starting MTG (`minikube start`) makes `minikube` current again. CLAUDE.md, K8S.md and the checkpoint, deploy,
 recreate and status skills now say `rsarmy` is the expected current context.
 **Reverse.** `kubectl config use-context minikube`, and revert the hook line and these docs.
+
+## 2026-11-21: The toolkit's control plane is Kubernetes resources
+**Context.** The user: "agents are really good at dev-ops and know commands very well, we should try to convert these
+problems into well established and solved problems." The `Bot` CRD and its controllers already exist (490 Bots,
+status throttled to ≤ 1 per 30 s per bot), and the default context is now `rsarmy`.
+**Decision.** `docs/toolkit/control-plane.md`:
+- Coarse state becomes Kubernetes resources:
+  - Bot conditions (`Ready`/`Progressing`/`Stuck`/`Degraded`) and Events with series aggregation;
+  - `Role` CRs, which carry slice 7's rule language, CEL-validated, and replace `jobs.json`;
+  - `RoleSet`s with the scale subresource and autoscale targets, which replace the control file's staffing keys;
+  - `Site`s as nodes (taints, cordon, drain);
+  - Leases for the ~15 singleton roles;
+  - a scheduler-shaped, leader-elected staffing controller;
+  - one `kubectl rsarmy` plugin pinned to the cluster.
+- Ticks, claims, trades and planner runs stay in process.
+- Write budget: < 25 API writes/s at full roster, measured, with the world tick unchanged.
+
+The pieces land in slices 3 (conditions, events, plugin), 4, 5 (Leases) and 7 (Roles, RoleSets, Sites, scheduler).
+**Reverse.** Docs only so far. Each CRD is additive and can be ignored behind a flag until its slice deletes the
+Rust path.

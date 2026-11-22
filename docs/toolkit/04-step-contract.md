@@ -76,6 +76,11 @@ Frame-based (audit finding 2): `World.frames`, not wall time, for everything on 
 5. **Session ladder (supervisor):** no expected delta from any step for 5 min → preempt and drop plans; 10 min →
    relog; a second time within an hour → park and alert. This is `exec.livelock()`'s rule, unchanged in numbers.
 
+## Control plane
+- `Progressing` and `Degraded` conditions are computed from step outcomes.
+- `triage.py --source events` reads the Bot Events next to the logs until both agree
+  (`toolkit/control-plane.md`).
+
 ## Measurement
 - **`STEP` lines,** once a minute per `(owner, kind)`, like LINK:
   `STEP gather/wc: n 812 · done 790 failed 18 preempted 4 · predicted p50 7t · actual p50 8t p90 15t · ratio 1.12`

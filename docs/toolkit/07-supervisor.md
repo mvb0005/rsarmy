@@ -45,7 +45,15 @@ they differ today, the winner is noted.
 Guards are `fn(&mut Ctx) -> Flow` (Continue | Handled | End), in a static array. The order is a test fixture:
 changing it fails a test that names the reason.
 
-## Role specs: everything as data (`bots/data/jobs.json`, user 2026-11-21)
+## As Kubernetes resources (`toolkit/control-plane.md`)
+The role specs below ship as **`Role` CRs** (CEL-validated: `else` last, enum predicates, verbs and hooks, food
+when risk > 0), not a `jobs.json` file. Staffing ships as **`RoleSet`s** with the scale subresource
+(`kubectl scale roleset/runner --replicas=80` replaces `swarm.sh ctl '{"runners": 80}'`), priorities for drafting,
+and autoscale targets. Sites ship as **`Site`** objects with taints and cordon. The staffing engine is a
+scheduler-shaped controller (Filter → Score → Preempt → Bind), leader-elected by a Lease. `jobs check|explain|replay`
+become `kubectl rsarmy check|why|replay`. The JSON below is the same shape as the Role `spec`.
+
+## Role specs: everything as data (user 2026-11-21)
 Every role is data, the unique ones (Crafter, Mule, Cutler) included. **Rust keeps only the machinery:**
 - the tasks (gather, errand, process, desk);
 - the guards;

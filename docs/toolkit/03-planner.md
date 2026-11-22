@@ -120,6 +120,13 @@ Cost is planning-time arithmetic over a few hundred sources; webwalk ETAs come f
 p99 < 2 ms per plan on the session task, enforced by a bench test. Anything slower moves off-task like webwalk's
 renders.
 
+## Control plane (`toolkit/control-plane.md`)
+This slice adds the first Kubernetes pieces, because it is the first thing with a goal and a typed Stuck reason:
+- Bot `status.conditions` `Ready`, `Progressing` and `Stuck` (reason = the planner's `NoPlan`/`Stuck` reason);
+- `status.goal`;
+- Events (`Stuck`, `ErrandDone`, `Fail`) with series aggregation;
+- `kubectl rsarmy why|plan`. The `errand` CLI ships as these plugin subcommands.
+
 ## CLI
 - `errand plan --goal 'have pickaxe:mithril' --from 0,3222,3218 --stats mining:41 --coins 900 [--bank obj:n]` prints
   the steps in execution order, each with its cost, and every rejected alternative with its reason. The layout below

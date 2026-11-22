@@ -49,6 +49,12 @@ Its cycle is the project's tick-perfect template: 8 ideal / **8.2 measured** tic
 The port keeps all four, in order, as the desk's `on_receive` and answer policy, and is accepted only if RATE stays
 ≤ 8.2 ticks over 30 min.
 
+## Owners as Leases (`toolkit/control-plane.md`)
+Each desk's owner holds a `coordination.k8s.io` Lease (`desk-<name>`, holder = the bot, 60 s, renewed every 15 s by
+its process). A deploy or reload keeps the owner, so there's no re-pick storm. `kubectl get leases -l
+rsarmy.dev/kind=role` lists every owner. An expired Lease is taken by the Role's pick rule, with a `LeaseTaken`
+event. `Shared.desks[name].owner` becomes a cache of the Lease.
+
 ## Desks in the planner
 `known.desk_stock(desk, obj)` (slice 2) plus the desk's queue length gives a source cost of
 `travel + queue × measured cycle + 8t`. `Deliver { to: Sink::Desk }` compiles to "walk within 4 tiles of the owner,

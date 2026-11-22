@@ -74,7 +74,8 @@ before containerizing.
 - [ ] Slice 6: recipes + pipelines (`task::process`; QM/iron hub/smiths/cooks as goals).
 - [ ] Slice 7: one supervisor (ordered guards) + everything as data (`jobs.json` rules, hooks, staffing); ownership statics into Shared.
 - [ ] Slice 8: quests on the planner (`Do::Need`), adopted by the quester's owner.
-- **Exit:** a new gather/craft/delivery job is a spec, not a file; every step logs predicted vs actual ticks.
+- Control plane (`docs/toolkit/control-plane.md`): Bot conditions + Events (slice 3), Leases (5), Role/RoleSet/Site CRs + staffing scheduler + `kubectl rsarmy` (7).
+- **Exit:** a new gather/craft/delivery job is a `Role` + `RoleSet` applied with kubectl, not a file; every step logs predicted vs actual ticks.
 
 ## Track: fleet curriculum (parallel to phase 3; plan in `docs/CURRICULUM.md`)
 - [x] Skill and quest guides generated from content: `bots/tools/gen-guides.py` → `docs/guides/` (15 skills, 64 quest dirs incl. the bar-crawl miniquest, monsters).

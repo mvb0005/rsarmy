@@ -54,6 +54,20 @@ Rules from the user and memory that every slice obeys:
  primitives       exec::Action, sched::Timeline, webwalk Travel                 (exist)
 ```
 
+## The control plane (Kubernetes)
+Coarse state is Kubernetes resources, so agents drive the army with the commands they already know: `kubectl get`,
+`describe`, `scale`, `wait --for=condition`, `cordon`, `apply --dry-run`, `diff`. The pieces:
+- conditions and events on `Bot`;
+- `Role` (the rule language, CEL-validated);
+- `RoleSet` (desired counts, with the scale subresource);
+- `Site` (nodes, with taints and cordon);
+- Leases for singleton roles;
+- a scheduler-shaped staffing controller;
+- the `kubectl rsarmy` plugin.
+
+Ticks stay in process. Design and write budget: `toolkit/control-plane.md`. Which slice each piece lands in is listed
+there.
+
 ## Slices (build order, chosen by the user 2026-11-21: planner first)
 | # | slice | doc | deletes (headline) | depends on |
 |---|---|---|---|---|
