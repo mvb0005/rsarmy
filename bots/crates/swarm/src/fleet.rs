@@ -2027,7 +2027,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             FOOD_AT.lock().unwrap().remove(name); FOOD_TRIPS.lock().unwrap().remove(name); crate::courier::food_errand_end(name);
             FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_NONE_FOR);
             crate::desk::leave(sh, &food, name);
-            sh.lock().unwrap().event(format!("{name}: food: not served in {} s at the cooks (the owner holds {}): back to work, again in {} min", FOOD_WAIT.as_secs(), cook_food_stock(&sh.lock().unwrap()), FOOD_NONE_FOR.as_secs() / 60));
+            // (one lock at a time: `sh.lock().unwrap().event(.. sh.lock() ..)` deadlocks the whole process)
+            let stock = cook_food_stock(&sh.lock().unwrap());
+            sh.lock().unwrap().event(format!("{name}: food: not served in {} s at the cooks (the owner holds {stock}): back to work, again in {} min", FOOD_WAIT.as_secs(), FOOD_NONE_FOR.as_secs() / 60));
         } else if !at_desk && !exec.busy() { at_desk = true; }
     } else {
         FOOD_AT.lock().unwrap().remove(name);
