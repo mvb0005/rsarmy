@@ -285,7 +285,10 @@ fn step(stage: usize, w: &World) -> Do {
             }
             if w.dist(OUT_SHED.1, OUT_SHED.2) > 0 { if let Some(d) = to_shed(w) { return d; } }
             if !witch_clear(w, (OUT_SHED.1, OUT_SHED.2)) { return wait_witch(); }
-            Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, x: 2934, z: 3463, at: OUT_SHED, r: 0, done: Done::Near(IN_SHED.0 + 1, IN_SHED.1, 1) }
+            // the door refuses while anyone is inside ("I can hear someone inside!", a chat box, no message): the use ends
+            // on that box and we wait it out here, not 30 s of re-clicks that fail the step (Cy, Bo Steel, 2026-11-22)
+            if w.chat_has("hear someone inside") { return Do::Wait { done: Done::Lacks(SHEDKEY), timeout: 10 }; }
+            Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, x: 2934, z: 3463, at: OUT_SHED, r: 0, done: Done::NearOrChat(IN_SHED.0 + 1, IN_SHED.1, 1) }
         }
         4 => {
             let has_ball = w.has(BALL);
@@ -420,6 +423,12 @@ mod tests {
         w.inv.slots[0] = Some((SHEDKEY, 1));
         w.npcs.list.push(npc(WITCH, 2905, 3463));
         assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, .. }));
+        // someone inside: the door's refusal box is up, so wait it out instead of re-clicking the key
+        let mut w2 = at(OUT_SHED.1, OUT_SHED.2, 0);
+        w2.inv.slots[0] = Some((SHEDKEY, 1));
+        w2.chat = Some(4882);
+        w2.texts.insert(4885, "I'd better not go in there yet... I think I can hear someone inside!".into());
+        assert!(matches!(step(3, &w2), Do::Wait { .. }), "{:?}", step(3, &w2));
         // in the shed: fight whichever form is up; none up: reach for the ball (calls the glob)
         let mut w = at(2935, 3463, 0);
         assert!(matches!(step(3, &w), Do::TakeAt { obj: BALL, .. }));

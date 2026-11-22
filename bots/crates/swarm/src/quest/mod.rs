@@ -349,12 +349,16 @@ pub enum Done { Has(u16), Lacks(u16), Msg(&'static str), Near(i32, i32, i32),
     /// unknown one either matches, giving the killer's print, or destroys the suspect's print)
     HasOrLacks(u16, u16),
     /// standing on this level (added for fluffs: a ladder that lands on the same x, z one floor down prints nothing)
-    Level(u8) }
+    Level(u8),
+    /// near this tile, or a chat opens: a door that refuses with a dialog (added for ball: the shed door's "I can hear
+    /// someone inside!" box left the use waiting out its whole timeout)
+    NearOrChat(i32, i32, i32) }
 impl Done {
     pub fn cond(self) -> Cond {
         match self { Done::Has(o) => Cond::Has(o), Done::Lacks(o) => Cond::Lacks(o), Done::Msg(m) => Cond::Msg(m), Done::Near(x, z, r) => Cond::Near(x, z, r), Done::Chat => Cond::ChatOpen, Done::MainIf(i) => Cond::MainIf(i), Done::HpAtLeast(n) => Cond::HpAtLeast(n), Done::NpcGone(t, x, z, r) => Cond::NpcGone(t, x, z, r),
             Done::HasOrLacks(a, b) => Cond::Any(vec![Cond::Has(a), Cond::Lacks(b)]),
-            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()), Done::Level(l) => Cond::Level(l) }
+            Done::AnyMsg(ms) => Cond::Any(ms.iter().map(|m| Cond::Msg(m)).collect()), Done::Level(l) => Cond::Level(l),
+            Done::NearOrChat(x, z, r) => Cond::Any(vec![Cond::Near(x, z, r), Cond::ChatOpen]) }
     }
 }
 
