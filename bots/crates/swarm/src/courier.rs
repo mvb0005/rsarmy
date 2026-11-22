@@ -546,7 +546,9 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         // at the pickup: keep collecting while notes still come in, then into the bank here
         if at_pickup(w) {
             let last = *PICKUP_LAST.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
-            if last.elapsed() < PICKUP_QUIET && hub_iron_total() > 0 {
+            // keep collecting only while our bank is short of a shipment: the 13 hub Diggers hand notes over every
+            // minute or two, so PICKUP_QUIET alone never ran out and the courier never left (84k banked, 2026-11-22)
+            if last.elapsed() < PICKUP_QUIET && hub_iron_total() > 0 && banked < IRON_WANT {
                 note(m, w, &format!("collecting at the Ardougne south bank ({notes} notes, {} still banked at the hub)", hub_iron_total()), 0);
                 return Some(vec![]);
             }
