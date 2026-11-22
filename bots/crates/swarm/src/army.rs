@@ -369,6 +369,9 @@ pub struct Shared {
     pub started: u64,
     /// graceful stop requested (SIGTERM / control file): every bot logs out, then the process exits
     pub shutdown: bool,
+    /// control key `chat_test: "<bot name>"`: the last value seen, and the bot told to say hello once (toolkit 09 phase 1)
+    pub chat_test_seen: Option<String>,
+    pub chat_test: Option<String>,
 }
 
 pub fn epoch() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }

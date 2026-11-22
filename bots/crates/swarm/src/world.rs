@@ -102,7 +102,20 @@ pub struct World {
     pub logged_out: bool,
     /// overhead npc text since the last drain: (nid, npc type, text)
     pub npc_said: Vec<(u16, u16, String)>,
+    /// the other players in view (PLAYER_INFO walked in full: rs_proto::pinfo) and the chat they said: toolkit 09
+    pub others: rs_proto::pinfo::Others,
+    /// public chat heard, newest last, at most HEARD_CAP: (speaker as base37 text "hal_forger" or "pid17", text, frame)
+    #[serde(skip)]
+    pub heard: std::collections::VecDeque<(String, String, u64)>,
+    /// lines ever pushed to `heard` (a reader compares it with its own mark to find the new ones)
+    #[serde(skip)]
+    pub heard_seq: u64,
+    /// private messages received, newest last, at most HEARD_CAP
+    #[serde(skip)]
+    pub pms: std::collections::VecDeque<(String, String, u64)>,
 }
+
+pub const HEARD_CAP: usize = 50;
 
 /// One poison hit every 30 ticks (poison.rs2 [timer,poison]: settimer(poison, 30)), the first 30 ticks after the
 /// poisoning
@@ -150,10 +163,39 @@ impl Poison {
 }
 
 impl World {
+    fn hear(&mut self, who: String, text: String) {
+        self.heard.push_back((who, text, self.frames));
+        self.heard_seq += 1;
+        if self.heard.len() > HEARD_CAP { self.heard.pop_front(); }
+    }
+    /// public chat heard from `speaker` (any spelling of the name) with frame >= `since`
+    pub fn heard_from<'a>(&'a self, speaker: &'a str, since: u64) -> impl Iterator<Item = &'a (String, String, u64)> + 'a {
+        let want = rs_proto::chat::norm_name(speaker);
+        self.heard.iter().filter(move |h| h.2 >= since && h.0 == want)
+    }
+    /// private messages from `from` with frame >= `since`
+    pub fn pms_from<'a>(&'a self, from: &'a str, since: u64) -> impl Iterator<Item = &'a (String, String, u64)> + 'a {
+        let want = rs_proto::chat::norm_name(from);
+        self.pms.iter().filter(move |h| h.2 >= since && h.0 == want)
+    }
+
     pub fn on_frame(&mut self, opcode: u8, body: &[u8]) {
         let b = || Buf::from(body.to_vec());
         match opcode {
-            prot::server::PLAYER_INFO => { self.frames += 1; self.me.on_player_info(body); }
+            prot::server::PLAYER_INFO => {
+                self.frames += 1;
+                self.me.on_player_info(body);
+                for c in self.others.on_player_info(body) {
+                    let who = c.name.unwrap_or_else(|| format!("pid{}", c.pid));
+                    self.hear(who, c.text.trim().to_string());
+                }
+            }
+            prot::server::MESSAGE_PRIVATE => {
+                if let Some(m) = rs_proto::chat::parse_private_in(body) {
+                    self.pms.push_back((m.from, m.text.trim().to_string(), self.frames));
+                    if self.pms.len() > HEARD_CAP { self.pms.pop_front(); }
+                }
+            }
             prot::server::NPC_INFO => {
                 self.npcs.on_npc_info(body, self.me.pos.map(|(x, z, _)| (x, z)));
                 let said: Vec<(u16, u16, String)> = self.npcs.says.iter().filter_map(|(nid, t)| self.npcs.list.iter().find(|n| n.nid == *nid).map(|n| (*nid, n.ntype, t.clone()))).collect();

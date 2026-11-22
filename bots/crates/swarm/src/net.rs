@@ -117,6 +117,16 @@ impl Out {
         self.send(prot::client::OPNPCU, prot::client_len::OPNPCU, &Self::p2s(&[nid as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
     }
     pub fn op_player_trade(&mut self, pid: u16) { self.send(prot::client::OPPLAYER4, prot::client_len::OPPLAYER4, &Self::p2s(&[pid as i32])); }
+    /// public chat (colour 0, effect 0). One per tick: the server drops a second in the same tick (socialProtect)
+    pub fn say(&mut self, text: &str) {
+        self.send(prot::client::MESSAGE_PUBLIC, prot::client_len::MESSAGE_PUBLIC, &rs_proto::chat::message_public(0, 0, text));
+    }
+    /// private message; the server needs `name` on our friend list
+    pub fn pm(&mut self, name: &str, text: &str) {
+        self.send(prot::client::MESSAGE_PRIVATE, prot::client_len::MESSAGE_PRIVATE, &rs_proto::chat::message_private(name, text));
+    }
+    pub fn friend_add(&mut self, name: &str) { self.send(prot::client::FRIENDLIST_ADD, prot::client_len::FRIENDLIST_ADD, &rs_proto::chat::friend_body(name)); }
+    pub fn friend_del(&mut self, name: &str) { self.send(prot::client::FRIENDLIST_DEL, prot::client_len::FRIENDLIST_DEL, &rs_proto::chat::friend_body(name)); }
     pub fn if_button(&mut self, com: u16) { self.send(prot::client::IF_BUTTON, prot::client_len::IF_BUTTON, &Self::p2s(&[com as i32])); }
     pub fn resume(&mut self) { self.send(prot::client::RESUME_PAUSEBUTTON, prot::client_len::RESUME_PAUSEBUTTON, &Self::p2s(&[0])); }
     /// answer an "Enter amount" dialog (offer-X / withdraw-X)

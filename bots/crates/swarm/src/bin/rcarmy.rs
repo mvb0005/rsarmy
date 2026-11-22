@@ -180,6 +180,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     exec.walk = job == Job::BankFerry; // ferries walk: a constant trip time keeps the dispatch beat (user 2026-11-17)
     let t0 = Instant::now();
     let mut last_dismiss = Instant::now();
+    let mut heard_mark = w.heard_seq;
+    let mut heard_logged = Instant::now() - Duration::from_secs(1);
     let mut last_full = Instant::now();
     let mut ev = swarm::events::EventCtl::default();
     let mut duel = swarm::duel::DuelCtl::default();
@@ -266,6 +268,24 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
             }
             _ = think.tick() => {
+                // toolkit 09 phase 1: the control file's chat_test says hello once; heard lines from roster bots are logged
+                let say_hello = { let mut s = sh.lock().unwrap(); let me = s.chat_test.as_deref() == Some(name); if me { s.chat_test = None; s.event(format!("{name}: chat_test says hello")); } me };
+                if say_hello {
+                    ss.out.say(&format!("hello from {name}"));
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                }
+                if w.heard_seq > heard_mark {
+                    let new = (w.heard_seq - heard_mark).min(w.heard.len() as u64) as usize;
+                    heard_mark = w.heard_seq;
+                    let mut s = sh.lock().unwrap();
+                    for (who, text, _) in w.heard.iter().skip(w.heard.len() - new) {
+                        if heard_logged.elapsed() < Duration::from_millis(500) { break; }
+                        if s.roster.iter().any(|m| rs_proto::chat::norm_name(&m.name) == *who) {
+                            heard_logged = Instant::now();
+                            s.event(format!("{name}: heard {who}: {text}"));
+                        }
+                    }
+                }
                 // event-driven fast path (user 2026-11-17: the eventing system should cost much less): a bot on a
                 // travel timeline only advances it; the full think (random events, watchdogs, desks, the planner) runs
                 // every 3 s, at once when the trip ends or fails (its status waits in exec.held), or in a trade/chat
@@ -822,6 +842,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let mut s = sh.lock().unwrap();
     if v["reload"] == true && !s.reload && !RELOAD_REQ.swap(true, std::sync::atomic::Ordering::SeqCst) { s.event("control: hot reload requested; preflighting the new binary".into()); }
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
+    // "chat_test": "<bot name>" → that bot says "hello from <name>" once per new value (toolkit 09 phase 1)
+    let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);
+    if ct != s.chat_test_seen { s.chat_test_seen = ct.clone(); if ct.is_some() { s.event(format!("control: chat_test → {}", ct.as_deref().unwrap_or(""))); s.chat_test = ct; } }
     let mut paused: std::collections::HashSet<String> = v["paused"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let runners = v["runners"].as_u64().map(|n| n as usize).unwrap_or(default_runners);
     // "webwalk": "host:port" → renders, the shared cache and live trips from the webwalk service pod ("" = local)
