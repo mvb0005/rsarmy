@@ -62,9 +62,10 @@ const CHEESE_SLOT: usize = 8;
 /// a weapon for the shapeshifter, if one is carried and none is worn: Silverlight (a Steel's from Demon Slayer), scimitars,
 /// the starter bronze sword (an unarmed test account took 68 hp from the glob and the spider alone)
 const WEAPONS: &[u16] = &[2402, 1333, 1331, 1329, 1325, 1323, 1321, 1277];
-/// Items this quest keeps through the bank rule.
-pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY,
-    2402, 1333, 1331, 1329, 1325, 1323, 1321, 1277];
+/// Items this quest keeps through the bank rule. Not the weapons: the rule withdraws every banked keep item, and a Steel
+/// banks its spare scimitars (supply wields its best one)
+pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY];
+fn unarmed(w: &World) -> bool { w.worn.slots.get(3).is_none_or(|s| s.is_none()) }
 
 fn within(w: &World, level: u8, x0: i32, x1: i32, z0: i32, z1: i32) -> bool {
     w.pos().is_some_and(|(x, z, l)| l == level && (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
@@ -239,7 +240,8 @@ fn step(stage: usize, w: &World) -> Do {
         }
         3 => {
             // armed for the fight
-            if !WEAPONS.iter().any(|o| w.worn.count(*o) > 0) {
+            // (only into an empty weapon slot: swapping what supply wielded would alternate with it)
+            if unarmed(w) {
                 if let Some(o) = WEAPONS.iter().find(|o| w.has(**o)) { return Do::Wear { obj: *o }; }
             }
             if !in_property(w) { return enter_house(w); }
@@ -356,6 +358,8 @@ mod tests {
         w.worn.slots = vec![None; 14];
         w.inv.slots[0] = Some((1333, 1));
         assert!(matches!(step(3, &w), Do::Wear { obj: 1333 }));
+        w.worn.slots[3] = Some((1325, 1));
+        assert!(!matches!(step(3, &w), Do::Wear { .. }), "armed already: no swap");
         // in the house, diary unread: take it upstairs, then read it
         let mut w = at(2904, 3471, 0);
         assert!(matches!(step(3, &w), Do::TakeAt { obj: DIARY, .. }));
@@ -406,5 +410,6 @@ mod tests {
     fn spec_is_registered() {
         assert!(super::super::quest("ball").is_some());
         assert!(super::super::role::ORDER.contains(&"ball"));
+        assert_eq!(super::super::role::cap_of("ball"), Some(1), "the shed takes one player at a time");
     }
 }

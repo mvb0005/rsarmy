@@ -29,8 +29,11 @@ pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "h
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
-/// 2026-11-18)
-fn cap(id: &str) -> Option<usize> { match id { "imp" => Some(2), _ => None } }
+/// 2026-11-18). Witch's House: the shed door refuses the key while anyone is inside (quest_ball.rs2 oplocu,witchsheddoor:
+/// "I can hear someone inside!"), and a second Steel would wait it out on the strip in the witch's reach.
+fn cap(id: &str) -> Option<usize> { match id { "imp" => Some(2), "ball" => Some(1), _ => None } }
+#[cfg(test)]
+pub(crate) fn cap_of(id: &str) -> Option<usize> { cap(id) }
 const MAX_STAGE: Duration = Duration::from_secs(45 * 60);
 /// a quest given up (STUCK) is tried again after this: fixes ship all the time, and "all done" used to retire a Steel
 /// that had merely failed most quests (Eli, Ivo, Ora, Sol, Tam, Ula, Wyn, Zed: "all done (12 quests tried)", 2026-11-18)
