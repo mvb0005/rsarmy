@@ -206,8 +206,18 @@ pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
         Do::Travel { at, r } => vec![Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, r))],
         // the shed door from inside with its key
         Do::UseOnLocAt { obj, loc, x, z, done, .. } => vec![Action::UseOnLoc { id: loc, x, z, obj, until: done.cond(), timeout: 30 }],
-        // the front door from inside: one op, done outside
-        Do::OpLocLand { loc, op, x, z, land, .. } => vec![Action::OpLoc { op, id: loc, x, z, until: crate::exec::Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 }],
+        // the front door from inside: from its own tile, then one op, done outside. Not from the porch: door 1530
+        // (2902,3468) shuts it off from the rooms, so the server can't reach the front door ("I can't reach that!"):
+        // Zed Steel, porch 2901,3467, "op1 loc 2861 at 2901,3473: timed out" ×19 and two relogs, 2026-11-22. Web
+        // walking routes the porch to the door tile through 1530.
+        Do::OpLocLand { loc, op, x, z, at, land } => {
+            let mut v = Vec::new();
+            if w.pos().is_none_or(|p| p.2 != at.0) || w.dist(at.1, at.2) > 0 {
+                v.push(Action::Travel(crate::webwalk::render::Goal::near(at.0, at.1, at.2, 0)));
+            }
+            v.push(Action::OpLoc { op, id: loc, x, z, until: crate::exec::Cond::Near(land.0, land.1, 0), timeout: 30, resend: 10 });
+            v
+        }
         _ => return None,
     })
 }
@@ -338,7 +348,10 @@ mod tests {
         // Mae Steel's tile, the garden's upper lane
         assert!(matches!(escape_actions(&at(2920, 3466, 0)).as_deref(), Some([Action::Travel(_)])));
         assert!(matches!(escape_actions(&at(OUT_BACK.0, OUT_BACK.1, 0)).as_deref(), Some([Action::OpLoc { id: BACK_DOOR, until: crate::exec::Cond::Near(2901, 3466, 0), .. }])));
-        assert!(matches!(escape_actions(&at(2901, 3466, 0)).as_deref(), Some([Action::OpLoc { id: FRONT_DOOR, .. }])), "the porch: the house's front door");
+        assert!(matches!(escape_actions(&at(2901, 3466, 0)).as_deref(), Some([Action::Travel(_), Action::OpLoc { id: FRONT_DOOR, .. }])), "the porch: to the front door's tile (through door 1530), then the door");
+        // Zed Steel's porch tile: op'd from there the front door is unreachable behind door 1530
+        assert!(matches!(escape_actions(&at(2901, 3467, 0)).as_deref(), Some([Action::Travel(_), Action::OpLoc { id: FRONT_DOOR, .. }])));
+        assert!(matches!(escape_actions(&at(IN_FRONT.0, IN_FRONT.1, 0)).as_deref(), Some([Action::OpLoc { id: FRONT_DOOR, .. }])), "on the door tile: just the op");
         let mut w = at(2935, 3460, 0);
         assert!(matches!(escape_actions(&w).as_deref(), Some([Action::OpLoc { id: SHED_DOOR, op: 1, .. }])), "shed, no key");
         w.inv.slots[0] = Some((SHEDKEY, 1));
