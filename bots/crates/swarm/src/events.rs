@@ -164,7 +164,7 @@ impl EventCtl {
     /// seconds since our last flee walk was ordered, and its target (death instrumentation)
     /// the npc our running action works (Exec::npc_target), kept ENGAGED_FOR after the action ends
     pub fn note_target(&mut self, nid: Option<u16>) { if let Some(n) = nid { self.engaged = Some((n, Instant::now())); } }
-    fn engaged_with(&self, nid: u16) -> bool { self.engaged.is_some_and(|(n, t)| n == nid && t.elapsed() < ENGAGED_FOR) }
+    fn engaged_with(&self, nid: u16) -> bool { !self.poison_care && self.engaged.is_some_and(|(n, t)| n == nid && t.elapsed() < ENGAGED_FOR) }
     pub fn flee_note(&self) -> String { self.flee_to.map(|(x, z, t)| format!("{}s ago to {x},{z}", t.elapsed().as_secs())).unwrap_or_else(|| "none".into()) }
     pub fn flee_ended_short(&self, f: &crate::exec::Fail) -> bool {
         matches!((&f.action, self.flee_to), (Some(Action::WalkNear(x, z, _)), Some((tx, tz, t))) if *x == tx && *z == tz && t.elapsed() < Duration::from_secs(90))
@@ -554,6 +554,15 @@ mod tests {
         assert!(thief.interrupt("Kit Thief", &mut attacked(true), false, true, &none, &[]).is_none(), "stunned by our mark");
         let mut w = attacked(true); w.npcs.list[0].nid = 41; // someone else
         assert!(flees(&thief.interrupt("Kit Thief", &mut w, false, true, &none, &[])));
+    }
+
+    /// only a Thief (poison_care off) ignores its stunning mark: a gatherer pickpocketing for a fare flees it
+    #[test]
+    fn non_thief_flees_its_mark() {
+        let none = std::collections::HashMap::new();
+        let mut g = EventCtl { flee_attackers: true, poison_care: true, ..Default::default() };
+        g.note_target(Some(40));
+        assert!(flees(&g.interrupt("Cy Hewer", &mut attacked(true), false, true, &none, &[])));
     }
 
     /// a flee walk that times out short of its tile is not a job failure; any other walk failure still is

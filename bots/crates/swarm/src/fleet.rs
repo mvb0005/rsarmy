@@ -1140,6 +1140,9 @@ pub(crate) const BOAT_FARE: u32 = 30;
 /// Pickpocket men/women at the Lumbridge thieving site until we can pay the boats (thief plan's mark, one pick per action)
 /// men and women west of White Wolf Mountain (map spawns of npc types 1-4): Yanille's east and west streets
 const WEST_MARKS: [(i32, i32); 2] = [(2596, 3105), (2567, 3083)];
+/// earn_fare rests below this many hitpoints until EARN_RESUME_HP
+const EARN_MIN_HP: u8 = 6;
+const EARN_RESUME_HP: u8 = 9;
 pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
     // Lumbridge when we can get there; past White Wolf Mountain without the two boat fares we can't (the mountain's
@@ -1155,6 +1158,8 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
         .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid));
     // no mark in sight: wait here for one (the rest of the plan would walk us off to where we can't pay or work)
     let Some(mark) = mark else { return Some(vec![Action::WalkNear(c.0, c.1, 3)]) };
+    // a failed pick hits 1 and stuns: not a Thief (whose death is its heal), so rest first (Diggers died here at 10 hp, 2026-11-22)
+    if w.stats.get(&3).map_or(false, |s| s.1 < EARN_MIN_HP) { return Some(vec![Action::Wait { until: Cond::HpAtLeast(EARN_RESUME_HP), timeout: 90 }]); }
     Some(vec![Action::OpNpcId { op: 3, nid: mark.nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }])
 }
 
