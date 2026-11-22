@@ -441,6 +441,15 @@ for (const d of doors.filter(d => d.kind === 'walkthrough' || (d.kind === 'speci
 const CURATED: { id: string; name: string; loc: [number, number, number, number]; stand: [number, number]; land: L3; ticks: number; src: string }[] = [
     { id: 'stewfence-e', name: 'mournerstewfence Climb-over (east)', loc: [2068, 2541, 3331, 1], stand: [2541, 3331], land: [0, 2542, 3331], ticks: 5, src: 'general_use/scripts/fence.rs2' },
     { id: 'stewfence-w', name: 'mournerstewfence Climb-over (west)', loc: [2068, 2541, 3331, 1], stand: [2542, 3331], land: [0, 2541, 3331], ticks: 5, src: 'general_use/scripts/fence.rs2' },
+    // The Tree Gnome Stronghold's south gate (area_gnome/scripts/gnome_gate.rs2 [oploc1,gnome_areagate], loc 190 at
+    // 2459,3383, 5x2): the script walks you to the entrance tile of your side (loc + (2, -1) south, + (2, 2) north), opens
+    // it and forcemoves 3 tiles across. Its op isn't a MOVE_OP ("Open") and the landing is a forcemove, so nothing
+    // parsed it: the Stronghold (Gnome agility course, Grand Tree) had no way in. Refusals left out: entering at
+    // %grandtree = obtained_lumber_order, leaving at released_prison (Grand Tree questers only), and the first entry
+    // from the south with %femi_help = 0 while Femi stands within 6 (she spawns at 2459,3382) opens her boxes chat
+    // instead of crossing: quest::train's Agility step crosses itself, answering her.
+    { id: 'gnomegate-n', name: 'gnome_areagate Open (into the Stronghold)', loc: [190, 2459, 3383, 1], stand: [2461, 3382], land: [0, 2461, 3385], ticks: 4, src: 'area_gnome/scripts/gnome_gate.rs2' },
+    { id: 'gnomegate-s', name: 'gnome_areagate Open (out of the Stronghold)', loc: [190, 2459, 3383, 1], stand: [2461, 3385], land: [0, 2461, 3382], ticks: 5, src: 'area_gnome/scripts/gnome_gate.rs2' },
 ];
 {
     const RAFT = LocType.getId?.('hazeelsewerraft') ?? 2849;
@@ -605,7 +614,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 11; // 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
+const GEN_VERSION = 12; // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
 // was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)

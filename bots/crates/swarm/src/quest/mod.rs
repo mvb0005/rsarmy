@@ -291,6 +291,9 @@ pub enum Do {
     // added for quest::train: one log from train::trees(), one Steel a tree (task::gather's loop and claims:
     // train::chop_actions; role::train_step passes the bot's name and its gather state)
     Chop,
+    // added for quest::train: the next obstacle of the Gnome Stronghold agility course from where we stand, the trip
+    // there, or the Stronghold gate (train::agility_actions)
+    Agility,
     Done,
 }
 
@@ -1001,6 +1004,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             let v = train::chop_actions("", w, &mut Default::default());
             if v.is_empty() { Plan::Wait } else { Plan::Act(v) }
         }
+        Do::Agility => Plan::Act(train::agility_actions(w)),
         Do::Pickpocket => match crate::fleet::earn_fare(w, rt) {
             Some(v) => Plan::Act(v),
             None => Plan::Stuck(format!("{}: no men or women to pickpocket within reach", title)),
