@@ -23,6 +23,9 @@ DORIC = (2951, 3450)          # inside Doric's house (doors 1530 at 2949,3450 we
 RIM_MINE = (2979, 3240)       # Rimmington: copper x5, iron x6, tin x2, clay x2
 # route planning keeps out of these boxes (copied from gen-routes.mts AVOID; the generator applies them)
 AVOID = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327)]
+# Taverley white wolves (npc 96 at 2870,3438 2872,3445 2864,3453 2842,3450): every route to a tree around them crosses the
+# spawns (13 woodcutters hurt in an hour, Iris Turner died, 2026-11-22); trees within 12 of this box are dropped
+WOLF_VALLEY = [(2840, 3436, 2874, 3468)]
 
 ids = {}
 for kind in ('loc', 'npc'):
@@ -130,7 +133,7 @@ sites = []
 WW = os.path.join(ROOT, 'bots/target/release/webwalk')
 TREE_RISK = 120   # fleet.rs RISKY_TRIP: above it a bot banks before the trip
 def ok_tree(x, z):
-    return (not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
+    return (not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID + WOLF_VALLEY)
             and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER))
 _reach = {}
 def reachable(pts):
