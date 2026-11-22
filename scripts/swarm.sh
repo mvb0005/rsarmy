@@ -101,10 +101,11 @@ deploy() {
   local img="rsarmy/swarm:$sha" t1; t1=$(date +%s)
   # the web-walking service must render on the same graph the bots carry: a deploy whose image has a different graph
   # (gen-webwalk.sh ran since) rolls the service too. 2026-11-22: the swarm pods shipped a regenerated doors.json while
-  # webwalk-0 kept the old one, and quest bots failed "webwalk: no render after 120 s" ~50 times in 10 min.
+  # webwalk-0 kept the old one, and quest bots failed "webwalk: no render after 120 s" ~50 times in 10 min. meta.json
+  # carries the gen version (in the graph id), so a transports-only regen (gen 10, 2026-11-22) rolls it too.
   local gimg gsvc
-  gimg=$(dock run --rm --entrypoint md5sum "$img" /app/bots/data/webwalk/doors.json /app/bots/data/webwalk/collision.bin /app/bots/data/webwalk/locs.json 2>/dev/null | awk '{print $1}' | tr -d '\n')
-  gsvc=$(k exec webwalk-0 -- md5sum /app/bots/data/webwalk/doors.json /app/bots/data/webwalk/collision.bin /app/bots/data/webwalk/locs.json 2>/dev/null | awk '{print $1}' | tr -d '\n')
+  gimg=$(dock run --rm --entrypoint md5sum "$img" /app/bots/data/webwalk/{doors,transports,meta,locs}.json /app/bots/data/webwalk/collision.bin 2>/dev/null | awk '{print $1}' | tr -d '\n')
+  gsvc=$(k exec webwalk-0 -- md5sum /app/bots/data/webwalk/{doors,transports,meta,locs}.json /app/bots/data/webwalk/collision.bin 2>/dev/null | awk '{print $1}' | tr -d '\n')
   if [[ -n "$gimg" && "$gimg" != "$gsvc" ]]; then
     echo "web-walking graph differs from the service's: rolling webwalk to $sha first"
     k set image sts/webwalk "webwalkd=$img" >/dev/null && k rollout status sts/webwalk --timeout=120s | tail -1
