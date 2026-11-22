@@ -192,7 +192,7 @@ impl EventCtl {
                 (Some(hs), Some((h, s))) => { out.op_held_u(h, s, OBJ_PICKAXE_HANDLE, hs); self.log.push("lost pickaxe: head reattached".into()); return done(self); }
                 (None, _) if handle_worn && w.free_slots() > 0 => { out.inv_button(1, OBJ_PICKAXE_HANDLE, WEARPOS_RHAND, crate::ids::COM_WORN); return done(self); }
                 (_, None) => if let Some((x, z, o, _)) = w.nearest_obj(&PICKAXE_HEADS) {
-                    if w.dist(x, z) <= 12 && w.free_slots() > 0 && !given_up { out.take_obj(x, z, o); return done(self); }
+                    if w.dist(x, z) <= 12 && w.free_slots() > 0 && !given_up { self.log.push(format!("lost pickaxe: taking head {o} at {x},{z} from {:?} (dist {})", w.pos(), w.dist(x, z))); out.take_obj(x, z, o); return done(self); }
                 },
                 _ => {}
             }
