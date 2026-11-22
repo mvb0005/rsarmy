@@ -210,7 +210,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 if w.logged_out { return "server sent LOGOUT".into(); }
                 let ess = w.inv.count(ESSENCE);
-                let (trading, ferrying) = { let s = sh.lock().unwrap(); (s.trade.current.is_some(), s.ferry_q.current.is_some()) };
+                let trading = sh.lock().unwrap().trade.current.is_some();
                 if job == Job::Crafter && ess > ess_prev && trading {
                     army::tt_land(sh, name);
                     { let mut s = sh.lock().unwrap(); let p = s.trade.current.clone().unwrap_or_default();
@@ -243,7 +243,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     army::desk_trade_done(sh, (mule_have - mule_prev).min(u32::MAX as u64) as u32, army::Desk::Mule);
                 }
                 mule_prev = mule_have;
-                if job == Job::Ferry && ess > ess_prev && ferrying && w.region() == swarm::world::Region::Surface { army::desk_trade_done(sh, ess - ess_prev, army::Desk::Ferry); }
                 // essence mined: our count rising inside the mine (trades and banking happen elsewhere)
                 if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
                 ess_prev = ess;
@@ -389,9 +388,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                 }
                 job = member.job;
-                if job == Job::Ferry && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface {
-                    sh.lock().unwrap().set_job(name, Job::Runner); job = Job::Runner; // lost the talisman: back to hauling
-                }
                 // bank pipeline: after the quest, talisman holders ferry (up to MAX_BANK_FERRIES), everyone else mines.
                 // A talisman holder switches once its current load is delivered; a hauler switches right away.
                 if member.stage == army::stage::DONE && !army::in_trade(&w) && !w.has(swarm::ids::ESSENCE_NOTE) {
@@ -406,11 +402,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         Job::Miner if s.job_count(Job::HideRunner) < hide_target && w.region() == swarm::world::Region::Surface
                             && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::HideRunner),
                         Job::HideRunner if s.job_count(Job::HideRunner) > hide_target && !army::in_trade(&w) => Some(Job::Miner),
-                        Job::Runner | Job::Ferry if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),
+                        Job::Runner if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),
                         // too many ferries for the supply: one waiting at an empty bank goes mining (pickaxe stays wielded)
                         Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && army::runes_held(&w) == 0 && tal
                             && w.bank_seen && w.bank.count(ESSENCE) == 0 && w.dist(site.bank.0, site.bank.1) <= 4 && s.bank_owner.as_deref() != Some(name) => Some(Job::Miner),
-                        Job::Runner | Job::Ferry if !tal => Some(Job::Miner),
+                        Job::Runner if !tal => Some(Job::Miner),
                         // short of ferries (the crafter's 8-tick cycle outpaces 18 of them): an empty-handed miner with a talisman ferries
                         // (miners bank their talisman: one in the bank counts, bank_ferry_plan withdraws it)
                         Job::Miner if (tal || (w.bank_seen && w.bank.count(site.talisman) > 0)) && s.job_count(Job::BankFerry) < s.ferry_target() && w.region() == swarm::world::Region::Surface
@@ -441,7 +437,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 for m in &w.messages {
                     if let Some(who) = m.strip_suffix(":tradereq:") {
                         if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
-                        if job == Job::Ferry { sh.lock().unwrap().ferry_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::HideRunner { let owner = swarm::farm::hide_owner(&sh.lock().unwrap()); if owner.as_deref() == Some(name) { swarm::desk::heard_request(sh, &[&swarm::farm::HIDE_DESK], who, w.frames); } }
                         if job == Job::Mule { sh.lock().unwrap().mule_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Buyer { swarm::desk::heard_request(sh, &[&swarm::supply::desk()], who, w.frames); }
@@ -638,7 +633,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
-                else if job == Job::Ferry { army::ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if (job == Job::BankFerry || (job == Job::Miner && sh.lock().unwrap().help_since.is_some())) && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
@@ -658,9 +652,6 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 else if !exec.busy() && w.region() == swarm::site::site().region && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Crafter);
-                } else if !exec.busy() && member.stage == army::stage::DONE && !w.has(swarm::ids::AIR_TALISMAN) && w.region() == swarm::world::Region::Surface
-                    && w.dist(2984, 3288) <= 1 && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && sh.lock().unwrap().ferry().is_some() {
-                    army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Ferry); // hauler → ferry
                 }
                 {
                     // quest-role reads first: they take the role's own locks, never under `Shared` (army froze with
