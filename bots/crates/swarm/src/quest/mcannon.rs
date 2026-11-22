@@ -184,6 +184,26 @@ mod tests {
         assert!(matches!(step(10, &w), Do::Talk { npc: LAWGOF, .. }));
     }
 
+    // Do::OpLocTry (added for mcannon): op, answer the choice, then wait for a result printed after the plan's seq
+    #[test]
+    fn oploctry_waits_for_a_result_after_the_plan() {
+        use crate::exec::{Action, Cond};
+        let mut w = inv(&[(RAILING, 1)]);
+        w.me.pos = Some((2556, 3474, 0));
+        w.msg_seq = 7;
+        let mut run = super::super::Run::new(&QUEST);
+        run.teleport = true; // no web walking graph in tests; we're beside the railing anyway
+        let d = step(1, &w);
+        let super::super::Plan::Act(v) = super::super::act(&mut run, &w, &Default::default(), "t", d) else { panic!("not Act") };
+        assert_eq!(v.len(), 3, "{v:?}");
+        let Action::OpLoc { id: 15, x: 2556, z: 3475, until: Cond::Any(first), .. } = &v[0] else { panic!("{:?}", v[0]) };
+        assert!(first.iter().any(|c| matches!(c, Cond::ChatOpen)) && first.iter().any(|c| matches!(c, Cond::MsgAfter(7, "fail and cut yourself"))));
+        assert!(matches!(&v[1], Action::Dialog { choices, .. } if choices == &vec!["Try to replace"]));
+        let Action::Wait { until: Cond::Any(res), .. } = &v[2] else { panic!("{:?}", v[2]) };
+        assert_eq!(res.len(), RAILING_RESULTS.len());
+        assert!(res.iter().all(|c| matches!(c, Cond::MsgAfter(7, _))));
+    }
+
     #[test]
     fn remains_then_the_commander() {
         assert!(matches!(step(2, &inv(&[])), Do::TakeAt { obj: REMAINS, at: AT_REMAINS }));
