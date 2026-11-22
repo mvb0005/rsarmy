@@ -884,9 +884,9 @@
             const d = a.duel || {}, fm = a.farm || {};
             cards.push(`<div class="card"><h3>Combat <span>${esc(d.mode ?? '')}</span></h3>
                 <div class="big num">${kfmt(d.xph_fleet_10m)} <span class="dim" style="font-size:12px;font-weight:400">xp/h (10m)</span></div>
-                ${row('kills (10m)', `${d.kills ?? 0} (${d.kills_10m ?? 0})`)}
+                ${row('kills (10m)', `${Object.values(fm.kills || {}).reduce((x, y) => x + y, 0)} (${(fm.cows_10m ?? 0) + (fm.chickens_10m ?? 0)})`)}
                 ${row('farm 60m', fm.on ? `${fm.chickens_60m ?? 0} chk · ${fm.cows_60m ?? 0} cow` : 'off')}
-                ${row('talismans', d.talismans ?? '–')}${spark(d.xp_per_min_30)}</div>`);
+                ${spark(d.xp_per_min_30)}</div>`);
             const jobsRc = Object.entries(a.rc_jobs || {}).sort((x, y) => y[1] - x[1]);
             cards.push(`<div class="card" style="flex-basis:220px"><h3>RC army <span class="num">${jobsRc.reduce((s, [, n]) => s + n, 0)} bots</span></h3>
                 <div class="jobs">${jobsRc.map(([j, n]) => `<span>${esc(j)} <b class="num">${n}</b></span>`).join('')}</div>

@@ -1,5 +1,7 @@
 # Body runes
 
+> **2026-11-21: the talisman logistics below (guard-pack loot → collector → staging at Falador east, `body.rs`, `Desk::Collect`/`Stage`, control `body_talismans`/`talisman_collector`) were deleted as dead code** (off, no activity in 24 h). Body crafting itself, BankFerries carrying body talismans, and Rescue/Return are live. The rest of this doc is history.
+
 Air gives 5 xp per essence and body gives 7.5. Runelord (level 81) crafts air at about 98k xp/h on an 8-tick trade
 cycle. At the same cycle, body raises that to about 150k xp/h. The user picked body over mind on 2026-11-16: mind is
 only 5.5 xp, and we have no mind talismans.

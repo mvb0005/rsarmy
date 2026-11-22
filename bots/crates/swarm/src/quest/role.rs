@@ -314,9 +314,8 @@ pub fn events() -> Vec<String> { std::mem::take(&mut *LOG.lock().unwrap()) }
 /// Re-deal the draft from the roster (every control poll).
 pub fn refresh(s: &Shared) {
     let n = TARGET.load(Ordering::Relaxed);
-    let collector = crate::body::collector();
     let mut names: Vec<&str> = s.roster.iter()
-        .filter(|m| m.job == Job::Duelist && !m.retired && collector.as_deref() != Some(m.name.as_str()))
+        .filter(|m| m.job == Job::Duelist && !m.retired)
         .map(|m| m.name.as_str()).collect();
     names.sort();
     let bots = BOTS.lock().unwrap();

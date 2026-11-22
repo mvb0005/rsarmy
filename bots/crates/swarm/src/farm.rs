@@ -4,13 +4,14 @@
 //! surplus RC Miners) hold a trade desk in the cow field (HIDE_DESK, on the shared trade engine swarm::desk) and walk
 //! full loads to the Draynor bank (rev 274 has no Lumbridge bank).
 //!
-//! Switched on with `"duel_mode": "farm"` in the control file; `"hide_runners": N` (default 2) sets the runner count.
+//! Always on (the only combat mode since dueling and the guard pack were deleted, 2026-11-21); `"hide_runners": N`
+//! (default 2) sets the runner count.
 //!
 //! Combat in both pens is single-way (content `player_combat.rs2`: "Someone else is fighting that." within 8 ticks of
 //! another player's hit; neither pen is in maps/multiway.csv), so unlike the guard pack every fighter claims its own
 //! npc. Cows respawn after 90 ticks, chickens after 50 (npc configs): kills are respawn-limited.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,10 +67,8 @@ pub const HIDE_DESK: DeskSpec = DeskSpec { level: 0, name: "hides", flow: Flow::
 pub const HIDE_CAP: u32 = 13;
 pub const GIVE_AT: u32 = 10;
 
-pub static FARM_MODE: AtomicBool = AtomicBool::new(false);
-pub fn on() -> bool { FARM_MODE.load(Ordering::Relaxed) }
 pub static RUNNERS: AtomicUsize = AtomicUsize::new(2);
-pub fn runners_target() -> usize { if on() { RUNNERS.load(Ordering::Relaxed) } else { 0 } }
+pub fn runners_target() -> usize { RUNNERS.load(Ordering::Relaxed) }
 
 /// name → pen, refreshed from the roster (sorted duelist names alternate cows, chickens: stable across hot reloads)
 static ASSIGN: LazyLock<Mutex<HashMap<String, &'static Pen>>> = LazyLock::new(Default::default);
@@ -99,7 +98,7 @@ pub fn json(s: &Shared) -> serde_json::Value {
     let mut st = STATS.lock().unwrap();
     st.kill_times.retain(|(t, _)| t.elapsed() < Duration::from_secs(3600));
     let per = |p: &str, secs: u64| st.kill_times.iter().filter(|(t, n)| *n == p && t.elapsed().as_secs() < secs).count();
-    serde_json::json!({ "on": on(), "kills": st.kills, "cows_10m": per("cows", 600), "chickens_10m": per("chickens", 600),
+    serde_json::json!({ "on": true, "kills": st.kills, "cows_10m": per("cows", 600), "chickens_10m": per("chickens", 600),
         "cows_60m": per("cows", 3600), "chickens_60m": per("chickens", 3600), "hides_banked": st.hides_banked, "runner_trips": st.trips,
         "desk": hide_owner(s), "hide_desk": crate::desk::status(s, &HIDE_DESK) })
 }
@@ -201,7 +200,7 @@ pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != 
 /// A cow fighter hands its hides to the runner: enough to be worth a trade, or a trade already under way.
 /// (`s` is the caller's Shared guard: nothing here locks it again)
 pub fn giving(name: &str, w: &World, s: &Shared) -> bool {
-    if !on() || !pen_of(name).is_some_and(|p| std::ptr::eq(p, &COWS)) || !COWS.here(w) { return false; }
+    if !pen_of(name).is_some_and(|p| std::ptr::eq(p, &COWS)) || !COWS.here(w) { return false; }
     let Some(owner) = hide_owner(s) else { return false };
     if !can_hold(s, &owner, false) { return false; }
     // (not merely queued: a fighter that queued with 2 hides stood at the desk instead of fighting, 2026-11-17. The
@@ -270,14 +269,14 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let Some(pen) = pen_of(name) else { return vec![] };
     if pen.here(w) || w.region() != Region::Surface { return vec![]; }
-    let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD || crate::body::keep(o);
-    let near_fal = w.dist(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1) <= 25 || crate::guards::in_camp(w);
+    let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD;
+    let near_fal = w.dist(crate::ids::FAL_WEST_BANK.0, crate::ids::FAL_WEST_BANK.1) <= 25;
     if near_fal {
         let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep(*o)).collect();
         junk.sort(); junk.dedup();
         if !junk.is_empty() {
-            return vec![Action::WalkNear(crate::guards::WEST_BANK.0, crate::guards::WEST_BANK.1, 1),
-                Action::BankOps { booth: crate::guards::WEST_BOOTH, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }];
+            return vec![Action::WalkNear(crate::ids::FAL_WEST_BANK.0, crate::ids::FAL_WEST_BANK.1, 1),
+                Action::BankOps { booth: crate::ids::FAL_WEST_BOOTH, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }];
         }
         return vec![Action::Route(pen.from_fal.into())];
     }

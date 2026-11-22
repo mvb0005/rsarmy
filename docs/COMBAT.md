@@ -1,5 +1,7 @@
 # Combat family ("Steel") — training curriculum
 
+> **2026-11-21: Duel Arena dueling and the Falador guard pack (`guards.rs`, control `duel_mode`) were deleted as dead code** (`duel_mode` was `farm` since 2026-11-17, no activity in 24 h). The combat family farms the Lumbridge pens (`farm.rs`) between quests; `duel.rs` keeps the weapon ladder, styles and stats.
+
 Status (2026-11-15): **phase 1 live as Duel Arena training** (`bots/crates/swarm/src/duel.rs`, `Job::Duelist`; control
 file `"duelists": 20`). Defence is never trained, no shield worn. First measurement at levels 1–4: ~1,160 combat xp/h
 per bot (fleet ~23k/h), 32 duels in 7 min, setup ~6 s + fight ~72 s per duel. At level 1 the max hit is 1, so this is

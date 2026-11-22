@@ -32,9 +32,7 @@ fn probe(sh: &Arc<Mutex<Shared>>) -> Vec<(&'static str, bool)> {
     let mut v = vec![("Shared", matches!(sh.try_lock(), Err(TryLockError::WouldBlock)))];
     crate::supply::lock_probe(&mut v);
     crate::quest::role::lock_probe(&mut v);
-    crate::guards::lock_probe(&mut v);
     crate::farm::lock_probe(&mut v);
-    crate::body::lock_probe(&mut v);
     crate::nav::lock_probe(&mut v);
     crate::courier::lock_probe(&mut v);
     crate::fleet::lock_probe(&mut v);

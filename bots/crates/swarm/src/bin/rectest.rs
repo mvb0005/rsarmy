@@ -131,7 +131,7 @@ async fn main() -> Result<()> {
                         // death: respawned in Lumbridge after being far away (wolves on White Wolf Mountain, …)
                         if w.dist(3222, 3218) > 60 { far_from_spawn = true; } else if far_from_spawn && w.dist(3222, 3218) <= 4 { died += 1; far_from_spawn = false; println!("   {}: died (respawn)", s.name); }
                         let label = exec.label();
-                        let home = w.dist(3105, 3162) <= 3 && w.pos().is_some_and(|p| p.2 == 0) || label == "walk tower_to_duel_lobby" || swarm::duel::in_duel_area(&w); // (after a death: spawn → lobby)
+                        let home = w.dist(3105, 3162) <= 3 && w.pos().is_some_and(|p| p.2 == 0) || swarm::farm::in_pen(&w); // (fighters: their farm pen)
                         let secs = t0.elapsed().as_secs();
                         if home {
                             results.push(format!("ok   {} in {secs} s{}", s.name, if died > 0 { format!(" (died {died}x on the way)") } else { String::new() })); println!("{}", results.last().unwrap());

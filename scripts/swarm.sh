@@ -60,7 +60,7 @@ seed() {
   cp bots/data/rcarmy-roster.json "$t/rcarmy-roster.json"
   python3 -c "import json,sys; d=json.load(open('.tui/rcarmy-control.json')); d['kube']=True; d['reload']=None; d['shutdown']=None; json.dump(d, open(sys.argv[1],'w'), indent=2)" "$t/rcarmy-control.json"
   # (not metrics/: 2 GB of history; the pod starts its own, the host keeps the old one for replays)
-  for f in rcarmy-muled.txt guards-talismans.txt rcarmy-mining.json rcarmy-mining-xp.log rcarmy-xp.log rcarmy-ess.log \
+  for f in rcarmy-muled.txt rcarmy-mining.json rcarmy-mining-xp.log rcarmy-xp.log rcarmy-ess.log \
            rcarmy-mining-gain.log rcarmy-best-streak.json body-staged.json quest-stuck.jsonl fixes.jsonl fleet-control.json; do
     [[ -e ".tui/$f" ]] && cp ".tui/$f" "$t/"
   done

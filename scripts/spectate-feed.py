@@ -92,10 +92,8 @@ def summarize(d):
         },
         "ess": {"mined_total": ess.get("mined_total"), "used_total": ess.get("used_total")},
         "mining": pick(d.get("mining") or {}, "accounts", "total_xp", "gained", "xph_10m", "xph_60m"),
-        "duel": pick(d.get("duel") or {}, "mode", "duels", "kills", "kills_10m", "talismans", "xph_fleet_10m",
-                     "xp_per_min_30"),
+        "duel": pick(d.get("duel") or {}, "mode", "xph_fleet_10m", "xp_per_min_30"),
         "farm": d.get("farm"),
-        "body": pick(d.get("body") or {}, "phase", "collector", "staged", "collector_notes"),
         "fleet": {
             **pick(fleet, "members", "online", "jobs", "sites", "deaths", "gather_xp_total", "doric_done"),
             "fish_desk": pick(fleet.get("fish_desk") or {}, "cooks", "fish_in", "line", "loads_turned_away"),
@@ -166,7 +164,7 @@ def merged_status():
         crafter_here = any(b.get("job") == "Crafter" and b.get("online") for b in d.get("bots") or [] if b not in (o.get("bots") or []))
         crafter_there = any(b.get("job") == "Crafter" and b.get("online") for b in o.get("bots") or [])
         if crafter_there and not crafter_here:
-            for k in ("main", "trade", "mining", "ess_flow", "body"):
+            for k in ("main", "trade", "mining", "ess_flow"):
                 if o.get(k) is not None: d[k] = o[k]
         d["updated"] = min(d.get("updated") or 0, o.get("updated") or 0) or d.get("updated")
     return d
