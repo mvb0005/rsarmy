@@ -66,6 +66,9 @@ async fn main() -> Result<()> {
     let mut w = World::default();
     let mut rbuf = vec![0u8; 32768];
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
+    // SIGTERM / Ctrl-C: log out cleanly. A killed questbot left its account "already logged in" on the local world
+    // for hours (qsh1..qsh3, 2026-11-19)
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let t0 = Instant::now();
     let (mut ci, mut next_cheat) = (0usize, Instant::now() + Duration::from_secs(3));
     let mut settle: Option<Instant> = None;
@@ -81,10 +84,16 @@ async fn main() -> Result<()> {
     loop {
         tokio::select! {
             _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
+            _ = term.recv() => { println!("{user}: SIGTERM: logging out"); break; }
+            _ = tokio::signal::ctrl_c() => { println!("{user}: Ctrl-C: logging out"); break; }
             r = ss.stream.read(&mut rbuf) => {
                 let n = r?; anyhow::ensure!(n > 0, "server closed the connection");
                 ss.frames.push(&rbuf[..n]);
-                while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); }
+                while let Some(f) = ss.frames.next()? {
+                    w.on_frame(f.opcode, &f.body);
+                    // npc overhead text as it arrives (a quest npc's reaction: the prodded sheep's "BAAAAA!")
+                    for (nid, t) in w.npcs.says.drain(..) { if !t.starts_with("Baa") { println!("{user}: npc #{nid} says {t:?}"); } }
+                }
             }
         }
         anyhow::ensure!(t0.elapsed() < Duration::from_secs(3600), "timed out");
@@ -102,6 +111,13 @@ async fn main() -> Result<()> {
             let objs: Vec<(i32, i32, &Vec<(u16, u32)>)> = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 4).map(|((x, z), s)| (*x, *z, s)).collect();
             println!("{user}: {:?} hp={} near={:?} objs={:?} colour={:?} exec={} · inv {:?} · last msg {:?}", w.pos(), w.level(3), near, objs,
                 db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), inv, w.recent.back().map(|m| &m.1));
+            // worn, the open chat, the latest interface texts and npc overhead text: why an op did nothing (a refusal
+            // in a chat box never reaches the message list)
+            let worn: Vec<u16> = w.worn.slots.iter().flatten().map(|(o, _)| *o).collect();
+            let mut texts: Vec<(&u64, &u16)> = w.text_frame.iter().map(|(c, f)| (f, c)).collect();
+            texts.sort();
+            let latest: Vec<&String> = texts.iter().rev().take(3).filter_map(|(_, c)| w.texts.get(*c)).collect();
+            println!("{user}:   worn {worn:?} chat {:?} texts {latest:?} says {:?}", w.chat, w.npcs.says);
         }
         let before = ss.out.buf.len();
         // tick eating on quest stages that tank monsters (quest::survive), before the executor's send

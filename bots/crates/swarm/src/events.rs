@@ -94,6 +94,8 @@ pub struct EventCtl {
     /// the xp lamp refused Runecraft (no Rune Mysteries): pick Mining
     lamp_no_rc: bool,
     fled: Option<Instant>,
+    /// flee episode: where the hostile first stood, when we last fled, how many tries (the direction must not flip as the npc circles us)
+    flee_ep: Option<(i32, i32, Instant, usize)>,
     mime_emote: Option<usize>,
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
@@ -218,8 +220,18 @@ impl EventCtl {
                     r if crate::site::of_region(r).is_some() => return Some(vec![crate::site::exit_altar(w)]),
                     Region::Mine => { let p = crate::army::nearest_portal(w); return Some(vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 }]); }
                     _ => if let (Some((hx, hz, _)), Some((x, z, _))) = (hostile, w.pos()) {
-                        let (dx, dz) = ((x - hx).signum(), (z - hz).signum());
-                        return Some(vec![Action::WalkNear(x + dx * 10 + if dx == 0 && dz == 0 { 10 } else { 0 }, z + dz * 10, 2)]);
+                        // one origin per episode (an npc that circles us flipped the direction every 8 s: Mae Carter
+                        // oscillated beside a triffid and died, 2026-11-21); a retry rotates the direction (walls)
+                        let (ox, oz, tries) = match self.flee_ep {
+                            Some((ox, oz, t, n)) if t.elapsed() < Duration::from_secs(40) => (ox, oz, n + 1),
+                            _ => (hx as i32, hz as i32, 0),
+                        };
+                        self.flee_ep = Some((ox, oz, Instant::now(), tries));
+                        const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+                        let (dx, dz) = ((x as i32 - ox).signum(), (z as i32 - oz).signum());
+                        let base = RING.iter().position(|d| *d == (dx, dz)).unwrap_or(0);
+                        let (rx, rz) = RING[(base + [0, 2, 6, 4, 1, 7, 3, 5][tries % 8]) % 8];
+                        return Some(vec![Action::WalkNear(x + rx * 10, z + rz * 10, 3)]);
                     },
                 }
             }
