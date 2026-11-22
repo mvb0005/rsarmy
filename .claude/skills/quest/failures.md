@@ -27,6 +27,11 @@ Usually not web walking's fault. Find which of these it is before touching the g
   and a target only an override can reach is filtered out of the graph's candidates in `auto::step`.
 - **A relog before the budget:** rcarmy relogs after 6 executor failures in a row, the role gives up after
   `MAX_FAILS` = 6 counted one plan later: a questing "no path" no longer counts toward the relog (2026-11-21).
+- **A pocket box that spills into the next cave:** an escape's box spanning two map squares catches a neighbouring
+  cave, and every Steel there off that quest is sent to a door it can't reach. Waterfall's dungeon box (z from 9850)
+  held the Dwarf Cannon crate (2571,9850, square 40_153): "no path from (0, 2570, 9850) to 0,2575,9862~3". Draw pocket
+  boxes on map-square edges (x/64, z/64) and check them with `webwalk route` from the neighbour. An escape's
+  "no path" now counts as a failure (`role::escaping`), since the fare check never sees it (2026-11-21).
 - **Stale generated data:** after a change to `gen-webwalk.mts` or the renderer (`RENDER_VERSION`, `GEN_VERSION`),
   run `scripts/gen-webwalk.sh` in the shared checkout before the reload, or live bots keep the old graph.
 

@@ -97,6 +97,10 @@ struct Bot {
     /// a trip failed "no path": maybe the fare (web walking plans a boat only when we can pay it). The next plan, short of
     /// FARE_COINS, gets coins first and retries; with the coins the failure counts as usual.
     no_path: bool,
+    /// the last plan was another quest's escape (role::plan's pocket checks), not this quest's step: its "no path" is no
+    /// fare problem and the fare check (after the escapes) never runs for it, so it counts as an ordinary failure, here
+    /// and in rcarmy's relog count (Cy, Fen Steel retried a misplaced Waterfall escape uncounted, 2026-11-21)
+    escaping: bool,
     /// coins were fetched for that fare (bank or treasury): the next check with the fare in hand is the retry, not a failure
     fare_fetched: bool,
     /// the last one-shot step planned and how many times in a row (repeat guard, `loops`)
@@ -423,11 +427,8 @@ pub fn current(name: &str) -> Option<&'static str> {
     lock_bots().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)
 }
 
-/// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
-pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
-    if !active(name) { return None; }
-    // the quest it's on (one BOTS lock for the escape checks below)
-    let cur = current(name);
+/// A way out of another quest's closed pocket (none of them is in web walking), checked before every quest step.
+fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<Action>> {
     // stranded in one of Draynor Manor's closed pockets (closet, hidden room, oil room: quest/haunted.rs escape) while on
     // another quest: every trip from there fails, so out first. Ernest's own step handles them itself.
     let on_ernest = cur == Some("haunted");
@@ -465,6 +466,20 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     // and Jungle Potion's Rogue's Purse cave (quest::auto::jungle)
     let on_jungle = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
+    None
+}
+
+/// The last plan was an escape (rcarmy counts its "no path" toward the relog like any failure).
+pub fn escaping(name: &str) -> bool { lock_bots().get(name).is_some_and(|b| b.escaping) }
+
+/// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
+pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
+    if !active(name) { return None; }
+    // the quest it's on (one BOTS lock for the escape checks below)
+    let cur = current(name);
+    let esc = escape_plan(name, w, cur);
+    if let Some(b) = lock_bots().get_mut(name) { b.escaping = esc.is_some(); }
+    if esc.is_some() { return esc; }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {
@@ -708,7 +723,7 @@ pub fn failed(name: &str, why: &str) {
     let Some(id) = b.run.as_ref().map(|r| r.quest.id) else { return };
     // one failed trip re-fails "no path" every re-plan until the fare check runs: count it once (Cy Steel's 4 repeats
     // plus the check's own count made MAX_FAILS, 2026-11-18)
-    if why.contains("no path") { b.no_path = true; return; }
+    if why.contains("no path") && !b.escaping { b.no_path = true; return; }
     b.fails += 1;
     if b.fails >= MAX_FAILS { give_up(name, b, id, &format!("{MAX_FAILS} failed actions in a row, last: {why}")); }
 }
@@ -827,6 +842,26 @@ mod tests {
         let next = b.run.as_ref().map(|r| r.quest.id);
         assert!(r.is_some_and(|v| !v.is_empty()) && next.is_some_and(|q| q != "hazeelcult"), "the next quest's step: {next:?}");
         assert!(b.planning.is_none(), "the bot's own state back in BOTS, not the placeholder");
+    }
+
+    #[test]
+    fn an_escapes_no_path_counts() {
+        let name = "test escape no-path Steel";
+        {
+            let mut bots = lock_bots();
+            let b = bots.entry(name.to_string()).or_default();
+            b.run = Some(Run::new(super::super::quest("runemysteries").unwrap()));
+        }
+        let np = "webwalk: no path from (0, 2570, 9850) to 0,2575,9862~3";
+        failed(name, np);
+        { let bots = lock_bots(); let b = &bots[name]; assert!(b.no_path && b.fails == 0, "a quest trip's no path: the fare check's"); }
+        lock_bots().get_mut(name).unwrap().no_path = false;
+        lock_bots().get_mut(name).unwrap().escaping = true;
+        assert!(escaping(name));
+        for _ in 0..MAX_FAILS { failed(name, np); }
+        let bots = lock_bots();
+        let b = &bots[name];
+        assert!(!b.no_path && b.run.is_none() && b.stuck.contains_key("runemysteries"), "an escape's no path counts: STUCK at MAX_FAILS");
     }
 
     #[test]

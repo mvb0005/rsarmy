@@ -69,8 +69,9 @@ const PART_RESULTS: &[&str] = &["manage to fix it", "already fixed this part", "
 
 pub const KEEP: &[u16] = &[COINS, RAILING, REMAINS, TOOLKIT, NOTES, MOULD];
 
-/// in the Goblin cave under the Fishing Guild
-pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2540..=2650).contains(&x) && (9780..=9870).contains(&z)) }
+/// in the Goblin cave under the Fishing Guild (map square 40_153: x from 2560, z to 9855; past those are Glarial's tomb
+/// and the Waterfall dungeon, other caves)
+pub fn in_cave(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2560..=2650).contains(&x) && (9780..=9855).contains(&z)) }
 /// in the cannon shed (the two tiles west of the cannon; webwalk_routes probe: closed by its quest door)
 pub fn in_shed(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && x == 2576 && (3460..=3464).contains(&z)) }
 /// in Nulodion's room (x 3008..=3014, z 3449..=3454: the tiles reachable from inside its quest door)
