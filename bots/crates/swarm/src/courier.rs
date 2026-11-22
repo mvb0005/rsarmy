@@ -520,7 +520,9 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     use crate::exec::BankOp;
     let cert = crate::fleet::CERT_IRON;
     let notes = w.inv.count(cert);
-    let banked = if w.bank_seen { w.bank.count(cert) } else { 0 };
+    // a bank stores noted items unnoted: the collected notes sit there as raw iron ore (440), never as 441 notes, so
+    // counting `cert` read 0 forever and the shipment never ran (~84k ore in Mira Tanner's bank, 2026-11-22)
+    let banked = if w.bank_seen { w.bank.count(crate::fleet::IRON) } else { 0 };
     let qm = crate::fleet::sites().qm();
     let qm_booth = crate::fleet::sites().booth();
     let at_qm = w.pos().is_some_and(|p| p.2 == 0) && w.dist(qm.0, qm.1) <= 3;
@@ -550,7 +552,7 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if banked > 0 && qm_iron(sh) < IRON_WANT {
         if w.pos().is_some_and(|p| p.2 == 0) && w.dist(qm_booth.1, qm_booth.2) <= 4 {
             note(m, w, &format!("withdrawing {banked} notes at the Falador west bank"), 0);
-            return Some(vec![Action::BankOps { booth: qm_booth, ops: vec![BankOp::Withdraw { obj: cert, got: cert, noted: false, min: 1 }], timeout: 60 }]);
+            return Some(vec![Action::BankOps { booth: qm_booth, ops: vec![BankOp::Withdraw { obj: crate::fleet::IRON, got: cert, noted: true, min: 1 }], timeout: 60 }]);
         }
         // Falador Teleport when we can (user: "much faster and more efficient"): its runes first, laws from the Steels;
         // none to be had (no Steel holds laws) → the boats (runes_plan returns None)
