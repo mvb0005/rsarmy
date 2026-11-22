@@ -21,6 +21,8 @@ pub const NPC_PLANT: u16 = 407;
 pub const OBJ_TRIFFID_FRUIT: u16 = 464;
 pub const NPC_GOLEMS: [u16; 6] = [413, 414, 415, 416, 417, 418];
 pub const NPC_MIME: u16 = 1056;
+/// macro_<ore>rock1/2 (exploding rock, loc.pack 2119..2138): the 5th swing deals 10 damage
+pub const GAS_LOCS: std::ops::RangeInclusive<u16> = 2119..=2138;
 /// skill-event guardians that attack their target, scaled to its combat level (content: macro events/configs/antimacro.npc;
 /// level-1 versions: 20-25 hp, attack/strength 9 — they kill a level-3 bot). Only the target can fight them
 /// ("It's not after you.", player_combat.rs2), so the counter is to walk off: they leash at maxrange 5 and despawn.
@@ -293,6 +295,22 @@ impl EventCtl {
             if !near.is_empty() {
                 self.ev_near_logged = Some(Instant::now());
                 self.log.push(format!("event npc near: hostile {:?} hp {:?} at {:?} slot {:?} busy {busy} trading {trading} fled {:?}s [{}]", hostile, w.stats.get(&3), w.pos(), mine, self.fled.map(|t| t.elapsed().as_secs()), near.join(", ")));
+            }
+        }
+        // exploding rock (macro_event_gas.rs2: a mining swing may turn the rock into macro_<ore>rock1/2 (loc 2119..=2138), the server keeps
+        // swinging for us and the 5th swing deals 10 damage + breaks the pickaxe): Digger deaths at mine_exam_centre 2026-11-22, hp 10 to 0
+        // with no npc and no flee line. A walk ends the swing; hp over 10 survives it.
+        if self.flee_attackers && hostile.is_none() && w.level(3) <= 10 && self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
+            if let Some((x, z, _)) = w.pos() {
+                let gas = w.locs.iter().find(|((lx, lz), v)| (lx - x as i32).abs().max((lz - z as i32).abs()) <= 3 && v.iter().any(|(_, id)| GAS_LOCS.contains(id))).map(|((lx, lz), _)| (*lx, *lz));
+                if let Some((gx, gz)) = gas {
+                    self.fled = Some(Instant::now());
+                    let (dx, dz) = ((x as i32 - gx).signum(), (z as i32 - gz).signum());
+                    let (dx, dz) = if (dx, dz) == (0, 0) { (1, 0) } else { (dx, dz) };
+                    let to = (x as i32 + dx * 6, z as i32 + dz * 6);
+                    self.log.push(format!("gas rock at {gx},{gz}: stepping off from {x},{z} to {},{} (hp {:?})", to.0, to.1, w.stats.get(&3)));
+                    return Some(vec![Action::WalkNear(to.0, to.1, 3)]);
+                }
             }
         }
         if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
