@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder", "priestperil"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -407,6 +407,9 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     // and Plague City's (West Ardougne, the sewer, McGrubor's Wood: none of their ways out is in web walking)
     let on_elena = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "elena");
     if !on_elena { if let Some(v) = super::elena::escape_actions(w) { return Some(v); } }
+    // and Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates)
+    let on_pip = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "priestperil");
+    if !on_pip { if let Some(v) = super::priestperil::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {

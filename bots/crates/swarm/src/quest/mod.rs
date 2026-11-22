@@ -255,6 +255,9 @@ pub enum Do {
     // and p_delay(1) between; Talk's dialogue ended at the first close, the bot walked off and that interrupted his loop
     // after ~11 bones each time (qdemon3). Stay (sending nothing) until `until`, clicking any pages that come up
     TalkUntil { npc: u16, at: (u8, i32, i32), choices: &'static [&'static str], until: Until },
+    // added for priestperil: rune essence from Aubury's mine (Rune Mysteries done): his op4 Teleport, the rock until
+    // `keep` free slots are left (or the pack is too full), then the exit portal. The RC army's runner plan, as a step
+    Essence { keep: usize },
     // added for sheepherder: one diseased sheep of type `npc`. Loose `bones` → take them; the sheep in the pen → feed it
     // the poison (we're inside); else herd the nearest one outside one prod at a time (sheepherder::push_from), going to
     // its `spawns` when none is in view
@@ -357,6 +360,7 @@ pub mod prince;
 pub mod gobdip;
 pub mod squire;
 pub mod sheepherder;
+pub mod priestperil;
 pub mod demon;
 pub mod fortress;
 pub mod drunkmonk;
@@ -391,6 +395,7 @@ pub const QUESTS: &[Quest] = &[
     mcannon::QUEST,
     squire::QUEST,
     sheepherder::QUEST,
+    priestperil::QUEST,
 ];
 pub fn quest(id: &str) -> Option<&'static Quest> {
     // "auto:<id>": the generic runner on the compiled graph (quest::auto), beside any hand spec of the same quest
@@ -403,6 +408,11 @@ pub fn quest(id: &str) -> Option<&'static Quest> {
 pub fn missing(id: &str, w: &World) -> Option<String> {
     match id {
         "squire" => squire::missing(w),
+        // stage 9's fifty essence come from Aubury's mine, whose teleport needs Rune Mysteries
+        "priestperil" => match db().and_then(|d| d.quests.get("runemysteries")).and_then(|q| qstate(w, q.com)) {
+            Some(QState::Done) => None,
+            _ => Some("Rune Mysteries (Aubury's essence mine)".into()),
+        },
         _ => None,
     }
 }
@@ -680,7 +690,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // + Prince Ali's cell (its door opens only from inside, prince::cell_out): after the rescue qbeer1 tried to bank food
     // from there, "no path … (18 tiles searched)" (2026-11-19)
     // + the Witch's House, its cellar, garden and shed (behind quest-locked doors; ball::escape is the way out)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w);
+    // + Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates web walking can't pass)
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -1131,6 +1142,23 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             v.push(Action::Dialog { choices: choices.to_vec(), until: Cond::Near(land.0, land.1, 0), timeout: 60 });
             Plan::Act(v)
         }
+        Do::Essence { keep } => {
+            use crate::ids::{ESSENCE_ROCKS, LOC_ESSENCE_ROCK, LOC_MINE_PORTAL, MINE_PORTALS, NPC_AUBURY};
+            use crate::world::Region;
+            let nearest = |ps: &[(i32, i32)]| *ps.iter().min_by_key(|(x, z)| w.dist(*x, *z)).unwrap();
+            if w.region() == Region::Mine {
+                if w.free_slots() > keep {
+                    let r = nearest(&ESSENCE_ROCKS);
+                    return Plan::Act(vec![Action::OpLoc { op: 1, id: LOC_ESSENCE_ROCK, x: r.0, z: r.1, until: Cond::Any(vec![Cond::FreeAtMost(keep), Cond::Msg("too full")]), timeout: 300, resend: 30 }]);
+                }
+                let p = nearest(&MINE_PORTALS);
+                return Plan::Act(vec![Action::OpLoc { op: 1, id: LOC_MINE_PORTAL, x: p.0, z: p.1, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 10 }]);
+            }
+            let Some(mut v) = go(run, w, rt, (0, 3253, 3401), 4) else { return Plan::Stuck(format!("{}: no way to Aubury", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpNpc { op: 4, ntype: NPC_AUBURY, until: Cond::Region(Region::Mine), timeout: 40 });
+            Plan::Act(v)
+        }
         Do::Travel { at, r } => {
             let Some(v) = go(run, w, rt, at, r) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
             Plan::Act(v)
@@ -1220,6 +1248,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "mcannon" => mcannon::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
+        "priestperil" => priestperil::KEEP,
         "vampire" => &[vampire::STAKE, vampire::GARLIC, vampire::BEER, vampire::HAMMER, crate::ids::COINS],
         "gobdip" => gobdip::KEEP,
         "imp" => &[imp::BLACK_BEAD, imp::RED_BEAD, imp::WHITE_BEAD, imp::YELLOW_BEAD],
@@ -1331,7 +1360,7 @@ pub fn room_for_withdraw(w: &World, obj: u16) -> Option<u16> {
 pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if w.free_slots() > 0 || w.has(obj) && obj == crate::ids::COINS { return None; }
     // not from a pocket with no walking way out (the bank waits till the quest's steps leave it)
-    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) { return None; }
+    if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
     let (px, pz, pl) = w.pos()?;
