@@ -64,6 +64,8 @@ if rc and os.path.exists(xpp):
     quiet = int(now - last_change) if last_change else 9999
     if quiet > 180: alerts.append(f"Runelord no xp for {quiet} s")
 
+# paused bots are offline by design (Bot spec.paused), so they never count against the online check
+bots = [b for b in bots if not b.get("paused")]
 online = sum(1 for b in bots if b.get("online"))
 if online < len(bots): alerts.append(f"online {online}/{len(bots)}: offline " + ",".join(b["name"] for b in bots if not b.get("online"))[:200])
 couriers = [b for b in bots if b.get("job") == "Courier"]
