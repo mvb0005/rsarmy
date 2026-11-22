@@ -10,3 +10,12 @@ publish = false
 [profile.release]
 debug = 1          # keep symbols for profiling
 lto = "thin"
+
+# Deploy builds (scripts/swarm.sh image): fast to rebuild after a small change. Release opts without LTO, incremental,
+# many codegen units, no debug info. One changed file rebuilt in 62 s under `release` (thin LTO + debug, 2026-11-19).
+[profile.deploy]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+debug = 0

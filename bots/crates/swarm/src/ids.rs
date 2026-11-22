@@ -7,6 +7,9 @@ pub const ESSENCE: u16 = 1436; // blankrune
 pub const AIR_RUNE: u16 = 556;
 pub const BODY_RUNE: u16 = 559; // bodyrune
 pub const BODY_TALISMAN: u16 = 1446;
+/// Falador west bank: in front of the booths, and the booth (farm fighters bank their loot here)
+pub const FAL_WEST_BANK: (i32, i32) = (2946, 3368);
+pub const FAL_WEST_BOOTH: (u16, i32, i32) = (LOC_BANK_BOOTH, 2946, 3367);
 pub const CERT_BODY_TALISMAN: u16 = 1447; // noted body talisman (deposit un-notes it)
 pub const BRONZE_PICKAXE: u16 = 1265;
 pub const COINS: u16 = 995;

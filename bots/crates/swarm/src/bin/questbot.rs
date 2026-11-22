@@ -107,7 +107,9 @@ async fn main() -> Result<()> {
             next_status = Instant::now() + Duration::from_secs(10);
             let near: Vec<(u16, i32, i32)> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).map(|n| (n.ntype, n.x, n.z)).collect();
             let inv: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
-            println!("{user}: {:?} hp={} near={:?} colour={:?} exec={} · inv {:?} · last msg {:?}", w.pos(), w.level(3), near,
+            // ground objs within 4 (a TakeAt that waits forever: is the obj there at all?)
+            let objs: Vec<(i32, i32, &Vec<(u16, u32)>)> = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 4).map(|((x, z), s)| (*x, *z, s)).collect();
+            println!("{user}: {:?} hp={} near={:?} objs={:?} colour={:?} exec={} · inv {:?} · last msg {:?}", w.pos(), w.level(3), near, objs,
                 db.quests.get(q.id).and_then(|d| w.if_colours.get(&d.com)), exec.describe(), inv, w.recent.back().map(|m| &m.1));
             // worn, the open chat, the latest interface texts and npc overhead text: why an op did nothing (a refusal
             // in a chat box never reaches the message list)

@@ -116,11 +116,6 @@ impl Out {
     pub fn op_npc_u(&mut self, nid: u16, obj: u16, slot: usize) {
         self.send(prot::client::OPNPCU, prot::client_len::OPNPCU, &Self::p2s(&[nid as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
     }
-    /// OPPLAYERn on a player: 1 = Challenge (duel arena), 2 = Fight/Attack, 4 = Trade
-    pub fn op_player(&mut self, op: u8, pid: u16) {
-        let opcode = match op { 1 => prot::client::OPPLAYER1, 2 => prot::client::OPPLAYER2, 3 => prot::client::OPPLAYER3, 4 => prot::client::OPPLAYER4, _ => prot::client::OPPLAYER5 };
-        self.send(opcode, 2, &Self::p2s(&[pid as i32]));
-    }
     pub fn op_player_trade(&mut self, pid: u16) { self.send(prot::client::OPPLAYER4, prot::client_len::OPPLAYER4, &Self::p2s(&[pid as i32])); }
     pub fn if_button(&mut self, com: u16) { self.send(prot::client::IF_BUTTON, prot::client_len::IF_BUTTON, &Self::p2s(&[com as i32])); }
     pub fn resume(&mut self) { self.send(prot::client::RESUME_PAUSEBUTTON, prot::client_len::RESUME_PAUSEBUTTON, &Self::p2s(&[0])); }

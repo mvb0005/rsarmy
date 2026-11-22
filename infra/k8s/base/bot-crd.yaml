@@ -1,0 +1,64 @@
+# Bot: one per bot account (docs/BOTS.md). Spec = desired state (edited with kubectl), status = a throttled summary
+# written by the group process that runs it (status subresource). Bot *objects* are not part of kustomize:
+# bots/tools/bots-import.py creates them, so a deploy never resets jobs.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: bots.rsarmy.dev
+spec:
+  group: rsarmy.dev
+  scope: Namespaced
+  names: {kind: Bot, plural: bots, singular: bot, shortNames: [bt]}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Account, type: string, jsonPath: .spec.account}
+        - {name: Group, type: string, jsonPath: .spec.group}
+        - {name: Job, type: string, jsonPath: .spec.job}
+        - {name: Running, type: string, jsonPath: .status.job}
+        - {name: Paused, type: boolean, jsonPath: .spec.paused}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Task, type: string, jsonPath: .status.task, priority: 1}
+        - {name: State, type: string, jsonPath: .status.state, priority: 1}
+        - {name: Incident, type: string, jsonPath: .status.lastIncident.class}
+        - {name: Owner, type: string, jsonPath: .status.owner}
+        - {name: Seen, type: date, jsonPath: .status.updated}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [account, job, group]
+              properties:
+                account: {type: string, description: "the in-game account name (Ada Steel)"}
+                job: {type: string, description: "army::Job (Crafter, Runner, Duelist, Fisher, Buyer, ...)"}
+                group: {type: string, enum: [rc, fleet, steels, supply, wood], description: "the process (pod) that runs it"}
+                site: {type: string, nullable: true, description: "fleet work site (bots/data/fleet-sites.json)"}
+                stage: {type: integer, description: "army stage (RC progression); carried from the roster"}
+                paused: {type: boolean, default: false}
+            status:
+              type: object
+              properties:
+                owner: {type: string, description: "the process running it now (host:pid or pod name); one owner per bot"}
+                sha: {type: string, description: "the binary's git sha"}
+                phase: {type: string, description: "Offline / Paused / Busy / Idle / Stuck"}
+                job: {type: string, description: "the job it is running now (the fleet re-jobs bots; spec.job is the last request)"}
+                task: {type: string}
+                state: {type: string}
+                since: {type: string, format: date-time}
+                updated: {type: string, format: date-time}
+                idleSeconds: {type: integer}
+                hp: {type: array, items: {type: integer}}
+                position: {type: array, items: {type: integer}}
+                fails: {type: integer}
+                lastError: {type: string}
+                lastIncident:
+                  type: object
+                  properties:
+                    class: {type: string}
+                    at: {type: string, format: date-time}
+                    detail: {type: string}

@@ -2,6 +2,9 @@
 // restarting world-0 (scripts/spectate-web.sh). No dependencies: node:http only.
 //
 //   GET  /, /map.html, /mapview.js, /worldmap.jag   static files from ./public
+//   GET  /pane.html, /client/*                      a game pane: our webclient build (switches player in place)
+//   GET  anything else                              proxied to the world (the pane's cache files: /crc, /title…)
+//   WS   (upgrade)                                  proxied to the world: the pane's game connection
 //   *    /spectate/...                               proxied to the world's web port (JSON + the army feed POST)
 //   GET  /healthz                                    liveness
 //   GET  /paths, POST /paths                         the bots' live web-walk trips (scripts/spectate-feed.py posts them
@@ -10,6 +13,7 @@
 // Env: PORT (default 8899), WORLD_URL (default http://world-0.world.rsarmy.svc.cluster.local:8888).
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 
 const PORT = Number(process.env.PORT ?? 8899);
@@ -22,7 +26,13 @@ const TYPES = {
     '.map': 'application/json',
     '.jag': 'application/octet-stream',
     '.png': 'image/png',
-    '.ico': 'image/x-icon'
+    '.ico': 'image/x-icon',
+    '.wasm': 'application/wasm'
+};
+const isStatic = pathname => {
+    const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+    const file = path.join(ROOT, rel);
+    return file.startsWith(ROOT + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile();
 };
 
 function serveStatic(req, res, pathname) {
@@ -82,7 +92,7 @@ function pathsApi(req, res) {
     });
 }
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/paths') {
         pathsApi(req, res);
@@ -90,9 +100,27 @@ http.createServer((req, res) => {
         res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     } else if (pathname.startsWith('/spectate/')) {
         proxy(req, res);
-    } else if (req.method === 'GET' || req.method === 'HEAD') {
+    } else if ((req.method === 'GET' || req.method === 'HEAD') && isStatic(pathname)) {
         serveStatic(req, res, pathname);
+    } else if (req.method === 'GET' || req.method === 'HEAD') {
+        proxy(req, res); // a pane's cache files (/crc, /title…, on-demand maps and models)
     } else {
         res.writeHead(405).end();
     }
-}).listen(PORT, '0.0.0.0', () => console.log(`spectate-web on :${PORT} -> ${WORLD.href}`));
+});
+// a pane's game connection (ClientStream: ws://<this host>/): a raw TCP pipe of the upgrade to the world's web port
+server.on('upgrade', (req, socket, head) => {
+    const up = net.connect(Number(WORLD.port || 80), WORLD.hostname, () => {
+        const headers = Object.entries({ ...req.headers, host: WORLD.host }).map(([k, v]) => `${k}: ${v}`).join('\r\n');
+        up.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n\r\n`);
+        if (head?.length) up.write(head);
+        up.pipe(socket);
+        socket.pipe(up);
+    });
+    const close = () => { socket.destroy(); up.destroy(); };
+    up.on('error', close);
+    socket.on('error', close);
+    up.on('close', () => socket.destroy());
+    socket.on('close', () => up.destroy());
+});
+server.listen(PORT, '0.0.0.0', () => console.log(`spectate-web on :${PORT} -> ${WORLD.href}`));

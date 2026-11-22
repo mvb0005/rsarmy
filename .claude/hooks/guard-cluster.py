@@ -8,7 +8,7 @@ profile/context `rsarmy`. This hook blocks (exit 2, reason on stderr) Bash comma
             `minikube profile <name>` (switches the active profile) is always blocked.
   kubectl   anything without `--context rsarmy`, except local-only commands (kustomize, completion,
             version --client, --help) and read-only `config` subcommands. `config use-context` is allowed
-            only back to `minikube` (restoring the user's context).
+            only to `rsarmy` (the default context since 2026-11-21, user) or `minikube`.
   minikube  `--all` / `--purge` are always blocked (they reach every profile / all of ~/.minikube).
   docker    destructive verbs or exec on the `minikube` container/network/volume, or on targets built from
             $(...)/`...`/$VAR; any `prune`
@@ -155,10 +155,11 @@ def check_kubectl(args):
         csub = pos[1] if len(pos) > 1 else ""
         if csub in KUBECTL_CONFIG_READ:
             return None
-        if csub == "use-context" and len(pos) > 2 and pos[2] == MTG:
+        # the user made rsarmy the default context (2026-11-21); minikube stays allowed (the user's MTG workflow)
+        if csub == "use-context" and len(pos) > 2 and pos[2] in (MTG, TARGET):
             return None
         return (f"`kubectl config {csub}` can change or break kubeconfig contexts (the `{MTG}` context is the "
-                f"user's MTG site). Only read-only config commands and `use-context {MTG}` are allowed; target "
+                f"user's MTG site). Only read-only config commands and `use-context {TARGET}|{MTG}` are allowed; target "
                 f"rsarmy with `--context {TARGET}` per command instead.")
     ctx = opt_value(args, None, "--context")
     if ctx != TARGET:

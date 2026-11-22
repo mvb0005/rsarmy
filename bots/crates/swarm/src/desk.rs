@@ -42,6 +42,8 @@ pub struct DeskSpec {
     pub flow: Flow,
     /// where the owner stands; partners within `radius` of it are served
     pub at: (i32, i32),
+    /// the floor it's on (0 for every desk but the Cutler's knife desk, upstairs in Varrock)
+    pub level: u8,
     pub radius: i32,
     pub timeout: Duration,
     pub requeue: Requeue,
@@ -119,7 +121,7 @@ const COM_TRADE_OTHERPLAYER: u16 = 3417;
 fn window_partner(w: &World) -> Option<String> { w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string())) }
 
 fn near(l: &Live, spec: &DeskSpec) -> bool {
-    l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
+    l.online && l.pos.is_some_and(|(x, z, lv)| lv == spec.level && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
 }
 
 /// the partner being served at this desk
@@ -404,7 +406,7 @@ pub fn status(s: &Shared, spec: &DeskSpec) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn spec(flow: Flow) -> DeskSpec { DeskSpec { name: "test", flow, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always } }
+    fn spec(flow: Flow) -> DeskSpec { DeskSpec { level: 0, name: "test", flow, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always } }
     fn shared(partner_at: (i32, i32)) -> Arc<Mutex<Shared>> {
         let mut s = Shared::default();
         s.live.insert("P".into(), Live { online: true, pos: Some((partner_at.0, partner_at.1, 0)), pid: Some(7), ..Default::default() });
@@ -492,7 +494,7 @@ mod window_tests {
     /// the window was opening); the old current goes back in line
     #[test]
     fn adopts_the_window_partner() {
-        let sp = DeskSpec { name: "test", flow: Flow::ToOwner, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always };
+        let sp = DeskSpec { level: 0, name: "test", flow: Flow::ToOwner, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always };
         let mut s = Shared::default();
         for n in ["P", "V"] { s.live.insert(n.into(), Live { online: true, pos: Some((3201, 3200, 0)), pid: Some(7), ..Default::default() }); }
         let d = s.desks.entry("test").or_default(); d.current = Some("P".into()); d.queue.push_back("V".into());

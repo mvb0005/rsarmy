@@ -74,9 +74,26 @@ marks those runes there for 10 minutes. It casts any partial batch it holds firs
 still sell a full batch of, bought at the nearest such shop. Measured over 15 minutes: 2.6k–7.2k xp/h per courier,
 about 21 h to Magic 50 (10.6k xp/h while the fire runes last). **The user chose to stay on the shops (2026-11-19)**:
 no mind runes from the RC army.
+Overnight (10.5 h) they went from Magic 25-27 to 43-45, at 4.3-5.2k xp/h each, with no escapes or deaths. Combat
+spells give hitpoints xp, so they're already at combat 27-29, above the druids' line. Then (user, 2026-11-19: "buy more
+expensive runes") they added the bolts (chaos) and wind blast (death), from the 1,000-rune chaos and death stocks at
+both shops that the strikes never touch. Wind blast at Magic 41 takes 1 death rune with the staff, for 25.5 xp. That
+measured 31.6k xp/h for the three together (10.5k each), up from 14.3k. A courier skips an npc for 30 s after a cast on
+it gains no xp.
 
 ## Build order
 1. `Action::CastOnNpc` + magic training for the courier (gates 3–5 apply).
 2. `courier.rs`: shipments, the cycle, gates 1–4, the status JSON (`fleet.courier`: shipment, load, leg, ETA, refusals).
 3. `ardy_iron`: hub Diggers to the pickup desk, the Quartermaster's desk as dropoff, laws from the Steels.
 4. Move the other carriers onto it (Hauler delivery, bar keeper, RC `Job::Courier`) one at a time, measured.
+
+## Built (2026-11-20/21): ardy_iron, bank to bank
+- One courier at a time (`courier::shipper`: the first online Carrier) collects at the Ardougne south bank (iron_zoo's
+  haul bank, desk `iron_pickup`): the hub Diggers withdraw their iron as notes and hand them all over (no load cap).
+- **Bank to bank (user, 2026-11-21):** banks are per account and shared, so the courier banks the notes at the pickup
+  and withdraws them at the Falador west bank beside the Quartermaster. It never travels loaded; a courier holding notes
+  anywhere else banks them first.
+- **Teleport for speed (user):** before the Falador leg it gets Falador Teleport's runes (1 law, 1 water, 3 air: the
+  renderer doesn't count the staff). Laws come from the Steels, who keep theirs banked: up to 3 are called, fetch them
+  and walk to the courier (desk `law_in`; user: "feel free to move the fighters"). No laws to be had → the boats.
+- Ships while the Quartermaster holds < 3,000 iron notes. First run: 178,208 notes delivered (2026-11-21).

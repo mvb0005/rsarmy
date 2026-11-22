@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "sheepherder"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "sheepherder"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -46,7 +46,15 @@ const REST: Duration = Duration::from_secs(5 * 60);
 /// + stages that gather and cook their own supplies: Demon Slayer 3 (10 food, then Delrith), Waterfall (food, runes, rope),
 /// The Knight's Sword (the redberry pie, the ice dungeon's food): "stage 3 for 45 min" for Kit and Zed, "stage 2 for 45
 /// min" for Vic, all still working (2026-11-19)
-fn max_stage(id: &str) -> Duration { match id { "imp" | "prince" | "demon" | "waterfall" | "squire" => Duration::from_secs(120 * 60), _ => MAX_STAGE } }
+/// Imp Catcher's bead hunt: 4 beads at 5/128 a kill (~53 kills), imps teleport mid-fight, at most 2 hunters; Rex Steel
+/// hunted the whole 120 min with no loop, only imps "gone or timed out" (2026-11-19): 300 min
+fn max_stage(id: &str) -> Duration {
+    match id {
+        "imp" => Duration::from_secs(300 * 60),
+        "prince" | "demon" | "waterfall" | "squire" => Duration::from_secs(120 * 60),
+        _ => MAX_STAGE,
+    }
+}
 
 /// Quests a bot has really completed: green in some drafted Steel's quest list (every account here is a bot, so a green
 /// entry is a bot's live completion). Steels take these first; the rest only get SCOUTS at a time, so a quest that was
@@ -108,10 +116,14 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
         return None;
     }
     let done = |q: &str| b.done.contains(q) || super::db().and_then(|d| d.quests.get(q)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
-    let Some((id, label, d)) = ORDER.iter().filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
+    // a guest trains only for its own quest: Mira Tanner (a courier, Plague City given up at a sold-out shop) went to
+    // collect The Knight's Sword's iron bars from the fleet's keeper (2026-11-20)
+    let only = guest_of(name);
+    let mine = |q: &&&str| only.is_none_or(|g| g == **q);
+    let Some((id, label, d)) = ORDER.iter().filter(mine).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
         if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
         // trained as far as the Steel can: what's left comes from the fleet (iron bars)
-        if let Some(v) = bar_trip(name, w) {
+        if let Some(v) = bar_trip(name, w, only) {
             if bar_ask(name).is_some() && b.seen != "collecting iron bars at the bar desk" {
                 log(format!("{name}: QUEST iron bars from the fleet's keeper (holding {})", w.inv.count(crate::fleet::IRON_BAR)));
                 b.seen = "collecting iron bars at the bar desk".into();
@@ -150,7 +162,7 @@ pub const FARE_COINS: u32 = 60;
 /// + Musa Point: recovery's spots only know the Brimhaven officer, so a Steel at Luthas's plantation (2942,3151) wasn't
 /// "on Karamja", never earned its fare, and failed every quest with "no path" (Vic Steel, 2026-11-18). Officers from the
 /// maps' NPC sections (customs_officer: 2772,3231 Brimhaven; 2953,3147 Musa Point).
-fn on_karamja(w: &World) -> bool {
+pub fn on_karamja(w: &World) -> bool {
     const OFFICERS: [(i32, i32); 2] = [(2772, 3231), (2953, 3147)];
     // + the island's south and middle as a box (x 2740..=2990, z 2870..=3195; the mainland's Rimmington/Port Sarim are
     // z ≥ 3200): Vic Steel at (2909,3157), 44 from the Musa Point officer, wasn't "on Karamja" and walked into "no path"
@@ -179,6 +191,22 @@ fn earn_karamja_fare(w: &World) -> super::Do {
     ])
 }
 
+/// The fare chore as actions, for any job (recovery.rs: a Miner a random event left on Karamja with no coins sailed
+/// nowhere and relogged forever, 2026-11-19). A full pack is emptied first (10 bananas need 10 slots; coins stay).
+pub fn karamja_fare_actions(w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
+    use super::hunt::BANANA;
+    if w.inv.count(BANANA) < 10 && w.free_slots() < 10 {
+        let mut keep = vec![crate::ids::COINS, BANANA];
+        keep.sort(); keep.dedup();
+        return Some(vec![Action::Drop { keep }]);
+    }
+    let mut run = Run::new(&super::QUESTS[0]);
+    match super::act(&mut run, w, rt, "the Karamja fare", earn_karamja_fare(w)) {
+        Plan::Act(v) if !v.is_empty() => Some(v),
+        _ => None,
+    }
+}
+
 /// The observed state for a STUCK report: stage, step, where we stand, what's open, the last game messages.
 fn observe(run: &Run, w: &World) -> String {
     let msgs: Vec<&str> = w.recent.iter().rev().take(4).map(|(_, m)| m.as_str()).collect();
@@ -189,6 +217,13 @@ fn observe(run: &Run, w: &World) -> String {
 /// drafted Steels → their start offset in ORDER (sorted-name index): spread over the quests, so each quest's bugs show
 /// on two bots at once instead of the whole family hitting the first quest's (user, 2026-11-18)
 static DRAFT: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+/// Guest questers: a bot of another job doing one quest through this role (a courier's Plague City for Ardougne Teleport,
+/// courier.rs). Not re-dealt by `refresh`; the owner adds and removes it.
+static GUESTS: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
+/// `name` does quest `id` through this role from now on (rcarmy's session hooks follow `active`)
+pub fn guest(name: &str, id: &'static str) { GUESTS.lock().unwrap().insert(name.to_string(), id); }
+pub fn unguest(name: &str) { GUESTS.lock().unwrap().remove(name); }
+fn guest_of(name: &str) -> Option<&'static str> { GUESTS.lock().unwrap().get(name).copied() }
 static BOTS: LazyLock<Mutex<HashMap<String, Bot>>> = LazyLock::new(Default::default);
 /// lines for the army event log, drained by `events`
 static LOG: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
@@ -228,8 +263,8 @@ pub fn bar_ask(name: &str) -> Option<u32> { BAR_ASK.lock().unwrap().get(name).ma
 pub fn bars_done(name: &str) { BAR_ASK.lock().unwrap().remove(name); }
 /// A step toward the bars the quest's requirements still lack (quest::wants): to the bar desk and wait there; None when
 /// nothing is wanted, or the last wait ran out within BAR_RETRY.
-fn bar_trip(name: &str, w: &World) -> Option<Vec<Action>> {
-    let Some((obj, n)) = ORDER.iter().find_map(|q| super::wants(q, w)) else { bars_done(name); return None };
+fn bar_trip(name: &str, w: &World, only: Option<&'static str>) -> Option<Vec<Action>> {
+    let Some((obj, n)) = ORDER.iter().filter(|q| only.is_none_or(|g| g == **q)).find_map(|q| super::wants(q, w)) else { bars_done(name); return None };
     if obj != crate::fleet::IRON_BAR { return None; }
     if BAR_REFUSED.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < BAR_RETRY) { return None; }
     let target = w.inv.count(obj) + n;
@@ -279,9 +314,8 @@ pub fn events() -> Vec<String> { std::mem::take(&mut *LOG.lock().unwrap()) }
 /// Re-deal the draft from the roster (every control poll).
 pub fn refresh(s: &Shared) {
     let n = TARGET.load(Ordering::Relaxed);
-    let collector = crate::body::collector();
     let mut names: Vec<&str> = s.roster.iter()
-        .filter(|m| m.job == Job::Duelist && !m.retired && collector.as_deref() != Some(m.name.as_str()))
+        .filter(|m| m.job == Job::Duelist && !m.retired)
         .map(|m| m.name.as_str()).collect();
     names.sort();
     let bots = BOTS.lock().unwrap();
@@ -293,7 +327,7 @@ pub fn refresh(s: &Shared) {
 
 /// This Steel is questing now (the session skips its combat ticks, recovery and the stranded check).
 pub fn active(name: &str) -> bool {
-    DRAFT.lock().unwrap().contains_key(name)
+    (DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some())
         && !BOTS.lock().unwrap().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
 }
 
@@ -324,6 +358,25 @@ pub fn on_ernest(name: &str) -> bool {
     BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "haunted")
 }
 
+/// This Steel's quest is taking its gear off right now (its last planned step is an Unwield), or keeps it off on the way
+/// to Glarial's tomb (`waterfall::gear_off`: the bank trip after the Unwield isn't one).
+pub fn unwielding(name: &str, w: &World) -> bool {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| gear_off(r, w))
+}
+
+pub(super) fn gear_off(r: &super::Run, w: &World) -> bool {
+    matches!(r.last, Some(super::Do::Unwield { .. }))
+        || (r.quest.id == "waterfall" && r.stage.is_some_and(|s| super::waterfall::gear_off(s, w)))
+}
+
+/// Drafted for quests (resting or not): the eater covers its walks to and from the combat sites too.
+pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some() }
+
+/// This Steel's current quest id, if it's on one.
+pub fn current(name: &str) -> Option<&'static str> {
+    BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).map(|r| r.quest.id)
+}
+
 /// The quest planner for a drafted Steel; None = not questing (the combat planner runs).
 pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Action>> {
     if !active(name) { return None; }
@@ -342,6 +395,12 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     // and Prince Ali's cell (its door opens from inside only; web walking can't leave it)
     let on_prince = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "prince");
     if !on_prince { if let Some(v) = super::prince::escape_actions(w) { return Some(v); } }
+    // and Gertrude's Cat's lumber mill yard (its broken fence is the only way in or out)
+    let on_fluffs = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "fluffs");
+    if !on_fluffs { if let Some(v) = super::fluffs::escape_actions(w) { return Some(v); } }
+    // and Plague City's (West Ardougne, the sewer, McGrubor's Wood: none of their ways out is in web walking)
+    let on_elena = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "elena");
+    if !on_elena { if let Some(v) = super::elena::escape_actions(w) { return Some(v); } }
     let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {
@@ -361,7 +420,8 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let b = bots.entry(name.to_string()).or_default();
     loop {
         if b.run.is_none() {
-            let id = match pick(b, offset, &on, Instant::now(), &confirmed, |q| super::eligible(q, w) && super::missing(q, w).is_none()) {
+            let only = guest_of(name);
+            let id = match pick(b, offset, &on, Instant::now(), &confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none()) {
                 Pick::Quest(id) => id,
                 Pick::Finished => {
                     b.finished = true;
@@ -500,6 +560,13 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
                     give_up(name, b, id, &format!("stage {:?} for {} min", st, max_stage(id).as_secs() / 60));
                     continue;
                 }
+                // every quest bank trip in the log: Mae Steel looped a food WithdrawN 13× with a full pack and nothing
+                // showed what each trip did (2026-11-19)
+                for a in &v {
+                    if let Action::BankOps { ops, .. } = a {
+                        log(format!("{name}: QUEST {id} bank: {ops:?} (inv {}/28, food {})", w.inv.used(), super::survive::food_count(w)));
+                    }
+                }
                 return Some(v);
             }
             Plan::Wait => return Some(vec![]),
@@ -597,7 +664,8 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     // the food uneaten in the pack (2026-11-19)
     let n = survival(name);
     if n.is_none() && super::survive::food_count(w) == 0 { return; }
-    if !BOTS.lock().unwrap().get(name).is_some_and(|b| b.run.is_some()) { return; }
+    // also with no quest run: a recovery walk back from a random event's teleport (Ora Steel, Ardougne Monastery →
+    // "walk rec_35" over White Wolf Mountain) or the gap between quests is just as deadly (DIED at 2863,3446, 2026-11-19)
     let r = EATERS.lock().unwrap().entry(name.to_string()).or_default().tick(w, out);
     if let super::survive::Tick::Flee(why) = r {
         log(format!("{name}: QUEST SURVIVAL flee: {why}"));
@@ -713,4 +781,16 @@ mod tests {
         for id in ORDER { assert!(super::super::quest(id).is_some(), "{id} has no spec"); }
         assert!(!ORDER.contains(&"doric"));
     }
+}
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, BOTS);
+    crate::held!(v, DRAFT);
+    crate::held!(v, LOG);
+    crate::held!(v, EATERS);
+    crate::held!(v, COIN_ASK);
+    crate::held!(v, BAR_ASK);
+    crate::held!(v, CONFIRMED);
 }

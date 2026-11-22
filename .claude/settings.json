@@ -12,7 +12,6 @@
       "Bash(docker port rsarmy*)",
       "Bash(scripts/check-access.sh*)",
       "Bash(scripts/check-skills.sh)",
-      "Bash(scripts/show *)",
       "Bash(python3 .claude/hooks/test_guard_cluster.py)"
     ]
   },

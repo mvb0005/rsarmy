@@ -99,7 +99,9 @@ pub struct EventCtl {
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
     /// strange plants that answered "It's not here for you." (someone else's event)
-    plant_not_ours: Vec<u16>,
+    /// + when: kept 5 min (a plant lives ~54 s, then turns hostile), not "while in view". Dropping it the moment the plant
+    /// left our npc list re-picked it the next time it showed: Ivo Steel "It's not here for you." over and over (2026-11-19)
+    plant_not_ours: Vec<(u16, Instant)>,
     plant_try: Option<(u16, Instant)>,
     /// event npcs this bot found to be its own (called by name, fruit picked): reported to the fleet registry
     pub claims: Vec<(u16, &'static str)>,
@@ -117,7 +119,7 @@ pub struct EventCtl {
 /// event rewards with no use to the army: dropped so loads stay full (drunken dwarf, old man gift, triffid)
 pub const JUNK: [u16; 5] = [1971 /* kebab */, 1917 /* beer */, 1969 /* spinach roll */, 405 /* casket */, OBJ_TRIFFID_FRUIT];
 pub const OBJ_GENIE_LAMP: u16 = 2528;
-const IF_XPLAMP: u16 = 2808;
+pub const IF_XPLAMP: u16 = 2808;
 const XPLAMP_RUNECRAFT: u16 = 2823;
 const XPLAMP_MINING: u16 = 2824;
 const XPLAMP_CONFIRM: u16 = 2831;
@@ -181,15 +183,21 @@ impl EventCtl {
         if region != Region::Maze { self.in_maze = false; }
         // strange plant (triffid event): pick its fruit; that ends the event before it turns hostile
         for m in w.messages.iter() {
-            if m.contains("not here for you") { if let Some((nid, _)) = self.plant_try { self.not_mine.push(nid); if !self.plant_not_ours.contains(&nid) { self.plant_not_ours.push(nid); } } }
+            if m.contains("not here for you") {
+                if let Some((nid, _)) = self.plant_try.take() {
+                    self.not_mine.push(nid);
+                    if !self.plant_not_ours.iter().any(|(n, _)| *n == nid) { self.plant_not_ours.push((nid, Instant::now())); }
+                    self.log.push(format!("triffid event: strange plant #{nid} is someone else's; leaving it"));
+                }
+            }
             if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); } self.plant_try = None; }
         }
-        self.plant_not_ours.retain(|nid| w.npcs.list.iter().any(|n| n.nid == *nid && n.ntype == NPC_PLANT));
+        self.plant_not_ours.retain(|(_, t)| t.elapsed() < Duration::from_secs(300));
         if !trading {
-            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.contains(&n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
                 if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
-                    if self.plant_try.is_none_or(|(n, _)| n != nid) { self.log.push(format!("triffid event: strange plant #{nid} next to us; picking")); }
+                    if self.plant_try.is_none_or(|(n, _)| n != nid) { let pp = w.npcs.list.iter().find(|n| n.nid == nid).map(|n| (n.x, n.z, n.face)); self.log.push(format!("triffid event: strange plant #{nid} next to us; picking (me {:?}, plant {:?}, busy {busy}, hurt {})", w.pos(), pp, w.hurt_recently(10))); }
                     self.plant_try = Some((nid, Instant::now()));
                     self.trying.push(nid);
                     return Some(vec![Action::OpNpcId { op: 1, nid, until: Cond::Any(vec![Cond::Has(OBJ_TRIFFID_FRUIT), Cond::Msg("not here for you"), Cond::Msg("isn't ready"), Cond::Msg("You pick the fruit")]), timeout: 6 }]);
@@ -332,6 +340,28 @@ impl EventCtl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Someone else's strange plant: one try, "It's not here for you.", then left alone, even after it drops out of
+    /// view and comes back (Ivo Steel picked one over and over, 2026-11-19).
+    #[test]
+    fn someone_elses_plant_is_left_alone() {
+        let mut w = World::default();
+        w.me.pos = Some((3200, 3200, 0));
+        let plant = rs_proto::npc::Npc { nid: 5, ntype: NPC_PLANT, x: 3201, z: 3200, anim: 0, anim_n: 0, face: 0xffff };
+        w.npcs.list = vec![plant];
+        let mut ev = EventCtl::default();
+        let none = std::collections::HashMap::new();
+        let tried = |p: &Option<Vec<Action>>| p.as_ref().is_some_and(|v| v.iter().any(|a| matches!(a, Action::OpNpcId { nid: 5, .. })));
+        assert!(tried(&ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5])), "first sight: try it");
+        w.messages.push("It's not here for you.".into());
+        assert!(!tried(&ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5])));
+        w.messages.clear();
+        w.npcs.list.clear(); // out of view a moment
+        let _ = ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5]);
+        w.npcs.list = vec![plant]; // back
+        for _ in 0..3 { assert!(!tried(&ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5])), "not ours: never again"); }
+    }
+
     #[test]
     fn strange_box_answers() {
         let mut w = World::default();

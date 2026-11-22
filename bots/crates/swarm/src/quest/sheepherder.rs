@@ -211,6 +211,56 @@ mod tests {
         assert!(push_from((2593, 3361), &open).is_some());
     }
 
+    fn at(x: i32, z: i32, items: &[(u16, u32)], worn: &[u16]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for (i, (o, n)) in items.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
+        w.worn.slots = vec![None; 14];
+        for (i, o) in worn.iter().enumerate() { w.worn.slots[i] = Some((*o, 1)); }
+        w.me.pos = Some((x, z, 0));
+        w
+    }
+    const TOWN: (i32, i32) = (2615, 3302);
+    const PEN: (i32, i32) = (2600, 3358);
+
+    #[test]
+    fn sheepherder_steps() {
+        let coins = (crate::ids::COINS, 200);
+        assert!(matches!(step(0, &at(TOWN.0, TOWN.1, &[], &[])), Do::Talk { npc: HALGRIVE, .. }));
+        // in the pen: out through the gate first
+        assert!(matches!(step(0, &at(PEN.0, PEN.1, &[], &[])), Do::OpLocLand { loc: GATE, .. }));
+        // Orbon's suit costs 100: coins first
+        assert!(matches!(step(2, &at(TOWN.0, TOWN.1, &[], &[])), Do::Withdraw { obj: crate::ids::COINS, .. }));
+        assert!(matches!(step(2, &at(TOWN.0, TOWN.1, &[coins], &[])), Do::Talk { npc: ORBON, .. }));
+        // disposal: lost the feed → Halgrive again; the suit worn; the prod from inside the pen, wielded
+        assert!(matches!(step(4, &at(TOWN.0, TOWN.1, &[], &[])), Do::Talk { npc: HALGRIVE, .. }));
+        assert!(matches!(step(4, &at(TOWN.0, TOWN.1, &[(FEED, 1), (JACKET, 1), (TROUSERS, 1)], &[])), Do::Wear { obj: JACKET }));
+        assert!(matches!(step(4, &at(TOWN.0, TOWN.1, &[(FEED, 1), coins], &[])), Do::Talk { npc: ORBON, .. }), "lost the suit: buy another");
+        let suit = [JACKET, TROUSERS];
+        assert!(matches!(step(4, &at(TOWN.0, TOWN.1, &[(FEED, 1)], &suit)), Do::OpLocLand { loc: GATE, .. }), "prod: into the pen");
+        assert!(matches!(step(4, &at(PEN.0, PEN.1, &[(FEED, 1)], &suit)), Do::Take { obj: PROD, .. }));
+        assert!(matches!(step(4, &at(PEN.0, PEN.1, &[(FEED, 1), (PROD, 1)], &suit)), Do::Wear { obj: PROD }));
+        let kit = [JACKET, TROUSERS, PROD];
+        // bones in hand: the furnace (inside); else herd the first sheep (outside)
+        assert!(matches!(step(4, &at(PEN.0, PEN.1, &[(FEED, 1), (BONES[0], 1)], &kit)), Do::UseOnLoc { obj: 280, loc: FURNACE, .. }));
+        assert!(matches!(step(4, &at(PEN.0, PEN.1, &[(FEED, 1)], &kit)), Do::OpLocLand { loc: GATE, .. }), "herding: out of the pen");
+        assert!(matches!(step(4, &at(TOWN.0, TOWN.1, &[(FEED, 1)], &kit)), Do::Sheep { npc: 292, bones: 280, .. }));
+        assert_eq!(step(5, &at(TOWN.0, TOWN.1, &[], &[])), Do::Done);
+    }
+
+    #[test]
+    fn a_vanished_herded_sheep_waits_for_the_jump() {
+        // the sheep we pushed jumped the gate (deleted outside, re-added in the pen): wait for the message, don't walk
+        // back to its spawn for another copy (qsh6, twice)
+        let w = at(2593, 3362, &[(FEED, 1)], &[JACKET, TROUSERS, PROD]);
+        let mut run = super::super::Run::new(&QUEST);
+        run.herd = Some(77);
+        let d = Do::Sheep { npc: SHEEP[0], bones: BONES[0], spawns: SPAWNS[0] };
+        let p = super::super::act(&mut run, &w, &std::collections::HashMap::new(), "Sheep Herder", d);
+        assert!(matches!(p, super::super::Plan::Act(ref v) if matches!(v[..], [crate::exec::Action::Wait { until: crate::exec::Cond::Msg("jumps over the gate"), .. }])), "{p:?}");
+        assert_eq!(run.herd, None);
+    }
+
     /// Every spawn has a push path into the gate zone on the real map (skipped without map data)
     #[test]
     fn spawns_herd_to_the_gate() {

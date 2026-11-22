@@ -279,16 +279,6 @@ impl PathFinder {
         lowest != ALT_LOWEST_COST
     }
 
-    /// BFS steps from `src` to exactly `dest` inside the server's search box (None: unreachable or outside the box)
-    pub fn steps_to<M: Flags + ?Sized>(&mut self, m: &M, y: u8, src: (i32, i32), dest: (i32, i32)) -> Option<i32> {
-        if src == dest { return Some(0); }
-        let (bx, bz) = (src.0 - HALF, src.1 - HALF);
-        let (lx, lz) = (dest.0 - bx, dest.1 - bz);
-        if !(0..SEARCH).contains(&lx) || !(0..SEARCH).contains(&lz) { return None; }
-        let wps = self.find_path(m, y, src, Target::tile(dest.0, dest.1), false, usize::MAX);
-        if wps.is_empty() { return None; }
-        Some(self.dist[Self::idx(lx, lz)])
-    }
 }
 
 /// The tiles a player walks along waypoints, the way `PathingEntity.takeStep` does (one tile per step towards the

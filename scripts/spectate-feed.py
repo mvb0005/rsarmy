@@ -64,8 +64,22 @@ def summarize(d):
             "error": b.get("last_error") or "",
             "skills": dict(zip(FLEET_SKILLS, b.get("levels") or [])),
         }
+    # the unified status record (rcarmy.json roster, every job): what the bot is doing, for how long, and what it last saw
+    for r in d.get("roster") or []:
+        b = bots.setdefault(r["name"], {"group": "fleet" if r.get("site") else "rc", "job": r.get("job")})
+        b.update({"task": r.get("task") or "", "site": r.get("site") or "", "state": r.get("state"),
+                  "for_s": r.get("for_s"), "hp": r.get("hp"), "main_if": r.get("main_if"),
+                  "msgs": r.get("last_msgs") or [], "online": r.get("online"), "fails": r.get("fails"),
+                  "error": r.get("last_error") or b.get("error") or ""})
+    # triage (bots/tools/triage.py, cached TRIAGE_EVERY s): the ranked incident clusters, and each bot's worst one
+    tri = triage()
+    for c in tri.get("clusters") or []:
+        for n in c["bots"]:
+            if n in bots and "incident" not in bots[n]:
+                bots[n]["incident"] = {"rank": c["rank"], "class": c["class"], "sev": c["sev"]}
     ess = d.get("ess_flow") or {}
     return {
+        "triage": tri,
         "updated": d.get("updated"),
         "started": d.get("started"),
         "rc": {
@@ -78,10 +92,8 @@ def summarize(d):
         },
         "ess": {"mined_total": ess.get("mined_total"), "used_total": ess.get("used_total")},
         "mining": pick(d.get("mining") or {}, "accounts", "total_xp", "gained", "xph_10m", "xph_60m"),
-        "duel": pick(d.get("duel") or {}, "mode", "duels", "kills", "kills_10m", "talismans", "xph_fleet_10m",
-                     "xp_per_min_30"),
+        "duel": pick(d.get("duel") or {}, "mode", "xph_fleet_10m", "xp_per_min_30"),
         "farm": d.get("farm"),
-        "body": pick(d.get("body") or {}, "phase", "collector", "staged", "collector_notes"),
         "fleet": {
             **pick(fleet, "members", "online", "jobs", "sites", "deaths", "gather_xp_total", "doric_done"),
             "fish_desk": pick(fleet.get("fish_desk") or {}, "cooks", "fish_in", "line", "loads_turned_away"),
@@ -94,9 +106,55 @@ def summarize(d):
     }
 
 
-def push_once(print_only=False):
+TRIAGE_EVERY = 60
+_triage = {"at": 0, "data": {}}
+def triage():
+    """triage.py --json, at most every TRIAGE_EVERY s (it reads the metrics db: a few seconds)."""
+    if time.time() - _triage["at"] < TRIAGE_EVERY:
+        return _triage["data"]
+    _triage["at"] = time.time()
+    try:
+        out = subprocess.run([sys.executable, os.path.join(ROOT, "bots", "tools", "triage.py"), "--json", "--since", "30", "--top", "10"],
+                             capture_output=True, text=True, timeout=60).stdout
+        _triage["data"] = json.loads(out) if out.startswith("{") else {"down": out.strip()[:200]}
+        # for the Bot controller (bots/crates/swarm/src/kube_bots.rs): each bot's incident goes into its status
+        tmp = os.path.join(TUI, "triage.json.tmp")
+        with open(tmp, "w") as f: json.dump(_triage["data"], f)
+        os.replace(tmp, os.path.join(TUI, "triage.json"))
+    except Exception as e:
+        _triage["data"] = {"error": str(e)[:200]}
+    return _triage["data"]
+
+
+def merged_status():
+    """This pod's status, merged with the other army pods' (the control file's "feed_sources": URLs of their
+    GET /status, e.g. http://swarm-rc-status:9300/status). Bot lists are combined; the crafter's sections (main, trade,
+    mining, ess_flow, body) come from the pod that runs the crafter."""
     with open(STATUS) as f:
-        payload = summarize(json.load(f))
+        d = json.load(f)
+    try:
+        sources = json.load(open(os.path.join(TUI, "rcarmy-control.json"))).get("feed_sources") or []
+    except (OSError, ValueError):
+        sources = []
+    for url in sources:
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                o = json.load(r)
+        except Exception:
+            continue
+        for k in ("bots", "roster", "events", "rand_events"):
+            d[k] = (d.get(k) or []) + (o.get(k) or [])
+        crafter_here = any(b.get("job") == "Crafter" and b.get("online") for b in d.get("bots") or [] if b not in (o.get("bots") or []))
+        crafter_there = any(b.get("job") == "Crafter" and b.get("online") for b in o.get("bots") or [])
+        if crafter_there and not crafter_here:
+            for k in ("main", "trade", "mining", "ess_flow"):
+                if o.get(k) is not None: d[k] = o[k]
+        d["updated"] = min(d.get("updated") or 0, o.get("updated") or 0) or d.get("updated")
+    return d
+
+
+def push_once(print_only=False):
+    payload = summarize(merged_status())
     body = json.dumps(payload, separators=(",", ":")).encode()
     if print_only:
         print(json.dumps(payload, indent=1)[:4000])
@@ -109,6 +167,13 @@ def push_once(print_only=False):
 
 
 def push_paths(print_only=False):
+    # the webwalk service pushes every army's trips itself once the army uses it ("webwalk" in the control file):
+    # pushing ours too would overwrite the merged map with one pod's trips
+    try:
+        if not print_only and json.load(open(os.path.join(TUI, "rcarmy-control.json"))).get("webwalk"):
+            return
+    except (OSError, ValueError):
+        pass
     import glob
     paths, bots, now = {}, [], time.time()
     for fn in glob.glob(os.path.join(TUI, "webwalk-paths-*.json")):
@@ -131,6 +196,9 @@ def push_paths(print_only=False):
 
 
 def run(interval):
+    # PID 1 in a container has no default SIGTERM action: without this the kubelet waited the full 60 s grace and
+    # SIGKILLed the feed, which held up the rcarmy restart past the server's no-response logout (2026-11-19)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     last_err = None
     last_paths_err = None
     while True:

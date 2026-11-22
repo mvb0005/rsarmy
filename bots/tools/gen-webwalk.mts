@@ -435,11 +435,37 @@ for (const b of BOATS) {
     transports.push({ id: `boat:${b.name}`, kind: 'boat', name: b.name, level: 0, edges: near, ticks: 16, radius: 2,
         npc: [b.npc, b.stand[0], b.stand[1], 1], choices: b.choices, deck: b.deck, plank: b.plank, req: { coins: 30 }, coins: 30, src: 'gen-fleet-sites.py BOATS (sailors.rs2, customs_officer.rs2)' });
 }
+// Waterfall's raised room (quest_waterfall.rs2 [oploc1,baxtorian_door_2_waterfall_quest]): the room past Glarial's
+// key (the key's teleport lands on 2604,9901) is a sealed pocket in the collision map. Its door at (2604,9900) is a wall,
+// so it sits in the door layer, but its script teleports the player to ^waterfall_original_room_door_coord
+// (0_40_154_6_45 = 2566,9901) rather than letting them walk through. Without this edge a bot left in the room had no way
+// out at all (Ula Steel, "RECOVER HELP: no known way down" at 2602,9910, 2026-11-20). From inside only: the script
+// says "The door is locked." from the other side. The quester opens it from (2604,9901) (waterfall.rs escape).
+// The rest of the way out (map m40_154, same script): corridor (2568,9894) ↔ the main dungeon (2568,9892) through the
+// south door, which op1 never opens ("locked on both sides": coordz(coord) < 9895), only Baxtorian's key used on it
+// (oplocu: opens it and walks through); the main dungeon's door (2575,9861) teleports to the ledge (0_39_54_15_7 =
+// 2511,3463); the ledge's barrel (Get in) drops to the riverside (^waterfall_fail_coord = 2527,3413).
+const BAXTORIAN_KEY = 298;
+const WATERFALL: { id: string; name: string; loc: [number, number, number, number]; stand: [number, number]; land: L3; useobj?: number; ticks: number }[] = [
+    { id: 'raised-out', name: 'Waterfall raised room door (out)', loc: [2002, 2604, 9900, 1], stand: [2604, 9901], land: [0, 2566, 9901], ticks: 4 },
+    // (the door is on the north edge of its own tile: the key from the north steps onto the door tile, already south of
+    // the wall; the key from that tile steps through to the north. waterfall.rs escape_actions, live 2026-11-19)
+    { id: 'south-door-out', name: 'Waterfall south door (Baxtorian key, out)', loc: [2002, 2568, 9893, 0], stand: [2568, 9894], land: [0, 2568, 9893], useobj: BAXTORIAN_KEY, ticks: 3 },
+    { id: 'south-door-in', name: 'Waterfall south door (Baxtorian key, in)', loc: [2002, 2568, 9893, 0], stand: [2568, 9893], land: [0, 2568, 9894], useobj: BAXTORIAN_KEY, ticks: 3 },
+    { id: 'dungeon-door-out', name: 'Waterfall dungeon door (to the ledge)', loc: [2000, 2575, 9861, 1], stand: [2575, 9862], land: [0, 2511, 3463], ticks: 2 },
+    { id: 'ledge-barrel', name: 'Waterfall ledge barrel (to the riverside)', loc: [2022, 2512, 3463, 1], stand: [2511, 3463], land: [0, 2527, 3413], ticks: 3 },
+];
+for (const t of WATERFALL) {
+    if (!walkable(t.stand[0], t.stand[1], 0) || !walkable(t.land[1], t.land[2], t.land[0])) { skipped.push({ id: `waterfall:${t.id}`, why: 'stand or landing not walkable' }); continue; }
+    transports.push({ id: `waterfall:${t.id}`, kind: 'loc', name: t.name, level: 0, edges: [[t.stand[0], t.stand[1], t.land[0], t.land[1], t.land[2]]],
+        ticks: t.ticks, radius: 0, loc: t.loc, ...(t.useobj ? { useobj: t.useobj } : {}), req: t.useobj ? { items: [[t.useobj, 1]] } : {},
+        src: 'quest_waterfall.rs2 (curated)' });
+}
 // teleport spells (skill_magic/configs/magic_spells.dbrow; teleport.rs2: the button runs in the read step, p_delay(2),
 // then the jump: the first click at the landing counts 4 ticks after the button). Landing: map_findsquare radius 2.
 const ifIds = new Map<string, number>();
 for (const line of fs.readFileSync(path.join(root, 'server/content/pack/interface.pack'), 'utf8').split('\n')) { const m = line.match(/^(\d+)=(.+)$/); if (m) ifIds.set(m[2], +m[1]); }
-const QUEST_SPELL: Record<string, [string, string]> = { ardougne_teleport: ['elenaquest', 'elena_complete'], watchtower_teleport: ['itwatchtower', 'itwatchtower_complete'], trollheim_teleport: ['eadgar_quest', 'eadgar_complete'] };
+const QUEST_SPELL: Record<string, [string, string]> = { ardougne_teleport: ['elenaquest', 'elena_complete_read_scroll'], watchtower_teleport: ['itwatchtower', 'itwatchtower_complete'], trollheim_teleport: ['eadgar_quest', 'eadgar_complete'] };
 for (const blk of fs.readFileSync(path.join(scriptsDir, 'skill_magic/configs/magic_spells.dbrow'), 'utf8').split(/^(?=\[)/m)) {
     if (!blk.startsWith('[magic_spell_teleport_')) continue;
     const f = (k: string) => blk.match(new RegExp(`^data=${k},(.*)$`, 'm'))?.[1];
@@ -484,7 +510,8 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)
+const GEN_VERSION = 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
+// was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)
 const meta = {
     gen: GEN_VERSION,
     generated: new Date().toISOString(),

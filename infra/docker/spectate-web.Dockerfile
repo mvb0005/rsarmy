@@ -4,9 +4,11 @@
 FROM node:24-slim
 WORKDIR /app
 COPY overseer/web/server.mjs ./
-COPY overseer/web/public/index.html overseer/web/public/map.html ./public/
+COPY overseer/web/public/index.html overseer/web/public/map.html overseer/web/public/pane.html ./public/
 # build artifacts: the webclient's world-map bundle (bun run build) and the engine's packed world map
 COPY server/webclient/out/mapview.js ./public/mapview.js
+# the game panes' client (pane.html imports ./client/client.js; it loads ondemandworker.js and the midi wasm beside it)
+COPY server/webclient/out/client.js server/webclient/out/ondemandworker.js server/webclient/out/tinymidipcm.wasm ./public/client/
 COPY server/engine/data/pack/mapview/worldmap.jag ./public/worldmap.jag
 USER node
 EXPOSE 8899

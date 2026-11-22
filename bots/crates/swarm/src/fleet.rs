@@ -1,12 +1,11 @@
 //! The curriculum fleet (docs/CURRICULUM.md): bots levelling across the board, spread wide over many small work sites.
-//! Runs inside rcarmy (one process, roster, control/status file and hot reload): the jobs Quartermaster, Gatherer,
-//! Quester, Woodcutter, Digger and Fisher (`Job::is_fleet`) are planned here instead of by the RC planner.
+//! Runs inside rcarmy (one process, roster, control/status file and hot reload): the fleet jobs (`Job::is_fleet`) are
+//! planned here instead of by the RC planner. The **Quartermaster** stands at the Falador west bank holding ore notes
+//! (clay, copper, iron): couriers and Diggers hand theirs in, and she hands iron to the smelters. Every other fleet bot
+//! works a woodcut/mine/fish site (least loaded first).
 //!
-//! Doric's Quest is the first quest. It needs 6 clay, 4 copper ore and 2 iron ore (Mining 15), so a **Quartermaster**
-//! stands at the Falador west bank holding bank notes of all three, fed by **Gatherers** who mine at Rimmington, note
-//! their ore at that bank and trade it over. Each **Quester** takes a kit (notes), un-notes it at the bank, and talks to
-//! Doric twice (start, then hand-over). Every other fleet bot works a woodcut/mine/fish site (least loaded first), and is
-//! drafted for Doric while quester slots are free and kits are in stock.
+//! Killed 2026-11-21 (user, dead code): the Doric's Quest pipeline (Gatherers mining kits at Rimmington, Questers taking
+//! them). Doric's Quest is done by the generic quester (quest/doric.rs).
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,6 +16,7 @@ use crate::army::{Job, Member, Shared};
 use crate::events::EventCtl;
 use crate::webwalk::render::Goal;
 use crate::webwalk::service::Lookup;
+use crate::task::gather::{self, Full, Gather, Home, Source};
 use crate::exec::{Action, BankOp, Cond, Exec, Status};
 use crate::ids::*;
 use crate::net::Out;
@@ -37,7 +37,6 @@ pub const AXE: u16 = 1351;
 /// Gerrant's Fishing Supplies, Port Sarim (3013,3225): stock slot 0 = net (5 gp)
 pub const NPC_GERRANT: u16 = 558;
 pub const TINDERBOX: u16 = 590;
-pub const NPC_DORIC: u16 = 284;
 /// trademain:otherplayer ("Trading With: <name>", interface.pack 3417): who the open trade window is really with
 const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub const STAT_WOODCUTTING: u8 = 8;
@@ -54,6 +53,28 @@ const COOK_LINE: usize = 2;
 const COOK_WAIT: Duration = Duration::from_secs(120);
 pub const STAT_THIEVING: u8 = 17;
 pub const STAT_SMITHING: u8 = 13;
+pub const STAT_FLETCHING: u8 = 9;
+// ---- fletching (user, 2026-11-20): woodcutters fletch their logs. Only normal logs make arrow shafts (cut_logs.dbrow:
+// 15 a log, Fletching 1); oak and willow logs make bows only (oak shortbow 20 / longbow 25, willow 35 / 40)
+pub const KNIFE: u16 = 946;
+pub const ARROW_SHAFT: u16 = 52;
+pub const LOGS: u16 = 1511;
+pub const OAK_LOGS: u16 = 1521;
+pub const WILLOW_LOGS: u16 = 1519;
+/// the make-menus (chat.rs2 skill_multi3 for normal logs: shafts / shortbow / longbow; skill_multi2 for oak and willow:
+/// shortbow / longbow) and their Make X buttons (pack/interface.pack)
+const IF_MULTI3: u16 = 8880;
+const MULTI3_MAKEX_SHAFTS: u16 = 8886;
+const IF_MULTI2: u16 = 8866;
+const MULTI2_MAKEX_SHORT: u16 = 8871;
+const MULTI2_MAKEX_LONG: u16 = 8875;
+/// the only knife spawn near the woodcutting sites: upstairs in a Varrock house (m50_53 OBJ, 1 18 26; respawn 100 ticks
+/// scaled by the player count, ~50 s at 500 players). The Cutler stands on it and hands the knives out there.
+pub const KNIFE_SPOT: (u8, i32, i32) = (1, 3218, 3418);
+/// shafts a woodcutter carries before it banks them (they stack in one slot; a death drops them)
+const SHAFT_BANK: u32 = 3000;
+/// the knives the Cutler keeps in stock (one slot each)
+const KNIFE_STOCK: u32 = 24;
 pub const HAMMER: u16 = 2347;
 pub const BRONZE_BAR: u16 = 2349;
 /// the furnace's bar menu (smelting.if, a chat interface) and its "Smelt 10" bronze button (smelting:com_13)
@@ -77,14 +98,21 @@ pub const KIT: [(u16, u16, u32); 3] = [(CERT_CLAY, CLAY, 6), (CERT_COPPER, COPPE
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
-pub const KEEP: [u16; 10] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275];
+/// what the Quartermaster trades: the three note stacks (couriers' and Diggers' notes in, iron to the smelters)
+const QM_TRADES: [u16; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON];
+pub const KEEP: [u16; 12] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT];
 
 // ---------------------------------------------------------------- sites
 #[derive(Deserialize, Clone, Debug)]
 pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[serde(default)] pub locs: Vec<[i32; 3]>,
+    /// fishing: every tile the spot npc can teleport to (gen-fleet-sites.py, content fishing_movement enums)
+    #[serde(default)] pub spots: Vec<[i32; 2]>,
     #[serde(default)] pub npc: Option<u16>, #[serde(default)] pub cap: usize,
     /// the skill the site trains ("wc" | "fish" | "mine") and the level it needs (oaks 15, willows 30, iron 15)
     #[serde(default)] pub skill: String, #[serde(default)] pub min: u8,
+    /// a tier of trees anywhere (gen-fleet-sites.py tree_tier, user 2026-11-20): no centre to walk to; each bot claims the
+    /// nearest free tree from where it stands and web-walks to it (task::gather)
+    #[serde(default)] pub spread: bool,
     /// a tool shop next to the site [npc, shop slot, x, z] and a bank booth [loc, x, z]: retool there (fleet.rs retool)
     #[serde(default)] pub shop: Option<[i32; 4]>, #[serde(default)] pub bank: Option<[i32; 3]>,
     /// npc types worked at the site (thieving: men and women)
@@ -95,7 +123,7 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub cook_room: Option<[i32; 4]>, #[serde(default)] pub cook_wait: Option<[i32; 2]>,
     /// where idle cooks stand (the range's approach tile); the fishers' line (swarm::line, named after the site) starts beside it
     #[serde(default)] pub cook_idle: Option<[i32; 2]>,
-    /// iron: the bank booth [loc, x, z] the site's Hauler notes the ore at (gen-fleet-sites.py iron_sites)
+    /// iron: the bank booth [loc, x, z] the site's Diggers bank their ore at (gen-fleet-sites.py iron_sites)
     #[serde(default)] pub haul_bank: Option<[i32; 3]>,
     /// a regional hub ("ardougne"): the iron stays in the haul bank for local smelters, never walked to Falador
     #[serde(default)] pub hub: Option<String> }
@@ -109,7 +137,7 @@ pub struct Sites { #[serde(default)] pub smithy: Option<Smithy>, pub dbank: [i32
 impl Sites {
     pub fn site(&self, name: &str) -> Option<&Site> { self.sites.iter().find(|s| s.name == name) }
     pub fn qm(&self) -> (i32, i32) { (self.qm_spot[0], self.qm_spot[1]) }
-    fn booth(&self) -> (u16, i32, i32) { (self.fal_w_booth[0] as u16, self.fal_w_booth[1], self.fal_w_booth[2]) }
+    pub fn booth(&self) -> (u16, i32, i32) { (self.fal_w_booth[0] as u16, self.fal_w_booth[1], self.fal_w_booth[2]) }
 }
 
 static SITES: OnceLock<Sites> = OnceLock::new();
@@ -129,22 +157,30 @@ pub struct Desk { pub queue: VecDeque<String>, pub current: Option<String>, pub 
     /// "Accepted trade." seen: book it once the inventory update lands (it can trail the message)
     pub done_at: Option<Instant> }
 
+/// Which fleet work this process runs (control "fleet.mode"; user 2026-11-20: the woodcutters in their own pod).
+/// `Wood`: woodcutters and the Cutler only (wc sites, no desks, no drafting into other jobs). `NoWood`: everything but
+/// (never deals a wc site). `All`: one process runs the whole fleet.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FleetMode { #[default] All, Wood, NoWood }
+impl FleetMode {
+    pub fn parse(s: &str) -> Self { match s { "wood" => FleetMode::Wood, "nowood" => FleetMode::NoWood, _ => FleetMode::All } }
+    /// may this process deal a site of this kind?
+    pub fn deals(self, kind: &str) -> bool { match self { FleetMode::All => true, FleetMode::Wood => kind == "wc", FleetMode::NoWood => kind != "wc" } }
+}
+
 #[derive(Default)]
 pub struct FleetState {
+    pub mode: FleetMode,
     pub desk: Desk,
     /// notes the Quartermaster holds: clay, copper, iron
     pub stock: [u32; 3],
-    pub kits_given: u64,
     pub ore_in: [u64; 3],
-    pub doric_done: u64,
     /// the fish desk: target number of cooks (control "fleet.cooks"), one trade desk per cook, raw fish taken in
     pub cooks: usize, pub cook_desks: HashMap<String, Desk>, pub fish_in: u64, pub fish_dropped: u64,
     /// cooks scale with demand between `cooks` (control, the floor) and `cooks_max`: cook_target is today's number
     pub cooks_max: usize, pub cook_target: usize, pub loads_turned_away: u64,
     /// bronze smiths to keep (control "fleet.smiths")
     pub smiths: usize,
-    /// Haulers per iron site (control "fleet.haulers")
-    pub haulers: usize,
     /// generic couriers to keep (control "fleet.carriers", courier.rs), drafted from the best Thieves
     pub carriers: usize,
     /// coins a worker is collecting at the treasury (a pickaxe purchase): name → the total it must hold. The desk gives
@@ -162,35 +198,19 @@ pub struct FleetState {
     pub fish_line: VecDeque<String>,
     /// per bot: (woodcutting, fishing, mining, cooking, thieving, smithing) levels and xp
     pub stats: HashMap<String, ([u8; 6], [u32; 6])>,
-    /// control file "fleet": {size, gatherers, questers}
-    pub size: usize, pub gatherers: usize, pub questers: usize,
-    /// "I can't reach that!" on resource locs: loc → (bot, when). A loc is skipped fleet-wide only on evidence from
-    /// UNREACH_BOTS bots within UNREACH_FOR (unreachable()): one transient reply (a click mid-walk, the far side of a
-    /// fence) marked all 9 willow_rimmington willows for good after the cutover restart (2026-11-17)
-    pub unreachable: HashMap<(u16, i32, i32), Vec<(String, Instant)>>,
+    /// control file "fleet": {size}
+    pub size: usize,
     /// deaths since start, keyed "<site or job> / <nearest npc type or ?>"
     pub deaths: HashMap<String, u64>,
+    /// per bot: Fletching level (stat 9), once the server has sent it
+    pub fletch: HashMap<String, u8>,
+    /// knife collectors to keep (control "fleet.cutlers", default 1)
+    pub cutlers: usize,
+    /// woodcutters on their way to the knife desk → when they set out: at most the Cutler's stock go at once
+    pub knife_claims: HashMap<String, Instant>,
+    /// which bot works which tree/rock (swarm::claims): task::gather skips a full one
+    pub claims: crate::claims::Claims,
 }
-const UNREACH_BOTS: usize = 2;
-const UNREACH_FOR: Duration = Duration::from_secs(1200);
-impl FleetState {
-    /// record a "can't reach" from `who`; true when this makes the loc unreachable fleet-wide
-    pub fn mark_unreachable(&mut self, loc: (u16, i32, i32), who: &str) -> bool {
-        let was = self.is_unreachable(loc);
-        let v = self.unreachable.entry(loc).or_default();
-        v.retain(|(n, t)| n != who && t.elapsed() < UNREACH_FOR);
-        v.push((who.to_string(), Instant::now()));
-        !was && self.is_unreachable(loc)
-    }
-    fn is_unreachable(&self, loc: (u16, i32, i32)) -> bool {
-        self.unreachable.get(&loc).is_some_and(|v| v.iter().filter(|(_, t)| t.elapsed() < UNREACH_FOR).count() >= UNREACH_BOTS)
-    }
-    /// the locs skipped fleet-wide now
-    pub fn unreachable(&self) -> std::collections::HashSet<(u16, i32, i32)> {
-        self.unreachable.keys().copied().filter(|l| self.is_unreachable(*l)).collect()
-    }
-}
-
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
 const TRADES: [&str; 24] = ["Smith", "Cooper", "Miller", "Baker", "Mason", "Carter", "Fisher", "Turner", "Tanner", "Potter", "Weaver",
     "Thatch", "Fletch", "Wright", "Sawyer", "Dyer", "Glazer", "Brewer", "Chandl", "Slater", "Forger", "Reeve", "Hewer", "Delver"];
@@ -224,7 +244,7 @@ fn site_load(s: &Shared, site: &str, except: &str) -> usize {
 /// evenly instead of 35 bots queueing on 8 trees (2026-11-17 audit).
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
     // (a hub site west of White Wolf Mountain takes two boat fares: a bot without them earns them first, earn_fare)
-    sites().sites.iter().filter(|x| skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name))
+    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name))
         .min_by_key(|x| { let l = site_load(s, &x.name, name); (l >= x.cap, std::cmp::Reverse(x.min), l * 1000 / x.cap.max(1), x.name.clone()) })
         .cloned()
 }
@@ -237,20 +257,18 @@ fn site_unreachable(name: &str) -> bool { UNREACHABLE.lock().unwrap().iter().any
 pub fn assign_job(s: &mut Shared, name: &str) {
     let Some(site) = best_site(s, name) else { return };
     let job = match site.kind.as_str() { "wc" => Job::Woodcutter, "mine" => Job::Digger, "thieve" => Job::Thief, _ => Job::Fisher };
-    let done = s.roster.iter().any(|m| m.name == name && m.doric);
     if let Some(m) = member_mut(s, name) { m.job = job; m.site = Some(site.name.clone()); }
-    s.event(format!("{name}: {} → {job:?} at {}", if done { "Doric's Quest done" } else { "fleet job" }, site.name));
+    s.event(format!("{name}: fleet job → {job:?} at {}", site.name));
     s.save_roster();
 }
 
 /// Grow the fleet by one toward `size` (one per control poll, like the RC army: first-login bcrypt is slow).
-/// The first member is the Quartermaster, then `gatherers`, then `questers`; the rest go straight to a site.
+/// The first member is the Quartermaster; the rest go straight to a site.
 pub fn enlist(s: &mut Shared) -> Option<String> {
     if fleet_size(s) >= s.fleet.size { return None; }
     let name = names().into_iter().find(|n| !s.roster.iter().any(|m| &m.name == n))?;
-    let job = if count(s, Job::Quartermaster) == 0 { Job::Quartermaster } else if count(s, Job::Gatherer) < s.fleet.gatherers { Job::Gatherer }
-        else if count(s, Job::Quester) < s.fleet.questers { Job::Quester } else { Job::Woodcutter };
-    s.roster.push(Member { name: name.clone(), job, stage: crate::army::stage::TUTORIAL, retired: false, site: None, doric: false });
+    let job = if s.fleet.mode != FleetMode::Wood && count(s, Job::Quartermaster) == 0 { Job::Quartermaster } else { Job::Woodcutter };
+    s.roster.push(Member { name: name.clone(), job, stage: crate::army::stage::TUTORIAL, retired: false, site: None });
     if job == Job::Woodcutter { assign_job(s, &name); }
     let j = s.roster.iter().find(|m| m.name == name).map(|m| m.job);
     s.event(format!("fleet: enlisting {name} as {j:?}"));
@@ -259,94 +277,90 @@ pub fn enlist(s: &mut Shared) -> Option<String> {
     Some(name)
 }
 
-/// Keep `questers` bots on Doric's Quest while kits are in stock: draft site workers that haven't done it.
-pub fn draft(s: &mut Shared) {
-    rebalance(s);
-    if count(s, Job::Quester) >= s.fleet.questers { return; }
-    if !KIT.iter().enumerate().all(|(i, (_, _, n))| s.fleet.stock[i] >= *n) { return; }
-    if let Some(m) = s.roster.iter_mut().find(|m| !m.doric && !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher)) {
-        let n = m.name.clone(); m.job = Job::Quester; m.site = None;
-        s.event(format!("{n}: drafted for Doric's Quest")); s.save_roster();
-    }
-}
+/// Every control poll: rebalance the fleet's sites and drafts.
+pub fn draft(s: &mut Shared) { rebalance(s); }
 
 /// Every 10 s, up to 4 moves: workers off over-cap sites onto sites with room, workers who levelled into a better band
-/// (oaks, willows, iron), and gatherers over the control target (Doric's Quest is done: their ore isn't needed).
+/// (oaks, willows, iron).
 fn rebalance(s: &mut Shared) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     { let mut l = LAST.lock().unwrap(); if l.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) { return; } *l = Some(Instant::now()); }
     let mut moves = 0;
-    while count(s, Job::Gatherer) > s.fleet.gatherers && moves < 4 {
-        let Some(n) = s.roster.iter().find(|m| m.job == Job::Gatherer && !m.retired).map(|m| m.name.clone()) else { break };
-        s.event(format!("{n}: gatherer over target ({}) → site work", s.fleet.gatherers));
-        assign_job(s, &n); moves += 1;
+    let mode = s.fleet.mode;
+    // the woodcutters' part (fletching): the knife collector and the tier swaps
+    if mode != FleetMode::NoWood {
+        // the knife collector (fletching): the online Woodcutter holding the most knives (the roster saves a Cutler as a
+        // Woodcutter, so a restart drafts the same one back with its stock), else one off the oaks/willows with the least Fletching
+        while count(s, Job::Cutler) < s.fleet.cutlers && moves < 4 {
+            let crew = |m: &Member| m.site.as_deref().and_then(|n| sites().site(n)).is_none_or(|x| wc_tier(&x) == 0);
+            let pick = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
+                .min_by_key(|m| (std::cmp::Reverse(knives_of(s, &m.name).min(2)), crew(m), s.fleet.fletch.get(&m.name).copied().unwrap_or(1), m.name.clone())).map(|m| m.name.clone());
+            let Some(n) = pick else { break };
+            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cutler; mm.site = None; }
+            s.event(format!("{n}: woodcutter → Cutler (the knife desk at the Varrock spawn)")); s.save_roster(); moves += 1;
+        }
+        while count(s, Job::Cutler) > s.fleet.cutlers && moves < 4 {
+            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cutler && !m.retired).map(|m| m.name.clone()).max() else { break };
+            s.event(format!("{n}: cutler over target ({}) → site work", s.fleet.cutlers)); assign_job(s, &n); moves += 1;
+        }
+        fletch_swaps(s, &mut moves);
     }
-    // a Hauler per iron site that has Diggers (user, 2026-11-17: "make sure they are staffed, with a courier"), drafted
-    // from online Woodcutters (the most crowded job)
-    // over the target (0 by default now: the iron Diggers bank their own ore): back to site work
-    while s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired).count() > s.fleet.haulers * sites().sites.iter().filter(|x| x.haul_bank.is_some()).count() && moves < 4 {
-        let Some(n) = s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired).map(|m| m.name.clone()).min() else { break };
-        s.event(format!("{n}: hauler over target → site work")); assign_job(s, &n); moves += 1;
-    }
-    let haul_sites: Vec<String> = sites().sites.iter().filter(|x| x.haul_bank.is_some()).map(|x| x.name.clone()).collect();
-    for hs in haul_sites {
-        if moves >= 4 { break; }
-        let have = s.roster.iter().filter(|m| m.job == Job::Hauler && !m.retired && m.site.as_deref() == Some(hs.as_str())).count();
-        if have >= s.fleet.haulers || site_load(s, &hs, "") == 0 || site_unreachable(&hs) { continue; }
-        let Some(n) = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min() else { break };
-        if let Some(mm) = member_mut(s, &n) { mm.job = Job::Hauler; mm.site = Some(hs.clone()); }
-        s.event(format!("{n}: woodcutter → Hauler at {hs}")); s.save_roster(); moves += 1;
-    }
-    // the treasury: one Treasurer, drafted from the thief holding the most coins
-    if count(s, Job::Treasurer) == 0 && moves < 4 {
-        let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
-            .max_by_key(|m| (s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum::<u32>()).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
-        if let Some(n) = best { if let Some(mm) = member_mut(s, &n) { mm.job = Job::Treasurer; } s.event(format!("{n}: thief → Treasurer (the coin desks at the thieving spot)")); s.save_roster(); moves += 1; }
-    }
-    // bronze smiths (user, 2026-11-17): online Diggers with coins (a hammer costs a few) and the best smithing
-    if let Some(sm) = sites().smithy.as_ref() {
-        while count(s, Job::Smith) < s.fleet.smiths && moves < 4 {
-            let best = s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online && l.inv.iter().any(|(o, n)| *o == COINS && *n >= 5)))
-                .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[5]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
+    // everything else: carriers, smiths, cooks (never in the wood process: its roster file
+    // still lists the other groups' accounts)
+    if mode != FleetMode::Wood {
+        // the treasury: one Treasurer, drafted from the thief holding the most coins
+        if count(s, Job::Treasurer) == 0 && moves < 4 {
+            let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
+                .max_by_key(|m| (s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum::<u32>()).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
+            if let Some(n) = best { if let Some(mm) = member_mut(s, &n) { mm.job = Job::Treasurer; } s.event(format!("{n}: thief → Treasurer (the coin desks at the thieving spot)")); s.save_roster(); moves += 1; }
+        }
+        // bronze smiths (user, 2026-11-17): online Diggers with coins (a hammer costs a few) and the best smithing
+        if let Some(sm) = sites().smithy.as_ref() {
+            while count(s, Job::Smith) < s.fleet.smiths && moves < 4 {
+                // never a hub Digger: their banks hold the hub's iron, which the couriers ship (user, 2026-11-20)
+                let best = s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online && l.inv.iter().any(|(o, n)| *o == COINS && *n >= 5)))
+                    .filter(|m| m.site.as_deref().and_then(|n| sites().site(n)).is_none_or(|x| x.hub.is_none()))
+                    .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[5]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
+                let Some(n) = best else { break };
+                if let Some(mm) = member_mut(s, &n) { mm.job = Job::Smith; mm.site = Some(sm.mine.clone()); }
+                s.event(format!("{n}: digger → Smith (bronze: {} ore, Lumbridge furnace, Varrock west anvils)", sm.mine)); s.save_roster(); moves += 1;
+            }
+            while count(s, Job::Smith) > s.fleet.smiths && moves < 4 {
+                let Some(n) = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.clone()).min() else { break };
+                s.event(format!("{n}: smith over target ({}) → site work", s.fleet.smiths)); assign_job(s, &n); moves += 1;
+            }
+        }
+        // the generic couriers (courier.rs, user 2026-11-18: "3ish", a thief): the online Thieves with the best thieving,
+        // at least 46 (the Ardougne chaos-druid tower's lock, the couriers' law farm)
+        while count(s, Job::Carrier) < s.fleet.carriers && moves < 4 {
+            let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && skill_level(s, &m.name, "thieve") >= 46)
+                .max_by_key(|m| (skill_level(s, &m.name, "thieve"), m.name.clone())).map(|m| m.name.clone());
             let Some(n) = best else { break };
-            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Smith; mm.site = Some(sm.mine.clone()); }
-            s.event(format!("{n}: digger → Smith (bronze: {} ore, Lumbridge furnace, Varrock west anvils)", sm.mine)); s.save_roster(); moves += 1;
+            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Carrier; mm.site = None; }
+            s.event(format!("{n}: thief → Carrier (generic courier: Magic {} first, docs/COURIER.md)", crate::courier::MAGIC_GOAL)); s.save_roster(); moves += 1;
         }
-        while count(s, Job::Smith) > s.fleet.smiths && moves < 4 {
-            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.clone()).min() else { break };
-            s.event(format!("{n}: smith over target ({}) → site work", s.fleet.smiths)); assign_job(s, &n); moves += 1;
+        while count(s, Job::Carrier) > s.fleet.carriers && moves < 4 {
+            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired).map(|m| m.name.clone()).min() else { break };
+            s.event(format!("{n}: carrier over target ({}) → site work", s.fleet.carriers)); assign_job(s, &n); moves += 1;
         }
-    }
-    // the generic couriers (courier.rs, user 2026-11-18: "3ish", a thief): the online Thieves with the best thieving,
-    // at least 46 (the Ardougne chaos-druid tower's lock, the couriers' law farm)
-    while count(s, Job::Carrier) < s.fleet.carriers && moves < 4 {
-        let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && skill_level(s, &m.name, "thieve") >= 46)
-            .max_by_key(|m| (skill_level(s, &m.name, "thieve"), m.name.clone())).map(|m| m.name.clone());
-        let Some(n) = best else { break };
-        if let Some(mm) = member_mut(s, &n) { mm.job = Job::Carrier; mm.site = None; }
-        s.event(format!("{n}: thief → Carrier (generic courier: Magic {} first, docs/COURIER.md)", crate::courier::MAGIC_GOAL)); s.save_roster(); moves += 1;
-    }
-    while count(s, Job::Carrier) > s.fleet.carriers && moves < 4 {
-        let Some(n) = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired).map(|m| m.name.clone()).min() else { break };
-        s.event(format!("{n}: carrier over target ({}) → site work", s.fleet.carriers)); assign_job(s, &n); moves += 1;
-    }
-    // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
-    if let Some(site) = cook_site() {
-        scale_cooks(s);
-        while count(s, Job::Cook) < s.fleet.cook_target && moves < 4 {
-            let best = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
-                .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
-            let Some(n) = best else { break };
-            let lvl = s.fleet.stats.get(&n).map(|x| x.0[3]).unwrap_or(1);
-            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
-            s.event(format!("{n}: fisher → Cook (cooking {lvl}) at the {} fish desk", site.name)); s.save_roster(); moves += 1;
-        }
-        while count(s, Job::Cook) > s.fleet.cook_target && moves < 4 {
-            // the lowest cooking level goes back to fishing; never one mid-trade
-            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()))
-                .min_by_key(|m| s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0)).map(|m| m.name.clone()) else { break };
-            s.fleet.cook_desks.remove(&n);
-            s.event(format!("{n}: cook over target ({}) → site work", s.fleet.cook_target)); assign_job(s, &n); moves += 1;
+        // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
+        if let Some(site) = cook_site() {
+            scale_cooks(s);
+            while count(s, Job::Cook) < s.fleet.cook_target && moves < 4 {
+                let best = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
+                    .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
+                let Some(n) = best else { break };
+                let lvl = s.fleet.stats.get(&n).map(|x| x.0[3]).unwrap_or(1);
+                if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
+                s.event(format!("{n}: fisher → Cook (cooking {lvl}) at the {} fish desk", site.name)); s.save_roster(); moves += 1;
+            }
+            while count(s, Job::Cook) > s.fleet.cook_target && moves < 4 {
+                // the lowest cooking level goes back to fishing; never one mid-trade
+                let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()))
+                    .min_by_key(|m| s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0)).map(|m| m.name.clone()) else { break };
+                s.fleet.cook_desks.remove(&n);
+                s.event(format!("{n}: cook over target ({}) → site work", s.fleet.cook_target)); assign_job(s, &n); moves += 1;
+            }
         }
     }
     let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief))
@@ -357,7 +371,8 @@ fn rebalance(s: &mut Shared) {
         let Some(b) = best_site(s, &name) else { continue };
         if b.name == cur || site_load(s, &b.name, &name) >= b.cap { continue; }
         let over = site_load(s, &cur, "") > c.cap;
-        let promoted = b.min > c.min && b.skill == c.skill;
+        // (woodcutters move up a band by Fletching instead: fletch_swaps)
+        let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc";
         if !(over || promoted) { continue; }
         // the bronze smiths live on this mine's dropped copper/tin: keep 10 Diggers here until every smith has 15
         let smithy_mine = sites().smithy.as_ref().is_some_and(|sm| sm.mine == cur);
@@ -396,27 +411,6 @@ fn scale_cooks(s: &mut Shared) {
     if new != old { s.event(format!("fish desk: cooks {old} → {new} ({})", if new > old { why } else { "calm 3 min" })); }
 }
 
-/// One-time import of the standalone `fleet` binary's roster (2026-11-16): same accounts, jobs, sites, Doric flags.
-/// Returns the imported names (the caller spawns their bots).
-pub fn import_legacy(s: &mut Shared, path: &str) -> Vec<String> {
-    let Ok(t) = std::fs::read_to_string(path) else { return vec![] };
-    let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(&t) else { return vec![] };
-    let mut out = vec![];
-    for m in v {
-        let Some(name) = m["name"].as_str() else { continue };
-        if s.roster.iter().any(|x| x.name == name) { continue; }
-        let job = match m["job"].as_str() { Some("Quartermaster") => Job::Quartermaster, Some("Gatherer") => Job::Gatherer, Some("Quester") => Job::Quester,
-            Some("Woodcutter") => Job::Woodcutter, Some("Miner") => Job::Digger, Some("Fisher") => Job::Fisher, _ => continue };
-        s.roster.push(Member { name: name.into(), job, stage: crate::army::stage::DONE, retired: false,
-            site: m["site"].as_str().map(String::from), doric: m["doric"].as_bool().unwrap_or(false) });
-        out.push(name.to_string());
-    }
-    s.save_roster();
-    let _ = std::fs::rename(path, format!("{path}.imported"));
-    s.event(format!("fleet: imported {} members from the standalone fleet roster", out.len()));
-    out
-}
-
 pub fn status(s: &Shared) -> serde_json::Value {
     let f = &s.fleet;
     let mut jobs: HashMap<String, usize> = HashMap::new();
@@ -428,18 +422,19 @@ pub fn status(s: &Shared) -> serde_json::Value {
     let bots: Vec<serde_json::Value> = members.iter().map(|m| {
         let l = s.live.get(&m.name);
         let (lv, x) = f.stats.get(&m.name).copied().unwrap_or_default();
-        serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "doric": m.doric, "online": l.is_some_and(|l| l.online),
+        serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "site": m.site, "online": l.is_some_and(|l| l.online),
             "state": l.map(|l| l.state.clone()).unwrap_or_default(), "pos": l.and_then(|l| l.pos), "levels": lv, "xp": x,
             "inv": l.map(|l| l.inv.clone()).unwrap_or_default(), "worn": l.map(|l| l.worn.clone()).unwrap_or_default(), "fails": l.map(|l| l.fails).unwrap_or(0), "last_error": l.map(|l| l.last_error.clone()).unwrap_or_default() })
     }).collect();
     let carriers: HashMap<String, crate::courier::Row> = { let r = crate::courier::rows(); members.iter().filter(|m| m.job == Job::Carrier).map(|m| (m.name.clone(), r.get(&m.name).cloned().unwrap_or_default())).collect() };
-    serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site, "doric_done": f.doric_done,
-        "target": { "size": f.size, "gatherers": f.gatherers, "questers": f.questers },
-        "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] }, "kits_given": f.kits_given,
+    serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site,
+        "target": { "size": f.size },
+        "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] },
                 "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] }, "queue": f.desk.queue, "current": f.desk.current },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()) },
         "carriers": carriers,
+        "fletching": fletch_status(s),
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
@@ -456,7 +451,7 @@ fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
 }
 
 /// A web-walk lookup for this bot (webwalk::service: cached, or rendering in the background). None: no map data.
-fn ww(w: &World, goal: &Goal) -> Option<Lookup> {
+pub(crate) fn ww(w: &World, goal: &Goal) -> Option<Lookup> {
     let svc = crate::webwalk::service::Service::get()?;
     let p = w.pos()?;
     Some(svc.lookup((p.2, p.0, p.1), goal, &crate::webwalk::graph::Caps::of(w), &crate::travel::avoid()))
@@ -541,7 +536,7 @@ fn bank_first(rt: &Routes, w: &World) -> Option<Vec<Action>> {
 
 /// Ok(booth): standing at a bank. Err(trip): the way to the nearest bank by path (one Travel to any of them). None: no
 /// bank is reachable.
-fn nearest_bank(rt: &Routes, w: &World) -> Option<Result<(u16, i32, i32), Vec<Action>>> {
+pub(crate) fn nearest_bank(rt: &Routes, w: &World) -> Option<Result<(u16, i32, i32), Vec<Action>>> {
     if let Some(b) = BANKS.iter().find(|b| at(w, (b.1, b.2), 3)) { return Some(Ok(*b)); }
     let goal = Goal::Any(BANKS.iter().map(|b| Goal::near(0, b.1, b.2, 3)).collect());
     match ww(w, &goal) {
@@ -565,22 +560,13 @@ fn deposit_junk(w: &World) -> Vec<BankOp> {
     v.into_iter().map(BankOp::DepositAll).collect()
 }
 
-fn has_kit_ores(w: &World) -> bool { KIT.iter().all(|(_, o, n)| w.inv.count(*o) >= *n) }
 fn has_notes(w: &World) -> bool { KIT.iter().any(|(c, _, _)| w.has(*c)) }
 
-/// Per-session planner state (rock/tree rotation).
+/// Per-session planner state: failures in a row, and the gather loop's own state (task::gather)
 #[derive(Default)]
-pub struct Rot { pub i: usize, pub fails: u32, pub seed: usize,
-    /// a Digger's home rock while it works it (home_rank), its timeouts in a row, and the home rock given up on and when
-    /// (plan works other rocks for HOME_SKIP; ranks shift as Diggers come and go, so the mark names its rock)
-    pub home: Option<(u16, i32, i32)>, pub home_fails: u32, pub home_dead: Option<((u16, i32, i32), Instant)> }
-/// A home rock (iron is back in ~12 s; the action resends every 3 s) that times out this many times in a row (30 s each)
-/// is unusable for now: gone, contested, or refused without a word
-const HOME_FAILS: u32 = 3;
-const HOME_SKIP: Duration = Duration::from_secs(600);
+pub struct Rot { pub fails: u32, pub gather: gather::State }
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
-    if rot.seed == 0 { rot.seed = m.name.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) | 1; }
     // under the Dwarven Mine trapdoor (a pickaxe trip): buy, then up the ladder. Before recovery, which would take the
     // mine for a teleport
     if in_dwarf_mine(w) { return dwarf_plan(w); }
@@ -593,7 +579,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     // anywhere (stairs, ladders, boats), so the job's own trip brings it back; only the random-event stages (maze,
     // mime) are left to events.rs. Without webwalk data: the old recovery hops.
     if crate::webwalk::service::Service::get().is_none() {
-        match crate::recovery::plan(&m.name, m.job, w) {
+        match crate::recovery::plan(&m.name, m.job, w, rt) {
             Some(Ok(v)) => return v,
             Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }],
             None => {}
@@ -606,7 +592,6 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     let lost = |what: &str| {
         let mut s = sh.lock().unwrap();
         // our own work site out of reach: mark it and take another site rather than hold
-        let hauler = m.job == Job::Hauler && what == "its iron site";
         // unreachable for everyone only if even Lumbridge (with the boat fares) has no safe chain there; otherwise it's
         // where this bot stands (it holds and calls for help). 2026-11-17: one stray bot per site marked fishing,
         // the copper mine and every oak/willow site unreachable and the fleet reassigned itself away from them.
@@ -618,7 +603,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 None => crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some(),
             }
         };
-        let worker = hauler || (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what));
+        let worker = matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref() == Some(what);
         if worker && !from_spawn() {
             let what = m.site.as_deref().unwrap_or(what);
             let first = !site_unreachable(what);
@@ -632,63 +617,21 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         vec![]
     };
     match m.job {
-        Job::Quartermaster => to_qm(rt, w).unwrap_or_else(|| lost("the desk")),
-        Job::Quester => {
-            let doric = (s.doric[0], s.doric[1]);
-            if has_kit_ores(w) {
-                // inside his house: 3 tiles can still be outside its wall
-                let Some(mut v) = go(rt, w, doric, &cands("doric", &["qm", "tower"]), 1) else { return lost("Doric") };
-                if !v.is_empty() { return v; }
-                // talk 1 starts the quest (or, if it's already started, takes the ores); talk 2 hands them over
-                v.extend([
-                    Action::OpNpc { op: 1, ntype: NPC_DORIC, until: Cond::ChatOpen, timeout: 30 },
-                    Action::Dialog { choices: vec!["I wanted to use your anvils", "Yes, I will get you materials"], until: Cond::Lacks(u16::MAX), timeout: 60 },
-                    Action::OpNpc { op: 1, ntype: NPC_DORIC, until: Cond::Any(vec![Cond::ChatOpen, Cond::Lacks(CLAY)]), timeout: 30 },
-                    Action::Dialog { choices: vec!["I wanted to use your anvils", "Yes, I will get you materials"], until: Cond::Lacks(CLAY), timeout: 60 },
-                ]);
-                return v;
-            }
-            let Some(v) = to_qm(rt, w) else { return lost("the Quartermaster") };
+        Job::Quartermaster => {
+            let Some(v) = to_qm(rt, w) else { return lost("the desk") };
             if !v.is_empty() { return v; }
-            if has_notes(w) {
-                // un-note at the bank: deposit the notes (a deposit un-notes) and the junk, then withdraw the ores
-                let mut ops = deposit_junk(w);
-                for (_, ore, _) in KIT { ops.push(BankOp::Withdraw { obj: ore, got: ore, noted: false, min: 1 }); }
-                return vec![Action::BankOps { booth: s.booth(), ops, timeout: 60 }];
+            // bank everything that isn't one of its trades (user, 2026-11-20): its pack sat full, 28/28, of random-event
+            // gifts, runes, fish and tools next to the three note stacks it trades. Only between partners: never with a
+            // window open or a partner picked (the desks run in think)
+            // (two locks of Shared in one expression deadlock: one at a time)
+            let legacy_free = sh.lock().unwrap().fleet.desk.current.is_none();
+            let idle = legacy_free && crate::desk::current(sh, &qm_iron_desk()).is_none() && !in_trade(w);
+            if idle && w.inv.slots.iter().flatten().any(|(o, _)| !QM_TRADES.contains(o)) {
+                let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !QM_TRADES.contains(o)).collect();
+                junk.sort(); junk.dedup();
+                return vec![Action::BankOps { booth: sites().booth(), ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
             }
-            // the kit is 3 note stacks: a drafted site worker arrives full of logs/fish ("not enough inventory space")
-            if w.free_slots() < KIT.len() { return vec![Action::BankOps { booth: s.booth(), ops: deposit_junk(w), timeout: 60 }]; }
-            vec![] // at the desk: partner_tick asks for a kit
-        }
-        Job::Gatherer => {
-            let rim = (s.gather.center[0], s.gather.center[1]);
-            if has_notes(w) { return to_qm(rt, w).unwrap_or_else(|| lost("the Quartermaster")); } // then partner_tick trades
-            let (first, stock) = { let g = sh.lock().unwrap(); (g.roster.iter().find(|x| x.job == Job::Gatherer && !x.retired).is_some_and(|x| x.name == m.name), g.fleet.stock) };
-            // iron bootstrap: while the desk has copper to spare, the first gatherer power-mines copper to Mining 15
-            if first && w.level(STAT_MINING) < 15 && stock[1] >= 20 && w.free_slots() == 0 && w.dist(rim.0, rim.1) <= 15 {
-                return vec![Action::Drop { keep: KEEP.to_vec() }];
-            }
-            let held: u32 = [CLAY, COPPER, IRON, TIN].iter().map(|o| w.inv.count(*o)).sum();
-            if w.free_slots() == 0 || (held > 0 && w.dist(s.qm_spot[0], s.qm_spot[1]) <= 6) {
-                let Some(v) = to_qm(rt, w) else { return lost("the bank") };
-                if !v.is_empty() { return v; }
-                let mut ops = deposit_junk(w);
-                for (c, o, _) in KIT { if w.has(o) { ops.push(BankOp::Withdraw { obj: o, got: c, noted: true, min: 1 }); } }
-                return vec![Action::BankOps { booth: s.booth(), ops, timeout: 60 }];
-            }
-            let Some(v) = go(rt, w, rim, &cands("rim", &["spawn", "qm", "tower"]), 3) else { return lost("Rimmington mine") };
-            if !v.is_empty() { return v; }
-            // mine what the desk is shortest of, per kit share (iron needs Mining 15)
-            let mut want: Vec<(u32, u16)> = KIT.iter().enumerate()
-                .filter(|(_, (_, o, _))| *o != IRON || w.level(STAT_MINING) >= 15)
-                .map(|(i, (_, o, n))| ((stock[i] + w.inv.count(*o)) * 100 / n, *o)).collect();
-            want.sort();
-            if first && w.level(STAT_MINING) < 15 { want = vec![(0, COPPER)]; } // 17.5 xp vs clay's 5
-            let rock_of = |o: u16| -> &'static [u16] { match o { CLAY => &[2108, 2109], COPPER => &[2090, 2091], IRON => &[2092, 2093], _ => &[2094, 2095] } };
-            // the neediest ore's rocks; after repeated misses (depleted or contested), any rock we can mine
-            let pick: Vec<[i32; 3]> = if rot.fails < 4 { s.gather.locs.iter().filter(|l| rock_of(want[0].1).contains(&(l[0] as u16))).cloned().collect() }
-                else { s.gather.locs.iter().filter(|l| want.iter().any(|(_, o)| rock_of(*o).contains(&(l[0] as u16)))).cloned().collect() };
-            gather_op(w, &pick, rot)
+            vec![]
         }
         Job::Thief => {
             // Pickpocket men/women by the Lumbridge respawn: 8 xp + 3 coins at ~70% at level 1. A failure costs 1 HP
@@ -728,7 +671,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
         }
         Job::Smith => smith_plan(m, w, rt, rot, sh).unwrap_or_else(|| lost("the smithy")),
-        Job::Hauler => hauler_plan(m, w, rt).unwrap_or_else(|| lost("its iron site")),
+        Job::Cutler => cutler_plan(w),
         Job::Carrier => crate::courier::plan(m, w, rt, sh).unwrap_or_else(|| lost("its courier trip")),
         Job::Treasurer => {
             let Some(c) = treasury_spot() else { return vec![] };
@@ -772,15 +715,44 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
             // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first. (Not gated on reachable():
             // once the failed lookup's cache expires it reads Pending, i.e. reachable, and the doomed trip ran again.)
-            if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+            // (not a tree tier: its "centre" is only the spawn, and its trees are all reachable on foot)
+            if !site.spread && site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
+            if m.job == Job::Woodcutter {
+                if let Some(v) = knife_trip(m, w, &site, sh) { return v; }
+                // shafts stack, but a death drops them: bank them now and then
+                if w.inv.count(ARROW_SHAFT) >= SHAFT_BANK {
+                    match nearest_bank(rt, w) { Some(Ok(b)) => return vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(ARROW_SHAFT)], timeout: 60 }], Some(Err(trip)) => return trip, None => {} }
+                }
+            }
             // a better pickaxe (user, 2026-11-17): mainland Diggers whose level allows one buy it from Nurmof
             if m.job == Job::Digger && w.pos().is_some_and(|p| p.0 >= 2970) {
                 if let Some(v) = pickaxe_trip(m, w, rt, rot, sh) { return v; }
             }
-            // an iron Digger banks its own ore (cheaper than a Hauler picking dropped ore up one by one; user 2026-11-17)
+            // the Ardougne hub: report our banked iron; while a courier collects at our haul bank, hand it all over as notes
+            // (courier.rs shipments, user 2026-11-20)
+            if m.job == Job::Digger && site.hub.is_some() && site.haul_bank.is_some_and(|b| (b[0] as u16, b[1], b[2]) == crate::courier::PICKUP_BOOTH) {
+                if w.bank_seen { crate::courier::report_hub_iron(&m.name, w.bank.count(IRON) + w.inv.count(CERT_IRON)); }
+                let courier = { let s = sh.lock().unwrap(); crate::courier::collecting(&s) };
+                if courier.is_some() && (w.has(CERT_IRON) || (w.bank_seen && w.bank.count(IRON) > 0)) {
+                    let (px, pz) = crate::courier::PICKUP;
+                    if w.has(CERT_IRON) {
+                        let Some(v) = go(rt, w, (px, pz), &[], 3) else { return lost("the iron pickup") };
+                        return v; // at the pickup: think hands the notes over (at_desk)
+                    }
+                    let b = crate::courier::PICKUP_BOOTH;
+                    let Some(v) = go(rt, w, (b.1, b.2 + 1), &[], 3) else { return lost("the iron pickup") };
+                    if !v.is_empty() { return v; }
+                    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o) && *o != CERT_IRON).collect();
+                    kinds.sort(); kinds.dedup();
+                    let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
+                    ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 });
+                    return vec![Action::BankOps { booth: b, ops, timeout: 60 }];
+                }
+            }
+            // an iron Digger banks its own ore (user 2026-11-17)
             if m.job == Job::Digger && site.haul_bank.is_some() {
                 if let Some(v) = iron_bank_trip(&site, w, rt) { return v; }
             }
@@ -794,43 +766,26 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 }
             }
             // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
-            if w.free_slots() == 0 { return vec![Action::Drop { keep: KEEP.to_vec() }]; }
+            // a full pack: a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
+            let process = if m.job == Job::Woodcutter { fletch_action(w) } else { None };
+            let source = match m.job {
+                Job::Fisher => Source::Spot { ntype: site.npc.unwrap_or(0), at: site.spots.iter().map(|p| (p[0], p[1])).collect() },
+                _ => {
+                    // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around")
+                    let home = if m.job == Job::Digger { home_rank(&sh.lock().unwrap(), &site.name, &m.name).map(|(rank, count)| Home { rank, count }) } else { None };
+                    Source::Locs { locs: keys(&site.locs), per: site.cap.div_ceil(site.locs.len().max(1)).max(1), home }
+                }
+            };
+            let g = Gather { task: match m.job { Job::Woodcutter => "wc", Job::Fisher => "fish", _ => "mine" }, source, full: Full::Drop { keep: KEEP.to_vec(), process } };
+            if w.free_slots() == 0 { return run_gather(&g, &m.name, w, rot, sh); }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
-            let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
-            if !v.is_empty() && w.dist(c.0, c.1) > 12 { return v; }
-            match m.job {
-                // one catch per action (fishing keeps going on its own; a level-up box between catches gets dismissed)
-                // one action per inventory: a new action re-clicks, and a re-click ends the server's fishing loop (exec.rs OpNpc)
-                Job::Fisher => vec![Action::OpNpc { op: 1, ntype: site.npc.unwrap_or(0), until: Cond::FreeAtMost(0), timeout: 600 }],
-                _ => {
-                    let (bad, home) = { let s = sh.lock().unwrap(); (s.fleet.unreachable(), if m.job == Job::Digger { home_rank(&s, &site.name, &m.name) } else { None }) };
-                    let mut locs: Vec<[i32; 3]> = site.locs.iter().filter(|l| !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
-                    // every loc marked: try them all rather than plan nothing (~20 willow_rimmington workers stood
-                    // "thinking" on an empty list after false marks, 2026-11-17)
-                    if locs.is_empty() { locs = site.locs.clone(); }
-                    // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around"):
-                    // the n-th Digger of the site (by name) works the n-th rock of the site's list (not of the reachable
-                    // ones: one mark would shift every Digger's rock) and waits beside it for the respawn (the resend
-                    // clicks it again the moment it's back) instead of walking the site. A home rock out of reach, or
-                    // one that timed out HOME_FAILS times in a row (think), is skipped for HOME_SKIP: the Digger works
-                    // the rocks no Digger owns meanwhile, else rotates over the others (2026-11-17: Diggers clicked a
-                    // home rock they couldn't mine for 30+ minutes)
-                    let dead = rot.home_dead.filter(|(_, t)| t.elapsed() < HOME_SKIP).map(|(r, _)| r);
-                    let home = home.map(|(i, n)| (site.locs[i % site.locs.len()], n));
-                    rot.home = home.map(|(r, _)| (r[0] as u16, r[1], r[2])).filter(|r| dead != Some(*r) && locs.contains(&[r.0 as i32, r.1, r.2]));
-                    match (rot.home, home) {
-                        (Some((id, x, z)), _) => { let free = w.free_slots();
-                            vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }] }
-                        (None, Some((r, n))) => {
-                            let others: Vec<[i32; 3]> = locs.iter().filter(|l| **l != r).cloned().collect();
-                            let spare: Vec<[i32; 3]> = others.iter().filter(|l| site.locs.iter().position(|x| x == *l).is_some_and(|j| j >= n)).cloned().collect();
-                            gather_op(w, if !spare.is_empty() { &spare } else if !others.is_empty() { &others } else { &locs }, rot)
-                        }
-                        _ => gather_op(w, &locs, rot),
-                    }
-                }
+            if !site.spread {
+                let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
+                // (a fisher following its spot stands up to ~25 tiles from the centre: don't walk it back)
+                if !v.is_empty() && w.dist(c.0, c.1) > if m.job == Job::Fisher { 25 } else { 12 } { return v; }
             }
+            run_gather(&g, &m.name, w, rot, sh)
         }
         _ => vec![],
     }
@@ -937,29 +892,12 @@ fn under_level(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> b
     moved
 }
 
-/// The loc of a failed OpLoc ("op1 loc 2092 at 2634,3136: timed out at …")
-fn failed_loc(why: &str) -> Option<(u16, i32, i32)> {
-    let (_, r) = why.strip_prefix("op")?.split_once(" loc ")?;
-    let (id, r) = r.split_once(" at ")?;
-    let (x, z) = r.split_once(':')?.0.split_once(',')?;
-    Some((id.parse().ok()?, x.trim().parse().ok()?, z.trim().parse().ok()?))
-}
+fn keys(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> { locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect() }
 
-/// A tree or rock of a work site (or of the Quartermaster's ore site)
-fn resource_loc(id: u16, x: i32, z: i32) -> bool {
-    let l = [id as i32, x, z];
-    sites().sites.iter().any(|s| s.locs.contains(&l)) || sites().gather.locs.contains(&l)
-}
-
-/// One op on the next resource loc in rotation (trees fall and rocks deplete after a yield, so every success moves on)
-fn gather_op(w: &World, locs: &[[i32; 3]], rot: &mut Rot) -> Vec<Action> {
-    if locs.is_empty() { return vec![]; }
-    // every bot walks the whole site from its own start (seed = name hash): with "the 8 nearest" all of a site's bots
-    // fought over the same 8 trees by the center while the other 22 stood (2026-11-17 audit)
-    let p = &locs[(rot.i + rot.seed) % locs.len()];
-    rot.i += 1;
-    let free = w.free_slots();
-    vec![Action::OpLoc { op: 1, id: p[0] as u16, x: p[1], z: p[2], until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
+/// One step of the gather loop (task::gather) for `who`, with the fleet's claims table
+fn run_gather(g: &Gather, who: &str, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let mut s = sh.lock().unwrap();
+    gather::step(g, who, w, &mut rot.gather, &mut s.fleet.claims)
 }
 
 // ---------------------------------------------------------------- the Quartermaster's desk
@@ -975,12 +913,12 @@ impl FTrade { fn due(&self, ms: u64) -> bool { self.last.is_none_or(|t| t.elapse
 fn in_trade(w: &World) -> bool { crate::army::in_trade(w) }
 
 /// A gatherer (giving notes) or quester (receiving a kit) at the desk.
-fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade, give: bool) {
+fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     let qm_pid = {
         let mut s = sh.lock().unwrap();
         let qm = s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired).map(|m| m.name.clone());
         let q = &mut s.fleet.desk;
-        let business = if give { has_notes(w) } else { !has_notes(w) && !has_kit_ores(w) && w.free_slots() >= KIT.len() };
+        let business = has_notes(w);
         if business && !in_trade(w) && q.current.as_deref() != Some(name) && !q.queue.iter().any(|n| n == name) { q.queue.push_back(name.into()); }
         if q.current.as_deref() != Some(name) { return; }
         qm.and_then(|qm| s.live.get(&qm).and_then(|l| l.pid))
@@ -989,15 +927,11 @@ fn partner_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, f
     if in_trade(w) { ft.seen = Some(Instant::now()); }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
-            if give {
-                let mut all_in = true;
-                for (c, _, _) in KIT {
-                    if w.inv.count(c) > 0 { all_in = false; if ft.due(900) { if let Some(slot) = w.inv.first_slot(c) { out.trade_offer_all(c, slot); ft.last = Some(Instant::now()); } } }
-                }
-                if all_in && w.trade_mine.used() > 0 && (!ft.acc_main || ft.due(3000)) { out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now()); }
-            } else if KIT.iter().all(|(c, _, n)| w.trade_other.count(*c) >= *n) && (!ft.acc_main || ft.due(3000)) {
-                out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
+            let mut all_in = true;
+            for (c, _, _) in KIT {
+                if w.inv.count(c) > 0 { all_in = false; if ft.due(900) { if let Some(slot) = w.inv.first_slot(c) { out.trade_offer_all(c, slot); ft.last = Some(Instant::now()); } } }
             }
+            if all_in && w.trade_mine.used() > 0 && (!ft.acc_main || ft.due(3000)) { out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now()); }
         }
         Some(IF_TRADECONFIRM) => { if !ft.acc_conf || ft.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); ft.acc_conf = true; ft.last = Some(Instant::now()); } }
         _ => {
@@ -1017,12 +951,10 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     if !in_trade(w) && s.fleet.desk.done_at.is_none() { s.fleet.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
     let near = |l: &crate::army::Live| l.online && l.pos.is_some_and(|(x, z, _)| (x - qm_spot.0).abs().max((z - qm_spot.1).abs()) <= 6);
     if s.fleet.desk.current.is_none() {
-        let can_kit = KIT.iter().enumerate().all(|(i, (_, _, n))| s.fleet.stock[i] >= *n);
         for _ in 0..s.fleet.desk.queue.len() {
             let Some(c) = s.fleet.desk.queue.pop_front() else { break };
-            let Some(job) = s.roster.iter().find(|m| m.name == c).map(|m| m.job) else { continue };
+            if !s.roster.iter().any(|m| m.name == c) { continue; }
             if !s.live.get(&c).is_some_and(near) { continue; } // walked off: it re-queues when it's back
-            if job == Job::Quester && !can_kit { s.fleet.desk.queue.push_back(c); continue; }
             // read the stock from our own inventory (after a reload s.fleet.stock is still 0: booked a whole stock as a delivery)
             let stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
             let d = &mut s.fleet.desk;
@@ -1054,7 +986,6 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
         return;
     }
     if !in_trade(w) && !s.live.get(&partner).is_some_and(near) { s.event(format!("desk: {partner} left; next")); s.fleet.desk.current = None; return; }
-    let quester = s.roster.iter().any(|m| m.name == partner && m.job == Job::Quester);
     if in_trade(w) { s.fleet.desk.picked = Some(Instant::now()); }
     if s.fleet.desk.picked.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
         s.event(format!("desk: {partner} never traded (15 s); back of the queue"));
@@ -1066,29 +997,13 @@ fn qm_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: &mut FTrade) {
     drop(s);
     if in_trade(w) { ft.seen = Some(Instant::now()); }
     if in_trade(w) && ft.due(2500) {
-        sh.lock().unwrap().event(format!("desk: in {} with {partner} (quester {quester}): offered {:?}, they offer {} items, inv notes {:?}, accepted {}/{}",
+        sh.lock().unwrap().event(format!("desk: in {} with {partner}: offered {:?}, they offer {} items, inv notes {:?}, accepted {}/{}",
             if w.main_if == Some(IF_TRADEMAIN) { "trade" } else { "confirm" }, KIT.map(|(c, _, _)| w.trade_mine.count(c)), w.trade_other.used(),
             KIT.map(|(c, _, _)| w.inv.count(c)), ft.acc_main, ft.acc_conf));
     }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
-            if quester {
-                // offer exactly the kit: offer-5 / offer-1, one op per think, then accept once it's exact
-                let mut exact = true;
-                for (c, _, n) in KIT {
-                    let have = w.trade_mine.count(c);
-                    if have < n {
-                        exact = false;
-                        if ft.due(700) { if let Some(slot) = w.inv.first_slot(c) { out.inv_button(if n - have >= 5 { 2 } else { 1 }, c, slot, COM_TRADESIDE_INV); ft.last = Some(Instant::now()); } }
-                        break;
-                    } else if have > n {
-                        exact = false;
-                        if ft.due(700) { if let Some(slot) = w.trade_mine.first_slot(c) { out.inv_button(1, c, slot, COM_TRADEMAIN_INV); ft.last = Some(Instant::now()); } }
-                        break;
-                    }
-                }
-                if exact && (!ft.acc_main || ft.due(3000)) { out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now()); }
-            } else if w.trade_other.used() > 0 && (!ft.acc_main || ft.due(3000)) {
+            if w.trade_other.used() > 0 && (!ft.acc_main || ft.due(3000)) {
                 out.if_button(COM_TRADEMAIN_ACCEPT); ft.acc_main = true; ft.last = Some(Instant::now());
             }
         }
@@ -1115,14 +1030,9 @@ fn book_trade(s: &mut Shared, now: [u32; 3]) {
     let Some(p) = s.fleet.desk.current.take() else { return };
     let before = s.fleet.desk.stock_before;
     s.fleet.stock = now;
-    if now.iter().zip(before.iter()).all(|(a, b)| a <= b) && now != before {
-        s.fleet.kits_given += 1;
-        s.event(format!("desk: kit → {p} (stock clay {} copper {} iron {})", now[0], now[1], now[2]));
-    } else {
-        let got: Vec<u32> = now.iter().zip(before.iter()).map(|(a, b)| a.saturating_sub(*b)).collect();
-        for i in 0..3 { s.fleet.ore_in[i] += got[i] as u64; }
-        s.event(format!("desk: {p} → {} clay, {} copper, {} iron (stock {} / {} / {})", got[0], got[1], got[2], now[0], now[1], now[2]));
-    }
+    let got: Vec<u32> = now.iter().zip(before.iter()).map(|(a, b)| a.saturating_sub(*b)).collect();
+    for i in 0..3 { s.fleet.ore_in[i] += got[i] as u64; }
+    s.event(format!("desk: {p} → {} clay, {} copper, {} iron (stock {} / {} / {})", got[0], got[1], got[2], now[0], now[1], now[2]));
 }
 
 /// standing at the desk with something to trade
@@ -1130,13 +1040,14 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     let s = sites();
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
-        Job::Gatherer | Job::Hauler | Job::Digger => has_notes(w) || in_trade(w),
-        Job::Quester => !m.doric && ((!has_notes(w) && !has_kit_ores(w) && w.free_slots() >= KIT.len()) || in_trade(w)),
+        Job::Digger | Job::Carrier => has_notes(w) || in_trade(w),
         _ => false,
     }
 }
 
-// ---------------------------------------------------------------- iron banking (Diggers and Haulers)
+// ---------------------------------------------------------------- iron banking (Diggers)
+/// iron notes a Digger carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
+const HAUL_BATCH: u32 = 150;
 /// both boat fares (nav.rs FARE)
 const BOAT_FARE: u32 = 30;
 
@@ -1185,49 +1096,6 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         return Some(vec![Action::BankOps { booth: (bid as u16, bx, bz), ops, timeout: 60 }]);
     }
     None
-}
-
-// ---------------------------------------------------------------- iron haulers (Job::Hauler)
-/// notes a Hauler carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
-const HAUL_BATCH: u32 = 150;
-
-/// An iron site's courier: pick up the ore its Diggers drop (TakeObj), note it at the site's bank, and bring the notes
-/// to the Quartermaster at Falador west (the existing gatherer handover: wants_desk → partner_tick). A site with no
-/// safe road to Falador (nav finds none under MAX_RISK) keeps its iron in that bank for a regional smelter.
-fn hauler_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    let site = sites().site(m.site.as_deref()?)?;
-    let [bid, bx, bz] = site.haul_bank?;
-    let booth = (bid as u16, bx, bz);
-    let qm = sites().qm();
-    let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
-    let notes = w.inv.count(CERT_IRON);
-    let ore = w.inv.count(IRON);
-    // deliver: a batch (or every load, when this is the Quartermaster's own bank); a hub's iron stays in its bank
-    if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
-        if let Some(v) = go(rt, w, qm, &[], 3) { return Some(v); } // empty at the desk: partner_tick trades
-    }
-    let mut keep = KEEP.to_vec(); keep.extend([IRON, CERT_IRON]);
-    if w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) { return Some(vec![Action::Drop { keep }]); }
-    if w.free_slots() == 0 || (ore > 0 && w.dist(bx, bz) <= 6) {
-        let v = go(rt, w, (bx, bz + 1), &[], 3)?;
-        if !v.is_empty() { return Some(v); }
-        // notes are un-noted on deposit; withdraw them all back as notes when we can deliver, else leave them banked
-        let road = site.hub.is_none() && reachable(w, qm, 3);
-        let mut ops = vec![BankOp::DepositAll(IRON), BankOp::DepositAll(CERT_IRON)];
-        if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
-        return Some(vec![Action::BankOps { booth, ops, timeout: 60 }]);
-    }
-    let c = (site.center[0], site.center[1]);
-    let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower", "doric", "qm"]), 10)?;
-    if !v.is_empty() && w.dist(c.0, c.1) > 12 { return Some(v); }
-    let skip = |x: i32, z: i32| BAD_TAKES.lock().unwrap().iter().any(|(bx, bz, t)| *bx == x && *bz == z && t.elapsed() < Duration::from_secs(600));
-    if let Some((x, z)) = w.objs.iter().filter(|(_, v)| v.iter().any(|(o, _)| *o == IRON)).map(|(p, _)| *p)
-        .filter(|(x, z)| w.dist(*x, *z) <= 15 && !skip(*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z)) {
-        return Some(vec![Action::TakeObj { x, z, obj: IRON, timeout: 20 }]);
-    }
-    // nothing on the ground yet: stay by the rocks (the Diggers drop a load every few minutes). A Wait that times out
-    // would count as a failure every 3 s (12 in a row relog); WalkNear is done at once when we're there.
-    Some(vec![Action::WalkNear(c.0, c.1, 6)])
 }
 
 // ---------------------------------------------------------------- bronze smithing (Job::Smith)
@@ -1308,10 +1176,10 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     }
     // none on the ground: mine it (we keep the Digger's pickaxe)
     let rocks: &[u16] = if want[0] == COPPER { &[2090, 2091] } else { &[2094, 2095] };
-    let bad = sh.lock().unwrap().fleet.unreachable();
+    let bad = sh.lock().unwrap().fleet.claims.unreachable();
     let locs: Vec<[i32; 3]> = mine.locs.iter().filter(|l| rocks.contains(&(l[0] as u16)) && !bad.contains(&(l[0] as u16, l[1], l[2]))).cloned().collect();
     if locs.is_empty() { return Some(vec![Action::WalkNear(c.0, c.1, 3)]); }
-    Some(gather_op(w, &locs, rot))
+    Some(run_gather(&Gather { task: "smith", source: Source::Locs { locs: keys(&locs), per: 1, home: None }, full: Full::Caller }, &m.name, w, rot, sh))
 }
 
 /// The anvil menu ("Make 10" of our best item) and, if it ever opens, the furnace's ("Smelt 10" bronze); once per 1.2 s
@@ -1324,6 +1192,135 @@ fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
     }
 }
 
+// ---------------------------------------------------------------- fletching (user, 2026-11-20)
+// Woodcutters fletch a full load before they'd drop it: normal logs into arrow shafts, oak and willow logs into the best
+// bow their level allows (the bows are then dropped; the shafts stack and are kept). The normal-tree sites are the shaft
+// crew: a crew member moves up to the oaks only when an oak cutter with less Fletching takes its place (fletch_swaps), so
+// the crew levels in turn and the normal trees always make shafts. Knives come from the Cutler's desk on the Varrock spawn.
+
+/// a woodcut site's tree tier by its Woodcutting gate: 0 normal trees, 1 oaks, 2 willows
+pub fn wc_tier(site: &Site) -> usize { match site.min { 0..=14 => 0, 15..=29 => 1, _ => 2 } }
+/// Fletching each tier's logs need (shafts from 1; an oak shortbow at 20, a willow shortbow at 35) and the Woodcutting
+/// each tier's trees need
+pub const FLETCH_AT: [u8; 3] = [1, 20, 35];
+pub const WC_AT: [u8; 3] = [1, 15, 30];
+/// what to make of `log` at Fletching `lvl`: (make-menu, its Make X button). None: nothing yet (the logs are dropped)
+pub fn fletch_pick(log: u16, lvl: u8) -> Option<(u16, u16)> {
+    match log {
+        LOGS => Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)),
+        OAK_LOGS if lvl >= 25 => Some((IF_MULTI2, MULTI2_MAKEX_LONG)),
+        OAK_LOGS if lvl >= 20 => Some((IF_MULTI2, MULTI2_MAKEX_SHORT)),
+        WILLOW_LOGS if lvl >= 40 => Some((IF_MULTI2, MULTI2_MAKEX_LONG)),
+        WILLOW_LOGS if lvl >= 35 => Some((IF_MULTI2, MULTI2_MAKEX_SHORT)),
+        _ => None,
+    }
+}
+/// the fletch step for a full load, if we hold a knife and logs our level can use
+fn fletch_action(w: &World) -> Option<Action> {
+    if !w.has(KNIFE) || !w.stats.contains_key(&STAT_FLETCHING) { return None; }
+    let lvl = w.level(STAT_FLETCHING);
+    [LOGS, OAK_LOGS, WILLOW_LOGS].into_iter().filter(|l| w.has(*l))
+        .find_map(|l| fletch_pick(l, lvl).map(|(menu, button)| Action::Fletch { knife: KNIFE, log: l, menu, button, timeout: 150 }))
+}
+pub fn knife_desk() -> crate::desk::DeskSpec {
+    crate::desk::DeskSpec { level: KNIFE_SPOT.0, name: "knife_out", flow: crate::desk::Flow::ToPartner, at: (KNIFE_SPOT.1, KNIFE_SPOT.2), radius: 4, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+}
+pub fn cutler(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Cutler && !m.retired).map(|m| m.name.clone()) }
+fn knives_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == KNIFE).map(|(_, n)| *n).sum()).unwrap_or(0) }
+fn at_knife_spot(w: &World) -> bool { w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 3 }
+/// one knife to a woodcutter holding none, while the Cutler holds one
+fn knife_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    (knives_of(s, partner) == 0 && knives_of(s, &cutler(s)?) > 0).then(|| vec![(KNIFE, 1)])
+}
+/// a woodcutter at a site whose logs its Fletching can use, without a knife (a death keeps only 3 items)
+fn wants_knife(m: &Member, w: &World, site: &Site) -> bool {
+    m.job == Job::Woodcutter && !w.has(KNIFE) && w.stats.contains_key(&STAT_FLETCHING) && w.level(STAT_FLETCHING) >= FLETCH_AT[wc_tier(site)]
+}
+/// claims last this long (a trip from Rimmington and the wait in line)
+const KNIFE_CLAIM: Duration = Duration::from_secs(20 * 60);
+/// The way to the knife desk for a woodcutter that wants one, while the Cutler has stock for it: at most the Cutler's
+/// stock set out at once (the rest keep cutting and dropping, and ask again next think). Empty: at the desk (think runs it).
+fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let mut s = sh.lock().unwrap();
+    s.fleet.knife_claims.retain(|_, t| t.elapsed() < KNIFE_CLAIM);
+    if !wants_knife(m, w, site) { s.fleet.knife_claims.remove(&m.name); return None; }
+    let c = cutler(&s)?;
+    if !s.fleet.knife_claims.contains_key(&m.name) {
+        if s.fleet.knife_claims.len() as u32 >= knives_of(&s, &c) { return None; }
+        s.fleet.knife_claims.insert(m.name.clone(), Instant::now());
+        let k = knives_of(&s, &c); s.event(format!("{}: fetching a knife from {c} ({k} in stock)", m.name));
+    }
+    drop(s);
+    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "fetching a knife".into();
+    if at_knife_spot(w) { return Some(vec![]); }
+    Some(vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 2))])
+}
+/// The Cutler: anything but knives and coins out, then stand on the spawn and take each knife as it appears (up to
+/// KNIFE_STOCK). Between knives it stands (empty plan); think runs its desk when someone is in line.
+fn cutler_plan(w: &World) -> Vec<Action> {
+    if w.inv.slots.iter().flatten().any(|(o, _)| !matches!(*o, KNIFE | COINS | AXE)) { return vec![Action::Drop { keep: vec![KNIFE, COINS, AXE] }]; }
+    if !(w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 1) {
+        return vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 0))];
+    }
+    let (x, z) = (KNIFE_SPOT.1, KNIFE_SPOT.2);
+    if w.inv.count(KNIFE) < KNIFE_STOCK && w.free_slots() > 0 && w.objs.get(&(x, z)).is_some_and(|v| v.iter().any(|(o, _)| *o == KNIFE)) {
+        return vec![Action::TakeObj { x, z, obj: KNIFE, timeout: 10 }];
+    }
+    vec![]
+}
+/// The fletching tiers' cutover (user, 2026-11-20: "44 bots at first making shafts until they can do oaks, then as those
+/// level up we bring one of the other woodcutters over"): a bot one tier down with the Fletching (and Woodcutting) for the
+/// next tier trades sites with the bot up there with the least Fletching below that tier's need. Loads stay put, the lower
+/// tier stays staffed (once everyone has the level nobody swaps, and the normal trees keep making shafts). One swap per
+/// tier boundary per rebalance.
+fn fletch_swaps(s: &mut Shared, moves: &mut usize) {
+    let online = |s: &Shared, n: &str| s.live.get(n).is_some_and(|l| l.online);
+    for lo in 0..2usize {
+        if *moves + 2 > 4 { return; }
+        let need = FLETCH_AT[lo + 1];
+        let tier_of = |m: &Member| m.site.as_deref().and_then(|n| sites().site(n)).filter(|x| x.kind == "wc").map(|x| wc_tier(&x));
+        let woodcutters: Vec<(String, String, usize, Option<u8>, u8)> = s.roster.iter()
+            .filter(|m| m.job == Job::Woodcutter && !m.retired && online(s, &m.name))
+            .filter_map(|m| Some((m.name.clone(), m.site.clone()?, tier_of(m)?, s.fleet.fletch.get(&m.name).copied(), skill_level(s, &m.name, "wc"))))
+            .collect();
+        let up = woodcutters.iter().filter(|(_, _, t, f, wc)| *t == lo && f.is_some_and(|f| f >= need) && *wc >= WC_AT[lo + 1])
+            .max_by_key(|(n, _, _, f, _)| (*f, std::cmp::Reverse(n.clone())));
+        let down = woodcutters.iter().filter(|(_, _, t, f, _)| *t == lo + 1 && f.unwrap_or(1) < need)
+            .min_by_key(|(n, _, _, f, _)| (f.unwrap_or(1), n.clone()));
+        let (Some(u), Some(d)) = (up.cloned(), down.cloned()) else { continue };
+        if let Some(mm) = member_mut(s, &u.0) { mm.site = Some(d.1.clone()); }
+        if let Some(mm) = member_mut(s, &d.0) { mm.site = Some(u.1.clone()); }
+        s.event(format!("fletching: {} (Fletching {}) {} → {}; {} (Fletching {}) {} → {}", u.0, u.3.unwrap_or(0), u.1, d.1, d.0, d.3.unwrap_or(1), d.1, u.1));
+        s.save_roster(); *moves += 2;
+    }
+}
+
+/// status JSON: woodcutters per tier, how many hold a knife and fletch, Fletching levels, shafts held, the Cutler's stock
+fn fletch_status(s: &Shared) -> serde_json::Value {
+    let mut tiers = [[0u32; 3]; 3]; // per tier: woodcutters, with a knife, able to fletch there
+    let mut levels = std::collections::BTreeMap::<u8, u32>::new();
+    let mut shafts = 0u32;
+    for m in s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired) {
+        let Some(t) = m.site.as_deref().and_then(|n| sites().site(n)).filter(|x| x.kind == "wc").map(|x| wc_tier(&x)) else { continue };
+        let f = s.fleet.fletch.get(&m.name).copied().unwrap_or(1);
+        tiers[t][0] += 1;
+        if knives_of(s, &m.name) > 0 { tiers[t][1] += 1; if f >= FLETCH_AT[t] { tiers[t][2] += 1; } }
+        *levels.entry(f / 5 * 5).or_default() += 1;
+        shafts += s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == ARROW_SHAFT).map(|(_, n)| *n).sum::<u32>()).unwrap_or(0);
+    }
+    let c = cutler(s);
+    let tiers: Vec<serde_json::Value> = ["normal", "oak", "willow"].iter().zip(tiers).map(|(n, t)| serde_json::json!({"tier": n, "woodcutters": t[0], "knives": t[1], "fletching": t[2]})).collect();
+    serde_json::json!({
+        "tiers": tiers,
+        "levels_by_5": levels, "shafts_held": shafts,
+        "cutler": c, "knives_in_stock": c.as_deref().map(|c| knives_of(s, c)).unwrap_or(0), "claims": s.fleet.knife_claims.len(),
+        "desk": crate::desk::status(s, &knife_desk()),
+    })
+}
+
+#[doc(hidden)]
+pub fn fletch_swaps_for_test(s: &mut Shared, moves: &mut usize) { fletch_swaps(s, moves) }
+
 // ---------------------------------------------------------------- the treasury (Job::Treasurer, swarm::desk)
 /// a thief hands in its coins once it holds this many (deaths drop the stack where it fell: don't carry a fortune)
 const THEFT_BATCH: u32 = 2000;
@@ -1332,10 +1329,10 @@ pub fn treasury_spot() -> Option<(i32, i32)> { sites().sites.iter().find(|x| x.k
 pub fn coin_in_desk() -> crate::desk::DeskSpec {
     // radius 25: thieves pickpocket marks up to 25 tiles from the spot (at 10, a thief at its mark fell out of its own
     // trade and the owner ended the turn mid-trade: 28 confirm screens left to the 20 s watchdog, 2026-11-17)
-    crate::desk::DeskSpec { name: "coin_in", flow: crate::desk::Flow::ToOwner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
+    crate::desk::DeskSpec { level: 0, name: "coin_in", flow: crate::desk::Flow::ToOwner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
 }
 pub fn coin_out_desk() -> crate::desk::DeskSpec {
-    crate::desk::DeskSpec { name: "coin_out", flow: crate::desk::Flow::ToPartner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+    crate::desk::DeskSpec { level: 0, name: "coin_out", flow: crate::desk::Flow::ToPartner, at: treasury_spot().unwrap_or((3222, 3222)), radius: 25, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
 pub fn treasurer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Treasurer && !m.retired).map(|m| m.name.clone()) }
 fn coins_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum()).unwrap_or(0) }
@@ -1357,7 +1354,7 @@ fn coin_load(s: &Shared, spec: &crate::desk::DeskSpec, partner: &str) -> Option<
 /// coin_out desk.
 pub const BAR_SPOT: (i32, i32) = (2945, 3372);
 pub fn bar_out_desk() -> crate::desk::DeskSpec {
-    crate::desk::DeskSpec { name: "bar_out", flow: crate::desk::Flow::ToPartner, at: BAR_SPOT, radius: 20, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+    crate::desk::DeskSpec { level: 0, name: "bar_out", flow: crate::desk::Flow::ToPartner, at: BAR_SPOT, radius: 20, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
 /// a smith with no bars (held or banked) isn't picked again for this long
 const BAR_DRY: Duration = Duration::from_secs(10 * 60);
@@ -1530,7 +1527,7 @@ fn dwarf_plan(w: &World) -> Vec<Action> {
 // ---------------------------------------------------------------- iron smelting and smithing (Job::Smith at 15+)
 /// The Quartermaster's iron-ore desk (swarm::desk): hands a smelter iron-ore notes from its stock
 pub fn qm_iron_desk() -> crate::desk::DeskSpec {
-    crate::desk::DeskSpec { name: "qm_iron", flow: crate::desk::Flow::ToPartner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
+    crate::desk::DeskSpec { level: 0, name: "qm_iron", flow: crate::desk::Flow::ToPartner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
 /// what the Quartermaster gives a smelter: up to 300 of its iron-ore notes (none under a load's worth)
 fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
@@ -1550,15 +1547,17 @@ fn smelter_needs_ore(w: &World) -> bool {
 /// bars. With SMITH_AT bars banked (or nothing left to smelt), smith them at the Varrock west anvils: "Make 10" of
 /// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
 fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let mut keep = vec![HAMMER, COINS, IRON, IRON_BAR, CERT_IRON]; keep.extend(PICKAXES);
     let (ore, bars, notes) = (w.inv.count(IRON), w.inv.count(IRON_BAR), w.inv.count(CERT_IRON));
     let (_, _, _, per) = iron_product(w.level(STAT_SMITHING));
     let bank_bars = if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 };
     let bank_ore = if w.bank_seen { w.bank.count(IRON) } else { 1 };
     let qm_notes = sh.lock().unwrap().fleet.stock[2];
-    // deposit whatever isn't ours to keep (smithed products, gems, event junk), at whichever bank we're using
-    let junk_ops = |also: &[u16]| -> Vec<BankOp> {
-        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) || also.contains(o)).collect();
+    // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
+    // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
+    // three spare pickaxes left Vera Hewer 15 ore a trip), a smith at the anvils its hammer and bars. Everything else
+    // (products, coins, pickaxes, gems, event junk) goes in the bank, and the hammer comes back out at Varrock.
+    let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
     };
     // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
@@ -1569,13 +1568,14 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let smithing = ore == 0 && notes == 0 && ((at_var && (bars >= per || bank_bars >= per)) || all_bars >= SMITH_AT
         || (bank_ore == 0 && qm_notes < 28 && all_bars >= per));
     if smithing {
-        if !w.has(HAMMER) {
+        // a hammer only when none is held or banked (it waits in the bank while we smelt)
+        if !w.has(HAMMER) && w.bank_seen && w.bank.count(HAMMER) == 0 {
             if let Some(v) = want_coins(m, w, rt, sh, 30) { return Some(v); }
             let v = go(rt, w, (3210, 3246), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
             if !v.is_empty() { return Some(v); }
             return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell: vec![], buy: Some((HAMMER, 6)), until: Cond::Has(HAMMER), timeout: 60 }]);
         }
-        if bars >= per {
+        if bars >= per && w.has(HAMMER) {
             let sm = sites().smithy.as_ref()?;
             let [aid, ax, az] = smith_anvil(&sh.lock().unwrap(), sm, &m.name);
             let v = go(rt, w, (ax, az), &[], 3)?;
@@ -1592,7 +1592,8 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         // reach ("no path … to 0,3186,3437~3", Una Wright 2026-11-17)
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[]);
+        let mut ops = junk_ops(&[HAMMER, IRON_BAR]);
+        ops.push(BankOp::WithdrawOne(HAMMER));
         ops.push(BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: per });
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
@@ -1603,11 +1604,11 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         if !v.is_empty() { return Some(v); }
         return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: IRON, until: Cond::CountBelow(IRON, ore), timeout: 20 }]);
     }
-    // bank: bars and notes in, ore out (notes un-note on deposit)
-    if bars > 0 || notes > 0 || !w.bank_seen || bank_ore > 0 || w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) {
+    // bank: everything but ore in (bars, notes, which un-note on deposit, the hammer, coins, pickaxes), ore out
+    if bars > 0 || notes > 0 || !w.bank_seen || bank_ore > 0 || w.inv.slots.iter().flatten().any(|(o, _)| *o != IRON) {
         let v = to_qm(rt, w)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[IRON_BAR, CERT_IRON]);
+        let mut ops = junk_ops(&[IRON]);
         ops.push(BankOp::Withdraw { obj: IRON, got: IRON, noted: false, min: 1 });
         return Some(vec![Action::BankOps { booth: sites().booth(), ops, timeout: 60 }]);
     }
@@ -1776,6 +1777,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Cutler { crate::desk::heard_request(sh, &[&knife_desk()], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Carrier { crate::courier::heard_request(sh, w, who); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster {
             sh.lock().unwrap().fleet.desk.req = Some((who.to_string(), Instant::now()));
             crate::desk::heard_request(sh, &[&qm_iron_desk()], who, w.frames);
@@ -1785,9 +1788,6 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); let d = s.fleet.cook_desks.entry(name.into()).or_default(); if d.current.is_some() { d.done_at = Some(Instant::now()); } }
         }
         if m.job == Job::Quartermaster && msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); if s.fleet.desk.current.is_some() { s.fleet.desk.done_at = Some(Instant::now()); } }
-        if matches!(m.job, Job::Quester | Job::Gatherer) && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 6 && (msg.contains("busy") || msg.contains("declin") || msg.contains("trade") || msg.contains("reach")) {
-            sh.lock().unwrap().event(format!("{name} (at the desk): \"{msg}\" (main {:?} chat {:?} pos {:?})", w.main_if, w.chat, w.pos()));
-        }
         // the server says "Oh dear you are dead!" (no comma)
         if msg.contains("you are dead") {
             let killer = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), w.dist(n.x, n.z))).map(|n| n.ntype);
@@ -1809,11 +1809,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
             if let Some(Action::OpLoc { id, x, z, .. }) = exec.current.clone() {
-                { let mut s = sh.lock().unwrap(); if s.fleet.mark_unreachable((id, x, z), name) { s.event(format!("{name}: loc {id} at {x},{z} unreachable for {UNREACH_BOTS} bots; skipped fleet-wide for {} min", UNREACH_FOR.as_secs() / 60)); } }
-                // and drop the click now (the server ended the interaction): the next plan takes another loc instead
-                // of resending this one until the timeout. Our own home rock: given up on now, for this bot
-                if resource_loc(id, x, z) { exec.set(vec![]); }
-                if ss.rot.home == Some((id, x, z)) { ss.rot.home_dead = Some(((id, x, z), Instant::now())); ss.rot.home_fails = 0; }
+                // drop our own click now (the server ended the interaction): the next step takes another loc instead
+                // of resending this one until the timeout
+                let (ours, _) = { let mut s = sh.lock().unwrap(); let r = gather::on_refused(name, (id, x, z), &mut ss.rot.gather, &mut s.fleet.claims); if let Some(e) = &r.1 { s.event(e.clone()); } r };
+                if ours { exec.set(vec![]); }
             }
         } else if msg.contains("You need") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
         // a retool buy at a sold-out shop (shop.rs2): stop asking now, not at the 60 s timeout; retool pickpockets
@@ -1827,16 +1826,25 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             }
         }
     }
-    // Doric done, by the server's word: its reward is exactly 1,300 Mining xp, and questers mine nothing else
-    if m.job == Job::Quester && w.stats.contains_key(&STAT_MINING) && w.xp(STAT_MINING) >= 1300 {
-        let mut s = sh.lock().unwrap();
-        if !m.doric { if let Some(mm) = member_mut(&mut s, name) { mm.doric = true; } s.fleet.doric_done += 1; }
-        assign_job(&mut s, name);
-        exec.set(vec![]);
-    }
     // a site worker whose site is gone (fleet-sites.json regenerated, e.g. a site moved away from aggressive monsters): deal a new one
     if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref().and_then(|n| sites().site(n)).is_none() {
         let mut s = sh.lock().unwrap();
+        // the Cutler is saved as a siteless Woodcutter (army.rs save_roster): back to Cutler with its knives, not off to a
+        // site (a reload sent Cy Smith fishing with 7 knives and drafted a new Cutler from nothing, 2026-11-20)
+        if m.job == Job::Woodcutter && (m.site.as_deref() == Some("cutler") || (m.site.is_none() && w.inv.count(KNIFE) >= 2)) && s.fleet.mode != FleetMode::NoWood
+            && cutler(&s).is_none() && s.fleet.cutlers > 0 {
+            if let Some(mm) = member_mut(&mut s, name) { mm.job = Job::Cutler; mm.site = None; }
+            s.event(format!("{name}: back to Cutler ({} knives)", w.inv.count(KNIFE))); s.save_roster();
+            drop(s); exec.set(vec![]); return None;
+        }
+        // the tree sites became tree tiers (gen-fleet-sites.py tree_tier, 2026-11-20): keep each woodcutter's tier, so the
+        // shaft crew stays the shaft crew
+        let tier = m.site.as_deref().and_then(|o| if o.starts_with("wc_") { Some("trees_normal") } else if o.starts_with("oak_") { Some("trees_oak") } else if o.starts_with("willow_") { Some("trees_willow") } else { None });
+        if let Some(t) = tier.filter(|t| m.job == Job::Woodcutter && sites().site(t).is_some()) {
+            if let Some(mm) = member_mut(&mut s, name) { mm.site = Some(t.to_string()); }
+            s.event(format!("{name}: site {:?} → {t}", m.site)); s.save_roster();
+            drop(s); exec.set(vec![]); return None;
+        }
         s.event(format!("{name}: site {:?} no longer exists; reassigning", m.site));
         if let Some(mm) = member_mut(&mut s, name) { mm.site = None; }
         assign_job(&mut s, name);
@@ -1844,20 +1852,28 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     let m = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned()?;
     // a courier eats every frame and escapes when it can't (courier.rs: the user's food/escape rules)
-    if m.job == Job::Carrier { crate::courier::tick(name, w, out, exec, sh); }
+    // (questing as a guest, the quest role's survival tick eats instead: rcarmy runs it for every active quester)
+    if m.job == Job::Carrier && !crate::quest::role::active(name) { crate::courier::tick(name, w, out, exec, sh); }
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
-    if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
-        sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
+    if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
+      // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s
+      let orphan = match m.job {
+        Job::Fisher => { let s = sh.lock().unwrap(); serving(&s, name).is_none() }
+        Job::Cook => { let s = sh.lock().unwrap(); s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) }
+        _ => false };
+      let lim = if orphan { 5 } else { 20 };
+      if t.elapsed() > Duration::from_secs(lim) {
+        sh.lock().unwrap().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
-    else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
+    else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && !exec.label().starts_with("fletch") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
         sh.lock().unwrap().event(format!("{name}: watchdog: interface {:?}/{:?} stuck 30 s; closing", w.main_if, w.chat));
         out.resume(); out.close_modal(); w.main_if = None; w.chat = None; ss.ui_seen = (None, None, Instant::now());
     }
     if in_trade(w) && exec.busy() { exec.set(vec![]); }
     // wield the tool (frees a slot; woodcutting/mining work with it worn)
     if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface {
-        let tool = match m.job { Job::Gatherer | Job::Digger | Job::Smith => Some(BRONZE_PICKAXE), Job::Woodcutter => Some(AXE), _ => None };
+        let tool = match m.job { Job::Digger | Job::Smith => Some(BRONZE_PICKAXE), Job::Woodcutter => Some(AXE), _ => None };
         if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
     }
     // random events pre-empt the plan; ownership comes from the army's fleet-wide registry
@@ -1902,6 +1918,26 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the coin desks (swarm::desk): the Treasurer at its spot; a thief with a batch; a worker collecting what it registered
     let (cin, cout) = (coin_in_desk(), coin_out_desk());
     let at_treasury = w.dist(cin.at.0, cin.at.1) <= cin.radius && w.region() == Region::Surface;
+    // a fleet worker questing as a guest (a courier's Plague City) out of coins (quest::role::coin_ask): put its need on
+    // the Treasurer's book, and the coin_out desk below pays it like any worker. The Steels' version of this lives in
+    // rcarmy's session loop, which fleet bots never reach: Tia Turner and Mira Tanner stood at the treasury with 0
+    // coins and no entry on the book for hours (2026-11-20)
+    if crate::quest::role::active(name) {
+        if let Some(target) = crate::quest::role::coin_ask(name) {
+            let have = w.inv.count(COINS);
+            let mut s = sh.lock().unwrap();
+            if in_trade(w) { /* the trade decides */ }
+            else if have >= target {
+                crate::quest::role::coins_done(name);
+                s.fleet.coin_need.remove(name);
+                s.event(format!("{name}: QUEST coins from the treasury: holding {have}"));
+            } else if let Some(why) = coins_unpayable(&s, w, target) {
+                crate::quest::role::coins_refused(name, &why);
+                s.fleet.coin_need.remove(name);
+                s.event(format!("{name}: QUEST no coins from the treasury ({why})"));
+            } else { s.fleet.coin_need.insert(name.to_string(), target); }
+        }
+    }
     // (locks taken before the match: none may be held while a desk function locks again)
     let thief_in_line = crate::desk::in_line(sh, &cin, name);
     let coin_target = sh.lock().unwrap().fleet.coin_need.get(name).copied();
@@ -1952,6 +1988,23 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         bar_keeper(&s).as_deref() == Some(name) && (in_trade(w) || (bar_demand(&s) > 0 && w.inv.count(IRON_BAR) > 0))
     } && w.dist(BAR_SPOT.0, BAR_SPOT.1) <= 3 && w.region() == Region::Surface;
     if keeping && !exec.busy() { at_desk = true; }
+    // the knife desk (fletching): the Cutler on the spawn while someone is in line; a woodcutter that came for a knife
+    let kdesk = knife_desk();
+    let cutling = m.job == Job::Cutler && at_knife_spot(w) && (window_recent || crate::desk::has_work(sh, &kdesk));
+    if cutling && !exec.busy() { at_desk = true; }
+    let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || (!w.has(KNIFE) && sh.lock().unwrap().fleet.knife_claims.contains_key(name)));
+    if knife_partner && !exec.busy() { at_desk = true; }
+    else if !window_recent && m.job == Job::Woodcutter && crate::desk::in_line(sh, &kdesk, name) { crate::desk::leave(sh, &kdesk, name); }
+    // couriers (courier.rs shipments): the iron pickup at the Ardougne south bank, or the law desk beside a Steel
+    let courier_desk = if m.job == Job::Carrier { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
+    if courier_desk.is_some() && !exec.busy() { at_desk = true; }
+    // a hub Digger holding its noted iron at the pickup while a courier collects there
+    let pickup = crate::courier::pickup_desk();
+    let collector = if m.job == Job::Digger && (w.has(CERT_IRON) || window_recent) && w.region() == Region::Surface && w.dist(pickup.at.0, pickup.at.1) <= 4 {
+        let s = sh.lock().unwrap(); crate::courier::collecting(&s)
+    } else { None };
+    if collector.is_some() && !exec.busy() { at_desk = true; }
+    else if !window_recent && m.job == Job::Digger && crate::desk::in_line(sh, &pickup, name) { crate::desk::leave(sh, &pickup, name); }
     let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
@@ -1977,23 +2030,17 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             if why.contains(&format!("shop at npc {}", NURMOF.0)) {
                 if let Some((o, _, _)) = want_pickaxe(w) { NURMOF_OUT.lock().unwrap().push((o, Instant::now())); sh.lock().unwrap().event(format!("{name}: Nurmof has no {o} in stock; trying a lower tier for 15 min")); }
             }
-            // a Digger's home rock timing out again and again is unusable for now: plan works other rocks for HOME_SKIP
-            if let Some(h) = ss.rot.home.filter(|h| failed_loc(&why) == Some(*h)) {
-                ss.rot.home_fails += 1;
-                if ss.rot.home_fails >= HOME_FAILS {
-                    ss.rot.home_fails = 0; ss.rot.home_dead = Some((h, Instant::now()));
-                    sh.lock().unwrap().event(format!("{name}: home rock {h:?} timed out {HOME_FAILS}× in a row; working other rocks for {} min", HOME_SKIP.as_secs() / 60));
-                }
-            }
+            // a Digger's home rock timing out again and again is unusable for now (task::gather)
+            if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
             // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
             if !quiet || ss.rot.fails % 5 == 0 { ss.fails_row += 1; }
-            { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
+            { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
-        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; ss.rot.home_fails = 0; }
+        Status::Done => { ss.fails_row = 0; ss.rot.fails = 0; gather::on_done(w, &mut ss.rot.gather); }
         _ => {}
     }
     // a cook drops its food as it cooks (user, 2026-11-17): one drop per think, in the same flush as exec's next use
@@ -2011,7 +2058,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 {
         // one partner at a time across both desks: the engine's iron desk (smelters) when it has someone and the legacy
-        // desk (gatherers, Diggers' notes, quest kits) isn't mid-trade, else the legacy desk
+        // desk (Diggers' and couriers' notes) isn't mid-trade, else the legacy desk
         let spec = qm_iron_desk();
         if !in_trade(w) { sh.lock().unwrap().fleet.stock = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)]; }
         let engine = crate::desk::current(sh, &spec).is_some() || (sh.lock().unwrap().fleet.desk.current.is_none() && crate::desk::has_work(sh, &spec));
@@ -2023,6 +2070,16 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if m.job == Job::Treasurer && at_desk { crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
+    else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
+    else if let (Some(spec), true) = (&courier_desk, at_desk) {
+        if spec.name == "iron_pickup" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::pickup_load); }
+        else { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::law_load); }
+    }
+    else if let (Some(c), true) = (&collector, at_desk) { crate::desk::partner_tick(name, c, &pickup, &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
+    else if knife_partner && at_desk {
+        let c = cutler(&sh.lock().unwrap());
+        if let Some(c) = c { crate::desk::partner_tick(name, &c, &kdesk, &vec![(KNIFE, 0)], w, out, sh, &mut ss.dctl); }
+    }
     else if let (Some((spec, load)), true) = (&coin_role, at_desk) {
         // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
         let t = treasurer(&sh.lock().unwrap());
@@ -2034,7 +2091,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if m.job == Job::Cook && at_desk { cook_tick(name, w, out, sh, &mut ss.ft); }
     else if m.job == Job::Fisher && at_desk { fish_give_tick(name, w, out, sh, &mut ss.ft); }
-    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft, matches!(m.job, Job::Gatherer | Job::Hauler | Job::Digger)); }
+    else if at_desk && !exec.busy() { partner_tick(name, w, out, sh, &mut ss.ft); }
     {
         let mut s = sh.lock().unwrap();
         let l = s.live.entry(name.into()).or_default();
@@ -2045,6 +2102,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING), w.level(STAT_SMITHING)];
         let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING), w.xp(STAT_SMITHING)];
         s.fleet.stats.insert(name.to_string(), (lv, xp));
+        if w.stats.contains_key(&STAT_FLETCHING) { s.fleet.fletch.insert(name.to_string(), w.level(STAT_FLETCHING)); }
     }
     None
 }
@@ -2059,7 +2117,7 @@ mod bar_desk_tests {
     fn keeper_and_load() {
         let mut s = Shared::default();
         for (n, smith) in [("Zed Cooper", 52u8), ("Una Wright", 52), ("Ada Bronze", 5)] {
-            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, doric: false });
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None });
             s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, smith], [0; 6]));
         }
         assert_eq!(bar_keeper(&s).as_deref(), Some("Una Wright"), "Ada is bronze-level, Una sorts before Zed");
@@ -2081,7 +2139,7 @@ mod bar_desk_tests {
     fn keeper_has_the_bars() {
         let mut s = Shared::default();
         for n in ["Nia Fisher", "Una Wright", "Zed Sawyer"] {
-            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, doric: false });
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None });
             s.fleet.stats.insert(n.into(), ([1, 1, 43, 1, 1, 53], [0; 6]));
         }
         s.live.insert("Una Wright".into(), Live { inv: vec![(IRON_BAR, 1); 15], ..Default::default() });
@@ -2106,18 +2164,78 @@ mod bar_desk_tests {
 mod dead_node_tests {
     use super::*;
 
-    /// think counts a Digger's home-rock timeouts by reading exec's own failure text: a change there must break this
+    /// a Digger's home rock: exec's typed timeout names the loc (Fail::loc), and three in a row give it up (task::gather);
+    /// a wedge or another loc's timeout doesn't count
     #[test]
-    fn failed_loc_reads_exec_timeouts() {
+    fn home_rock_timeouts_come_typed_from_exec() {
         let mut e = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
         let mut o = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
         let mut w = World::default();
         w.me.pos = Some((2634, 3137, 0));
         w.inv.slots = vec![None; 28];
-        e.set(vec![Action::OpLoc { op: 1, id: 2092, x: 2634, z: 3136, until: Cond::FreeAtMost(0), timeout: 0, resend: 3 }]);
-        let why = (0..1000).find_map(|_| { std::thread::sleep(Duration::from_millis(1)); match e.tick(&w, &mut o) { Status::Failed(why) => Some(why), _ => None } }).expect("timed out");
-        assert_eq!(failed_loc(&why), Some((2092, 2634, 3136)), "{why}");
-        assert_eq!(failed_loc("walk to 3200,3200 timed out at None"), None);
-        assert_eq!(failed_loc("wedged: 'op1 loc 2092' still current after 40 s (deadline 35 s)"), None);
+        let mut st = gather::State::default(); st.home = Some((2092, 2634, 3136));
+        for k in 0..3 {
+            e.set(vec![Action::OpLoc { op: 1, id: 2092, x: 2634, z: 3136, until: Cond::FreeAtMost(0), timeout: 0, resend: 3 }]);
+            let f = (0..1000).find_map(|_| { std::thread::sleep(Duration::from_millis(1)); match e.tick(&w, &mut o) { Status::Failed(f) => Some(f), _ => None } }).expect("timed out");
+            assert_eq!(f.loc(), Some((2092, 2634, 3136)), "{f}");
+            assert_eq!(f.kind, crate::exec::FailKind::Timeout, "{f}");
+            let ev = gather::on_fail("Ada Digger", &f, &mut st);
+            assert_eq!(ev.is_some(), k == 2, "event only on the 3rd: {ev:?}");
+        }
+        assert_eq!(st.home_dead.map(|(k, _)| k), Some((2092, 2634, 3136)));
+        let wedged = crate::exec::Fail::new("wedged: 'op1 loc 2092' still current after 40 s (deadline 35 s)".into(), None);
+        assert!(gather::on_fail("Ada Digger", &wedged, &mut st).is_none());
+    }
+}
+
+
+/// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, COIN_WAITS);
+    crate::held!(v, TOOL_OUT);
+    crate::held!(v, BAR_STATE);
+}
+
+#[cfg(test)]
+mod fletch_tests {
+    use super::*;
+    use crate::army::Live;
+
+    /// normal logs always make shafts; oak and willow make the best bow the level allows, or nothing yet
+    #[test]
+    fn products_by_level() {
+        assert_eq!(fletch_pick(LOGS, 1), Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)));
+        assert_eq!(fletch_pick(LOGS, 60), Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)), "the shaft crew stays on shafts");
+        assert_eq!(fletch_pick(OAK_LOGS, 19), None);
+        assert_eq!(fletch_pick(OAK_LOGS, 20), Some((IF_MULTI2, MULTI2_MAKEX_SHORT)));
+        assert_eq!(fletch_pick(OAK_LOGS, 25), Some((IF_MULTI2, MULTI2_MAKEX_LONG)));
+        assert_eq!(fletch_pick(WILLOW_LOGS, 34), None);
+        assert_eq!(fletch_pick(WILLOW_LOGS, 35), Some((IF_MULTI2, MULTI2_MAKEX_SHORT)));
+        assert_eq!(fletch_pick(WILLOW_LOGS, 40), Some((IF_MULTI2, MULTI2_MAKEX_LONG)));
+        assert!(KEEP.contains(&KNIFE) && KEEP.contains(&ARROW_SHAFT), "never dropped or banked as junk");
+    }
+
+    /// the wood pod deals only woodcutting sites, the fleet pod everything else, one process all of them
+    #[test]
+    fn fleet_mode_deals() {
+        assert!(FleetMode::Wood.deals("wc") && !FleetMode::Wood.deals("mine") && !FleetMode::Wood.deals("fish"));
+        assert!(!FleetMode::NoWood.deals("wc") && FleetMode::NoWood.deals("mine") && FleetMode::NoWood.deals("thieve"));
+        assert!(FleetMode::All.deals("wc") && FleetMode::All.deals("mine"));
+        assert_eq!(FleetMode::parse("wood"), FleetMode::Wood);
+        assert_eq!(FleetMode::parse("nowood"), FleetMode::NoWood);
+        assert_eq!(FleetMode::parse("anything"), FleetMode::All);
+    }
+
+    /// one knife, only to a woodcutter holding none, only while the Cutler holds one
+    #[test]
+    fn knife_load_one_each() {
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Ada Cutler".into(), job: Job::Cutler, stage: 0, retired: false, site: None });
+        let spec = knife_desk();
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "the Cutler holds none");
+        s.live.insert("Ada Cutler".into(), Live { inv: vec![(KNIFE, 1); 3], ..Default::default() });
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), Some(vec![(KNIFE, 1)]));
+        s.live.insert("Bo Hewer".into(), Live { inv: vec![(KNIFE, 1)], ..Default::default() });
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "already has one");
     }
 }

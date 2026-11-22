@@ -41,7 +41,8 @@ notes = lambda b: sum(n for o, n in b.get("inv", []) if o == 1437)
 # the log has no timestamps: remember (time, size) samples and read what was appended in the last ~10 min
 logp = os.path.join(TUI, "rcarmy.log")
 statep = os.path.join(TUI, "rcarmy-health.state")
-size = os.path.getsize(logp)
+# (in the swarm pod the army logs to stdout, not to a file: skip the log-based checks there)
+size = os.path.getsize(logp) if os.path.exists(logp) else 0
 try: samples = [s for s in json.load(open(statep)) if now - s[0] < 1200 and s[1] <= size]
 except Exception: samples = []
 old = [s for s in samples if now - s[0] >= 600]

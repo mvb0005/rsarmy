@@ -83,8 +83,9 @@ LABELS = labels()
 def place(x, z): return min(LABELS, key=lambda l: (l[1] - x) ** 2 + (l[2] - z) ** 2)[0]
 def slug(s): return re.sub(r'[^a-z0-9]+', '_', s.lower()).strip('_')
 
-def clusters(points, cell=16, min_n=8, apart=45, top=8, near=None):
+def clusters(points, cell=16, min_n=8, apart=45, top=8, near=None, ok=None):
     """greedy: densest 16x16 cells first, at least `apart` tiles from each other"""
+    ok_tile = ok or globals()['ok_tile']
     bins = {}
     for x, z in points:
         if ok_tile(x, z): bins.setdefault((x // cell, z // cell), []).append((x, z))
@@ -108,14 +109,50 @@ sites = []
 # - oak / willow: fall 1 in 8 logs, back in 30 ticks: about 2 bots per tree.
 # - copper / tin / iron: one ore then gone, back in a few ticks: about 1 bot per rock.
 # - fishing spots never deplete and take any number of players; the limit is player density (tick cost).
-def tree_sites(names, prefix, cap_of, top, min_n, lvl):
-    pts_at = {p: ids['loc'][t] for t in names for p in locs.get(ids['loc'][t], [])}
-    for cl in clusters(list(pts_at), top=top, near=SPAWN, min_n=min_n):
-        sites.append({'name': prefix + slug(place(*cl['center'])), 'kind': 'wc', 'center': cl['center'],
-                      'locs': [[pts_at[p], p[0], p[1]] for p in cl['pts']], 'cap': cap_of(len(cl['pts'])), 'skill': 'wc', 'min': lvl})
-tree_sites(('tree', 'deadtree1', 'evergreen'), 'wc_', lambda n: max(3, n // 3), 14, 8, 1)
-tree_sites(('oaktree',), 'oak_', lambda n: 2 * n, 10, 4, 15)
-tree_sites(('willowtree',), 'willow_', lambda n: 2 * n, 6, 4, 30)
+# Tree sites by web walking (user, 2026-11-20: "now that we have a competent web walker we should have access to many more
+# trees"): every candidate cluster anywhere on the surface (no 260-tile leash on the spawn, the Wilderness included: user,
+# 2026-11-19), each tree kept only if webwalk finds a walk from the spawn to a tile next to it (`webwalk route`, no coins:
+# no boats) with a trip risk ≤ TREE_RISK. Caps count reachable trees only: Draynor Manor's dead forest walls most of its
+# trees in (from its centre not even the nearest had a free side), and its 3 sites were sized for 25 bots on ~11 trees.
+WW = os.path.join(ROOT, 'bots/target/release/webwalk')
+TREE_RISK = 120   # fleet.rs RISKY_TRIP: above it a bot banks before the trip
+def ok_tree(x, z):
+    return (not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID)
+            and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER))
+_reach = {}
+def reachable(pts):
+    """{pt: risk} for the trees webwalk can walk next to from the spawn (in parallel; cached across calls)"""
+    import concurrent.futures as cf
+    todo = [p for p in pts if p not in _reach]
+    def one(p):
+        r = subprocess.run([WW, 'route', f'0,{SPAWN[0]},{SPAWN[1]}', f'0,{p[0]},{p[1]},1'], capture_output=True, text=True, timeout=60)
+        m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
+        return p, (int(m[1]) if m and 'FAIL' not in r.stdout else None)
+    with cf.ThreadPoolExecutor(max_workers=12) as ex:
+        for p, risk in ex.map(one, todo): _reach[p] = risk
+    return {p: _reach[p] for p in pts if _reach.get(p) is not None and _reach[p] <= TREE_RISK}
+# Trees, not sites (user, 2026-11-20: "find some cuttable, safe trees and assign the bot to them. Sites are less
+# important"): one catalog per tier of every tree webwalk can walk next to safely. A woodcutter claims the nearest free one
+# from wherever it stands (swarm::claims, fleet.rs gather_op) and web-walks to it when it's far; the tier "site" only
+# carries the level gate, the per-tree capacity and the fletching tier.
+NORMAL_TREES = ('tree', 'lighttree', 'tree2', 'tree3', 'lighttree2', 'deadtree1', 'deadtree1_large', 'deadtree4', 'lightdeadtree1',
+                'deadtree2', 'deadtree2_dark', 'deadtree3', 'deadtree2_snowy', 'snowtree1', 'snowtree2', 'snowtree3', 'deadtree2_swamp',
+                'deadtree6', 'evergreen_snowy_large', 'evergreen_vsnowy_large', 'evergreen_large', 'evergreen')  # trees.dbrow normal_tree_table (regicide's: elf lands)
+# trees web walking reaches that the engine doesn't: the Draynor market willow at (3062,3251) is approachable only from
+# inside a sealed 4-tile pocket (the old willow_market pin, engine-checked 2026-11-17)
+DROP_TREES = {(3062, 3251)}
+def tree_tier(names, name, per_tree, lvl, center):
+    at = {p: ids['loc'][t] for t in names if t in ids['loc'] for p in locs.get(ids['loc'][t], []) if p[1] < 6400 and ok_tree(*p) and p not in DROP_TREES}
+    reach = reachable(list(at))
+    trees = sorted(reach)
+    print(f'{name}: {len(at)} safe candidates, {len(trees)} reachable (risk <= {TREE_RISK})')
+    sites.append({'name': name, 'kind': 'wc', 'spread': True, 'center': list(center), 'locs': [[at[p], p[0], p[1]] for p in trees],
+                  'cap': max(1, round(len(trees) * per_tree)), 'skill': 'wc', 'min': lvl})
+# normal trees fall on every log and come back in 120-199 ticks: one cutter keeps ~3 busy, so a claim per tree and a cap
+# of a third; oaks and willows fall 1 in 8 logs, back in 30 ticks: 2 per tree
+tree_tier(NORMAL_TREES, 'trees_normal', 1 / 3, 1, SPAWN)
+tree_tier(('oaktree',), 'trees_oak', 2, 15, SPAWN)
+tree_tier(('willowtree',), 'trees_willow', 2, 30, SPAWN)
 # mining (drop). Rimmington is the Quartermaster's ore site, not a drop site.
 def rock_sites(names, prefix, top, lvl):
     rock_at = {p: ids['loc'][n] for n in names for p in locs.get(ids['loc'][n], [])}
@@ -172,9 +209,29 @@ for dp, _, fns in os.walk(os.path.join(C, 'scripts')):
 cook_locs = [(ids['loc'][n], x, z) for n, cat in loc_cat.items() if cat in ('cooking_oven', 'cooking_fire') and n in ids['loc']
              for x, z in locs.get(ids['loc'][n], [])]
 ovens = {ids['loc'][n] for n, cat in loc_cat.items() if cat == 'cooking_oven' and n in ids['loc']}
+# where each fishing spot type can be: it teleports every 280-530 ticks to a random free coord of its
+# fishing_movement_enum (skill_fishing/scripts/fishing_movement.rs2). Rimmington's runs from 2986,3177 south to
+# 2996,3155, 23 tiles from where the fishers waited: out of view, so all 91 sat out exec's 600 s timeout (2026-11-21).
+# task::gather's Spot source walks these when no spot is in view.
+def spot_positions(nid):
+    name, fdir = id_name.get(nid), os.path.join(C, 'scripts/skill_fishing/configs')
+    enum, cur = None, None
+    for line in open(os.path.join(fdir, 'fishing.npc'), errors='ignore'):
+        m = re.match(r'^\[(\w+)\]', line)
+        if m: cur = m[1]; continue
+        if cur == name and line.startswith('param=fishing_movement_enum,'): enum = line.strip().split(',', 1)[1]
+    pts, cur = [], None
+    for line in open(os.path.join(fdir, 'fishing_movement.enum'), errors='ignore'):
+        m = re.match(r'^\[(\w+)\]', line)
+        if m: cur = m[1]; continue
+        v = re.match(r'^val=\d+,(\d+)_(\d+)_(\d+)_(\d+)_(\d+)', line)
+        if cur == enum and v:
+            lvl, mx, mz, lx, lz = map(int, v.groups())
+            if lvl == 0: pts.append([mx * 64 + lx, mz * 64 + lz])
+    return pts or [list(p[:2]) for p in npcs.get(nid, [])]
 for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
     if not all(ok_tile(*p) for p in npcs.get(nid, [])): print(f'fish {nid} at {c}: next to aggressive npcs; skipped'); continue
-    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1}
+    site = {'name': 'fish_' + slug(place(*c)), 'kind': 'fish', 'center': list(c), 'npc': nid, 'cap': 120, 'skill': 'fish', 'min': 1, 'spots': spot_positions(nid)}
     # a local tool shop and bank (retool there instead of Port Sarim: Gerrant stocks 5 nets, ~1 a minute)
     if nid == 320: site.update({'shop': [576, 0, 2834, 3445], 'bank': [2213, 2809, 3442]})  # Harry; Catherby booths
     # cook the catch (fishing + cooking xp; the food is dropped, banking not needed for shrimp): the 2 nearest ranges /
@@ -220,9 +277,6 @@ for s in sites:
 # check it with the engine: the centre is standable and reachable, and every loc left is workable from it with the
 # doors shut.
 PINNED = {
-    # (3060,3254): the tile a server move click on the old centre ends on; 5 willows workable from it. The willow at
-    # (3062,3251) is approachable only from inside the pocket.
-    'willow_market': {'center': [3060, 3254], 'drop': [[3062, 3251]]},
     # haul_bank by straight line picked Falador east (116 tiles) over Falador west (129). The Diggers' trips there ended
     # at its south-west corner (3008,3352), where web walking and the engine disagree on the way in: 889 re-plans and
     # relogs, ~470 iron notes stuck in their packs, smiths idle (2026-11-17). Falador west is the Quartermaster's bank.

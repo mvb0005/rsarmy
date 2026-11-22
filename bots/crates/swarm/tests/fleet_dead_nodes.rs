@@ -18,7 +18,7 @@ fn routes() -> Routes {
     rt.extend(swarm::routes::load(&format!("{DATA}/fleet-routes.json")).unwrap());
     rt
 }
-fn member(name: &str, job: Job, site: &str) -> Member { Member { name: name.into(), job, stage: stage::DONE, retired: false, site: Some(site.into()), doric: true } }
+fn member(name: &str, job: Job, site: &str) -> Member { Member { name: name.into(), job, stage: stage::DONE, retired: false, site: Some(site.into()) } }
 fn shared(roster: Vec<Member>, tag: &str) -> Arc<Mutex<Shared>> {
     let path = std::env::temp_dir().join(format!("fleet-dead-nodes-{tag}-{}.json", std::process::id()));
     Arc::new(Mutex::new(Shared { roster, roster_path: path.to_string_lossy().into_owned(), ..Default::default() }))
@@ -54,23 +54,23 @@ fn digger_home_rock_falls_back() {
     // healthy: the n-th Digger by name works the n-th rock and remembers it as home
     let mut ra = Rot::default();
     assert_eq!(oploc(&fleet::plan(&a, &w, &rt, &mut ra, &sh)), Some(rocks[0]));
-    assert_eq!(ra.home, Some(rocks[0]));
+    assert_eq!(ra.gather.home, Some(rocks[0]));
     assert_eq!(oploc(&fleet::plan(&b, &w, &rt, &mut Rot::default(), &sh)), Some(rocks[1]));
     // a rock given up on earlier (before ranks shifted) is not this home rock
-    ra.home_dead = Some((rocks[5], Instant::now()));
+    ra.gather.home_dead = Some((rocks[5], Instant::now()));
     assert_eq!(oploc(&fleet::plan(&a, &w, &rt, &mut ra, &sh)), Some(rocks[0]));
     // given up on (think: HOME_FAILS timeouts in a row): a rock no Digger owns (index ≥ 2), not home
-    ra.home_dead = Some((rocks[0], Instant::now()));
+    ra.gather.home_dead = Some((rocks[0], Instant::now()));
     for _ in 0..5 {
         let r = oploc(&fleet::plan(&a, &w, &rt, &mut ra, &sh)).expect("an op on another rock");
         assert!(rocks[2..].contains(&r), "{r:?} is A's or B's rock");
-        assert_eq!(ra.home, None, "not home while it's skipped");
+        assert_eq!(ra.gather.home, None, "not home while it's skipped");
     }
     // one bot's "can't reach" is no proof (a click mid-walk): A still works its rock
-    assert!(!sh.lock().unwrap().fleet.mark_unreachable(rocks[0], "X"));
+    assert!(!sh.lock().unwrap().fleet.claims.refuse("X", rocks[0]));
     assert_eq!(oploc(&fleet::plan(&a, &w, &rt, &mut Rot::default(), &sh)), Some(rocks[0]));
     // a second bot's too: out of reach fleet-wide, A works another rock, and B keeps its own
-    assert!(sh.lock().unwrap().fleet.mark_unreachable(rocks[0], "Y"));
+    assert!(sh.lock().unwrap().fleet.claims.refuse("Y", rocks[0]));
     let r = oploc(&fleet::plan(&a, &w, &rt, &mut Rot::default(), &sh)).unwrap();
     assert!(rocks[2..].contains(&r), "{r:?}");
     assert_eq!(oploc(&fleet::plan(&b, &w, &rt, &mut Rot::default(), &sh)), Some(rocks[1]), "a mark shifted B's rock");
@@ -98,7 +98,7 @@ fn site_with_every_loc_marked_tries_them_all() {
     let site = "iron_fight_arena";
     let m = member("D Digger", Job::Digger, site);
     let sh = shared(vec![m.clone()], "empty");
-    { let mut s = sh.lock().unwrap(); for l in locs(site) { s.fleet.mark_unreachable(l, "X"); s.fleet.mark_unreachable(l, "Y"); } }
+    { let mut s = sh.lock().unwrap(); for l in locs(site) { s.fleet.claims.refuse("X", l); s.fleet.claims.refuse("Y", l); } }
     let p = fleet::plan(&m, &bot(center(site), &[(MINING, 20)], &[PICK]), &rt, &mut Rot::default(), &sh);
     assert!(oploc(&p).is_some_and(|l| locs(site).contains(&l)), "{p:?}");
     assert_eq!(site_of(&sh, "D Digger").as_deref(), Some(site));
@@ -109,7 +109,7 @@ fn site_with_every_loc_marked_tries_them_all() {
 #[test]
 fn broke_woodcutter_without_axe_earns_the_price() {
     let rt = routes();
-    let site = "wc_rimmington";
+    let site = "trees_normal";
     let m = member("E Cutter", Job::Woodcutter, site);
     let sh = shared(vec![m.clone()], "axe");
     let mut w = bot(center(site), &[(fleet::STAT_WOODCUTTING, 14)], &[(494, 1)]);

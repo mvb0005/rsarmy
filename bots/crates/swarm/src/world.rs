@@ -64,6 +64,10 @@ pub struct World {
     /// bumped on every P_COUNTDIALOG ("Enter amount"): the answer goes back as RESUME_P_COUNTDIALOG
     #[serde(default)]
     pub count_dialog_seq: u64,
+    /// bumped on every IF_OPENCHAT: `chat` stays set until the caller clears it (the server sends no close after a
+    /// make-menu pick), so a step that waits for a menu to open again compares this instead (exec.rs Fletch)
+    #[serde(default)]
+    pub chat_seq: u64,
     /// server ticks seen (one PLAYER_INFO per tick): our own clock for tick-exact timing
     #[serde(default)]
     pub frames: u64,
@@ -163,7 +167,7 @@ impl World {
             prot::server::IF_SETCOLOUR => { let mut b = b(); let com = b.g2(); let c = b.g2(); self.if_colours.insert(com, c); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
             prot::server::P_COUNTDIALOG => { self.count_dialog_seq += 1; }
-            prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); }
+            prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); self.chat_seq += 1; }
             prot::server::IF_OPENMAIN => { self.main_if = Some(b().g2()); self.side_if = None; }
             prot::server::IF_OPENMAIN_SIDE => { let mut b = b(); self.main_if = Some(b.g2()); self.side_if = Some(b.g2()); if self.main_if == Some(ids::IF_BANK) { self.bank_seen = true; } }
             prot::server::IF_CLOSE => { self.chat = None; self.main_if = None; self.side_if = None; }
