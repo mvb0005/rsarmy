@@ -586,9 +586,24 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     /// "op1 npc #6019: gone or timed out", 2026-11-22)
     pushed: Option<(u16, (i32, i32), (i32, i32))>,
     herd_block: Vec<((i32, i32), std::time::Instant)>,
+    /// consecutive Talk waits at an unreachable npc: ((npc, spawn), count) (see `talk_wait_step`)
+    talk_waits: Option<((u16, (u8, i32, i32)), u32)>,
     /// one-off lines for the army log (role.rs prints them with the bot's name)
     pub notes: Vec<String> }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], notes: vec![] } } }
+/// What a Talk does at the k-th consecutive wait while standing on a reach tile of an npc it still can't reach
+#[derive(Debug, PartialEq)]
+pub enum TalkWait { Wait, Spawn, Offset, Stuck }
+pub fn talk_wait_step(k: u32) -> TalkWait {
+    match k { 0..=5 => TalkWait::Wait, 6..=8 => TalkWait::Spawn, 9..=11 => TalkWait::Offset, _ => TalkWait::Stuck }
+}
+impl Run {
+    /// count one more consecutive wait for this (npc, spawn); a different key restarts at 0. Returns the count before it.
+    fn talk_wait_count(&mut self, key: (u16, (u8, i32, i32))) -> u32 {
+        let k = match self.talk_waits { Some((kk, n)) if kk == key => n, _ => 0 };
+        self.talk_waits = Some((key, k + 1)); k
+    }
+}
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], talk_waits: None, notes: vec![] } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -1075,10 +1090,16 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             // walking opens the door on the way to the reach goal. The wait stays for when we already stand on a tile
             // of that reach and still can't (another player or npc in the way).
             let mut v = match (cur, w.pos()) {
-                (Some(n), Some(p)) if npc_reachable(at.0, (p.0, p.1), n) => vec![],
+                (Some(n), Some(p)) if npc_reachable(at.0, (p.0, p.1), n) => { run.talk_waits = None; vec![] }
                 (Some(n), Some(p)) if !run.teleport && p.2 == at.0
                     && crate::webwalk::graph().is_some_and(|g| npc_reach(at.0, n).reached(g, p.2, p.0, p.1)) => {
-                    return Plan::Act(vec![Action::Wait { until: Cond::Msg("never"), timeout: 5 }]);
+                    let k = run.talk_wait_count((npc, at));
+                    match talk_wait_step(k) {
+                        TalkWait::Wait => return Plan::Act(vec![Action::Wait { until: Cond::Msg("never"), timeout: 5 }]),
+                        TalkWait::Spawn => return Plan::Act(vec![Action::Travel(npc_reach(at.0, (at.1, at.2)))]),
+                        TalkWait::Offset => return Plan::Act(vec![Action::Travel(npc_reach(at.0, (at.1 + 2, at.2)))]),
+                        TalkWait::Stuck => return Plan::Stuck(format!("{}: can't reach npc {npc} at {:?} after {k} waits (blocked or walled off)", title, at)),
+                    }
                 }
                 (Some(n), Some(_)) if !run.teleport => vec![Action::Travel(npc_reach(at.0, n))],
                 _ => match go(run, w, rt, at, TALK_R) {
@@ -1989,6 +2010,18 @@ mod tests {
         assert!(room_trip(&w, crate::ids::COINS).is_none());
     }
 
+    #[test]
+    fn talk_waits_escalate_then_stick() {
+        assert_eq!(talk_wait_step(0), TalkWait::Wait);
+        assert_eq!(talk_wait_step(5), TalkWait::Wait);
+        assert_eq!(talk_wait_step(6), TalkWait::Spawn);
+        assert_eq!(talk_wait_step(9), TalkWait::Offset);
+        assert_eq!(talk_wait_step(12), TalkWait::Stuck);
+        let mut r = Run::new(&QUESTS[0]);
+        let key = (7u16, (0u8, 10, 10));
+        assert_eq!((0..13).map(|_| r.talk_wait_count(key)).last(), Some(12));
+        assert_eq!(r.talk_wait_count((8, (0, 10, 10))), 0);
+    }
     #[test]
     fn npc_reach_through_walls() {
         // 2026-11-18 (needs bots/data/webwalk): the Lumbridge cook wanders out of his kitchen through its north door

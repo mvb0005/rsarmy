@@ -1886,7 +1886,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if m.job == Job::Quartermaster && msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); if s.fleet.desk.current.is_some() { s.fleet.desk.done_at = Some(Instant::now()); } }
         // the server says "Oh dear you are dead!" (no comma)
         if msg.contains("you are dead") {
-            let killer = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), w.dist(n.x, n.z))).map(|n| n.ntype);
+            let killer = w.killer_npc();
             let key = format!("{} / {}", m.site.clone().unwrap_or_else(|| format!("{:?}", m.job)), killer.map(|k| k.to_string()).unwrap_or_else(|| "?".into()));
             let mut s = sh.lock().unwrap();
             // a thief's death is its heal (Job::Thief): counted apart, no event, never route danger

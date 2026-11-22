@@ -200,7 +200,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             .filter(|(_, v)| v.iter().any(|(o, _)| *o == pen.loot)).map(|((x, z), _)| (*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z));
         if let Some((x, z)) = loot {
             if stale_pile(name, pen.loot, (x, z), w.inv.count(pen.loot)) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
-            if throttle(&c.g_loot, 1200) { out.take_obj(x, z, pen.loot); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
+            if throttle(&c.g_loot, 1200) { out.take_obj_walk(x, z, pen.loot, true); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
             return true;
         }
     }
@@ -222,7 +222,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                     Some(BoneStep::Take(x, z)) => {
                         if stale_pile(name, BONES, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
                         if throttle(&c.g_loot, 1200) {
-                            out.take_obj(x, z, BONES); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
+                            out.take_obj_walk(x, z, BONES, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
                         }
                         return true;
                     }
@@ -559,7 +559,7 @@ mod tests {
         CLAIMS.lock().unwrap().insert(4001, ("someone else".into(), Instant::now()));
         let mut o = out();
         assert!(tick(me, &w, &mut o, &mut c, 10, 10));
-        let mut take = out(); take.take_obj(KILL.0, KILL.1, BONES);
+        let mut take = out(); take.take_obj_walk(KILL.0, KILL.1, BONES, true);
         assert_eq!(o.buf, take.buf);
         // the bone lands: owed, and buried next think
         w.objs.clear(); w.inv.slots.push(Some((BONES, 1)));

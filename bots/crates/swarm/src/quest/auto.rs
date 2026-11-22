@@ -351,12 +351,8 @@ pub mod jungle {
     pub fn in_cave(w: &World) -> bool { CAVE.at(w) }
     /// a Steel left in the cave (another quest's turn, a relog): climb the rocks out
     pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
-        use crate::exec::{Action, Cond};
         if !in_cave(w) { return None; }
-        Some(vec![
-            Action::OpLoc { op: 1, id: ROCKS_OUT.0, x: ROCKS_OUT.1, z: ROCKS_OUT.2, until: Cond::ChatOpen, timeout: 30, resend: 10 },
-            Action::Dialog { choices: vec![], until: Cond::Near(OUT_LAND.0, OUT_LAND.1, 0), timeout: 30 },
-        ])
+        super::super::escape_plan(w, super::super::Do::OpLocChoose { loc: ROCKS_OUT.0, op: 1, x: ROCKS_OUT.1, z: ROCKS_OUT.2, at: ROCKS_OUT_AT, choices: &[], land: OUT_LAND })
     }
 }
 

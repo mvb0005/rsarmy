@@ -140,10 +140,7 @@ pub fn escape_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
             Action::OpLoc { op: 1, id: LADDERTOP, x: 3310, z: 3509, until: Cond::Level(0), timeout: 20, resend: 6 },
         ]);
     }
-    Some(vec![
-        Action::Travel(crate::webwalk::render::Goal::near(0, FENCE_AT.0, FENCE_AT.1 + 1, 0)),
-        Action::OpLoc { op: 1, id: FENCE, x: FENCE_AT.0, z: FENCE_AT.1, until: Cond::Near(FENCE_AT.0, FENCE_AT.1 - 1, 0), timeout: 30, resend: 10 },
-    ])
+    super::escape_plan(w, over_fence_out())
 }
 
 /// player id → (crate index being searched, message seq when it was chosen). "You find nothing." after the choice

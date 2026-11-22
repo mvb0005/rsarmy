@@ -341,6 +341,15 @@ pub mod links {
 
 /// how long an npc someone else is fighting stays off our attack list
 const SHUN_FOR: Duration = Duration::from_secs(30);
+/// every candidate shunned: the oldest shun lapses after this, so the hunter retries instead of waiting out SHUN_FOR
+const SHUN_RELAX: Duration = Duration::from_secs(10);
+
+/// Drop the oldest shun if it is at least `SHUN_RELAX` old (shuns only ever leave the list, never stack). True if one went.
+pub fn relax_oldest_shun(shunned: &mut Vec<(u16, Instant)>, now: Instant) -> bool {
+    let Some(i) = (0..shunned.len()).min_by_key(|&i| shunned[i].1) else { return false };
+    if now.duration_since(shunned[i].1) < SHUN_RELAX { return false; }
+    shunned.remove(i); true
+}
 /// face-entity value of a player slot (rs-proto npc.rs: player slot + 32768; 0xffff = none)
 const FACE_PLAYER: u16 = 32768;
 
@@ -758,8 +767,12 @@ impl Exec {
                         let shunned: Vec<u16> = self.shunned.iter().map(|(n, _)| *n).collect();
                         let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
                         let attacker = if fight_back { attacker_of(&w.npcs.list, me, w.pid) } else { None };
-                        let pick = if *op == 2 { attacker.or_else(|| attack_target(&w.npcs.list, *ntype, me, w.pid, &shunned)) }
+                        let mut pick = if *op == 2 { attacker.or_else(|| attack_target(&w.npcs.list, *ntype, me, w.pid, &shunned)) }
                             else { w.npcs.list.iter().filter(|n| n.ntype == *ntype).min_by_key(|n| w.dist(n.x, n.z)) };
+                        if pick.is_none() && *op == 2 && relax_oldest_shun(&mut self.shunned, now) {
+                            let sh: Vec<u16> = self.shunned.iter().map(|(n, _)| *n).collect();
+                            pick = attack_target(&w.npcs.list, *ntype, me, w.pid, &sh);
+                        }
                         if let Some(n) = pick {
                             if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                             self.st.send_seq = w.msg_seq; self.st.clicked = Some((n.nid, n.x, n.z));
@@ -1067,6 +1080,16 @@ mod attack_tests {
         assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[2, 3]).map(|n| n.nid), Some(1));
         // all shunned: none
         assert_eq!(attack_target(&l, 47, (0, 0), Some(7), &[1, 2, 3]).map(|n| n.nid), None);
+    }
+    #[test]
+    fn oldest_shun_lapses_after_10s_and_never_stacks() {
+        let t0 = std::time::Instant::now();
+        let mut v = vec![(1u16, t0), (2, t0 + std::time::Duration::from_secs(4))];
+        assert!(!super::relax_oldest_shun(&mut v, t0 + std::time::Duration::from_secs(9)));
+        assert!(super::relax_oldest_shun(&mut v, t0 + std::time::Duration::from_secs(11)));
+        assert_eq!(v.iter().map(|x| x.0).collect::<Vec<_>>(), vec![2]);
+        assert!(!super::relax_oldest_shun(&mut v, t0 + std::time::Duration::from_secs(11)));
+        assert!(!super::relax_oldest_shun(&mut Vec::new(), t0));
     }
     #[test]
     fn fights_back_any_type() {

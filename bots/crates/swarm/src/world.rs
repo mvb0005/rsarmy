@@ -339,6 +339,10 @@ impl World {
     /// mining accepts a pickaxe in the inventory or wielded (pickaxe_checker.rs2)
     pub fn has_pickaxe(&self) -> bool { self.has(ids::BRONZE_PICKAXE) || self.worn.count(ids::BRONZE_PICKAXE) > 0 }
     pub fn dist(&self, x: i32, z: i32) -> i32 { self.pos().map(|(px, pz, _)| (px - x).abs().max((pz - z).abs())).unwrap_or(9999) }
+    /// The npc type that most likely killed us: an event npc within 3 tiles (genie, mime, swarm...) first, else the nearest within 3.
+    pub fn killer_npc(&self) -> Option<u16> {
+        self.npcs.list.iter().filter(|n| self.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), self.dist(n.x, n.z))).map(|n| n.ntype)
+    }
     pub fn msg_since(&self, seq: u64, needle: &str) -> bool { self.recent.iter().any(|(s, m)| *s > seq && m.contains(needle)) }
 
     /// Region the bot is in, from position (works after a restart, without remembered state).

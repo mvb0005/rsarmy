@@ -705,7 +705,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 let msgs: Vec<String> = w.messages.drain(..).collect();
                 for m in msgs {
                     if (job == Job::Crafter || swarm::site::in_altar(&w)) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
-                    if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?})", w.pos())); }
+                    if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?}; nearest npc {:?})", w.pos(), w.killer_npc())); }
                     if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
                         sh.lock().unwrap().event(format!("{name}: \"{m}\""));
                     }
