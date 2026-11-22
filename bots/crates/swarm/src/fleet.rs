@@ -37,7 +37,6 @@ pub const AXE: u16 = 1351;
 /// Gerrant's Fishing Supplies, Port Sarim (3013,3225): stock slot 0 = net (5 gp)
 pub const NPC_GERRANT: u16 = 558;
 pub const TINDERBOX: u16 = 590;
-pub const NPC_DORIC: u16 = 284;
 /// trademain:otherplayer ("Trading With: <name>", interface.pack 3417): who the open trade window is really with
 const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub const STAT_WOODCUTTING: u8 = 8;
