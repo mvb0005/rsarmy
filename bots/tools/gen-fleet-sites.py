@@ -63,9 +63,14 @@ def hostile(name):
     # any hunt mode: 'cowardly' only skips players too strong for it (check_nottoostrong), never a level-3 bot
     return c.get('vislevel', 'hide').isdigit() and c.get('huntmode', 'none') not in ('none', 'null', '')
 id_name = {v: k for k, v in ids['npc'].items()}
+def num(v, d): return int(v) if str(v).lstrip('-').isdigit() else d
 def danger_r(name):  # aggressive/ranged hunters wander far (jail guard: wanderrange 11 + huntrange 5); cowardly ones less so
     h = npc_cfg[name].get('huntmode', '')
-    return DANGER_R if h.startswith('aggressive') or h == 'ranged' else 6
+    if h.startswith('aggressive') or h == 'ranged': return DANGER_R
+    # cowardly/other hunters still attack a level-3 bot and wander: the scorpions at 3048,3567 killed a woodcutter at a
+    # tree 10 tiles off (2026-11-21), while the old flat 6 let it through. Same reach as danger.json (huntrange + wanderrange).
+    c = npc_cfg[name]
+    return max(6, min(24, num(c.get('huntrange'), 5) + num(c.get('wanderrange'), 5)))
 DANGER = [(x, z, danger_r(id_name[i])) for i, pts in npcs.items() if hostile(id_name.get(i, '')) for x, z in pts]
 
 def ok_tile(x, z):
