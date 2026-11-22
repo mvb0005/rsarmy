@@ -114,7 +114,10 @@ const FOOD_TRIPS_MAX: usize = 24;
 /// a trip not done by then is dropped, and that bot tries again this much later
 const FOOD_TRIP_FOR: Duration = Duration::from_secs(600);
 const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
-/// bot → when its food trip started; bot → when it gave one up
+/// at the cooks with no shrimp in sight: back to work, and try again this much later (no waiting there: 85 of the desk's
+/// fishers stood in the room for shrimps with their catch unsold, so the cooks had nothing to cook and drop, 2026-11-22)
+const FOOD_NONE_FOR: Duration = Duration::from_secs(300);
+/// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static FOOD_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
@@ -136,7 +139,12 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     }
     if let Some(t) = done { sh.lock().unwrap().event(format!("{name}: food {held}/{GATHER_FOOD} held (a {} s trip to the Rimmington cooks)", t.elapsed().as_secs())); }
     if held >= GATHER_FOOD || w.free_slots() == 0 || !w.pos().is_some_and(|p| p.0 >= 2900 && p.2 == 0) { return None; }
-    if FOOD_SKIP.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < FOOD_SKIP_FOR) { return None; }
+    if FOOD_SKIP.lock().unwrap().get(name).is_some_and(|t| Instant::now() < *t) { return None; }
+    if crate::courier::by_cooks(w, 3) && !crate::courier::shrimp_in_sight(w) {
+        FOOD_TRIPS.lock().unwrap().remove(name);
+        FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_NONE_FOR);
+        return None;
+    }
     let near = crate::courier::by_cooks(w, 20);
     let gave_up = {
         let mut trips = FOOD_TRIPS.lock().unwrap();
@@ -151,7 +159,7 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         }
     };
     if gave_up {
-        FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now());
+        FOOD_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + FOOD_SKIP_FOR);
         sh.lock().unwrap().event(format!("{name}: food trip over {} s with {held}/{GATHER_FOOD}: back to work, again in {} min", FOOD_TRIP_FOR.as_secs(), FOOD_SKIP_FOR.as_secs() / 60));
         return None;
     }
@@ -2364,6 +2372,10 @@ mod fletch_tests {
         assert!(food_trip("Late Hewer", &bot((3164, 3272), &[]), &rt, &sh).is_none(), "every slot taken");
         assert!(food_trip("Kit Fisher", &bot(at_cooks, &[]), &rt, &sh).is_some(), "beside the cooks: no slot needed");
         { let mut t = FOOD_TRIPS.lock().unwrap(); t.retain(|k, _| !k.starts_with("Far ")); }
+        // at the cooks with no shrimp on the floor: no waiting there (the desk's fishers sell their catch instead)
+        let mut bare = bot(at_cooks, &[]); bare.objs.clear();
+        assert!(food_trip("Bea Fisher", &bare, &rt, &sh).is_none());
+        assert!(food_trip("Bea Fisher", &bot(at_cooks, &[]), &rt, &sh).is_none(), "and not again for FOOD_NONE_FOR");
         // a trip over FOOD_TRIP_FOR is given up and skipped a while
         FOOD_TRIPS.lock().unwrap().insert("Old Hewer".into(), Instant::now() - FOOD_TRIP_FOR - Duration::from_secs(1));
         assert!(food_trip("Old Hewer", &bot(at_cooks, &[]), &rt, &sh).is_none());

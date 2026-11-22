@@ -376,6 +376,10 @@ pub fn cooks_shrimp(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         None => vec![Action::WalkNear(wait.0, wait.1, 2)],
     })
 }
+/// a shrimp on the cooks' room floor that we can see
+pub fn shrimp_in_sight(w: &World) -> bool {
+    cooks().is_some_and(|(room, _)| w.objs.iter().any(|((x, z), v)| *x >= room[0] && *x <= room[2] && *z >= room[1] && *z <= room[3] && v.iter().any(|(o, _)| *o == SHRIMPS)))
+}
 /// within `r` tiles of the cooks' waiting tile
 pub fn by_cooks(w: &World, r: i32) -> bool { cooks().is_some_and(|(_, (x, z))| w.dist(x, z) <= r) }
 
