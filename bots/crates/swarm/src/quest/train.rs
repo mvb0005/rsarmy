@@ -10,6 +10,10 @@
 //! - Thieving: men and women at Lumbridge (fleet::earn_fare, the Thieves' mark and op).
 //! - Agility: laps of the Gnome Stronghold course (skill_agility/scripts/gnome_course.rs2), 86.5 xp a lap; in through
 //!   the Stronghold's south gate (gen-webwalk CURATED gnomegate-n/-s), answering Femi's boxes chat on a first entry.
+//! - Crafting: leather (skill_crafting/scripts/leather/leather.rs2): cowhides from the Lumbridge east cows (farm::COWS),
+//!   tanned at Al Kharid (tanner.rs2, 1 gp a hide, "tan all"), sewn with a needle and thread from Dommik (Al Kharid) into
+//!   the best item the level makes (gloves 13.8 xp … chaps 27), dropped after each load. Toward Crafting 20 (Elemental
+//!   Workshop; 18 Nature Spirit), which also covers Regicide 10 and Shades of Mort'ton 12.
 //! - Herblore: no method (herbs are members drops, no shop the Steels reach sells them), so a quest that needs it isn't
 //!   trained for at all.
 //!
@@ -22,7 +26,9 @@ pub const STAT_WOODCUTTING: u8 = 8;
 pub const STAT_FLETCHING: u8 = 9;
 pub const STAT_FISHING: u8 = 10;
 pub const STAT_FIREMAKING: u8 = 11;
+pub const STAT_CRAFTING: u8 = 12;
 pub const STAT_SMITHING: u8 = 13;
+pub const STAT_MINING: u8 = 14;
 pub const STAT_HERBLORE: u8 = 15;
 pub const STAT_AGILITY: u8 = 16;
 pub const STAT_THIEVING: u8 = 17;
@@ -44,20 +50,32 @@ pub const REQS: &[(&str, &[(u8, u8)])] = &[
     ("auto:ikov", &[(STAT_THIEVING, 42)]),
     // quest_grandtree.rs2:25 `stat(agility) < 25` (King Narnode's start: the only skill check)
     ("auto:grandtree", &[(STAT_AGILITY, 25)]),
+    // elemental_workshop_journal.rs2:68-80 mining / smithing / crafting 20 (quest_elemental_workshop.rs2:172/186/252)
+    ("auto:elemental_workshop", &[(STAT_MINING, 20), (STAT_SMITHING, 20), (STAT_CRAFTING, 20)]),
+    // druidspirit_journal.rs2:37 `stat_base(crafting) >= 18`
+    ("auto:druidspirit", &[(STAT_CRAFTING, 18)]),
+    // quest_mortton.rs2:76 `stat(crafting) < 12`
+    ("auto:mortton", &[(STAT_CRAFTING, 12)]),
+    // regicide_journal.rs2:16/21 agility 56, crafting 10
+    ("auto:regicide", &[(STAT_AGILITY, 56), (STAT_CRAFTING, 10)]),
+    // zanaris_journal.rs2:10/15 crafting 31, woodcutting 36
+    ("auto:zanaris", &[(STAT_CRAFTING, 31), (STAT_WOODCUTTING, 36)]),
 ];
 
 /// The quests outside ORDER that the Steels train toward, nearest to runnable first (docs/quest-auto-coverage.md:
 /// fishingcompo 2/5, desertrescue, seaslug 3/10, grandtree 5/15: Agility 25 is the one level that alone blocks a quest).
 /// Not troll (a level-113 troll), itexam (Herblore has no method) or ikov (dead stage 2: 47k Thieving xp toward a quest
-/// that can't run would replace the Steels' combat).
-pub const TRAIN_FOR: &[&str] = &["auto:fishingcompo", "auto:desertrescue", "auto:seaslug", "auto:grandtree"];
+/// that can't run would replace the Steels' combat). Crafting: Elemental Workshop (20, the cheapest of the seven quests
+/// Crafting blocks: 4 stages; it also needs Mining and Smithing 20), else Nature Spirit (18) for a Steel short of Mining.
+/// Not regicide (Agility 56), mortton or zanaris (their levels come with these, or need Woodcutting 36).
+pub const TRAIN_FOR: &[&str] = &["auto:fishingcompo", "auto:desertrescue", "auto:seaslug", "auto:grandtree", "auto:elemental_workshop", "auto:druidspirit"];
 
 pub fn reqs(id: &str) -> Option<&'static [(u8, u8)]> { REQS.iter().find(|(q, _)| *q == id).map(|(_, r)| *r) }
 
 pub fn skill_name(stat: u8) -> &'static str {
     match stat {
         STAT_WOODCUTTING => "Woodcutting", STAT_FLETCHING => "Fletching", STAT_FISHING => "Fishing", STAT_FIREMAKING => "Firemaking",
-        STAT_SMITHING => "Smithing", STAT_HERBLORE => "Herblore", STAT_AGILITY => "Agility", STAT_THIEVING => "Thieving", _ => "a skill",
+        STAT_SMITHING => "Smithing", STAT_CRAFTING => "Crafting", STAT_MINING => "Mining", STAT_HERBLORE => "Herblore", STAT_AGILITY => "Agility", STAT_THIEVING => "Thieving", _ => "a skill",
     }
 }
 
@@ -87,7 +105,7 @@ pub fn train(id: &str, w: &World, _seed: usize) -> Option<(String, Do)> {
     })
 }
 
-pub fn has_method(stat: u8) -> bool { matches!(stat, STAT_FISHING | STAT_FLETCHING | STAT_FIREMAKING | STAT_THIEVING | STAT_AGILITY) }
+pub fn has_method(stat: u8) -> bool { matches!(stat, STAT_FISHING | STAT_FLETCHING | STAT_FIREMAKING | STAT_THIEVING | STAT_AGILITY | STAT_CRAFTING) }
 
 fn method(stat: u8, w: &World) -> Option<Do> {
     match stat {
@@ -96,6 +114,7 @@ fn method(stat: u8, w: &World) -> Option<Do> {
         STAT_FIREMAKING => firemake(w),
         STAT_THIEVING => thieve(w),
         STAT_AGILITY => Some(Do::Agility),
+        STAT_CRAFTING => craft(w),
         _ => None,
     }
 }
@@ -294,6 +313,72 @@ const THIEVE_MIN_HP: u8 = 10;
 fn thieve(w: &World) -> Option<Do> {
     let hp = w.stats.get(&STAT_HITPOINTS).map(|s| s.1).unwrap_or(0);
     (hp >= THIEVE_MIN_HP).then_some(Do::Pickpocket)
+}
+
+// ---------- Crafting (leather) ----------
+
+/// Lumbridge east cow field (farm::COWS: cow 81 spawns x 3243-3261, z 3258-3295), next to the Al Kharid gate
+pub const COW: u16 = 81;
+pub const AT_COWS: (u8, i32, i32) = (0, crate::farm::COWS.camp.0, crate::farm::COWS.camp.1);
+pub const COW_HIDE: u16 = crate::farm::COW_HIDE;
+/// pack/obj.pack 1741=leather, 1733=needle, 1734=thread (both stackable, crafting.obj)
+pub const LEATHER: u16 = 1741;
+pub const NEEDLE: u16 = 1733;
+pub const THREAD: u16 = 1734;
+/// Ellis (npc 804 tanner, maps: 3276,3193 Al Kharid; the other spawn is the members-only Crafting Guild's): op3 opens the
+/// tanner interface (pack/interface.pack 679), com_93 (8686) tans every hide we hold at 1 gp each, as many as our coins pay
+pub const TANNER: u16 = 804;
+pub const AT_TANNER: (u8, i32, i32) = (0, 3276, 3193);
+pub const IF_TANNER: u16 = 679;
+pub const TAN_ALL_SOFT: u16 = 8686;
+/// Dommik (npc 545, 3322,3194): alkharid.inv craftingshop2(_free) stock5=needle → slot 4, stock6=thread → slot 5
+pub const DOMMIK: u16 = 545;
+pub const AT_DOMMIK: (u8, i32, i32) = (0, 3322, 3194);
+const DOMMIK_NEEDLE_SLOT: usize = 4;
+const DOMMIK_THREAD_SLOT: usize = 5;
+/// the needle on leather opens leather_crafting (pack/interface.pack 2311)
+pub const IF_LEATHER: u16 = 2311;
+/// (level, product, its "make 10" button) best first: leather.dbrow levels, leather.rs2 [if_button,leather_crafting:com_N]
+/// ×10 buttons (chaps com_123, body com_111, vambraces com_120, cowl com_129, boots com_117, gloves com_114)
+pub const GEAR: [(u8, u16, u16); 6] = [(18, 1095, 8645), (14, 1129, 8633), (11, 1063, 8642), (9, 1167, 8651), (7, 1061, 8639), (1, 1059, 8636)];
+pub const PRODUCTS: [u16; 6] = [1095, 1129, 1063, 1167, 1061, 1059];
+/// one reel sews five items (%thread_used): a load of ≤ 25 leather takes 5; below this many we restock to THREAD_BUY
+const THREAD_LOAD: u32 = 6;
+const THREAD_BUY: u32 = 15;
+/// coins held before the hides: the tanner takes 1 a hide (a load is ≤ 25), and a full pack can't take a withdraw
+const COINS_LOAD: u32 = 40;
+
+/// the "make 10" button for the best item `lvl` can sew
+pub fn leather_button(lvl: u8) -> u16 { GEAR.iter().find(|(l, _, _)| lvl >= *l).map(|g| g.2).unwrap_or(GEAR[5].2) }
+
+/// thread for a load: held, else banked, else Dommik's. Err: his shop is sold out
+fn thread(w: &World) -> Result<Option<Do>, ()> {
+    if w.inv.count(THREAD) >= THREAD_LOAD { return Ok(None); }
+    if w.bank_seen && w.bank.count(THREAD) > 0 { return Ok(Some(Do::Withdraw { obj: THREAD, booth: BOOTH })); }
+    if super::shop_out(DOMMIK) { return Err(()); }
+    Ok(Some(Do::BuyN { npc: DOMMIK, at: AT_DOMMIK, obj: THREAD, slot: DOMMIK_THREAD_SLOT, n: THREAD_BUY }))
+}
+
+/// One load: kill cows to a full pack of hides, tan them all, sew them all, drop the products. The needle, thread and
+/// coins come first, while the pack has room (a full pack's withdraw or purchase would bank the hides).
+fn craft(w: &World) -> Option<Do> {
+    let hides = w.inv.count(COW_HIDE);
+    let leather = w.inv.count(LEATHER);
+    if leather > 0 {
+        if let Some(d) = tool(w, &[NEEDLE], DOMMIK, AT_DOMMIK, DOMMIK_NEEDLE_SLOT).ok()? { return Some(d); }
+        if w.inv.count(THREAD) == 0 { return thread(w).ok()?; }
+        return Some(Do::CraftLeather { button: leather_button(w.level(STAT_CRAFTING)) });
+    }
+    if PRODUCTS.iter().any(|o| w.has(*o)) { return Some(Do::DropAll { objs: &PRODUCTS }); }
+    if hides > 0 && w.free_slots() == 0 && w.inv.count(crate::ids::COINS) > 0 {
+        return Some(Do::NpcButton { npc: TANNER, op: 3, at: AT_TANNER, main: IF_TANNER, button: TAN_ALL_SOFT, done: super::Done::Lacks(COW_HIDE) });
+    }
+    if hides == 0 { if let Some(d) = room(w, &[]) { return Some(d); } }
+    if let Some(d) = tool(w, &[NEEDLE], DOMMIK, AT_DOMMIK, DOMMIK_NEEDLE_SLOT).ok()? { return Some(d); }
+    if let Some(d) = thread(w).ok()? { return Some(d); }
+    // every banked coin (none banked: the treasury, Plan::NeedCoins)
+    if w.inv.count(crate::ids::COINS) < COINS_LOAD { return Some(Do::Withdraw { obj: crate::ids::COINS, booth: BOOTH }); }
+    Some(Do::KillAny { npc: COW, at: AT_COWS, drops: &[COW_HIDE] })
 }
 
 // ---------- Agility (Gnome Stronghold course, skill_agility/scripts/gnome_course.rs2) ----------
@@ -568,6 +653,53 @@ mod tests {
         // Baxtorian Falls (east of the Stronghold wall) is outside
         let v = agility_actions(&pos_l(2511, 3463, 0));
         assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center().1 == GATE_SOUTH.0), "{v:?}");
+    }
+
+    #[test]
+    fn crafting_kills_cows_tans_the_load_then_sews_it() {
+        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let ew = "auto:elemental_workshop";
+        let mut w = steel(&[(STAT_CRAFTING, 1)]);
+        let (l, d) = train(ew, &w, 0).unwrap();
+        assert_eq!(l, "training Crafting 1/20");
+        assert_eq!(d, Do::Buy { npc: DOMMIK, at: AT_DOMMIK, obj: NEEDLE, slot: 4 }, "the needle first, while the pack has room");
+        give(&mut w, NEEDLE, 1);
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::BuyN { npc: DOMMIK, at: AT_DOMMIK, obj: THREAD, slot: 5, n: 15 });
+        w.bank.slots = vec![Some((THREAD, 30))];
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::Withdraw { obj: THREAD, booth: BOOTH }, "banked thread before the shop");
+        w.bank.slots = vec![];
+        w.inv.slots[1] = Some((THREAD, 15));
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::Withdraw { obj: crate::ids::COINS, booth: BOOTH }, "coins for the tanner first");
+        w.inv.slots[2] = Some((crate::ids::COINS, 100));
+        let kill = Do::KillAny { npc: COW, at: AT_COWS, drops: &[COW_HIDE] };
+        assert_eq!(train(ew, &w, 0).unwrap().1, kill);
+        give(&mut w, COW_HIDE, 10);
+        assert_eq!(train(ew, &w, 0).unwrap().1, kill, "hides to a full pack");
+        give(&mut w, COW_HIDE, 15);
+        assert_eq!(w.free_slots(), 0);
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::NpcButton { npc: TANNER, op: 3, at: AT_TANNER, main: IF_TANNER, button: TAN_ALL_SOFT, done: super::super::Done::Lacks(COW_HIDE) });
+        for s in w.inv.slots.iter_mut() { if *s == Some((COW_HIDE, 1)) { *s = Some((LEATHER, 1)); } }
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::CraftLeather { button: 8636 }, "gloves at level 1");
+        w.stats.insert(STAT_CRAFTING, (lvl(14), 14));
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::CraftLeather { button: 8633 }, "a body at 14");
+        for s in w.inv.slots.iter_mut() { if *s == Some((LEATHER, 1)) { *s = Some((1129, 1)); } }
+        assert_eq!(train(ew, &w, 0).unwrap().1, Do::DropAll { objs: &PRODUCTS }, "the load's products dropped");
+        // no thread left mid-load: the shop (or the bank), not the sewing
+        for s in w.inv.slots.iter_mut() { if *s == Some((1129, 1)) { *s = Some((LEATHER, 1)); } }
+        w.inv.slots[1] = None;
+        assert!(matches!(train(ew, &w, 0).unwrap().1, Do::BuyN { obj: THREAD, .. }));
+    }
+
+    #[test]
+    fn crafting_trains_to_18_for_a_steel_short_of_mining_and_stops_at_20() {
+        let mut w = steel(&[(STAT_CRAFTING, 5), (STAT_MINING, 19)]);
+        assert_eq!(label("auto:elemental_workshop", &w), "", "Mining has no method: not for Elemental Workshop");
+        assert_eq!(label("auto:druidspirit", &w), "training Crafting 5/18");
+        w.stats.insert(STAT_CRAFTING, (lvl(20), 20));
+        w.stats.insert(STAT_MINING, (lvl(20), 20));
+        assert!(train("auto:elemental_workshop", &w, 0).is_none() && train("auto:druidspirit", &w, 0).is_none());
+        assert_eq!(leather_button(20), 8645, "chaps from 18");
+        assert_eq!(leather_button(10), 8651, "a cowl at 9-10");
     }
 
     #[test]
