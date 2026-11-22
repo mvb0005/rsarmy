@@ -19,6 +19,13 @@ user-invoked only.
 2. If ports or sizes change, edit `PORT_MAP` / `RSARMY_*` defaults in `scripts/up.sh` (and the NodePort
    Service in `infra/k8s/`), and record the change in `docs/DECISIONS.md` (see the `/checkpoint` ADR format).
 3. Confirm the Tailscale IP is present: `ip -4 addr | grep 100.123.76.47`. Docker can't bind it otherwise.
+4. **The bot army lives in the cluster too** (docs/BOTS.md), and a delete wipes the 490 `Bot` objects and the swarm
+   pods' volumes: rosters, counters, ledgers and quest state. Back them up first:
+   ```bash
+   kubectl --context rsarmy -n rsarmy get bots -o yaml > $S/bots.yaml
+   for p in swarm swarm-rc; do SWARM=$p scripts/swarm.sh exec sh -c 'cd /app/.tui && tar -cf - --exclude=./metrics .' > $S/$p-state.tar; done
+   ```
+   Then stop both pods so every bot logs out cleanly: `scripts/swarm.sh stop; SWARM=swarm-rc scripts/swarm.sh stop`.
 
 ## Do
 ```bash
@@ -30,8 +37,14 @@ Never use bare `minikube delete` or `minikube stop`: the default profile is the 
 
 ## Verify
 - `docker port rsarmy | sort`: app ports on 127.0.0.1 and 100.123.76.47; 8443/22 loopback only.
-- `kubectl config current-context` → `minikube`.
+- `kubectl config current-context` → `rsarmy` (the default since 2026-11-21).
 - `minikube profile list` → both `minikube` and `rsarmy` `OK`.
 - Quote the wall time (reference: 2m37s on 2026-11-14).
 - Restore the dump if one was taken: `scripts/db.sh < $S/lostcity.sql`.
 - Staff accounts are gone with the DB. Re-apply them with `/rsarmy-db`.
+- Bring the army back:
+  1. Restore the Bots: `kubectl --context rsarmy -n rsarmy apply -f $S/bots.yaml`. up.sh already created the CRD and
+     RBAC; strip `status` and `resourceVersion` if apply complains.
+  2. Rebuild the image: `scripts/swarm.sh image`. A new node has an empty docker, so the swarm image is gone.
+  3. Seed each volume from its tar, as `split_rc` / `seed` do in scripts/swarm.sh, then create the StatefulSets:
+     `kubectl --context rsarmy -n rsarmy apply -f infra/k8s/base/swarm.yaml -f infra/k8s/base/swarm-rc.yaml`.

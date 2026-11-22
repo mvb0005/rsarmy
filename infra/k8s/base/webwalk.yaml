@@ -1,0 +1,43 @@
+# The web-walking service (docs/BOTS.md, bots/crates/swarm/src/webwalk/remote.rs): one renderer, one shared cache (on
+# its volume, kept across deploys), one ETA history, and every army's live trips for the spectate map. The armies use
+# it when their control file says "webwalk": "webwalk:7070", and render locally whenever it's unreachable, so a
+# rollout here never stops a bot. Map data or renderer change: scripts/swarm.sh webwalk-deploy (this pod alone).
+apiVersion: v1
+kind: Service
+metadata: {name: webwalk}
+spec:
+  selector: {app: webwalk}
+  ports:
+    - {name: rpc, port: 7070}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: webwalk}
+spec:
+  serviceName: webwalk
+  selector: {matchLabels: {app: webwalk}}
+  template:
+    metadata: {labels: {app: webwalk}}
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: webwalkd
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          command: [/app/bots/target/release/webwalkd, --listen, "0.0.0.0:7070"]
+          env:
+            - {name: RSARMY_WEBWALK_CACHE, value: /cache/cache.jsonl}
+            - {name: SPECTATE_PATHS_URL, value: "http://spectate-web:8899/paths"}
+          ports:
+            - {name: rpc, containerPort: 7070}
+          readinessProbe: {tcpSocket: {port: rpc}, periodSeconds: 5}
+          volumeMounts:
+            - {name: cache, mountPath: /cache}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 768Mi}
+  volumeClaimTemplates:
+    - metadata: {name: cache}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 2Gi}}

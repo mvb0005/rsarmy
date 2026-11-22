@@ -1,0 +1,301 @@
+//! `Gather`: the one gathering loop (docs/TOOLKIT.md slice 1). Every job that takes items from the world's trees,
+//! rocks or fishing spots runs it: the fleet's Woodcutters, Diggers and Fishers, the Quartermaster's Gatherers, and
+//! the bronze Smiths' own mining. Before this, each one hand-rolled the loop in `fleet::plan`, and the outcome handling
+//! (refusals, a dead home rock, unreachable locs) sat in `fleet::think`, parsing exec's text.
+//!
+//! The loop's rules, each learned live:
+//! - **Claim, don't crowd** (ADR 2026-11-20): a bot claims the nearest workable loc with room (`claims.rs`), keeps it
+//!   while it stands, and web-walks to a claimed loc out of sight. Walking a site's list in order sent every cutter
+//!   across Draynor Manor onto stumps (500–1,400 xp/h, half at 0).
+//! - **Home rocks** (user 2026-11-17, "one bot per ore"): with `home`, the n-th worker owns the n-th loc of the list
+//!   and waits beside it for the respawn (the 3 s resend clicks it the moment it's back). A home loc that times out
+//!   `HOME_FAILS` times in a row, or is refused, is skipped for `HOME_SKIP`; meanwhile the bot works the locs nobody
+//!   owns, else the others.
+//! - **Refusals** ("I can't reach that!"): the bot leaves that loc for `claims::REFUSED_FOR`, and the claims table
+//!   skips it fleet-wide once `claims::UNREACH_BOTS` bots were refused there. If every loc is marked, work them all
+//!   anyway: ~20 willow workers once stood "thinking" on an empty list after false marks.
+//! - **Fishing spots are not locs:** one op per inventory, until full. A re-click ends the server's fishing loop.
+//! - **A full pack** is processed (`Full::Drop.process`, e.g. fletching) or dropped down to `keep`. `Full::Caller`
+//!   means the role empties it (to a bank or a desk) before calling `step`.
+//!
+//! Measured: every finished step records its items and ticks (`task::yields`, the `YIELD` lines).
+use crate::claims::{Cand, Claims, Key};
+use crate::exec::{Action, Cond, Fail, FailKind};
+use crate::webwalk::render::Goal;
+use crate::world::World;
+use std::time::{Duration, Instant};
+
+/// home-loc timeouts in a row (30 s each; iron is back in ~12 s and the op resends every 3 s) that mean "unusable for
+/// now": gone, contested, or refused without a word
+pub const HOME_FAILS: u32 = 3;
+pub const HOME_SKIP: Duration = Duration::from_secs(600);
+/// a claimed loc farther than this is out of sight: web-walk beside it first
+const SIGHT: i32 = 14;
+/// npcs are in view within this many tiles (a spot farther off is invisible)
+const VIEW: i32 = 14;
+/// how close to a spot's tile to walk (the tiles are in the water)
+const SPOT_ARRIVE: i32 = 4;
+/// at most this many nearest locs go to the claims table (a tier catalog holds thousands)
+const NEAREST: usize = 200;
+
+pub enum Source {
+    /// trees, rocks: claimed, at most `per` bots on one; `home` gives this bot its own loc
+    Locs { locs: Vec<Key>, per: usize, home: Option<Home> },
+    /// a fishing spot npc type: one op per inventory. `at`: every tile the spot can teleport to (content
+    /// fishing_movement enums, gen-fleet-sites.py `spots`); with none in view the bot walks to the next one
+    Spot { ntype: u16, at: Vec<(i32, i32)> },
+}
+
+/// this bot is worker `rank` of `count` on the source: it owns `locs[rank % len]`, and locs from `count` on are nobody's
+#[derive(Clone, Copy, Debug)]
+pub struct Home { pub rank: usize, pub count: usize }
+
+pub enum Full {
+    /// run `process` first if given (fletch the logs), then drop everything but `keep`
+    Drop { keep: Vec<u16>, process: Option<Action> },
+    /// the role empties the pack (bank, desk) before calling `step`
+    Caller,
+}
+
+pub struct Gather {
+    /// the metrics name (`YIELD <task> …`): wc, mine, fish, gather, smith
+    pub task: &'static str,
+    pub source: Source,
+    pub full: Full,
+}
+
+/// per-bot loop state (in the session, survives re-plans)
+#[derive(Default, Debug)]
+pub struct State {
+    /// rotation for the unclaimed fallback
+    pub i: usize, pub seed: usize,
+    /// the home loc while working it, its timeouts in a row, and the home loc given up on and when
+    pub home: Option<Key>, pub home_fails: u32, pub home_dead: Option<(Key, Instant)>,
+    /// the last op sent: its source, the frame it started on and our free slots then (for the yield)
+    started: Option<(u16, u64, usize)>,
+    /// the loc of the last op sent (a refusal of it is ours), and the spec's metrics name
+    last: Option<Key>, task: &'static str,
+}
+
+impl State {
+    fn dead_home(&self) -> Option<Key> { self.home_dead.filter(|(_, t)| t.elapsed() < HOME_SKIP).map(|(k, _)| k) }
+}
+
+fn seed(who: &str) -> usize { who.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) | 1 }
+
+/// The next actions for `who`. Empty: nothing to do here (no locs, or a full pack with `Full::Caller`).
+pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claims) -> Vec<Action> {
+    if st.seed == 0 { st.seed = seed(who); }
+    st.started = None; st.last = None; st.task = g.task;
+    if w.free_slots() == 0 {
+        return match &g.full {
+            Full::Drop { keep, process } => process.clone().map(|a| vec![a]).unwrap_or_else(|| vec![Action::Drop { keep: keep.clone() }]),
+            Full::Caller => vec![],
+        };
+    }
+    match &g.source {
+        Source::Spot { ntype, at } => {
+            let Some((mx, mz, _)) = w.pos() else { return vec![] };
+            if !w.npcs.list.iter().any(|n| n.ntype == *ntype) {
+                // no spot in view: it moved. The nearest of its tiles we can't see from here, else any we don't stand by
+                let mut far: Vec<&(i32, i32)> = at.iter().filter(|p| w.dist(p.0, p.1) > VIEW).collect();
+                if far.is_empty() { far = at.iter().filter(|p| w.dist(p.0, p.1) > 3).collect(); }
+                far.sort_by_key(|p| w.dist(p.0, p.1));
+                return far.first().map(|p| vec![Action::Travel(Goal::near(0, p.0, p.1, SPOT_ARRIVE))]).unwrap_or_default();
+            }
+            st.started = Some((*ntype, w.frames, w.free_slots()));
+            // ends with a full pack, or as soon as the spot leaves our view (it teleported: walk after it, don't wait out
+            // the timeout)
+            vec![Action::OpNpc { op: 1, ntype: *ntype, until: Cond::Any(vec![Cond::FreeAtMost(0), Cond::NpcGone(*ntype, mx, mz, VIEW)]), timeout: 600 }]
+        }
+        Source::Locs { locs: all, per, home } => {
+            if all.is_empty() { return vec![]; }
+            let bad = claims.unreachable();
+            let mut locs: Vec<Key> = all.iter().filter(|l| !bad.contains(l)).copied().collect();
+            if locs.is_empty() { locs = all.clone(); }
+            let home_loc = home.map(|h| (all[h.rank % all.len()], h.count));
+            let dead = st.dead_home();
+            st.home = home_loc.map(|(k, _)| k).filter(|k| dead != Some(*k) && locs.contains(k));
+            let free = w.free_slots();
+            if let Some((id, x, z)) = st.home {
+                st.started = Some((id, w.frames, free)); st.last = st.home;
+                return vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }];
+            }
+            let pool: Vec<Key> = match home_loc {
+                Some((mine, n)) => {
+                    let others: Vec<Key> = locs.iter().filter(|l| **l != mine).copied().collect();
+                    let spare: Vec<Key> = others.iter().filter(|l| all.iter().position(|x| x == *l).is_some_and(|j| j >= n)).copied().collect();
+                    if !spare.is_empty() { spare } else if !others.is_empty() { others } else { locs }
+                }
+                None => locs,
+            };
+            pick_and_op(who, w, &pool, *per, st, claims)
+        }
+    }
+}
+
+fn pick_and_op(who: &str, w: &World, locs: &[Key], per: usize, st: &mut State, claims: &mut Claims) -> Vec<Action> {
+    // a felled tree or an empty rock is a different loc id (World::loc_changed)
+    let standing = |l: &Key| w.loc_changed(l.1, l.2).is_none_or(|id| id == l.0);
+    let mut cands: Vec<Cand> = locs.iter().map(|l| Cand { key: *l, dist: w.dist(l.1, l.2), up: standing(l) }).collect();
+    if cands.len() > NEAREST { cands.select_nth_unstable_by_key(NEAREST, |c| c.dist); cands.truncate(NEAREST); }
+    let p = claims.pick(who, &cands, per).unwrap_or_else(|| {
+        // every candidate full: one of the 3 nearest standing ones, unclaimed
+        let mut up: Vec<&Key> = locs.iter().filter(|l| standing(l)).collect();
+        if up.is_empty() { *locs.iter().min_by_key(|l| w.dist(l.1, l.2)).unwrap() }
+        else { up.sort_by_key(|l| w.dist(l.1, l.2)); *up[(st.seed + st.i) % up.len().min(3)] }
+    });
+    st.i += 1;
+    // out of sight, or on another floor (the locs are all on level 0): web-walk beside it first. Four Varrock cutters
+    // stood upstairs by the knife desk clicking the trees below, 1,300+ timeouts each (2026-11-21)
+    if w.dist(p.1, p.2) > SIGHT || w.pos().is_some_and(|p| p.2 != 0) { return vec![Action::Travel(Goal::near(0, p.1, p.2, 1))]; }
+    let free = w.free_slots();
+    st.started = Some((p.0, w.frames, free)); st.last = Some(p);
+    vec![Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 15, resend: 5 }]
+}
+
+/// What an executor failure means for the loop. Returns an event line worth logging, if any.
+/// A loc timing out is expected (felled, depleted, contested); only the home loc counts its timeouts.
+pub fn on_fail(who: &str, f: &Fail, st: &mut State) -> Option<String> {
+    st.started = None;
+    let (Some(h), Some(loc)) = (st.home, f.loc()) else { return None };
+    if loc != h || f.kind != FailKind::Timeout { return None; }
+    st.home_fails += 1;
+    if st.home_fails < HOME_FAILS { return None; }
+    st.home_fails = 0;
+    st.home_dead = Some((h, Instant::now()));
+    Some(format!("{who}: home rock {h:?} timed out {HOME_FAILS}× in a row; working other rocks for {} min", HOME_SKIP.as_secs() / 60))
+}
+
+/// The server refused `loc` ("I can't reach that!"). Returns (drop the current op now, an event line). Only our own
+/// last op is dropped at once (the next step takes another loc); anything else (a door, a ladder) is the role's.
+pub fn on_refused(who: &str, loc: Key, st: &mut State, claims: &mut Claims) -> (bool, Option<String>) {
+    let ev = claims.refuse(who, loc).then(|| format!("{who}: loc {} at {},{} unreachable for {} bots; skipped fleet-wide for {} min",
+        loc.0, loc.1, loc.2, crate::claims::UNREACH_BOTS, crate::claims::UNREACH_FOR.as_secs() / 60));
+    if st.home == Some(loc) { st.home_dead = Some((loc, Instant::now())); st.home_fails = 0; }
+    let ours = st.last == Some(loc);
+    if ours { st.started = None; }
+    (ours, ev)
+}
+
+/// The executor finished an action. If it was our op, record the yield.
+pub fn on_done(w: &World, st: &mut State) {
+    st.home_fails = 0;
+    if let Some((src, f0, free0)) = st.started.take() {
+        let items = free0.saturating_sub(w.free_slots()) as u32;
+        let ticks = w.frames.saturating_sub(f0);
+        if ticks > 0 && ticks < 3000 { super::yields::record(st.task, src, items, ticks); }
+    }
+    for l in super::yields::take_due() { eprintln!("[rcarmy] {l}"); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bot(at: (i32, i32), free: usize) -> World {
+        let mut w = World::default();
+        w.me.pos = Some((at.0, at.1, 0));
+        w.inv.slots = vec![None; 28];
+        for i in 0..(28 - free) { w.inv.slots[i] = Some((1511, 1)); }
+        w
+    }
+    fn trees(locs: &[Key]) -> Gather { Gather { task: "wc", source: Source::Locs { locs: locs.to_vec(), per: 1, home: None }, full: Full::Drop { keep: vec![1351], process: None } } }
+    fn op_at(v: &[Action]) -> Option<Key> { match v.first() { Some(Action::OpLoc { id, x, z, .. }) => Some((*id, *x, *z)), _ => None } }
+    const A: Key = (1276, 3200, 3200);
+    const B: Key = (1276, 3204, 3200);
+
+    /// refused at the nearest tree: our click is dropped, the next step takes another, and the refused one stays ours to skip
+    #[test]
+    fn refused_tree_moves_on() {
+        let (mut st, mut c) = (State::default(), Claims::default());
+        let g = trees(&[A, B]);
+        let w = bot((3200, 3201), 10);
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(A));
+        let (ours, ev) = on_refused("Ada", A, &mut st, &mut c);
+        assert!(ours && ev.is_none(), "one bot's refusal is not fleet-wide");
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(B));
+        // a second bot refused there: skipped fleet-wide, and said so once
+        assert!(on_refused("Bo", A, &mut State::default(), &mut c).1.is_some());
+        assert_eq!(op_at(&step(&g, "Cy", &w, &mut State::default(), &mut c)), Some(B));
+    }
+
+    /// every loc marked unreachable: work them all rather than plan nothing
+    #[test]
+    fn all_marked_still_works() {
+        let (mut st, mut c) = (State::default(), Claims::default());
+        for who in ["X", "Y"] { c.refuse(who, A); }
+        assert!(op_at(&step(&trees(&[A]), "Ada", &bot((3200, 3201), 10), &mut st, &mut c)).is_some());
+    }
+
+    /// a fishing spot: one op per inventory, until full (a re-click ends the server's fishing loop)
+    #[test]
+    fn fishing_is_one_op_per_load() {
+        let g = Gather { task: "fish", source: Source::Spot { ntype: 316, at: vec![(3086, 3230)] }, full: Full::Drop { keep: vec![303], process: None } };
+        let mut w = bot((3086, 3228), 27);
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 7, ntype: 316, x: 3086, z: 3230, anim: 0, anim_n: 0, face: 0xffff });
+        let v = step(&g, "Ada", &w, &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::OpNpc { op: 1, ntype: 316, until: Cond::Any(c), .. }] if matches!(c[0], Cond::FreeAtMost(0))), "{v:?}");
+    }
+
+    /// the spot teleported out of view (Rimmington's runs 23 tiles south of where the fishers stood): walk to the nearest
+    /// of its tiles we can't see, never wait at the old one
+    #[test]
+    fn moved_spot_is_followed() {
+        let g = Gather { task: "fish", source: Source::Spot { ntype: 325, at: vec![(2986, 3177), (2990, 3169), (2996, 3155)] }, full: Full::Caller };
+        let v = step(&g, "Ada", &bot((2987, 3178), 20), &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::Travel(Goal::Near { x: 2996, z: 3155, .. })]), "{v:?}");
+    }
+
+    /// a full pack: process first if given, else drop down to keep; `Full::Caller` leaves it to the role
+    #[test]
+    fn full_pack() {
+        let w = bot((3200, 3201), 0);
+        let v = step(&trees(&[A]), "Ada", &w, &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::Drop { keep }] if keep == &vec![1351]), "{v:?}");
+        let g = Gather { full: Full::Caller, ..trees(&[A]) };
+        assert!(step(&g, "Ada", &w, &mut State::default(), &mut Claims::default()).is_empty());
+    }
+
+    /// a Digger owns its rank's rock; with its home skipped it works the rocks past the Digger count (nobody's)
+    #[test]
+    fn home_rock_then_spare() {
+        let rocks: Vec<Key> = (0..4).map(|i| (2092, 3000 + i, 3000)).collect();
+        let g = Gather { task: "mine", source: Source::Locs { locs: rocks.clone(), per: 1, home: Some(Home { rank: 1, count: 2 }) }, full: Full::Caller };
+        let (mut st, mut c) = (State::default(), Claims::default());
+        let w = bot((3001, 3001), 10);
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(rocks[1]));
+        st.home_dead = Some((rocks[1], Instant::now()));
+        let got = op_at(&step(&g, "Ada", &w, &mut st, &mut c)).unwrap();
+        assert!(got == rocks[2] || got == rocks[3], "a spare rock, not another Digger's: {got:?}");
+    }
+
+    /// a claimed tree out of sight: web-walk beside it first
+    #[test]
+    fn far_tree_travels() {
+        let v = step(&trees(&[A]), "Ada", &bot((3250, 3250), 10), &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+    }
+
+    /// upstairs above the trees (the knife desk): travel down to one, never click it from the floor above
+    #[test]
+    fn other_floor_travels() {
+        let mut w = bot((3200, 3201), 10);
+        w.me.pos = Some((3200, 3201, 1));
+        let v = step(&trees(&[A]), "Ada", &w, &mut State::default(), &mut Claims::default());
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+    }
+
+    /// a finished op records its yield: items gained over ticks
+    #[test]
+    fn done_records_yield() {
+        let (mut st, mut c) = (State::default(), Claims::default());
+        let mut w = bot((3200, 3201), 10);
+        w.frames = 100;
+        step(&trees(&[A]), "Ada", &w, &mut st, &mut c);
+        w.inv.slots[27] = Some((1511, 1)); w.frames = 107;
+        assert_eq!(st.started, Some((1276, 100, 10)));
+        on_done(&w, &mut st);
+        assert!(st.started.is_none());
+    }
+}

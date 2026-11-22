@@ -120,14 +120,6 @@ impl Map {
     #[inline]
     pub fn get(&self, x: i32, z: i32, level: u8) -> u32 { expand(self.packed(x, z, level)) }
 
-    /// Set a tile's packed flags (tests and dynamic layers; the loaded map is otherwise immutable)
-    pub fn set_packed(&mut self, x: i32, z: i32, level: u8, v: u16) {
-        if let Some(i) = Self::square_index(x, z, level) {
-            if self.squares[i].is_none() { self.slot_of[i] = self.square_of.len() as u32; self.square_of.push(i as u32); }
-            let sq = self.squares[i].get_or_insert_with(|| Box::new([UNALLOCATED; 4096]));
-            sq[(((x & 63) << 6) | (z & 63)) as usize] = v;
-        }
-    }
 
     /// Can a player stand here: allocated, and no LOC / FLOOR / FLOOR_DECORATION (walls only block edges)?
     #[inline]

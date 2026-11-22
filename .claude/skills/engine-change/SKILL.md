@@ -56,3 +56,8 @@ git -C server/engine push -u mine rsarmy
 
 ## 6. Ship it
 The image bakes the code and the packed cache, so run `/rsarmy-deploy` (full build), then `/checkpoint`.
+- **A world restart logs out the whole bot army** (~12 min to relog; the crafter logs in last). The keeper only
+  covers the army's own container restarts. Batch engine changes, and say so before deploying.
+- **Content that changes the map, locs, doors or transports** also needs the web-walking data regenerated
+  (`scripts/gen-webwalk.sh`, webwalk skill). The swarm image bakes `bots/data/webwalk/`, so then rebuild and deploy
+  the army too: `scripts/swarm.sh image && scripts/swarm.sh deploy` (and `SWARM=swarm-rc`).

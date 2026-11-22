@@ -1,0 +1,55 @@
+# The RC group's pod (docs/BOTS.md): crafter, runners, ferries, miners, bank ferries, couriers, mule. The same
+# template as swarm.yaml (keeper sidecar, deploys without logouts), running --groups rc; the other groups run in
+# `swarm`. No spectate feed here yet: one feed per world (the engine keeps a single army blob).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: swarm-rc}
+spec:
+  serviceName: swarm-rc
+  # deploys don't recreate the pod: scripts/swarm.sh deploy patches the running pod's rcarmy (and feed) image, the
+  # kubelet restarts only those containers, and the keeper sidecar holds the bots' sockets across it (keeper.rs).
+  # A template change reaches the pod only when it's deleted (scripts/swarm.sh recreate: every bot relogs).
+  updateStrategy: {type: OnDelete}
+  selector: {matchLabels: {app: swarm-rc}}
+  template:
+    metadata: {labels: {app: swarm-rc}}
+    spec:
+      serviceAccountName: swarm
+      # its bots must log out before a new pod logs them in: give the shutdown (logout) time to finish
+      terminationGracePeriodSeconds: 60
+      volumes:
+        - {name: keeper, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+      initContainers:
+        # native sidecar: starts first, stays up while rcarmy restarts, stops last. Holds the bots' TCP sockets during a
+        # deploy (the pod's network namespace is shared, so they stay valid). Changes almost never.
+        - name: keeper
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          restartPolicy: Always
+          command: [/app/bots/target/release/keeper, --socket, /run/keeper/keeper.sock]
+          volumeMounts:
+            - {name: keeper, mountPath: /run/keeper}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: rcarmy
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube, --groups, rc,
+                 --roster, /app/.tui/rcarmy-roster.json]
+          env:
+            - {name: RUST_BACKTRACE, value: "1"}
+            - {name: RSARMY_IN_POD, value: "1"}
+            - {name: RSARMY_KEEPER, value: /run/keeper/keeper.sock}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+            - {name: keeper, mountPath: /run/keeper}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+  volumeClaimTemplates:
+    - metadata: {name: state}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 8Gi}}

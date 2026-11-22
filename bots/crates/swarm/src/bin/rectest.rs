@@ -1,7 +1,7 @@
 //! Random-event teleport recovery test (docs/RECOVERY.md). LOCAL ENGINE ONLY: it uses `::tele`, a staff cheat that a
 //! production=false world grants every login. Never point it at world-0: no cheats for the army.
-//! For each spot in routes.json `_recovery`: teleport there, then let the army planner (Duelist, guards off: to_tower →
-//! tower_to_duel_lobby) bring the bot back. Pass = it stands in the Wizards' Tower ladder room or has started a job
+//! For each spot in routes.json `_recovery`: teleport there, then let the army planner (Duelist: to_tower → its farm pen)
+//! bring the bot back. Pass = it stands in the Wizards' Tower ladder room or has started a job
 //! route, within the time limit.
 //!   cargo run --release --bin rectest -- --port 53594 --web-port 18888 [--only m18,f3] [--limit-secs 1500]
 use anyhow::{Context, Result};
@@ -63,7 +63,7 @@ async fn main() -> Result<()> {
     let mut ss = Session::new(stream, enc, dec);
     let mut w = World::default();
     let mut exec = Exec::new(routes, appr);
-    let member = Member { name: user.clone(), job: Job::Duelist, stage: army::stage::DONE, retired: false, site: None, doric: false };
+    let member = Member { name: user.clone(), job: Job::Duelist, stage: army::stage::DONE, retired: false, site: None };
     let mut ev = swarm::events::EventCtl::default();
     let mut rbuf = vec![0u8; 32768];
     let mut results = vec![];
@@ -131,13 +131,13 @@ async fn main() -> Result<()> {
                         // death: respawned in Lumbridge after being far away (wolves on White Wolf Mountain, …)
                         if w.dist(3222, 3218) > 60 { far_from_spawn = true; } else if far_from_spawn && w.dist(3222, 3218) <= 4 { died += 1; far_from_spawn = false; println!("   {}: died (respawn)", s.name); }
                         let label = exec.label();
-                        let home = w.dist(3105, 3162) <= 3 && w.pos().is_some_and(|p| p.2 == 0) || label == "walk tower_to_duel_lobby" || swarm::duel::in_duel_area(&w); // (after a death: spawn → lobby)
+                        let home = w.dist(3105, 3162) <= 3 && w.pos().is_some_and(|p| p.2 == 0) || swarm::farm::in_pen(&w); // (fighters: their farm pen)
                         let secs = t0.elapsed().as_secs();
                         if home {
                             results.push(format!("ok   {} in {secs} s{}", s.name, if died > 0 { format!(" (died {died}x on the way)") } else { String::new() })); println!("{}", results.last().unwrap());
                             cur = None; next += 1; exec.set(vec![]);
                         } else if t0.elapsed() > Duration::from_secs(limit) {
-                            results.push(format!("FAIL {}: not back after {secs} s at {:?} (exec {label}; recovery {:?})", s.name, w.pos(), swarm::recovery::plan(&user, Job::Duelist, &w).map(|r| r.err())));
+                            results.push(format!("FAIL {}: not back after {secs} s at {:?} (exec {label}; recovery {:?})", s.name, w.pos(), swarm::recovery::plan(&user, Job::Duelist, &w, &Default::default()).map(|r| r.err())));
                             println!("{}", results.last().unwrap()); cur = None; next += 1; exec.set(vec![]);
                         } else {
                             if let Status::Failed(why) = exec.tick(&w, &mut ss.out) { println!("   {}: fail {why}", s.name); }

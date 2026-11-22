@@ -13,9 +13,10 @@ our **own** minikube cluster, profile **`rsarmy`**, kube context **`rsarmy`**. D
 - The **default `minikube` profile/context belongs to the user's MTG site.** Never start, stop,
   delete, or deploy to it. Always pass `-p rsarmy` to minikube and `--context rsarmy` to kubectl.
   Never run bare `minikube delete`, `minikube stop`, or `minikube profile <x>`.
-- `minikube start -p rsarmy` switches kubectl's current-context. Afterwards, switch back with
-  `kubectl config use-context minikube` so the user's MTG workflow isn't disturbed. Our scripts
-  must always use an explicit `--context`.
+- **The default kube context is `rsarmy`** (user, 2026-11-21), so a bare `kubectl` or a kubectl plugin reaches our
+  cluster, never MTG. Starting MTG (`minikube start`) flips it back to `minikube`, so the default can't be trusted:
+  our scripts, tools and plugins still always pass an explicit `--context rsarmy`, and the guard hook still requires
+  it. If `current-context` reads `minikube`, `kubectl config use-context rsarmy` is allowed.
 - Local `npm start` / `cargo run` are fine for quick dev iteration, but "done" means it runs in the cluster.
 
 ## Read these first
@@ -119,19 +120,20 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `engine-local-boot` | run Engine-TS locally for fast iteration |
 | `engine-change` | edit server/{engine,content,webclient} on `rsarmy` branches, update `pins.lock`, ship |
 | `mbp-access-test` | prove MBP reachability over Tailscale before choosing exposure |
-| `checkpoint` | close out work: verify, roadmap, ADR, TUI card, MTG check, commit |
+| `checkpoint` | close out work: verify, roadmap, ADR, MTG check, commit |
 | `make-skill` | create or update skills to repo conventions; validate with `scripts/check-skills.sh` |
-| `rc-army` | run / monitor / tune / debug the runecrafting bot army (`scripts/rcarmy.sh`, TUI `r` view, failure catalog) |
+| `rc-army` | run / monitor / tune / debug the bot army: the swarm pods (`scripts/swarm.sh`: deploys without logouts, ctl/state/logs), the RC group, failure catalog |
 | `fleet` | run / grow / debug the curriculum fleet inside rcarmy: Quartermaster desk, gatherers, Doric questers, wide interim jobs |
 | `webwalk` | go anywhere: regenerate the map data, render/inspect a trip and its ETA, test one on the local world, use `Action::Travel`, debug TRAVEL lines |
+| `quest` | add / fix / ship quests in the generic quester; quest STUCK reports (`bots/tools/quest-stuck.py`); quest failure catalog |
+| `triage` | what's broken across every job: `bots/tools/triage.py` (ranked incident clusters + debug briefs), the fix ledger `bots/tools/fixes.py` (ship, then verify live), and the `watchdog` / `debug` / `quester` agents (`.claude/agents/`), never forks |
 | `tick-perfect` | minimize the server ticks of any bot interaction: engine tick order, delays, dropped ops, login order, frame-counted timing, TT traces + RATE lines |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl
 and docker commands that could reach the MTG profile. Add the explicit target; don't work around the hook. Tests:
 `python3 .claude/hooks/test_guard_cluster.py`. Update them together with the hook.
 
-## Status TUI (show the user what you built)
-The user may have `scripts/tui` open next to this session (see `overseer/tui/README.md`). When you
-finish something worth seeing (a benchmark, a new pod, or a working bot), post it there:
-`scripts/show card <slug> <<'EOF' … EOF` (markdown, with ```` ```bar ````/```` ```spark ```` charts) and
-`scripts/show say "msg" ok`. Keep cards factual: real numbers only.
+## No status TUI
+The status TUI (`overseer/tui`, `scripts/show`) was dropped by the user (2026-11-19) and deleted as dead code (2026-11-21). Show results in the reply, with real
+numbers. The live views are the spectate dashboard (`http://mvb-desktop:8899/`), `kubectl --context rsarmy -n rsarmy
+get bots`, and `bots/tools/triage.py`.

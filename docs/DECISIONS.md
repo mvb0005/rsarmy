@@ -555,3 +555,273 @@ ticks (40 min). First adjustment if they queue: buy the best tier in stock that 
   Found by logging both sides of a window open 6 s. Fix: the Buyer's desk runs its own trade to the end, a ware in the
   offer counts as held, and the Buyer plans nothing for 3 s after a window. The next 4 handouts took 6–19 ticks each.
   Lesson: **any desk owner whose job state is derived from its inventory must count `trade_mine`.**
+- **The army froze for 15 min (2026-11-19 16:33).** `deliver_plan` read `Shared` while holding `BOOK` (added in
+  de42d13 for the unsafe-path skip). The 1 Hz status writer holds `Shared` and calls `supply::status`, which locks
+  `BOOK`. That's an ABBA deadlock: all 4 tokio workers parked, CPU 0, `rcarmy.json` stale. Fixed in 91f9208 (read
+  `Shared` first), found by the `debug` agent. The lock-order comment at `BOOK` was already right; the code broke it.
+
+## 2026-11-19: Debuggability first: one status record, one triage, ship then verify
+
+**Context.** About 25 jobs report failures in their own ways: quest STUCK lines, desk RATE lines, FAIL lines,
+watchdog lines, HELP holds, per-module JSON. Debugging meant reading code and logs by hand. Validation inside each
+agent (90–170 calls per fix, often forked from a large parent) used 2.1 G of 4.7 G tokens in two days. The user asked
+for a unified job system, a unified watchdog, automated targeted triage, a debugger for all tasks, and a better
+spectator, before going further.
+
+**Decision.** Unify the *reporting* interface first, and leave the planners (`army::plan`, `fleet::plan`, courier,
+mule, `quest::role`, supply) alone until the common record shows where they really differ.
+- **One status record per bot, every job:** `rcarmy.json` `roster`, with job, site, task, state, `for_s`, hp,
+  main_if, pos, fails, last_error and last msgs (`Live`, filled where every session already updates its status).
+- **One triage:** `bots/tools/triage.py` classifies every metrics event, plus stalls from the roster, into
+  severity-weighted classes. It groups them by job × class × place, clusters groups that share bots (one root, many
+  symptoms), ranks by severity × distinct bots, and writes debug briefs with the bot's last events and live record.
+  It suppresses paused bots and reload windows.
+- **Ship, then verify:** agents ship on unit tests and record the expectation in `bots/tools/fixes.py` (scopes
+  quest/job/bot). The verdicts are NOT-LIVE, REGRESSED, CONFIRMED, PENDING and STALE.
+- **Agents:** `watchdog` (haiku, read-only) → `debug` (sonnet, one brief: fix, instrument or hand off) → `quester`
+  (opus). The orchestrating session runs the loop; no forks. Skill: `triage`.
+- **Spectator:** the feed carries the record and the clusters; the page gets a "triage 4" view, an incident panel,
+  badges and the live record.
+
+**First live run (same day).** The watchdog pass cost about 52k tokens. Three debuggers cost about 70–85k each:
+- the Steels' "Wizards' Tower basement" was really Waterfall's chalice room, a closed pocket (fixed);
+- Waterfall MakeRoom banked Golrie's key (fixed);
+- fisher deaths are unpicked triffid events (instrumented).
+
+All three reloads were then REFUSED (preflight /crc timeouts), yet counted as shipped. Hence `rcarmy.sh reload` now
+exits 2 or 3 and the ledger has NOT-LIVE. The army also froze for 15 min (every session parked): an ABBA deadlock in supply.rs
+(`BOOK` then `Shared`), fixed in 91f9208 (see the Supplies ADR).
+
+**Reverse.** Low cost: the tools and agents are additive, and the roster record is extra JSON.
+
+## 2026-11-19: Bots are Kubernetes resources
+**Context.** The bot army was a host process outside the cluster (against CLAUDE.md's "done = runs in the cluster"),
+with its roster and control in JSON files, and every change shipped to all ~490 bots at once by hot reload. The user
+wants releases through Kubernetes, each routine in its own pod, and asked whether the bots could be Kubernetes resources.
+**Decision.** Use a `Bot` custom resource (rsarmy.dev/v1) per account: the spec is the desired state (job, group,
+paused, site), and the status is a throttled summary. Group processes (`rc`, `fleet`, `steels`, `supply`) act as
+controllers over their label. Not pod-per-bot: that's ~490 pods against the kubelet's 110 per node, for one TCP
+socket each. Live data (positions, desks, trades) stays out of the API server. `status.owner` gives one owner per
+bot. Bot objects come from an import tool, not kustomize. The kube client is pinned to context `rsarmy`; the current
+context is the MTG cluster. Phases and the group links: docs/BOTS.md.
+**Reverse.** Moderate: the host process still runs from the roster file without `--kube`.
+
+## 2026-11-19: Deploys without logouts: a keeper sidecar holds the sockets
+**Context.** In the pod, every deploy was a rollout: ~490 relogs at ~40/min (12 min offline), so fixes waited for a
+release train. A TCP connection can't move between pods (the old pod's network namespace goes with it).
+**Decision (the user's idea).** Containers in one pod share a network namespace, and a pod's container image is
+mutable in place: the kubelet restarts only that container. So a tiny `keeper` native sidecar holds the sockets while
+only `rcarmy` is replaced.
+- On SIGTERM, rcarmy reads its own pod. A deletionTimestamp means log out. Otherwise it snapshots each session, as the
+  hot reload does, and passes the sockets to the keeper (SCM_RIGHTS over a seqpacket socket on an emptyDir).
+- The new container takes them and resumes.
+- The StatefulSet is `OnDelete`, and `swarm.sh deploy` patches the pod.
+
+Verified with three test bots: the handover, the resume, and that they kept chopping; a pod deletion is a clean logout.
+**Gotchas.**
+- An apply that also changes `updateStrategy` is rejected while `rollingUpdate` is set. Patch the strategy first.
+- An apply with `replicas: 0` scaled the army down and deleted the running pod. Replicas are no longer in the manifest.
+- A test army enlisted live accounts (Woodcutters don't count as runners); the login server refused them. That's an
+  argument for per-group namespaces and credentials.
+
+**Live result.**
+- The first live deploy handed all 486 over, but the server logged every one out. The feed sidecar, as PID 1, ignored
+  SIGTERM and held the restart for its whole 60 s grace, so the silent gap was 76 s. The engine's TIMEOUT_NO_RESPONSE
+  is 100 ticks, about 71 s at today's tick rate.
+- Fixed: the feed exits on SIGTERM, and deploy restarts rcarmy alone, then the feed.
+- Second live deploy (704a11d): 473 sessions handed over in 3.1 s, all resumed, a silent gap of 4 s, and 0 LOGOUTs.
+  World players went from 464 to 486 while the earlier relog finished.
+
+**Reverse.** Keep `rcarmy` without RSARMY_KEEPER: SIGTERM then logs everyone out, as before.
+
+## 2026-11-19: Web walking as a service pod
+**Context.** Each army pod rendered its own trips. The cache sat in the container's filesystem, so every deploy
+emptied it, and each pod learned separately. Map or renderer updates needed every army redeployed. The spectate map
+only got `swarm`'s trips. The user's reasons for extracting it: easy updates, a shared cache, and spectate.
+Measured first: walking cost about 2 ms/s of CPU per pod, and big searches already ran off the session tasks, so CPU
+was not a reason.
+**Decision.** `webwalkd` (StatefulSet `webwalk`, port 7070) owns rendering, the cache on its own volume, the ETA
+history, and the live trips, which it merges and posts to spectate-web.
+- The armies keep a read-only graph to execute steps with (`can_travel`, caps), and look trips up through a memo plus
+  worker threads (`webwalk/remote.rs`): a think never waits.
+- Unreachable means they render locally for 30 s, so a walker rollout never stops a bot.
+- They're switched on by the control file's "webwalk" key, not an env var, so it was a zero-logout change.
+
+Result: the pod uses 58 MiB; the cache was seeded from the host (9,364 current renders kept, 7,894 stale dropped);
+the first minute served 53 hits and 354 joins against 8 renders; the spectate map shows 36 trips, 21 of them rc bots.
+**Reverse.** Set "webwalk" to "" in the control files: the armies render locally again.
+
+## 2026-11-20: Woodcutters fletch; the shaft crew moves up one-for-one; woodcutters in their own pod
+**Context.** The user wanted woodcutters to make arrow shafts with their logs, dropping down to the log tier their
+Fletching needs. In rev 274's content (cut_logs.dbrow) only normal logs make shafts (15 a log); oak and willow make
+bows only (shortbow 20/35, longbow 25/40). The normal-tree sites feed about 44 bots of 106 woodcutters. The only knife
+near the sites is one ground spawn upstairs in Varrock (~50 s respawn).
+**Decision (user's choices).**
+- A full load is fletched before it would be dropped (`Action::Fletch`: knife on logs, Make X, the count, then silence:
+  any client op closes the modal and clears the weak queue that runs the batch). Shafts stack and are kept (banked at
+  3000); bows are dropped.
+- The 44 on normal trees are the shaft crew. Woodcutting level no longer promotes a woodcutter; `fletch_swaps` does:
+  a bot with the next tier's Fletching (20 oak, 35 willow) and Woodcutting trades sites with the bot up there with the
+  least Fletching below it. Loads never change, and once nobody lower is left the normal trees keep making shafts.
+- One Cutler (`Job::Cutler`, control `fleet.cutlers`) stands on the spawn and hands knives out at `knife_out`, the first
+  upstairs desk (`DeskSpec.level`). At most its stock in woodcutters set out at once (claims).
+- The woodcutters run in pod `swarm-wood` (group `wood`, `fleet.mode`). They relogged once at the split.
+**Surprises.** desk::near only served level 0; a Cutler saved as a siteless Woodcutter was dealt a fishing site on the
+first reload (now saved at site "cutler" and restored by think); World.chat stays set after a make-menu pick, so the
+step compares `chat_seq` to see a fresh menu.
+**Reverse.** `fleet.cutlers: 0` stops knives (bots drop logs as before); `scripts/swarm.sh` has no unsplit: relabel the
+wood Bots to fleet, delete swarm-wood, set swarm's fleet.mode to "all".
+
+## 2026-11-20: A displaced bank-desk owner releases the desk
+**Context.** Runelord fell from ~145k to 5k xp/h for about an hour. Gwen Scoria claimed the miners' desk at Edgeville
+at 18:03:55; a genie event at 18:04:09 left her 14 tiles off the bank. The desk owner never plans (rcarmy.rs
+`rescuing`), and it releases the desk only with no partner current, so she held it for good: no ferry took notes, the
+Edgeville courier kept 2.6k (over COURIER_LOW), and Wren Chert, the Varrock courier, collected 120k notes without leaving.
+**Decision.** An owner off the bank (> 6 tiles or not on the surface) and out of a trade gives the desk and its partner
+up. The status JSON now has `pipeline` (bank owner, couriers, queues): the stuck role was invisible before.
+
+## 2026-11-20: Woodcutters claim trees from a catalog, not sites
+**Context.** Woodcutters walked their site's tree list in order, onto stumps and trees others were chopping (the user:
+"they mostly wander aimlessly"). Draynor Manor's dead forest walls most of its trees in, so its sites were sized for
+25 bots on ~11 cuttable trees. The user: "each bot should call a tree so others don't go for it", "shareable for most
+gathering skills", and "find some cuttable, safe trees and assign the bot to them. Sites are less important."
+**Decision.** `swarm::claims` (any job's resource claims; Woodcutters, Diggers, Gatherers and Smiths use it) and three
+tree tiers generated by web walking: every tree with a walkable side reachable from the spawn at risk ≤ 120 (4996
+normal, 212 oak, 76 willow, against 163 trees in 14 sites). A bot claims the nearest free tree, keeps it while it
+stands, and web-walks to it when far. The tier keeps the level gate, per-tree capacity and fletching tier.
+**Result.** Per bot, over 2 minutes: normal 7.0k xp/h (was 0.5-3k), oak 11.3k (4-6k), willow 14.1k (2-8k); none at 0.
+**Reverse.** Restore the old tree_sites in gen-fleet-sites.py and regenerate; claims can stay.
+
+## 2026-11-21: 100k bots on one server: studied, not pursued
+**Context.** The user asked what a single server for 100k bots would take. A 3-minute CPU profile of world-0 (484
+players) put the cost at ~290 µs of one core per player per tick: ~40 ms of the 139 ms median tick in per-message socket
+writes, ~26 ms in server pathfinding, ~15–20 ms in per-observer rescans, ~55 ms in game logic.
+**Decision (user).** Written up in `docs/SCALE-100K.md`, not implemented. 100k needs a parallel Rust engine with
+in-process bot agents, token logins and content scaled for density; Engine-TS can't get there (one thread, 2,047-player
+protocol cap).
+**Reverse.** Not a reversal of anything; the TS fixes listed there (write batching, accept bot paths, incremental scans)
+remain open on their own merits.
+
+## 2026-11-21: The bot toolkit: planned tools instead of bespoke roles
+**Context.** The user: "everything seems kind of bespoke … build a suite of tools that our agents can use to build
+hardened bot networks … systems like our web walker, with many actions planned out." In the swarm, only web walking
+and `desk.rs` are tools. Getting an item is hand-written about 9 times (fares, tools, knives, bars, coins, runes, food,
+the Buyer), and gather and trade loops are copied per job. `exec::Action` and `quest::Do` overlap.
+**Decision.** `docs/TOOLKIT.md` has four layers: generated item knowledge, a goal planner (`swarm::errand`: Have,
+Deliver, Level, At → a Plan with per-step ticks and success deltas), one runner with one fallback ladder and `STEP`
+predicted-vs-actual lines, and roles as data. Every tool must meet the web walker's seven properties before roles
+depend on it. It ships in six slices, and each deletes the code it replaces (one system, not parallel ones). Slice 1 is `Gather` for the
+fleet's Woodcutter, Digger and Fisher.
+**Reverse.** Design only so far. Drop the doc and keep extending roles by hand.
+
+## 2026-11-21: Toolkit slice 1 shipped: one gather loop, typed exec failures, measured yields
+**Context.** `docs/TOOLKIT.md` slice 1. The user: "don't worry too much about backwards compatibility."
+**Decision.**
+- `task::gather` (step + on_fail / on_refused / on_done) replaces fleet.rs's gather_op, failed_loc, resource_loc, the
+  Woodcutter/Digger/Fisher tail, and the home-rock bookkeeping in think. Gatherers and Smiths use it too.
+- Fleet-wide unreachable marks moved into `claims.rs`.
+- `exec::Status::Failed` carries `Fail { why, kind, action }`; `why` is byte-identical, so triage.py still clusters.
+- `YIELD` lines per source per minute, and `bots/tools/xph.py` for xp/h by job and site.
+- The RC miners stay on army.rs's mine_plan, and the fetch legs (fares, retool, knives, pickaxes) stay in the arm: slices 2 and 4.
+
+**Two bugs the shared loop fixed for every gather job:**
+- *Fishers lost their spot.* Rimmington's spot teleports every 280–530 ticks over 8 tiles (content
+  `fishing_movement_rimmington_enum`). From the centre, the south tiles are 23 tiles away, out of view. At 15:35 all
+  91 fishers stood still, 0 of 91 gaining xp in 30 s, waiting out op_npc's 600 s timeout. This was the old triage
+  cluster "op1 npc 325: timed out (visible npcs N)".
+  - Fix: gen-fleet-sites.py exports each site's `spots`. The Spot source walks to the nearest unseen tile, and a load
+    ends when the spot leaves view.
+  - Afterwards: 92 of 93 gaining, and 69 follow trips to 2996,3159 in 6 min.
+- *Cutters upstairs.* Four Varrock woodcutters stood upstairs by the knife desk, clicking the trees below, with
+  1,300+ timeouts each. Any bot off level 0 now travels down first.
+
+**Result, live (xph.py, median per bot):**
+
+| job | bots | before, 150 s | after, 300 s | zero-xp bots |
+|---|---|---|---|---|
+| Woodcutter | 103 | 9,682 | 9,286 | 4 → 0 |
+| Digger | 45 | 7,531 | 7,129 | 1 → 0 |
+| Fisher | 91 | 11,236 | 9,106 | 1 → 0 |
+
+The fishers' "before" window happened to have the spot in view. Their after-window includes a spot move, which the
+old code would have spent at 0. Woodcutter and Digger medians are within window noise: iron bank trips swing 150 s
+windows by 2–5k.
+
+Not measured: tick time. The YIELD fish counts undercount, because a fish-desk hand-off replaces the op before its
+Done, so roughly 1 load per minute is recorded against ~29 desk trades.
+
+**Reverse.** Revert the branch merge. Fail derefs to the old text.
+
+## 2026-11-21: Toolkit design: planner before the step contract, every role as data, the Crafter last
+**Context.** The user asked for every toolkit phase to be designed before more is built (`docs/TOOLKIT.md`,
+`docs/toolkit/01-08`). This supersedes the 6-slice list in the ADR "The bot toolkit" earlier today.
+**Decisions (user).**
+1. **Order:** knowledge (2) → item planner (3) → step contract (4) → trade (5) → recipes (6) → supervisor + jobs (7),
+   with quests (8) after slice 3. The recommendation had been the step contract first, because the fish YIELD
+   undercount shows the executor's Done can be stolen. The design covers that gap:
+   - the planner runs on static content-derived costs, tagged per step;
+   - it judges progress from World checks, not exec outcomes;
+   - it logs ERRAND predicted-vs-actual lines;
+   - slice 4 switches it to measured costs after `errand diff`.
+2. **`jobs.json` holds everything,** the Crafter, Mule and Cutler included. Slice 7 defines a closed rule language:
+   ordered rules over fixed predicates and verbs, `else` required, and tick-exact moves only through a fixed set
+   of frame hooks (`on_receive`/`on_window`/`on_frame`). The three unique roles are transcribed in the doc as its
+   acceptance cases.
+3. **The Crafter moves to desk.rs last,** in its own deploy, kept only if RATE ≤ 8.2 ticks over 30 min.
+
+**Reverse.** Docs only. Re-order by editing `TOOLKIT.md`/`ROADMAP.md`, and append an ADR.
+
+## 2026-11-21: The default kube context is rsarmy
+**Context.** The user: "We can set the default context to rsarmy". Kubernetes-native tooling (kubectl plugins, the
+`kubectl wait/describe` workflows in the toolkit's control plane) inherits the current context, and the old default
+`minikube` is the MTG site.
+**Decision.** `kubectl config use-context rsarmy`, and the guard hook now allows `use-context rsarmy` as well as
+`minikube`. Every script, tool and plugin still passes `--context rsarmy`, and the hook still requires it, because
+starting MTG (`minikube start`) makes `minikube` current again. CLAUDE.md, K8S.md and the checkpoint, deploy,
+recreate and status skills now say `rsarmy` is the expected current context.
+**Reverse.** `kubectl config use-context minikube`, and revert the hook line and these docs.
+
+## 2026-11-21: The toolkit's control plane is Kubernetes resources
+**Context.** The user: "agents are really good at dev-ops and know commands very well, we should try to convert these
+problems into well established and solved problems." The `Bot` CRD and its controllers already exist (490 Bots,
+status throttled to ≤ 1 per 30 s per bot), and the default context is now `rsarmy`.
+**Decision.** `docs/toolkit/control-plane.md`:
+- Coarse state becomes Kubernetes resources:
+  - Bot conditions (`Ready`/`Progressing`/`Stuck`/`Degraded`) and Events with series aggregation;
+  - `Role` CRs, which carry slice 7's rule language, CEL-validated, and replace `jobs.json`;
+  - `RoleSet`s with the scale subresource and autoscale targets, which replace the control file's staffing keys;
+  - `Site`s as nodes (taints, cordon, drain);
+  - Leases for the ~15 singleton roles;
+  - a scheduler-shaped, leader-elected staffing controller;
+  - one `kubectl rsarmy` plugin pinned to the cluster.
+- Ticks, claims, trades and planner runs stay in process.
+- Write budget: < 25 API writes/s at full roster, measured, with the world tick unchanged.
+
+The pieces land in slices 3 (conditions, events, plugin), 4, 5 (Leases) and 7 (Roles, RoleSets, Sites, scheduler).
+**Reverse.** Docs only so far. Each CRD is additive and can be ignored behind a flag until its slice deletes the
+Rust path.
+
+## 2026-11-21: Dead code killed (user: "we need to focus on killing dead code")
+**Context.** Before the toolkit rewrite, the user asked to delete dead code. Rule (memory `kill-dead-code`): prove it
+dead (no callers, no live use: Bot jobs, control modes, 24 h of logs across the 3 pods), and delete one feature per
+commit. Every deletion was user-approved.
+**Removed** (about 6,100 lines; all three pods deployed with 0 logouts; the Crafter and combat xp/h are unchanged):
+- unreferenced items found by `bots/tools/deadcode.py` (new);
+- Duel Arena dueling, the Falador guard pack, and body talisman logistics;
+- the RC Ferry, haulers, and the runners' deliver-to-the-crafter loop;
+- the fleet Doric pipeline (Gatherers, Questers, kits, the `doric` flag);
+- the status TUI (`overseer/tui`, `scripts/show`);
+- the fleet Hauler;
+- 6 dead routes;
+- 64 merged worktrees, 8 abandoned ones, and ~150 merged branches.
+
+**Kept, though it looked dormant:**
+- Rescue/Return (the Crafter's talisman safety net: `PANIC: Return desk` lines in 24 h);
+- Runner as the RC entry job (Rune Mysteries onboarding);
+- the Quartermaster's note intake (couriers ship iron to her);
+- the old route graph (224 route links on `swarm-rc` in 24 h).
+
+**Surprise.** `load_roster` parsed the whole file or fell back to an empty roster. Deleting any `Job` variant would
+have wiped a pod's roster on its next start. `army::parse_roster` now parses entry by entry and re-maps deleted jobs.
+It was checked against all three live rosters (518/518/517 entries, 1 re-mapped).
+**Reverse.** git history. Each feature is its own commit.

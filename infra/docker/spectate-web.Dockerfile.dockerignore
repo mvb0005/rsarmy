@@ -5,3 +5,7 @@
 !overseer/web/public/map.html
 !server/webclient/out/mapview.js
 !server/engine/data/pack/mapview/worldmap.jag
+!overseer/web/public/pane.html
+!server/webclient/out/client.js
+!server/webclient/out/ondemandworker.js
+!server/webclient/out/tinymidipcm.wasm

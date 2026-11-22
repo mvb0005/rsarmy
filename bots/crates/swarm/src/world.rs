@@ -64,6 +64,10 @@ pub struct World {
     /// bumped on every P_COUNTDIALOG ("Enter amount"): the answer goes back as RESUME_P_COUNTDIALOG
     #[serde(default)]
     pub count_dialog_seq: u64,
+    /// bumped on every IF_OPENCHAT: `chat` stays set until the caller clears it (the server sends no close after a
+    /// make-menu pick), so a step that waits for a menu to open again compares this instead (exec.rs Fletch)
+    #[serde(default)]
+    pub chat_seq: u64,
     /// server ticks seen (one PLAYER_INFO per tick): our own clock for tick-exact timing
     #[serde(default)]
     pub frames: u64,
@@ -86,6 +90,13 @@ pub struct World {
     /// "Traiborn hands you a key"). His count lives in a varp we don't see, and this build's journal has the
     /// "needs N more" line commented out, so quest::demon counts the messages (a relog starts from 0: the full 25)
     pub traiborn_given: u32,
+    /// Dwarf Cannon: railings found fixed, in quest::mcannon's fixed order ("You replace the railing with no problems." or
+    /// "You have already fixed this railing.", one each; a cut hand fixes none). The fixed set is %mcannonmulti, a varp we
+    /// don't see. A relog starting from 0 self-heals: the fixed ones answer "already fixed" and count again
+    pub mcannon_rails: u32,
+    /// Dwarf Cannon: cannon parts found fixed, the same way ("After some tinkering you manage to fix it." or "You've
+    /// already fixed this part of the cannon.")
+    pub mcannon_parts: u32,
     pub logged_out: bool,
     /// overhead npc text since the last drain: (nid, npc type, text)
     pub npc_said: Vec<(u16, u16, String)>,
@@ -149,6 +160,8 @@ impl World {
                 if self.recent.len() > 64 { self.recent.pop_front(); }
                 if m == "You give Traiborn a set of bones." { self.traiborn_given += 1; }
                 if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
+                if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
+                if m == "After some tinkering you manage to fix it." || m == "You've already fixed this part of the cannon." { self.mcannon_parts += 1; }
                 if m.contains("You have been poisoned") { self.poisoned_at = Some(std::time::Instant::now()); }
                 if m.contains("poison has worn off") || m.contains("dead") { self.poisoned_at = None; }
                 self.messages.push(m);
@@ -163,7 +176,7 @@ impl World {
             prot::server::IF_SETCOLOUR => { let mut b = b(); let com = b.g2(); let c = b.g2(); self.if_colours.insert(com, c); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
             prot::server::P_COUNTDIALOG => { self.count_dialog_seq += 1; }
-            prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); }
+            prot::server::IF_OPENCHAT => { self.chat = Some(b().g2()); self.chat_seq += 1; }
             prot::server::IF_OPENMAIN => { self.main_if = Some(b().g2()); self.side_if = None; }
             prot::server::IF_OPENMAIN_SIDE => { let mut b = b(); self.main_if = Some(b.g2()); self.side_if = Some(b.g2()); if self.main_if == Some(ids::IF_BANK) { self.bank_seen = true; } }
             prot::server::IF_CLOSE => { self.chat = None; self.main_if = None; self.side_if = None; }
