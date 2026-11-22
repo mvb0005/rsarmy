@@ -97,8 +97,9 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
     Manor's dead forest walls in trees (wc_draynor_manor 11/30, wc_draynor_manor_2 17/30 from its arrival side).
 
 - Poison food (2026-11-22): poison kills (no 1-hp floor), so every Woodcutter/Digger/Fisher keeps `GATHER_FOOD` = 2 food
-  (`KEEP`), taken once from the shrimps the cooks drop in the Rimmington room (`fleet::food_trip`, ≤24 trips at once,
-  the fish desk's fishers free). `state` → `fleet.gather_food` (`fed` / `online`, `trips`). The poison itself is tracked
+  (`KEEP`), taken from the shrimps the cooks drop in the Rimmington room (`fleet::food_trip`; each bot claims its own
+  pile). Trips from the trees are OFF (`FOOD_TRIPS_MAX` 0, 193113f): the room was bare at every arrival ("food: none to
+  take at the cooks (0 shrimp tiles seen, 1 objs …)"), so only bots already beside the cooks take food. Fix the supply first. `state` → `fleet.gather_food` (`fed` / `online`, `trips`). The poison itself is tracked
   from its hits (`world::Poison`: any severity, the first hit's damage gives it). Smiths and the western hub carry none.
 
 ## Fletching and the wood pod (2026-11-20)
