@@ -19,6 +19,27 @@
 //!
 //! Registered as "auto:<id>" (quest::quest resolves it), so `questbot --quest auto:cook` runs the compiled graph next
 //! to the hand spec "cook" without touching it.
+//!
+//! Status (2026-11-21, handoff): not production-ready; nothing in `quest::role::ORDER` is an `auto:` quest. Local batch
+//! runs (`bots/tools/auto-batch.py`, teleport mode, Steel stats; table in `docs/quest-auto-coverage.md`, 2026-11-19,
+//! before the qg/to/requires graph fields) completed only quests that already have hand specs (cook 315 s,
+//! romeojuliet 711 s on foot) and 0 of the 44 quests without one. What's missing, by batch blocker:
+//! - dead stages (15 quests): a stage with no transition out. Stage 0 of upass and elemental_workshop has 0 transitions
+//!   (progress isn't one plain varp: bit-packed or several varps); legends/death stage 0 and arthur 1,2,4 likewise;
+//!   mid-quest dead stages (blackarmgang 1, crest 4, hazeelcult 4, ikov 2, itexam 2, itwatchtower 2, scorpcatcher 3,
+//!   tree 4) are progress set by a path the walker doesn't follow (timers, logout/login triggers, other varps).
+//! - dialogue (dragon, grail, murder, tbwt, troll): the path's p_choice text isn't on screen (conditional options,
+//!   multi-page menus, an option chosen earlier in the same chat); the runner needs to re-plan per menu, not per path.
+//! - targets (arena, biohazard, desertrescue, fluffs, priestperil, itgronigen, zanaris): npc op / use-on-npc time out
+//!   with the npc not visible: script-spawned npcs, instanced or wrong-floor spawns; the graph has no position for them.
+//! - item sources (druidspirit silver_sickle, hero lava_eel, eadgar thistle potion, totem tribal_totem): multi-step
+//!   crafts the source index doesn't chain (more than two levels, or skill steps).
+//! - `requires` overmatches: any other quest's varp the quest's handlers read counts (elena lists biohazard), so it's a
+//!   hint, not a prerequisite list.
+//! - never run on foot in a batch, and never run under quest::role's failure budget / MAX_STAGE.
+//! Next useful step: pick the 2–3 quests not in ORDER that got furthest (viking 2/2 stuck on its last talk, crest 4/4
+//! and hazeelcult 4/4 at a dead last stage), fix those blockers, re-run `auto-batch.py` for them, and only then add `auto:<id>` to ORDER.
+//! Alternatively use the graph as a draft generator for hand specs (ids, tiles, choices) rather than as the runtime.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
