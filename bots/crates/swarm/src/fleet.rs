@@ -2018,7 +2018,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the owner cook serves it between fish trades
     let food = cook_food_desk();
     let food_owner = m.job == Job::Cook && cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name);
-    let food_role = food_want(m.job) > 0 && crate::courier::food_errand(name) && !fish_desk && w.region() == Region::Surface && w.dist(food.at.0, food.at.1) <= food.radius
+    let food_role = food_want(m.job) > 0 && crate::courier::food_errand(name) && (!fish_desk || crate::desk::current(sh, &food).as_deref() == Some(name)) && w.region() == Region::Surface && w.dist(food.at.0, food.at.1) <= food.radius
         && (in_trade(w) || (food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) < food_want(m.job) && w.free_slots() > 0))
         && FOOD_SKIP.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t);
     if food_role {
