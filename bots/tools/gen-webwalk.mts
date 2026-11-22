@@ -388,6 +388,17 @@ const DOOR_RULES: Record<string, DoorRule> = {
     // plague jacket and trousers worn; leaving (x 2595 → 2594) is free. Exit only (Wyn Steel trapped in the pen,
     // "no path … 184 tiles searched", 2026-11-21).
     _sheepherder_gate: (a, b, d) => !onAxis(a, d),
+    // Witch's House (quest_ball.rs2). The house and its garden are pockets behind quest doors; these are their exits.
+    // - the front door (2901,3473, west wall): from the door tile (inside, check_axis = $leaving) it always opens via
+    //   @open_witch_house_door(true); in needs the door key and %ballquest in [started, complete). Exit only.
+    witchhousedoor: (a, b, d) => onAxis(a, d),
+    // - the back door (2901,3465, north wall of the garden's back-door lane): op1 refuses while %ballquest <
+    //   ball_unlocked_mousedoor, both ways. ballquest isn't transmitted, so a varp req would never hold for a bot; but a
+    //   bot in the garden got there through this door (or the shed, later in the quest), so %ballquest is past the mouse
+    //   door, and the witch's catch that resets it also teleports the player out (witch.rs2 p_teleport 0_45_54_49_0).
+    //   Garden (on axis, z 3465) → porch only. Without it the garden was a sealed pocket: Mae Steel sat in its upper
+    //   lane (2920,3466) on other quests, "no path … (100 tiles searched)" ×1326, 2026-11-21.
+    witchbackdoor: (a, b, d) => onAxis(a, d),
     // Varrock east gate (3264,3405/6, area_varrock/scripts/east_gate.rs2): the only refusal is map_members = ^false, both
     // ways. Leaving Varrock (3263 → 3264) while %biohazard is in [given_distillator, found_secret) a guard searches you
     // first and takes ethenea / liquid honey / sulphuric broline, then lets you pass: a Biohazard quester carrying the
@@ -582,7 +593,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 9; // 9: doors.json [10] = the open variant [id, x, z] (renders close a door behind them when its open variant walls off the way on)
+const GEN_VERSION = 10; // 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
 // was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)

@@ -111,3 +111,20 @@ fn mourner_hq_closes_the_door_behind_it() {
     let r = s.render(g, (0, 2551, 3322), &Goal::near(1, 2545, 3325, 1), &caps, &Avoid::default()).unwrap_or_else(|e| panic!("up: {e}"));
     assert!(r.steps.iter().any(|s| matches!(s, Step::Door { id: 1530, .. })), "up: through door 1530: {:?}", r.steps);
 }
+
+/// The Witch's House garden is a pocket behind quest doors (quest_ball.rs2). Its way out is the back door (garden side
+/// only: a bot in the garden came through it, so %ballquest is past the mouse door), the porch, door 1530 and the front
+/// door from inside. Mae Steel sat in the upper lane (2920,3466): "no path … (100 tiles searched)" ×1326, 2026-11-21.
+/// Outside → in stays shut: the back door is locked from the porch side until the quest opens it, and only the quester
+/// (quest/ball.rs) takes it inwards.
+#[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
+fn witch_garden_leaves_through_the_house() {
+    let Some(g) = swarm::webwalk::graph() else { return };
+    let mut s = Search::new(g);
+    let caps = Caps { fragile: false, hp: 48, combat: 40, ..Default::default() };
+    let r = s.render(g, (0, 2920, 3466), &Goal::near(0, 2899, 3465, 0), &caps, &Avoid::default()).unwrap_or_else(|e| panic!("out: {e}"));
+    let locs: Vec<u16> = r.steps.iter().filter_map(|s| if let Step::Loc { id, .. } = s { Some(*id) } else { None }).collect();
+    assert_eq!(locs, vec![2862, 2861], "back door, then the front door: {:?}", r.steps);
+    assert!(s.render(g, (0, 2899, 3465), &Goal::near(0, 2920, 3466, 0), &caps, &Avoid::default()).is_err(), "no way into the garden");
+}
