@@ -647,6 +647,8 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
         let id = run.quest.id;
         // stranded on Karamja without the fare: earn it (web walking then plans the boat home itself)
         if on_karamja(w) && w.inv.count(crate::ids::COINS) < crate::recovery::FARE {
+            // a full pack can't take the bananas (Lux Steel, 28/28 of Jungle Potion herbs, 20 min idle, 2026-11-22): drop first
+            if let Some(v) = karamja_fare_actions(w, rt).filter(|v| matches!(v.first(), Some(Action::Drop { .. }))) { return Some(v); }
             let d = earn_karamja_fare(w);
             if !b.seen.starts_with("earning the Karamja fare") { log(format!("{name}: QUEST {id} on Karamja with {} coins: earning the fare at Luthas", w.inv.count(crate::ids::COINS))); }
             b.seen = format!("earning the Karamja fare: {d:?} at {:?}", w.pos());
@@ -786,6 +788,12 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
                 b.done.insert(order_id(id));
                 b.stuck.remove(order_id(id));
                 b.run = None;
+                // leftovers only the finished quest used (Jungle Potion's herbs filled a pack to 28/28)
+                if id == "junglepotion" && super::auto::jungle::HERB_OBJS.iter().any(|o| w.has(*o)) {
+                    let mut keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !super::auto::jungle::HERB_OBJS.contains(o)).collect();
+                    keep.sort(); keep.dedup();
+                    return Some(vec![Action::Drop { keep }]);
+                }
             }
             Plan::Stuck(why) => { give_up(name, b, id, &why); }
         }
@@ -1013,6 +1021,26 @@ mod tests {
         assert!(!super::pocket_trip_tick(name, &w, &mut exec));
         w.me.pos = Some((2900, 3473, 0));
         assert!(!super::pocket_trip_tick(name, &w, &mut exec) && exec.busy());
+    }
+
+    #[test]
+    fn a_full_pack_on_karamja_drops_the_herbs_then_earns_the_fare() {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for i in 0..18 { w.inv.slots[i] = Some((1527, 1)); }
+        for i in 18..27 { w.inv.slots[i] = Some((super::super::hunt::BANANA, 1)); }
+        w.inv.slots[27] = Some((crate::ids::COINS, 28));
+        w.me.pos = Some((2917, 3170, 0));
+        let rt = Default::default();
+        let v = super::karamja_fare_actions(&w, &rt).expect("a drop, never an empty plan");
+        match v.as_slice() {
+            [Action::Drop { keep }] => { assert!(!keep.contains(&1527)); assert!(keep.contains(&crate::ids::COINS) && keep.contains(&super::super::hunt::BANANA)); }
+            o => panic!("{o:?}"),
+        }
+        // the herbs gone: the chore itself
+        for i in 0..18 { w.inv.slots[i] = None; }
+        let v = super::karamja_fare_actions(&w, &rt);
+        assert!(!matches!(v.as_deref(), Some([Action::Drop { .. }])), "{v:?}");
     }
 
     #[test]
