@@ -176,7 +176,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let mut s = sh.lock().unwrap();
     // the desk with a partner, else pick the next partner from the first desk (in priority order) that has one here
     let mut active = specs.iter().find(|spec| s.desks.get(spec.name).is_some_and(|d| d.current.is_some())).copied();
-    // Believe the window (as the legacy Quartermaster desk does): an open trade whose partner isn't the current one
+    // Believe the window: an open trade whose partner isn't the current one
     // is a turn that ended while its window was still opening (a 12 s timeout on a thief walking in from its mark).
     // Unowned, its confirm screen sat 20 s until a watchdog closed it, and the desk picked the next partner into it
     // (2026-11-17, the coin desks). Adopt the window's partner if it's in one of our lines; close a stranger's window.
@@ -356,6 +356,7 @@ fn d_holds(l: &Live, load: &Load) -> bool { load.iter().any(|(o, _)| l.inv.iter(
 /// load) or take (`Flow::ToPartner`: accept once the owner's offer shows the load) and confirm.
 /// `owner` is the desk's owner (resolved by the caller). Returns whether we're in line.
 pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) -> bool {
+    let agreed: Load;
     let (owner_pid, pick, owner_at) = {
         let mut s = sh.lock().unwrap();
         let d = state(&mut s, spec);
@@ -365,15 +366,18 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
         if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) && has_load { d.queue.push_back(name.to_string()); }
         if d.current.as_deref() != Some(name) {
             ctl.turn = None;
-            // an open confirm screen with the owner that no turn of ours owns (the engine desk lost the turn mid-window and the
-            // legacy Quartermaster desk followed it): accept it, or it sits 20 s to the watchdog (Tia Glazer at qm_iron, 13 incidents, 2026-11-22)
+            // an open confirm screen with the owner that no turn of ours owns (the desk lost the turn mid-window and followed it:
+            // still reachable after the legacy desk went): accept it, or it sits 20 s to the watchdog (Tia Glazer at qm_iron, 13 incidents, 2026-11-22)
             if spec.flow == Flow::ToPartner && w.main_if == Some(IF_TRADECONFIRM) && window_partner(w).is_some_and(|p| p.eq_ignore_ascii_case(owner))
                 && ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now()); }
             return true;
         }
         let pick = d.pick_id;
+        agreed = d.load.clone();
         (s.live.get(owner).and_then(|l| l.pid), pick, s.live.get(owner).and_then(|l| l.pos))
     };
+    // an empty load = whatever the owner agreed at the pick (the owner sizes it from its own stock: the cook's food desk)
+    let load = if load.is_empty() && spec.flow == Flow::ToPartner { &agreed } else { load };
     // our turn but far from the owner: walk over first (a request from behind the Lumbridge castle wall never reached
     // the Treasurer and timed out every turn, 2026-11-17)
     if let Some((ox, oz, _)) = owner_at {
