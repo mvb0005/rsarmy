@@ -24,8 +24,6 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
     /** combat family ("<Given> Steel", docs/COMBAT.md): melee training by dueling each other in the Duel Arena */ Duelist,
     // ---- the curriculum fleet (docs/CURRICULUM.md, swarm::fleet): "<Given> <Trade>" accounts, planned by fleet.rs
     /** stands at the Falador west bank holding clay/copper/iron notes; hands out Doric's Quest kits */ Quartermaster,
-    /** mines at Rimmington, notes the ore, trades it to the Quartermaster */ Gatherer,
-    /** takes a kit, does Doric's Quest, then gets a site */ Quester,
     /** interim jobs over many small sites (bots/data/fleet-sites.json); Digger = drop-mining, never the RC Miner */
     Woodcutter, Digger, Fisher,
     /** pickpockets men/women next to the Lumbridge respawn; a death is the heal (fleet.rs, user 2026-11-17) */ Thief,
@@ -41,7 +39,7 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
-    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier | Job::Cutler) }
+    pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
 
 // ---- bank pipeline (docs/DECISIONS.md): miners never walk to the ruins, ferries never mine
@@ -104,13 +102,34 @@ pub mod stage {
     }
 }
 
+/// Parse a saved roster one entry at a time. A whole-file parse used to fall back to an empty roster on any bad entry,
+/// so deleting a `Job` variant (dead-code kills, 2026-11-21) would have wiped the army on its next start. An entry whose
+/// job no longer exists is re-mapped (fleet jobs → Woodcutter, which the fleet re-sites; RC jobs → Runner) and named in
+/// the returned notes; anything else unparseable is skipped and named.
+pub fn parse_roster(text: &str) -> (Vec<Member>, Vec<String>) {
+    let Ok(rows) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return (vec![], vec!["roster: not a JSON list".into()]) };
+    let (mut out, mut notes) = (vec![], vec![]);
+    for mut r in rows {
+        if let Ok(m) = serde_json::from_value::<Member>(r.clone()) { out.push(m); continue; }
+        let name = r["name"].as_str().unwrap_or("?").to_string();
+        let job = r["job"].as_str().unwrap_or("").to_string();
+        let to = match job.as_str() { "Quester" | "Gatherer" => Some("Woodcutter"), "Ferry" => Some("Runner"), _ => None };
+        if let Some(to) = to {
+            r["job"] = serde_json::Value::String(to.into());
+            if to == "Woodcutter" { r["site"] = serde_json::Value::Null; }
+            if let Ok(m) = serde_json::from_value::<Member>(r) { notes.push(format!("roster: {name}: job {job} no longer exists → {to}")); out.push(m); continue; }
+        }
+        notes.push(format!("roster: {name}: unreadable entry skipped (job {job:?})"));
+    }
+    (out, notes)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Member { pub name: String, pub job: Job, pub stage: u8,
     /// recycled (stranded / broke): logged out for good, replaced by a fresh account
     #[serde(default)] pub retired: bool,
-    /// fleet: interim work site (fleet-sites.json) and Doric's Quest done
-    #[serde(default)] pub site: Option<String>,
-    #[serde(default)] pub doric: bool }
+    /// fleet: interim work site (fleet-sites.json)
+    #[serde(default)] pub site: Option<String> }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
@@ -383,7 +402,7 @@ impl Shared {
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
     pub fn enlist(&mut self) -> String {
         let fresh = names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n)).unwrap_or_else(|| format!("Geode{}", self.roster.len()));
-        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false, site: None, doric: false });
+        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false, site: None });
         self.spawn_q.push(fresh.clone());
         self.save_roster();
         fresh
@@ -391,7 +410,7 @@ impl Shared {
     /// Add the next unused combat-family account (docs/COMBAT.md); None when all are enlisted.
     pub fn enlist_duelist(&mut self) -> Option<String> {
         let fresh = crate::duel::names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n))?;
-        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false, site: None, doric: false });
+        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false, site: None });
         self.spawn_q.push(fresh.clone());
         self.save_roster();
         Some(fresh)
@@ -781,7 +800,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
         Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
-        Job::Quartermaster | Job::Gatherer | Job::Quester | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
+        Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Hauler | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Miner | Job::BankFerry | Job::Courier => {
             let sed1 = || sedridor_talk(vec!["looking for the head wizard", "Ok, here you are", "Yes, certainly"], Cond::Has(RESEARCH_PACKAGE));
             let sed_pkg_again = || sedridor_talk(vec![], Cond::Has(RESEARCH_PACKAGE)); // "I lost the package" is automatic
@@ -1893,7 +1912,29 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
 #[cfg(test)]
 mod stage_tests {
     use super::*;
-    fn runner(stage: u8) -> Member { Member { name: "R".into(), job: Job::Runner, stage, retired: false, site: None, doric: false } }
+    /// a saved roster naming a deleted job loads (re-mapped), never as an empty roster
+    #[test]
+    fn roster_with_a_deleted_job_still_loads() {
+        let t = r#"[{"name":"Ada","job":"Crafter","stage":9},{"name":"Bo","job":"Quester","stage":0,"site":"x"},{"name":"Cy","job":"Ferry","stage":9},{"name":"Di","job":"Nonsense"}]"#;
+        let (r, notes) = parse_roster(t);
+        assert_eq!(r.iter().map(|m| (m.name.as_str(), m.job)).collect::<Vec<_>>(), vec![("Ada", Job::Crafter), ("Bo", Job::Woodcutter), ("Cy", Job::Runner)]);
+        assert!(r[1].site.is_none(), "a re-mapped fleet bot gets a fresh site");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+    }
+    /// the live rosters (ROSTERS=dir with roster-*.json copied from the pods) parse without losing anyone
+    #[test]
+    #[ignore]
+    fn live_rosters_parse() {
+        let dir = std::env::var("ROSTERS").unwrap();
+        for e in std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("roster-")) {
+            let t = std::fs::read_to_string(e.path()).unwrap();
+            let n = serde_json::from_str::<Vec<serde_json::Value>>(&t).unwrap().len();
+            let (r, notes) = parse_roster(&t);
+            println!("{:?}: {n} entries → {} members; {notes:?}", e.file_name(), r.len());
+            assert_eq!(r.len(), n);
+        }
+    }
+    fn runner(stage: u8) -> Member { Member { name: "R".into(), job: Job::Runner, stage, retired: false, site: None } }
     fn at_aubury(inv: Vec<(u16, u32)>) -> World {
         let mut w = World::default(); w.me.pos = Some((3253, 3401, 0)); w.inv.slots = inv.into_iter().map(Some).collect(); w
     }

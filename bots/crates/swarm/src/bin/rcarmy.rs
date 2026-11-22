@@ -42,12 +42,13 @@ fn args() -> Result<Args> {
 }
 
 fn load_roster(path: &str, runners: usize) -> Vec<Member> {
-    let mut roster: Vec<Member> = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let (mut roster, notes) = std::fs::read_to_string(path).map(|t| army::parse_roster(&t)).unwrap_or_default();
+    for n in notes { eprintln!("[rcarmy] {n}"); }
     let names = army::names();
-    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false, site: None, doric: false }); }
+    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false, site: None }); }
     let mut i = 1;
     while roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).count() < runners && i < names.len() {
-        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false, site: None, doric: false }); }
+        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false, site: None }); }
         i += 1;
     }
     roster
@@ -884,10 +885,10 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             s.event(format!("control: buyer → {n}{}", if back { " (unretired)" } else { "" }));
         }
     }
-    // the curriculum fleet (docs/CURRICULUM.md): "fleet": {"size": N, "gatherers": G, "questers": Q}; grows one per poll
+    // the curriculum fleet (docs/CURRICULUM.md): "fleet": {"size": N}; grows one per poll
     let f = &v["fleet"];
-    let (fs, fg, fq) = (f["size"].as_u64().unwrap_or(0) as usize, f["gatherers"].as_u64().unwrap_or(3) as usize, f["questers"].as_u64().unwrap_or(10) as usize);
-    if (fs, fg, fq) != (s.fleet.size, s.fleet.gatherers, s.fleet.questers) { s.event(format!("control: fleet size {fs}, gatherers {fg}, questers {fq}")); s.fleet.size = fs; s.fleet.gatherers = fg; s.fleet.questers = fq; }
+    let fs = f["size"].as_u64().unwrap_or(0) as usize;
+    if fs != s.fleet.size { s.event(format!("control: fleet size {fs}")); s.fleet.size = fs; }
     // "cooks": the fish desk's cooks (fleet.rs Job::Cook), drawn from the fishers with the best cooking
     // "cooks" is the floor, "cooks_max" the ceiling: the fish desk scales between them (fleet.rs scale_cooks)
     let fc = f["cooks"].as_u64().unwrap_or(6) as usize;
@@ -982,9 +983,7 @@ async fn main() -> Result<()> {
     sh.lock().unwrap().save_roster();
     { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
       s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining();
-      army::plan_renames(&mut s);
-      // one-time: the standalone fleet binary's roster joins this one (2026-11-16)
-      let imported = swarm::fleet::import_legacy(&mut s, &a.roster.replace("rcarmy-roster.json", "fleet-roster.json")); s.spawn_q.extend(imported); }
+      army::plan_renames(&mut s); }
     swarm::metrics::init(&a.status);
     if a.kube && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) { swarm::kube_bots::spawn(sh.clone(), a.groups.clone(), swarm::kube_bots::owner(), ".tui/triage.json".into()); }
     read_control(&a.control, &sh, a.runners);

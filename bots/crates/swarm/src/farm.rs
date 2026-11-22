@@ -344,7 +344,7 @@ pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<M
 mod tests {
     use super::*;
     use crate::army::{Live, Member};
-    fn member(name: &str, job: Job) -> Member { Member { name: name.into(), job, stage: 0, retired: false, site: None, doric: false } }
+    fn member(name: &str, job: Job) -> Member { Member { name: name.into(), job, stage: 0, retired: false, site: None } }
     fn live(pos: (i32, i32), pid: u16, inv: Vec<(u16, u32)>) -> Live { Live { online: true, pos: Some((pos.0, pos.1, 0)), pid: Some(pid), inv, ..Default::default() } }
     fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
     fn hides(n: u32) -> Vec<(u16, u32)> { vec![(COW_HIDE, 1); n as usize] }

@@ -32,7 +32,6 @@ pub struct BotSpec {
     pub group: String,
     #[serde(default)] pub site: Option<String>,
     #[serde(default)] pub stage: u8,
-    #[serde(default)] pub doric: bool,
     #[serde(default)] pub paused: bool,
 }
 

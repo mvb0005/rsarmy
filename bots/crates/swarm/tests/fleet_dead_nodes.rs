@@ -18,7 +18,7 @@ fn routes() -> Routes {
     rt.extend(swarm::routes::load(&format!("{DATA}/fleet-routes.json")).unwrap());
     rt
 }
-fn member(name: &str, job: Job, site: &str) -> Member { Member { name: name.into(), job, stage: stage::DONE, retired: false, site: Some(site.into()), doric: true } }
+fn member(name: &str, job: Job, site: &str) -> Member { Member { name: name.into(), job, stage: stage::DONE, retired: false, site: Some(site.into()) } }
 fn shared(roster: Vec<Member>, tag: &str) -> Arc<Mutex<Shared>> {
     let path = std::env::temp_dir().join(format!("fleet-dead-nodes-{tag}-{}.json", std::process::id()));
     Arc::new(Mutex::new(Shared { roster, roster_path: path.to_string_lossy().into_owned(), ..Default::default() }))

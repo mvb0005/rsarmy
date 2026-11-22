@@ -4,7 +4,7 @@
     bots/tools/bots-import.py [--dry-run] [--force]
 
 The effective state comes from the live army: the job and paused flag from `.tui/rcarmy.json`'s roster (the roster
-file saves the Buyer as "Miner", and runners beyond --runners count as paused), and site, stage and doric from
+file saves the Buyer as "Miner", and runners beyond --runners count as paused), and site and stage from
 bots/data/rcarmy-roster.json. Retired members are skipped. Existing Bots are left alone (kubectl edits win) unless
 --force. Always context rsarmy (the current context is the user's MTG cluster).
 """
@@ -18,8 +18,8 @@ for p in (ROOT, Path("/home/mvb/rsarmy")):
 K = ["kubectl", "--context", "rsarmy", "-n", "rsarmy"]
 
 GROUP = {
-    **{j: "rc" for j in ["Crafter", "Runner", "Ferry", "Miner", "BankFerry", "Courier", "Mule", "HideRunner"]},
-    **{j: "fleet" for j in ["Quartermaster", "Gatherer", "Quester", "Woodcutter", "Digger", "Fisher", "Thief", "Cook",
+    **{j: "rc" for j in ["Crafter", "Runner", "Miner", "BankFerry", "Courier", "Mule", "HideRunner"]},
+    **{j: "fleet" for j in ["Quartermaster", "Woodcutter", "Digger", "Fisher", "Thief", "Cook",
                             "Smith", "Treasurer", "Carrier"]},
     "Duelist": "steels", "Buyer": "supply",
 }
@@ -45,8 +45,7 @@ def main():
         if n in names: sys.exit(f"name collision: {name} and {names[n]} → {n}")
         names[n] = name
         if n in existing and not a.force: continue
-        spec = {"account": name, "job": job, "group": GROUP[job], "paused": bool(r.get("paused")), "stage": m.get("stage", 0),
-                "doric": bool(m.get("doric"))}
+        spec = {"account": name, "job": job, "group": GROUP[job], "paused": bool(r.get("paused")), "stage": m.get("stage", 0)}
         if m.get("site"): spec["site"] = m["site"]
         bots.append({"apiVersion": "rsarmy.dev/v1", "kind": "Bot",
                      "metadata": {"name": n, "labels": {"rsarmy.dev/group": GROUP[job], "rsarmy.dev/job": job.lower()}},

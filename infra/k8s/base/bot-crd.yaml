@@ -39,7 +39,6 @@ spec:
                 group: {type: string, enum: [rc, fleet, steels, supply, wood], description: "the process (pod) that runs it"}
                 site: {type: string, nullable: true, description: "fleet work site (bots/data/fleet-sites.json)"}
                 stage: {type: integer, description: "army stage (RC progression); carried from the roster"}
-                doric: {type: boolean, description: "fleet: Doric's Quest done"}
                 paused: {type: boolean, default: false}
             status:
               type: object

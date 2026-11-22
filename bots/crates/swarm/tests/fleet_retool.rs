@@ -28,7 +28,7 @@ fn routes() -> HashMap<String, Route> {
     rt
 }
 
-fn member(name: &str, job: Job, site: &str) -> Member { Member { name: name.into(), job, stage: 0, retired: false, site: Some(site.into()), doric: true } }
+fn member(name: &str, job: Job, site: &str) -> Member { Member { name: name.into(), job, stage: 0, retired: false, site: Some(site.into()) } }
 
 /// the Treasurer at its spot holding `coins` (online or not), and the worker, on the roster
 fn shared(coins: u32, online: bool, worker: &Member) -> Arc<Mutex<Shared>> {
