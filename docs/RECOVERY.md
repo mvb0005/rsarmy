@@ -41,6 +41,12 @@ count: Karamja, and, for fighters, the Wizards' Tower basement or the Duke's flo
 - It takes the nearest precomputed hop on the bot's floor (within 40 tiles), walks it, and ops the loc until the bot
   has left that floor. It repeats this until level 0.
 - On Karamja it boards the boat, then crosses the gangplank.
+- **No precomputed hop on this floor** (a spot outside the 37, e.g. the Carnillean house upstairs): with webwalk map
+  data it web-walks (`Action::Travel`) to its job's home (`recovery::home`): the Wizards' Tower ladder room for the RC
+  family and the fighters, the hub / hide desk / ferry bank for the Buyer, HideRunner and Mule, and a fleet bot's own
+  site (never the tower). If webwalk refuses that (no path, or over the bot's risk cap), it web-walks to the ground
+  below (level 0 within 15 tiles) and the job's planner takes over. HELP only when both are refused, with webwalk's
+  reasons. The precomputed hops stay first: they're tick-tuned and need no render service. (2026-11-21)
 
 **Back on the mainland.** `to_tower` tries the job routes first. If none is within 25 tiles, it takes the `rec_*`
 ground route that passes closest. Exec resumes from the nearest waypoint, so a relog or reload mid-walk is fine.
@@ -55,7 +61,7 @@ keep clicking toward waypoints out of range.
 |---|---|
 | `RECOVER start: lost\|teleported at x,z level l (spot …)` | a bot became lost |
 | `RECOVER ok: back from … in N s` | it is back on its job's routes |
-| `RECOVER HELP: …` | it can't get back alone (Karamja with < 30 coins, no known way down), or it has been lost 25 min |
+| `RECOVER HELP: …` | it can't get back alone (Karamja with < 30 coins; no known way down *and* webwalk refused: `…; webwalk to <home>: <why>; webwalk to the ground below: <why>`), or it has been lost 25 min |
 
 `RECOVER HELP` and "Runelord RECOVER start" wake the overseer agent (`overseer/agent/overseerd.py`).
 

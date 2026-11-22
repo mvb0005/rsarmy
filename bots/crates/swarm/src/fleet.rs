@@ -148,6 +148,8 @@ pub fn load_sites(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 pub fn sites() -> &'static Sites { SITES.get().expect("fleet sites not loaded") }
+/// the sites, if loaded (recovery's home for a fleet bot)
+pub fn try_sites() -> Option<&'static Sites> { SITES.get() }
 
 // ---------------------------------------------------------------- shared state (army::Shared::fleet)
 /// The Quartermaster's trade desk: one partner at a time, picked from the queue of bots standing at the desk.
@@ -579,7 +581,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     // anywhere (stairs, ladders, boats), so the job's own trip brings it back; only the random-event stages (maze,
     // mime) are left to events.rs. Without webwalk data: the old recovery hops.
     if crate::webwalk::service::Service::get().is_none() {
-        match crate::recovery::plan(&m.name, m.job, w, rt) {
+        match crate::recovery::plan(m, w, rt) {
             Some(Ok(v)) => return v,
             Some(Err(_)) => return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }],
             None => {}

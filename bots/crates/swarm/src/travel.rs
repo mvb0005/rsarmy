@@ -126,6 +126,16 @@ pub fn avoid() -> Avoid {
 }
 static FAILED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
 
+/// Ask the render service for this bot's trip to `goal` the way the army's planners do (`fast`, the live avoid layer),
+/// so a planner's check and the Travel that follows share one cache key. None: no map data, or no position.
+pub fn ask(w: &World, goal: &Goal) -> Option<Lookup> {
+    let svc = Service::get()?;
+    let p = w.pos()?;
+    let mut caps = Caps::of(w);
+    caps.fast = true;
+    Some(svc.lookup((p.2, p.0, p.1), goal, &caps, &avoid()))
+}
+
 /// Compile a render into a timeline for a bot starting as `m` on frame `now`.
 pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
     let mut ev: Vec<Event> = vec![];
