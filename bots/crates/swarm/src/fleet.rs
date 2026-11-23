@@ -1520,13 +1520,15 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
     let (bar, per) = crate::supply::book_bar(lvl).unwrap_or((IRON_BAR, 5));
     // (what the keeper holds and banks: it is the one that pays the courier at the bar desk)
-    anvils.iter().any(|m| bars_all_of(s, &m.name, bar) < per).then(|| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar))))
+    anvils.iter().any(|m| bars_all_of(s, &m.name, bar) < per.max(ANVIL_BUF)).then(|| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar))))
 }
 /// an anvil Smith wants the courier's bars now: none (of any kind) in the pack or the bank
 pub fn anvil_wants_bars(w: &World) -> bool {
-    w.inv.slots.iter().flatten().filter(|(o, _)| BARS.contains(o)).map(|(_, n)| *n).sum::<u32>() < 5
-        && w.bank_seen && BARS.iter().map(|b| w.bank.count(*b)).sum::<u32>() < 5
+    w.inv.slots.iter().flatten().filter(|(o, _)| BARS.contains(o)).map(|(_, n)| *n).sum::<u32>() + if w.bank_seen { BARS.iter().map(|b| w.bank.count(*b)).sum::<u32>() } else { ANVIL_BUF } < ANVIL_BUF
 }
+/// the bars an anvil Smith keeps ahead (pack + bank): the ferry takes 2.5 min a way, and a Smith that waited for the courier at 0 bars
+/// stood idle each trip; one ferry (BAR_TRIP 20) refills it
+pub const ANVIL_BUF: u32 = 20;
 
 /// The iron smith that keeps bars for the Steels. The pick sticks while that smith qualifies and isn't dry; otherwise
 /// the iron smith holding the most bars (ties: first by name). The first-by-name rule picked Nia Fisher, who held none
