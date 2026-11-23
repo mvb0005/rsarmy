@@ -147,9 +147,18 @@ pub fn pen_of(name: &str) -> Option<&'static Pen> { ASSIGN.lock().unwrap().get(n
 /// the bank (already looked: `bank_seen`) works the goblins until the bank has some
 pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     let p = pen_of(name)?;
-    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food && w.bank_seen && !crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0) { return Some(&GOBLINS); }
+    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && (!can_fetch(name, w)) { return Some(&GOBLINS); }
     Some(p)
 }
+/// the bank may still give this fighter food: not looked yet, or it holds some and our last trip there (more than 20 s
+/// ago, so it has finished) did bring food
+fn can_fetch(name: &str, w: &World) -> bool {
+    let has = !w.bank_seen || crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
+    let failed = FETCHED.lock().unwrap().get(name).is_some_and(|(t, f)| t.elapsed() > Duration::from_secs(20) && t.elapsed() < Duration::from_secs(600) && food_held(w) <= *f);
+    has && !failed
+}
+/// fighter → (when it last went to the bank for food, the food it held then)
+static FETCHED: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
 fn food_held(w: &World) -> u32 { crate::quest::survive::food_count(w) }
 /// a food pen's fighter that is out of food, or down to 2 pieces and hurt: go bank for more (the way out is only planned
 /// while the carried food still covers its risk)
@@ -399,10 +408,11 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let Some(pen) = pen_for(name, w) else { return vec![] };
     if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
-    if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) {
+    if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
         // short of food for a hard pen: the Draynor bank first (the way to Edgeville passes it)
         if w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
         let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::FOOD[0].0);
+        FETCHED.lock().unwrap().insert(name.to_string(), (Instant::now(), food_held(w)));
         return vec![Action::WalkNear(DRAYNOR_BANK.0, DRAYNOR_BANK.1, 1),
             Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
     }
@@ -670,6 +680,18 @@ mod tests {
         assert!(!crate::recovery::lost(Job::Duelist, &w) && crate::recovery::lost(Job::Miner, &w));
         let w = giant_fighter("Gi Plan", (3112, 9835), vec![(379, 6)], (55, 15000));
         assert!(GIANTS.here(&w) && fighter_plan("Gi Plan", &w, &rt).is_empty());
+    }
+    /// the bank looked at and holding no food (or a trip that brought none): the fighter works the goblins, not a livelock
+    #[test]
+    fn giant_fighter_without_bankable_food_works_the_goblins() {
+        let mut w = giant_fighter("Gi Dry", (3230, 3297), vec![], (55, 15000));
+        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GIANTS), "bank not looked at yet: go fetch");
+        w.bank_seen = true;
+        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GOBLINS));
+        w.bank.slots.push(Some((379, 9)));
+        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GIANTS), "the bank has lobsters");
+        FETCHED.lock().unwrap().insert("Gi Dry".into(), (Instant::now() - Duration::from_secs(60), 0));
+        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GOBLINS), "a trip that brought nothing");
     }
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
     #[test]
