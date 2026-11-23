@@ -240,7 +240,7 @@ impl EventCtl {
                     self.log.push(format!("triffid event: strange plant #{nid} is someone else's; leaving it"));
                 }
             }
-            if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); } self.plant_try = None; }
+            if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); if !self.plant_not_ours.iter().any(|(n, _)| *n == nid) { self.plant_not_ours.push((nid, Instant::now())); } } self.plant_try = None; } // a picked plant is done: never pick it again (Flint re-picked #10405 every 4 s for 8 min, 2026-11-23)
         }
         self.plant_not_ours.retain(|(_, t)| t.elapsed() < Duration::from_secs(300));
         // instrument (Siv Tanner died poisoned beside plant #9714 that turned hostile 56 s after it sprang, never picked, 2026-11-22):
