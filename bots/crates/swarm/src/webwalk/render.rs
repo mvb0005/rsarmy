@@ -20,7 +20,7 @@ use super::graph::{Act, AllOpen, Caps, Graph, Open};
 use super::pathfinder::{can_travel, reached, walk_tiles, PathFinder, Target};
 
 /// bump when the meaning of a render changes (arrival rule, costs): the cache drops renders of other versions
-pub const RENDER_VERSION: u32 = 12; // 12: walls and reach from the npc data (danger-npcs.json wall flag: + the Mort Myre nasty trees; danger.json reach counts a caster's attackrange); 11: no step onto a tile walled by a stationary npc (the Karamja fly traps); 10: close a just-opened door behind you when its open variant walls off the way on (flush_to); 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
+pub const RENDER_VERSION: u32 = 13; // 13: a leg's server walk may not cross more hostile reach than the planned tiles (equal-length BFS paths ran through the Dark Wizards' Tower); 12: walls and reach from the npc data (danger-npcs.json wall flag: + the Mort Myre nasty trees; danger.json reach counts a caster's attackrange); 11: no step onto a tile walled by a stationary npc (the Karamja fly traps); 10: close a just-opened door behind you when its open variant walls off the way on (flush_to); 5: legs round a just-opened door (round_door); 6: no-go boxes can be left; 7: level-relative danger for sturdy bots (Danger::view); 8: a last leg the open door blocks ends on another goal tile (end_round_door); 9: the goal's own no-go box doesn't block (View::box_of)
 /// round_door: how far past a blocked step to look, and how many extra steps the server may take going round
 const ROUND_AHEAD: usize = 8;
 /// refused steps one render searches round before it gives up
@@ -161,12 +161,14 @@ pub struct Search {
     banned: Vec<(u8, (i32, i32), (i32, i32))>,
     /// the step the last certification refused
     refused: Option<(u8, (i32, i32), (i32, i32))>,
+    /// the danger view of the render being built (legs are certified against it)
+    dv: Option<std::sync::Arc<super::graph::View>>,
 }
 
 impl Search {
     pub fn new(g: &Graph) -> Self {
         let n = g.map.nodes();
-        Search { dist: vec![0; n], prev: vec![0; n], gen: vec![0; n], spent: vec![0; n], via: Default::default(), cur: 0, pf: PathFinder::new(), banned: vec![], refused: None }
+        Search { dist: vec![0; n], prev: vec![0; n], gen: vec![0; n], spent: vec![0; n], via: Default::default(), cur: 0, pf: PathFinder::new(), banned: vec![], refused: None, dv: None }
     }
     #[inline]
     fn d(&self, n: u32) -> u32 { if self.gen[n as usize] == self.cur { self.dist[n as usize] } else { u32::MAX } }
@@ -299,6 +301,7 @@ impl Search {
     fn build(&mut self, g: &Graph, from: (u8, i32, i32), goal: &Goal, seq: &[(u32, u32)], caps: &Caps) -> Result<Render, String> {
         let mut steps = vec![];
         let dv = g.danger.view(caps);
+        self.dv = Some(dv.clone());
         let (mut tiles, mut doors, mut risk, mut coins) = (0u32, 0u32, 0i32, 0u32);
         let mut level = from.0;
         let mut run: Vec<(i32, i32)> = vec![(from.1, from.2)];
@@ -375,6 +378,17 @@ impl Search {
         best
     }
 
+    /// The server's own walk for the leg crosses no more hostile reach than the planned tiles: its BFS picks among
+    /// equal-length paths by its own order, and one ran through the Dark Wizards' Tower while the plan went round it
+    /// (Pip Chandl, 2026-11-23, the 7th death there).
+    fn no_riskier(&self, level: u8, run: &[(i32, i32)], i: usize, j: usize, wps: &[(i32, i32)]) -> bool {
+        let Some(dv) = &self.dv else { return true };
+        if dv.empty || j == i + 1 { return true; }
+        let planned: u32 = run[i + 1..=j].iter().map(|t| dv.spawns(level, t.0, t.1) as u32).sum();
+        let walked: u32 = walk_tiles(run[i], wps).iter().map(|t| dv.spawns(level, t.0, t.1) as u32).sum();
+        walked <= planned
+    }
+
     fn flush_to(&mut self, g: &Graph, level: u8, run: &[(i32, i32)], open: &[u32], steps: &mut Vec<Step>, goal: Option<&Goal>) -> Result<(), String> {
         let mut open = open;
         let mut i = 0;
@@ -389,7 +403,7 @@ impl Search {
                 let wps = if open.is_empty() { self.pf.find_path(&g.map, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) }
                     else { self.pf.find_path(&Open { g, doors: open }, level, run[i], Target::tile(run[j].0, run[j].1), false, 25) };
                 let walked = walk_tiles(run[i], &wps).len();
-                if wps.last() == Some(&run[j]) && walked >= want && walked <= want + slack { tiles = walked; break; }
+                if wps.last() == Some(&run[j]) && walked >= want && walked <= want + slack && self.no_riskier(level, run, i, j, &wps) { tiles = walked; break; }
                 if j == i + 1 {
                     // just through a door whose open variant blocks the very next planned step (Hetty's house: door
                     // 1530 at 2965,3206 swings onto 2964,3206's north edge, 2026-11-18): the search planned it closed.
