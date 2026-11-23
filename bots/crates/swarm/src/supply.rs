@@ -101,6 +101,9 @@ struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32), servin
 const DELIVER_MAX: Duration = Duration::from_secs(8 * 60);
 /// standing beside the orderer this long without the trade landing: give up (Flint stood 25 min beside Ula, 2026-11-18)
 const SERVE_MAX: Duration = Duration::from_secs(3 * 60);
+/// White Wolf Mountain's line: a trip across it is refused as exposed without the boat fares (Flint at Ardougne, 2026-11-21;
+/// Smiths to the Steels at the gnome course, 2026-11-22), so a deliverer serves only the Steels on its own side
+const WEST_OF: i32 = 2850;
 const SKIP_FOR: Duration = Duration::from_secs(15 * 60);
 /// the Buyer serves from this close; the orderer holds still once the Buyer is this close
 const SERVE: i32 = 5;
@@ -649,7 +652,7 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
     }
     if !b.delivers.contains_key(name) {
         let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|(n, f)| f.contains(name) && !b.skip.contains_key(*n) && !b.delivers.iter().any(|(o, d)| o != name && &d.to == *n))
-            .filter_map(|(n, _)| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = *gives(o, &|obj| w.inv.count(obj) > 0).first()?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
+            .filter_map(|(n, _)| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = *gives(o, &|obj| w.inv.count(obj) > 0).first()?; (p.2 == 0 && p.1 < 6400 && (p.0 < WEST_OF) == (me.0 < WEST_OF)).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
             .collect();
         cands.sort();
         let (_, to, obj) = cands.into_iter().next()?;
@@ -858,14 +861,14 @@ mod tests {
         let sh = Arc::new(Mutex::new(Shared::default()));
         {
             let mut s = sh.lock().unwrap();
-            for (n, p) in [("S1", (3000, 3000, 0u8)), ("A", (3030, 3010, 0)), ("B", (3005, 3000, 0)), ("C", (3040, 3000, 1))] {
+            for (n, p) in [("S1", (3000, 3000, 0u8)), ("A", (3030, 3010, 0)), ("B", (3005, 3000, 0)), ("C", (3040, 3000, 1)), ("W", (2484, 3430, 0))] {
                 let l = s.live.entry(n.to_string()).or_default(); l.online = true; l.pos = Some(p);
             }
             let mut b = BOOK.lock().unwrap();
             *b = Book::default();
             for n in ["A", "B", "C"] { b.orders.insert(n.into(), vec![order(body, Route::Smith, 0, &st)]); }
             // B stands near but is in a quest pocket (not deliverable: no `ready`); C is upstairs; A is the one
-            for n in ["A", "C"] { b.ready.insert(n.into(), ["S1".to_string()].into()); }
+            for n in ["A", "C", "W"] { b.ready.insert(n.into(), ["S1".to_string()].into()); }
         }
         let mut w = World::default();
         w.me.pos = Some((3000, 3000, 0));
