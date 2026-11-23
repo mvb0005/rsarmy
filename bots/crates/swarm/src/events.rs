@@ -315,7 +315,10 @@ impl EventCtl {
             }
         }
         if hostile.is_some() || (crate::site::of_region(region).is_some() && w.in_danger() && crate::army::runes_held(w) >= 1000) {
-            if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
+            // a flee that left us still being hit (Finn Fletch, tree spirit 438: first flee stalled, 8 s of hits, hp 8 to 3, died 2026-11-23)
+            // is retried after 3 s, rotating the direction (tries); the spirit's leash is 5 tiles from its spawn
+            let wait = if hostile.is_some() && w.hurt_recently(2) { 3 } else { 8 };
+            if self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(wait)) {
                 self.fled = Some(Instant::now());
                 match attacker {
                     Some((ax, az, t)) => { self.log.push(format!("flee (attacked by npc {t} at {ax},{az}, hp {:?})", w.stats.get(&3))); self.fled_from = Some((t, ax, az)); }
@@ -596,6 +599,19 @@ mod tests {
         assert!(!flees(&ev.interrupt("Max Miller", &mut attacked(false), false, true, &none, &[])), "not facing us: not ours");
         let mut w = attacked(true); w.hurt_at = None;
         assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "not hurt: nothing to leave");
+    }
+
+    /// a flee that leaves us still hit is retried after 3 s, not 8 (tree spirit 438, Finn Fletch 2026-11-23)
+    #[test]
+    fn reflee_when_still_hit() {
+        let none = std::collections::HashMap::new();
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = attacked(true);
+        w.npcs.list[0].ntype = 438;
+        assert!(flees(&ev.interrupt("Finn Fletch", &mut w, false, true, &none, &[])));
+        assert!(!flees(&ev.interrupt("Finn Fletch", &mut w, false, true, &none, &[])), "right after: no");
+        ev.fled = Some(Instant::now() - Duration::from_secs(4));
+        assert!(flees(&ev.interrupt("Finn Fletch", &mut w, false, true, &none, &[])), "hit again 4 s on: flee again");
     }
 
     /// the widened match: a facing npc just outside its reach (4 tiles, "hurt, no flee" 2026-11-22) is fled when hurt within 3 s;
