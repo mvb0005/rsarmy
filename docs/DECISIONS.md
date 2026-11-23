@@ -866,3 +866,17 @@ ordered it (`supply::deliver_plan`) and trades it as a ToPartner desk owner (`su
 `supply::deliver_serve`), the same machinery the Buyer uses for its shop buys. A Steel in a quest pocket/box or off the
 surface is not deliverable; the Smith keeps the ware. Claims shrink as wares leave the pack, and a Smith holding a ware that
 fills an open order re-claims it after a hot reload. `supply_in` and its diagnostics are deleted.
+
+## 2026-11-22: Couriers carry the armour book; Smiths are furnace or anvil, never both (user decisions)
+"Keep the smiths in place and use couriers instead", then "a smith should either be a furnace or anvil variant, never both".
+Supersedes the entry above: Smiths no longer deliver. An anvil Smith at the Varrock west anvils hands finished wares to the
+armour courier stationed there (`ware_in`, a ToOwner desk, one trade moves up to the courier's free slots less 7), and the
+courier (a Carrier that is not the iron shipper) delivers batches with `deliver_plan`/`deliver_serve`, teleporting from a
+Varrock/Lumbridge/Falador rune kit when its pack has room for one. Roles are fixed per Smith (`Member.anvil`, assigned once at
+Smithing 15+ by `assign_smith_roles`: the highest levels take the anvils, at most half, the number from the open book's bar
+demand against the bars made). Furnace Smiths smelt and bank bars at Falador; bars cross by courier (bar run: the courier
+registers on the existing `bar_out` desk as a Steel does, then hands them out at `bar_anvil`). Bronze Smiths only smelt now.
+Orders are recomputed from the bars one Smith holds or banks (not what a recipe could make); a finished piece of a higher tier
+than the recomputed order still fills it; "order filled" is logged only when the Steel owns the ware or better.
+Known gaps: the courier at Varrock never serves Steels west of White Wolf Mountain (`WEST_OF`); `fleet_dead_nodes` and
+`fleet_retool` tests fail on main independent of this change.
