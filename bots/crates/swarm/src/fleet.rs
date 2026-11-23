@@ -1033,7 +1033,10 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     // price = the most the shop asks: the price rises as its stock falls (shop.rs2). Bob's axe is 16 at full stock and 18
     // for his last one (shop_delta 20); a net is 5 and a bronze pickaxe 1 at any stock
     // a Woodcutter's tool is the book's: the best axe its level uses that Bob's stocks (a bronze axe is the floor), once per tier
-    let upgrade = if m.job == Job::Woodcutter { want_tool(m, w).filter(|b| b.npc == crate::ids::NPC_BOB) } else { None };
+    // an axeless Woodcutter has no "upgrade": it buys the bronze floor first (an "upgrade" returned None = work on = chopping with
+    // no axe, 2026-11-22), the better tier on a later think
+    let armed = AXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0);
+    let upgrade = if m.job == Job::Woodcutter && armed { want_tool(m, w).filter(|b| b.npc == crate::ids::NPC_BOB) } else { None };
     let (tool, npc, slot, price, at, place) = match (&upgrade, m.job) {
         (Some(b), _) => (b.obj, b.npc, b.slot, b.price, [b.at.0, b.at.1], "bob"),
         (_, Job::Fisher) => (NET, NPC_GERRANT, 0, 5, s.gerrant, "gerrant"),
