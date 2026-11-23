@@ -402,6 +402,31 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// the first Carrier by name ships iron only while the Quartermaster wants it; otherwise all three serve the anvils
+    #[test]
+    fn the_shipper_exists_only_while_iron_is_wanted() {
+        let mut s = Shared::default();
+        for n in ["Mira Tanner", "Tia Turner", "Wren Chandl"] {
+            s.roster.push(Member { name: n.into(), job: crate::army::Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+            s.live.insert(n.into(), crate::army::Live { online: true, ..Default::default() });
+        }
+        assert_eq!(shipper(&s).as_deref(), Some("Mira Tanner"));
+        assert_eq!(crate::supply::couriers(&s), vec!["Tia Turner".to_string(), "Wren Chandl".to_string()]);
+        s.fleet.stock.insert(crate::fleet::CERT_IRON, IRON_WANT);
+        assert_eq!(shipper(&s), None, "the Quartermaster is full: no shipper");
+        assert_eq!(crate::supply::couriers(&s).len(), 3, "Mira serves the anvils too");
+    }
+    #[test]
+    fn a_bar_run_over_three_minutes_is_abandoned() {
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        BAR_RUN.lock().unwrap().insert("T Bar".into(), Instant::now());
+        assert!(!bar_run_stale("T Bar", &sh));
+        BAR_RUN.lock().unwrap().insert("T Bar".into(), Instant::now() - BAR_RUN_MAX - Duration::from_secs(1));
+        sh.lock().unwrap().fleet.bar_need.insert("T Bar".into(), (2353, 10));
+        assert!(bar_run_stale("T Bar", &sh));
+        assert!(sh.lock().unwrap().fleet.bar_need.is_empty());
+        assert!(BAR_SKIP.lock().unwrap().get("T Bar").is_some_and(|t| *t > Instant::now()));
+    }
     #[test]
     fn a_pack_full_of_food_banks_the_surplus() {
         // Tia Turner (25 slots, 12 food) and Wren Chandl (21, 12) took no wares at the anvils (2026-11-22)
@@ -488,6 +513,9 @@ fn law_desk(at: (i32, i32)) -> crate::desk::DeskSpec {
 }
 /// the courier on the shipment: the first online Carrier by name (one at a time while it's proven)
 pub fn shipper(s: &Shared) -> Option<String> {
+    // none while the Quartermaster holds all the iron it wants: the shipper idled at the Falador bank ("waiting for the law-farm phase")
+    // while two couriers served every ware, and was the one that started a bar run when it flickered offline (2026-11-22)
+    if s.fleet.stock_of(crate::fleet::CERT_IRON) >= IRON_WANT { return None; }
     s.roster.iter().filter(|m| m.job == crate::army::Job::Carrier && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min()
 }
 /// is a courier collecting at the pickup right now (standing there)? For the hub Diggers' side (fleet.rs)
@@ -634,7 +662,7 @@ pub fn bar_run_over(name: &str) -> bool {
 /// bars worth a ferry trip
 const BAR_MIN: u32 = 8;
 /// a bar run that has not been paid by now is given up, and not tried again for as long
-const BAR_RUN_MAX: Duration = Duration::from_secs(4 * 60);
+const BAR_RUN_MAX: Duration = Duration::from_secs(3 * 60);
 static BAR_RUN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static BAR_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// when each armour courier last took on wares (the batch timer), and how many it held then
@@ -646,12 +674,15 @@ static WARE_GAIN: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::n
 /// (`shipper`) is not one. None: not ours.
 fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     if shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str()) { return None; }
-    let held = crate::supply::report_held(&m.name, w);
+    crate::supply::report_held(&m.name, w);
+    let (held, dead) = crate::supply::ware_split(w);
     let (sx, sz) = crate::supply::STATION;
     let at_station = w.pos().is_some_and(|p| p.2 == 0) && w.dist(sx, sz) <= 6;
     // a pack over COURIER_FULL gets no wares from the Smiths (station_courier skips it, courier_room is 0): two couriers carried 12
     // food each, 25 and 21 slots, and the ware_in desk never ran (2026-11-22). Bank the surplus food, keep FOOD_CARRY.
     if let Some(v) = surplus_food_plan(m, w, rt) { return Some(v); }
+    // wares no open order wants any more (dead weight: they kept `held` above 0, so no bar run ever started, and cost the Smiths their room)
+    if let Some(v) = dead_wares_plan(m, w, rt, &dead) { return Some(v); }
     let waited = {
         let mut g = WARE_GAIN.lock().unwrap();
         let e = g.entry(m.name.clone()).or_insert((Instant::now(), held));
@@ -681,6 +712,7 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // the Falador bar spot to the anvil Smiths at the station
     let bars_held: u32 = crate::fleet::BARS.iter().map(|b| w.inv.count(*b)).sum();
     if bars_held >= BAR_MIN { sh.lock().unwrap().fleet.bar_need.remove(&m.name); BAR_RUN.lock().unwrap().remove(&m.name); }
+    if held == 0 && bars_held < BAR_MIN && bar_run_stale(&m.name, sh) { return Some(vec![]); }
     if held == 0 && bars_held < BAR_MIN {
         let (short, other) = { let s = sh.lock().unwrap(); (crate::fleet::anvil_short(&s), crate::supply::couriers(&s).iter().any(|c| c != &m.name && s.fleet.bar_need.contains_key(c))) };
         let skip = BAR_SKIP.lock().unwrap().get(&m.name).is_some_and(|t| Instant::now() < *t);
@@ -722,6 +754,29 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     Some(vec![])
 }
 
+/// The courier's duties, in priority: 1 the iron shipment (only while the Quartermaster wants iron: `shipper`), 2 deliveries of wares an
+/// open order wants, 3 ware_in / bar_anvil at the anvils (the stationed courier), 4 a bar run. A bar run that has gone on BAR_RUN_MAX
+/// (it never started: no room, no keeper, the keeper's trade failing) is abandoned here, wherever the courier is: the run's own clock
+/// in the think only ran at the Falador bar spot. True: just abandoned (the caller holds this think; the next serves the anvils).
+fn bar_run_stale(name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
+    let over = BAR_RUN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() > BAR_RUN_MAX);
+    if !over { return false; }
+    BAR_RUN.lock().unwrap().remove(name);
+    BAR_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + BAR_RUN_MAX);
+    let mut s = sh.lock().unwrap(); s.fleet.bar_need.remove(name);
+    crate::fleet::bar_event(&mut s, name, format!("bar run abandoned after {} s: the courier serves ware_in and deliveries, not retried for {} s", BAR_RUN_MAX.as_secs(), BAR_RUN_MAX.as_secs()));
+    true
+}
+/// Dead wares at the anvils: bank them (bank non-essentials), at the nearest bank. None: none held, or not near the station.
+fn dead_wares_plan(m: &Member, w: &World, rt: &Routes, dead: &[u16]) -> Option<Vec<Action>> {
+    let (sx, sz) = crate::supply::STATION;
+    if dead.is_empty() || !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(sx, sz) <= 12) { return None; }
+    note(m, w, &format!("banking {} kinds of wares no order wants", dead.len()), 0);
+    match crate::fleet::nearest_bank(rt, w)? {
+        Ok(b) => Some(vec![Action::BankOps { booth: b, ops: dead.iter().map(|o| crate::exec::BankOp::DepositAll(*o)).collect(), timeout: 60 }]),
+        Err(go) => Some(go),
+    }
+}
 /// The ware courier near the anvils with a pack too full to take wares and more food than FOOD_CARRY: bank the food, take
 /// FOOD_CARRY back. None: nothing to do.
 /// a pack of `slots` used, `food` pieces: too full for wares, with food beyond what a courier carries

@@ -176,6 +176,17 @@ def completes(db, t0, t1):
         if m: out[m.group(2)].append((t, m.group(1)))
     return out
 
+ARMOUR_LINKS = ["smelted", "ferried", "made", "handed", "delivered", "equipped"]
+ARMOUR_IDLE_S = 1200
+def armour_flow_line(st):
+    """fleet.armour_flow (armour_flow.rs): the armour chain's links, flagged when one has had no progress for 20 min (the first is the break)."""
+    af = (st.get("fleet") or {}).get("armour_flow") or {}
+    if not af: return "ARMOUR FLOW: no armour_flow in the status (old binary?)"
+    cells = [f"{k} {af.get(k, {}).get('n', 0)} ({af.get(k, {}).get('idle_s', 0) // 60} min)" for k in ARMOUR_LINKS]
+    stalled = [k for k in ARMOUR_LINKS if af.get(k, {}).get("idle_s", 0) > ARMOUR_IDLE_S]
+    head = f"ARMOUR FLOW STALLED at {stalled[0]} (no progress {af[stalled[0]]['idle_s'] // 60} min; also {', '.join(stalled[1:]) or 'none'}): " if stalled else "ARMOUR FLOW ok: "
+    return head + " -> ".join(cells)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--since", type=float, default=None, help="window start, minutes ago (default: the pod's last reload)")
@@ -371,6 +382,7 @@ def main():
           + (f"; {len(paused)} paused bots skipped" if paused else "") + (f"; {len(quiet)} reload quiet periods" if quiet else ""))
     print("bots affected by class:", ", ".join(f"{k} {v}" for k, v in tot.most_common()))
     for l in freezes: print("FREEZE (log): " + l[:300])
+    print(armour_flow_line(st))
     if rl_t and a.until == 0 and now - rl_t < QUIET_S:
         print(f"QUIET: the reload was {int(now - rl_t)} s ago; relogs, logins, waits and desk windows are suppressed until "
               f"{int(rl_t + QUIET_S)}. An empty list now is NOT healthy: run again after that.")

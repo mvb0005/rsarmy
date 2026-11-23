@@ -6,6 +6,7 @@ pub mod claims;
 pub mod locks;
 pub mod kube_bots;
 pub mod keeper;
+pub mod armour_flow;
 pub mod courier;
 pub mod known;
 pub mod duel;
