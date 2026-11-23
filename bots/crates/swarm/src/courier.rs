@@ -403,6 +403,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
 mod tests {
     use super::*;
     #[test]
+    fn a_pack_full_of_food_banks_the_surplus() {
+        // Tia Turner (25 slots, 12 food) and Wren Chandl (21, 12) took no wares at the anvils (2026-11-22)
+        assert!(food_surplus(25, 12));
+        assert!(food_surplus(21, 12));
+        assert!(!food_surplus(20, 12));
+        assert!(!food_surplus(25, FOOD_CARRY));
+    }
+    #[test]
     fn spells_by_level() {
         assert_eq!(spell(1).com, 1152);
         assert_eq!(spell(4).com, 1152);
@@ -641,6 +649,9 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let held = crate::supply::report_held(&m.name, w);
     let (sx, sz) = crate::supply::STATION;
     let at_station = w.pos().is_some_and(|p| p.2 == 0) && w.dist(sx, sz) <= 6;
+    // a pack over COURIER_FULL gets no wares from the Smiths (station_courier skips it, courier_room is 0): two couriers carried 12
+    // food each, 25 and 21 slots, and the ware_in desk never ran (2026-11-22). Bank the surplus food, keep FOOD_CARRY.
+    if let Some(v) = surplus_food_plan(m, w, rt) { return Some(v); }
     let waited = {
         let mut g = WARE_GAIN.lock().unwrap();
         let e = g.entry(m.name.clone()).or_insert((Instant::now(), held));
@@ -700,6 +711,29 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     }
     note(m, w, "stationed at the Varrock anvils for the Smiths' wares", 0);
     Some(vec![])
+}
+
+/// The ware courier near the anvils with a pack too full to take wares and more food than FOOD_CARRY: bank the food, take
+/// FOOD_CARRY back. None: nothing to do.
+/// a pack of `slots` used, `food` pieces: too full for wares, with food beyond what a courier carries
+fn food_surplus(slots: usize, food: u32) -> bool { slots > crate::supply::COURIER_FULL && food > FOOD_CARRY }
+fn surplus_food_plan(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    let (sx, sz) = crate::supply::STATION;
+    if !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(sx, sz) <= 12) { return None; }
+    let slots = w.inv.slots.iter().flatten().count();
+    if !food_surplus(slots, survive::food_count(w)) { return None; }
+    let mut held: Vec<(u16, u32)> = survive::FOOD.iter().map(|(o, _)| (*o, w.inv.count(*o))).filter(|(_, n)| *n > 0).collect();
+    held.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let keep = held.first()?.0;
+    note(m, w, &format!("{slots} slots: banking surplus food (keeps {FOOD_CARRY})"), 0);
+    match crate::fleet::nearest_bank(rt, w)? {
+        Ok(b) => {
+            let mut ops: Vec<crate::exec::BankOp> = held.iter().map(|(o, _)| crate::exec::BankOp::DepositAll(*o)).collect();
+            ops.push(crate::exec::BankOp::WithdrawN { obj: keep, n: FOOD_CARRY });
+            Some(vec![Action::BankOps { booth: b, ops, timeout: 60 }])
+        }
+        Err(go) => Some(go),
+    }
 }
 
 /// Before an empty leg: food, and the boat fares (Port Sarim ↔ Karamja ↔ Ardougne). None: ready.
