@@ -214,6 +214,17 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         match pick {
             Some((nid, at)) => { claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
+                // instrument (Ora/Tam Steel stood in the chicken pen 30+ min, 2026-11-23): why no target, once per 2 min
+                { static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                  let mut t = NOTE.lock().unwrap();
+                  if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) {
+                    t.insert(name.to_string(), Instant::now());
+                    let seen = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype)).count();
+                    let inpen = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z)).count();
+                    let barred = c.g_bad_tiles.iter().filter(|(b, _)| b.0 < 0).count();
+                    eprintln!("[rcarmy] {name}: FARM no target in {} (npcs of type seen {seen}, in zone {inpen}, claimed {}, barred {barred}, at {:?}, hp {hp_now}/{hp_max}, last_op {})",
+                        pen.name, claims.len(), w.pos(), c.last_op.is_some());
+                  } }
                 drop(claims);
                 // the respawn gap: Prayer from our own kills' bones (the same loot rules: 10 s stale-pile skip, barred tiles)
                 let keep = c.g_bones_owed > 0 && crate::quest::role::keeps(name).contains(&BONES);
