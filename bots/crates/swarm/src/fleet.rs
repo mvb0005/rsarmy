@@ -2271,6 +2271,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 let pool: Vec<crate::claims::Key> = m.site.as_deref().and_then(|n| sites().site(n)).map(|st| keys(&st.locs)).unwrap_or_default();
                 let mut s = sh.lock().unwrap();
                 let bad = gather::on_danger(name, (x, z), &pool, &mut ss.rot.gather, &mut s.fleet.claims);
+                s.event(format!("{name}: attacked by npc {t} at {x},{z} while exec '{}' (home {:?}, pos {:?}, hp {:?})", exec.label(), ss.rot.gather.home, w.pos(), w.stats.get(&3)));
                 if !bad.is_empty() { s.event(format!("{name}: npc {t} attacked us at {x},{z}: {} work locs there skipped for {} min", bad.len(), crate::claims::REFUSED_FOR.as_secs() / 60)); }
             }
         }
