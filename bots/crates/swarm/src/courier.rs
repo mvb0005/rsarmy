@@ -652,7 +652,10 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         if ready {
             // food first (a Steel may stand anywhere on the surface), then the teleport kit; no laws to be had: walk
             if survive::food_count(w) < FOOD_MIN { note(m, w, "food before the delivery trip", 0); return shrimps(m, w, rt); }
-            if let Some(v) = kit_plan(m, w, rt, sh, &WARE_KIT) { if !v.is_empty() || !at_station { return Some(v); } }
+            // (a pack too full for the kit's stacks goes without it: the shop refuses with "no inventory space" and the trip's walk is
+            // the same, only slower; Tia Turner relogged on 17 of those, 2026-11-22)
+            let missing = WARE_KIT.iter().filter(|(o, n)| w.inv.count(*o) < *n).count();
+            if w.free_slots() > missing { if let Some(v) = kit_plan(m, w, rt, sh, &WARE_KIT) { if !v.is_empty() || !at_station { return Some(v); } } }
             if let Some(v) = crate::supply::deliver_plan(&m.name, w, sh) {
                 let to = crate::supply::delivering_to(&m.name).unwrap_or_default();
                 note(m, w, &format!("delivering {held} book wares (next: {to})"), 0);
