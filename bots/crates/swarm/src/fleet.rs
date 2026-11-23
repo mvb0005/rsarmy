@@ -350,12 +350,24 @@ fn site_load(s: &Shared, site: &str, except: &str) -> usize {
 /// The site a bot should work: one with room first, then the highest level band it qualifies for (oaks over normal
 /// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
 /// evenly instead of 35 bots queueing on 8 trees (2026-11-17 audit).
+/// White Wolf Mountain's x: sites west of it (the hub) take two boat fares to reach from the east, and back
+const WOLF_X: i32 = 2970;
+/// False when `site` is across White Wolf Mountain from the bot and it can't pay the boats (2*BOAT_FARE+10 coins): its walk
+/// crosses the mountain, which a fragile bot has no safe path over (Wyn Carter, 2026-11-22: "exposed 333 > 330", dealt
+/// the hub's sites over and over). The side comes from the site's centre; an offline bot (no position) is unconstrained.
+fn can_cross_to(s: &Shared, name: &str, site: &Site) -> bool {
+    let Some(l) = s.live.get(name) else { return true };
+    let Some(p) = l.pos else { return true };
+    if p.1 >= 6400 { return true }
+    let coins: u32 = l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum();
+    (p.0 >= WOLF_X) == (site.center[0] >= WOLF_X) || coins >= 2 * BOAT_FARE + 10
+}
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
     // Diggers are dealt by ore demand: the ore the stock is shortest of first (ore_deficit)
     let digger = s.roster.iter().find(|m| m.name == name).is_none_or(|m| m.job == Job::Digger);
     let gap = if digger { ore_gaps(s, name) } else { HashMap::new() };
     // (a hub site west of White Wolf Mountain takes two boat fares: a bot without them earns them first, earn_fare)
-    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name))
+    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && can_cross_to(s, name, x))
         .min_by_key(|x| {
             let l = site_load(s, &x.name, name);
             // (the ore sites share iron's band for a Digger: the stock decides among them, by how short each ore is)
@@ -925,7 +937,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // the great migration (user, 2026-11-17): a western (hub) site is two boats away; short of the fares on
             // the mainland, earn them first by pickpocketing at Lumbridge (~25 picks)
             if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
-                if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
+                // (earn_fare None = no mark we can reach: hold, never fall through to the gather trip over the mountain)
+                sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
+                return earn_fare(w, rt).unwrap_or_default();
             }
             // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
             // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first. (Not gated on reachable():
@@ -933,7 +947,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // (a tree tier too: its "centre" is the spawn, so Yanille woodcutters stranded there with 18 coins failed 420
             // trips to the knife desk and the trees, 2026-11-21)
             if site.hub.is_none() && c.0 >= 2970 && w.pos().is_some_and(|p| p.0 < 2850 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
-                if let Some(v) = earn_fare(w, rt) { sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into(); return v; }
+                sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
+                return earn_fare(w, rt).unwrap_or_default();
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
             if m.job == Job::Woodcutter {
@@ -2854,6 +2869,25 @@ mod ore_tests {
         let next = best_site(&s, "Skip Me").expect("a site").name;
         assert_ne!(first, next);
         assert_eq!(best_site(&s, "Other").unwrap().name, first, "other bots are unaffected");
+    }
+
+    /// a bot across White Wolf Mountain from a site, with under 2 boat fares + 10, is not dealt it (either direction)
+    #[test]
+    fn no_deal_across_the_mountain_without_fares() {
+        load();
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Wyn".into(), job: Job::Digger, stage: 0, retired: false, site: None, anvil: None });
+        s.fleet.stats.insert("Wyn".into(), ([1, 1, 70, 1, 1, 1], [0; 6]));
+        let (hub, east): (Vec<_>, Vec<_>) = sites().sites.iter().filter(|x| x.kind == "mine" || x.ore.is_some()).partition(|x| x.center[0] < WOLF_X);
+        assert!(!hub.is_empty() && !east.is_empty());
+        let at = |s: &mut Shared, x: i32, coins: u32| { let l = s.live.entry("Wyn".into()).or_default(); l.pos = Some((x, 3200, 0)); l.inv = vec![(COINS, coins)]; };
+        at(&mut s, 3241, 5);
+        assert!(hub.iter().all(|x| !can_cross_to(&s, "Wyn", x)) && east.iter().all(|x| can_cross_to(&s, "Wyn", x)));
+        assert!(best_site(&s, "Wyn").is_some_and(|x| x.center[0] >= WOLF_X));
+        at(&mut s, 3241, 70);
+        assert!(hub.iter().all(|x| can_cross_to(&s, "Wyn", x)));
+        at(&mut s, 2590, 5);
+        assert!(east.iter().all(|x| !can_cross_to(&s, "Wyn", x)) && hub.iter().all(|x| can_cross_to(&s, "Wyn", x)));
     }
 
     /// 41 Diggers dealt one at a time: iron is stocked and coal and mithril are empty, so coal and mithril fill to their rocks
