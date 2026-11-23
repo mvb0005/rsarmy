@@ -353,7 +353,7 @@ fn best_site(s: &Shared, name: &str) -> Option<Site> {
     let digger = s.roster.iter().find(|m| m.name == name).is_none_or(|m| m.job == Job::Digger);
     let gap = if digger { ore_gaps(s, name) } else { HashMap::new() };
     // (a hub site west of White Wolf Mountain takes two boat fares: a bot without them earns them first, earn_fare)
-    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name))
+    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name))
         .min_by_key(|x| {
             let l = site_load(s, &x.name, name);
             // (the ore sites share iron's band for a Digger: the stock decides among them, by how short each ore is)
@@ -402,6 +402,17 @@ fn ore_gaps(s: &Shared, except: &str) -> HashMap<u16, i64> {
 /// Wolf Mountain): skipped by best_site for an hour, and the worker is dealt another site at once instead of holding
 static UNREACHABLE: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 fn site_unreachable(name: &str) -> bool { UNREACHABLE.lock().unwrap().iter().any(|(n, t)| n == name && t.elapsed() < Duration::from_secs(3600)) }
+
+/// (bot, site) pairs where THIS bot's own webwalk found no safe path ("exposed 332 > 330"): best_site skips them for
+/// 15 min for that bot, so a Digger dealt a coal/iron site it can't safely reach is dealt another instead of looping
+/// fail, relog, fail (2026-11-22, Edda Fletch, Jo Miller)
+static BOT_SKIP: Mutex<Vec<(String, String, Instant)>> = Mutex::new(Vec::new());
+const BOT_SKIP_FOR: Duration = Duration::from_secs(900);
+fn bot_skips(name: &str, site: &str) -> bool { BOT_SKIP.lock().unwrap().iter().any(|(n, x, t)| n == name && x == site && t.elapsed() < BOT_SKIP_FOR) }
+fn skip_site_for(name: &str, site: &str) {
+    let mut b = BOT_SKIP.lock().unwrap(); b.retain(|e| e.2.elapsed() < BOT_SKIP_FOR);
+    if !b.iter().any(|(n, x, _)| n == name && x == site) { b.push((name.to_string(), site.to_string(), Instant::now())); }
+}
 
 pub fn assign_job(s: &mut Shared, name: &str) {
     let Some(site) = best_site(s, name) else { return };
@@ -2324,10 +2335,20 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // a Digger's home rock timing out again and again is unusable for now (task::gather)
             if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }
             ss.backoff = Instant::now() + Duration::from_secs(1);
+            // our own site has no safe path for this bot: skip it for this bot and deal another site; that is no failure toward a relog
+            let mut redealt = false;
+            if why.starts_with("webwalk: no safe path") && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) {
+                if let Some(site) = m.site.clone() {
+                    skip_site_for(name, &site);
+                    let mut s = sh.lock().unwrap();
+                    assign_job(&mut s, name);
+                    redealt = member_mut(&mut s, name).is_some_and(|x| x.site.as_deref() != Some(site.as_str()));
+                }
+            }
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
             // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
-            if !quiet || ss.rot.fails % 5 == 0 { ss.fails_row += 1; }
+            if !redealt && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
             { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
@@ -2686,6 +2707,21 @@ mod ore_tests {
         // coal filling up shifts the share to what is still short
         let sh = ore_shares(&need, &|o| if o == COAL { 6_000 } else { 0 });
         assert!(sh[&COAL] < 12.0 / 17.0 && sh[&IRON] > 4.0 / 17.0);
+    }
+
+    /// a site this bot found no safe path to is skipped for that bot only, and assign_job deals another
+    #[test]
+    fn no_safe_path_site_is_skipped_per_bot() {
+        load();
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Skip Me".into(), job: Job::Digger, stage: 0, retired: false, site: None });
+        s.roster.push(Member { name: "Other".into(), job: Job::Digger, stage: 0, retired: false, site: None });
+        for n in ["Skip Me", "Other"] { s.fleet.stats.insert(n.into(), ([1, 1, 70, 1, 1, 1], [0; 6])); }
+        let first = best_site(&s, "Skip Me").expect("a site").name;
+        skip_site_for("Skip Me", &first);
+        let next = best_site(&s, "Skip Me").expect("a site").name;
+        assert_ne!(first, next);
+        assert_eq!(best_site(&s, "Other").unwrap().name, first, "other bots are unaffected");
     }
 
     /// 41 Diggers dealt one at a time: iron is stocked and coal and mithril are empty, so coal and mithril fill to their rocks
