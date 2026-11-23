@@ -671,9 +671,22 @@ fn travel_to(w: &World, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Acti
     }
 }
 
+/// On the Kandarin side of White Wolf Mountain with a risk budget under the crossing's 332 (no sturdy fighter): the ground
+/// routes home (rec_*) walk through its wolves and ice warriors.
+pub fn mountain_fragile(w: &World) -> bool {
+    w.pos().is_some_and(|p| p.2 == 0 && p.1 < 6400 && crate::fleet::west_side(p.0)) && w.region() == Region::Surface
+        && !crate::quest::role::on_karamja(w) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340
+}
+
 /// From a surface position anywhere, how to get to the tower ladder room.
 pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
+    // a fragile bot west of White Wolf Mountain (a Genie's teleport to Ardougne put Tigereye there, 10 hp, no food: it
+    // walked rec_35 over the mountain and died to wolves and ice warriors, 2026-11-23): no ground walk. Without both boat fares
+    // it earns them first (the fleet's earn_fare); with them webwalk's Travel goes by boat or refuses (hold).
+    if mountain_fragile(w) && w.inv.count(crate::ids::COINS) < 2 * crate::fleet::BOAT_FARE + 10 {
+        return crate::fleet::try_sites().and_then(|_| crate::fleet::earn_fare(w, rt)).unwrap_or_else(|| hold("west of White Wolf Mountain without the boat fares"));
+    }
     if let Some(v) = travel_to(w, TOWER_OUT, 1, "the Wizards' Tower") { return v; }
     for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "body_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
         if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
@@ -683,7 +696,7 @@ pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     else if w.dist(3253, 3400) <= 30 { vec![Action::Route("aubury_to_tower_ladder".into())] }
     // far from every work route after a random-event teleport: the recovery route passing closest, it ends at the
     // tower. Only in recovery (or standing on a teleport spot): a bot that merely wandered off holds and calls for help.
-    else if let Some(r) = (recovering() || crate::recovery::at_spot(w)).then(|| crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
+    else if let Some(r) = ((recovering() || crate::recovery::at_spot(w)) && !mountain_fragile(w)).then(|| crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
         .min_by_key(|r| rt.get(*r).map(|r| r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).min().unwrap_or(9999)).unwrap_or(9999))).flatten() {
         vec![Action::Route(r.into())]
     }
@@ -2043,5 +2056,25 @@ mod plant_turn_tests {
         events_observe("Near", &wa, &sh, &mut ea);
         sh.lock().unwrap().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
         assert!(events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "after the grace anyone may try");
+    }
+
+    #[test]
+    fn kandarin_landing_never_walks_the_mountain_recovery_route() {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((2615, 3207, 0)); // Ardougne, after a Genie's teleport
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (1154, 10)); }
+        assert!(mountain_fragile(&w));
+        let rt: Routes = HashMap::new();
+        let v = to_tower(&w, &rt);
+        assert!(!v.iter().any(|a| matches!(a, Action::Route(r) if r.starts_with("rec_"))), "{v:?}");
+        // a sturdy fighter and a bot east of the mountain are not held back
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (273_742, 60)); }
+        for i in 0..20 { w.inv.slots[i] = Some((379, 1)); } // lobsters: the food counts as hitpoints to spend
+        assert!(!mountain_fragile(&w), "a sturdy bot with food may cross");
+        w.inv.slots = vec![None; 28];
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (1154, 10)); }
+        w.me.pos = Some((3000, 3200, 0));
+        assert!(!mountain_fragile(&w));
     }
 }

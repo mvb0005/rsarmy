@@ -367,7 +367,7 @@ fn west_without_fares(w: &World) -> bool {
     w.pos().is_some_and(|p| p.0 < WOLF_X && p.2 == 0 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
 }
 /// The hub (west of White Wolf Mountain, boats away): x < 2850. Falador (2945) and Rimmington (2969) are mainland.
-fn west_side(x: i32) -> bool { x < 2850 }
+pub(crate) fn west_side(x: i32) -> bool { x < 2850 }
 /// True when a Travel to `goal` crosses White Wolf Mountain and the bot can't pay the boats (2*BOAT_FARE+10 coins): the walk
 /// has no safe path (exposed 332 > 330) and the trip would only fail, call for help and relog.
 fn mountain_blocked(w: &World, goal: &Goal) -> bool {
