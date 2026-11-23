@@ -74,10 +74,11 @@ pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165
     from_spawn: "", from_tower: "", from_fal: "" };
 /// Edgeville dungeon hill giants (npc 117 `giant`, level 28, max hit 4, drops big bones): content/maps m48_153 spawns
 /// x 3099-3122, z 9827-9850 (12). Reached through the Edgeville trapdoor (webwalk `pre` transport) and back by the ladder at
-/// 3096,9867. The danger layer lets a bot in only at 50+ base hp (below it every corridor spawn counts: exposed 490 > 330,
-/// measured 2026-11-23), so that is the gate; it carries food and eats it.
+/// 3096,9867. Below 50 base hp the danger layer counts every corridor spawn (exposed ~500 vs the 330 cap, measured
+/// 2026-11-23); the risk budget grows with the food carried (330 x (hp + heal) / hp), so a 40+ hp fighter goes in with 6
+/// lobsters and turns back at 2 (the way out then still fits the budget).
 pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 5, bones: BIG_BONES,
-    min_hp: 50, min_att: 25, food: 4, from_spawn: "", from_tower: "", from_fal: "" };
+    min_hp: 40, min_att: 25, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 pub const BIG_BONES: u16 = 532;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
 /// chickens (they keep their half of the old split)
@@ -150,9 +151,10 @@ pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     Some(p)
 }
 fn food_held(w: &World) -> u32 { crate::quest::survive::food_count(w) }
-/// out of food, hurt, in a food pen: go bank for more (the way out costs little at 50+ hp)
+/// a food pen's fighter that is out of food, or down to 2 pieces and hurt: go bank for more (the way out is only planned
+/// while the carried food still covers its risk)
 fn retreat(pen: &Pen, w: &World) -> bool {
-    pen.food > 0 && pen.here(w) && food_held(w) == 0 && w.level(3) as u32 * 10 < w.base_level(3) as u32 * 7
+    pen.food > 0 && pen.here(w) && (food_held(w) == 0 || (food_held(w) <= 2 && w.level(3) as u32 * 10 < w.base_level(3) as u32 * 7))
 }
 /// in either pen (the stranded check counts both as work)
 pub fn in_pen(w: &World) -> bool { PENS.iter().any(|p| p.here(w)) }
@@ -632,7 +634,7 @@ mod tests {
     /// the whole think: with a chicken free to fight, the fighter attacks it even with bones waiting; with every chicken
     /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
     fn stats_ok(hp: u8, att: u8) -> impl Fn(&str, &Pen) -> bool { move |_, p| hp >= p.min_hp && att >= p.min_att }
-    /// giants first and only for fighters who can take them (hp 50+, attack/strength 25+); the rest deal over the open pens
+    /// giants first and only for fighters who can take them (hp 40+, attack/strength 25+); the rest deal over the open pens
     #[test]
     fn giants_take_only_strong_fighters_and_fill_first() {
         let names: Vec<String> = (0..14).map(|i| format!("S{i:02}")).collect();
@@ -640,8 +642,8 @@ mod tests {
         let strong = assign_by(&refs, &PENS, &stats_ok(55, 40));
         assert_eq!(strong.values().filter(|p| p.name == GIANTS.name).count(), GIANTS.cap);
         assert_eq!(strong["S00"].name, "giants", "the first names take the giants");
-        let weak = assign_by(&refs, &PENS, &stats_ok(45, 40));
-        assert!(weak.values().all(|p| p.name != GIANTS.name), "45 hp is fragile in the dungeon (exposed 490 > 330)");
+        let weak = assign_by(&refs, &PENS, &stats_ok(35, 40));
+        assert!(weak.values().all(|p| p.name != GIANTS.name), "under 40 hp stays out");
         assert_eq!(weak.len(), 14);
         assert!(assign_by(&refs, &PENS, &stats_ok(55, 20)).values().all(|p| p.name != GIANTS.name));
     }
@@ -659,14 +661,14 @@ mod tests {
         assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]), "no food: to the Draynor bank");
         let w = giant_fighter("Gi Plan", (DRAYNOR_BANK.0, DRAYNOR_BANK.1), vec![], (55, 15000));
         assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::WalkNear(..), Action::BankOps { .. }]));
-        let w = giant_fighter("Gi Plan", (3230, 3297), vec![(379, 1); 5], (55, 15000));
+        let w = giant_fighter("Gi Plan", (3230, 3297), vec![(379, 1); 6], (55, 15000));
         let v = fighter_plan("Gi Plan", &w, &rt);
         assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
         // in a dungeon corridor (not yet in the pen): plan on to the camp; in the pen: nothing to plan
-        let w = giant_fighter("Gi Plan", (3103, 9909), vec![(379, 5)], (55, 15000));
+        let w = giant_fighter("Gi Plan", (3103, 9909), vec![(379, 6)], (55, 15000));
         assert!(in_dungeon(&w) && matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]));
         assert!(!crate::recovery::lost(Job::Duelist, &w) && crate::recovery::lost(Job::Miner, &w));
-        let w = giant_fighter("Gi Plan", (3112, 9835), vec![(379, 5)], (55, 15000));
+        let w = giant_fighter("Gi Plan", (3112, 9835), vec![(379, 6)], (55, 15000));
         assert!(GIANTS.here(&w) && fighter_plan("Gi Plan", &w, &rt).is_empty());
     }
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
