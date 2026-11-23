@@ -159,6 +159,15 @@ fn can_fetch(name: &str, w: &World) -> bool {
 }
 /// fighter → (when it last went to the bank for food, the food it held then)
 static FETCHED: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
+/// how long a bar lasts: (-1, nid) someone else's fight 10 s; (-2, nid) unreachable (a fence does not move) 10 min; a loot tile 2 min
+fn bar_secs(k: i32) -> u64 { match k { -1 => 10, -2 => 600, _ => 120 } }
+/// a re-plan within 20 s of the trip start keeps the first stamp, or a bank that gives nothing re-arms the check forever
+/// (Fen/Ada Steel livelocked at the Draynor booth, 2026-11-23)
+fn note_fetch(name: &str, held: u32) {
+    let mut m = FETCHED.lock().unwrap();
+    if m.get(name).is_some_and(|(t, _)| t.elapsed() <= Duration::from_secs(20)) { return; }
+    m.insert(name.to_string(), (Instant::now(), held));
+}
 fn food_held(w: &World) -> u32 { crate::quest::survive::food_count(w) }
 /// a food pen's fighter that is out of food, or down to 2 pieces and hurt: go bank for more (the way out is only planned
 /// while the carried food still covers its risk)
@@ -244,8 +253,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     let loot_unreachable = unreachable && c.g_loot_tile.is_some();
     let npc_unreachable = unreachable && c.g_loot_tile.is_none() && c.last_op.is_some();
     if loot_unreachable { if let Some(t) = c.g_loot_tile.take() { c.g_bad_tiles.push((t, Instant::now())); } c.g_op_seq = w.msg_seq; }
-    // bad loot tiles for 2 min; npcs barred: (-1, nid) someone else's fight, 10 s; (-2, nid) unreachable, 60 s
-    c.g_bad_tiles.retain(|(b, t)| t.elapsed() < Duration::from_secs(match b.0 { -1 => 10, -2 => 60, _ => 120 }));
+    // bad loot tiles for 2 min; npcs barred: (-1, nid) someone else's fight, 10 s; (-2, nid) unreachable, 10 min
+    c.g_bad_tiles.retain(|(b, t)| t.elapsed() < Duration::from_secs(bar_secs(b.0)));
 
     // our current target first (before looting: a cow's hide pickup outlasted the kill check, so no cow kill was counted)
     let visible = |nid: u16| w.npcs.list.iter().any(|n| n.nid == nid && pen.npcs.contains(&n.ntype));
@@ -412,7 +421,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         // short of food for a hard pen: the Draynor bank first (the way to Edgeville passes it)
         if w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
         let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::FOOD[0].0);
-        FETCHED.lock().unwrap().insert(name.to_string(), (Instant::now(), food_held(w)));
+        note_fetch(name, food_held(w));
         return vec![Action::WalkNear(DRAYNOR_BANK.0, DRAYNOR_BANK.1, 1),
             Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
     }
@@ -682,6 +691,19 @@ mod tests {
         assert!(GIANTS.here(&w) && fighter_plan("Gi Plan", &w, &rt).is_empty());
     }
     /// the bank looked at and holding no food (or a trip that brought none): the fighter works the goblins, not a livelock
+    #[test]
+    fn fetch_replans_keep_the_first_stamp_and_unreachable_bars_last() {
+        note_fetch("Nf Test", 0);
+        std::thread::sleep(Duration::from_millis(5));
+        note_fetch("Nf Test", 0);
+        { let m = FETCHED.lock().unwrap(); assert!(m["Nf Test"].0.elapsed() >= Duration::from_millis(5)); }
+        FETCHED.lock().unwrap().insert("Nf Test".into(), (Instant::now() - Duration::from_secs(30), 0));
+        note_fetch("Nf Test", 3);
+        assert_eq!(FETCHED.lock().unwrap()["Nf Test"].1, 3, "an old stamp is replaced by the next trip");
+        assert_eq!(bar_secs(-2), 600);
+        assert_eq!(bar_secs(-1), 10);
+    }
+
     #[test]
     fn giant_fighter_without_bankable_food_works_the_goblins() {
         let mut w = giant_fighter("Gi Dry", (3230, 3297), vec![], (55, 15000));
