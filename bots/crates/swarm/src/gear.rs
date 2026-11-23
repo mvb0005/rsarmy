@@ -60,11 +60,11 @@ impl Stats {
 }
 /// where wares can come from right now
 #[derive(Clone, Debug, Default)]
-pub struct Sources { /** bar objs the Smiths can get */ pub bars: Vec<u16>, /** the best Smithing level among the Smiths */ pub smithing: u8, /** shops the Buyer visits */ pub shops: bool,
+pub struct Sources { /** bar objs the Smiths can get */ pub bars: Vec<u16>, /** the most bars one Smith holds or banks, per bar obj (empty: no limit, only `bars` counts) */ pub stock: Vec<(u16, u32)>, /** the best Smithing level among the Smiths */ pub smithing: u8, /** shops the Buyer visits */ pub shops: bool,
     /** the right-hand weapons the combat style code knows how to fight with (duel::WEAPONS); empty = any */ pub weapons: Vec<u16> }
 impl Sources {
     /// a Smith of `level` can make it from these bars
-    pub fn smithable(&self, g: &Gear) -> bool { g.smith.as_ref().is_some_and(|s| s.col > 0 && s.level <= self.smithing && s.bar.is_some_and(|b| self.bars.contains(&b))) }
+    pub fn smithable(&self, g: &Gear) -> bool { g.smith.as_ref().is_some_and(|s| s.col > 0 && s.level <= self.smithing && s.bar.is_some_and(|b| self.bars.contains(&b) && (self.stock.is_empty() || self.stock.iter().any(|(o, n)| *o == b && *n >= s.bars)))) }
     pub fn buyable(&self, g: &Gear) -> bool { self.shops && !g.shops.is_empty() }
     pub fn any(&self, g: &Gear) -> bool { (g.slot != "righthand" || self.weapons.is_empty() || self.weapons.contains(&g.obj)) && (self.smithable(g) || self.buyable(g)) }
 }

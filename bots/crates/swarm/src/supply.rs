@@ -6,14 +6,17 @@
 //! stats allow that we can source now (`gear::best_for`: smithable from the bars the Smiths can get, or a shop) and, if
 //! that beats everything it carries, wears or banks, orders it. The order says how it is filled:
 //! - **Smith route** (armour; any ware a Smith can make): a Smith claims it (`make_next`: the oldest order it can make
-//!   from the bars it holds or banks) and delivers the product to the Steel that ordered it (user 2026-11-22: the Buyer only
-//!   buys from shops), the way the Buyer delivers: `deliver_plan` walks to the Steel, `deliver_serve` runs the trade.
+//!   from the bars it holds or banks) and smiths it at the Varrock west anvils. The Smith never leaves its loop to deliver
+//!   (user 2026-11-22: "keep the smiths in place and use couriers instead"): it hands the wares to the armour courier
+//!   stationed beside the anvils (`ware_desk`, ToOwner, owner = `station_courier`), and the courier carries them to the
+//!   Steels (batching, Varrock/Lumbridge/Falador teleports from its rune kit) with `deliver_plan`/`deliver_serve`.
+//!   No courier at the anvils: the Smith keeps smithing and holds the wares.
 //! - **Shop route** (a ware only a shop supplies, like Zeke's mithril scimitar): the Buyer buys it (content `owned_shop`
 //!   npcs and their stock from gear.json), with a lower ware that is still an upgrade standing in while it is sold out.
 //! - **The Buyer** (`Job::Buyer`, control `"buyer": "<name>"`, like the mule) holds both, and runs the handout desk
 //!   (`supply_out:<name>`, `desk::Flow::ToPartner`, wherever the deliverer stands). Its coins come from the treasury (`fleet::want_coins`).
 //! - **Delivery** (user 2026-11-18, "Buyer delivers"): Steels quest almost all the time, and their 5-minute rests kept
-//!   ending before a walk to Al Kharid did. So a deliverer (the Buyer with its shop buys, a Smith with what it made) walks to an
+//!   ending before a walk to Al Kharid did. So a deliverer (the Buyer with its shop buys, an armour courier with the Smiths' wares) walks to an
 //!   orderer whose wares it holds and trades them there. An orderer in a quest pocket is not delivered to (`deliverable`).
 //!   The orderer pauses only for the trade: an interruptible step (travel, walk, wait) is dropped, and a dialogue, bank or
 //!   shop step finishes first. The quester re-plans from its stage and inventory afterwards.
@@ -69,11 +72,12 @@ struct Order { slot: &'static str, obj: u16, route: Route, owned: i32, stats: St
 fn score_of(o: u16) -> i32 { gear::get(o).map(gear::score).unwrap_or(0) }
 fn name_of(o: u16) -> &'static str { gear::get(o).map(|g| g.name.as_str()).unwrap_or("?") }
 /// The ware (of those `has`) that satisfies an order, best first: wearable now, in the slot, better than what the orderer
-/// owns, no better than its target. With the target sold out (mithril: one per 40 min) a lower one that's still an upgrade
-/// goes out instead (the unarmed Cy Steel waited on mithril behind 9 others, 2026-11-18); the orderer keeps its order.
+/// owns. With the target sold out (mithril: one per 40 min) a lower one that's still an upgrade goes out instead (the
+/// unarmed Cy Steel waited on mithril behind 9 others, 2026-11-18); the orderer keeps its order. A better one than the
+/// target fills it too: the order is recomputed from the bars on hand, so one the last mithril bars were smithed from
+/// drops to steel while the finished mithril piece is still on its way (2026-11-22).
 fn acceptable(o: &Order, has: &dyn Fn(u16) -> bool) -> Option<u16> {
-    let top = score_of(o.obj);
-    gear::ranked(&o.stats, o.slot, &|g| has(g.obj) && gear::score(g) > o.owned && gear::score(g) <= top).first().map(|g| g.obj)
+    gear::ranked(&o.stats, o.slot, &|g| has(g.obj) && gear::score(g) > o.owned).first().map(|g| g.obj)
 }
 /// what the Buyer hands this orderer from what it holds: one ware per open order
 fn gives(orders: &[Order], has: &dyn Fn(u16) -> bool) -> Vec<u16> {
@@ -117,6 +121,8 @@ struct Book {
     calc: HashMap<String, Instant>,
     /// what the Buyer holds, by obj (its think refreshes it; the Smiths' claims count it as covered)
     buyer_inv: HashMap<u16, u32>,
+    /// what each armour courier holds, by obj, and when its think said so (counted as covered like the Buyer's)
+    courier_inv: HashMap<String, (Instant, HashMap<u16, u32>)>,
     /// a ware the shop ran out of: skip it until then
     sold_out: HashMap<u16, Instant>,
     /// the Buyer's last shop visit: (ware, held before, target, when, msg seq at the start)
@@ -163,7 +169,7 @@ pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
 pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
 
 /// a combat piece the book trades in (the Buyer holds these; everything else is junk to it)
-fn is_book_ware(o: u16) -> bool { gear::get(o).is_some_and(|g| gear::COMBAT_SLOTS.contains(&g.slot.as_str())) }
+pub(crate) fn is_book_ware(o: u16) -> bool { gear::get(o).is_some_and(|g| gear::COMBAT_SLOTS.contains(&g.slot.as_str())) }
 /// the Buyer (resolved from the roster each think)
 pub fn buyer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Buyer && !m.retired).map(|m| m.name.clone()) }
 
@@ -191,8 +197,8 @@ fn worn_at(w: &World, slot: &str) -> Option<u16> { gear::worn_index(slot).and_th
 
 /// what the Smiths can make bars of now, as the book's sources (fleet::smith_capacity); the shops the Buyer visits
 fn book_sources(s: &Shared) -> Sources {
-    let (bars, smithing) = crate::fleet::smith_capacity(s);
-    Sources { bars, smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec() }
+    let (stock, smithing) = crate::fleet::smith_capacity(s);
+    Sources { bars: stock.iter().map(|(b, _)| *b).collect(), stock, smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec() }
 }
 /// The order for one slot: the best wearable we can source that beats what is owned, and how it is filled. Armour comes from
 /// the Smiths whenever any smithable piece exists (they make it from bars we hold; the shops stock a few per hour); a weapon
@@ -265,7 +271,8 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let (dels, src) = {
         let s = sh.lock().unwrap();
         let b = buyer(&s);
-        let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && (m.job == Job::Smith || Some(&m.name) == b.as_ref()))
+        // (the deliverers: the Buyer and the armour couriers; the Smiths hand their wares to a courier at the anvils)
+        let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && (m.job == Job::Carrier || Some(&m.name) == b.as_ref()))
             .filter_map(|m| s.live.get(&m.name).filter(|l| l.online).map(|l| (m.name.clone(), l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect(), l.pos))).collect();
         (dels, book_sources(&s))
     };
@@ -293,8 +300,12 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             }
         }
         for h in had.iter().filter(|h| !want.iter().any(|o| o.slot == h.slot)) {
-            log.push(format!("{name}: SUPPLY order filled: {} ({})", name_of(h.obj), h.slot));
-            b.given += 1;
+            // filled = the Steel owns (wears, carries or banks) the ware ordered or a better one for the slot; else the order is
+            // withdrawn (no bars for it any more, a better source, a quest)
+            if owned_score(w, h.slot).is_some_and(|x| x >= score_of(h.obj)) {
+                log.push(format!("{name}: SUPPLY order filled: {} ({})", name_of(h.obj), h.slot));
+                b.given += 1;
+            } else { log.push(format!("{name}: SUPPLY order withdrawn: {} ({}): not makeable or buyable now", name_of(h.obj), h.slot)); }
         }
         if want.is_empty() { b.ready.remove(name); } else { b.orders.insert(name.to_string(), want); }
         b.log.extend(log);
@@ -414,7 +425,7 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
         let can = sm.bar.map(|bar| bars(bar) / per).unwrap_or(0);
         if can == 0 { continue; }
         let demand = b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.obj == obj && now.duration_since(o.at) < STALE).count() as u32;
-        let covered = b.buyer_inv.get(&obj).copied().unwrap_or(0) + b.claims.values().filter(|c| c.obj == obj).map(|c| c.n).sum::<u32>();
+        let covered = b.buyer_inv.get(&obj).copied().unwrap_or(0) + b.courier_inv.values().filter(|(t, _)| t.elapsed() < Duration::from_secs(90)).map(|(_, m)| m.get(&obj).copied().unwrap_or(0)).sum::<u32>() + b.claims.values().filter(|c| c.obj == obj).map(|c| c.n).sum::<u32>();
         if demand <= covered { continue; }
         // (wares already in the pack, from before a reload, count toward the claim)
         let h = held(obj);
@@ -424,6 +435,81 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
         return Some(Make { gear: g, left: n - h, held: h });
     }
     None
+}
+// ---------------------------------------------------------------- Smith → courier handover
+/// where the armour courier stands: between the Varrock west anvils (3188, 3421-3426) and the bank (3186, 3436)
+pub const STATION: (i32, i32) = (3188, 3430);
+/// the handover desk (ToOwner): the Smiths hand the finished book wares to the courier stationed here
+pub fn ware_desk() -> DeskSpec {
+    DeskSpec { level: 0, name: "ware_in", flow: Flow::ToOwner, at: STATION, radius: 12, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding }
+}
+/// the courier's slots used before it takes no more wares at the anvils (a rune kit, food and coins ride in the rest)
+const COURIER_FULL: usize = 20;
+/// The wares of `objs` that fill an open order now, plus the one a claim holds: what a Smith keeps in its pack through the
+/// bank steps (never deposited: the iron xp products are combat gear too, so "any combat piece" would keep them all)
+pub fn keep_wares(smith: &str, objs: &[u16]) -> Vec<u16> {
+    let b = BOOK.lock().unwrap();
+    let mut v: Vec<u16> = b.orders.values().flatten().filter_map(|o| acceptable(o, &|x| objs.contains(&x))).collect();
+    if let Some(c) = b.claims.get(smith) { if objs.contains(&c.obj) { v.push(c.obj); } }
+    v.sort(); v.dedup(); v
+}
+/// the wares of `objs` that fill an open order (the handover's load and a courier's cargo)
+pub fn wanted_wares(objs: &[u16]) -> Vec<u16> {
+    let b = BOOK.lock().unwrap();
+    let mut v: Vec<u16> = b.orders.values().flatten().filter_map(|o| acceptable(o, &|x| objs.contains(&x))).collect();
+    v.sort(); v.dedup(); v
+}
+fn held_objs(w: &World) -> Vec<u16> { w.inv.slots.iter().flatten().map(|(o, _)| *o).collect() }
+/// the wares a Smith's pack holds for the book (in a trade window, its offer counts)
+pub fn smith_wares(w: &World) -> Vec<u16> {
+    let mut o = held_objs(w); o.extend(w.trade_mine.slots.iter().flatten().map(|(x, _)| *x)); wanted_wares(&o)
+}
+/// How many book wares a courier holds, by obj; refreshes what the book counts as covered (`make_next`)
+pub fn report_held(name: &str, w: &World) -> u32 {
+    let held: HashMap<u16, u32> = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m });
+    let n = held.values().sum();
+    BOOK.lock().unwrap().courier_inv.insert(name.to_string(), (Instant::now(), held));
+    n
+}
+/// the armour couriers: the online Carriers but the iron shipper (courier.rs)
+pub fn couriers(s: &Shared) -> Vec<String> {
+    let ship = crate::courier::shipper(s);
+    let mut v: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && ship.as_deref() != Some(m.name.as_str()) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect();
+    v.sort(); v
+}
+/// the courier that takes wares at the anvils now: stationed there (on the ground floor, in the desk's reach) with room;
+/// the first by name. None: the Smiths keep smithing and hold their wares.
+pub fn station_courier(s: &Shared) -> Option<String> {
+    let spec = ware_desk();
+    couriers(s).into_iter().find(|n| s.live.get(n).is_some_and(|l| l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
+        && l.inv.iter().filter(|(_, c)| *c > 0).count() <= COURIER_FULL))
+}
+/// the desk's load: the wares the Smith holds that fill an open order (everything of each)
+pub fn ware_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
+    let l = s.live.get(partner)?;
+    let objs: Vec<u16> = l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect();
+    let v: Load = wanted_wares(&objs).into_iter().map(|o| (o, 0)).collect();
+    (!v.is_empty()).then_some(v)
+}
+/// a Smith waiting this long at the desk without a trade lets go for HAND_REST (no courier answering, a failed window)
+const HAND_WAIT: Duration = Duration::from_secs(150);
+const HAND_REST: Duration = Duration::from_secs(300);
+static HAND: LazyLock<Mutex<HashMap<String, (Instant, usize)>>> = LazyLock::new(Default::default);
+/// A Smith holding wares at the anvils with a courier stationed there: (the courier, the load to hand over). The think runs
+/// the desk (`partner_tick`) instead of the plan while this is Some.
+pub fn handover(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(String, Load)> {
+    let objs = smith_wares(w);
+    let spec = ware_desk();
+    if objs.is_empty() { HAND.lock().unwrap().remove(name); return None; }
+    if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
+    // (Shared before HAND: never lock Shared with a module static held)
+    let owner = station_courier(&sh.lock().unwrap())?;
+    let mut h = HAND.lock().unwrap();
+    let e = h.entry(name.to_string()).or_insert((Instant::now(), objs.len()));
+    if e.1 != objs.len() { *e = (Instant::now(), objs.len()); }
+    if e.0.elapsed() > HAND_WAIT + HAND_REST { *e = (Instant::now(), objs.len()); }
+    if e.0.elapsed() > HAND_WAIT { return None; }
+    Some((owner, objs.into_iter().map(|o| (o, 0)).collect()))
 }
 /// The Smith's claimed ware (the anvil menu click reads its position)
 pub fn making(smith: &str) -> Option<&'static Gear> { BOOK.lock().unwrap().claims.get(smith).and_then(|c| gear::get(c.obj)) }
@@ -721,7 +807,7 @@ mod tests {
     }
 
     const IRON_BAR: u16 = 2351;
-    fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec() } }
+    fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], stock: vec![], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec() } }
     fn stats(att: u8, def: u8) -> Stats { Stats { attack: att, strength: att, defence: def, ranged: 1, magic: 1, quests: vec![] } }
     fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), at: Instant::now() } }
 
@@ -891,6 +977,48 @@ mod tests {
         BOOK.lock().unwrap().ready.clear();
         w.inv.slots[0] = Some((body, 1));
         assert!(deliver_plan("S1", &w, &sh).is_none());
+    }
+
+    #[test]
+    fn mithril_made_from_the_last_bars_still_fills_the_orders() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let key = |k: &str| gear::all().find(|g| g.key == k).unwrap().obj;
+        let st = Stats { attack: 40, strength: 40, defence: 40, ranged: 1, magic: 1, quests: vec![] };
+        // five mithril bars on hand: a mithril body is makeable now; with two nothing mithril is, and steel is ordered instead
+        let src = |n: u32| Sources { bars: vec![2351, 2353, 2359], stock: vec![(2351, 50), (2353, 50), (2359, n)], smithing: 70, shops: false, weapons: vec![] };
+        assert_eq!(order_for(&st, "torso", None, &src(5)).map(|x| x.0), Some(key("mithril_platebody")));
+        assert_eq!(order_for(&st, "torso", None, &src(2)).map(|x| x.0), Some(key("steel_platebody")));
+        // the Smith used the last bars: the order recomputes to steel, and the finished mithril body still fills it
+        let steel_order = order(key("steel_platebody"), Route::Smith, 0, &st);
+        assert_eq!(acceptable(&steel_order, &|x| x == key("mithril_platebody")), Some(key("mithril_platebody")));
+        // a Steel that cannot wear mithril (Defence 10) is not handed one
+        let low = Stats { defence: 10, ..st.clone() };
+        assert_eq!(acceptable(&order(key("steel_platebody"), Route::Smith, 0, &low), &|x| x == key("mithril_platebody")), None);
+        // wares at a courier count as covered: no second Smith makes the body
+        {
+            let mut b = BOOK.lock().unwrap();
+            b.orders.clear(); b.claims.clear(); b.buyer_inv.clear(); b.courier_inv.clear();
+            b.orders.insert("A".into(), vec![order(key("iron_platebody"), Route::Smith, 0, &st)]);
+            b.courier_inv.insert("C".into(), (Instant::now(), HashMap::from([(key("iron_platebody"), 1)])));
+        }
+        assert!(make_next("S1", 70, &|_| 0, &|_| 100).is_none(), "the courier holds it already");
+        BOOK.lock().unwrap().courier_inv.clear();
+    }
+
+    #[test]
+    fn only_wares_that_fill_an_order_are_handed_over_or_kept() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let key = |k: &str| gear::all().find(|g| g.key == k).unwrap().obj;
+        let st = Stats { attack: 40, strength: 40, defence: 30, ranged: 1, magic: 1, quests: vec![] };
+        {
+            let mut b = BOOK.lock().unwrap();
+            b.orders.clear(); b.claims.clear();
+            b.orders.insert("A".into(), vec![order(key("iron_platebody"), Route::Smith, 0, &st)]);
+        }
+        // the body fills A's order; the helm is an xp product no one ordered
+        assert_eq!(wanted_wares(&[key("iron_platebody"), key("iron_full_helm"), 2347]), vec![key("iron_platebody")]);
+        assert_eq!(keep_wares("S1", &[key("iron_platebody"), key("iron_full_helm")]), vec![key("iron_platebody")]);
+        BOOK.lock().unwrap().orders.clear();
     }
 }
 
