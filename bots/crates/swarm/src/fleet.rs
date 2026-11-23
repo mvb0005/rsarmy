@@ -1439,13 +1439,15 @@ const BAR_DRY: Duration = Duration::from_secs(10 * 60);
 /// What the Smiths can make bars of right now, for the armour book (supply.rs): the bar objs and the best Smithing level
 /// among them. A bar type counts while a smith holds or banks some, or the Quartermaster's stock feeds a pack of its
 /// recipe (iron: a load of ore notes; steel and mithril: the ore and coal for a full pack).
-pub fn smith_capacity(s: &Shared) -> (Vec<u16>, u8) {
+pub fn smith_capacity(s: &Shared) -> (Vec<(u16, u32)>, u8) {
     let level = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max().unwrap_or(1);
-    let made = bar_counts(s);
-    let have = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
-    let bars = sites().recipes.iter().filter(|r| r.level <= level && (made.get(&r.bar).is_some_and(|n| *n > 0) || recipe_full(r, &have)))
-        .map(|r| r.bar).collect();
-    (bars, level)
+    // the bars one Smith holds or has banked (a piece is smithed from one Smith's bars): what is makeable now, not what a
+    // recipe could make (open mithril orders stood while no mithril bar existed, 2026-11-22)
+    let stock: Vec<(u16, u32)> = sites().recipes.iter().filter(|r| r.level <= level).filter_map(|r| {
+        let n = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| bars_all_of(s, &m.name, r.bar)).max().unwrap_or(0);
+        (n > 0).then_some((r.bar, n))
+    }).collect();
+    (stock, level)
 }
 
 /// The iron smith that keeps bars for the Steels. The pick sticks while that smith qualifies and isn't dry; otherwise
@@ -1469,6 +1471,8 @@ pub fn bar_event(s: &mut Shared, who: &str, state: String) {
 /// the bars the smelters make (the bar desk hands out any of them)
 pub const BARS: [u16; 3] = [IRON_BAR, STEEL_BAR, MITHRIL_BAR];
 fn bars_of(s: &Shared, name: &str, bar: u16) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == bar).map(|(_, n)| *n).sum()).unwrap_or(0) }
+/// one bar type a Smith holds plus what its bank held when last seen
+fn bars_all_of(s: &Shared, name: &str, bar: u16) -> u32 { bars_of(s, name, bar) + s.fleet.bar_bank.get(name).and_then(|x| x.get(&bar)).copied().unwrap_or(0) }
 /// bars of every type a bot holds (the keeper is the smith holding the most)
 fn bars_all(s: &Shared, name: &str) -> u32 { BARS.iter().map(|b| bars_of(s, name, *b)).sum() }
 /// bars still owed to the Steels in line (what they registered, less what they hold)
@@ -1728,14 +1732,6 @@ fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<
 fn smelter_have(w: &World, obj: u16) -> u32 {
     w.inv.count(obj) + if w.bank_seen { w.bank.count(obj) } else { 0 } + cert_of(obj).map_or(0, |c| w.inv.count(c))
 }
-/// A Smith holding finished book wares: walk them to the Steel that ordered one (supply.rs deliver_plan; the think hook
-/// runs the trade). None: no orderer is deliverable now (in a quest pocket, offline): it keeps the wares and carries on.
-fn book_deliver(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let v = crate::supply::deliver_plan(&m.name, w, sh)?;
-    let to = crate::supply::delivering_to(&m.name).unwrap_or_default();
-    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = format!("delivering the book wares to {to}");
-    Some(v)
-}
 /// a smelter at the Quartermaster with nothing to smelt: no ore or notes on us, none in the bank, not off to smith
 fn smelter_needs_ore(w: &World) -> bool {
     let lvl = w.level(STAT_SMITHING);
@@ -1750,12 +1746,9 @@ fn smelter_needs_ore(w: &World) -> bool {
 /// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
 fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     // The armour book (supply.rs, user 2026-11-22: "equip our bots with the best armor we can craft"): the oldest order this
-    // Smith can make from the bars it holds or banks comes before xp items. Finished wares go to the Steel that ordered one.
+    // Smith can make from the bars it holds or banks comes before xp items. Finished wares are handed to the armour courier at the anvils (supply.rs handover; the Smith never leaves its loop).
     let bars_at = |o: u16| w.inv.count(o) + if w.bank_seen { w.bank.count(o) } else { 0 };
     let book = crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + w.trade_mine.count(o), &bars_at);
-    if book.as_ref().is_some_and(|mk| mk.left == 0 && mk.held > 0) {
-        if let Some(v) = book_deliver(m, w, sh) { return Some(v); }
-    }
     let make = book.as_ref().filter(|mk| mk.left > 0);
     let (bar, per) = match make.and_then(|mk| mk.gear.smith.as_ref()) { Some(sm) => (sm.bar.unwrap_or(IRON_BAR), sm.bars), None => (IRON_BAR, iron_product(w.level(STAT_SMITHING)).3) };
     // (ore: raw ore and coal in the pack, notes: any ore note)
@@ -1770,8 +1763,11 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
     // three spare pickaxes left Vera Hewer 15 ore a trip), a smith at the anvils its hammer and bars. Everything else
     // (products, coins, pickaxes, gems, event junk) goes in the bank, and the hammer comes back out at Varrock.
+    // (book wares waiting for a courier stay in the pack at every bank step: a Smith deposited its finished pieces at the
+    // smelter's bank, and they were never delivered)
+    let wares = crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>());
     let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
-        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o)).collect();
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
     };
     // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
@@ -2019,9 +2015,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     w.messages.extend(msgs.iter().filter(|m| m.contains("not here for you") || m.contains("You pick the fruit")).cloned());
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
-        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk(), &crate::supply::give_desk(name, crate::supply::HUB)], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Cutler { crate::desk::heard_request(sh, &[&knife_desk()], who, w.frames); } }
-        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Carrier { crate::courier::heard_request(sh, w, who); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Carrier { crate::courier::heard_request(sh, name, w, who); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { crate::desk::heard_request(sh, &[&qm_iron_desk(), &qm_in_desk()], who, w.frames); } }
         if m.job == Job::Cook {
             if let Some(who) = msg.strip_suffix(":tradereq:") {
@@ -2095,6 +2091,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a courier eats every frame and escapes when it can't (courier.rs: the user's food/escape rules)
     // (questing as a guest, the quest role's survival tick eats instead: rcarmy runs it for every active quester)
     if m.job == Job::Carrier && !crate::quest::role::active(name) { crate::courier::tick(name, w, out, exec, sh); }
+    if m.job == Job::Carrier { crate::supply::report_held(name, w); }
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
       // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s
@@ -2253,9 +2250,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
-    // a Smith delivering a book ware beside its Steel (supply.rs): the trade runs before any other desk
-    let book_give = m.job == Job::Smith && !on_stage && crate::supply::giving(name, w, sh);
+    // an armour courier delivering a book ware beside its Steel (supply.rs): the trade runs after the handover desk
+    let book_give = m.job == Job::Carrier && !on_stage && crate::supply::giving(name, w, sh);
     if book_give { at_desk = true; }
+    // a Smith with finished wares at the anvils, a courier stationed there: hand them over (supply.rs handover desk)
+    let ware_spec = crate::supply::ware_desk();
+    let handing = if m.job == Job::Smith && !on_stage { crate::supply::handover(name, w, sh) } else { None };
+    if handing.is_some() && !exec.busy() { at_desk = true; }
+    else if m.job == Job::Smith && !window_recent && crate::desk::in_line(sh, &ware_spec, name) { crate::desk::leave(sh, &ware_spec, name); }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
     // the owner cook serves it between fish trades
     let food = cook_food_desk();
@@ -2393,8 +2395,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
     else if let (Some(spec), true) = (&courier_desk, at_desk) {
         if spec.name == "iron_pickup" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::pickup_load); }
+        else if spec.name == "ware_in" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::supply::ware_load); }
         else { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::law_load); }
     }
+    else if let (Some((owner, load)), true) = (&handing, at_desk) { crate::desk::partner_tick(name, owner, &ware_spec, load, w, out, sh, &mut ss.dctl); }
     else if let (Some(c), true) = (&collector, at_desk) { crate::desk::partner_tick(name, c, &pickup, &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
     else if knife_partner && at_desk {
         let c = cutler(&sh.lock().unwrap());

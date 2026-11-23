@@ -171,8 +171,10 @@ fn note(m: &Member, w: &World, phase: &str, casts_left: u32) {
 }
 
 /// the objs a courier keeps (anything else is dropped: bones, feathers, raw chicken)
-fn keep() -> Vec<u16> {
-    let mut k = vec![COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW, ARDY_SCROLL, crate::fleet::CERT_IRON];
+fn keep(w: &World) -> Vec<u16> {
+    // (the armour book's wares the Smiths handed over ride until they're delivered)
+    let mut k: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| crate::supply::is_book_ware(*o)).collect();
+    k.extend([COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW, ARDY_SCROLL, crate::fleet::CERT_IRON]);
     k.extend(survive::FOOD.iter().map(|(o, _)| *o));
     k
 }
@@ -257,8 +259,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
             if let Some(v) = read_scroll(m, w) { return Some(v); }
         }
     }
-    if w.inv.slots.iter().flatten().any(|(o, _)| !keep().contains(o)) { return Some(vec![Action::Drop { keep: keep() }]); }
+    if w.inv.slots.iter().flatten().any(|(o, _)| !keep(w).contains(o)) { return Some(vec![Action::Drop { keep: keep(w) }]); }
     if w.level(STAT_MAGIC) < MAGIC_GOAL { return train(m, w, rt, sh); }
+    // trained: the armour courier (user 2026-11-22: "keep the smiths in place and use couriers instead")
+    if let Some(v) = ware_plan(m, w, rt, sh) { return Some(v); }
     // trained: law farming and deliveries come next (docs/COURIER.md build order 2-3); hold at the bank meanwhile
     // (a Wait that times out counts as a failure and 12 relog: WalkNear is done at once when we're there)
     note(m, w, "trained: waiting for the law-farm phase", 0);
@@ -503,6 +507,12 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
         let mut seen = SEEN.lock().unwrap();
         if seen.insert(name.to_string(), n).is_some_and(|was| n > was) { notes_in(name); }
     }
+    // the armour courier stationed at the Varrock anvils: the Smiths' handover desk (supply.rs)
+    {
+        let ws = crate::supply::ware_desk();
+        let here = w.pos().is_some_and(|(x, z, l)| l == 0 && (x - ws.at.0).abs().max((z - ws.at.1).abs()) <= ws.radius);
+        if here && (window_recent || crate::desk::has_work(sh, &ws)) && crate::supply::station_courier(&sh.lock().unwrap()).as_deref() == Some(name) { return Some(ws); }
+    }
     let at_pk = at_pickup(w) && (window_recent || crate::desk::has_work(sh, &pickup_desk()));
     // a Digger being served keeps the pickup desk; otherwise a called Steel in the law line wins even at the pickup (the courier
     // waits for laws standing there, and the pickup desk closed every law window as a stranger's: "no line of ours holds",
@@ -519,8 +529,8 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
 }
 /// at the pickup with both desks live: the law line wins when it has anyone (the pickup has no current partner here)
 fn law_wins(at_pickup_desk: bool, law_line: bool) -> bool { !at_pickup_desk || law_line }
-pub fn heard_request(sh: &Arc<Mutex<Shared>>, w: &World, who: &str) {
-    crate::desk::heard_request(sh, &[&pickup_desk()], who, w.frames);
+pub fn heard_request(sh: &Arc<Mutex<Shared>>, name: &str, w: &World, who: &str) {
+    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::give_desk(name, crate::supply::HUB)], who, w.frames);
     if let Some(p) = w.pos() { crate::desk::heard_request(sh, &[&law_desk((p.0, p.1))], who, w.frames); }
 }
 /// a note arrived at the pickup (fleet think sees the count rise)
@@ -601,6 +611,53 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     Some(vec![Action::Travel(Goal::near(0, PICKUP.0, PICKUP.1, 2))])
 }
 
+// ---------------------------------------------------------------- the armour courier (supply.rs)
+/// wares held before the courier sets out (the Smiths make a few at a time, and the Steels are 150-240 tiles off)
+const WARE_BATCH: u32 = 4;
+/// ...or the oldest wares have waited this long
+const WARE_WAIT: Duration = Duration::from_secs(150);
+/// when each armour courier last took on wares (the batch timer), and how many it held then
+static WARE_GAIN: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
+
+/// The armour courier's plan (user 2026-11-22): stand beside the Varrock west anvils, where the Smiths hand finished book
+/// wares over (supply.rs `ware_desk`; the think runs the desk), then carry a batch to the Steels that ordered them
+/// (`deliver_plan`, with Varrock/Lumbridge/Falador teleports when the kit is in the pack) and come back. The iron shipper
+/// (`shipper`) is not one. None: not ours.
+fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    if shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str()) { return None; }
+    let held = crate::supply::report_held(&m.name, w);
+    let (sx, sz) = crate::supply::STATION;
+    let at_station = w.pos().is_some_and(|p| p.2 == 0) && w.dist(sx, sz) <= 6;
+    let waited = {
+        let mut g = WARE_GAIN.lock().unwrap();
+        let e = g.entry(m.name.clone()).or_insert((Instant::now(), held));
+        if held > e.1 || held == 0 { *e = (Instant::now(), held); }
+        e.0.elapsed()
+    };
+    if held > 0 {
+        let ready = held >= WARE_BATCH || waited >= WARE_WAIT;
+        if ready {
+            // food first (a Steel may stand anywhere on the surface), then the teleport kit; no laws to be had: walk
+            if survive::food_count(w) < FOOD_MIN { note(m, w, "food before the delivery trip", 0); return shrimps(m, w, rt); }
+            if let Some(v) = kit_plan(m, w, rt, sh, &WARE_KIT) { if !v.is_empty() || !at_station { return Some(v); } }
+            if let Some(v) = crate::supply::deliver_plan(&m.name, w, sh) {
+                let to = crate::supply::delivering_to(&m.name).unwrap_or_default();
+                note(m, w, &format!("delivering {held} book wares (next: {to})"), 0);
+                return Some(v);
+            }
+        } else if at_station {
+            note(m, w, &format!("at the anvils with {held} wares, a batch is {WARE_BATCH}"), 0);
+            return Some(vec![]);
+        }
+    }
+    if !at_station {
+        note(m, w, "back to the Varrock anvils", 0);
+        return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]);
+    }
+    note(m, w, "stationed at the Varrock anvils for the Smiths' wares", 0);
+    Some(vec![])
+}
+
 /// Before an empty leg: food, and the boat fares (Port Sarim ↔ Karamja ↔ Ardougne). None: ready.
 fn trip_ready(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     if survive::food_count(w) < FOOD_MIN { return shrimps(m, w, rt); }
@@ -609,7 +666,14 @@ fn trip_ready(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
 }
 
 /// The trip's runes: laws (our bank, else a Steel's), water and air (a shop). None: we hold them all.
-fn runes_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+fn runes_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> { kit_plan(m, w, rt, sh, &TRIP_RUNES) }
+/// the armour courier's teleport kit: Varrock (law, fire, air), Lumbridge (law, earth, air) and Falador (law, water, air) with
+/// a spare of each (small batches, user 2026-11-18)
+const WARE_KIT: [(u16, u32); 5] = [(LAW, 3), (AIR, 9), (FIRE, 2), (EARTH, 2), (WATER, 2)];
+/// shop slot of a rune (Betty's and Aubury's stock: fire, water, air, earth, mind)
+fn rune_slot(o: u16) -> usize { match o { FIRE => 0, WATER => 1, AIR => AIR_SLOT, EARTH => 3, _ => 4 } }
+/// The kit's runes: laws (our bank, else a Steel's), the rest from a rune shop. None: we hold the kit.
+fn kit_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, kit: &[(u16, u32)]) -> Option<Vec<Action>> {
     let laws = w.inv.count(LAW);
     // too many laws carried: the rest to the bank when we pass one (small batches)
     if laws > LAWS_CARRIED {
@@ -631,14 +695,14 @@ fn runes_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
     LAW_FROM.lock().unwrap().retain(|_, (c, _)| c != &m.name);
     LAW_WAIT.lock().unwrap().remove(&m.name);
     // water and air: a small batch at a rune shop (Betty, Aubury: slots 1 and 2)
-    let short: Vec<(u16, u32)> = TRIP_RUNES.iter().filter(|(o, _)| *o != LAW).filter(|(o, n)| w.inv.count(*o) < *n).copied().collect();
+    let short: Vec<(u16, u32)> = kit.iter().filter(|(o, _)| *o != LAW).filter(|(o, n)| w.inv.count(*o) < *n).copied().collect();
     if short.is_empty() { return None; }
     if w.inv.count(COINS) < 200 { note(m, w, "coins for the trip's runes", 0); return crate::fleet::want_coins(m, w, rt, sh, 500); }
     let shop = SHOPS.iter().min_by_key(|s| w.dist(s.at.0, s.at.1))?;
-    note(m, w, "buying the trip's water and air runes", 0);
+    note(m, w, "buying the trip's runes", 0);
     let v = crate::fleet::go(rt, w, shop.at, &[], 3)?;
     if !v.is_empty() { return Some(v); }
-    Some(short.iter().map(|(o, n)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, if *o == WATER { 1 } else { AIR_SLOT })),
+    Some(short.iter().map(|(o, n)| Action::Shop { npc: shop.npc, sell: vec![], buy: Some((*o, rune_slot(*o))),
         until: Cond::Any(vec![Cond::AtLeast(*o, n * 5), Cond::Msg("The shop has run out of stock")]), timeout: 60 }).collect())
 }
 
