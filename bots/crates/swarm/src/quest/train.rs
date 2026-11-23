@@ -427,12 +427,25 @@ const GATE_NEAR: i32 = 12;
 /// for free later; "Sorry, I'm a bit busy." would cost 1000 coins then), forcewalks us to 2461,3380, and the next op crosses.
 pub const FEMI_CHOICE: &str = "OK then.";
 
+use super::boxes::Area;
+/// this module's boxes (quest::boxes checks them against the map)
+pub const BOXES: &[&Area] = &[&TUBE];
+/// The pipes' tube: 2483..2488 x 3432..3435 (20 tiles) between the pipe locs. Sealed by
+/// the collision map on every side (web walking: "no path ... 20 tiles searched", Cy/Gus Steel 2026-11-22): a relog or a
+/// deploy mid-pipe leaves us inside. Out through the far loc at z 3435 (its script only refuses from z > the loc's:
+/// forcewalk to z 3434, then exactmove to 3437).
+pub const TUBE: Area = Area::room("train::in_tube", &[(0, 2483, 2488, 3432, 3435)], &[(0, 2485, 3433)]);
+
 fn in_box(b: (i32, i32, i32, i32), x: i32, z: i32) -> bool { (b.0..=b.2).contains(&x) && (b.1..=b.3).contains(&z) }
 
 /// The obstacle to take from (level, x, z): by level, then the ground boxes between the obstacles. None: off the course.
 pub fn obstacle(w: &World) -> Option<Obstacle> {
     let (x, z, l) = w.pos()?;
     if !in_box(COURSE, x, z) { return None; }
+    if TUBE.has(x, z, l) {
+        return Some(if x <= 2485 { Obstacle { name: "pipe from inside", loc: 154, x: 2484, z: 3435, done: D::Near(2484, 3437, 0) } }
+            else { Obstacle { name: "pipe from inside", loc: 4058, x: 2487, z: 3435, done: D::Near(2487, 3437, 0) } });
+    }
     Some(match l {
         2 if x >= 2483 => TREE_DOWN,
         2 => ROPE,
@@ -450,6 +463,15 @@ pub fn obstacle(w: &World) -> Option<Obstacle> {
         _ if z >= COURSE_START.2 && (2470..=2478).contains(&x) => LOG,
         _ => return None,
     })
+}
+
+/// Stranded in the course (an upper platform, or the pipes' tube) whatever the bot is doing: the next obstacle from where
+/// it stands, never a web walk (none leaves these spots). Used by the role's escapes and by recovery.
+pub fn pocket_actions(w: &World) -> Option<Vec<crate::exec::Action>> {
+    let (x, z, l) = w.pos()?;
+    if l == 0 && !TUBE.has(x, z, l) { return None; }
+    let o = obstacle(w)?;
+    Some(vec![crate::exec::Action::OpLoc { op: 1, id: o.loc, x: o.x, z: o.z, until: o.done.cond(), timeout: 30, resend: 20 }])
 }
 
 /// the actions of one agility step: the next obstacle, else the trip to the course (inside the Stronghold), else the
@@ -631,6 +653,24 @@ mod tests {
         }
         assert!(!NET_OVER.done.cond().eval(&pos_l(2486, 3425, 0), 0), "the net's start isn't its landing");
         assert!(!ROPE.done.cond().eval(&pos_l(2477, 3420, 2), 0));
+    }
+
+    #[test]
+    fn course_pockets_get_the_obstacle_chain_not_a_trip() {
+        use crate::exec::Action;
+        let op = |x, z, l| pocket_actions(&pos_l(x, z, l)).and_then(|v| op_of(&v));
+        // the upper platform, doing anything: the rope; across it the tree down
+        assert_eq!(op(2473, 3420, 2), Some((ROPE.loc, ROPE.x, ROPE.z)));
+        assert_eq!(op(2483, 3420, 2), Some((TREE_DOWN.loc, TREE_DOWN.x, TREE_DOWN.z)));
+        // inside the pipes' tube (Cy Steel 2487,3433): the far loc at z 3435, from either side
+        assert_eq!(op(2487, 3433, 0), Some((4058, 2487, 3435)));
+        assert_eq!(op(2484, 3433, 0), Some((154, 2484, 3435)));
+        let v = pocket_actions(&pos_l(2487, 3433, 0)).unwrap();
+        assert!(matches!(v.as_slice(), [Action::OpLoc { until, .. }] if until.eval(&pos_l(2487, 3437, 0), 0)));
+        assert_eq!(op_of(&agility_actions(&pos_l(2487, 3433, 0))), op_of(&v));
+        // the ground is webwalked as before
+        assert!(pocket_actions(&pos_l(2487, 3437, 0)).is_none());
+        assert!(pocket_actions(&pos_l(2474, 3436, 0)).is_none());
     }
 
     #[test]

@@ -543,6 +543,8 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     // and Jungle Potion's Rogue's Purse cave (quest::auto::jungle)
     let on_jungle = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
+    // on the Gnome course's upper platforms or inside the pipes' tube, whatever the bot is doing: the next obstacle
+    if let Some(v) = super::train::pocket_actions(w) { return Some(v); }
     None
 }
 
