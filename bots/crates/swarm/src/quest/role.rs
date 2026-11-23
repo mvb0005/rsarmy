@@ -181,18 +181,26 @@ fn train_step(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, s
     // bot's draft offset: in list order every Steel took the first one with a step, so all 17 trained Firemaking for
     // Sea Slug and none Agility or Crafting (16 min after 2f62d5b, 2026-11-22)
     let targets = ORDER.iter().chain(train_for(seed).into_iter().filter(|q| !ORDER.contains(q)));
-    let Some((id, label, d)) = targets.filter(|q| mine(q)).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d))) else {
-        if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
+    let found = targets.filter(|q| mine(q)).filter(|q| !done(q)).find_map(|q| super::train(q, w, seed).map(|(l, d)| (*q, l, d)));
+    let (id, label, d) = match found { Some(f) => f, None => {
         // trained as far as the Steel can: what's left comes from the fleet (iron bars)
         if let Some(v) = bar_trip(name, w, only) {
+            if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
             if bar_ask(name).is_some() && b.seen != "collecting iron bars at the bar desk" {
                 log(format!("{name}: QUEST iron bars from the fleet's keeper (holding {})", w.inv.count(crate::fleet::IRON_BAR)));
                 b.seen = "collecting iron bars at the bar desk".into();
             }
             return Some(v);
         }
-        return None;
-    };
+        // every open quest is full or done: train a general skill rather than stand in a saturated pen (guests keep to their quest)
+        let idle = if only.is_none() { super::train::idle_train(w, seed) } else { None };
+        let Some((label, d)) = idle else {
+            if let Some((_, l)) = b.train.take() { log(format!("{name}: QUEST training done ({l} was the last)")); }
+            return None;
+        };
+        let Some(&id) = super::train::TRAIN_FOR.first() else { return None };
+        (id, label, d)
+    } };
     let fresh = b.train.as_ref().is_none_or(|t| t.1.split(' ').nth(1) != label.split(' ').nth(1));
     if fresh { log(format!("{name}: QUEST {id}: {label} (nothing else open)")); }
     // a level gained is progress: the failure count starts over

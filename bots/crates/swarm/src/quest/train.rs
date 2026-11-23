@@ -107,6 +107,19 @@ pub fn train(id: &str, w: &World, _seed: usize) -> Option<(String, Do)> {
     })
 }
 
+/// Skills a Steel with no quest open and nothing to train for works on instead of standing in a full pen (2026-11-22: 16 Steels
+/// "resting, combat meanwhile" at two saturated pens for 30 min). Each is trained to `IDLE_CAP`, the lowest first.
+const IDLE_SKILLS: &[u8] = &[STAT_AGILITY, STAT_FISHING, STAT_FIREMAKING, STAT_FLETCHING, STAT_CRAFTING];
+pub const IDLE_CAP: u8 = 30;
+/// The next idle training step: the lowest of `IDLE_SKILLS` under `IDLE_CAP` that has a method now (rotated by `seed` on ties).
+pub fn idle_train(w: &World, seed: usize) -> Option<(String, Do)> {
+    let n = IDLE_SKILLS.len();
+    let mut order: Vec<u8> = (0..n).map(|k| IDLE_SKILLS[(seed + k) % n]).filter(|st| w.stats.contains_key(st)).collect();
+    order.sort_by_key(|st| w.stats.get(st).map(|v| v.1).unwrap_or(0)); // stable: ties keep the rotation
+    order.into_iter().filter(|st| w.stats.get(st).is_some_and(|v| v.1 < IDLE_CAP))
+        .find_map(|st| { let now = w.stats[&st].1; method(st, w).map(|d| (format!("training {} {now}/{IDLE_CAP}", skill_name(st)), d)) })
+}
+
 pub fn has_method(stat: u8) -> bool { matches!(stat, STAT_FISHING | STAT_FLETCHING | STAT_FIREMAKING | STAT_THIEVING | STAT_AGILITY | STAT_CRAFTING) }
 
 fn method(stat: u8, w: &World) -> Option<Do> {
@@ -615,6 +628,15 @@ mod tests {
         assert_eq!(train("auto:itexam", &w, 0), None);
         // troll is Agility only (not in TRAIN_FOR, for its level-113 troll, but trainable)
         assert_eq!(train("auto:troll", &w, 0), Some(("training Agility 1/15".into(), Do::Agility)));
+    }
+
+    #[test]
+    fn idle_training_picks_the_lowest_skill_under_the_cap() {
+        let w = steel(&[(STAT_AGILITY, 12), (STAT_FISHING, 30), (STAT_FIREMAKING, 30), (STAT_FLETCHING, 30), (STAT_CRAFTING, 30)]);
+        assert_eq!(idle_train(&w, 0), Some(("training Agility 12/30".into(), Do::Agility)));
+        assert_eq!(idle_train(&w, 3), Some(("training Agility 12/30".into(), Do::Agility)), "the lowest, whatever the rotation");
+        let all = steel(&[(STAT_AGILITY, 30), (STAT_FISHING, 30), (STAT_FIREMAKING, 30), (STAT_FLETCHING, 30), (STAT_CRAFTING, 30)]);
+        assert_eq!(idle_train(&all, 0), None, "every skill at the cap: back to the pens");
     }
 
     #[test]
