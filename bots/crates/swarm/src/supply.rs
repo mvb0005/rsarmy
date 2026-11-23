@@ -453,7 +453,25 @@ pub fn keep_wares(smith: &str, objs: &[u16]) -> Vec<u16> {
     if let Some(c) = b.claims.get(smith) { if objs.contains(&c.obj) { v.push(c.obj); } }
     v.sort(); v.dedup(); v
 }
-/// the wares of `objs` that fill an open order (the handover's load and a courier's cargo)
+/// The wares of `held` (obj → count) that fill open orders, one per order (the same order-by-order count the Buyer's shopping
+/// does), at most `room` pieces: what a Smith hands the courier. A Smith that made 27 platelegs for a few orders keeps the rest
+/// (a pack of pieces is a slot each, and the courier's pack held fewer: every handover with such a Smith closed without the load).
+pub fn wanted_counts(held: &HashMap<u16, u32>, room: usize) -> Load {
+    let b = BOOK.lock().unwrap();
+    let mut left = held.clone();
+    let mut got: HashMap<u16, u32> = HashMap::new();
+    let mut names: Vec<&String> = b.orders.keys().collect(); names.sort();
+    'o: for n in names {
+        for o in &b.orders[n] {
+            if got.values().sum::<u32>() as usize >= room { break 'o; }
+            if let Some(x) = acceptable(o, &|obj| left.get(&obj).is_some_and(|c| *c > 0)) { *left.get_mut(&x).unwrap() -= 1; *got.entry(x).or_default() += 1; }
+        }
+    }
+    let mut v: Load = got.into_iter().collect(); v.sort(); v
+}
+/// free slots of the courier at the anvils (28 less its pack)
+fn courier_room(s: &Shared, courier: &str) -> usize { 28usize.saturating_sub(s.live.get(courier).map_or(28, |l| l.inv.iter().filter(|(_, c)| *c > 0).count())) }
+/// the wares of `objs` that fill an open order (a Smith's keep list)
 pub fn wanted_wares(objs: &[u16]) -> Vec<u16> {
     let b = BOOK.lock().unwrap();
     let mut v: Vec<u16> = b.orders.values().flatten().filter_map(|o| acceptable(o, &|x| objs.contains(&x))).collect();
@@ -484,11 +502,13 @@ pub fn station_courier(s: &Shared) -> Option<String> {
     couriers(s).into_iter().find(|n| s.live.get(n).is_some_and(|l| l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
         && l.inv.iter().filter(|(_, c)| *c > 0).count() <= COURIER_FULL))
 }
-/// the desk's load: the wares the Smith holds that fill an open order (everything of each)
+/// the desk's load: the wares the Smith holds for open orders (as many as the courier has room for)
 pub fn ware_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
     let l = s.live.get(partner)?;
-    let objs: Vec<u16> = l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect();
-    let v: Load = wanted_wares(&objs).into_iter().map(|o| (o, 0)).collect();
+    let mut held: HashMap<u16, u32> = HashMap::new();
+    for (o, n) in l.inv.iter().filter(|(_, n)| *n > 0) { *held.entry(*o).or_default() += *n; }
+    let owner = station_courier(s)?;
+    let v = wanted_counts(&held, courier_room(s, &owner));
     (!v.is_empty()).then_some(v)
 }
 /// a Smith waiting this long at the desk without a trade lets go for HAND_REST (no courier answering, a failed window)
@@ -498,18 +518,23 @@ static HAND: LazyLock<Mutex<HashMap<String, (Instant, usize)>>> = LazyLock::new(
 /// A Smith holding wares at the anvils with a courier stationed there: (the courier, the load to hand over). The think runs
 /// the desk (`partner_tick`) instead of the plan while this is Some.
 pub fn handover(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(String, Load)> {
-    let objs = smith_wares(w);
     let spec = ware_desk();
+    let objs = smith_wares(w);
     if objs.is_empty() { HAND.lock().unwrap().remove(name); return None; }
     if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
-    // (Shared before HAND: never lock Shared with a module static held)
-    let owner = station_courier(&sh.lock().unwrap())?;
+    // (Shared before any module static: never lock Shared with one held)
+    let (owner, room) = { let s = sh.lock().unwrap(); let o = station_courier(&s)?; let r = courier_room(&s, &o); (o, r) };
+    let mut held: HashMap<u16, u32> = HashMap::new();
+    for (o, n) in w.inv.slots.iter().flatten().chain(w.trade_mine.slots.iter().flatten()) { *held.entry(*o).or_default() += *n; }
+    let load = wanted_counts(&held, room);
+    if load.is_empty() { return None; }
+    let n = load.len();
     let mut h = HAND.lock().unwrap();
-    let e = h.entry(name.to_string()).or_insert((Instant::now(), objs.len()));
-    if e.1 != objs.len() { *e = (Instant::now(), objs.len()); }
-    if e.0.elapsed() > HAND_WAIT + HAND_REST { *e = (Instant::now(), objs.len()); }
+    let e = h.entry(name.to_string()).or_insert((Instant::now(), n));
+    if e.1 != n { *e = (Instant::now(), n); }
+    if e.0.elapsed() > HAND_WAIT + HAND_REST { *e = (Instant::now(), n); }
     if e.0.elapsed() > HAND_WAIT { return None; }
-    Some((owner, objs.into_iter().map(|o| (o, 0)).collect()))
+    Some((owner, load))
 }
 /// The Smith's claimed ware (the anvil menu click reads its position)
 pub fn making(smith: &str) -> Option<&'static Gear> { BOOK.lock().unwrap().claims.get(smith).and_then(|c| gear::get(c.obj)) }
