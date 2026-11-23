@@ -374,12 +374,18 @@ fn mountain_blocked(w: &World, goal: &Goal) -> bool {
     let Some(p) = w.pos() else { return false };
     let (lvl, gx, _) = goal.center();
     if p.2 != 0 || p.1 >= 6400 || lvl != 0 || w.region() != Region::Surface { return false }
-    west_side(p.0) != west_side(gx) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
+    // on Karamja the walk isn't over the mountain: a boat (30 coins, gate_mountain's chore earns it) or nothing
+    !crate::quest::role::on_karamja(w) && west_side(p.0) != west_side(gx) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
 }
 /// THE choke point for the mountain (every fleet plan passes it): a plan that would Travel across White Wolf Mountain
 /// without the boat fares is replaced by earn_fare on the bot's own side (or a wait), and is never a failure. The per-job
 /// checks (site deal, thief, digger) stay as optimisations; any other planner (food trip, treasury, tool trip, bank) lands here.
 fn gate_mountain(w: &World, rt: &Routes, p: Vec<Action>) -> Vec<Action> {
+    // broke on Karamja (a random event put Mae Smith at Brimhaven, 2773,3228, 2026-11-23): webwalk plans no boat it can't pay and
+    // "west of x 2850" is not Yanille's side; the island's own fare chore (Luthas's bananas) comes first, whatever the plan was
+    if crate::quest::role::on_karamja(w) && w.inv.count(COINS) < BOAT_FARE {
+        if let Some(v) = crate::quest::role::karamja_fare_actions(w, rt) { return v; }
+    }
     if !p.iter().any(|a| matches!(a, Action::Travel(g) if mountain_blocked(w, g))) { return p }
     earn_fare(w, rt).unwrap_or_else(|| vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }])
 }
@@ -2983,6 +2989,19 @@ mod ore_tests {
     }
 
     /// the central gate: a west bot's east Travel becomes earn_fare/wait with under 70 coins, passes with 100; mainland Falador is not west
+    #[test]
+    fn gate_mountain_sends_broke_karamja_to_the_bananas() {
+        load();
+        let rt = Routes::default();
+        let mut w = World::default();
+        w.me.pos = Some((2773, 3228, 0)); w.inv.slots = vec![Some((COINS, 0))];
+        let east = vec![Action::Travel(Goal::near(0, 3243, 3162, 3))];
+        let g = gate_mountain(&w, &rt, east.clone());
+        assert!(g.iter().all(|a| !matches!(a, Action::Travel(t) if t.center().1 > 3000)) && g.iter().any(|a| matches!(a, Action::OpLoc { .. })), "{g:?}");
+        w.inv.slots = vec![Some((COINS, 30))];
+        assert!(matches!(gate_mountain(&w, &rt, east)[0], Action::Travel(_)));
+    }
+
     #[test]
     fn gate_mountain_blocks_cross_without_fares() {
         load();
