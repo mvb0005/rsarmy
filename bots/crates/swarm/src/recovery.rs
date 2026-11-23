@@ -105,6 +105,8 @@ pub fn plan(m: &Member, w: &World, rt: &std::collections::HashMap<String, crate:
     if let Some(b) = on_deck(w) {
         return Some(Ok(vec![Action::OpLoc { op: 1, id: b.plank.0, x: b.plank.1, z: b.plank.2, until: Cond::Level(0), timeout: 30, resend: 6 }]));
     }
+    // the Gnome course's upper platforms and pipe tube: only the obstacle chain leads down (web walking has no path)
+    if let Some(v) = crate::quest::train::pocket_actions(w) { return Some(Ok(v)); }
     // any docked ship's deck (level 1): its gangplank (the webwalk transports' disembark ops). A relog mid-voyage lands
     // on the deck, and Flint (the Buyer) sat on the Musa Point deck relogging for an hour: "no known way down", 2026-11-19
     if l == 1 {
