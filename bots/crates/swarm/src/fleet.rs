@@ -1916,7 +1916,8 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         let made = book.as_ref().map(|mk| mk.gear.obj).unwrap_or(0);
         let mut ops = junk_ops(&[HAMMER, bar, made]);
         ops.push(BankOp::WithdrawOne(HAMMER));
-        ops.push(BankOp::Withdraw { obj: bar, got: bar, noted: false, min: per });
+        // min counts the bars already in the pack: a Smith holding 2 with 3 in the bank (5 in all) skipped a min-5 withdraw and looped (livelock, 2026-11-22)
+        ops.push(BankOp::Withdraw { obj: bar, got: bar, noted: false, min: per.saturating_sub(w.inv.count(bar)).max(1) });
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
     // smelt: a loaded pack → the furnace, one use per bar (the ore goes either way; half the iron becomes bars; with 2+ coal
