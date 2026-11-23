@@ -42,6 +42,9 @@ pub struct Pen {
     /// route end inside the field; fighters idle here when nothing is alive
     pub camp: (i32, i32),
     pub loot: u16,
+    /// most fighters assigned here: about half the spawn count (a fighter kills faster than a spawn respawns, so
+    /// 5-7 claimants on 2-3 live npcs stood idle 30+ min, 2026-11-23)
+    pub cap: usize,
     /// route names into the pen from: Lumbridge spawn, the tower ladder, the Falador west bank (the guard camp's bank)
     pub from_spawn: &'static str, pub from_tower: &'static str, pub from_fal: &'static str,
 }
@@ -51,11 +54,20 @@ impl Pen {
 }
 
 /// Lumbridge east cow field: cow (81) / cow2 (397) spawns x 3243-3261, z 3258-3295 (content maps, 10 cows)
-pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE,
+pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5,
     from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows" };
 /// Lumbridge farm chickens (41): spawns x 3225-3235, z 3297-3300 (9 chickens)
-pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER,
+pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4,
     from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens" };
+/// Overflow sites (no named routes: `from_spawn` empty = `Action::Travel` there; loot 0 = no loot, bones only via bone_step).
+/// Spawns from content/maps NPC sections: goblin (100/101/102) x 3244-3260, z 3233-3252 (16); al_kharid_warrior (18)
+/// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
+pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3243, 3232, 3262, 3253), camp: (3252, 3243), loot: 0, cap: 8,
+    from_spawn: "", from_tower: "", from_fal: "" };
+pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4,
+    from_spawn: "", from_tower: "", from_fal: "" };
+/// every site, in fill order: the pens with a hide desk and chickens first (they keep their half of the old split)
+pub const PENS: [&Pen; 4] = [&COWS, &CHICKENS, &GOBLINS, &WARRIORS];
 
 /// Draynor bank: stand tile and a booth (pack/loc.pack 2213 at 3091,3242-3245)
 pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);
@@ -83,12 +95,24 @@ pub fn refresh(s: &Shared) {
     let mut names: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Duelist && !m.retired).map(|m| m.name.as_str()).collect();
     names.sort();
     let mut a = ASSIGN.lock().unwrap();
-    a.clear();
-    for (i, n) in names.into_iter().enumerate() { a.insert(n.to_string(), if i % 2 == 0 { &COWS } else { &CHICKENS }); }
+    *a = assign(&names, &PENS);
+}
+/// Sorted names deal round-robin over the pens, skipping a full one (at most `cap` each); when every pen is full the
+/// rest still deal round-robin (never leave a fighter unassigned). Stable across hot reloads.
+pub fn assign(names: &[&str], pens: &[&'static Pen]) -> HashMap<String, &'static Pen> {
+    let mut n = vec![0usize; pens.len()];
+    let mut out = HashMap::new();
+    let mut at = 0;
+    for name in names {
+        let pick = (0..pens.len()).map(|k| (at + k) % pens.len()).find(|&i| n[i] < pens[i].cap).unwrap_or(at % pens.len());
+        n[pick] += 1; at = pick + 1;
+        out.insert(name.to_string(), pens[pick]);
+    }
+    out
 }
 pub fn pen_of(name: &str) -> Option<&'static Pen> { ASSIGN.lock().unwrap().get(name).copied() }
 /// in either pen (the stranded check counts both as work)
-pub fn in_pen(w: &World) -> bool { COWS.here(w) || CHICKENS.here(w) }
+pub fn in_pen(w: &World) -> bool { PENS.iter().any(|p| p.here(w)) }
 
 /// npc nid → (fighter, last confirmed): one fighter per npc. A claim nobody refreshed for 5 s is free.
 static CLAIMS: LazyLock<Mutex<HashMap<u16, (String, Instant)>>> = LazyLock::new(Default::default);
@@ -193,7 +217,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     }
 
     // loot only our pen's item (hides capped so a load always fits a runner; feathers stack)
-    let room = if pen.loot == COW_HIDE { w.inv.count(COW_HIDE) < HIDE_CAP && w.free_slots() > 0 } else { w.free_slots() > 0 || w.has(FEATHER) };
+    let room = if pen.loot == 0 { false } else if pen.loot == COW_HIDE { w.inv.count(COW_HIDE) < HIDE_CAP && w.free_slots() > 0 } else { w.free_slots() > 0 || w.has(FEATHER) };
     if room && c.g_target.is_none() {
         let bad = c.g_bad_tiles.clone();
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
@@ -259,7 +283,7 @@ pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != 
 /// A cow fighter hands its hides to the runner: enough to be worth a trade, or a trade already under way.
 /// (`s` is the caller's Shared guard: nothing here locks it again)
 pub fn giving(name: &str, w: &World, s: &Shared) -> bool {
-    if !pen_of(name).is_some_and(|p| std::ptr::eq(p, &COWS)) || !COWS.here(w) { return false; }
+    if !pen_of(name).is_some_and(|p| p.name == COWS.name) || !COWS.here(w) { return false; }
     let Some(owner) = hide_owner(s) else { return false };
     if !can_hold(s, &owner, false) { return false; }
     // (not merely queued: a fighter that queued with 2 hides stood at the desk instead of fighting, 2026-11-17. The
@@ -328,6 +352,10 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let Some(pen) = pen_of(name) else { return vec![] };
     if pen.here(w) || w.region() != Region::Surface { return vec![]; }
+    if pen.from_spawn.is_empty() {
+        // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
+        return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
+    }
     let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD;
     let near_fal = w.dist(crate::ids::FAL_WEST_BANK.0, crate::ids::FAL_WEST_BANK.1) <= 25;
     if near_fal {
@@ -551,6 +579,23 @@ mod tests {
 
     /// the whole think: with a chicken free to fight, the fighter attacks it even with bones waiting; with every chicken
     /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
+    #[test]
+    fn twelve_fighters_over_small_pens_never_exceed_the_caps() {
+        let names: Vec<String> = (0..12).map(|i| format!("S{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let a = assign(&refs, &PENS);
+        assert_eq!(a.len(), 12);
+        for p in PENS { let n = a.values().filter(|q| q.name == p.name).count(); assert!(n <= p.cap, "{} has {n}", p.name); }
+        assert!(PENS.iter().skip(2).all(|p| a.values().any(|q| q.name == p.name)), "overflow reaches the new sites");
+        // 20 fighters over the two small pens and goblins: the pens stop at their caps, goblins takes the rest
+        let many: Vec<String> = (0..17).map(|i| format!("T{i:02}")).collect();
+        let refs: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
+        let three = assign(&refs, &[&COWS, &CHICKENS, &GOBLINS]);
+        assert_eq!(three.values().filter(|q| q.name == COWS.name).count(), COWS.cap);
+        assert_eq!(three.values().filter(|q| q.name == CHICKENS.name).count(), CHICKENS.cap);
+        assert_eq!(three.values().filter(|q| q.name == GOBLINS.name).count(), 8);
+    }
+
     #[test]
     fn prayer_only_in_the_respawn_gap() {
         let me = "Prayer Gap Test";
