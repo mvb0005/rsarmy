@@ -54,7 +54,7 @@ const REST: Duration = Duration::from_secs(5 * 60);
 fn max_stage(id: &str) -> Duration {
     match id {
         "imp" => Duration::from_secs(300 * 60),
-        "prince" | "demon" | "waterfall" | "squire" => Duration::from_secs(120 * 60),
+        "prince" | "demon" | "waterfall" | "squire" | "ball" => Duration::from_secs(120 * 60),
         _ => MAX_STAGE,
     }
 }
@@ -964,6 +964,12 @@ pub fn label(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// ball's shapeshifter fight (4 forms, flee to eat, bank trips) outlasts 45 min: Eli Steel, stage 3, 2026-11-22
+    #[test]
+    fn ball_fight_gets_a_long_stage_budget() {
+        assert_eq!(super::max_stage("ball"), std::time::Duration::from_secs(120 * 60));
+    }
+
 
     #[test]
     fn steels_start_on_different_training_targets() {
