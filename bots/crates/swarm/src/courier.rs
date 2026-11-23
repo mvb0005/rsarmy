@@ -694,6 +694,8 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
                     sh.lock().unwrap().fleet.bar_need.insert(m.name.clone(), (bar, target));
                     let spot = crate::fleet::BAR_SPOT;
                     note(m, w, &format!("bar run: {furnace} bars at the furnace side, to the Falador bar spot"), 0);
+                    { let mut s = sh.lock().unwrap(); let k = crate::fleet::bar_keeper_for(&s, Some(bar)); s.fleet.bar_keeper = k.clone();
+                      crate::fleet::bar_event(&mut s, &m.name, format!("bar run: {target} of bar {bar} from {}", k.as_deref().unwrap_or("nobody"))); }
                     if !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(spot.0, spot.1) <= 6) { return Some(vec![Action::Travel(Goal::near(0, spot.0, spot.1, 3))]); }
                     return Some(vec![]);
                 }
