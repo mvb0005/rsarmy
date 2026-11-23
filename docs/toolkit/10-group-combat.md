@@ -72,3 +72,24 @@ group) holds food, potions, spare gear and takes loot.
 7. **Prayer flicking**: research (engine drain and protection timing; in progress), then a local-engine test harness
    (skill engine-local-boot): one bot vs one npc, prayer points and damage over N ticks — flicked vs always-on vs off.
    Ship only once flicking is measured to save points without letting hits through (tick-perfect skill).
+
+## Prayer flicking: research (2026-11-22, from content/engine source; not yet measured)
+- **Drain** is a 5-tick player timer (`skill_prayer/scripts/prayer.rs2` ~30-50, 163-181): activating starts it if not
+  running, deactivating the last prayer clears it. A protect prayer costs ~1 point per 5 ticks always-on; **on for < 5
+  ticks then off costs 0** (the timer never fires). Resistance = 60 + 2 × prayer bonus (`player/scripts/equip.rs2:156`).
+- **Protection is decided at the npc's attack tick** (`npc_combat_melee.rs2` ~34-50: `check_protect_prayer` reads
+  `%prayer14` before `queue(combat_damage_player)`; magic/ranged the same). Off after the attack tick is free.
+- **Toggle**: IF_BUTTON on `prayer:prayer_protectfrommelee` runs in `processClientsIn`, before `processNpcs`
+  (`World.ts` ~340-404). A press sent after frame T-1 is live for the npc's attack at T.
+- **Timing**: npc hits are exactly `attackrate` ticks apart (`%npc_action_delay`), but the attack anim and the hit are the
+  same tick — no warning. The bot learns the phase from the first anim/hitsplat and predicts T + k·attackrate; flinch
+  (attackrate/2), range loss and retargets break the phase → resync on every observed anim. Needs a per-npc attackrate
+  table (npc configs; add to the generated npc data, doc 10 phase 4).
+- **Pattern**: 1-tick flick (on for the hit tick, off the next) blocks every hit for 0 points; a lazy flick (≤ 4 ticks on)
+  tolerates phase error at the same 0 cost.
+- **Blocker**: protect from melee needs **Prayer 43** (missiles 40, magic 37); the Steels are at **Prayer 15**. Train
+  Prayer first (big bones from hill giants: the phase-4 first target doubles as Prayer training).
+- **Test** (skill engine-local-boot): one bot, prayer ≥ 43, one melee npc with a known attackrate; 100 ticks each of off /
+  always-on / 1-tick / lazy; log prayer points, damage, each IF_BUTTON send tick and each `%prayer14` flip tick. Expect
+  always-on ≈ 20 points, flicks 0 points and 0 damage. Also check the drain division by raw resistance (`prayer.rs2`
+  ~172) on a fresh account.
