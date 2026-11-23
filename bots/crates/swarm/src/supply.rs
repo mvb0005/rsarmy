@@ -648,7 +648,7 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
         }
     }
     if !b.delivers.contains_key(name) {
-        let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|(n, f)| f.contains(name) && !b.skip.contains_key(*n))
+        let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|(n, f)| f.contains(name) && !b.skip.contains_key(*n) && !b.delivers.iter().any(|(o, d)| o != name && &d.to == *n))
             .filter_map(|(n, _)| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = *gives(o, &|obj| w.inv.count(obj) > 0).first()?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
             .collect();
         cands.sort();
@@ -870,6 +870,10 @@ mod tests {
         let mut w = World::default();
         w.me.pos = Some((3000, 3000, 0));
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((body, 1));
+        // another deliverer already walking to A: A is left to it (one deliverer per Steel at a time)
+        BOOK.lock().unwrap().delivers.insert("S2".into(), Delivery { to: "A".into(), obj: body, since: Instant::now(), goal: (0, 0), serving: None });
+        assert!(deliver_plan("S1", &w, &sh).is_none(), "A is taken, C is upstairs");
+        BOOK.lock().unwrap().delivers.remove("S2");
         let v = deliver_plan("S1", &w, &sh).expect("a walk");
         assert_eq!(v.len(), 1, "travel to the Steel: {v:?}");
         assert_eq!(delivering_to("S1").as_deref(), Some("A"), "A, not the nearer B (no ware wanted by a pocketed Steel) or C (upstairs)");
