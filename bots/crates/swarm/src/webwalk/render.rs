@@ -79,7 +79,7 @@ pub enum Step {
     /// op1 the door (it opens in place for 500 ticks); the next Walk passes it
     Door { id: u16, x: i32, z: i32, level: u8 },
     /// op a loc from the approach tile we stand on (stairs, ladders, trapdoors, walk-through doors) → `land`
-    Loc { id: u16, x: i32, z: i32, op: u8, land: (u8, i32, i32), ticks: u16, name: String, #[serde(default)] use_obj: Option<u16> },
+    Loc { id: u16, x: i32, z: i32, op: u8, land: (u8, i32, i32), ticks: u16, name: String, #[serde(default)] use_obj: Option<u16>, #[serde(default)] pre: Option<u16> },
     /// talk to the sailor, the choices pay the fare and sail, the plank gets us off the deck → `land`
     Boat { npc: u16, choices: Vec<String>, deck: (u8, i32, i32), plank: (u16, i32, i32), land: (u8, i32, i32), ticks: u16, coins: u32, name: String },
     /// cast a teleport (one IF_BUTTON) → within `radius` of `land`
@@ -322,7 +322,7 @@ impl Search {
                 let ticks = t.ticks as u16;
                 coins += g.spend(t);
                 steps.push(match &t.act {
-                    Act::Loc { id, x: lx, z: lz, op, use_obj } => Step::Loc { id: *id, x: *lx, z: *lz, op: *op, land, ticks, name: t.name.clone(), use_obj: *use_obj },
+                    Act::Loc { id, x: lx, z: lz, op, use_obj, pre } => Step::Loc { id: *id, x: *lx, z: *lz, op: *op, land, ticks, name: t.name.clone(), use_obj: *use_obj, pre: *pre },
                     Act::Boat { npc, choices, deck, plank } => Step::Boat { npc: *npc, choices: choices.clone(), deck: *deck, plank: *plank, land, ticks, coins: t.coins, name: t.name.clone() },
                     Act::Spell { button } => Step::Spell { button: *button, land: t.edges[e as usize].to, radius: t.radius, ticks, name: t.name.clone() },
                     Act::Item { objs, op, choices } => Step::Item { objs: objs.clone(), op: *op, choices: choices.clone(), land: t.edges[e as usize].to, radius: t.radius, ticks, name: t.name.clone() },

@@ -151,7 +151,9 @@ pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
             // the op is read next tick and opens the door in place; we can't see locs, so the next click goes out
             // one frame later, on schedule
             Step::Door { id, x, z, .. } => ev.push(Event::new(Act::OpLoc { op: 1, id: *id, x: *x, z: *z }, Until::Blind(1), 1, s.label())),
-            Step::Loc { id, x, z, op, land, ticks, use_obj, .. } => {
+            Step::Loc { id, x, z, op, land, ticks, use_obj, pre, .. } => {
+                // a closed trapdoor: the first op opens it in place (read next tick), the climb goes out a frame later
+                if let Some(c) = pre { ev.push(Event::new(Act::OpLoc { op: 1, id: *c, x: *x, z: *z }, Until::Blind(1), 1, format!("{} (open)", s.label()))); }
                 let act = match use_obj { Some(o) => Act::UseOnLoc { id: *id, x: *x, z: *z, obj: *o }, None => Act::OpLoc { op: *op, id: *id, x: *x, z: *z } };
                 // where we stand when the op goes out: a walk-through door's approach tile is next to its landing, so
                 // "within 2 of the landing" held before the op did anything, the next move click went out at once and

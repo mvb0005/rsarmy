@@ -37,8 +37,8 @@ pub struct Req {
 #[derive(Clone, Debug)]
 pub enum Act {
     /// op a loc from the approach tile (stairs, ladders, trapdoors, walk-through doors), or use an item on it
-    /// (`use_obj`: a talisman on its ruins)
-    Loc { id: u16, x: i32, z: i32, op: u8, use_obj: Option<u16> },
+    /// (`use_obj`: a talisman on its ruins; `pre`: the closed variant's id, op1'd in place first: a trapdoor)
+    Loc { id: u16, x: i32, z: i32, op: u8, use_obj: Option<u16>, pre: Option<u16> },
     /// talk to the sailor, pick the choices (fare, sail), get off the deck by the plank
     Boat { npc: u16, choices: Vec<String>, deck: (u8, i32, i32), plank: (u16, i32, i32) },
     /// a teleport spell: one IF_BUTTON on the spellbook
@@ -417,7 +417,7 @@ impl Graph {
                 runes: r["runes"].as_array().into_iter().flatten().map(|v| (i(&v[0]) as u16, i(&v[1]) as u32)).collect(),
                 coins: r["coins"].as_u64().unwrap_or(0) as u32,
             };
-            let act = if let Some(l) = t["loc"].as_array() { Act::Loc { id: i(&l[0]) as u16, x: i(&l[1]), z: i(&l[2]), op: i(&l[3]) as u8, use_obj: t["useobj"].as_u64().map(|o| o as u16) } }
+            let act = if let Some(l) = t["loc"].as_array() { Act::Loc { id: i(&l[0]) as u16, x: i(&l[1]), z: i(&l[2]), op: i(&l[3]) as u8, use_obj: t["useobj"].as_u64().map(|o| o as u16), pre: t["pre"].as_u64().map(|o| o as u16) } }
                 else if let Some(n) = t["npc"].as_array() {
                     let (d, p) = (&t["deck"], &t["plank"]);
                     Act::Boat { npc: i(&n[0]) as u16, choices: strs(&t["choices"]), deck: (i(&d[0]) as u8, i(&d[1]), i(&d[2])), plank: (i(&p[0]) as u16, i(&p[1]), i(&p[2])) }

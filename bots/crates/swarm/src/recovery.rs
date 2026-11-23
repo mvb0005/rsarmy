@@ -65,7 +65,8 @@ fn broke_on_karamja(w: &World) -> bool { crate::quest::role::on_karamja(w) && w.
 /// Is this bot somewhere only a teleport puts it? (The planner hands it to `plan` below.)
 pub fn lost(job: Job, w: &World) -> bool {
     match w.region() {
-        Region::Elsewhere => true,
+        // the Edgeville dungeon is a fighter's pen (farm::GIANTS), not a cellar it fell into
+        Region::Elsewhere => !(job == Job::Duelist && crate::farm::in_dungeon(w)),
         // the Wizards' Tower basement (a teleport spot) is work for questers and miners, not for fighters
         Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
         // a fleet bot on Karamja is crossing it on purpose (nav.rs boats: Musa Point → Brimhaven for Ardougne); nav plans

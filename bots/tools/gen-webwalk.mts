@@ -302,7 +302,7 @@ console.log(`doors: ${doors.filter(d => d.added.length).length} open states simu
 type Edge = [number, number, number, number, number]; // from x, z → landing level, x, z
 type Transport = {
     id: string; kind: string; name: string; level: number; edges: Edge[]; ticks: number; radius: number; anywhere?: boolean;
-    loc?: [number, number, number, number]; npc?: [number, number, number, number]; button?: number; opheld?: [number[], number];
+    loc?: [number, number, number, number]; pre?: number; npc?: [number, number, number, number]; button?: number; opheld?: [number[], number];
     choices?: string[]; useobj?: number; plank?: [number, number, number]; deck?: L3; req: Req & { coins?: number; anyOf?: number[]; magic?: number; runes?: [number, number][] };
     consume?: [number, number][]; coins?: number; src: string
 };
@@ -330,9 +330,20 @@ for (const l of locs) {
         if (!name) continue;
         const key = `[oploc${i + 1},${name}]`;
         if (!parsed.has(key)) parsed.set(key, blockOf(key));
-        const b = parsed.get(key);
+        let b = parsed.get(key);
         if (!b) continue;
-        const land = name === '_gangplank_disembark' ? gangplankLand(l.angle) : parseLanding(b.text, l);
+        let land = name === '_gangplank_disembark' ? gangplankLand(l.angle) : parseLanding(b.text, l);
+        // a closed trapdoor (trapdoors.rs2 [oploc1,trapdoor]: loc_change to trapdoor_open): op1 opens it in place, then op1 on
+        // the open variant climbs down. One transport: `pre` = the closed loc's id (Step: op it, then the climb op on `loc`).
+        let climb = l, opn = i + 1, pre: number | undefined;
+        if (!land) {
+            const m = /loc_change\(\s*(\w+)/.exec(b.text);
+            const oid = m ? LocType.getId(m[1]) : -1;
+            const oname = oid >= 0 ? handlerOf(oid, 1) : null;
+            const ob = oname ? blockOf(`[oploc1,${oname}]`) : null;
+            const oland = ob ? parseLanding(ob.text, { ...l, id: oid }) : null;
+            if (ob && oland) { land = oland; b = ob; climb = { ...l, id: oid }; opn = 1; pre = l.id; }
+        }
         if (!land) continue;
         const { req, unread } = parseReqs(b.text);
         const id = `${key}@${l.x},${l.z},${l.level}`;
@@ -351,7 +362,7 @@ for (const l of locs) {
         const bad = edges.filter(e => !walkable(e[3], e[4], e[2]));
         if (bad.length === edges.length) { skipped.push({ id, why: `landing not standable ${bad[0].slice(2)}`, file: b.file }); continue; }
         transports.push({ id, kind: 'loc', name: `${t.debugname} ${ops[i]}`, level: l.level, edges: edges.filter(e => walkable(e[3], e[4], e[2])), ticks: opTicks(b.text), radius: 0,
-            loc: [l.id, l.x, l.z, i + 1], req, src: b.file });
+            loc: [climb.id, l.x, l.z, opn], ...(pre !== undefined ? { pre } : {}), req, src: b.file });
     }
 }
 // One-way walk-through doors, as (approach a → landing b) filters. Draynor Manor (quest_haunted.rs2):
@@ -614,7 +625,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 12; // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
+const GEN_VERSION = 13; // 13: closed trapdoors (transport `pre`: op the closed loc, then the climb op); // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
 // was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)

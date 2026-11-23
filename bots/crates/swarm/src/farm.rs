@@ -45,6 +45,12 @@ pub struct Pen {
     /// most fighters assigned here: about half the spawn count (a fighter kills faster than a spawn respawns, so
     /// 5-7 claimants on 2-3 live npcs stood idle 30+ min, 2026-11-23)
     pub cap: usize,
+    /// the bones this pen's npcs drop (bury them in the respawn gap)
+    pub bones: u16,
+    /// who can fight here: base hitpoints and the better of attack/strength (0 = anyone)
+    pub min_hp: u8, pub min_att: u8,
+    /// food pieces a fighter must carry in (0 = none needed): it fetches them from the Draynor bank first, eats them in the fight
+    pub food: u32,
     /// route names into the pen from: Lumbridge spawn, the tower ladder, the Falador west bank (the guard camp's bank)
     pub from_spawn: &'static str, pub from_tower: &'static str, pub from_fal: &'static str,
 }
@@ -54,20 +60,30 @@ impl Pen {
 }
 
 /// Lumbridge east cow field: cow (81) / cow2 (397) spawns x 3243-3261, z 3258-3295 (content maps, 10 cows)
-pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5,
+pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5, bones: BONES, min_hp: 0, min_att: 0, food: 0,
     from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows" };
 /// Lumbridge farm chickens (41): spawns x 3225-3235, z 3297-3300 (9 chickens)
-pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4,
+pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4, bones: BONES, min_hp: 0, min_att: 0, food: 0,
     from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens" };
 /// Overflow sites (no named routes: `from_spawn` empty = `Action::Travel` there; loot 0 = no loot, bones only via bone_step).
 /// Spawns from content/maps NPC sections: goblin (100/101/102) x 3244-3260, z 3233-3252 (16); al_kharid_warrior (18)
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
-pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3243, 3232, 3262, 3253), camp: (3252, 3243), loot: 0, cap: 8,
+pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3243, 3232, 3262, 3253), camp: (3252, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "" };
-pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4,
+pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "" };
-/// every site, in fill order: the pens with a hide desk and chickens first (they keep their half of the old split)
-pub const PENS: [&Pen; 4] = [&COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+/// Edgeville dungeon hill giants (npc 117 `giant`, level 28, max hit 4, drops big bones): content/maps m48_153 spawns
+/// x 3099-3122, z 9827-9850 (12). Reached through the Edgeville trapdoor (webwalk `pre` transport) and back by the ladder at
+/// 3096,9867. The danger layer lets a bot in only at 50+ base hp (below it every corridor spawn counts: exposed 490 > 330,
+/// measured 2026-11-23), so that is the gate; it carries food and eats it.
+pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 5, bones: BIG_BONES,
+    min_hp: 50, min_att: 25, food: 4, from_spawn: "", from_tower: "", from_fal: "" };
+pub const BIG_BONES: u16 = 532;
+/// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
+/// chickens (they keep their half of the old split)
+pub const PENS: [&Pen; 5] = [&GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+/// the Edgeville dungeon around the giants and the way in (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
+pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9925).contains(&z)) }
 
 /// Draynor bank: stand tile and a booth (pack/loc.pack 2213 at 3091,3242-3245)
 pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);
@@ -95,22 +111,49 @@ pub fn refresh(s: &Shared) {
     let mut names: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Duelist && !m.retired).map(|m| m.name.as_str()).collect();
     names.sort();
     let mut a = ASSIGN.lock().unwrap();
-    *a = assign(&names, &PENS);
+    // a fighter already at a gated pen keeps it 5 hp / 5 levels below the gate (no flip-flop on a level-up's rounding)
+    let old = a.clone();
+    let stats = |n: &str| s.duel.stats.get(n).map(|v| (v.0, v.1, v.2, v.3));
+    *a = assign_by(&names, &PENS, &|n, p| {
+        let Some((att, str_, _, hp)) = stats(n) else { return p.min_hp == 0 };
+        let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
+        hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att
+    });
 }
 /// Sorted names deal round-robin over the pens, skipping a full one (at most `cap` each); when every pen is full the
 /// rest still deal round-robin (never leave a fighter unassigned). Stable across hot reloads.
-pub fn assign(names: &[&str], pens: &[&'static Pen]) -> HashMap<String, &'static Pen> {
+pub fn assign(names: &[&str], pens: &[&'static Pen]) -> HashMap<String, &'static Pen> { assign_by(names, pens, &|_, _| true) }
+/// `ok(name, pen)`: can this fighter take that pen. Gated pens (min_hp > 0) fill first, from the fighters who can take
+/// them, up to their cap; everyone else deals round-robin over the open pens.
+pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool) -> HashMap<String, &'static Pen> {
     let mut n = vec![0usize; pens.len()];
-    let mut out = HashMap::new();
-    let mut at = 0;
+    let mut out: HashMap<String, &'static Pen> = HashMap::new();
     for name in names {
-        let pick = (0..pens.len()).map(|k| (at + k) % pens.len()).find(|&i| n[i] < pens[i].cap).unwrap_or(at % pens.len());
-        n[pick] += 1; at = pick + 1;
+        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < pens[i].cap && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
+    }
+    let open: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_hp == 0).collect();
+    let mut at = 0;
+    let rest: Vec<&&str> = names.iter().filter(|nm| !out.contains_key(**nm)).collect();
+    for name in rest {
+        let pick = (0..open.len()).map(|k| open[(at + k) % open.len()]).find(|&i| n[i] < pens[i].cap).unwrap_or(open[at % open.len()]);
+        n[pick] += 1; at = open.iter().position(|&i| i == pick).unwrap() + 1;
         out.insert(name.to_string(), pens[pick]);
     }
     out
 }
 pub fn pen_of(name: &str) -> Option<&'static Pen> { ASSIGN.lock().unwrap().get(name).copied() }
+/// the pen this fighter works right now: its assignment, except a food pen whose fighter is short of food with none in
+/// the bank (already looked: `bank_seen`) works the goblins until the bank has some
+pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
+    let p = pen_of(name)?;
+    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food && w.bank_seen && !crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0) { return Some(&GOBLINS); }
+    Some(p)
+}
+fn food_held(w: &World) -> u32 { crate::quest::survive::food_count(w) }
+/// out of food, hurt, in a food pen: go bank for more (the way out costs little at 50+ hp)
+fn retreat(pen: &Pen, w: &World) -> bool {
+    pen.food > 0 && pen.here(w) && food_held(w) == 0 && w.level(3) as u32 * 10 < w.base_level(3) as u32 * 7
+}
 /// in either pen (the stranded check counts both as work)
 pub fn in_pen(w: &World) -> bool { PENS.iter().any(|p| p.here(w)) }
 
@@ -138,11 +181,11 @@ pub enum BoneStep { Bury(usize), Take(i32, i32) }
 /// a tile: a cow is 2x2) that isn't barred, with a free slot.
 pub fn bone_step(w: &World, pen: &Pen, c: &DuelCtl, keep: bool) -> Option<BoneStep> {
     if c.g_target.is_some() { return None; }
-    if !keep && c.g_bones_owed > 0 { if let Some(slot) = w.inv.first_slot(BONES) { return Some(BoneStep::Bury(slot)); } }
+    if !keep && c.g_bones_owed > 0 { if let Some(slot) = w.inv.first_slot(pen.bones) { return Some(BoneStep::Bury(slot)); } }
     if w.free_slots() == 0 { return None; }
     let bad = |t: (i32, i32)| c.g_bad_tiles.iter().any(|(b, _)| *b == t);
     let mine = |t: (i32, i32)| c.g_kills.iter().any(|(k, at)| at.elapsed() < BONES_FOR && (k.0 - t.0).abs().max((k.1 - t.1).abs()) <= 1);
-    w.objs.iter().filter(|(t, v)| pen.contains(t.0, t.1) && w.dist(t.0, t.1) <= 12 && v.iter().any(|(o, _)| *o == BONES) && !bad(**t) && mine(**t))
+    w.objs.iter().filter(|(t, v)| pen.contains(t.0, t.1) && w.dist(t.0, t.1) <= 12 && v.iter().any(|(o, _)| *o == pen.bones) && !bad(**t) && mine(**t))
         .map(|(t, _)| *t).min_by_key(|t| (w.dist(t.0, t.1), *t)).map(|(x, z)| BoneStep::Take(x, z))
 }
 /// each runner's hide count on its last think (a drop to 0 at the bank = a banked load)
@@ -163,21 +206,22 @@ pub fn json(s: &Shared) -> serde_json::Value {
 
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
 pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, hp_max: u8) -> bool {
-    let Some(pen) = pen_of(name) else { return false };
+    let Some(pen) = pen_for(name, w) else { return false };
     let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
     if w.main_if.is_some() { if throttle(&c.g_close, 1200) { out.close_modal(); c.g_close = Some(Instant::now()); } return true; }
-    if !pen.here(w) { release(name); return false; }
+    if !pen.here(w) || retreat(pen, w) { release(name); return false; }
 
     // bones we owe a bury: what the held count rose by just after our own bone pickup (never a quest's bones)
-    let held_bones = w.inv.count(BONES);
+    let held_bones = w.inv.count(pen.bones);
     if held_bones > c.g_bones_held && c.g_bone_take.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { c.g_bones_owed += held_bones - c.g_bones_held; }
     else if held_bones < c.g_bones_held { c.g_bones_owed = c.g_bones_owed.saturating_sub(c.g_bones_held - held_bones); }
     c.g_bones_owed = c.g_bones_owed.min(held_bones);
     c.g_bones_held = held_bones;
     c.g_kills.retain(|(_, t)| t.elapsed() < BONES_FOR);
 
-    if hp_now * 2 < hp_max {
-        if let Some((o, slot)) = FOOD.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
+    if hp_now * if pen.food > 0 { 3 } else { 2 } < hp_max * if pen.food > 0 { 2 } else { 1 } {
+        let foods: Vec<u16> = if pen.food > 0 { crate::quest::survive::FOOD.iter().map(|(o, _)| *o).collect() } else { FOOD.to_vec() };
+        if let Some((o, slot)) = foods.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
             if throttle(&c.g_eat, 1800) { out.op_held1(o, slot); c.g_eat = Some(Instant::now()); return true; }
         }
     }
@@ -251,13 +295,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                   } }
                 drop(claims);
                 // the respawn gap: Prayer from our own kills' bones (the same loot rules: 10 s stale-pile skip, barred tiles)
-                let keep = c.g_bones_owed > 0 && crate::quest::role::keeps(name).contains(&BONES);
+                let keep = c.g_bones_owed > 0 && crate::quest::role::keeps(name).contains(&pen.bones);
                 match bone_step(w, pen, c, keep) {
-                    Some(BoneStep::Bury(slot)) => { if throttle(&c.g_bury, 1200) { out.op_held1(BONES, slot); c.g_bury = Some(Instant::now()); } return true; }
+                    Some(BoneStep::Bury(slot)) => { if throttle(&c.g_bury, 1200) { out.op_held1(pen.bones, slot); c.g_bury = Some(Instant::now()); } return true; }
                     Some(BoneStep::Take(x, z)) => {
-                        if stale_pile(name, BONES, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
+                        if stale_pile(name, pen.bones, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
                         if throttle(&c.g_loot, 1200) {
-                            out.take_obj_walk(x, z, BONES, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
+                            out.take_obj_walk(x, z, pen.bones, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
                         }
                         return true;
                     }
@@ -350,8 +394,16 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
 /// loot at the Falador west bank (iron daggers, bones: up to 23 slots, 2026-11-17); after that, only its pen's item is
 /// ever picked up.
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
-    let Some(pen) = pen_of(name) else { return vec![] };
-    if pen.here(w) || w.region() != Region::Surface { return vec![]; }
+    let Some(pen) = pen_for(name, w) else { return vec![] };
+    if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
+    if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
+    if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) {
+        // short of food for a hard pen: the Draynor bank first (the way to Edgeville passes it)
+        if w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
+        let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::FOOD[0].0);
+        return vec![Action::WalkNear(DRAYNOR_BANK.0, DRAYNOR_BANK.1, 1),
+            Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
+    }
     if pen.from_spawn.is_empty() {
         // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
         return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
@@ -579,6 +631,70 @@ mod tests {
 
     /// the whole think: with a chicken free to fight, the fighter attacks it even with bones waiting; with every chicken
     /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
+    fn stats_ok(hp: u8, att: u8) -> impl Fn(&str, &Pen) -> bool { move |_, p| hp >= p.min_hp && att >= p.min_att }
+    /// giants first and only for fighters who can take them (hp 50+, attack/strength 25+); the rest deal over the open pens
+    #[test]
+    fn giants_take_only_strong_fighters_and_fill_first() {
+        let names: Vec<String> = (0..14).map(|i| format!("S{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let strong = assign_by(&refs, &PENS, &stats_ok(55, 40));
+        assert_eq!(strong.values().filter(|p| p.name == GIANTS.name).count(), GIANTS.cap);
+        assert_eq!(strong["S00"].name, "giants", "the first names take the giants");
+        let weak = assign_by(&refs, &PENS, &stats_ok(45, 40));
+        assert!(weak.values().all(|p| p.name != GIANTS.name), "45 hp is fragile in the dungeon (exposed 490 > 330)");
+        assert_eq!(weak.len(), 14);
+        assert!(assign_by(&refs, &PENS, &stats_ok(55, 20)).values().all(|p| p.name != GIANTS.name));
+    }
+    fn giant_fighter(name: &str, pos: (i32, i32), inv: Vec<(u16, u32)>, hp: (u8, u32)) -> World {
+        ASSIGN.lock().unwrap().insert(name.to_string(), &GIANTS);
+        let mut w = pen_world(pos, inv, &[]);
+        w.stats.insert(3, (hp.1, hp.0)); // (xp, current)
+        w
+    }
+    /// the way to the giants: food first (Draynor bank), then one webwalk trip; in the dungeon nothing is "lost"
+    #[test]
+    fn giant_fighter_fetches_food_then_travels_down() {
+        let rt = Routes::default();
+        let w = giant_fighter("Gi Plan", (3230, 3297), vec![(crate::duel::BRONZE_SWORD, 1)], (55, 15000));
+        assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]), "no food: to the Draynor bank");
+        let w = giant_fighter("Gi Plan", (DRAYNOR_BANK.0, DRAYNOR_BANK.1), vec![], (55, 15000));
+        assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::WalkNear(..), Action::BankOps { .. }]));
+        let w = giant_fighter("Gi Plan", (3230, 3297), vec![(379, 1); 5], (55, 15000));
+        let v = fighter_plan("Gi Plan", &w, &rt);
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+        // in a dungeon corridor (not yet in the pen): plan on to the camp; in the pen: nothing to plan
+        let w = giant_fighter("Gi Plan", (3103, 9909), vec![(379, 5)], (55, 15000));
+        assert!(in_dungeon(&w) && matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]));
+        assert!(!crate::recovery::lost(Job::Duelist, &w) && crate::recovery::lost(Job::Miner, &w));
+        let w = giant_fighter("Gi Plan", (3112, 9835), vec![(379, 5)], (55, 15000));
+        assert!(GIANTS.here(&w) && fighter_plan("Gi Plan", &w, &rt).is_empty());
+    }
+    /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
+    #[test]
+    fn giant_fighter_retreats_without_food_and_buries_big_bones() {
+        let rt = Routes::default();
+        let mut w = giant_fighter("Gi Out", (3112, 9835), vec![], (20, 15000));
+        w.stats.insert(3, (15000, 20));
+        assert!(retreat(&GIANTS, &w));
+        assert!(matches!(fighter_plan("Gi Out", &w, &rt).as_slice(), [Action::Travel(_)]));
+        let mut o = out(); let mut c = DuelCtl::default();
+        assert!(!tick("Gi Out", &w, &mut o, &mut c, 20, 55), "retreat gives the bot back to the planner");
+        // with food it fights on, and eats lobster below two thirds hp
+        let mut w = giant_fighter("Gi Out", (3112, 9835), vec![(379, 3)], (30, 15000));
+        w.npcs.list.push(npc(7, 117, 3114, 9836));
+        let mut o = out(); let mut c = DuelCtl::default();
+        assert!(tick("Gi Out", &w, &mut o, &mut c, 30, 55));
+        let mut eat = out(); eat.op_held1(379, 0);
+        assert_eq!(o.buf, eat.buf, "eats a lobster at 30/55");
+        // big bones: the pen's bones are what it takes and buries
+        let w = pen_world((3112, 9835), vec![(crate::duel::BRONZE_SWORD, 1)], &[]);
+        let mut w = w; w.objs.insert((3113, 9836), vec![(BIG_BONES, 1)]);
+        assert_eq!(bone_step(&w, &GIANTS, &ctl_killed((3113, 9836), 3), false), Some(BoneStep::Take(3113, 9836)));
+        w.objs.clear(); w.inv.slots.push(Some((BIG_BONES, 1)));
+        let mut c = ctl_killed((3113, 9836), 3); c.g_bones_owed = 1;
+        assert_eq!(bone_step(&w, &GIANTS, &c, false), Some(BoneStep::Bury(1)));
+    }
+
     #[test]
     fn twelve_fighters_over_small_pens_never_exceed_the_caps() {
         let names: Vec<String> = (0..12).map(|i| format!("S{i:02}")).collect();
