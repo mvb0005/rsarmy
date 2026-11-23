@@ -1544,7 +1544,7 @@ pub fn bar_keeper_for(s: &Shared, bar: Option<u16>) -> Option<String> {
     let smith = |n: &str| s.roster.iter().any(|m| m.name == n && m.job == Job::Smith && !m.retired && m.anvil != Some(true)) && s.fleet.stats.get(n).is_some_and(|x| x.0[5] >= 15);
     let have = |n: &str| match bar { Some(b) => bars_all_of(s, n, b), None => bars_all(s, n) };
     let dry = |n: &str| bars_all(s, n) == 0 && s.fleet.bar_dry.get(n).is_some_and(|t| t.elapsed() < BAR_DRY);
-    if let Some(k) = &s.fleet.bar_keeper { if smith(k) && !dry(k) && have(k) >= BAR_KEEP_MIN { return Some(k.clone()); } }
+    if let Some(k) = &s.fleet.bar_keeper { if smith(k) && !dry(k) && (have(k) >= BAR_KEEP_MIN || (!s.fleet.bar_need.is_empty() && bar.map_or(bars_all(s, k) > 0, |b| bars_of(s, k, b) > 0))) { return Some(k.clone()); } }
     s.roster.iter().filter(|m| smith(&m.name) && !dry(&m.name))
         .max_by(|a, b| have(&a.name).cmp(&have(&b.name)).then_with(|| b.name.cmp(&a.name)))
         .map(|m| m.name.clone())
@@ -1585,6 +1585,8 @@ fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> O
     let (keeper, demand, owed) = { let s = sh.lock().unwrap(); let owed = bar_owed(&s); (bar_keeper_for(&s, owed.map(|(b, _)| b)), bar_demand(&s), owed) };
     if keeper.as_deref() != Some(m.name.as_str()) || demand == 0 { return None; }
     let bar = owed.map_or(IRON_BAR, |(b, _)| b);
+    // pin the pick for the run: a keeper holding bars stays the keeper (the pick flapped between two keepers and the loser banked its load)
+    sh.lock().unwrap().fleet.bar_keeper = Some(m.name.clone());
     let held = w.inv.count(bar);
     let banked = if w.bank_seen { w.bank.count(bar) } else { 1 };
     if held >= demand.min(2) || (held > 0 && banked == 0) {
@@ -2534,7 +2536,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         crate::desk::owner_tick(name, &[&iron, &notes], w, out, sh, &mut ss.dctl, &qm_load);
     }
     else if m.job == Job::Treasurer && at_desk { crate::chatmarket::owner_tick(name, &cout, w, out, sh); crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
-    else if keeping && at_desk { crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
+    else if keeping && at_desk {
+        { let mut s = sh.lock().unwrap(); let st = format!("keeper desk tick: pack {:?} trade {} current {:?} owed {:?}", BARS.map(|b| w.inv.count(b)), in_trade(w), s.desks.get("bar_out").and_then(|d| d.current.clone()), bar_owed(&s)); bar_event(&mut s, name, st); }
+        crate::desk::owner_tick(name, &[&bar_out_desk()], w, out, sh, &mut ss.dctl, &bar_load); }
     else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
     else if let (Some(spec), true) = (&courier_desk, at_desk) {
         if spec.name == "iron_pickup" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::pickup_load); }
