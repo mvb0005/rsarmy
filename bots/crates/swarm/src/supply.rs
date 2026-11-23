@@ -500,7 +500,8 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
         }
     }
     // idle at the hub: the Smiths' hand-in desk (the book wares they made)
-    if !exec.busy() && !trading && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= 3 {
+    // (also while a window is open: the first frame of a Smith's trade has no `seen` yet, and waiting for one stalled it)
+    if !exec.busy() && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= 3 {
         crate::desk::owner_tick(name, &[&supply_in_desk()], w, out, sh, ctl, &load_for);
     }
     if exec.busy() || trading { return; }
