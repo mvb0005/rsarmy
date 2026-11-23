@@ -595,8 +595,22 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     any_at: Option<(i32, i32)>,
     /// consecutive Talk waits at an unreachable npc: ((npc, spawn), count) (see `talk_wait_step`)
     talk_waits: Option<((u16, (u8, i32, i32)), u32)>,
+    /// when the food fetch (survive::supply) began, and whether it was given up (`food_cap`)
+    food_since: Option<std::time::Instant>,
+    food_waived: bool,
     /// one-off lines for the army log (role.rs prints them with the bot's name)
     pub notes: Vec<String> }
+/// How long one quest may spend fetching food before it goes on with what it carries (the low-hp gate still eats,
+/// rests and banks): the cows can be unreachable, and the stage timer (45 min) is too long to lose to that.
+pub const FOOD_CAP: std::time::Duration = std::time::Duration::from_secs(12 * 60);
+/// Track the food fetch: true = fetch it (go on supplying), false = given up (cap reached; stays waived for the run).
+pub fn food_cap(since: &mut Option<std::time::Instant>, waived: &mut bool, fetching: bool, now: std::time::Instant) -> bool {
+    if *waived { return false; }
+    if !fetching { *since = None; return true; }
+    let t0 = *since.get_or_insert(now);
+    if now.duration_since(t0) >= FOOD_CAP { *waived = true; return false; }
+    true
+}
 /// What a Talk does at the k-th consecutive wait while standing on a reach tile of an npc it still can't reach
 #[derive(Debug, PartialEq)]
 pub enum TalkWait { Wait, Spawn, Offset, Stuck }
@@ -610,7 +624,7 @@ impl Run {
         self.talk_waits = Some((key, k + 1)); k
     }
 }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, food_since: None, food_waived: false, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -708,7 +722,10 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         // (qks1 walked back to the cows holding the finished sword for want of a 10th piece, 2026-11-18)
         .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
     auto::set_current(run.quest.id);
-    let d = match surv.as_ref().and_then(|n| survive::supply(w, n)) { Some(s) => s, None => (run.quest.step)(stage, w) };
+    // the food fetch is capped (`food_cap`): Ada Steel spent 45 min at the cows ("I can't reach that!"), ball 3, 2026-11-22
+    let fetch = surv.as_ref().and_then(|n| survive::supply(w, n));
+    let fetch = food_cap(&mut run.food_since, &mut run.food_waived, fetch.is_some(), std::time::Instant::now()).then_some(fetch).flatten();
+    let d = match fetch { Some(s) => s, None => (run.quest.step)(stage, w) };
     // added for pen-exit: sheepherder ends inside its pen (a pocket webwalk can't leave: "no path", 184 tiles searched, Wyn
     // Steel 2026-11-21). Any other quest first walks out through the gate, which needs the suit worn.
     let in_pen = run.quest.id != "sheepherder" && w.pos().is_some_and(|p| p.2 == 0 && sheepherder::in_pen(p.0, p.1));
@@ -1738,6 +1755,19 @@ pub(crate) fn check_escape_stands(tiles: &[(i32, i32, u8)], world: &dyn Fn(i32, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn food_fetch_is_capped() {
+        use std::time::{Duration, Instant};
+        let (mut since, mut waived) = (None, false);
+        let t = Instant::now();
+        assert!(super::food_cap(&mut since, &mut waived, true, t));
+        assert!(super::food_cap(&mut since, &mut waived, true, t + Duration::from_secs(300)));
+        assert!(!super::food_cap(&mut since, &mut waived, true, t + super::FOOD_CAP), "cap reached: go on without");
+        assert!(!super::food_cap(&mut since, &mut waived, false, t + super::FOOD_CAP * 2), "stays waived");
+        let (mut s2, mut w2) = (None, false);
+        assert!(super::food_cap(&mut s2, &mut w2, true, t));
+        assert!(super::food_cap(&mut s2, &mut w2, false, t + Duration::from_secs(600)) && s2.is_none(), "fed: timer resets");
+    }
     use super::*;
 
     fn pos(x: i32, z: i32, l: u8) -> World { let mut w = World::default(); w.me.pos = Some((x, z, l)); w }
