@@ -93,8 +93,6 @@ pub struct EventCtl {
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
     in_maze: bool,
-    /// the xp lamp refused Runecraft (no Rune Mysteries): pick Mining
-    lamp_no_rc: bool,
     fled: Option<Instant>,
     /// flee episode: where the hostile first stood, when we last fled, how many tries (the direction must not flip as the npc circles us)
     flee_ep: Option<(i32, i32, Instant, usize)>,
@@ -165,8 +163,9 @@ const ENGAGED_FOR: Duration = Duration::from_secs(30);
 pub const JUNK: [u16; 5] = [1971 /* kebab */, 1917 /* beer */, 1969 /* spinach roll */, 405 /* casket */, OBJ_TRIFFID_FRUIT];
 pub const OBJ_GENIE_LAMP: u16 = 2528;
 pub const IF_XPLAMP: u16 = 2808;
-const XPLAMP_RUNECRAFT: u16 = 2823;
-const XPLAMP_MINING: u16 = 2824;
+/// xplamp:prayer (pack/interface.pack 2818): every lamp goes to Prayer (user, 2026-11-22: the Steels need 43 for the
+/// protection prayers, and no skill has a better use; Runelord's Runecraft is 99)
+const XPLAMP_PRAYER: u16 = 2818;
 const XPLAMP_CONFIRM: u16 = 2831;
 pub const OBJ_PICKAXE_HANDLE: u16 = 466;
 /// macro_<metal>_pickaxehead, bronze..rune (the lost-pickaxe event throws it up to 7 tiles away)
@@ -185,22 +184,18 @@ impl EventCtl {
         matches!((&f.action, self.flee_to), (Some(Action::WalkNear(x, z, _)), Some((tx, tz, t))) if *x == tx && *z == tz && t.elapsed() < Duration::from_secs(90))
     }
     /// Leftovers from random events, one packet per 1.2 s, only outside trades and dialogues:
-    /// rub the genie lamp (Runecraft for the crafter, Mining for everyone else), put a lost pickaxe head back on its
+    /// rub the genie lamp (into Prayer, for every bot), put a lost pickaxe head back on its
     /// handle, drop junk rewards. Returns 0 = nothing, 1 = sent, 2 = sent and the bot must stand still (walking would
     /// close the lamp window or cancel the pickup).
     /// `keep`: objs the bot needs right now (a questing Steel's quest items: Vampire Slayer's beer is on JUNK, Wyn Steel bought
     /// one and dropped it the next frame, in a loop, 2026-11-18)
-    pub fn housekeeping(&mut self, w: &World, out: &mut crate::net::Out, crafter: bool, trading: bool, keep: &[u16]) -> u8 {
+    pub fn housekeeping(&mut self, w: &World, out: &mut crate::net::Out, _crafter: bool, trading: bool, keep: &[u16]) -> u8 {
         if trading || w.chat.is_some() || self.house_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return 0; }
         let done = |s: &mut Self| { s.house_last = Some(Instant::now()); 2 };
         // genie lamp: the xplamp interface is open → pick the skill, then confirm
         if w.main_if == Some(IF_XPLAMP) {
-            // the lamp refuses Runecraft without Rune Mysteries (xplamp.rs2), and a crafter on a talisman may never
-            // have done it: Runelord looped on the refusal until the session timed out (2026-11-15) → Mining instead
-            if w.recent.iter().any(|(_, m)| m.contains("Rune Mysteries quest to choose")) { self.lamp_no_rc = true; }
-            let rc = crafter && !self.lamp_no_rc;
-            out.if_button(if rc { XPLAMP_RUNECRAFT } else { XPLAMP_MINING }); out.if_button(XPLAMP_CONFIRM);
-            self.log.push(format!("genie lamp: xp into {}", if rc { "Runecraft" } else { "Mining" }));
+            out.if_button(XPLAMP_PRAYER); out.if_button(XPLAMP_CONFIRM);
+            self.log.push("genie lamp: xp into Prayer".into());
             return done(self);
         }
         if w.main_if.is_some() { return 0; }
