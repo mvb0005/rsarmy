@@ -2384,7 +2384,19 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if book_in && at_desk {
         let b = crate::supply::buyer(&sh.lock().unwrap());
-        if let Some(b) = b { crate::desk::partner_tick(name, &b, &crate::supply::supply_in_desk(), &crate::supply::smith_offer(name, w), w, out, sh, &mut ss.dctl); }
+        if let Some(b) = b {
+            // diagnostic (supply_in windows closing without the load, Hal Weaver 2026-11-22): both sides of the window, 1/s
+            if in_trade(w) {
+                static DBG: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                let due = { let mut d = DBG.lock().unwrap(); let ok = d.get(name).is_none_or(|t| t.elapsed() > Duration::from_millis(900)); if ok { d.insert(name.to_string(), Instant::now()); } ok };
+                if due {
+                    let cur = sh.lock().unwrap().desks.get("supply_in").and_then(|d| d.current.clone());
+                    let it = |i: &rs_proto::inv::Inv| i.slots.iter().flatten().copied().collect::<Vec<_>>();
+                    sh.lock().unwrap().event(format!("{name}: SUPPLY smith window: main_if {:?} with {:?}, mine {:?}, other {:?}, pack {:?}, offer {:?}, desk current {cur:?}, exec {}", w.main_if, w.texts.get(&3417), it(&w.trade_mine), it(&w.trade_other), it(&w.inv), crate::supply::smith_offer(name, w), exec.describe()));
+                }
+            }
+            crate::desk::partner_tick(name, &b, &crate::supply::supply_in_desk(), &crate::supply::smith_offer(name, w), w, out, sh, &mut ss.dctl);
+        }
     }
     else if m.job == Job::Smith && at_desk {
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
