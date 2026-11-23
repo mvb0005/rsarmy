@@ -494,6 +494,37 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
     }
     None
 }
+// ---------------------------------------------------------------- bars to the anvils
+/// bars the open Smith-route orders would take (a role split input, fleet.rs assign_smith_roles)
+pub fn bars_wanted() -> u32 {
+    let b = BOOK.lock().unwrap();
+    b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.at.elapsed() < STALE).filter_map(|o| gear::get(o.obj)?.smith.as_ref().map(|sm| sm.bars)).sum()
+}
+/// The bar the anvils need next: the bar of the oldest open Smith-route order a Smith of `level` can make (what the courier
+/// ferries from the furnace), and its cost per piece. None: no such order (the anvils smith iron for xp).
+pub fn book_bar(level: u8) -> Option<(u16, u32)> {
+    let b = BOOK.lock().unwrap();
+    let mut open: Vec<(Instant, u16)> = b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.at.elapsed() < STALE).map(|o| (o.placed, o.obj)).collect();
+    open.sort();
+    open.into_iter().find_map(|(_, obj)| { let sm = gear::get(obj)?.smith.as_ref()?; (sm.level <= level && sm.col > 0).then(|| sm.bar.map(|bar| (bar, sm.bars)))? })
+}
+/// the bar desk at the anvils (ToPartner, owner = the stationed courier): the bars the courier ferried, to an anvil Smith
+/// with none
+pub fn anvil_bar_desk() -> DeskSpec {
+    DeskSpec { level: 0, name: "bar_anvil", flow: Flow::ToPartner, at: STATION, radius: 12, timeout: Duration::from_secs(12), requeue: Requeue::Always }
+}
+/// the most bars one trade moves (a bar is a slot; a courier carries some 20)
+pub const BAR_TRIP: u32 = 20;
+/// what the courier hands an anvil Smith: the bars it holds, up to the Smith's free slots less its hammer and wares
+pub fn anvil_bar_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
+    let owner = station_courier(s)?;
+    let c = s.live.get(&owner)?;
+    let room = 28usize.saturating_sub(s.live.get(partner)?.inv.iter().filter(|(_, n)| *n > 0).count()).saturating_sub(2) as u32;
+    let bar = crate::fleet::BARS.iter().copied().max_by_key(|b| c.inv.iter().filter(|(o, _)| o == b).map(|(_, n)| *n).sum::<u32>())?;
+    let n = c.inv.iter().filter(|(o, _)| *o == bar).map(|(_, n)| *n).sum::<u32>().min(room).min(BAR_TRIP);
+    (n > 0).then(|| vec![(bar, n)])
+}
+
 // ---------------------------------------------------------------- Smith → courier handover
 /// where the armour courier stands: between the Varrock west anvils (3188, 3421-3426) and the bank (3186, 3436)
 pub const STATION: (i32, i32) = (3188, 3430);

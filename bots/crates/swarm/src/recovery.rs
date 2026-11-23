@@ -237,7 +237,7 @@ mod tests {
         assert!(r.iter().any(|a| matches!(a, Action::OpNpc { .. })), "{r:?}");
     }
 
-    fn member(job: Job) -> Member { Member { name: "T".into(), job, stage: 0, retired: false, site: None } }
+    fn member(job: Job) -> Member { Member { name: "T".into(), job, stage: 0, retired: false, site: None, anvil: None } }
 
     fn travel_goal(r: &Result<Vec<Action>, String>) -> Option<Goal> {
         match r { Ok(v) => match v.as_slice() { [Action::Travel(g)] => Some(g.clone()), _ => None }, _ => None }

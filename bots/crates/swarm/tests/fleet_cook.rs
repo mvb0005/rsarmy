@@ -20,7 +20,7 @@ fn idle_cook_walks_into_the_range_room() {
     let mut rt = swarm::routes::load(&format!("{data}/routes.json")).unwrap();
     rt.extend(swarm::routes::load(&format!("{data}/fleet-routes.json")).unwrap());
     // a cook has a station only while it's on the roster
-    let m = Member { name: "Nils Tanner".into(), job: Job::Cook, stage: 0, retired: false, site: Some("fish_rimmington".into()) };
+    let m = Member { name: "Nils Tanner".into(), job: Job::Cook, stage: 0, retired: false, site: Some("fish_rimmington".into()), anvil: None };
     let sh = Arc::new(Mutex::new(Shared::default()));
     sh.lock().unwrap().roster.push(m.clone());
     let plan = |x: i32, z: i32| -> Vec<String> {
