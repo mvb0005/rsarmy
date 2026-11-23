@@ -21997,6 +21997,8 @@
    ],
    "ore": 440,
    "cert": 441,
+   "flush": 28,
+   "haul": 140,
    "hub": "ardougne",
    "shop": [
     555,
@@ -22074,6 +22076,8 @@
    ],
    "ore": 440,
    "cert": 441,
+   "flush": 28,
+   "haul": 140,
    "hub": "ardougne",
    "shop": [
     555,
@@ -22135,7 +22139,9 @@
     3367
    ],
    "ore": 440,
-   "cert": 441
+   "cert": 441,
+   "flush": 28,
+   "haul": 140
   },
   {
    "name": "coal_lumbridge_swamp",
@@ -22190,7 +22196,9 @@
     3164
    ],
    "ore": 453,
-   "cert": 454
+   "cert": 454,
+   "flush": 15,
+   "haul": 75
   },
   {
    "name": "coal_barbarian_village",
@@ -22230,7 +22238,9 @@
     3489
    ],
    "ore": 453,
-   "cert": 454
+   "cert": 454,
+   "flush": 15,
+   "haul": 75
   },
   {
    "name": "coal_dark_wizards_tower",
@@ -22260,7 +22270,9 @@
     3367
    ],
    "ore": 453,
-   "cert": 454
+   "cert": 454,
+   "flush": 15,
+   "haul": 75
   },
   {
    "name": "mithril_lumbridge_swamp",
@@ -22305,7 +22317,9 @@
     3164
    ],
    "ore": 447,
-   "cert": 448
+   "cert": 448,
+   "flush": 5,
+   "haul": 25
   },
   {
    "name": "fish_rimmington",

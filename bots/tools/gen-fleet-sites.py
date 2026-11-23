@@ -201,6 +201,7 @@ def mining_tables():
         if k == 'rock' and not v[0].startswith('macro_'): cur['rocks'].append(v[0])
         elif k == 'rock_output': cur['out'] = v[0]
         elif k == 'rock_level': cur['lvl'] = int(v[0])
+        elif k == 'rock_respawnrate': cur['respawn'] = int(v[0])
     return tabs
 MINING = mining_tables()
 obj_ids = {n: int(i) for i, n in (l.strip().split('=', 1) for l in open(os.path.join(C, 'pack/obj.pack')) if '=' in l)}
@@ -220,7 +221,11 @@ def ore_sites(ore, partial=False):
         if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
         site = {'name': ore + '_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
                 'cap': len(grp), 'skill': 'mine', 'min': t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
-                'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']]}
+                'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']],
+                # a Digger sits on its own rock and gets one ore per respawn (mine.dbrow rock_respawnrate ticks, 0.6 s each): bank
+                # at the ore count it has after ~25 min (a full pack at iron's 20 ticks; 15 coal at 100, 5 mithril at 400) and
+                # carry a batch of 5 loads' notes to the Quartermaster, or a slow ore's notes never reach it
+                'flush': max(5, min(28, round(1500 / t['respawn']))), 'haul': 5 * max(5, min(28, round(1500 / t['respawn'])))}
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard

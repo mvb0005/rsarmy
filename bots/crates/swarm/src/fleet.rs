@@ -202,6 +202,8 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub haul_bank: Option<[i32; 3]>,
     /// an ore site: the ore obj its rocks give and the noted obj (mine.dbrow, the obj pack); None reads as iron
     #[serde(default)] pub ore: Option<u16>, #[serde(default)] pub cert: Option<u16>,
+    /// the ore count a Digger banks at (before a full pack: slow ores) and the notes it carries to the Quartermaster in one go
+    #[serde(default)] pub flush: Option<u32>, #[serde(default)] pub haul: Option<u32>,
     /// a regional hub ("ardougne"): the iron stays in the haul bank for local smelters, never walked to Falador
     #[serde(default)] pub hub: Option<String> }
 
@@ -1088,7 +1090,7 @@ fn wants_desk(m: &Member, w: &World) -> bool {
 }
 
 // ---------------------------------------------------------------- iron banking (Diggers)
-/// iron notes a Digger carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's)
+/// iron notes a Digger carries before it walks them to the Quartermaster (when its bank isn't the Quartermaster's; a site's own `haul`)
 const HAUL_BATCH: u32 = 150;
 /// both boat fares (nav.rs FARE)
 pub(crate) const BOAT_FARE: u32 = 30;
@@ -1128,10 +1130,11 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
     let (ore_obj, cert_obj) = (site.ore_obj(), site.cert_obj());
     let (notes, ore) = (w.inv.count(cert_obj), w.inv.count(ore_obj));
-    if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
+    let (flush, haul) = (site.flush.unwrap_or(28), site.haul.unwrap_or(HAUL_BATCH));
+    if notes > 0 && (notes >= haul || qm_bank) && ore == 0 && site.hub.is_none() {
         if let Some(v) = go(rt, w, qm, &[], 3) { return Some(v); } // at the desk: partner_tick
     }
-    if w.free_slots() == 0 || (ore > 0 && w.dist(bx, bz) <= 6) {
+    if w.free_slots() == 0 || (ore > 0 && w.dist(bx, bz) <= 6) || ore >= flush {
         let v = go(rt, w, (bx, bz + 1), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         let road = site.hub.is_none() && reachable(w, qm, 3);
@@ -2659,6 +2662,11 @@ mod ore_tests {
             assert!(!v.is_empty(), "no site for ore {ore}");
             for x in v { assert_eq!((x.cert, x.min), (Some(cert), min), "{}", x.name); assert!(!x.locs.is_empty() && x.haul_bank.is_some(), "{}", x.name); }
         }
+        // a slow ore banks early and hauls small batches (mine.dbrow respawn: iron 20, coal 100, mithril 400 ticks)
+        let f = |o: u16| sites().sites.iter().find(|x| x.ore == Some(o)).map(|x| (x.flush.unwrap(), x.haul.unwrap())).unwrap();
+        assert_eq!(f(IRON).0, 28);
+        assert!(f(COAL).0 < 28 && f(MITHRIL_ORE).0 < f(COAL).0, "{:?} {:?}", f(COAL), f(MITHRIL_ORE));
+        assert!(f(MITHRIL_ORE).1 < f(COAL).1 && f(COAL).1 < f(IRON).1);
     }
 
     /// the Diggers' shares: an ore at its goal gets none, the rest follow the mix's need (iron 4 : mithril 1 : coal 12)
