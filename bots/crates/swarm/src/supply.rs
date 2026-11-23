@@ -535,7 +535,7 @@ pub fn ware_desk() -> DeskSpec {
     DeskSpec { level: 0, name: "ware_in", flow: Flow::ToOwner, at: STATION, radius: 12, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding }
 }
 /// the courier's slots used before it takes no more wares at the anvils (a rune kit, food and coins ride in the rest)
-const COURIER_FULL: usize = 20;
+pub const COURIER_FULL: usize = 20;
 /// The wares of `objs` that fill an open order now, plus the one a claim holds: what a Smith keeps in its pack through the
 /// bank steps (never deposited: the iron xp products are combat gear too, so "any combat piece" would keep them all)
 pub fn keep_wares(smith: &str, objs: &[u16], held: &dyn Fn(u16) -> u32) -> Vec<u16> {
