@@ -1699,11 +1699,11 @@ fn stale_tools_trip(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
 fn dwarf_plan(m: &Member, w: &World) -> Vec<Action> {
     if let Some(crate::supply::ToolBuy { obj, slot, price, .. }) = want_tool(m, w).filter(|b| b.npc == NURMOF.0) {
         if w.inv.count(COINS) >= price * 85 / 100 {
-            if w.dist(NURMOF.1, NURMOF.2) > 3 { return vec![Action::WalkNear(NURMOF.1 + 1, NURMOF.2, 2)]; }
+            if w.dist(NURMOF.1, NURMOF.2) > 3 { return vec![Action::Travel(Goal::near(0, NURMOF.1 + 1, NURMOF.2, 2))]; } // webwalk: the shop room is 81 tiles round from the ladder, a plain walk stalled at 3004,9813 (2026-11-22)
             return vec![Action::Shop { npc: NURMOF.0, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 40 }];
         }
     }
-    if w.dist(DWARF_LADDER.1, DWARF_LADDER.2) > 2 { return vec![Action::WalkNear(DWARF_LADDER.1, DWARF_LADDER.2 + 1, 1)]; }
+    if w.dist(DWARF_LADDER.1, DWARF_LADDER.2) > 2 { return vec![Action::Travel(Goal::near(0, DWARF_LADDER.1, DWARF_LADDER.2 + 1, 1))]; }
     vec![Action::OpLoc { op: 1, id: DWARF_LADDER.0, x: DWARF_LADDER.1, z: DWARF_LADDER.2, until: Cond::LeftFloor(0, true), timeout: 20, resend: 6 }]
 }
 
@@ -2633,6 +2633,17 @@ mod dead_node_tests {
         assert_eq!(st.home_dead.map(|(k, _)| k), Some((2092, 2634, 3136)));
         let wedged = crate::exec::Fail::new("wedged: 'op1 loc 2092' still current after 40 s (deadline 35 s)".into(), None);
         assert!(gather::on_fail("Ada Digger", &wedged, &mut st).is_none());
+    }
+
+    /// under the Dwarven Mine the legs go by webwalk: the ladder is 81 tiles round from Nurmof's room, and a plain walk
+    /// timed out at 3004,9813 for four bots (2026-11-22)
+    #[test]
+    fn dwarf_mine_legs_travel() {
+        let mut w = World::default();
+        w.me.pos = Some((3004, 9813, 0));
+        w.inv.slots = vec![None; 28];
+        let m = Member { name: "Ada Digger".into(), job: Job::Digger, stage: 0, retired: false, site: None, anvil: None };
+        assert!(matches!(dwarf_plan(&m, &w).first(), Some(Action::Travel(_))));
     }
 }
 
