@@ -674,7 +674,7 @@ fn travel_to(w: &World, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Acti
 /// On the Kandarin side of White Wolf Mountain with a risk budget under the crossing's 332 (no sturdy fighter): the ground
 /// routes home (rec_*) walk through its wolves and ice warriors.
 pub fn mountain_fragile(w: &World) -> bool {
-    w.pos().is_some_and(|p| p.2 == 0 && p.1 < 6400 && crate::fleet::west_side(p.0)) && w.region() == Region::Surface
+    w.pos().is_some_and(|p| p.1 < 6400 && crate::fleet::west_side(p.0)) && matches!(w.region(), Region::Surface | Region::Elsewhere)
         && !crate::quest::role::on_karamja(w) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340
 }
 
@@ -2068,6 +2068,11 @@ mod plant_turn_tests {
         let rt: Routes = HashMap::new();
         let v = to_tower(&w, &rt);
         assert!(!v.iter().any(|a| matches!(a, Action::Route(r) if r.starts_with("rec_"))), "{v:?}");
+        // upstairs on a teleport spot (Ren Onyx, Thormac's tower level 2, 2026-11-23): the plan picked rec_25 there, and the
+        // route carried him down and over the mountain to his death
+        w.me.pos = Some((2700, 3403, 2));
+        assert!(mountain_fragile(&w));
+        w.me.pos = Some((2615, 3207, 0));
         // a sturdy fighter and a bot east of the mountain are not held back
         for s in [0u8, 1, 2, 3] { w.stats.insert(s, (273_742, 60)); }
         for i in 0..20 { w.inv.slots[i] = Some((379, 1)); } // lobsters: the food counts as hitpoints to spend
