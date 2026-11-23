@@ -1,24 +1,29 @@
-//! Supplies v1 (docs/COMBAT.md "Supplies"; user 2026-11-18: "just get a v1 of this going and we can adjust it with
-//! lessons learned"). One demand book, one Buyer, one handout desk. Fresh accounts never walk to shops.
+//! Supplies (docs/COMBAT.md "Supplies", docs/toolkit/10-group-combat.md phases 1-2; user 2026-11-18: "just get a v1 of
+//! this going and we can adjust it with lessons learned"). One armour book for any ware (a weapon and every combat
+//! armour slot), one Buyer, one handout desk. Fresh accounts never walk to shops.
 //!
-//! **v1 scope: the combat family's weapon ladder.** A Steel in its combat mode (not questing) orders the best scimitar
-//! its Attack can wield (content levelrequire: steel 5, mithril 20) that beats every weapon it carries or wears.
-//! - **The Buyer** (`Job::Buyer`, control `"buyer": "<name>"`, like the mule) buys what the book wants at Zeke's in
-//!   Al Kharid (content alkharid.inv `scimitarshop`: bronze, iron, steel, mithril). Its coins come from the treasury
-//!   (`fleet::want_coins`). It holds what it bought at the Al Kharid bank, where it runs the handout desk
-//!   (`supply_out`, `desk::Flow::ToPartner`).
+//! **The book.** A fighter's think (`fighter_tick`) computes, per combat slot (`gear::COMBAT_SLOTS`), the best wearable its
+//! stats allow that we can source now (`gear::best_for`: smithable from the bars the Smiths can get, or a shop) and, if
+//! that beats everything it carries, wears or banks, orders it. The order says how it is filled:
+//! - **Smith route** (armour; any ware a Smith can make): a Smith claims it (`make_next`: the oldest order it can make
+//!   from the bars it holds or banks) and hands the product to the Buyer at the `supply_in` desk (`desk::Flow::ToOwner`).
+//! - **Shop route** (a ware only a shop supplies, like Zeke's mithril scimitar): the Buyer buys it (content `owned_shop`
+//!   npcs and their stock from gear.json), with a lower ware that is still an upgrade standing in while it is sold out.
+//! - **The Buyer** (`Job::Buyer`, control `"buyer": "<name>"`, like the mule) holds both, and runs the handout desk
+//!   (`supply_out`, `desk::Flow::ToPartner`) at the Al Kharid bank. Its coins come from the treasury (`fleet::want_coins`).
 //! - **Delivery** (user 2026-11-18, "Buyer delivers"): Steels quest almost all the time, and their 5-minute rests kept
-//!   ending before a walk to Al Kharid did. So the Buyer walks to an orderer whose item it holds and trades it there.
+//!   ending before a walk to Al Kharid did. So the Buyer walks to an orderer whose wares it holds and trades them there.
 //!   The orderer pauses only for the trade: an interruptible step (travel, walk, wait) is dropped, and a dialogue, bank or
-//!   shop step finishes first. The quester re-plans from its stage and inventory afterwards. The orderer wields the
-//!   scimitar on receipt.
+//!   shop step finishes first. The quester re-plans from its stage and inventory afterwards.
+//! - **Equip on receipt**, every slot: a worn slot is replaced by something better only outside a quest (a quest wears its
+//!   own gasmask, gown, prod); a quest in progress gets only empty slots filled.
 //!
-//! Shop facts (content `shop.rs2`, engine `World.ts` restock): Zeke restocks one item per `stockrate` ticks while below
-//! base stock: bronze 5 per 100 ticks, iron 3/200, steel 2/600, mithril 1/4000 (one every 40 min). An empty shop
+//! Shop facts (content `shop.rs2`, engine `World.ts` restock): a shop restocks one item per `stockrate` ticks while below
+//! base stock (Zeke: bronze 5 per 100 ticks, iron 3/200, steel 2/600, mithril 1/4000, one every 40 min). An empty shop
 //! slot is skipped for its restock time after a buy that came up short.
 //!
 //! State: the book is a module static, refreshed by every orderer's think and expiring after `STALE`. A hot reload
-//! loses nothing that isn't re-registered within seconds. The desk lives in `Shared.desks`, like every desk.
+//! loses nothing that isn't re-registered within seconds. The desks live in `Shared.desks`, like every desk.
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -31,21 +36,7 @@ use crate::net::Out;
 use crate::webwalk::render::Goal;
 use crate::world::{Region, World};
 
-/// one item a shop sells: its shop slot, base cost (obj config), Attack to wield it, restock ticks per item
-#[derive(Clone, Copy, Debug)]
-pub struct Ware { pub obj: u16, pub name: &'static str, pub slot: usize, pub cost: u32, pub att: u8, pub restock: u32, pub stock: u32 }
-
-/// Zeke, Al Kharid (pack/npc.pack 541, spawn 3288,3190)
-pub const ZEKE: u16 = 541;
-pub const ZEKE_AT: (i32, i32) = (3288, 3190);
-/// Zeke's scimitars, worst first (alkharid.inv scimitarshop; costs skill_combat/configs/melee/scimitars.obj)
-pub const LADDER: [Ware; 4] = [
-    Ware { obj: 1321, name: "bronze scimitar", slot: 0, cost: 32, att: 1, restock: 100, stock: 5 },
-    Ware { obj: 1323, name: "iron scimitar", slot: 1, cost: 112, att: 1, restock: 200, stock: 3 },
-    Ware { obj: 1325, name: "steel scimitar", slot: 2, cost: 400, att: 5, restock: 600, stock: 2 },
-    Ware { obj: 1329, name: "mithril scimitar", slot: 3, cost: 1040, att: 20, restock: 4000, stock: 1 },
-];
-pub fn ware(obj: u16) -> Option<&'static Ware> { LADDER.iter().find(|w| w.obj == obj) }
+use crate::gear::{self, Gear, Sources, Stats};
 
 /// the handout desk: the Buyer stands east of the Al Kharid bank booths (booths at x 3268, z 3164-3169)
 pub const HUB: (i32, i32) = (3270, 3167);
@@ -53,6 +44,10 @@ pub const HUB: (i32, i32) = (3270, 3167);
 pub const BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 3268, 3167);
 pub fn desk() -> DeskSpec {
     DeskSpec { level: 0, name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
+}
+/// the Smiths' hand-in: the Buyer at the hub takes the book wares a Smith made
+pub fn supply_in_desk() -> DeskSpec {
+    DeskSpec { level: 0, name: "supply_in", flow: Flow::ToOwner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::IfHolding }
 }
 /// an order not refreshed for this long is dropped (its orderer went questing, logged out, or got the item elsewhere)
 /// (30 min: a Steel orders during a 5-minute rest between quests and collects at a later one; 2 min dropped every order
@@ -62,17 +57,42 @@ const STALE: Duration = Duration::from_secs(30 * 60);
 /// drains, up to 5.1x cost with default shop params); doubled for a ware after a "not enough coins" refusal
 const COIN_FACTOR: u32 = 2;
 
-/// an order: the tier wanted (best its Attack wields), the rank of the best weapon it owns, last refresh
-struct Order { obj: u16, owned: Option<usize>, at: Instant }
-/// The wares that satisfy an order now, best first: better than what it owns, no better than its tier. With the tier
-/// sold out (mithril: one per 40 min) a lower one that's still an upgrade goes out instead (the unarmed Cy Steel waited
-/// on mithril behind 9 others, 2026-11-18); the orderer keeps its order for the tier.
-fn acceptable(o: &Order) -> impl Iterator<Item = &'static Ware> + '_ {
-    let top = weapon_rank(o.obj);
-    LADDER.iter().rev().filter(move |x| weapon_rank(x.obj).is_some_and(|r| top.is_some_and(|t| r >= t) && o.owned.is_none_or(|ow| r < ow)))
+/// how an order is filled: a Smith makes it from bars, or the Buyer buys it
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Route { Smith, Shop }
+/// an order: the ware wanted in a slot (the best the orderer can wear that we can source), the score of the best piece
+/// it owns there, when it was first placed and last refreshed, and the stats it was computed from
+#[derive(Clone)]
+struct Order { slot: &'static str, obj: u16, route: Route, owned: i32, stats: Stats, placed: Instant, at: Instant }
+fn score_of(o: u16) -> i32 { gear::get(o).map(gear::score).unwrap_or(0) }
+fn name_of(o: u16) -> &'static str { gear::get(o).map(|g| g.name.as_str()).unwrap_or("?") }
+/// The ware (of those `has`) that satisfies an order, best first: wearable now, in the slot, better than what the orderer
+/// owns, no better than its target. With the target sold out (mithril: one per 40 min) a lower one that's still an upgrade
+/// goes out instead (the unarmed Cy Steel waited on mithril behind 9 others, 2026-11-18); the orderer keeps its order.
+fn acceptable(o: &Order, has: &dyn Fn(u16) -> bool) -> Option<u16> {
+    let top = score_of(o.obj);
+    gear::ranked(&o.stats, o.slot, &|g| has(g.obj) && gear::score(g) > o.owned && gear::score(g) <= top).first().map(|g| g.obj)
 }
-/// what the Buyer hands this order from what it holds
-fn gives(o: &Order, has: impl Fn(u16) -> bool) -> Option<u16> { acceptable(o).find(|x| has(x.obj)).map(|x| x.obj) }
+/// what the Buyer hands this orderer from what it holds: one ware per open order
+fn gives(orders: &[Order], has: &dyn Fn(u16) -> bool) -> Vec<u16> {
+    let mut v: Vec<u16> = orders.iter().filter_map(|o| acceptable(o, has)).collect(); v.dedup(); v
+}
+/// the wares a shop sells that would fill a Shop-route order, best first (the Buyer's shopping list for it)
+fn shop_options(o: &Order) -> Vec<&'static Gear> {
+    let top = score_of(o.obj);
+    gear::ranked(&o.stats, o.slot, &|g| !g.shops.is_empty() && weapon_ok(g) && gear::score(g) > o.owned && gear::score(g) <= top)
+}
+/// a right-hand weapon the combat style code knows how to fight with (duel::WEAPONS); every other slot is free
+fn weapon_ok(g: &Gear) -> bool { g.slot != "righthand" || crate::duel::WEAPONS.contains(&g.obj) }
+/// the shop to buy `g` at: the one nearest the hub
+fn shop_of(g: &'static Gear) -> Option<&'static gear::Shop> { g.shops.iter().min_by_key(|s| (s.at[0] - HUB.0).abs().max((s.at[1] - HUB.1).abs())) }
+/// a Smith's claim on the book: `n` of `obj` to make (and hand to the Buyer), from `since`
+#[derive(Clone, Debug)]
+struct Claim { obj: u16, n: u32, made: u32, since: Instant }
+/// a claim not completed within this is dropped (its Smith went off or the Buyer never came)
+const CLAIM_MAX: Duration = Duration::from_secs(25 * 60);
+/// most pieces one Smith claims at a time (it carries them to the hub)
+const CLAIM_CAP: u32 = 6;
 #[derive(Clone, Debug)]
 struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32), serving: Option<Instant> }
 /// a delivery that hasn't traded within this is given up, and that orderer skipped for SKIP_FOR
@@ -85,7 +105,13 @@ const SERVE: i32 = 5;
 const NEAR: i32 = 12;
 #[derive(Default)]
 struct Book {
-    orders: HashMap<String, Order>,
+    orders: HashMap<String, Vec<Order>>,
+    /// Smiths' claims on Smith-route orders
+    claims: HashMap<String, Claim>,
+    /// when each orderer's orders were last recomputed (the think runs every tick; the answer changes by the minute)
+    calc: HashMap<String, Instant>,
+    /// what the Buyer holds, by obj (its think refreshes it; the Smiths' claims count it as covered)
+    buyer_inv: HashMap<u16, u32>,
     /// a ware the shop ran out of: skip it until then
     sold_out: HashMap<u16, Instant>,
     /// the Buyer's last shop visit: (ware, held before, target, when, msg seq at the start)
@@ -133,6 +159,8 @@ pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
 /// SUPPLY lines since the last call (the control poll puts them in the army events)
 pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
 
+/// a combat piece the book trades in (the Buyer holds these; everything else is junk to it)
+fn is_book_ware(o: u16) -> bool { gear::get(o).is_some_and(|g| gear::COMBAT_SLOTS.contains(&g.slot.as_str())) }
 /// the Buyer (resolved from the roster each think)
 pub fn buyer(s: &Shared) -> Option<String> { s.roster.iter().find(|m| m.job == Job::Buyer && !m.retired).map(|m| m.name.clone()) }
 
@@ -142,21 +170,40 @@ const QUEST_WEAPONS: &[(&str, u16)] = &[("demon", crate::quest::demon::SILVERLIG
 /// The current quest's own weapon is in the right hand (worn slot 3).
 fn wields_quest_weapon(quest: Option<&str>, w: &World) -> bool {
     let Some(q) = quest else { return false };
-    w.worn.slots.get(3).copied().flatten().is_some_and(|(o, _)| weapon_rank(o).is_none() && QUEST_WEAPONS.contains(&(q, o)))
+    w.worn.slots.get(3).copied().flatten().is_some_and(|(o, _)| !crate::duel::WEAPONS.contains(&o) && QUEST_WEAPONS.contains(&(q, o)))
 }
 
-fn weapon_rank(o: u16) -> Option<usize> { crate::duel::WEAPONS.iter().position(|&x| x == o) }
-/// best (lowest) weapon rank we carry or wear
-fn best_carried(w: &World) -> Option<usize> {
-    w.inv.slots.iter().flatten().chain(w.worn.slots.iter().flatten()).filter_map(|(o, _)| weapon_rank(*o)).min()
-}
 fn level(w: &World, stat: u8) -> u8 { w.stats.get(&stat).map(|x| crate::duel::base_level(x.0)).unwrap_or(1) }
+/// the fighter's levels for gear.json's wear requirements (stat ids: attack 0, defence 1, strength 2, ranged 4, magic 6).
+/// Quests are left empty: every gated piece (rune body: Dragon Slayer) also needs a source we don't have yet.
+fn stats_of(w: &World) -> Stats { Stats { attack: level(w, 0), defence: level(w, 1), strength: level(w, 2), ranged: level(w, 4), magic: level(w, 6), quests: vec![] } }
+/// the best score among the pieces of `slot` we carry, wear or bank (None: nothing; -1 bank not seen is read as nothing)
+fn owned_score(w: &World, slot: &str) -> Option<i32> {
+    let bank = if w.bank_seen { Some(&w.bank) } else { None };
+    w.inv.slots.iter().flatten().chain(w.worn.slots.iter().flatten()).chain(bank.into_iter().flat_map(|b| b.slots.iter().flatten()))
+        .filter_map(|(o, _)| gear::get(*o).filter(|g| g.slot == slot && !g.also.iter().any(|a| a == "lefthand")).map(gear::score)).max()
+}
+/// worn slot of a wearpos
+fn worn_at(w: &World, slot: &str) -> Option<u16> { gear::worn_index(slot).and_then(|i| w.worn.slots.get(i).copied().flatten()).map(|(o, _)| o) }
 
-/// The scimitar this fighter should order now: the best its Attack wields that beats what it carries. None = none.
-pub fn upgrade_for(att: u8, carried: Option<usize>) -> Option<&'static Ware> {
-    let best = LADDER.iter().rev().find(|x| x.att <= att)?;
-    let r = weapon_rank(best.obj)?;
-    if carried.is_some_and(|c| c <= r) { None } else { Some(best) }
+/// what the Smiths can make bars of now, as the book's sources (fleet::smith_capacity); the shops the Buyer visits
+fn book_sources(s: &Shared) -> Sources {
+    let (bars, smithing) = crate::fleet::smith_capacity(s);
+    Sources { bars, smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec() }
+}
+/// The order for one slot: the best wearable we can source that beats what is owned, and how it is filled. Armour comes from
+/// the Smiths whenever any smithable piece exists (they make it from bars we hold; the shops stock a few per hour); a weapon
+/// from whichever source gives the higher score (Zeke's mithril scimitar beats an iron one the Smiths could make).
+fn order_for(stats: &Stats, slot: &'static str, owned: Option<i32>, src: &Sources) -> Option<(u16, Route)> {
+    let smith = gear::best_for(stats, slot, &Sources { shops: false, ..src.clone() });
+    let shop = gear::best_for(stats, slot, &Sources { bars: vec![], shops: true, ..src.clone() });
+    let pick = match (smith, shop) {
+        (Some(a), Some(b)) if slot == "righthand" && gear::score(b) > gear::score(a) => (b, Route::Shop),
+        (Some(a), _) => (a, Route::Smith),
+        (None, Some(b)) => (b, Route::Shop),
+        (None, None) => return None,
+    };
+    (gear::score(pick.0) > owned.unwrap_or(0)).then_some((pick.0.obj, pick.1))
 }
 
 /// the Buyer is handing us our order right now (the session skips our combat tick)
@@ -166,16 +213,32 @@ fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..des
 /// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
 pub(crate) fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
 
-/// The orderer's think (session loop, every Steel): keep its order on the book (placed in combat mode; a questing Steel
-/// only keeps one it has), take a delivery, and wield the scimitar.
+/// Equip on receipt, every combat slot: a piece we carry that beats what that slot holds. The right hand follows the
+/// quest rules (a quest's own weapon stays); another slot is replaced outside a quest (a quest in progress gets only its
+/// empty slots filled: it wears its own gasmask, gown and helm, and undoing that is the loop "Wear planned 13 times").
+/// Returns the (obj, inventory slot) to wear.
+fn equip_pick(w: &World, stats: &Stats, on_quest: bool, quest_weapon: bool) -> Option<(u16, usize)> {
+    for slot in gear::COMBAT_SLOTS {
+        if slot == "righthand" && quest_weapon { continue; }
+        let worn = worn_at(w, slot);
+        if on_quest && worn.is_some() && slot != "righthand" { continue; }
+        let worn_score = worn.and_then(gear::get).filter(|g| g.slot == slot).map(gear::score).unwrap_or(0);
+        let best = w.inv.slots.iter().enumerate().filter_map(|(i, x)| { let (o, _) = (*x)?; Some((i, gear::get(o)?)) })
+            .filter(|(_, g)| g.slot == slot && !g.also.iter().any(|a| a == "lefthand") && stats.can_wear(g) && weapon_ok(g) && gear::score(g) > worn_score)
+            .max_by_key(|(_, g)| gear::score(g));
+        if let Some((i, g)) = best { return Some((g.obj, i)); }
+    }
+    None
+}
+
+/// The orderer's think (session loop, every Steel): keep its orders on the book (placed in combat mode; a questing Steel
+/// only keeps what it has), take a delivery, and wear what it holds.
 pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, questing: bool) {
     let trading = crate::army::in_trade(w);
     // stats not in yet (just logged in): everything reads level 1, and Tam and Ula ordered iron scimitars at "Attack 1"
     // between their real mithril orders (2026-11-18)
     if w.stats.get(&3).is_none_or(|x| x.0 == 0) { return; } // hitpoints xp: 1,154 from the start, 0 = not sent yet
-    let att = level(w, 0);
-    // wield a ladder scimitar we carry that beats what we wear (a delivery, or one a quest banked and gave back)
-    let worn = w.worn.slots.iter().flatten().filter_map(|(o, _)| weapon_rank(*o)).min();
+    let stats = stats_of(w);
     // a questing Steel wielding a weapon off the ladder wields it for the quest (Silverlight for Delrith): leave it. The
     // ladder doesn't rank Silverlight, so "beats what we wear" swapped the scimitar straight back and the quest planned
     // its Wear again: "loop: Wear 2402 planned 13 times" for Ada, Wyn, Zed, Ivo (2026-11-19). Right hand = worn slot 3.
@@ -185,50 +248,67 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // quest's Unwield ("loop: Unwield 1329 planned 13 times", Sol Steel, who then died in the dungeon, 2026-11-19)
     // only while the quest's step is that Unwield: after the tomb the scimitar comes back on for the fire giants
     let quest_weapon = quest_weapon || (questing && crate::quest::role::unwielding(name, w));
-    if !trading && !exec.in_dialog() && !quest_weapon {
-        if let Some((o, slot)) = LADDER.iter().rev().filter(|x| x.att <= att).find_map(|x| w.inv.first_slot(x.obj).map(|sl| (x.obj, sl))) {
-            if worn.is_none_or(|r| weapon_rank(o).is_some_and(|ro| ro < r)) && WIELD.lock().unwrap().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+    if !trading && !exec.in_dialog() {
+        if let Some((o, slot)) = equip_pick(w, &stats, questing || crate::quest::role::current(name).is_some(), quest_weapon) {
+            if WIELD.lock().unwrap().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
                 out.wield_slot(o, slot); WIELD.lock().unwrap().insert(name.to_string(), Instant::now());
             }
         }
     }
-    // what we own: carried, worn, and banked (a quest banks weapons; a relogged session hasn't seen its bank yet)
-    let banked = if w.bank_seen { crate::duel::WEAPONS.iter().filter(|o| w.bank.count(**o) > 0).filter_map(|o| weapon_rank(*o)).min() } else { None };
-    let owned = [best_carried(w), banked].into_iter().flatten().min();
-    let want = upgrade_for(att, owned);
-    let (buyer, bheld, bpos) = {
+    let (buyer, bheld, bpos, src) = {
         let s = sh.lock().unwrap();
         let b = buyer(&s);
         let l = b.as_ref().and_then(|b| s.live.get(b)).filter(|l| l.online);
         let held: Vec<u16> = l.map(|l| l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect()).unwrap_or_default();
-        (b, held, l.and_then(|l| l.pos))
+        (b, held, l.and_then(|l| l.pos), book_sources(&s))
     };
-    let Some(x) = want else {
-        let filled = { let mut b = BOOK.lock().unwrap(); let f = b.orders.remove(name).is_some(); if f { b.ready.remove(name); b.given += 1; } f };
-        if filled { ev(format!("{name}: SUPPLY order filled (owns the best weapon for Attack {att})")); }
-        return;
-    };
-    let room = w.free_slots() >= 1 || trading;
-    let (new, give) = {
+    // the orders: recomputed every few seconds (what we own and what the Smiths can make change by the minute)
+    let now = Instant::now();
+    let due = BOOK.lock().unwrap().calc.get(name).is_none_or(|t| now.duration_since(*t) > Duration::from_secs(4));
+    if due {
+        let mut want: Vec<Order> = vec![];
+        for slot in gear::COMBAT_SLOTS {
+            let owned = owned_score(w, slot);
+            if let Some((obj, route)) = order_for(&stats, slot, owned, &src) {
+                want.push(Order { slot, obj, route, owned: owned.unwrap_or(0), stats: stats.clone(), placed: now, at: now });
+            }
+        }
         let mut b = BOOK.lock().unwrap();
-        let had = b.orders.get(name).map(|o| o.obj);
-        // a questing Steel keeps an order (refreshing it) but places none, unless it knows its bank
-        if had.is_none() && questing && !w.bank_seen { return; }
-        let o = Order { obj: x.obj, owned, at: Instant::now() };
-        // in the trade window our item has left the Buyer's inventory (Live): read the window then, or we stop accepting
-        // and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula: every trade closed without the load, 2026-11-19)
-        let give = gives(&o, |obj| bheld.contains(&obj) || (trading && w.trade_other.count(obj) > 0));
-        b.orders.insert(name.to_string(), o);
-        if give.is_some() && room { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
-        (had != Some(x.obj), give)
+        b.calc.insert(name.to_string(), now);
+        let had = b.orders.remove(name).unwrap_or_default();
+        // a questing Steel keeps its orders (refreshing them) but places none, unless it knows its bank
+        if had.is_empty() && questing && !w.bank_seen { want.clear(); }
+        let mut log = vec![];
+        for o in want.iter_mut() {
+            match had.iter().find(|h| h.slot == o.slot && h.obj == o.obj) {
+                Some(h) => o.placed = h.placed,
+                None => log.push(format!("{name}: SUPPLY order: {} ({}, Attack {} Defence {}; {})", name_of(o.obj), o.slot, stats.attack, stats.defence, if o.route == Route::Smith { "a Smith makes it" } else { "the Buyer buys it" })),
+            }
+        }
+        for h in had.iter().filter(|h| !want.iter().any(|o| o.slot == h.slot)) {
+            log.push(format!("{name}: SUPPLY order filled: {} ({})", name_of(h.obj), h.slot));
+            b.given += 1;
+        }
+        if want.is_empty() { b.ready.remove(name); } else { b.orders.insert(name.to_string(), want); }
+        b.log.extend(log);
+    }
+    // what the Buyer can hand us now (in the trade window our items have left the Buyer's inventory (Live): read the window
+    // then, or we stop accepting and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula, 2026-11-19))
+    let room = w.free_slots();
+    let (give, orders) = {
+        let mut b = BOOK.lock().unwrap();
+        let Some(orders) = b.orders.get(name).cloned() else { return };
+        let mut give = gives(&orders, &|obj| bheld.contains(&obj) || (trading && w.trade_other.count(obj) > 0));
+        give.truncate(room.max(if trading { 28 } else { 0 }));
+        if !give.is_empty() && (room >= 1 || trading) { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
+        (give, orders)
     };
-    if new { ev(format!("{name}: SUPPLY order: {} (Attack {att})", x.name)); }
-    stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, buyer holds {bheld:?}, exec {}", exec.describe()));
+    stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, buyer holds {bheld:?}, orders {}, exec {}", orders.len(), exec.describe()));
     // the delivery: the Buyer stands within NEAR (same floor), its turn is ours
     let Some(buyer) = buyer else { return };
     let close = bpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
-    let Some(give) = give else { return };
-    if !(room && close && hold_for_pickup(name, w)) && !trading { return; }
+    if give.is_empty() { return; }
+    if !((room >= 1) && close && hold_for_pickup(name, w)) && !trading { return; }
     let Some((bx, bz, _)) = bpos else { return };
     // never within 3 s of a trade window (the gap between its two screens reads as "not trading")
     let near_window = trading || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
@@ -238,7 +318,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         ev(format!("{name}: SUPPLY pausing ({}) for the Buyer's delivery", if questing { "quest" } else { "combat" }));
     }
     reached(name);
-    crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &vec![(give, 1)], w, out, sh, ctl);
+    crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &give.iter().map(|o| (*o, 1)).collect(), w, out, sh, ctl);
 }
 /// the Buyer's last frame in a trade window
 static LAST_WINDOW: Mutex<Option<Instant>> = Mutex::new(None);
@@ -266,12 +346,66 @@ fn stuck_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, extra: impl FnOnce
         w.main_if, w.texts.get(&3417), items(&w.trade_mine), items(&w.trade_other), extra()));
 }
 
-/// what the desk hands this partner: its order, when the Buyer holds one
-fn load_for(s: &Shared, _spec: &DeskSpec, partner: &str) -> Option<Load> {
+/// what the desks hand or take: at `supply_out` the wares the Buyer holds for this orderer; at `supply_in` what a Smith made
+fn load_for(s: &Shared, spec: &DeskSpec, partner: &str) -> Option<Load> {
+    if spec.name == "supply_in" {
+        let c = BOOK.lock().unwrap().claims.get(partner).cloned()?;
+        let held = s.live.get(partner)?.inv.iter().any(|(o, n)| *o == c.obj && *n > 0);
+        return held.then(|| vec![(c.obj, 0)]);
+    }
     let l = s.live.get(&buyer(s)?)?;
     let has = |obj: u16| l.inv.iter().any(|(o, n)| *o == obj && *n > 0);
-    let obj = BOOK.lock().unwrap().orders.get(partner).and_then(|o| gives(o, has))?;
-    Some(vec![(obj, 1)])
+    let objs = BOOK.lock().unwrap().orders.get(partner).map(|o| gives(o, &has))?;
+    (!objs.is_empty()).then(|| objs.into_iter().map(|o| (o, 1)).collect())
+}
+
+// ---------------------------------------------------------------- the Smiths' side of the book
+/// A Smith's next job from the book: `left` more of `gear` to make, `held` already made (in its pack)
+pub struct Make { pub gear: &'static Gear, pub left: u32, pub held: u32 }
+/// The Smith's book job: the claim it holds, else a new one: the oldest Smith-route order whose ware it can make from the
+/// bars it holds or banks (`bars(obj)`), minus what the Buyer holds and other Smiths have claimed. It claims every open
+/// order for that ware (up to CLAIM_CAP and its bars). `held(obj)` counts its pack. None: nothing for the book (xp items).
+/// A claim whose products were all handed over is closed here (the pack no longer holds them).
+pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn Fn(u16) -> u32) -> Option<Make> {
+    let mut b = BOOK.lock().unwrap();
+    b.claims.retain(|_, c| c.since.elapsed() < CLAIM_MAX);
+    if let Some(c) = b.claims.get_mut(smith) {
+        let h = held(c.obj);
+        c.made = c.made.max(h);
+        if h == 0 && c.made > 0 { b.claims.remove(smith); }
+        else if let Some(g) = gear::get(c.obj) {
+            let sm = g.smith.as_ref()?;
+            let can = sm.bar.map(|bar| bars(bar) / sm.bars.max(1)).unwrap_or(0);
+            let left = c.n.saturating_sub(h).min(can);
+            if left == 0 { c.n = h; if h == 0 { b.claims.remove(smith); return None; } }
+            return Some(Make { gear: g, left, held: h });
+        }
+    }
+    let now = Instant::now();
+    let mut open: Vec<(Instant, u16)> = vec![];
+    for o in b.orders.values().flatten().filter(|o| o.route == Route::Smith && now.duration_since(o.at) < STALE) { open.push((o.placed, o.obj)); }
+    open.sort();
+    for (_, obj) in open {
+        let Some(g) = gear::get(obj) else { continue };
+        let Some(sm) = g.smith.as_ref().filter(|sm| sm.level <= level && sm.col > 0) else { continue };
+        let per = sm.bars.max(1);
+        let can = sm.bar.map(|bar| bars(bar) / per).unwrap_or(0);
+        if can == 0 { continue; }
+        let demand = b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.obj == obj && now.duration_since(o.at) < STALE).count() as u32;
+        let covered = b.buyer_inv.get(&obj).copied().unwrap_or(0) + b.claims.values().filter(|c| c.obj == obj).map(|c| c.n).sum::<u32>();
+        if demand <= covered { continue; }
+        let n = (demand - covered).min(CLAIM_CAP).min(can);
+        b.claims.insert(smith.to_string(), Claim { obj, n, made: 0, since: now });
+        b.log.push(format!("{smith}: SUPPLY smith claims {n} {} for the book ({demand} ordered, {covered} covered, {} bars each)", g.name, per));
+        return Some(Make { gear: g, left: n, held: held(obj) });
+    }
+    None
+}
+/// The Smith's claimed ware (the anvil menu click reads its position)
+pub fn making(smith: &str) -> Option<&'static Gear> { BOOK.lock().unwrap().claims.get(smith).and_then(|c| gear::get(c.obj)) }
+/// What a Smith offers at `supply_in`: its claimed ware, when its pack holds one
+pub fn smith_offer(smith: &str, w: &World) -> Load {
+    BOOK.lock().unwrap().claims.get(smith).filter(|c| w.inv.count(c.obj) > 0).map(|c| vec![(c.obj, 0)]).unwrap_or_default()
 }
 
 /// The Buyer's think (session loop): serve the desk when anyone's in line, else plan the next buy.
@@ -280,7 +414,7 @@ static TRIP_WIRE: Mutex<Option<(u32, u64)>> = Mutex::new(None);
 fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
     // (not around a trade window: an offered item shows in both inventory and offer for a frame, a false alarm)
     if crate::army::in_trade(w) { *TRIP_WIRE.lock().unwrap() = None; return; }
-    let held: u32 = LADDER.iter().map(|x| w.inv.count(x.obj)).sum();
+    let held: u32 = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).map(|(_, n)| *n).sum();
     let done = sh.lock().unwrap().desks.get("supply_out").map(|d| d.done).unwrap_or(0);
     let mut t = TRIP_WIRE.lock().unwrap();
     if let Some((h0, d0)) = *t {
@@ -298,6 +432,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
     exec.fast = false;
     tripwire(name, w, exec, sh);
+    { let mut b = BOOK.lock().unwrap(); b.buyer_inv = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m }); }
     stuck_note(name, w, sh, || { let b = BOOK.lock().unwrap(); format!("buyer: deliver {:?}, exec {}", b.deliver.as_ref().map(|d| (&d.to, d.obj, d.serving.map(|t| t.elapsed().as_secs()))), exec.describe()) });
     // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
     let cout = crate::fleet::coin_out_desk();
@@ -325,7 +460,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
         // (what we hold counts our open offer: in the trade the ware sits there, and the frame between the two trade screens
         // read "nothing to give", dropped the delivery, and the confirm screen waited out the 20 s watchdog with nobody
         // accepting on our side: Ada, Ula, 2026-11-19)
-        let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) + w.trade_mine.count(obj) > 0).is_some()));
+        let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) + w.trade_mine.count(obj) > 0).is_empty()));
         if !ok && !trading { b.deliver = None; }
         b.deliver.clone()
     };
@@ -334,7 +469,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
         if let Some((x, z, _)) = w.pos() {
             BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
             reached(name);
-            crate::desk::owner_tick(name, &[&desk_at((x, z))], w, out, sh, ctl, &load_for);
+            crate::desk::owner_tick(name, &[&desk_at((x, z)), &supply_in_desk()], w, out, sh, ctl, &load_for);
             return;
         }
     }
@@ -355,7 +490,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
                 if !exec.busy() || trading {
                     BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
                     reached(name);
-                    crate::desk::owner_tick(name, &[&desk_at((x, z))], w, out, sh, ctl, &load_for);
+                    crate::desk::owner_tick(name, &[&desk_at((x, z)), &supply_in_desk()], w, out, sh, ctl, &load_for);
                     return;
                 }
             }
@@ -363,6 +498,11 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
             Some((tx, tz, _)) if exec.busy() && !trading && exec.label().starts_with("travel") && (tx - d.goal.0).abs().max((tz - d.goal.1).abs()) > 10 => { exec.set(vec![]); }
             _ => {}
         }
+    }
+    // idle at the hub: the Smiths' hand-in desk (the book wares they made)
+    // (also while a window is open: the first frame of a Smith's trade has no `seen` yet, and waiting for one stalled it)
+    if !exec.busy() && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= 3 {
+        crate::desk::owner_tick(name, &[&supply_in_desk()], w, out, sh, ctl, &load_for);
     }
     if exec.busy() || trading { return; }
     if let Some(v) = buyer_plan(m, w, &exec.routes, sh) { if !v.is_empty() { exec.set(v); } }
@@ -379,35 +519,39 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
     // what the book wants that we don't hold, per ware (cheapest first: more fighters are unlocked by a cheap one)
     let (need, trip) = {
         let mut b = BOOK.lock().unwrap();
-        b.orders.retain(|_, o| now.duration_since(o.at) < STALE);
+        b.orders.retain(|_, v| { v.retain(|o| now.duration_since(o.at) < STALE); !v.is_empty() });
         let live: HashSet<String> = b.orders.keys().cloned().collect();
         b.ready.retain(|n| live.contains(n));
         // the last shop visit came up short: that ware is sold out until its restock
         if let Some((obj, before, target, at, seq)) = b.trip.take() {
             let have = w.inv.count(obj);
             if have < target && now.duration_since(at) < Duration::from_secs(600) {
-                if let Some(x) = ware(obj) {
-                    let wait = Duration::from_millis(x.restock as u64 * 600);
+                if let Some(x) = gear::get(obj) {
+                    let wait = Duration::from_millis(shop_of(x).map(|s| s.restock).unwrap_or(0) as u64 * 600);
                     b.sold_out.insert(obj, now + wait);
-                    let l = format!("{}: SUPPLY {} short at Zeke's ({} → {have}, wanted {target}); next try in {} s", m.name, x.name, before, wait.as_secs());
+                    let l = format!("{}: SUPPLY {} short at the shop ({} → {have}, wanted {target}); next try in {} s", m.name, x.name, before, wait.as_secs());
                     b.log.push(l);
                 }
                 if w.msg_since(seq, "You don't have enough coins") { b.dear.insert(obj); }
             }
         }
-        // each order is covered by a ware we hold (best first), else it needs the best ware in stock that satisfies it
+        // each Shop-route order is covered by a ware we hold (best first), else it needs the best ware in stock that satisfies it
+        // (Smith-route orders are the Smiths': their wares come in at the supply_in desk)
         let open = |obj: u16| b.sold_out.get(&obj).is_none_or(|t| now >= *t);
-        let mut have: HashMap<u16, u32> = LADDER.iter().map(|x| (x.obj, w.inv.count(x.obj))).collect();
+        let mut have: HashMap<u16, u32> = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m });
         let mut per: HashMap<u16, u32> = HashMap::new();
         let mut names: Vec<&String> = b.orders.keys().collect(); names.sort();
         for n in names {
-            let o = &b.orders[n];
-            if let Some(x) = acceptable(o).find(|x| have.get(&x.obj).is_some_and(|c| *c > 0)) { *have.get_mut(&x.obj).unwrap() -= 1; continue; }
-            if let Some(x) = acceptable(o).find(|x| open(x.obj)) { *per.entry(x.obj).or_default() += 1; }
+            for o in &b.orders[n] {
+                if let Some(x) = acceptable(o, &|obj| have.get(&obj).is_some_and(|c| *c > 0)) { *have.get_mut(&x).unwrap() -= 1; continue; }
+                if o.route != Route::Shop { continue; }
+                if let Some(x) = shop_options(o).into_iter().find(|x| open(x.obj)) { *per.entry(x.obj).or_default() += 1; }
+            }
         }
-        let need: Vec<(Ware, u32)> = LADDER.iter().filter_map(|x| per.get(&x.obj).map(|n| (*x, *n))).collect();
-        // serve before shopping: someone whose item we hold is on the way (Flint left for Zeke's as Sol arrived)
-        let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some()));
+        let mut need: Vec<(&'static Gear, u32)> = per.iter().filter_map(|(o, n)| gear::get(*o).map(|g| (g, *n))).collect();
+        need.sort_by_key(|(g, _)| (g.cost, g.obj));
+        // serve before shopping: someone whose wares we hold is on the way (Flint left for Zeke's as Sol arrived)
+        let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty()));
         (if coming { vec![] } else { need }, b.dear.clone())
     };
     // deliveries first: the orderer nearest to us whose item we hold, on the ground floor of the surface
@@ -418,16 +562,17 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         if w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= 3 { return Some(vec![]); }
         return Some(vec![Action::Travel(Goal::near(0, HUB.0, HUB.1, 2))]);
     };
-    // room first: bank everything but coins and the ladder's wares at the Al Kharid bank (a Buyer drafted from the
+    // room first: bank everything but coins and the book's wares at the Al Kharid bank (a Buyer drafted from the
     // RC miners arrives with a pickaxe and essence)
-    let junk: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS && ware(*o).is_none()).collect(); v.sort(); v.dedup(); v };
+    let junk: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS && !is_book_ware(*o)).collect(); v.sort(); v.dedup(); v };
     if !junk.is_empty() && w.free_slots() < 8 {
         if w.region() != Region::Surface || w.dist(HUB.0, HUB.1) > 3 { return Some(vec![Action::Travel(Goal::near(0, HUB.0, HUB.1, 2))]); }
         return Some(vec![Action::BankOps { booth: BOOTH, ops: junk.into_iter().map(crate::exec::BankOp::DepositAll).collect(), timeout: 45 }]);
     }
-    // the inventory: one slot per scimitar, and the coin stack
+    // the inventory: one slot per ware, and the coin stack
     // and no more than the shop's base stock per trip (coins for 17 mithril scimitars when Zeke holds 1, 2026-11-18)
-    let n = n.min(w.free_slots().saturating_sub(1) as u32).min(x.stock);
+    let Some(shop) = shop_of(x) else { return Some(vec![]) };
+    let n = n.min(w.free_slots().saturating_sub(1) as u32).min(shop.stock);
     if n == 0 { return Some(vec![]); }
     let factor = if trip.contains(&x.obj) { COIN_FACTOR * 3 } else { COIN_FACTOR };
     let budget = x.cost * factor * n + 50;
@@ -436,11 +581,11 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         return crate::fleet::want_coins(m, w, rt, sh, budget).or(Some(vec![]));
     }
     sh.lock().unwrap().fleet.coin_need.remove(&m.name);
-    if w.region() != Region::Surface || w.dist(ZEKE_AT.0, ZEKE_AT.1) > 4 { return Some(vec![Action::Travel(Goal::near(0, ZEKE_AT.0, ZEKE_AT.1, 3))]); }
+    if w.region() != Region::Surface || w.dist(shop.at[0], shop.at[1]) > 4 { return Some(vec![Action::Travel(Goal::near(0, shop.at[0], shop.at[1], 3))]); }
     let target = w.inv.count(x.obj) + n;
     BOOK.lock().unwrap().trip = Some((x.obj, w.inv.count(x.obj), target, Instant::now(), w.msg_seq));
-    ev(format!("{}: SUPPLY buying {n} {} at Zeke's (holding {} coins)", m.name, x.name, w.inv.count(COINS)));
-    Some(vec![Action::Shop { npc: ZEKE, sell: vec![], buy: Some((x.obj, x.slot)), until: Cond::AtLeast(x.obj, target), timeout: 25 }])
+    ev(format!("{}: SUPPLY buying {n} {} at the shop at {},{} (holding {} coins)", m.name, x.name, shop.at[0], shop.at[1], w.inv.count(COINS)));
+    Some(vec![Action::Shop { npc: shop.npc, sell: vec![], buy: Some((x.obj, shop.slot)), until: Cond::AtLeast(x.obj, target), timeout: 25 }])
 }
 
 /// The next delivery step: Some(walk to the orderer) / Some(empty: there, serving); None = nothing to deliver.
@@ -455,7 +600,7 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     b.skip.retain(|_, t| now < *t);
     // the current one: still wanted, still ours to give, not overdue
     if let Some(d) = b.deliver.clone() {
-        let ok = b.ready.contains(&d.to) && b.orders.get(&d.to).is_some_and(|o| gives(o, |obj| w.inv.count(obj) > 0).is_some());
+        let ok = b.ready.contains(&d.to) && b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty());
         if !ok { b.deliver = None; }
         else if now.duration_since(d.since) > DELIVER_MAX {
             b.deliver = None; b.skip.insert(d.to.clone(), now + SKIP_FOR);
@@ -472,12 +617,12 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
     }
     if b.deliver.is_none() {
         let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|n| !b.skip.contains_key(*n))
-            .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = gives(o, |obj| w.inv.count(obj) > 0)?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
+            .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = *gives(o, &|obj| w.inv.count(obj) > 0).first()?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
             .collect();
         cands.sort();
         let (_, to, obj) = cands.into_iter().next()?;
         let p = live.get(&to)?;
-        b.log.push(format!("{}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", m.name, ware(obj).map(|x| x.name).unwrap_or("?"), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
+        b.log.push(format!("{}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", m.name, name_of(obj), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
         b.deliver = Some(Delivery { to, obj, since: now, goal: (p.0, p.1), serving: None });
     }
     let d = b.deliver.as_mut()?;
@@ -498,13 +643,14 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
 /// status JSON (army status → `supply`)
 pub fn status(s: &Shared) -> serde_json::Value {
     let b = BOOK.lock().unwrap();
-    let mut orders: Vec<_> = b.orders.iter().map(|(n, o)| serde_json::json!({ "by": n, "item": ware(o.obj).map(|x| x.name).unwrap_or("?"), "ready": b.ready.contains(n) })).collect();
-    orders.sort_by(|a, b| a["by"].as_str().cmp(&b["by"].as_str()));
-    let held: Vec<_> = buyer(s).and_then(|n| s.live.get(&n).map(|l| LADDER.iter().filter_map(|x| { let c: u32 = l.inv.iter().filter(|(o, _)| *o == x.obj).map(|(_, n)| *n).sum(); (c > 0).then(|| serde_json::json!({ "item": x.name, "n": c })) }).collect())).unwrap_or_default();
-    let deliver = b.deliver.as_ref().map(|d| serde_json::json!({ "to": d.to, "item": ware(d.obj).map(|x| x.name), "for_s": d.since.elapsed().as_secs() }));
-    serde_json::json!({ "buyer": buyer(s), "orders": orders, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
-        "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": ware(*o).map(|x| x.name), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
-        "desk": crate::desk::status(s, &desk()) })
+    let mut orders: Vec<_> = b.orders.iter().flat_map(|(n, v)| v.iter().map(move |o| (n, o))).map(|(n, o)| serde_json::json!({ "by": n, "slot": o.slot, "item": name_of(o.obj), "route": format!("{:?}", o.route), "age_s": o.placed.elapsed().as_secs(), "ready": b.ready.contains(n) })).collect();
+    orders.sort_by(|a, b| (a["by"].as_str(), a["slot"].as_str()).cmp(&(b["by"].as_str(), b["slot"].as_str())));
+    let held: Vec<_> = buyer(s).and_then(|n| s.live.get(&n).map(|l| l.inv.iter().filter(|(o, n)| *n > 0 && is_book_ware(*o)).map(|(o, n)| serde_json::json!({ "item": name_of(*o), "n": n })).collect())).unwrap_or_default();
+    let deliver = b.deliver.as_ref().map(|d| serde_json::json!({ "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() }));
+    let claims: Vec<_> = b.claims.iter().map(|(n, c)| serde_json::json!({ "smith": n, "item": name_of(c.obj), "n": c.n, "made": c.made, "for_s": c.since.elapsed().as_secs() })).collect();
+    serde_json::json!({ "buyer": buyer(s), "orders": orders, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
+        "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": name_of(*o), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
+        "desk": crate::desk::status(s, &desk()), "desk_in": crate::desk::status(s, &supply_in_desk()) })
 }
 
 #[cfg(test)]
@@ -537,31 +683,107 @@ mod tests {
         assert!(!wields_quest_weapon(Some("sheepherder"), &w), "a ladder scimitar: supply manages it");
     }
 
+    const IRON_BAR: u16 = 2351;
+    fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec() } }
+    fn stats(att: u8, def: u8) -> Stats { Stats { attack: att, strength: att, defence: def, ranged: 1, magic: 1, quests: vec![] } }
+    fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), at: Instant::now() } }
+
     #[test]
-    fn ladder_picks_the_best_wieldable_upgrade() {
-        let r = |o: u16| weapon_rank(o);
-        // fresh (bronze sword): Attack 1 → iron scimitar; Attack 5 → steel; Attack 20 → mithril
-        assert_eq!(upgrade_for(1, r(crate::duel::BRONZE_SWORD)).map(|x| x.obj), Some(1323));
-        assert_eq!(upgrade_for(5, r(crate::duel::BRONZE_SWORD)).map(|x| x.obj), Some(1325));
-        assert_eq!(upgrade_for(23, r(1325)).map(|x| x.obj), Some(1329));
-        // already holding the best for our level, or better: nothing
-        assert_eq!(upgrade_for(19, r(1325)).map(|x| x.obj), None);
-        assert_eq!(upgrade_for(40, r(1329)).map(|x| x.obj), None);
-        // unarmed: order one
-        assert_eq!(upgrade_for(3, None).map(|x| x.obj), Some(1323));
-        // fallback: an unarmed mithril order takes steel (or iron) meanwhile; a steel owner only takes mithril
-        let o = Order { obj: 1329, owned: None, at: Instant::now() };
-        assert_eq!(gives(&o, |x| x == 1325 || x == 1323), Some(1325));
-        assert_eq!(gives(&o, |x| x == 1329 || x == 1325), Some(1329));
-        let o = Order { obj: 1329, owned: r(1325), at: Instant::now() };
-        assert_eq!(gives(&o, |x| x == 1325 || x == 1323), None);
-        let o = Order { obj: 1325, owned: r(crate::duel::BRONZE_SWORD), at: Instant::now() };
-        assert_eq!(gives(&o, |x| x == 1329), None); // never above the tier (Attack 5-19 can't wield mithril)
-        // every ladder ware is a duel weapon (duel.rs wields it)
-        assert!(LADDER.iter().all(|x| r(x.obj).is_some()));
+    fn armour_comes_from_the_smiths_the_weapon_from_the_better_source() {
+        let st = stats(40, 30);
+        // iron bars only: iron armour from a Smith in every armour slot; the weapon is Zeke's mithril scimitar (shop beats iron)
+        for slot in ["hat", "torso", "legs", "lefthand"] {
+            let (obj, route) = order_for(&st, slot, None, &iron_only()).unwrap_or_else(|| panic!("{slot}"));
+            assert_eq!(route, Route::Smith, "{slot}: {}", name_of(obj));
+            assert!(name_of(obj).starts_with("Iron"), "{slot}: {}", name_of(obj));
+        }
+        let (obj, route) = order_for(&st, "righthand", None, &iron_only()).unwrap();
+        assert_eq!((obj, route), (1329, Route::Shop));
+        // unarmed Attack 1: the shop's best is iron/bronze; owning it already: no order
+        assert_eq!(order_for(&stats(1, 1), "righthand", None, &iron_only()).map(|x| x.0), Some(1323));
+        assert!(order_for(&stats(1, 1), "righthand", Some(gear::score(gear::get(1323).unwrap())), &iron_only()).is_none());
+        // holding an iron body: nothing better from iron bars
+        let iron_body = gear::all().find(|g| g.key == "iron_platebody").unwrap();
+        assert!(order_for(&st, "torso", Some(gear::score(iron_body)), &iron_only()).is_none());
+    }
+
+    #[test]
+    fn a_sold_out_tier_is_filled_by_a_lower_upgrade() {
+        let st = stats(23, 1);
+        // an unarmed mithril order takes steel (or iron) meanwhile; a steel owner only takes mithril
+        let o = order(1329, Route::Shop, 0, &st);
+        assert_eq!(acceptable(&o, &|x| x == 1325 || x == 1323), Some(1325));
+        assert_eq!(acceptable(&o, &|x| x == 1329 || x == 1325), Some(1329));
+        let o = order(1329, Route::Shop, gear::score(gear::get(1325).unwrap()), &st);
+        assert_eq!(acceptable(&o, &|x| x == 1325 || x == 1323), None);
+        // never above the wearer's tier: Attack 5-19 can't wield mithril
+        let o = order(1325, Route::Shop, 0, &stats(5, 1));
+        assert_eq!(acceptable(&o, &|x| x == 1329), None);
+        // every weapon the shop route may buy is one duel.rs fights with
+        assert!(gear::all().filter(|g| g.slot == "righthand" && !g.shops.is_empty() && weapon_ok(g)).all(|g| crate::duel::WEAPONS.contains(&g.obj)));
+    }
+
+    #[test]
+    fn equip_on_receipt_fills_every_slot_but_leaves_a_quest_garment() {
+        let st = stats(40, 30);
+        let key = |k: &str| gear::all().find(|g| g.key == k).unwrap().obj;
+        let mut w = World::default();
+        w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((key("iron_platebody"), 1)); w.inv.slots[1] = Some((key("iron_full_helm"), 1)); w.inv.slots[2] = Some((key("iron_platelegs"), 1));
+        // all slots empty: wear the pieces (right hand first, then hat, body, legs)
+        let mut worn = vec![];
+        for _ in 0..3 {
+            let (o, i) = equip_pick(&w, &st, false, false).expect("a piece to wear");
+            worn.push(gear::get(o).unwrap().slot.clone());
+            w.worn.slots[gear::worn_index(&gear::get(o).unwrap().slot).unwrap()] = Some((o, 1)); w.inv.slots[i] = None;
+        }
+        worn.sort(); assert_eq!(worn, ["hat", "legs", "torso"]);
+        assert!(equip_pick(&w, &st, false, false).is_none());
+        // a quest garment (the gasmask) on the head: kept; a quest in progress never swaps a worn slot; better iron → steel only between quests
+        w.worn.slots[0] = Some((crate::quest::sheepherder::PROD, 1));
+        w.inv.slots[3] = Some((key("iron_full_helm"), 1));
+        assert!(equip_pick(&w, &st, true, false).is_none(), "on a quest: the hat slot holds its garment");
+        assert_eq!(equip_pick(&w, &st, false, false).map(|x| x.0), Some(key("iron_full_helm")), "between quests: the helm replaces a foreign hat");
+        // the quest's weapon in hand stays
+        w.worn.slots[0] = None; w.inv.slots[3] = Some((1329, 1)); w.worn.slots[3] = Some((crate::quest::sheepherder::PROD, 1));
+        assert!(equip_pick(&w, &st, true, true).is_none());
+    }
+
+    #[test]
+    fn a_smith_claims_the_oldest_order_it_can_make() {
+        let st = stats(40, 30);
+        let body = gear::all().find(|g| g.key == "iron_platebody").unwrap().obj;
+        let helm = gear::all().find(|g| g.key == "iron_full_helm").unwrap().obj;
+        {
+            let mut b = BOOK.lock().unwrap();
+            b.orders.clear(); b.claims.clear(); b.buyer_inv.clear();
+            let old = Instant::now() - Duration::from_secs(120);
+            b.orders.insert("A".into(), vec![Order { placed: old, ..order(body, Route::Smith, 0, &st) }]);
+            b.orders.insert("B".into(), vec![order(helm, Route::Smith, 0, &st), Order { slot: "righthand", ..order(1329, Route::Shop, 0, &st) }]);
+            b.orders.insert("C".into(), vec![order(body, Route::Smith, 0, &st)]);
+        }
+        let none = |_: u16| 0u32;
+        // not enough bars for a body (5): the helm (2 bars) instead
+        let m = make_next("S1", 70, &none, &|b| if b == IRON_BAR { 4 } else { 0 }).expect("a helm");
+        assert_eq!((m.gear.obj, m.left), (helm, 1));
+        BOOK.lock().unwrap().claims.clear();
+        // plenty: the oldest order's ware (the body, for A and C), both claimed
+        let m = make_next("S1", 70, &none, &|_| 100).expect("bodies");
+        assert_eq!((m.gear.obj, m.left), (body, 2));
+        // a second Smith sees both bodies claimed and takes the helm
+        let m2 = make_next("S2", 70, &none, &|_| 100).expect("the helm");
+        assert_eq!(m2.gear.obj, helm);
+        // a Smith too low for the metal gets nothing
+        BOOK.lock().unwrap().claims.clear();
+        assert!(make_next("S3", 20, &none, &|_| 100).is_none());
+        // made both and handed them over (pack empty again): the claim closes
+        let _ = make_next("S1", 70, &none, &|_| 100);
+        let m = make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 100).expect("claim holds");
+        assert_eq!((m.left, m.held), (0, 2));
+        assert!(make_next("S1", 70, &none, &|_| 0).is_none());
+        assert!(BOOK.lock().unwrap().claims.is_empty());
     }
 }
-
 
 /// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
 pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
