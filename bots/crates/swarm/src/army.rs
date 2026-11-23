@@ -1194,6 +1194,13 @@ pub fn crafter_rescue_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc
     if w.region() == Region::Surface && !w.has(site().talisman) && w.dist(o.0, o.1) <= 3 { desk_tick(w, out, sh, tc, Desk::Rescue); }
 }
 
+/// Walk to the ruins' outside tile: web walking (a raw WalkNear timed out 6x standing still at 3075,3513 north of
+/// Edgeville, 2026-11-23), the plain walk only without map data.
+fn walk_outside() -> Action {
+    let (x, z) = site().outside;
+    if crate::webwalk::service::Service::get().is_some() { Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 1)) } else { Action::WalkNear(x, z, 1) }
+}
+
 /// A BankFerry picked as rescuer: walk to the ruins and hand over the talisman. Returns true while rescuing.
 pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) -> bool {
     let crafter_waiting = {
@@ -1232,7 +1239,7 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     }
     if w.region() != Region::Surface { return false; }
     if w.dist(site().outside.0, site().outside.1) > 2 && !in_trade(w) {
-        if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(site().outside.0, site().outside.1, 1)]); } // drop the ferry loop
+        if !exec.label().starts_with("walk near") && !exec.traveling() { exec.set(vec![walk_outside()]); } // drop the ferry loop
         return true;
     }
     if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Rescue); }
@@ -1253,7 +1260,7 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     let at_ruins = w.dist(site().outside.0, site().outside.1) <= 2;
     if donor == name {
         if w.has(site().talisman) { return false; }
-        if !at_ruins { if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(site().outside.0, site().outside.1, 1)]); } return true; }
+        if !at_ruins { if !exec.label().starts_with("walk near") && !exec.traveling() { exec.set(vec![walk_outside()]); } return true; }
         if !exec.busy() { desk_tick(w, out, sh, tc, Desk::Return); }
         return true;
     }
