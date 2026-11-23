@@ -366,6 +366,23 @@ fn can_cross_to(s: &Shared, name: &str, site: &Site) -> bool {
 fn west_without_fares(w: &World) -> bool {
     w.pos().is_some_and(|p| p.0 < WOLF_X && p.2 == 0 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
 }
+/// The hub (west of White Wolf Mountain, boats away): x < 2850. Falador (2945) and Rimmington (2969) are mainland.
+fn west_side(x: i32) -> bool { x < 2850 }
+/// True when a Travel to `goal` crosses White Wolf Mountain and the bot can't pay the boats (2*BOAT_FARE+10 coins): the walk
+/// has no safe path (exposed 332 > 330) and the trip would only fail, call for help and relog.
+fn mountain_blocked(w: &World, goal: &Goal) -> bool {
+    let Some(p) = w.pos() else { return false };
+    let (lvl, gx, _) = goal.center();
+    if p.2 != 0 || p.1 >= 6400 || lvl != 0 || w.region() != Region::Surface { return false }
+    west_side(p.0) != west_side(gx) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
+}
+/// THE choke point for the mountain (every fleet plan passes it): a plan that would Travel across White Wolf Mountain
+/// without the boat fares is replaced by earn_fare on the bot's own side (or a wait), and is never a failure. The per-job
+/// checks (site deal, thief, digger) stay as optimisations; any other planner (food trip, treasury, tool trip, bank) lands here.
+fn gate_mountain(w: &World, rt: &Routes, p: Vec<Action>) -> Vec<Action> {
+    if !p.iter().any(|a| matches!(a, Action::Travel(g) if mountain_blocked(w, g))) { return p }
+    earn_fare(w, rt).unwrap_or_else(|| vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }])
+}
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
     // Diggers are dealt by ore demand: the ore the stock is shortest of first (ore_deficit)
     let digger = s.roster.iter().find(|m| m.name == name).is_none_or(|m| m.job == Job::Digger);
@@ -1191,6 +1208,7 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     // Yanille, retried the Lumbridge trip once a minute and relogged on the failures (2026-11-17).
     let c = std::iter::once((site.center[0], site.center[1])).chain(WEST_MARKS.iter().copied())
         .filter(|c| { let k = Goal::near(0, c.0, c.1, 3).key(); !BAD_GOALS.lock().unwrap().iter().any(|(g, t)| *g == k && t.elapsed() < BAD_GOAL_FOR) })
+        .filter(|c| w.pos().map_or(true, |p| west_side(p.0) == west_side(c.0)) || w.inv.count(COINS) >= 2 * BOAT_FARE + 10)
         .filter(|c| w.dist(c.0, c.1) <= 25 || reachable(w, *c, 3)).min_by_key(|c| w.dist(c.0, c.1))?;
     let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3)?;
     if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
@@ -2415,6 +2433,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
         let p = plan(&m, w, &routes, &mut ss.rot, sh);
+        let p = gate_mountain(w, &routes, p);
         if !p.is_empty() { exec.set(p); }
     }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
@@ -2906,6 +2925,22 @@ mod ore_tests {
         assert!(hub.iter().all(|x| can_cross_to(&s, "Wyn", x)));
         at(&mut s, 2590, 5);
         assert!(east.iter().all(|x| !can_cross_to(&s, "Wyn", x)) && hub.iter().all(|x| can_cross_to(&s, "Wyn", x)));
+    }
+
+    /// the central gate: a west bot's east Travel becomes earn_fare/wait with under 70 coins, passes with 100; mainland Falador is not west
+    #[test]
+    fn gate_mountain_blocks_cross_without_fares() {
+        load();
+        let rt = Routes::default();
+        let mut w = World::default();
+        let east = vec![Action::Travel(Goal::near(0, 3226, 3222, 3))];
+        let rimm = vec![Action::Travel(Goal::near(0, 2969, 3218, 1))];
+        w.me.pos = Some((2627, 3147, 0)); w.inv.slots = vec![Some((COINS, 0))];
+        for t in [&east, &rimm] { let g = gate_mountain(&w, &rt, t.clone()); assert!(!g.iter().any(|a| matches!(a, Action::Travel(x) if mountain_blocked(&w, x)))); assert!(!g.is_empty()); }
+        w.inv.slots = vec![Some((COINS, 100))];
+        assert!(matches!(gate_mountain(&w, &rt, east.clone())[0], Action::Travel(_)));
+        w.me.pos = Some((2945, 3370, 0)); w.inv.slots = vec![Some((COINS, 0))];
+        assert!(matches!(gate_mountain(&w, &rt, east)[0], Action::Travel(_)));
     }
 
     /// a Thief west of the mountain with few coins earns the fare first; with the fares, or in the east, it doesn't
