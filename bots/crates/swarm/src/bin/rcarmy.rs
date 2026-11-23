@@ -460,7 +460,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
                         if job == Job::HideRunner { let owner = swarm::farm::hide_owner(&sh.lock().unwrap()); if owner.as_deref() == Some(name) { swarm::desk::heard_request(sh, &[&swarm::farm::HIDE_DESK], who, w.frames); } }
                         if job == Job::Mule { sh.lock().unwrap().mule_q.req = Some((who.to_string(), Instant::now())); }
-                        if job == Job::Buyer || job == Job::Smith { swarm::desk::heard_request(sh, &[&swarm::supply::give_desk(name, swarm::supply::HUB)], who, w.frames); }
+                        if job == Job::Buyer { swarm::desk::heard_request(sh, &[&swarm::supply::give_desk(name, swarm::supply::HUB)], who, w.frames); }
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
