@@ -44,6 +44,7 @@ triage clusters them; **debug the headline class, not the tail.**
 | relog-loop | 4 | the "last:" failure inside it is the real class; a relog fixes nothing that's positional |
 | wedged | 4 | the exec step that never ends (exec.rs deadline) |
 | quest-stuck, livelock | 3 | quest skill: `quest-stuck.py` and `.claude/skills/quest/failures.md` |
+| ping-pong | 3 | last 6+ TRAVEL trips in 15 min alternate A>B, B>A (tiles within 3); a no-progress bot that matches shows as this. Cause is a decision loop (two targets, gate vs spawn), not a path: read the step that picks the goal |
 | trade-watchdog | 3 | which side stopped running its desk code (tick-perfect skill; log both sides of the window) |
 | ui-stuck, dialogue | 2 | the interface id and the step that opened it |
 | desk-fail | 2 | the desk's RATE lines and the partner's position (desk.rs) |

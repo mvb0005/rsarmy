@@ -69,7 +69,11 @@ CLASSES = [
 ]
 # from the status roster, not the event stream: an online bot on one step far too long (no FAIL line at all: the
 # supply trade sat at its confirm screen until a 20 s watchdog, the Buyer walked to Zeke's for 5 min, 2026-11-19)
-CLASSES += [("stalled", 3, r"^$"), ("help-hold", 4, r"^$"), ("no-progress", 3, r"^$")]
+CLASSES += [("stalled", 3, r"^$"), ("help-hold", 4, r"^$"), ("no-progress", 3, r"^$"), ("ping-pong", 3, r"^$")]
+# ping-pong: a bot whose last PP_TRIPS TRAVEL trips within PP_WINDOW_S alternate A>B, B>A, ... (tiles match within PP_TOL):
+# it walks forever and moves no xp/items (Lux Steel between two banana trees, Ivo Steel gate <-> sheep spawn, 2026-11-22)
+PP_TRIPS, PP_WINDOW_S, PP_TOL = 6, 900, 3
+TRAVEL_RE = re.compile(r"^\d+,(\d+),(\d+)>\d+,(\d+),(\d+)")
 NO_PROGRESS_S = 1200  # online and busy, but no xp and no inventory change for 20 min
 SEV = {k: s for k, s, _ in CLASSES}
 # owners that stand by design (desks, the crafter): never "stalled"
@@ -85,6 +89,19 @@ def klass(msg):
     for k, s, r in CLASS_RE:
         if r.search(msg): return k
     return None
+
+def pingpong(trips):
+    """trips: [(t, (sx,sz), (gx,gz), msg)] oldest first. The two tiles (A, B) if the newest PP_TRIPS alternate, else None."""
+    near = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1])) <= PP_TOL
+    if len(trips) < PP_TRIPS: return None
+    tr = trips[-PP_TRIPS:]
+    if tr[-1][0] - tr[0][0] > PP_WINDOW_S: return None
+    a, b = tr[0][1], tr[0][2]
+    if max(abs(a[0] - b[0]), abs(a[1] - b[1])) < 2: return None     # a trip to where it already stands is not a lap
+    for i, (_, s_, g_, _) in enumerate(tr):
+        x, y = (a, b) if i % 2 == 0 else (b, a)
+        if not (near(s_, x) and near(g_, y)): return None
+    return a, b
 
 def norm(s, n=80):
     s = re.sub(r"\d+", "N", s)
@@ -237,11 +254,16 @@ def main():
     in_quiet = lambda t: any(0 <= t - q < QUIET_S for q in quiet)
 
     groups = collections.defaultdict(lambda: {"n": 0, "bots": set(), "newest": (0, "", "")})
+    travels = collections.defaultdict(list)
     for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t BETWEEN ? AND ?", (t0, t1)):
         body = msg
         m = NAME.match(msg)
         who = bot
         if m: who = m.group(1).replace("TRAVEL ", "").replace("RATE ", ""); body = msg[m.end():]
+        tm = TRAVEL_RE.match(body) if m and msg.startswith("TRAVEL ") else None
+        if tm and who not in paused:
+            sx, sz, gx, gz = map(int, tm.groups())
+            travels[who].append((t, (sx, sz), (gx, gz), msg))
         k = klass(body)
         if not k: continue
         place = ""
@@ -264,6 +286,19 @@ def main():
         g = groups[(job, k, place, detail)]
         g["n"] += 1; g["bots"].add(who)
         if t >= g["newest"][0]: g["newest"] = (t, who, msg)
+
+    # ping-pong: from each bot's TRAVEL trips (a no-progress bot that matches is reported as this, below)
+    pp = {}
+    for who, trips in travels.items():
+        ab = pingpong(trips)
+        if not ab: continue
+        job, site = jobs.get(who, ("?", ""))
+        if a.job and job.lower() != a.job.lower(): continue
+        if a.bot and a.bot.lower() not in who.lower(): continue
+        pp[who] = ab
+        if a.cls and a.cls != "ping-pong": continue
+        g = groups[(job, "ping-pong", site, f"{ab[0][0]},{ab[0][1]} <-> {ab[1][0]},{ab[1][1]} ({PP_TRIPS}+ trips in {(trips[-1][0] - trips[-PP_TRIPS][0]) // 60 + 1} min)")]
+        g["n"] += 1; g["bots"].add(who); g["newest"] = max(g["newest"], (trips[-1][0], who, trips[-1][3]))
 
     # quester STUCK reports carry the rich "seen" blob: attach the newest per (quest, bot)
     seen = {}
@@ -290,6 +325,7 @@ def main():
             k = ("help-hold" if state.startswith("HELP") else "stalled" if fs > STALL_S.get(state, STALL_DEFAULT) and not working
                  else "no-progress" if idle > NO_PROGRESS_S else None)
             # keep the current step's own age in the text: printing the idle time as "<step> for N s" read as a 23-min walk (2026-11-22)
+            if k == "no-progress" and r["name"] in pp: continue   # already a ping-pong group: the real class
             if k == "no-progress": state, fs = f"no xp or items for {idle // 60} min, now: {state} (this step {fs} s)", idle
             if not k or (a.cls and k != a.cls): continue
             place = ("quest " + r["task"]) if r.get("task") else (r.get("site") or r.get("region") or "")
