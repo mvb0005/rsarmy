@@ -93,3 +93,39 @@ group) holds food, potions, spare gear and takes loot.
   always-on / 1-tick / lazy; log prayer points, damage, each IF_BUTTON send tick and each `%prayer14` flip tick. Expect
   always-on ≈ 20 points, flicks 0 points and 0 damage. Also check the drain division by raw resistance (`prayer.rs2`
   ~172) on a fresh account.
+
+## Best in slot (bots/tools/bis.py, 2026-11-22; tools only, no swarm change)
+`bis.py --tables | --bracket A S D | --accounts [--json] | --plan [--json]` scores every wearable in `gear.json` per style
+(melee-str, melee-tank, melee-acc, ranged, magic; formulas in the script header; melee weapons scaled by 5/attack speed),
+keeps items with a source (smith, craft, shop with stock > 0: stock 0 means "only after a player sells it"), and ranks them per
+slot and level bracket. Live: worn gear and quests from `swarm.sh state`, levels from the hiscore table.
+
+**Steels' bracket (Attack 49, Strength 45, Defence 30, no quests; the Smiths' Smithing is 72, Diggers mine iron/copper/tin only):**
+
+| slot | melee-str | melee-tank |
+|---|---|---|
+| head | Adamant full helm (shop 3520gp Helmet Shop) | same |
+| cape | Fremennik cloak (shop 325gp, Rellekka) | same |
+| weapon | Adamant battleaxe (shop 4160gp) | Adamant longsword (shop 3200gp Varrock) |
+| body | Adamant chainbody (shop 4800gp Wayne's) | same |
+| shield | Iron kiteshield (smith L27, 3 iron bars) | same |
+| legs | Adamant plateskirt (shop 6400gp Ranael's) | same |
+| hands | Leather vambraces (shop 18gp) | same |
+| feet | Fremennik boots (shop 650gp, Rellekka) | same |
+No neck, ring or ammo: the amulet of strength is stock 0 in Davon's shop. Per account the BIS follows its own Defence (Ada, D38,
+gets adamant; Bo D27 and Cy D18 get mithril and steel).
+
+**Acquisition plan (20 Steels, `--plan`, 155 pieces):** 54 iron bars (17 iron kiteshields, 1 plateskirt) from our own Smiths;
+**338,470 gp** of shop goods: adamant helm x12 50.5k, battleaxe x20 83.2k, chainbody x12 57.6k, plateskirt x12 93.6k (+ mithril/black
+filler), cloaks and boots 19.5k, vambraces 360, mithril/black platebodies 33.7k. The treasury (8.76M) covers it ten times over; **the
+shops' restock does not**: every adamant piece is stock 1 with +1 per 9000-15000 ticks, so filling 12-20 pieces takes 16 h (chainbody),
+22 h (helm), 24 h (plateskirt), 48 h (battleaxe). Next tier, not obtainable today: 51 rune bars (scimitars L90 x20, helm, chain,
+kite, skirt), 88 adamant bars (platebody L88 x11, kiteshield L82 x11), 15 mithril bars (kiteshield L62 x5).
+
+**Top 3 blockers:**
+1. **No coal, mithril, adamant or rune ore.** Steel and up shields, adamant platebodies/kiteshields and every rune piece are
+   unsmeltable; all 20 Steels settle for an iron kiteshield and shop-restock-bound adamant. Unblocking = phase 3 (coal + mithril sites).
+2. **Smithing 72 vs 82-99.** Even with ore, adamant body/kite need 88/82 and rune scimitar 90 (rune helm 92, body 96-99): the
+   Smiths' xp, not the Steels', gates the weapon, the biggest score slot (rune scimitar x20 = 40 bars).
+3. **Quest gates:** Dragon Slayer (rune platebody, Defence 40; only 1 Steel is near D40, the quest is not in the quester), Regicide
+   (rune halberd 83.2k at Port Tyras and the dragon halberd), Fremennik/viking (berserker helm). None of the 20 Steels has any of them.
