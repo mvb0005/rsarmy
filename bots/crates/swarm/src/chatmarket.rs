@@ -73,12 +73,15 @@ pub fn asker_tick(name: &str, owner: &str, spot: (i32, i32), obj: u16, n: u32, w
     let Some(item) = item_name(obj) else { return true };
     // earshot is the owner's: it stands off the spot (Hal Forger 13 tiles from the treasury's centre), and only hears what is in its view
     let spot = sh.lock().unwrap().live.get(owner).and_then(|l| l.pos).map(|(x, z, _)| (x, z)).unwrap_or(spot);
+    // the owner queues us only when it answers "trade me"; its reply line may never reach us (Ned Steel, 2026-11-23: picked 9 times,
+    // timed out 12 s each, waiting for a line we never heard), so being in line is the answer (read before the ASKS lock: Shared first)
+    let me = norm_name(name);
+    let queued = sh.lock().unwrap().desks.get("coin_out").is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == me) || d.queue.iter().any(|q| norm_name(q) == me));
     let mut a = ASKS.lock().unwrap();
     let st = a.entry(name.to_string()).or_insert_with(|| Ask { since: Instant::now(), first: w.frames, last: None, answered: false, fell: false, walked: None });
     if st.answered || st.fell { return true; }
     let mut log: Option<String> = None;
     // an answer from the owner after we first asked
-    let me = norm_name(name);
     let mut no = false;
     for (_, text, _) in w.heard_from(owner, st.first) {
         match parse(text) {
@@ -87,7 +90,15 @@ pub fn asker_tick(name: &str, owner: &str, spot: (i32, i32), obj: u16, n: u32, w
             _ => {}
         }
     }
-    if st.answered { return true; }
+    if !st.answered && queued {
+        st.answered = true;
+        log = Some(format!("{name}: CHAT answered by the queue (owner queued us; reply line not heard)"));
+    }
+    if st.answered {
+        drop(a);
+        if let Some(l) = log { sh.lock().unwrap().event(l); }
+        return true;
+    }
     if no { st.fell = true; log = Some(format!("{name}: CHAT fallback {name} {item} {n}: the desk has none")); }
     else if st.since.elapsed() > ASK_WAIT { st.fell = true; log = Some(format!("{name}: CHAT fallback {name} {item} {n}: no answer in {} s", ASK_WAIT.as_secs())); }
     else if w.dist(spot.0, spot.1) > EARSHOT {
