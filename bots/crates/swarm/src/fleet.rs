@@ -83,6 +83,8 @@ const IF_SMITHING: u16 = 994;
 const COM_SMITH_COL1: u16 = 1119;
 const COM_SMITH_COL2: u16 = 1120;
 const COM_SMITH_COL3: u16 = 1121;
+/// every anvil menu column (smithing:column1..5, pack/interface.pack)
+const COM_SMITH_COLS: [u16; 5] = [1119, 1120, 1121, 1122, 1123];
 pub const IRON_BAR: u16 = 2351;
 /// Falador's furnace (26 tiles from the west bank, where the Quartermaster holds the iron notes)
 const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
@@ -1143,9 +1145,14 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
 }
 
 /// The anvil menu ("Make 10" of our best item) and, if it ever opens, the furnace's ("Smelt 10" bronze); once per 1.2 s
-fn smith_ui(w: &World, out: &mut Out, last: &mut Option<Instant>) {
+fn smith_ui(name: &str, w: &World, out: &mut Out, last: &mut Option<Instant>) {
     if last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return; }
     if w.chat == Some(IF_SMELTING) { out.if_button(COM_SMELT_BRONZE_10); *last = Some(Instant::now()); }
+    else if w.main_if == Some(IF_SMITHING) && crate::supply::making(name).is_some_and(|g| g.smith.as_ref().is_some_and(|sm| sm.col > 0 && w.has(sm.bar.unwrap_or(0)))) {
+        // a book item: "Make 1" of the claimed ware, at its menu column and slot (gear.json, from smithing.inv)
+        let g = crate::supply::making(name).unwrap(); let sm = g.smith.as_ref().unwrap();
+        out.inv_button(1, g.obj, sm.slot, COM_SMITH_COLS[(sm.col as usize).clamp(1, 5) - 1]); *last = Some(Instant::now());
+    }
     else if w.main_if == Some(IF_SMITHING) {
         let (o, col, slot, _) = if w.has(IRON_BAR) { iron_product(w.level(STAT_SMITHING)) } else { smith_product(w.level(STAT_SMITHING)) };
         out.inv_button(3, o, slot, col); *last = Some(Instant::now());
@@ -1318,6 +1325,16 @@ pub fn bar_out_desk() -> crate::desk::DeskSpec {
 }
 /// a smith with no bars (held or banked) isn't picked again for this long
 const BAR_DRY: Duration = Duration::from_secs(10 * 60);
+/// What the Smiths can make bars of right now, for the armour book (supply.rs): the bar objs and the best Smithing level
+/// among them. Iron while the Quartermaster holds iron ore notes or a Smith holds bars; steel and mithril bars join here
+/// once the Diggers' coal and mithril reach the smelters.
+pub fn smith_capacity(s: &Shared) -> (Vec<u16>, u8) {
+    let smiths = || s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired);
+    let level = smiths().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max().unwrap_or(1);
+    let iron = s.fleet.stock[2] >= 28 || smiths().any(|m| s.live.get(&m.name).is_some_and(|l| l.inv.iter().any(|(o, n)| *o == IRON_BAR && *n > 0)));
+    (if iron { vec![IRON_BAR] } else { vec![] }, level)
+}
+
 /// The iron smith that keeps bars for the Steels. The pick sticks while that smith qualifies and isn't dry; otherwise
 /// the iron smith holding the most bars (ties: first by name). The first-by-name rule picked Nia Fisher, who held none
 /// and smelted on, while Una Wright carried 15 and Zed Sawyer 10; no Steel was ever paid (2026-11-18).
@@ -1532,6 +1549,16 @@ fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<
     let notes: u32 = s.live.get(&qm.name)?.inv.iter().filter(|(o, _)| *o == CERT_IRON).map(|(_, n)| *n).sum();
     (notes >= 28).then(|| vec![(CERT_IRON, notes.min(300))])
 }
+/// A Smith holding finished book wares: to the Buyer's hub (the think hook trades them at `supply_in`). None: the Buyer is
+/// offline (the wares stay in the pack, and the claim runs out), carry on with the xp items.
+fn book_handover(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, _g: &crate::gear::Gear) -> Option<Vec<Action>> {
+    let up = { let s = sh.lock().unwrap(); crate::supply::buyer(&s).is_some_and(|b| s.live.get(&b).is_some_and(|l| l.online)) };
+    if !up { return None; }
+    let (hx, hz) = crate::supply::HUB;
+    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "handing the book wares to the Buyer".into();
+    if w.region() == Region::Surface && w.dist(hx, hz) <= 6 { return Some(vec![]); }
+    Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, hx, hz, 3))])
+}
 /// a smelter at the Quartermaster with nothing to smelt: no ore or notes on us, none in the bank, not off to smith
 fn smelter_needs_ore(w: &World) -> bool {
     w.level(STAT_SMITHING) >= 15 && w.inv.count(IRON) == 0 && w.inv.count(CERT_IRON) == 0 && w.inv.count(IRON_BAR) == 0
@@ -1543,9 +1570,17 @@ fn smelter_needs_ore(w: &World) -> bool {
 /// bars. With SMITH_AT bars banked (or nothing left to smelt), smith them at the Varrock west anvils: "Make 10" of
 /// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
 fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let (ore, bars, notes) = (w.inv.count(IRON), w.inv.count(IRON_BAR), w.inv.count(CERT_IRON));
-    let (_, _, _, per) = iron_product(w.level(STAT_SMITHING));
-    let bank_bars = if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 };
+    // The armour book (supply.rs, user 2026-11-22: "equip our bots with the best armor we can craft"): the oldest order this
+    // Smith can make from the bars it holds or banks comes before xp items. Finished wares go to the Buyer at the hub.
+    let bars_at = |o: u16| w.inv.count(o) + if w.bank_seen { w.bank.count(o) } else { 0 };
+    let book = crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o), &bars_at);
+    if let Some(mk) = book.as_ref().filter(|mk| mk.left == 0 && mk.held > 0) {
+        if let Some(v) = book_handover(m, w, sh, mk.gear) { return Some(v); }
+    }
+    let make = book.as_ref().filter(|mk| mk.left > 0);
+    let (bar, per) = match make.and_then(|mk| mk.gear.smith.as_ref()) { Some(sm) => (sm.bar.unwrap_or(IRON_BAR), sm.bars), None => (IRON_BAR, iron_product(w.level(STAT_SMITHING)).3) };
+    let (ore, bars, notes) = (w.inv.count(IRON), w.inv.count(bar), w.inv.count(CERT_IRON));
+    let bank_bars = if w.bank_seen { w.bank.count(bar) } else { 0 };
     let bank_ore = if w.bank_seen { w.bank.count(IRON) } else { 1 };
     let qm_notes = sh.lock().unwrap().fleet.stock[2];
     // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
@@ -1561,7 +1596,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // smelt); at Varrock keep at it until the bars run out
     let at_var = w.dist(VAR_W_BOOTH.1, VAR_W_BOOTH.2) <= 30;
     let all_bars = bank_bars + bars;
-    let smithing = ore == 0 && notes == 0 && ((at_var && (bars >= per || bank_bars >= per)) || all_bars >= SMITH_AT
+    let smithing = make.is_some() && all_bars >= per || ore == 0 && notes == 0 && ((at_var && (bars >= per || bank_bars >= per)) || all_bars >= SMITH_AT
         || (bank_ore == 0 && qm_notes < 28 && all_bars >= per));
     if smithing {
         // a hammer only when none is held or banked (it waits in the bank while we smelt)
@@ -1576,6 +1611,13 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
             let [aid, ax, az] = smith_anvil(&sh.lock().unwrap(), sm, &m.name);
             let v = go(rt, w, (ax, az), &[], 3)?;
             if !v.is_empty() { return Some(v); }
+            // a book item: one at a time ("Make 1", smith_ui), done when the product is in the pack
+            if let Some(mk) = make {
+                return Some(vec![
+                    Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: bar, until: Cond::CountBelow(bar, bars), timeout: 20 },
+                    Action::Wait { until: Cond::Any(vec![Cond::AtLeast(mk.gear.obj, mk.held + 1), Cond::Msg("Congratulations")]), timeout: 30 },
+                ]);
+            }
             let left = (bars as i64 - (per * 10) as i64 + 1).max(1) as u32;
             return Some(vec![
                 Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: IRON_BAR, until: Cond::CountBelow(IRON_BAR, bars), timeout: 20 },
@@ -1588,9 +1630,10 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         // reach ("no path … to 0,3186,3437~3", Una Wright 2026-11-17)
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[HAMMER, IRON_BAR]);
+        let made = make.map(|mk| mk.gear.obj).unwrap_or(0);
+        let mut ops = junk_ops(&[HAMMER, bar, made]);
         ops.push(BankOp::WithdrawOne(HAMMER));
-        ops.push(BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: per });
+        ops.push(BankOp::Withdraw { obj: bar, got: bar, noted: false, min: per });
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
     // smelt: ore in hand → the furnace, one use per ore (the ore goes either way; half become bars)
@@ -2014,6 +2057,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
+    // a Smith holding a book ware at the Buyer's hub: the supply_in desk (supply.rs), before any other desk
+    let book_in = m.job == Job::Smith && w.region() == Region::Surface && {
+        let spec = crate::supply::supply_in_desk();
+        w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || !crate::supply::smith_offer(name, w).is_empty())
+    };
+    if book_in && !exec.busy() { at_desk = true; }
+    else if !book_in && m.job == Job::Smith && !in_trade(w) && crate::desk::in_line(sh, &crate::supply::supply_in_desk(), name) { crate::desk::leave(sh, &crate::supply::supply_in_desk(), name); }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
     // the owner cook serves it between fish trades
     let food = cook_food_desk();
@@ -2066,7 +2116,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let p = plan(&m, w, &routes, &mut ss.rot, sh);
         if !p.is_empty() { exec.set(p); }
     }
-    if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(w, out, &mut ss.smith_click); }
+    if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
         Status::Failed(why) if why.kind == crate::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
@@ -2152,6 +2202,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
         let t = treasurer(&sh.lock().unwrap());
         if let Some(t) = t { crate::desk::partner_tick(name, &t, spec, load, w, out, sh, &mut ss.dctl); }
+    }
+    else if book_in && at_desk {
+        let b = crate::supply::buyer(&sh.lock().unwrap());
+        if let Some(b) = b { crate::desk::partner_tick(name, &b, &crate::supply::supply_in_desk(), &crate::supply::smith_offer(name, w), w, out, sh, &mut ss.dctl); }
     }
     else if m.job == Job::Smith && at_desk {
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
