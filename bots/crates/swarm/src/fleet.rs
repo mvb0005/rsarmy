@@ -2383,7 +2383,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let mut s = sh.lock().unwrap();
         match s.fleet.bar_need.get(name).copied() {
             Some((bar, target)) => {
-                if (w.inv.count(bar) >= target || crate::courier::bar_run_over(name)) && !in_trade(w) { s.fleet.bar_need.remove(name); drop(s); crate::desk::leave(sh, &bar_spec, name); None }
+                if (w.inv.count(bar) >= target || crate::courier::bar_run_over(name)) && !in_trade(w) {
+                    // paid: leave only the queue. `leave` also clears the keeper's `current`, and the keeper's turn then never saw the window
+                    // close with the load (no RATE desk bar_out, ferried 0: the courier's pack updates before the keeper's done check, 2026-11-22)
+                    let paid = w.inv.count(bar) >= target;
+                    s.fleet.bar_need.remove(name); drop(s);
+                    if paid { crate::desk::leave_paid(sh, &bar_spec, name) } else { crate::desk::leave(sh, &bar_spec, name) }
+                    None }
                 else { let k = bar_keeper_for(&s, Some(bar)); k.map(|k| (k, bar)) }
             }
             None => None,
