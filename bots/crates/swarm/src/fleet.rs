@@ -362,6 +362,10 @@ fn can_cross_to(s: &Shared, name: &str, site: &Site) -> bool {
     let coins: u32 = l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum();
     (p.0 >= WOLF_X) == (site.center[0] >= WOLF_X) || coins >= 2 * BOAT_FARE + 10
 }
+/// West of White Wolf Mountain holding under 2 boat fares + 10: the eastern sites are out of reach until it earns them.
+fn west_without_fares(w: &World) -> bool {
+    w.pos().is_some_and(|p| p.0 < WOLF_X && p.2 == 0 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
+}
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
     // Diggers are dealt by ore demand: the ore the stock is shortest of first (ore_deficit)
     let digger = s.roster.iter().find(|m| m.name == name).is_none_or(|m| m.job == Job::Digger);
@@ -880,6 +884,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 let b = match nearest_bank(rt, w) { Some(Ok(b)) => b, Some(Err(trip)) => return trip, None => return lost("a bank") };
                 return vec![Action::BankOps { booth: b, ops: other.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
             }
+            // west of White Wolf Mountain without the boat fares the site is out of reach (exposed 332 > 330): thieve the
+            // western marks (earn_fare) until the fares are in the purse, then the walk crosses by boat (2026-11-22: Pip Delver)
+            if west_without_fares(w) { if let Some(v) = earn_fare(w, rt) { return v; } }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
             // one mark for the whole crew (user, 2026-11-17: preferred): the person nearest the site center, minus any
@@ -2888,6 +2895,18 @@ mod ore_tests {
         assert!(hub.iter().all(|x| can_cross_to(&s, "Wyn", x)));
         at(&mut s, 2590, 5);
         assert!(east.iter().all(|x| !can_cross_to(&s, "Wyn", x)) && hub.iter().all(|x| can_cross_to(&s, "Wyn", x)));
+    }
+
+    /// a Thief west of the mountain with few coins earns the fare first; with the fares, or in the east, it doesn't
+    #[test]
+    fn west_thief_earns_fare() {
+        let mut w = World::default();
+        w.me.pos = Some((2613, 3094, 0)); w.inv.slots = vec![Some((COINS, 5))];
+        assert!(west_without_fares(&w));
+        w.inv.slots = vec![Some((COINS, 70))];
+        assert!(!west_without_fares(&w));
+        w.me.pos = Some((3226, 3222, 0)); w.inv.slots = vec![Some((COINS, 5))];
+        assert!(!west_without_fares(&w));
     }
 
     /// 41 Diggers dealt one at a time: iron is stocked and coal and mithril are empty, so coal and mithril fill to their rocks
