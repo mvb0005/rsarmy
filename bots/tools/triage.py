@@ -108,12 +108,25 @@ def norm(s, n=80):
     s = re.sub(r"'[^']*'", "'S'", s)
     return s[:n]
 
+def latest_snaps(db, t1):
+    """(name, job, site, region, x, y) of each bot's newest snapshot at or before t1."""
+    for (n,) in db.execute("SELECT DISTINCT name FROM snap").fetchall():
+        r = db.execute("SELECT job, site, region, x, y FROM snap WHERE name = ? AND t <= ? ORDER BY t DESC LIMIT 1", (n, t1)).fetchone()
+        if r: yield (n, *r)
+
 def load_db():
     spec = importlib.util.spec_from_file_location("q", Path(__file__).resolve().parent / "q.py")
     q = importlib.util.module_from_spec(spec); spec.loader.exec_module(q)
     # the metrics live in the main checkout's .tui, wherever this copy of the tools runs from
     q.DIR = str(TUI / "metrics"); q.DB = str(TUI / "metrics" / "metrics.db")
-    db = sqlite3.connect(q.DB); db.executescript(q.SCHEMA); q.ingest(db)
+    # the spectate feed's triage --json and every CLI run ingest into this one db at once: wait for the lock
+    # (default 5 s was too short), WAL so readers never block, and BEGIN IMMEDIATE so a second ingester waits
+    # for the first instead of failing on a stale read snapshot ("database is locked", 2026-11-23)
+    db = sqlite3.connect(q.DB, timeout=120); db.execute("PRAGMA busy_timeout=120000")
+    try: db.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError: pass
+    db.executescript(q.SCHEMA)
+    db.execute("BEGIN IMMEDIATE"); q.ingest(db)
     return db
 
 # every army start / hot reload (a keeper deploy prints both lines in the same second; "army up" carries the sha)
@@ -255,8 +268,8 @@ def main():
         return
     # job and site per bot (latest snapshot in the window, else latest ever)
     jobs = {}
-    for name, job, site, region, x, z in db.execute(
-            "SELECT name, job, site, region, x, y FROM snap WHERE t <= ? GROUP BY name HAVING t = max(t)", (t1,)):
+    # one snap_n index seek per name: GROUP BY name HAVING t = max(t) walked all of the 1.7 GB table (minutes)
+    for name, job, site, region, x, z in latest_snaps(db, t1):
         # no site: the region plus a coarse 16-tile square, so "Elsewhere" says where (one pocket, one cluster)
         where = site or (f"{region or '?'} ~{x // 16 * 16},{z // 16 * 16}" if x and z else region or "")
         jobs[name] = (job or "?", where)

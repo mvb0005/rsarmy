@@ -98,7 +98,28 @@ def main():
             try: stucks.append(json.loads(l))
             except ValueError: pass
     db = T.load_db(); now = time.time()
-    jobs = {n: j for n, j in db.execute("SELECT name, job FROM snap GROUP BY name HAVING t = max(t)")}
+    def latest(db, cols, t0=0):
+        # each bot's newest snapshot at/after t0: one snap_n index seek per name (GROUP BY name HAVING t = max(t) walked
+        # every row of the 1.7 GB table, minutes per call)
+        for (n,) in db.execute("SELECT DISTINCT name FROM snap").fetchall():
+            r = db.execute(f"SELECT {cols} FROM snap WHERE name = ? AND t >= ? ORDER BY t DESC LIMIT 1", (n, t0)).fetchone()
+            if r: yield (n, *r)
+    _ev = []
+    def events_since(t0):
+        # the events table is read once (every fix used to re-read up to 3 days of it: 1M+ rows each)
+        import bisect
+        if not _ev: _ev.extend(db.execute("SELECT t, bot, msg FROM events WHERE t >= ? ORDER BY t", (now - 4 * 86400,)))
+        if _ev and t0 < _ev[0][0]: return db.execute("SELECT t, bot, msg FROM events WHERE t >= ?", (t0,))
+        return _ev[bisect.bisect_left(_ev, t0, key=lambda r: r[0]):]
+    # every fix re-scanned and re-regexed the same events (16 fixes x 3 days: over 120 s): parse each message once
+    import functools
+    @functools.lru_cache(maxsize=None)
+    def parse(msg, bot):
+        m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
+        d = T.DESK.search(msg)
+        if d: who = d.group(2)
+        return who, T.klass(msg[m.end():] if m else msg), msg[:300]
+    jobs = dict(latest(db, "job"))
     rl_t, rl_sha = T.last_reload(db, now)
     print(f"pod clock {int(now)}; last reload at {rl_t} ({T.ago(now, rl_t)}, sha {(rl_sha or '?')[:12]})" if rl_t
           else f"pod clock {int(now)}; no reload in 3 days")
@@ -131,22 +152,19 @@ def main():
         else:
             bots = {n for n, j in jobs.items() if (j or "").lower() == what.lower()} if kind == "job" else {what}
             act = []
-            for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t >= ?", (since,)):
-                m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
-                d = T.DESK.search(msg)
-                if d: who = d.group(2)
+            for t, bot, msg in events_since(since):
+                who, k, m300 = parse(msg, bot)
                 if who not in bots: continue
                 act.append(t)
-                if e["class"] not in ("new", "other") and T.klass(msg[m.end():] if m else msg) == e["class"]: hits.append((t, msg[:300]))
+                if e["class"] not in ("new", "other") and k == e["class"]: hits.append((t, m300))
         if e.get("at"):
             ax, az, ar = e["at"]
             # each bot's latest position since the fix (snapshots, once a minute) near the spot
-            near = {n for n, x, z in db.execute("SELECT name, x, y FROM snap WHERE t >= ? GROUP BY name HAVING t = max(t)", (since,))
+            near = {n for n, x, z in latest(db, "x, y", since)
                     if x is not None and abs(x - ax) <= ar and abs(z - az) <= ar}
-            for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t >= ?", (since,)):
-                m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
+            for t, bot, msg in events_since(since):
+                who, k, _ = parse(msg, bot)
                 if who in near:
-                    k = T.klass(msg[m.end():] if m else msg)
                     if k and T.SEV.get(k, 0) >= 2: hits.append((t, f"[{k} near {ax},{az}] {msg[:260]}"))
         hits.sort()
         recent = [h for h in hits if h[0] >= recent0]
