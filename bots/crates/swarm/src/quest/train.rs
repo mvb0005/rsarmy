@@ -229,8 +229,10 @@ pub const CHOP_SECS: u64 = 30;
 /// a training chop timed out on one of the training trees: expected (a missed roll, the tree felled under someone
 /// else), not a failure (rcarmy and role::failed skip it, as fleet.rs does its own loc timeouts)
 pub fn chop_timed_out(f: &crate::exec::Fail) -> bool {
-    f.kind == crate::exec::FailKind::Timeout && f.loc().is_some_and(|l| trees().contains(&l))
+    f.kind == crate::exec::FailKind::Timeout && f.loc().is_some_and(|l| trees().contains(&l) || course_loc(l.0))
 }
+/// a Gnome course obstacle: another Steel on it (or its busy pipe/log) makes our op time out, expected
+pub fn course_loc(l: u16) -> bool { l == LOG.loc || l == NET_UP.loc || l == BRANCH.loc || l == ROPE.loc || l == TREE_DOWN.loc || l == NET_OVER.loc || PIPES.iter().any(|p| p.loc == l) }
 /// the open field between the trees and the castle (x0, z0, x1, z1) where the logs are lit: quest::Do::Light picks a
 /// free tile in it (standable, no interactive loc on it, no fire burning there)
 pub const FIRE_FIELD: (i32, i32, i32, i32) = (3189, 3228, 3199, 3250);
@@ -443,7 +445,10 @@ pub fn obstacle(w: &World) -> Option<Obstacle> {
             PIPES[if busy { 1 - near } else { near }]
         }
         _ if (2466..=2479).contains(&x) && (3426..=3430).contains(&z) => NET_UP,
-        _ => LOG,
+        // the log is crossed from its approach tile (2474,3436) and ends at 3429: 3431..3435 is the log itself (a timeout
+        // at 2474,3433 was an op from mid-way, Rex Steel 2026-11-22) and the pipes' exits are east: walk to the start
+        _ if z >= COURSE_START.2 && (2470..=2478).contains(&x) => LOG,
+        _ => return None,
     })
 }
 
@@ -458,7 +463,7 @@ pub fn agility_actions(w: &World) -> Vec<crate::exec::Action> {
     let Some((x, z, l)) = w.pos() else { return vec![] };
     // the Stronghold's walls: x 2380..2500 north of the gate (Baxtorian Falls, 2511,3463, is outside)
     let inside = l == 0 && z >= GATE_NORTH.1 && (2380..=2500).contains(&x) && z <= 3520;
-    if inside || l > 0 { return vec![Action::Travel(Goal::near(COURSE_START.0, COURSE_START.1, COURSE_START.2, 2))]; }
+    if inside || l > 0 { return vec![Action::Travel(Goal::near(COURSE_START.0, COURSE_START.1, COURSE_START.2, 0))]; }
     if w.dist(GATE_SOUTH.0, GATE_SOUTH.1) <= GATE_NEAR && z < GATE.2 {
         // through, or Femi's chat (answered; the next step's op crosses)
         return vec![
@@ -615,7 +620,7 @@ mod tests {
         assert_eq!(o(2487, 3420, 0), Some(NET_OVER), "down the tree");
         assert_eq!(o(2486, 3427, 0), Some(PIPES[0]), "over the net: the nearer pipe");
         assert_eq!(o(2483, 3427, 0), Some(PIPES[1]));
-        assert_eq!(o(2487, 3437, 0), Some(LOG), "out of the pipe: the next lap");
+        assert_eq!(o(2487, 3437, 0), None, "out of the pipe: walk back to the log start for the next lap");
         assert_eq!(o(2461, 3386, 0), None, "inside the gate: off the course");
         // each landing meets its own obstacle's done (and not the one before's start)
         let lands = [(LOG, (2474, 3429, 0)), (NET_UP, (2473, 3424, 1)), (BRANCH, (2473, 3420, 2)), (ROPE, (2483, 3420, 2)),
@@ -652,6 +657,15 @@ mod tests {
         // inside: to the log
         let v = agility_actions(&pos_l(GATE_NORTH.0, GATE_NORTH.1, 0));
         assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center() == COURSE_START), "{v:?}");
+        // at the log's start: the log; mid-log (2474,3433) or at a pipe's exit: back to the start tile, never an op from there
+        assert_eq!(op_of(&agility_actions(&pos_l(2474, 3436, 0))), Some((LOG.loc, LOG.x, LOG.z)));
+        for (x, z) in [(2474, 3433), (2487, 3437)] {
+            let v = agility_actions(&pos_l(x, z, 0));
+            assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center() == COURSE_START), "{x},{z}: {v:?}");
+        }
+        // a busy obstacle's timeout is a wait, not a failure
+        let f = crate::exec::Fail::new("op1 loc 2295 at 2474,3435: timed out at Some((2474, 3433, 0))".into(), agility_actions(&pos_l(2474, 3436, 0)).first().cloned());
+        assert!(chop_timed_out(&f));
         // Baxtorian Falls (east of the Stronghold wall) is outside
         let v = agility_actions(&pos_l(2511, 3463, 0));
         assert!(matches!(v.as_slice(), [Action::Travel(g)] if g.center().1 == GATE_SOUTH.0), "{v:?}");

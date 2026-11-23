@@ -234,3 +234,7 @@ stall during an event as a quest bug. A refused strange plant is remembered for 
   don't watch any more; the watchdog runs on the orchestrator's timer.
 - **Expensive context.** 50 forked subagents started at a median 517k tokens of inherited context: 2.1 G tokens
   re-read (2026-11-18/19). Use the `quester` / `debug` agents (fresh, briefed) instead of forks.
+- **Gnome log op'd from mid-log / contention:** `train::obstacle` fell back to LOG anywhere off the other boxes, so a Steel at
+  2474,3433 (or a pipe exit) op'd the log from there and timed out (Rex Steel, 2026-11-22). LOG now only from x 2470..2478,
+  z >= 3436; elsewhere the trip to the start tile (radius 0). Course obstacle timeouts are quiet like training chops
+  (`train::course_loc`, `role::chop_quiet`: 1 in 5 counts).
