@@ -145,3 +145,28 @@ fn witch_shed_leaves_with_the_key() {
     let locs: Vec<u16> = r.steps.iter().filter_map(|s| if let Step::Loc { id, .. } = s { Some(*id) } else { None }).collect();
     assert_eq!(locs.first(), Some(&2863), "the shed door first: {:?}", r.steps);
 }
+
+#[test]
+#[ignore = "whole-map renders: slow in debug; run `cargo test --release -p swarm --test webwalk_routes -- --include-ignored`"]
+fn legs_walk_round_the_dark_wizards_tower() {
+    // Pip Chandl, 2026-11-23: the planned tiles went round the tower, but the server's BFS for the 48-tile leg to
+    // 2928,3331 (same length) ran through 2908,3338 → 2911,3335 and the wizards killed him
+    use swarm::webwalk::pathfinder::{walk_tiles, PathFinder};
+    let Some(g) = swarm::webwalk::graph() else { eprintln!("SKIPPED: no webwalk data (scripts/gen-webwalk.sh)"); return };
+    let mut s = Search::new(g);
+    let caps = Caps { fragile: true, ..Default::default() };
+    let dv = g.danger.view(&caps);
+    let mut pf = PathFinder::new();
+    for from in [(2903, 3364), (2902, 3365), (2917, 3357), (2896, 3350)] {
+        let r = s.render(g, (0, from.0, from.1), &Goal::near(0, 2969, 3218, 3), &caps, &Avoid::default()).unwrap();
+        let mut at = from;
+        for st in &r.steps {
+            if let Step::Walk { to, .. } = st {
+                let wps = pf.move_click(&g.map, 0, at, *to);
+                let hit: Vec<_> = walk_tiles(at, &wps).into_iter().filter(|t| dv.spawns(0, t.0, t.1) > 0).collect();
+                assert!(hit.is_empty(), "from {from:?} the leg {at:?} → {to:?} walks through the wizards' reach: {hit:?}");
+                at = *to;
+            } else { break; }
+        }
+    }
+}
