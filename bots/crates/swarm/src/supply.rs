@@ -135,6 +135,8 @@ struct Book {
     skip: HashMap<String, Instant>,
     /// a deliverer's Live.fails at its last unsafe-path skip (each failure counts once)
     unsafe_seen: HashMap<String, u64>,
+    /// the tool each gatherer has on order (the best its skill level allows, faster than what it holds): name → obj
+    tools: HashMap<String, u16>,
     log: Vec<String>,
 }
 /// Lock order: `Shared` before `BOOK` (the desk's load_for and the status writer run under `Shared`). Never lock `Shared`
@@ -159,6 +161,62 @@ pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
     if !held { h.remove(name); }
     held
 }
+// ---------------------------------------------------------------- tools: the gatherers' axes and pickaxes
+// (user 2026-11-22: all 104 Woodcutters chopped with a bronze axe, 0.35x a rune axe; the Diggers' pickaxes were mixed.)
+// A gatherer asks the book what its best tool is (`gear::best_tool`: the fastest tier its Woodcutting/Mining level uses that a
+// shop stocks now, or a Smith makes from the bars we hold), the book logs the order, and the gatherer buys it itself: a tool
+// is bought once per tier, and the swarm-wood pod has no Buyer or courier to deliver (desks don't cross pods). The shops are
+// the two the fleet walks to: Bob's Brilliant Axes (Lumbridge: bronze, iron, steel axes) and Nurmof's pickaxes (Dwarven Mine).
+// Equip on receipt where the Attack requirement allows; the lower tiers go to the bank (`stale_tools`).
+/// shop npcs a gatherer walks to for a tool
+const TOOL_SHOPS: [u16; 2] = [crate::ids::NPC_BOB, 594];
+/// the skill a gatherer job's tool serves, and its stat id
+pub fn tool_skill(job: Job) -> Option<(&'static str, u8)> {
+    match job { Job::Woodcutter => Some(("woodcutting", crate::fleet::STAT_WOODCUTTING)), Job::Digger => Some(("mining", crate::ids::STAT_MINING)), _ => None }
+}
+/// a tool bought from a shop: the ware, the shop (npc, spot, stock slot) and the coins to carry (the price at full stock + ~15%)
+pub struct ToolBuy { pub obj: u16, pub npc: u16, pub at: (i32, i32), pub slot: usize, pub price: u32 }
+fn tool_tier(o: u16) -> Option<u8> { gear::get(o).and_then(|g| g.tool.as_ref()).map(|t| t.tier) }
+/// the fastest tool of `skill` carried or worn
+fn held_tier(w: &World, skill: &str) -> Option<u8> {
+    w.inv.slots.iter().flatten().chain(w.worn.slots.iter().flatten())
+        .filter_map(|(o, _)| gear::get(*o).and_then(|g| g.tool.as_ref()).filter(|t| t.skill == skill).map(|t| t.tier)).max()
+}
+/// What `name` (a gatherer) should buy now: the best tool its skill level can use that beats what it holds and that a shop stocks,
+/// registered on the book. None: nothing better to get. A tier that is sold out is still the answer (the caller works on and
+/// asks again later): falling back to iron would cost a second trip for the steel.
+/// A tier no shop stocks goes to the Smiths (a Smith-route tool order is not wired: no gatherer takes deliveries yet).
+pub fn tool_buy(name: &str, job: Job, w: &World) -> Option<ToolBuy> {
+    let (skill, stat) = tool_skill(job)?;
+    if w.stats.get(&stat).is_none() { return None; } // the login burst: stats not in yet
+    let src = Sources { shops: true, ..Default::default() };
+    let g = gear::best_tool(skill, w.level(stat), held_tier(w, skill), &src, &|g| g.shops.iter().any(|s| TOOL_SHOPS.contains(&s.npc)));
+    let mut b = BOOK.lock().unwrap();
+    let Some(g) = g else {
+        if let Some(o) = b.tools.remove(name) { b.log.push(format!("{name}: SUPPLY order filled: {} (tool)", name_of(o))); b.given += 1; }
+        return None;
+    };
+    let sh = g.shops.iter().filter(|s| TOOL_SHOPS.contains(&s.npc)).min_by_key(|s| s.slot)?;
+    if b.tools.insert(name.to_string(), g.obj) != Some(g.obj) {
+        b.log.push(format!("{name}: SUPPLY order: {} (tool, {skill} {}; {} buys it at npc {})", g.name, w.level(stat), name, sh.npc));
+    }
+    Some(ToolBuy { obj: g.obj, npc: sh.npc, at: (sh.at[0], sh.at[1]), slot: sh.slot, price: g.cost * 115 / 100 + 5 })
+}
+/// The tool to wield: the fastest of the job's tool in the pack that its Attack allows and that beats the one worn
+pub fn tool_wield(job: Job, w: &World) -> Option<u16> {
+    let (skill, _) = tool_skill(job)?;
+    let att = level(w, 0);
+    let worn = worn_at(w, "righthand").and_then(tool_tier).map_or(-1, i32::from);
+    w.inv.slots.iter().flatten().filter_map(|(o, _)| gear::get(*o).filter(|g| g.tool.as_ref().is_some_and(|t| t.skill == skill && i32::from(t.tier) > worn && att >= g.req.attack)))
+        .max_by_key(|g| g.tool.as_ref().map(|t| t.tier)).map(|g| g.obj)
+}
+/// The job's tools in the pack that a faster one (carried or worn) makes junk: bank them, don't carry two (or drop the lot on a death)
+pub fn stale_tools(job: Job, w: &World) -> Vec<u16> {
+    let Some((skill, _)) = tool_skill(job) else { return vec![] };
+    let Some(best) = held_tier(w, skill) else { return vec![] };
+    w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| gear::get(*o).and_then(|g| g.tool.as_ref()).is_some_and(|t| t.skill == skill && t.tier < best)).collect()
+}
+
 /// SUPPLY lines since the last call (the control poll puts them in the army events)
 pub fn events() -> Vec<String> { std::mem::take(&mut BOOK.lock().unwrap().log) }
 
@@ -683,7 +741,8 @@ pub fn status(s: &Shared) -> serde_json::Value {
     let held: Vec<_> = buyer(s).and_then(|n| s.live.get(&n).map(|l| l.inv.iter().filter(|(o, n)| *n > 0 && is_book_ware(*o)).map(|(o, n)| serde_json::json!({ "item": name_of(*o), "n": n })).collect())).unwrap_or_default();
     let deliver: Vec<_> = b.delivers.iter().map(|(f, d)| serde_json::json!({ "by": f, "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() })).collect();
     let claims: Vec<_> = b.claims.iter().map(|(n, c)| serde_json::json!({ "smith": n, "item": name_of(c.obj), "n": c.n, "made": c.made, "for_s": c.since.elapsed().as_secs() })).collect();
-    serde_json::json!({ "buyer": buyer(s), "orders": orders, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
+    let tools: Vec<_> = b.tools.iter().map(|(n, o)| serde_json::json!({ "by": n, "item": name_of(*o) })).collect();
+    serde_json::json!({ "buyer": buyer(s), "orders": orders, "tools": tools, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
         "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": name_of(*o), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
         "desks": s.desks.keys().filter(|k| k.starts_with("supply_out:")).map(|k| (k.to_string(), crate::desk::status(s, &DeskSpec { name: *k, ..give_desk("", HUB) }))).collect::<serde_json::Map<_, _>>() })
 }
@@ -898,4 +957,53 @@ mod tests {
 pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, BOOK);
     crate::held!(v, HOLDING);
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+    fn key(k: &str) -> u16 { gear::all().find(|g| g.key == k).unwrap().obj }
+    fn gatherer(stat: u8, lvl: u8, attack_xp: u32, inv: &[u16], worn: &[u16]) -> World {
+        let mut w = World::default();
+        w.stats.insert(stat, (0, lvl)); w.stats.insert(0, (attack_xp, 1));
+        w.inv.slots = vec![None; 28]; w.worn.slots = vec![None; 14];
+        for (i, o) in inv.iter().enumerate() { w.inv.slots[i] = Some((*o, 1)); }
+        for o in worn { w.worn.slots[3] = Some((*o, 1)); }
+        w
+    }
+    #[test]
+    fn a_woodcutter_orders_the_steel_axe_bobs_shop_stocks() {
+        let _g = BOOK.lock().unwrap_or_else(|e| e.into_inner()); drop(_g);
+        let w = gatherer(crate::fleet::STAT_WOODCUTTING, 60, 0, &[key("bronze_axe")], &[]);
+        let b = tool_buy("Wes Hewer", Job::Woodcutter, &w).unwrap();
+        // mithril and better need a Smith (no shop sells them): the shop tier is steel
+        assert_eq!((b.obj, b.npc, b.slot), (key("steel_axe"), crate::ids::NPC_BOB, 3));
+        assert!(b.price > 200 && b.price < 300);
+        // a level-1 woodcutter can't use steel (Woodcutting 6)
+        let low = gatherer(crate::fleet::STAT_WOODCUTTING, 3, 0, &[key("bronze_axe")], &[]);
+        assert_eq!(tool_buy("Low Cutter", Job::Woodcutter, &low).unwrap().obj, key("iron_axe"));
+        // holding it (or wearing it): nothing better to buy, and the order is filled
+        let has = gatherer(crate::fleet::STAT_WOODCUTTING, 60, 0, &[], &[key("steel_axe")]);
+        assert!(tool_buy("Wes Hewer", Job::Woodcutter, &has).is_none());
+        assert!(events().iter().any(|l| l.contains("Wes Hewer: SUPPLY order filled: Steel axe (tool)")));
+    }
+    #[test]
+    fn a_digger_orders_the_best_pickaxe_nurmof_stocks() {
+        let w = gatherer(crate::ids::STAT_MINING, 70, 0, &[key("steel_pickaxe")], &[]);
+        let b = tool_buy("Dig Ger", Job::Digger, &w).unwrap();
+        assert_eq!((b.obj, b.npc, b.slot), (key("rune_pickaxe"), 594, 5));
+        let mid = gatherer(crate::ids::STAT_MINING, 25, 0, &[key("bronze_pickaxe")], &[]);
+        assert_eq!(tool_buy("Dig Ger", Job::Digger, &mid).unwrap().obj, key("mithril_pickaxe"));
+    }
+    #[test]
+    fn wield_what_the_attack_allows_and_bank_the_rest() {
+        // Attack 1 (0 xp): iron, not steel; the bronze one goes to the bank once a faster tool is carried
+        let w = gatherer(crate::ids::STAT_MINING, 70, 0, &[key("bronze_pickaxe"), key("iron_pickaxe"), key("steel_pickaxe")], &[]);
+        assert_eq!(tool_wield(Job::Digger, &w), Some(key("iron_pickaxe")));
+        assert_eq!(stale_tools(Job::Digger, &w).len(), 2, "bronze and iron are junk next to steel");
+        let worn = gatherer(crate::ids::STAT_MINING, 70, 0, &[key("bronze_pickaxe")], &[key("iron_pickaxe")]);
+        assert_eq!(tool_wield(Job::Digger, &worn), None, "the worn one is already the best wieldable");
+        assert_eq!(stale_tools(Job::Digger, &worn), vec![key("bronze_pickaxe")]);
+        assert!(stale_tools(Job::Woodcutter, &worn).is_empty(), "an axe job doesn't judge pickaxes");
+    }
 }

@@ -13,6 +13,7 @@ Per obj (those with a `wearpos`):
   smith     {level, bars, bar, col, slot}: skill_smithing smithing.dbrow; col/slot = the anvil menu position (the
             smithing.inv `smithing_<metal><column>` inventory, stockN = slot N-1)
   craft     {level, leather, n}: skill_crafting leather.dbrow
+  tool      {skill, level, tier}: the woodcutting (tier: 0 bronze … 6 rune, the speed order) axes and pickaxes (`param=levelrequire` on the obj; the Attack to wield is in `req`)
   shops     [{npc, at, slot, stock, restock}]: every shop inv with it, owned by an npc (`param=owned_shop`) that has a spawn
 Re-run after content changes: python3 bots/tools/gen-gear.py
 """
@@ -104,6 +105,16 @@ def shops(c):
             out.setdefault(f[0], []).append({'npc': npc_id, 'at': [x, z], 'slot': int(m[1]) - 1, 'stock': num(f[1] if len(f) > 1 else 1, 1), 'restock': num(f[2] if len(f) > 2 else 0)})
     return out
 
+TOOLS = {'axe': 'woodcutting', 'pickaxe': 'mining'}
+
+def tool_of(name, d):
+    """{skill, level} for a tier axe or pickaxe (bronze_axe, rune_pickaxe, ...): its `levelrequire` param is the skill level it needs"""
+    m = re.fullmatch(r'(?:bronze|iron|steel|black|mithril|adamant|rune)_(axe|pickaxe)', name)
+    if not m: return None
+    lv = next((num(p.partition(',')[2]) for p in d.get('param', []) if p.startswith('levelrequire,')), None)
+    tier = ('bronze', 'iron', 'steel', 'black', 'mithril', 'adamant', 'rune').index(name.split('_')[0])
+    return None if lv is None else {'skill': TOOLS[m[1]], 'level': lv, 'tier': tier}
+
 def main():
     c = Content(sys.argv[1] if len(sys.argv) > 1 else find_content())
     obj_id = {n: i for i, n in c.ids['obj'].items()}
@@ -124,12 +135,14 @@ def main():
         if r: e['req'] = r
         if name in sm: e['smith'] = {**sm[name], 'bar': obj_id.get(sm[name]['bar'])}
         if name in cr: e['craft'] = {**cr[name], 'leather': obj_id.get(cr[name]['leather'])}
+        t = tool_of(name, d)
+        if t: e['tool'] = t
         if name in sh: e['shops'] = sh[name]
         gear[obj_id[name]] = {'key': name, **e}
     path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../data/gear.json'))
     json.dump({str(k): v for k, v in sorted(gear.items())}, open(path, 'w'), separators=(',', ':'))
     print(f'{len(gear)} wearables ({sum(1 for g in gear.values() if "smith" in g)} smithable, {sum(1 for g in gear.values() if "shops" in g)} in shops, '
-          f'{sum(1 for g in gear.values() if "craft" in g)} craftable, {sum(1 for g in gear.values() if "req" in g)} with requirements) -> {path}')
+          f'{sum(1 for g in gear.values() if "craft" in g)} craftable, {sum(1 for g in gear.values() if "tool" in g)} tools, {sum(1 for g in gear.values() if "req" in g)} with requirements) -> {path}')
 
 if __name__ == '__main__':
     main()

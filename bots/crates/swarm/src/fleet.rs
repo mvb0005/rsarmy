@@ -101,13 +101,15 @@ const SMITH_AT: u32 = 100;
 /// never dropped or banked by the jobs
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
+/// every axe tier (bronze 1351, iron 1349, steel 1353, mithril 1355, adamant 1357, rune 1359): the Woodcutter's tools, never junk
+pub const AXES: [u16; 6] = [AXE, 1349, 1353, 1355, 1357, 1359];
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 /// what the Quartermaster trades: every mined ore's note stack (Diggers' and couriers' notes in, iron, coal and mithril
 /// to the smelters), read from content (gen-fleet-sites.py `trades`), never a hand list
 fn qm_trades() -> Vec<u16> { sites().trades.iter().map(|t| t.cert).collect() }
 /// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
 /// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
-pub const KEEP: [u16; 23] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
+pub const KEEP: [u16; 28] = [AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
     379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315];
 
 /// Food a gatherer carries against poison (survive::poison_cure eats it; d89c4ee): a triffid's poison deals 15 over
@@ -746,7 +748,7 @@ pub struct Rot { pub fails: u32, pub gather: gather::State }
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     // under the Dwarven Mine trapdoor (a pickaxe trip): buy, then up the ladder. Before recovery, which would take the
     // mine for a teleport
-    if in_dwarf_mine(w) { return dwarf_plan(w); }
+    if in_dwarf_mine(w) { return dwarf_plan(m, w); }
     let s = sites();
     let region = w.region();
     if region == Region::TutorialIsland {
@@ -904,10 +906,13 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     match nearest_bank(rt, w) { Some(Ok(b)) => return vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(ARROW_SHAFT)], timeout: 60 }], Some(Err(trip)) => return trip, None => {} }
                 }
             }
-            // a better pickaxe (user, 2026-11-17): mainland Diggers whose level allows one buy it from Nurmof
-            if m.job == Job::Digger && w.pos().is_some_and(|p| p.0 >= 2970) {
+            // a better pickaxe (user, 2026-11-17; the book's tool order, 2026-11-22): a Digger whose level allows one buys it from
+            // Nurmof (every site: the western hub's Diggers had kept bronze, travel goes by web walking now)
+            if m.job == Job::Digger {
                 if let Some(v) = pickaxe_trip(m, w, rt, rot, sh) { return v; }
             }
+            // the faster tool is in the pack: bank the tiers it made junk (one op per think)
+            if let Some(v) = stale_tools_trip(m, w, rt) { return v; }
             // the Ardougne hub: report our banked iron; while a courier collects at our haul bank, hand it all over as notes
             // (courier.rs shipments, user 2026-11-20)
             if m.job == Job::Digger && site.hub.is_some() && site.haul_bank.is_some_and(|b| (b[0] as u16, b[1], b[2]) == crate::courier::PICKUP_BOOTH) {
@@ -993,12 +998,16 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     let site = here.name.as_str();
     // price = the most the shop asks: the price rises as its stock falls (shop.rs2). Bob's axe is 16 at full stock and 18
     // for his last one (shop_delta 20); a net is 5 and a bronze pickaxe 1 at any stock
-    let (tool, npc, slot, price, at, place) = match m.job {
-        Job::Fisher => (NET, NPC_GERRANT, 0, 5, s.gerrant, "gerrant"),
-        Job::Woodcutter => (AXE, crate::ids::NPC_BOB, 1, 18, s.bob, "bob"),
+    // a Woodcutter's tool is the book's: the best axe its level uses that Bob's stocks (a bronze axe is the floor), once per tier
+    let upgrade = if m.job == Job::Woodcutter { want_tool(m, w).filter(|b| b.npc == crate::ids::NPC_BOB) } else { None };
+    let (tool, npc, slot, price, at, place) = match (&upgrade, m.job) {
+        (Some(b), _) => (b.obj, b.npc, b.slot, b.price, [b.at.0, b.at.1], "bob"),
+        (_, Job::Fisher) => (NET, NPC_GERRANT, 0, 5, s.gerrant, "gerrant"),
+        (_, Job::Woodcutter) => (AXE, crate::ids::NPC_BOB, 1, 18, s.bob, "bob"),
         _ => (BRONZE_PICKAXE, crate::ids::NPC_BOB, 0, 1, s.bob, "bob"),
     };
     if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
+    if tool == AXE && AXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
     if tool == BRONZE_PICKAXE && PICKAXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
     // inventories arrive in the login burst with the stats: no stats yet = can't judge the tool yet
     if w.region() != Region::Surface || !w.stats.contains_key(&STAT_FISHING) { return None; }
@@ -1029,12 +1038,12 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
             return if v.is_empty() { withdraw(crate::ids::LOC_BANK_BOOTH_DRAYNOR) } else { Some(v) };
         }
         // nothing there either: pickpocket it at Lumbridge (3 coins a pick). None = work on; the treasury is asked again
-        return earn_fare(w, rt);
+        return if upgrade.is_some() { None } else { earn_fare(w, rt) }; // an upgrade is no reason to pickpocket: work on, ask again
     }
     // the price in hand (paid, withdrawn or picked): off the treasury's book
     sh.lock().unwrap().fleet.coin_need.remove(&m.name);
     // the site's own shop, else Gerrant's or Bob's
-    let (npc, slot, (x, z), c) = match here.shop {
+    let (npc, slot, (x, z), c) = match here.shop.filter(|_| upgrade.is_none()) {
         Some([n, sl, x, z]) => (n as u16, sl as usize, (x, z), vec![]),
         None => (npc, slot, (at[0], at[1]), cands(place, &["spawn", "tower", "dbank", site])),
     };
@@ -1327,7 +1336,7 @@ fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Op
 /// The Cutler: anything but knives and coins out, then stand on the spawn and take each knife as it appears (up to
 /// KNIFE_STOCK). Between knives it stands (empty plan); think runs its desk when someone is in line.
 fn cutler_plan(w: &World) -> Vec<Action> {
-    if w.inv.slots.iter().flatten().any(|(o, _)| !matches!(*o, KNIFE | COINS | AXE)) { return vec![Action::Drop { keep: vec![KNIFE, COINS, AXE] }]; }
+    if w.inv.slots.iter().flatten().any(|(o, _)| !matches!(*o, KNIFE | COINS) && !AXES.contains(o)) { return vec![Action::Drop { keep: [&[KNIFE, COINS][..], &AXES].concat() }]; }
     if !(w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 1) {
         return vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 0))];
     }
@@ -1510,22 +1519,13 @@ fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> O
 }
 
 // ---------------------------------------------------------------- better pickaxes (Nurmof, the Dwarven Mine)
-/// Nurmof's pickaxeshop (dwarven_mine.inv): (obj, stock index, coins to carry: the price at full stock + ~15%,
-/// Mining level). Rune (32,000) is left out while the treasury is young.
-const PICK_TIERS: [(u16, usize, u32, u8); 3] = [(1269, 2, 600, 6), (1273, 3, 1500, 21), (1271, 4, 3700, 31)];
+/// Nurmof's pickaxe shop (dwarven_mine.inv; the tiers, prices and stock slots are the book's: gear.json shops)
 const NURMOF: (u16, i32, i32) = (594, 2998, 9844);
 const TRAPDOOR: (i32, i32) = (3019, 3450);
 const DWARF_LADDER: (u16, i32, i32) = (1755, 3019, 9850);
-/// tiers Nurmof was out of (a buy timed out): skipped for 15 minutes
-static NURMOF_OUT: Mutex<Vec<(u16, Instant)>> = Mutex::new(Vec::new());
-fn pick_rank(o: u16) -> usize { PICKAXES.iter().position(|p| *p == o).map(|i| [0, 1, 2, 4, 3, 5][i]).unwrap_or(0) }
-fn best_pick(w: &World) -> usize { PICKAXES.iter().filter(|p| w.inv.count(**p) > 0 || w.worn.count(**p) > 0).map(|p| pick_rank(*p)).max().unwrap_or(0) }
-/// the best tier our level allows, better than what we hold, and in stock as far as we know
-fn want_pickaxe(w: &World) -> Option<(u16, usize, u32)> {
-    let lvl = w.level(STAT_MINING);
-    let out = NURMOF_OUT.lock().unwrap();
-    PICK_TIERS.iter().rev().filter(|(o, _, _, l)| lvl >= *l && !out.iter().any(|(x, t)| x == o && t.elapsed() < Duration::from_secs(900)))
-        .find(|(o, _, _, _)| pick_rank(*o) > best_pick(w)).map(|(o, s, p, _)| (*o, *s, *p))
+/// the tool the book orders for `m` now (supply::tool_buy), None when nothing better is for sale or the shop is sold out
+fn want_tool(m: &Member, w: &World) -> Option<crate::supply::ToolBuy> {
+    crate::supply::tool_buy(&m.name, m.job, w).filter(|b| !tool_out(b.npc, b.obj))
 }
 fn in_dwarf_mine(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2960..=3080).contains(&x) && (9780..=9900).contains(&z)) }
 
@@ -1596,7 +1596,7 @@ pub(crate) fn want_coins(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shar
 /// A Digger's pickaxe upgrade: coins from the treasury when short, then down the Dwarven Mine trapdoor (dwarf_plan
 /// buys). None = no upgrade now (nothing better for our level, or the treasury can't fund it yet).
 fn pickaxe_trip(m: &Member, w: &World, rt: &Routes, rot: &Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let (_, _, price) = want_pickaxe(w)?;
+    let price = want_tool(m, w).filter(|b| b.npc == NURMOF.0)?.price;
     if w.inv.count(COINS) < price { return want_coins(m, w, rt, sh, price); } // None: the treasury can't fund it yet
     sh.lock().unwrap().fleet.coin_need.remove(&m.name);
     let v = go(rt, w, (TRAPDOOR.0, TRAPDOOR.1 + 1), &cands("trapdoor", &["qm", "spawn"]), 2)?;
@@ -1609,9 +1609,17 @@ fn pickaxe_trip(m: &Member, w: &World, rt: &Routes, rot: &Rot, sh: &Arc<Mutex<Sh
     } else { Some(vec![climb]) }
 }
 
+/// Bank the tools a faster one made junk (supply::stale_tools): one tier per plan, at the nearest bank
+fn stale_tools_trip(m: &Member, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    let old = crate::supply::stale_tools(m.job, w);
+    if old.is_empty() || w.region() != Region::Surface { return None; }
+    let ops = old.iter().collect::<std::collections::BTreeSet<_>>().into_iter().map(|o| BankOp::DepositAll(*o)).collect();
+    match nearest_bank(rt, w)? { Ok(booth) => Some(vec![Action::BankOps { booth, ops, timeout: 60 }]), Err(trip) => Some(trip) }
+}
+
 /// Under the trapdoor: buy the pickaxe from Nurmof when we carry its price, then back up the ladder
-fn dwarf_plan(w: &World) -> Vec<Action> {
-    if let Some((obj, slot, price)) = want_pickaxe(w) {
+fn dwarf_plan(m: &Member, w: &World) -> Vec<Action> {
+    if let Some(crate::supply::ToolBuy { obj, slot, price, .. }) = want_tool(m, w).filter(|b| b.npc == NURMOF.0) {
         if w.inv.count(COINS) >= price * 85 / 100 {
             if w.dist(NURMOF.1, NURMOF.2) > 3 { return vec![Action::WalkNear(NURMOF.1 + 1, NURMOF.2, 2)]; }
             return vec![Action::Shop { npc: NURMOF.0, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 40 }];
@@ -2051,13 +2059,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             }
         } else if msg.contains("You need") { sh.lock().unwrap().event(format!("{name}: \"{msg}\"")); }
         // a retool buy at a sold-out shop (shop.rs2): stop asking now, not at the 60 s timeout; retool pickpockets
-        // meanwhile (TOOL_OUT). Nurmof's pickaxe tiers have their own skip (NURMOF_OUT).
+        // meanwhile (TOOL_OUT).
         if msg.contains("run out of stock") && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) {
             if let Some(Action::Shop { npc, buy: Some((tool, _)), .. }) = exec.current.clone() {
-                if npc != NURMOF.0 {
-                    if mark_tool_out(npc, tool) { sh.lock().unwrap().event(format!("{name}: shop npc {npc} is out of {tool}; retool pickpockets for {} min, then tries again", TOOL_OUT_FOR.as_secs() / 60)); }
-                    out.close_modal(); w.main_if = None; exec.set(vec![]);
-                }
+                if mark_tool_out(npc, tool) { sh.lock().unwrap().event(format!("{name}: shop npc {npc} is out of {tool}; the gatherer works on for {} min, then tries again", TOOL_OUT_FOR.as_secs() / 60)); }
+                out.close_modal(); w.main_if = None; exec.set(vec![]);
             }
         }
     }
@@ -2123,7 +2129,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if in_trade(w) && exec.busy() { exec.set(vec![]); }
     // wield the tool (frees a slot; woodcutting/mining work with it worn)
     if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface {
-        let tool = match m.job { Job::Digger | Job::Smith => Some(BRONZE_PICKAXE), Job::Woodcutter => Some(AXE), _ => None };
+        let tool = match m.job { Job::Digger | Job::Woodcutter => crate::supply::tool_wield(m.job, w), Job::Smith => Some(BRONZE_PICKAXE), _ => None };
         if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
     }
     // random events pre-empt the plan; ownership comes from the army's fleet-wide registry
@@ -2326,7 +2332,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 }
             }
             if why.contains(&format!("shop at npc {}", NURMOF.0)) {
-                if let Some((o, _, _)) = want_pickaxe(w) { NURMOF_OUT.lock().unwrap().push((o, Instant::now())); sh.lock().unwrap().event(format!("{name}: Nurmof has no {o} in stock; trying a lower tier for 15 min")); }
+                if let Some(b) = want_tool(&m, w) { mark_tool_out(NURMOF.0, b.obj); sh.lock().unwrap().event(format!("{name}: Nurmof has no {} in stock; working on for {} min", b.obj, TOOL_OUT_FOR.as_secs() / 60)); }
             }
             // a Digger's home rock timing out again and again is unusable for now (task::gather)
             if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }

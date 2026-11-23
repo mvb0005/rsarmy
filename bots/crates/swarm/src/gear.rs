@@ -1,7 +1,7 @@
 //! Gear knowledge (docs/toolkit/10-group-combat.md phase 1): every wearable obj with its slot, wear requirements, bonuses
 //! and sources, generated from the content configs by `bots/tools/gen-gear.py` into `bots/data/gear.json`.
 //! `best_for(stats, slot, sources)` is the one question a fighter asks: what's the best thing I can wear in this slot that
-//! we can actually get. supply.rs (the book) is its only caller; the Smiths read `smith` for their menu position.
+//! we can actually get; `best_tool` is the same question for a gatherer's axe or pickaxe. supply.rs (the book) is its only caller; the Smiths read `smith` for their menu position.
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -22,6 +22,9 @@ pub struct Req {
 /// the anvil recipe: Smithing level, bars of `bar`, and the menu position (smithing.if column 1-5, slot in it)
 #[derive(Deserialize, Debug, Clone)]
 pub struct Smith { pub level: u8, pub bars: u32, pub bar: Option<u16>, #[serde(default)] pub col: u8, #[serde(default)] pub slot: usize }
+/// a woodcutting axe or pickaxe: the skill it serves, the skill level it needs, and its speed order (0 bronze … 6 rune)
+#[derive(Deserialize, Debug, Clone)]
+pub struct Tool { pub skill: String, pub level: u8, pub tier: u8 }
 #[derive(Deserialize, Debug, Clone)]
 pub struct Shop { pub npc: u16, pub at: [i32; 2], pub slot: usize, pub stock: u32, pub restock: u32 }
 #[derive(Deserialize, Debug, Clone)]
@@ -30,7 +33,7 @@ pub struct Gear {
     pub key: String, pub name: String, pub slot: String,
     #[serde(default)] pub also: Vec<String>, #[serde(default)] pub members: bool, #[serde(default)] pub cost: u32,
     #[serde(default)] pub bonus: Bonus, #[serde(default)] pub req: Req,
-    pub smith: Option<Smith>, #[serde(default)] pub shops: Vec<Shop>,
+    pub smith: Option<Smith>, pub tool: Option<Tool>, #[serde(default)] pub shops: Vec<Shop>,
 }
 
 /// the worn-inventory index of a wearpos (ObjType.ts wearpos)
@@ -66,6 +69,8 @@ impl Sources {
     /// a Smith of `level` can make it from these bars
     pub fn smithable(&self, g: &Gear) -> bool { g.smith.as_ref().is_some_and(|s| s.col > 0 && s.level <= self.smithing && s.bar.is_some_and(|b| self.bars.contains(&b))) }
     pub fn buyable(&self, g: &Gear) -> bool { self.shops && !g.shops.is_empty() }
+    /// a tool a shop stocks, or a Smith can make from the bars (a tier a shop stocks is bought, only the rest is smithed)
+    pub fn any_tool(&self, g: &Gear) -> bool { self.buyable(g) || self.smithable(g) }
     pub fn any(&self, g: &Gear) -> bool { (g.slot != "righthand" || self.weapons.is_empty() || self.weapons.contains(&g.obj)) && (self.smithable(g) || self.buyable(g)) }
 }
 
@@ -86,6 +91,13 @@ pub fn ranked(stats: &Stats, slot: &str, ok: &dyn Fn(&Gear) -> bool) -> Vec<&'st
 }
 /// The best thing `stats` can wear in `slot` that some source supplies. None: nothing we can get adds anything.
 pub fn best_for(stats: &Stats, slot: &str, src: &Sources) -> Option<&'static Gear> { ranked(stats, slot, &|g| src.any(g)).into_iter().next() }
+
+/// The best tool of `skill` a gatherer at skill level `level` can use, faster than tier `above`, that `ok` allows (the shops
+/// the gatherers walk to, a tier not sold out); fastest tier first, then the cheapest.
+pub fn best_tool(skill: &str, level: u8, above: Option<u8>, src: &Sources, ok: &dyn Fn(&Gear) -> bool) -> Option<&'static Gear> {
+    all().filter(|g| g.tool.as_ref().is_some_and(|t| t.skill == skill && t.level <= level && above.is_none_or(|a| t.tier > a)) && ok(g) && src.any_tool(g))
+        .max_by_key(|g| (g.tool.as_ref().map(|t| t.tier), std::cmp::Reverse(g.cost)))
+}
 
 #[cfg(test)]
 mod tests {
