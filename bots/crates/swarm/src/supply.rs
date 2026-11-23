@@ -349,9 +349,10 @@ fn stuck_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, extra: impl FnOnce
 /// what the desks hand or take: at `supply_out` the wares the Buyer holds for this orderer; at `supply_in` what a Smith made
 fn load_for(s: &Shared, spec: &DeskSpec, partner: &str) -> Option<Load> {
     if spec.name == "supply_in" {
+        // (the claim alone: once the Smith's offer is in the window the wares have left its Live inventory, and a load that
+        // needs them there closed every open window as "no line of ours holds"; the desk checks the pack at the pick)
         let c = BOOK.lock().unwrap().claims.get(partner).cloned()?;
-        let held = s.live.get(partner)?.inv.iter().any(|(o, n)| *o == c.obj && *n > 0);
-        return held.then(|| vec![(c.obj, 0)]);
+        return Some(vec![(c.obj, 0)]);
     }
     let l = s.live.get(&buyer(s)?)?;
     let has = |obj: u16| l.inv.iter().any(|(o, n)| *o == obj && *n > 0);
