@@ -2011,7 +2011,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     w.messages.extend(msgs.iter().filter(|m| m.contains("not here for you") || m.contains("You pick the fruit")).cloned());
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
-        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk()], who, w.frames); } }
+        if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk(), &crate::supply::give_desk(name, crate::supply::HUB)], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Cutler { crate::desk::heard_request(sh, &[&knife_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Carrier { crate::courier::heard_request(sh, w, who); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Quartermaster { crate::desk::heard_request(sh, &[&qm_iron_desk(), &qm_in_desk()], who, w.frames); } }
