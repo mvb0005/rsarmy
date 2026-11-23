@@ -395,18 +395,20 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
         let demand = b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.obj == obj && now.duration_since(o.at) < STALE).count() as u32;
         let covered = b.buyer_inv.get(&obj).copied().unwrap_or(0) + b.claims.values().filter(|c| c.obj == obj).map(|c| c.n).sum::<u32>();
         if demand <= covered { continue; }
-        let n = (demand - covered).min(CLAIM_CAP).min(can);
-        b.claims.insert(smith.to_string(), Claim { obj, n, made: 0, since: now });
+        // (wares already in the pack, from before a reload, count toward the claim)
+        let h = held(obj);
+        let n = (demand - covered).min(CLAIM_CAP).min(can + h).max(h);
+        b.claims.insert(smith.to_string(), Claim { obj, n, made: h, since: now });
         b.log.push(format!("{smith}: SUPPLY smith claims {n} {} for the book ({demand} ordered, {covered} covered, {} bars each)", g.name, per));
-        return Some(Make { gear: g, left: n, held: held(obj) });
+        return Some(Make { gear: g, left: n - h, held: h });
     }
     None
 }
 /// The Smith's claimed ware (the anvil menu click reads its position)
 pub fn making(smith: &str) -> Option<&'static Gear> { BOOK.lock().unwrap().claims.get(smith).and_then(|c| gear::get(c.obj)) }
-/// What a Smith offers at `supply_in`: its claimed ware, when its pack holds one
+/// What a Smith offers at `supply_in`: its claimed ware, when its pack (or its open offer) holds one
 pub fn smith_offer(smith: &str, w: &World) -> Load {
-    BOOK.lock().unwrap().claims.get(smith).filter(|c| w.inv.count(c.obj) > 0).map(|c| vec![(c.obj, 0)]).unwrap_or_default()
+    BOOK.lock().unwrap().claims.get(smith).filter(|c| w.inv.count(c.obj) + w.trade_mine.count(c.obj) > 0).map(|c| vec![(c.obj, 0)]).unwrap_or_default()
 }
 
 /// The Buyer's think (session loop): serve the desk when anyone's in line, else plan the next buy.
