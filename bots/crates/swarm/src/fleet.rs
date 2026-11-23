@@ -523,8 +523,9 @@ fn rebalance(s: &mut Shared) {
         // (woodcutters move up a band by Fletching instead: fletch_swaps)
         let both_ore = c.ore.is_some() && b.ore.is_some();
         let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc" && !both_ore;
-        // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps; the hub's banked iron stays for its couriers)
-        let shifted = both_ore && c.ore != b.ore && b.hub.is_none() && {
+        // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps). Hub Diggers stay: their iron goes to the couriers, and
+        // a trip east takes two boat fares they earn by pickpocketing at Yanille (Sol Cooper at 8 hp, 2026-11-22)
+        let shifted = both_ore && c.ore != b.ore && c.hub.is_none() && b.hub.is_none() && {
             let gap = ore_gaps(s, &name);
             gap.get(&c.ore.unwrap_or(0)).is_some_and(|g| *g <= 0) && gap.get(&b.ore.unwrap_or(0)).is_some_and(|g| *g >= 100)
         };
