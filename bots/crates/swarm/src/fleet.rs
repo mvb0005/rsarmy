@@ -1054,6 +1054,17 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
     }
 }
 
+/// A gatherer that stands idle (an empty plan, a back-off) inside a hostile spawn's reach walks to the nearest tile outside
+/// it (Wyn Cooper idled at 2916,3335 in the Dark Wizards' Tower's reach and died, 2026-11-23).
+fn hold_safe(name: &str, m: &Member, w: &World, exec: &mut Exec, sh: &Arc<Mutex<Shared>>) {
+    if !matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) || w.region() != Region::Surface || in_trade(w) { return; }
+    let Some((x, z, 0)) = w.pos() else { return };
+    if let Some((tx, tz)) = crate::nav::safe_hold((x, z), 1) {
+        sh.lock().unwrap().event(format!("{name}: holding at {x},{z} inside a hostile spawn's reach; stepping out to {tx},{tz}"));
+        exec.set(vec![Action::Travel(Goal::near(0, tx, tz, 2))]);
+    }
+}
+
 /// go() without its bank stop, for a trip that carries money to spend at the end. go() banks what we hold before a
 /// risky road, coins included (has_bankables): a fisher paid at Lumbridge for a net banked the 5 coins on its way to
 /// Port Sarim, past Draynor, and was short again (2026-11-17).
@@ -2462,7 +2473,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let p = plan(&m, w, &routes, &mut ss.rot, sh);
         let p = gate_mountain(w, &routes, p);
         if !p.is_empty() { exec.set(p); }
-    }
+        else { hold_safe(name, &m, w, exec, sh); }
+    } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { hold_safe(name, &m, w, exec, sh); }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count

@@ -114,6 +114,23 @@ pub fn spawns_near(p: (i32, i32), margin: i32) -> i32 {
     k
 }
 
+/// The nearest tile outside every hostile spawn's reach (plus `margin`) for a bot that stands still in `p`'s reach, or None
+/// when `p` is already clear. A bot holding (an empty plan, a back-off) must never hold in a caster's reach: Wyn Cooper
+/// stood idle at 2916,3335 beside the Dark Wizards' Tower (reach 8) and died, the 5th woodcutter death there.
+pub fn safe_hold(p: (i32, i32), margin: i32) -> Option<(i32, i32)> {
+    if spawns_near(p, margin) == 0 { return None; }
+    for r in 1..=30i32 {
+        let mut best: Option<(i32, i32)> = None;
+        for dx in -r..=r { for dz in -r..=r {
+            if dx.abs().max(dz.abs()) != r { continue; }
+            let t = (p.0 + dx, p.1 + dz);
+            if spawns_near(t, margin) == 0 && best.is_none_or(|b| dx * dx + dz * dz < (b.0 - p.0).pow(2) + (b.1 - p.1).pow(2)) { best = Some(t); }
+        } }
+        if best.is_some() { return best; }
+    }
+    None
+}
+
 static FAILS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
 
 /// Record a leg timeout on `route` (exec.rs failure "<route>: leg N to x,z timed out").
@@ -257,6 +274,15 @@ pub fn plan_trip(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arriv
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn safe_hold_leaves_the_dark_wizards_reach() {
+        // Wyn Cooper's hold tile (2026-11-23): the tower's spawns reach 8 around 2905-2910,3331-3337
+        assert_eq!(super::safe_hold((2950, 3300), 1), None, "clear tile: stay");
+        let t = super::safe_hold((2916, 3335), 1).expect("2916,3335 is in reach");
+        assert_eq!(super::spawns_near(t, 1), 0, "{t:?}");
+        assert!((t.0 - 2916).abs().max((t.1 - 3335).abs()) <= 12, "{t:?}");
+    }
+
     use super::*;
     fn at(x: i32, z: i32) -> World { let mut w = World::default(); w.me.pos = Some((x, z, 0)); w }
     fn with_fare(x: i32, z: i32) -> World { let mut w = at(x, z); w.inv.slots = vec![Some((crate::ids::COINS, 100))]; w }
