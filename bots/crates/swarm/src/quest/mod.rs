@@ -598,6 +598,8 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     /// when the food fetch (survive::supply) began, and whether it was given up (`food_cap`)
     food_since: Option<std::time::Instant>,
     food_waived: bool,
+    /// the food withdraw last planned: (obj, held then, times planned with no gain); see `food_stall`
+    food_try: Option<(u16, u32, u32)>,
     /// one-off lines for the army log (role.rs prints them with the bot's name)
     pub notes: Vec<String> }
 /// How long one quest may spend fetching food before it goes on with what it carries (the low-hp gate still eats,
@@ -610,6 +612,15 @@ pub fn food_cap(since: &mut Option<std::time::Instant>, waived: &mut bool, fetch
     let t0 = *since.get_or_insert(now);
     if now.duration_since(t0) >= FOOD_CAP { *waived = true; return false; }
     true
+}
+/// A food withdraw planned again with nothing gained (the bank op ended empty: Ora Steel, ball 3, "WithdrawN 2142 planned 13
+/// times in a row", 2026-11-23): true on the third plan, which gives the fetch up (`food_waived`) instead of looping.
+pub fn food_stall(try_: &mut Option<(u16, u32, u32)>, fetch: Option<&Do>, held: impl Fn(u16) -> u32) -> bool {
+    let Some(Do::WithdrawN { obj, .. }) = fetch else { *try_ = None; return false };
+    let h = held(*obj);
+    let k = match *try_ { Some((o, hh, k)) if o == *obj && hh == h => k + 1, _ => 1 };
+    *try_ = Some((*obj, h, k));
+    k > 2
 }
 /// What a Talk does at the k-th consecutive wait while standing on a reach tile of an npc it still can't reach
 #[derive(Debug, PartialEq)]
@@ -624,7 +635,7 @@ impl Run {
         self.talk_waits = Some((key, k + 1)); k
     }
 }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, food_since: None, food_waived: false, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, food_try: None, food_since: None, food_waived: false, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -724,6 +735,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     auto::set_current(run.quest.id);
     // the food fetch is capped (`food_cap`): Ada Steel spent 45 min at the cows ("I can't reach that!"), ball 3, 2026-11-22
     let fetch = surv.as_ref().and_then(|n| survive::supply(w, n));
+    if food_stall(&mut run.food_try, fetch.as_ref(), |o| w.inv.count(o)) { run.food_waived = true; }
     let fetch = food_cap(&mut run.food_since, &mut run.food_waived, fetch.is_some(), std::time::Instant::now()).then_some(fetch).flatten();
     let d = match fetch { Some(s) => s, None => (run.quest.step)(stage, w) };
     // added for pen-exit: sheepherder ends inside its pen (a pocket webwalk can't leave: "no path", 184 tiles searched, Wyn
@@ -1989,6 +2001,17 @@ mod tests {
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Bank { .. }))), "bank unseen: look");
         w.bank_seen = true;
         assert!(!matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if v.iter().any(|a| matches!(a, Action::Bank { .. }))), "bank seen empty: no second withdraw");
+    }
+
+    #[test]
+    fn food_withdraw_gives_up_after_two_empty_plans() {
+        let d = Do::WithdrawN { obj: 2142, n: 14, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR };
+        let mut t = None;
+        assert!(!super::food_stall(&mut t, Some(&d), |_| 0));
+        assert!(!super::food_stall(&mut t, Some(&d), |_| 0));
+        assert!(super::food_stall(&mut t, Some(&d), |_| 0), "third plan, nothing gained");
+        let mut t = None;
+        for h in 0..6 { assert!(!super::food_stall(&mut t, Some(&d), |_| h), "progress resets"); }
     }
 
     #[test]
