@@ -1589,7 +1589,8 @@ fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> O
     sh.lock().unwrap().fleet.bar_keeper = Some(m.name.clone());
     let held = w.inv.count(bar);
     let banked = if w.bank_seen { w.bank.count(bar) } else { 1 };
-    if held >= demand.min(2) || (held > 0 && banked == 0) {
+    let want = owed.map_or(demand, |(_, n)| n).max(1); // (bar_load pays the whole shortfall: the keeper walked to the desk with 3 of 10 and never paid)
+    if held >= want || (held > 0 && banked == 0) {
         // empty: at the spot, the desk takes over (think: keeping → at_desk)
         let v = go(rt, w, BAR_SPOT, &[], 2);
         let st = if v.as_ref().is_some_and(|v| v.is_empty()) { "keeper at the desk" } else { "keeper on the way to the desk" };
