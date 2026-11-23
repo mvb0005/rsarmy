@@ -21,7 +21,7 @@ lengths, locations). The assumptions live in A (constants) and in the `# ASSUMED
 
 "Theoretical best" = the best method the level allows with unlimited supply and the best tool the level allows, even if it
 is supply-limited (bars, logs, bones, herbs). The bottleneck column names the limit. "Fleet" = the best method the fleet
-can run today (status run/can, tools = the bronze axe / bronze pickaxe the fleet buys, see FLEET below), marked
+can run today (status run/can; tools = the bronze axe every Woodcutter holds and the Diggers' measured pickaxe mix, FLEET_PICK_PERIOD), marked
 `run` (a job does it now), `can` (the toolkit could, needs a site/desk entry or supply), never `no` (blocked, not picked).
 """
 import argparse, collections, json, math, os, re, subprocess, sys
@@ -50,6 +50,7 @@ A = dict(
     SPELL_T=5.0,        # other spells, ticks per cast                                                                ASSUMED (2004 spell speed)
     ALCH_T=6.0,         # alchemy: p_delay(3) + p_delay(1) in alchemy.rs2 = 4 + 2                                    content
     BURY_T=2.0,         # ticks per bone buried (bury_bone.rs2 p_delay(0)=1, plus the click)                          ASSUMED
+    BONES_H=60,         # bones a fleet combatant drops per hour (a kill a minute: combat-model.py kill 30-60 s)       ASSUMED
     BREW_T=2.0,         # ticks per herblore mix (no delay in herblore.rs2: one click per mix)                       ASSUMED
     RC_CYCLE=8.2,       # ticks per 28-essence craft when trade-fed (MEASURED: docs/BODY.md / CURRICULUM crafter cycle)
     FIRE_T=4.0,         # ticks per tinderbox attempt (firemaking.rs2 %action_delay + 4)                              content
@@ -162,6 +163,11 @@ def build_woodcutting():
             f'success roll (1 log per {4/ max(chance(99,*ax["rune_axe"]),1e-9):.0f}t at 99)' if lvl >= 60 else ('tree respawn / one-log trees' if depl == 1 else 'success roll'),
             'content', fleet_rate=mk('bronze_axe'), note=fnote)
 
+# Fleet tools measured with `swarm.sh state` (inv + worn of online bots, 2026-11-22): Woodcutters 104/104 bronze axe;
+# Diggers 17 bronze, 2 steel, 12 mithril, 14 adamant pickaxe (1 none). Period = mining_rate + 1 (bronze 8, steel 6, mithril 5,
+# adamant 4): mean 5.9, so the fleet mining model uses 6. Woodcutting keeps the bronze axe.
+FLEET_PICK_PERIOD = 6
+
 def build_mining():
     picks = []
     for name, d in content().defs['obj'].items():
@@ -169,7 +175,7 @@ def build_mining():
         if 'mining_rate' in ps: picks.append((int(ps.get('levelrequire', 0)), int(ps['mining_rate']) + 1, name))
     picks.sort()
     def period(L, fleet):
-        if fleet: return 8                         # bronze pickaxe: the fleet buys only bronze (fleet.rs BRONZE_PICKAXE)
+        if fleet: return FLEET_PICK_PERIOD         # the Diggers' pickaxe mix measured live (see FLEET_PICK_PERIOD)
         return min(per for lv, per, _ in picks if lv <= L)       # the best pickaxe the level allows
     info = {
         'copper_rock_table': ('Copper', 'Lumbridge swamp / Rimmington / Varrock SE', 'run', 12, 5),
@@ -252,12 +258,12 @@ def build_thieving():
             p = chance(L, lo, hi)
             return TICKS_H * p * xp / (A['PP_T'] + (1 - p) * stun)
         add('thieving', f'Pickpocket {disp}', lvl, loc, 'food' if dmg > 1 else 'none', rate, fl,
-            f'success roll + {stun}t stun on a fail ({dmg} hp)', 'content',
+            (lambda L, lo=lo, hi=hi, dmg=dmg, stun=stun: f'success roll + {stun}t stun; FOOD: {TICKS_H/(A["PP_T"]+(1-chance(L,lo,hi))*stun)*(1-chance(L,lo,hi))*dmg:.0f} hp/h lost ({dmg} hp a fail; Lumbridge death-heal does not exist elsewhere)'), 'content',
             note=('fleet Thief job (men/women only)' if fl == 'run' else 'Thief job targets Lumbridge men; needs a site entry + food' if fl == 'can' else 'quest-gated'))
 
 # ---- cooking ----------------------------------------------------------------------------------------------------
 def build_cooking():
-    fleet_run = {'raw_shrimp', 'raw_shrimps'}
+    fleet_run = {'raw_shrimp', 'raw_anchovies'}    # what the Rimmington net Fishers catch: the only raw food any fleet job produces
     for r in dbrows('cooking_generic'):
         unc = one(r, 'uncooked') or ''
         if not unc.startswith('raw_') or unc in ('raw_oomlie', 'raw_lava_eel', 'raw_giant_carp'): continue
@@ -270,10 +276,10 @@ def build_cooking():
             t = A['COOK_T'] + A['BANK_RT'] / A['INV']
             return TICKS_H / t * p * xp
         nm = (one(r, 'cooked') or unc).replace('_', ' ')
-        fl = 'run' if unc in fleet_run else 'can'
+        fl = 'run' if unc in fleet_run else 'no'
         add('cooking', f'Cook {nm}', lvl, 'range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32)', 'raw food' , rate, fl,
             'raw-food supply (1 fisher feeds ~1/5 of a cook)', 'content+assumed', supply=lambda L: f'{TICKS_H/(A["COOK_T"]+0.3):.0f} raw/h',
-            note='fleet Cook job at Rimmington' if fl == 'run' else 'needs the raw fish delivered to a cook desk')
+            note='fleet Cook job at Rimmington' if fl == 'run' else 'no input: no fleet job produces this raw food')
 
 # ---- firemaking -------------------------------------------------------------------------------------------------
 def build_firemaking():
@@ -283,10 +289,10 @@ def build_firemaking():
         def rate(L, xp=xp):
             p = chance(L, 64, 512)
             return TICKS_H / (A['FIRE_T'] / p + A['BANK_RT'] / A['INV']) * xp
-        fl = 'run' if name == 'logs' else 'can'
+        fl = 'run' if name == 'logs' else ('can' if name in ('oak_logs', 'willow_logs') else 'no')    # inputs: normal/oak/willow logs only
         add('firemaking', f'Burn {name.replace("_", " ")} in a line', lvl, 'a long clear row beside a bank (Varrock east / Draynor / Seers)', 'tinderbox', rate, fl,
             'log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner)', 'content', supply=lambda L: '~1,300 logs/h',
-            note='quest trainer burns normal logs' if fl == 'run' else 'needs the logs delivered')
+            note='quest trainer burns normal logs' if fl == 'run' else 'needs the woodcutters\' logs delivered' if fl == 'can' else 'no input: nobody chops these logs')
 
 # ---- fletching --------------------------------------------------------------------------------------------------
 def build_fletching():
@@ -298,10 +304,10 @@ def build_fletching():
             nm, lv, ex = v.split(','); lvl = int(lv); xp = int(ex) / 10.0
             def rate(L, xp=xp):
                 return TICKS_H / (A['FLETCH_T'] + A['BANK_RT'] / A['INV']) * xp
-            fl = 'run' if log == 'logs' else 'can'
+            fl = 'run' if log == 'logs' else ('can' if log in ('oak logs', 'willow logs') else 'no')
             add('fletching', f'Cut {nm.replace("_", " ")} (u)', lvl, 'beside a bank / the Varrock knife desk', 'knife', rate, fl,
                 f'{log} supply (~1,500 cuts/h per fletcher)', 'content',
-                supply=lambda L: f'{TICKS_H/(A["FLETCH_T"]+0.3):.0f} logs/h', note='Cutler desk exists (knives, shafts)' if fl == 'run' else 'needs logs delivered')
+                supply=lambda L: f'{TICKS_H/(A["FLETCH_T"]+0.3):.0f} logs/h', note='Cutler desk exists (knives, shafts)' if fl == 'run' else 'needs the woodcutters\' logs' if fl == 'can' else 'no input: nobody chops these logs')
     for r in dbrows('fletching_table'):
         k = r['_row']
         if not k.startswith('stringing_'): continue
@@ -330,10 +336,10 @@ def build_crafting():
         colour = ''
         def rate(L, xp=xp):
             return TICKS_H / (A['LEATHER_T'] + A['BANK_RT'] / A['INV']) * xp
-        fl = 'run' if (not mem and lvl <= 18) else ('can' if not mem else 'no')
+        fl = 'run' if (not mem and lvl <= 18 and 'hard' not in lv_.lower()) else 'no'     # input = plain leather (quester tans cowhides); hard leather and dragon leather have no source
         add('crafting', f'Sew {colour+" " if colour else ""}{nm} ({n} {lv_.replace("_"," ").lower()})', lvl, 'beside a bank (needle + thread)', 'needle, thread, ' + lv_.replace('_', ' ').lower() + ('; members' if mem else ''), rate, fl,
             f'{lv_.lower()} supply ({n} per item; dragon hides need dragon kills + tanning)' if mem else 'cowhide + tanning supply', 'content',
-            supply=lambda L, n=n: f'{TICKS_H/(A["LEATHER_T"]+0.3)*n:.0f} leather/h', note='quester trains leather up to chaps' if fl == 'run' else ('hide supply' if fl == 'can' else 'no dragon hide source'))
+            supply=lambda L, n=n: f'{TICKS_H/(A["LEATHER_T"]+0.3)*n:.0f} leather/h', note='quester trains leather up to chaps' if fl == 'run' else 'no input: hard leather / dragon leather / levels above the quester\'s')
     for p in ('fire_orb', 'water_orb', 'air_orb', 'earth_orb'):
         s = struct_params('skill_crafting', p)
         if not s: continue
@@ -384,11 +390,11 @@ def build_runecraft():
         nm = (one(r, 'name') or '').strip(); lvl = int(one(r, 'level')); xp = float(one(r, 'experience')) / 10.0; mem = one(r, 'members') == '1'
         if nm == 'Death': continue         # enter_coord == altar_coord: not reachable in this content (Mourning's End is not in 274)
         rate = lambda L, xp=xp: TICKS_H / A['RC_CYCLE'] * A['INV'] * xp
-        fl = 'run' if nm == 'Body' else ('can' if not mem else 'no')
+        fl = 'run' if nm == 'Body' else 'no'      # essence is supplied, but talismans/altars are only built for body (RC army)
         add('runecraft', f'Craft {nm} runes (trade-fed crafter)', lvl, f'{nm} altar', f'{nm} talisman, Rune Mysteries' + ('; members' if mem else ''), rate, fl,
             f'essence supply: {TICKS_H/A["RC_CYCLE"]*A["INV"]:.0f} ess/h (~10 essence miners per crafter)', 'content+measured',
             supply=lambda L: f'{TICKS_H/A["RC_CYCLE"]*A["INV"]:.0f} essence/h',
-            note='RC army (Runelord crafts body)' if fl == 'run' else 'same pipeline, other altar + talisman' if fl == 'can' else 'altar access not built')
+            note='RC army (Runelord crafts body)' if fl == 'run' else 'no input: talisman supply / altar route not built')
 
 # ---- magic ------------------------------------------------------------------------------------------------------
 def build_magic():
@@ -435,9 +441,11 @@ def build_prayer():
         ps = {x.split(',')[0]: x.split(',')[1] for x in content().defs['obj'][k].get('param', []) if ',' in x}
         xp = int(ps['bone_exp']) / 10.0
         rate = lambda L, xp=xp: TICKS_H / (A['BURY_T'] + A['BANK_RT'] / A['INV']) * xp
-        add('prayer', f'Bury {disp}', 1, 'beside a bank', 'bones', rate, src[k][1],
+        fl = 'can' if k == 'bones' else 'no'      # the only bones a fleet kill drops are plain bones
+        fr = (lambda L, xp=xp: A['BONES_H'] * xp) if k == 'bones' else None
+        add('prayer', f'Bury {disp}', 1, 'beside a bank', 'bones', rate, fl,
             f'bone supply: {TICKS_H/(A["BURY_T"]+0.3):.0f}/h needed; a combatant drops ~60/h (kills)', 'content+assumed',
-            supply=lambda L: f'{TICKS_H/(A["BURY_T"]+0.3):.0f} bones/h', note=f'bones come from kills ({src[k][0]}); no bone-farming job')
+            supply=lambda L: f'{TICKS_H/(A["BURY_T"]+0.3):.0f} bones/h', fleet_rate=fr, note=f'bones come from kills ({src[k][0]}); fleet rate = {A["BONES_H"]:.0f} bones/h x xp' if k == 'bones' else 'no input: no job kills these')
 
 # ---- herblore ---------------------------------------------------------------------------------------------------
 HERB = [  # potion, level, xp (struct brew_potion, docs/guides/skills/herblore.md; real xp)   -- hand-copied from the generated guide
@@ -532,7 +540,7 @@ def row_for(skill, L):
     def pack(x):
         if not x: return None
         v, m = x
-        return dict(method=m.name, xph=round(v), loc=m.loc, req=m.req, bottleneck=m.bottleneck, src=m.src, supply=m.supply_text(L), fleet=m.fleet, note=m.note, lvl=m.lvl)
+        return dict(method=m.name, xph=round(v), loc=m.loc, req=m.req, bottleneck=(m.bottleneck(L) if callable(m.bottleneck) else m.bottleneck), src=m.src, supply=m.supply_text(L), fleet=m.fleet, note=m.note, lvl=m.lvl)
     return dict(skill=skill, level=L, best=pack(t), fleet=pack(f))
 
 def fmt_k(n): return f'{n/1000:.1f}k' if n >= 1000 else str(n)
@@ -582,7 +590,7 @@ def main():
         return
     if a.json:
         out = dict(assumptions=A, bands=bands, table=[row_for(s, L) for s in skills for L in bands],
-                   methods=[dict(skill=m.skill, name=m.name, lvl=m.lvl, loc=m.loc, req=m.req, fleet=m.fleet, bottleneck=m.bottleneck, src=m.src,
+                   methods=[dict(skill=m.skill, name=m.name, lvl=m.lvl, loc=m.loc, req=m.req, fleet=m.fleet, bottleneck=(m.bottleneck(99) if callable(m.bottleneck) else m.bottleneck), src=m.src,
                                  xph={str(L): round(m.xph(L)) for L in bands if m.lvl <= L},
                                  fleet_xph={str(L): round(m.xph(L, True)) for L in bands if m.lvl <= L}) for m in METHODS if m.skill in skills])
         print(json.dumps(out, indent=1)); return

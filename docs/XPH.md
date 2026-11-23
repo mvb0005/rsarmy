@@ -11,23 +11,28 @@ band, `--assumptions`, `--live` for theory vs the live fleet). Rev 274 has 19 sk
   random 0..255 (`PlayerOps.ts` STAT_RANDOM). `low`/`high` come from the dbrows/structs (woodcutting per axe, mining per rock, fishing per
   fish, thieving, cooking, firemaking `64,512`).
 - **Periods:** woodcutting one roll per 4 ticks (`woodcut.rs2`, `%action_delay = +3`, any axe), mining `pickaxe mining_rate + 1`
-  (bronze 8 ... rune 3), fishing one roll per 5 ticks, anvil 5 (p_delay 1+2), smelting 4, fletching cut/string 2, leather 2.
+  (bronze 8, steel 6, mithril 5, adamant 4, rune 3), fishing one roll per 5 ticks, anvil 5 (p_delay 1+2), smelting 4, fletching cut/string 2,
+  leather 2.
 - **Tools:** the content has no Woodcutting level gate on axes (the 2004 rule), so the theoretical axe is a rune axe at level 1.
-  Pickaxes are gated (steel 6, mithril 21, adamant 31, rune 41). The fleet buys and carries bronze only (`fleet.rs` `AXE` = 1351,
-  `BRONZE_PICKAXE`; Bob stocks nothing better), so the fleet column uses a bronze axe and bronze pickaxe.
-- **Respawn:** trees: normal trees fall after every log (120-200 t respawn), the rest deplete 1 in 8; rocks deplete on every ore.
+  Pickaxes are gated (steel 6, mithril 21, adamant 31, rune 41). **Fleet tools, measured with `swarm.sh state` (inv + worn, 2026-11-22):**
+  all 104 Woodcutters hold a bronze axe; the 46 Diggers hold 17 bronze, 2 steel, 12 mithril, 14 adamant pickaxes (mean period 5.9, modelled as 6).
+  The fleet column uses exactly those.
+- **Respawn:** normal trees fall after every log (120-200 t respawn), other trees deplete 1 in 8; rocks deplete on every ore.
   A node-limited cap (`nodes` in reach, hand-set 2-8) applies: runite 2400 t, adamantite 800 t, mithril 400 t, coal 100 t, iron 20 t.
-- **Supply-limited methods** (cooking, firemaking, fletching, smithing, crafting, prayer, herblore, magic, runecraft) are rated at
-  the action rate with unlimited supply, so their numbers are ceilings. The `bottleneck` column and `--methods` give the supply
-  per hour (e.g. an anvil smith eats ~5,400 bars/h at plates, a burner ~1,300 logs/h). One woodcutter makes 600-800 logs/h.
-- **`src`** in `--json` says `content`, `model`, `assumed`, or `measured` for each method; hand-entered constants are below.
+- **Supply-limited methods** (cooking, firemaking, fletching, smithing, crafting, prayer, herblore, magic, runecraft) are rated at the
+  action rate with unlimited supply, so their theoretical numbers are ceilings. The `bottleneck` column and `--methods` give the supply
+  per hour (an anvil smith eats ~5,400 bars/h at plates, a burner ~1,300 logs/h, one woodcutter makes 600-800 logs/h).
+- **`src`** in `--json` says `content`, `model`, `assumed`, or `measured` for each method; hand-entered constants are listed below.
 
-Fleet column: the best method with status `run` (a fleet job does it today) or `can` (our toolkit could: gather + webwalk + desks, but it
-needs a site/desk entry or a supply). Methods marked `no` are never picked: Herblore (no herb source; `quest/train.rs`: "no Herblore
-method"), Magic (no rune source except body runes), Ranged (no ammo pipeline), gem cutting (no uncut gem source), dragonhide,
-bowstringing (no flax/bowstrings), and rare runes/altars that the RC army doesn't reach. Prayer is `can`, but bone-limited: a combat
-bot drops ~60 bones/h, so the real rate is hundreds of xp/h, not the 189k ceiling. "Monkey bars" and the other one-player obstacles
-(Agility shortcuts) aren't modelled: the only agility methods are the three courses (many bots can run a course at once).
+**Fleet column rule.** `run` = a fleet job does it today; `can` = a gather method that only needs a site entry (and shop inputs such
+as bait/feathers from Gerrant), or a supply method whose input a `run` job already makes; `no` = never picked. A supply-limited
+method is fleet-feasible only if its input comes from a `run` job today. Today's inputs: shrimps and anchovies (Rimmington nets),
+normal/oak/willow logs, bronze/iron/steel/mithril bars, plain leather, essence (body runes only), and plain bones from fleet kills.
+So Cooking is shrimp/anchovy only, Firemaking and Fletching stop at willow logs, plates only up to mithril, Crafting is plain leather
+(gem cutting, hard and dragon leather, battlestaves have no source), Runecraft is body only, Prayer buries plain bones at the
+kill rate (60 bones/h x 4.5 = 270 xp/h, not the 189k dragon-bone ceiling), and Herblore, Magic and Ranged are blocked outright
+(no herb source, no rune source, no ammo pipeline). One-player obstacles (monkey bars, other Agility shortcuts) are not modelled;
+the agility methods are the three courses, which many bots can run at once.
 
 ## The best method at levels 40 / 50 / 60 (theoretical), and the fleet-feasible best at 50
 | skill | at 40 | at 50 | at 60 | fleet-feasible at 50 |
@@ -37,53 +42,57 @@ bot drops ~60 bones/h, so the real rate is hundreds of xp/h, not the 189k ceilin
 | defence | Melee defensive 17.3k | Melee defensive 19.2k | Melee defensive 23.0k | Melee defensive [run] 16.3k |
 | hitpoints | Melee (hp is 1.33/dmg always) 5.8k | Melee (hp is 1.33/dmg always) 6.4k | Melee (hp is 1.33/dmg always) 7.7k | Melee (hp is 1.33/dmg always) [run] 5.4k |
 | ranged | Shortbow + best arrows 15.4k | Shortbow + best arrows 19.2k | Shortbow + best arrows 23.0k | none (blocked) |
-| prayer | Bury Dragon bones 189.0k | Bury Dragon bones 189.0k | Bury Dragon bones 189.0k | Bury Dragon bones [can] 189.0k |
+| prayer | Bury Dragon bones 189.0k | Bury Dragon bones 189.0k | Bury Dragon bones 189.0k | Bury Bones [can] 270 |
 | magic | Teleport loop Falador/Lumbridge 53.4k | Superheat item 106.0k | Superheat item 106.0k | none (blocked) |
-| cooking | Cook lobster 132.7k | Cook swordfish 170.8k | Cook swordfish 197.7k | Cook swordfish [can] 170.8k |
+| cooking | Cook lobster 132.7k | Cook swordfish 170.8k | Cook swordfish 197.7k | Cook shrimp [run] 54.8k |
 | woodcutting | Oak 39.5k | Oak 43.6k | Oak 47.2k | Oak [run] 14.0k |
-| fletching | Cut unstrung willow longbow 108.9k | Cut unstrung maple shortbow 131.2k | Cut unstrung maple longbow 153.0k | Cut unstrung maple shortbow [can] 131.2k |
+| fletching | Cut unstrung willow longbow 108.9k | Cut unstrung maple shortbow 131.2k | Cut unstrung maple longbow 153.0k | Cut unstrung willow longbow [can] 108.9k |
 | fishing | Fly: salmon/trout 32.4k | Fly: salmon/trout 37.2k | Fly: salmon/trout 40.9k | Fly: salmon/trout [can] 37.2k |
-| firemaking | Burn willow logs 119.5k | Burn maple logs 189.0k | Burn yew logs 283.5k | Burn maple logs [can] 189.0k |
-| crafting | Cut ruby 155.2k | Cut diamond 196.3k | Sew green Dragonhide Chaps (2 dragon leather) 325.5k | Sew Hard Leather Body (1 hard leather) [can] 91.9k |
+| firemaking | Burn willow logs 119.5k | Burn maple logs 189.0k | Burn yew logs 283.5k | Burn willow logs [can] 126.0k |
+| crafting | Cut ruby 155.2k | Cut diamond 196.3k | Sew green Dragonhide Chaps (2 dragon leather) 325.5k | Sew Leather Chaps (1 leather) [run] 70.9k |
 | smithing | Anvil: steel warhammer (3 steel bars) 114.6k | Anvil: steel platebody (5 steel bars) 170.5k | Anvil: steel platebody (5 steel bars) 170.5k | Anvil: steel platebody (5 steel bars) [can] 170.5k |
-| mining | Iron 24.1k | Iron 30.3k | Iron 31.9k | Iron [run] 16.6k |
+| mining | Iron 24.1k | Iron 30.3k | Iron 31.9k | Iron [run] 20.3k |
 | herblore | Brew Prayer potion 114.8k | Brew Fishing potion 147.7k | Brew Weapon poison 180.5k | none (blocked) |
 | agility | Barbarian Outpost course 12.4k | Barbarian Outpost course 12.4k | Wilderness course 32.0k | Barbarian Outpost course [can] 12.4k |
 | thieving | Pickpocket Guard 22.8k | Pickpocket Fremennik citizen 38.4k | Pickpocket Knight of Ardougne 66.5k | Pickpocket Fremennik citizen [can] 38.4k |
 | runecraft | Craft Chaos runes 174.1k | Craft Nature runes 184.4k | Craft Law runes 194.6k | Craft Body runes [run] 153.7k |
 
-Reading it: mid-level winners are what the content makes them. Oak beats willow, maple and yew up to level 70 because the success
-numbers fall faster than xp rises (yew with a rune axe lands one log per ~23 t at 99; see `--methods woodcutting`); fly fishing (salmon + trout, ~5 t roll) beats
-lobster and shark by 2x; iron beats coal and mithril because the faster rocks respawn; thieving is by far the fastest non-supply skill
-(Knight of Ardougne 66k/h at 60, 193k/h at 99); Wilderness agility lap xp (498.9 bonus) is 2.6x the Barbarian course.
+Reading it: the winners are what the content makes them. Oak beats willow, maple and yew up to level 70 because the success
+numbers fall faster than xp rises (yew with a rune axe lands one log per ~23 t at 99; see `--methods woodcutting`); fly fishing
+(salmon + trout) beats lobster and shark by ~1.5-2x; iron beats coal and mithril because the faster rocks respawn; thieving is the
+fastest non-supply skill (Knight of Ardougne 66k/h at 60, 193k/h at 99, but it costs 1,300 hp/h of food); the Wilderness agility lap
+(498.9 xp bonus) is 2.6x the Barbarian course.
 
 ## Biggest gaps between theory and the live fleet (2026-11-22, `xph.py` 60-90 s windows, mean per bot)
-Levels are the median skill level at the site from `swarm.sh state`: the fleet is mostly past level 65 in its job's skill,
-so the question is the *method*, not the level.
+Levels are the median skill level at the site from `swarm.sh state`: the fleet is mostly past level 65 in its job's skill, so
+the question is the *method*, not the level.
 
-| rank | job and site | live xp/h | model: same method, bronze tool | best method at that level (theory) | gap vs best |
+| rank | job and site | live xp/h | model: same method, fleet tools | best method at that level (theory) | gap vs best |
 |---|---|---|---|---|---|
-| 1 | Thief, Lumbridge men (Thieving 67, 56 bots) | 10.4k | 13.2k | Knight of Ardougne 79k (Guard 44k, Paladin 67k) | 7.6x |
-| 2 | Digger, iron/coal/mithril (Mining 65-70, 45 bots) | iron 6.2-6.5k (arena/zoo), 2.8-3.5k (Rimmington), coal 2.2-3.0k, mithril 0.6-0.9k | iron 18.3k, coal 9.7k | iron 32k with a rune pickaxe (adamant 2k, runite far less: node-limited) | 5x iron, 11x coal |
+| 1 | Thief, Lumbridge men (Thieving 67, 56 bots) | 10.4k | 13.2k | Knight of Ardougne 79k (Paladin 67k, Guard 44k) | 7.6x |
+| 2 | Digger, iron/coal/mithril (Mining 65-70, 45 bots) | iron 6.2-6.5k (arena/zoo), 2.8-3.5k (Rimmington); coal 2.2-3.0k; mithril 0.6-0.9k | iron 22.1k, coal 12.5k, mithril 4.3k | iron 32k with a rune pickaxe; mithril is node-limited (4.5k) | iron 5x, coal 7x |
 | 3 | Woodcutter, normal/oak/willow trees (WC 70, 104 bots) | 5.3-6.6k normal, 9.6-10.5k oak, 10.5-12k willow | 7.2k, 16.6k, 15.0k | willow 50k, oak 47k (rune axe) | 4-8x |
 | 4 | Fisher, Rimmington net (Fishing 71, 90 bots) | 8.9-11.4k | 22.2k | fly salmon/trout 45k, swordfish 31k, lobster 28k | 4x |
-| 5 | Agility (a quest trainer, Gnome course only) | ~10k (86.5 xp a lap, unmeasured) | 10.4k | Wilderness course 32k | 3x |
+| 5 | Agility (the quest trainer, Gnome course only) | not measured; ~5k if one lap a minute (`CURRICULUM.md`) | 10.4k at 50 t a lap | Wilderness course 32k | 3x on the model, 6x on the minute-a-lap estimate |
 
 Where the gap comes from, in order of size:
-1. **Method choice**: bots at level 65-70 keep working the level-1 resource (men at 8 xp, normal trees at 25, net shrimps at 10).
-   Thieving, fishing and woodcutting all have 3-8x better methods the same bots already qualify for.
-2. **Tools**: a bronze axe is ~0.3x the rune axe (oak 16.6k vs 47k at WC 70), a bronze pickaxe 8 t vs rune 3 t (iron 18k vs 32k).
-   Bob sells bronze; steel/mithril/adamant/rune axes and picks need the Smiths (smithing is 63-66 for the Smith job) or shops
-   (`docs/CURRICULUM.md`). A tool tier upgrade needs no new site and lifts every gather bot at once.
-3. **Live below model by ~1.5-3x** even on the same method: walking, banking, spot/rock sharing (12 Diggers on iron_zoo), poison/food
-   trips, level-up boxes. `docs/TOOLKIT.md` already notes oak: ~23k xp/h counted at the tree, ~11k measured per bot.
-4. **No job at all** (zero today): Herblore (115k at 40 theoretical), Magic (106k superheat/high alch), Prayer (189k ceiling,
-   bone-limited), Ranged, gem cutting, Fletching above normal logs, Firemaking beyond quest training, Cooking beyond shrimps.
-   The RC army (body runes, ~150k/h, 153k modelled) sits at its ceiling; law runes would add 27% (195k) but the altar/talisman
-   pipeline is not built.
+1. **Method choice.** Bots at level 65-70 keep working the level-1 resource (men at 8 xp, normal trees at 25, net shrimps at 10).
+   Thieving, fishing and woodcutting all have 3-8x better methods the same bots already qualify for. Thieving's price is food:
+   a Knight of Ardougne pickpocket loses ~1,300 hp/h to stuns (3 hp per fail), and "death is the heal" only works because
+   Lumbridge is the respawn point.
+2. **Woodcutting tools, not mining tools.** Every Woodcutter holds a bronze axe (measured), and a bronze axe is ~0.35x a rune axe
+   (oak 16.6k vs 47k at WC 70). The Diggers already carry a mix (a third adamant); with their measured mix the model for iron is
+   22k, so mining's remaining gap is the method (rune pick 3 t vs mix 5.9 t, and the 11x coal gap) plus overhead (point 3). A
+   steel/mithril/adamant axe tier needs no new site and lifts every Woodcutter at once.
+3. **Live is 1.5-3.5x below the model** even on the same method (Diggers on iron: 6.4k live vs 22k modelled; Woodcutters on oak
+   10k vs 16.6k): walking, banking, 12 Diggers on one rock set, poison and food trips, level-up boxes. `docs/TOOLKIT.md` noted the same
+   for oak (~23k counted at the tree, ~11k measured per bot).
+4. **No job at all** (zero today): Herblore (115k at 40 theoretical), Magic (106k superheat / alch ceilings), Ranged, Prayer beyond ~270 xp/h,
+   gem cutting, Fletching/Firemaking above willow, Cooking beyond shrimps. The RC army (body runes, 153k modelled) sits at its ceiling.
+   Law runes would add 27% (195k) but the talisman/altar pipeline is not built.
 
-Not a gap: Smithing (Smith job runs bars and small items; plates are bar-supply-limited), Runecraft, and melee (the model gives
-17k at 40 and the duel arena delivers 80-90% of it; measured ~3.3k/bot at combat 5-12 matches `docs/COMBAT.md`).
+Not a gap: Smithing (Smith job runs bars and small items; plates are bar-supply-limited) and melee (the model gives 17k at 40, the
+duel arena delivers 80-90% of it, and the measured ~3.3k/bot at combat 5-12 matches `docs/COMBAT.md`).
 
 ## Hand-entered constants (`A` in the tool; `--assumptions` prints them)
 - `RETARGET` = 2.0
@@ -102,6 +111,7 @@ Not a gap: Smithing (Smith job runs bars and small items; plates are bar-supply-
 - `SPELL_T` = 5.0
 - `ALCH_T` = 6.0
 - `BURY_T` = 2.0
+- `BONES_H` = 60
 - `BREW_T` = 2.0
 - `RC_CYCLE` = 8.2
 - `FIRE_T` = 4.0
@@ -111,10 +121,9 @@ Not a gap: Smithing (Smith job runs bars and small items; plates are bar-supply-
 
 Not modelled: stalls (Thieving: silk 24 xp per 16 t respawn, far below pickpockets), the Brimhaven Agility Arena
 (`minigames/game_agilityarena`), Agility shortcuts and monkey bars (one player at a time), jewellery, pottery, spinning, glass,
-the Mage Arena (Charge, 180 xp but one cast per 6 min in the original), orb charging, bones to bananas, special-quest-only xp
-(lamps, lumps), combat style splits beyond "4 xp/dmg + 1.33 hp", the monster-HP pool and food cost, and the drop/loot value of any
-method. Locations are hand-entered (where in 2004 the resource sits); levels, xp, delays and chances are from content. Verify a
-chosen method's location with `bots/tools/find-map.py` before adding a site.
+the Mage Arena Charge spell, orb charging, bones to bananas, quest-only xp (lamps, lumps), combat style splits beyond "4 xp/dmg + 1.33 hp",
+the monster HP pool and food cost, and the loot value of any method. Locations are hand-entered (where in 2004 the resource sits);
+levels, xp, delays and chances are from content. Verify a chosen method's location (`bots/tools/find-map.py`) before adding a site.
 
 ## The tables
 Per band; `xp/h` is real xp per hour at that exact level (a method that needs level 30 appears from band 30). Fleet column:
@@ -198,17 +207,17 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 ## Prayer
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
 |---|---|---|---|---|---|---|---|
-| 1 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 10 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 20 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 30 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 40 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 50 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 60 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 70 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 80 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 90 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
-| 99 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Dragon bones [can] | 189.0k |
+| 1 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 10 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 20 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 30 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 40 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 50 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 60 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 70 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 80 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 90 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
+| 99 | Bury Dragon bones | 189.0k | beside a bank | bones | bone supply: 2609/h needed; a combatant drops ~60/h (kills) | Bury Bones [can] | 270 |
 
 ## Magic
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
@@ -228,17 +237,17 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 ## Cooking
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
 |---|---|---|---|---|---|---|---|
-| 1 | Cook sardine | 34.0k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook sardine [can] | 34.0k |
-| 10 | Cook mackerel | 56.1k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook mackerel [can] | 56.1k |
-| 20 | Cook cod | 82.4k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook cod [can] | 82.4k |
-| 30 | Cook tuna | 107.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook tuna [can] | 107.7k |
-| 40 | Cook lobster | 132.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook lobster [can] | 132.7k |
-| 50 | Cook swordfish | 170.8k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook swordfish [can] | 170.8k |
-| 60 | Cook swordfish | 197.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook swordfish [can] | 197.7k |
-| 70 | Cook swordfish | 226.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook swordfish [can] | 226.7k |
-| 80 | Cook shark | 281.6k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shark [can] | 281.6k |
-| 90 | Cook shark | 316.1k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shark [can] | 316.1k |
-| 99 | Cook shark | 349.0k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shark [can] | 349.0k |
+| 1 | Cook sardine | 34.0k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 27.6k |
+| 10 | Cook mackerel | 56.1k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 35.1k |
+| 20 | Cook cod | 82.4k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 43.4k |
+| 30 | Cook tuna | 107.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 51.8k |
+| 40 | Cook lobster | 132.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
+| 50 | Cook swordfish | 170.8k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
+| 60 | Cook swordfish | 197.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
+| 70 | Cook swordfish | 226.7k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
+| 80 | Cook shark | 281.6k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
+| 90 | Cook shark | 316.1k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
+| 99 | Cook shark | 349.0k | range: Lumbridge castle / Rimmington / Al Kharid; Cooking Guild (32) | raw food | raw-food supply (1 fisher feeds ~1/5 of a cook) | Cook shrimp [run] | 54.8k |
 
 ## Woodcutting
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
@@ -263,12 +272,12 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 | 20 | Cut unstrung oak shortbow (u) | 43.3k | beside a bank / the Varrock knife desk | knife | oak logs supply (~1,500 cuts/h per fletcher) | Cut unstrung oak shortbow (u) [can] | 43.3k |
 | 30 | Cut unstrung oak longbow (u) | 65.6k | beside a bank / the Varrock knife desk | knife | oak logs supply (~1,500 cuts/h per fletcher) | Cut unstrung oak longbow (u) [can] | 65.6k |
 | 40 | Cut unstrung willow longbow (u) | 108.9k | beside a bank / the Varrock knife desk | knife | willow logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
-| 50 | Cut unstrung maple shortbow (u) | 131.2k | beside a bank / the Varrock knife desk | knife | maple logs supply (~1,500 cuts/h per fletcher) | Cut unstrung maple shortbow (u) [can] | 131.2k |
-| 60 | Cut unstrung maple longbow (u) | 153.0k | beside a bank / the Varrock knife desk | knife | maple logs supply (~1,500 cuts/h per fletcher) | Cut unstrung maple longbow (u) [can] | 153.0k |
-| 70 | Cut unstrung yew longbow (u) | 196.9k | beside a bank / the Varrock knife desk | knife | yew logs supply (~1,500 cuts/h per fletcher) | Cut unstrung yew longbow (u) [can] | 196.9k |
-| 80 | Cut unstrung magic shortbow (u) | 218.7k | beside a bank / the Varrock knife desk | knife | magic logs supply (~1,500 cuts/h per fletcher) | Cut unstrung magic shortbow (u) [can] | 218.7k |
-| 90 | Cut unstrung magic longbow (u) | 240.2k | beside a bank / the Varrock knife desk | knife | magic logs supply (~1,500 cuts/h per fletcher) | Cut unstrung magic longbow (u) [can] | 240.2k |
-| 99 | Cut unstrung magic longbow (u) | 240.2k | beside a bank / the Varrock knife desk | knife | magic logs supply (~1,500 cuts/h per fletcher) | Cut unstrung magic longbow (u) [can] | 240.2k |
+| 50 | Cut unstrung maple shortbow (u) | 131.2k | beside a bank / the Varrock knife desk | knife | maple logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
+| 60 | Cut unstrung maple longbow (u) | 153.0k | beside a bank / the Varrock knife desk | knife | maple logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
+| 70 | Cut unstrung yew longbow (u) | 196.9k | beside a bank / the Varrock knife desk | knife | yew logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
+| 80 | Cut unstrung magic shortbow (u) | 218.7k | beside a bank / the Varrock knife desk | knife | magic logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
+| 90 | Cut unstrung magic longbow (u) | 240.2k | beside a bank / the Varrock knife desk | knife | magic logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
+| 99 | Cut unstrung magic longbow (u) | 240.2k | beside a bank / the Varrock knife desk | knife | magic logs supply (~1,500 cuts/h per fletcher) | Cut unstrung willow longbow (u) [can] | 108.9k |
 
 ## Fishing
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
@@ -293,12 +302,12 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 | 20 | Burn oak logs in a line | 50.9k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn oak logs in a line [can] | 50.9k |
 | 30 | Burn willow logs in a line | 98.5k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 98.5k |
 | 40 | Burn willow logs in a line | 119.5k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 119.5k |
-| 50 | Burn maple logs in a line | 189.0k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn maple logs in a line [can] | 189.0k |
-| 60 | Burn yew logs in a line | 283.5k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn yew logs in a line [can] | 283.5k |
-| 70 | Burn yew logs in a line | 283.5k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn yew logs in a line [can] | 283.5k |
-| 80 | Burn magic logs in a line | 425.3k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn magic logs in a line [can] | 425.3k |
-| 90 | Burn magic logs in a line | 425.3k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn magic logs in a line [can] | 425.3k |
-| 99 | Burn magic logs in a line | 425.3k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn magic logs in a line [can] | 425.3k |
+| 50 | Burn maple logs in a line | 189.0k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 126.0k |
+| 60 | Burn yew logs in a line | 283.5k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 126.0k |
+| 70 | Burn yew logs in a line | 283.5k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 126.0k |
+| 80 | Burn magic logs in a line | 425.3k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 126.0k |
+| 90 | Burn magic logs in a line | 425.3k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 126.0k |
+| 99 | Burn magic logs in a line | 425.3k | a long clear row beside a bank (Varrock east / Draynor / Seers) | tinderbox | log supply (a woodcutter ~600 logs/h feeds <1/2 of a burner) | Burn willow logs in a line [can] | 126.0k |
 
 ## Crafting
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
@@ -306,14 +315,14 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 | 1 | Sew Leather Gloves (1 leather) | 36.2k | beside a bank (needle + thread) | needle, thread, leather | cowhide + tanning supply | Sew Leather Gloves (1 leather) [run] | 36.2k |
 | 10 | Sew Leather Cowl (1 leather) | 48.6k | beside a bank (needle + thread) | needle, thread, leather | cowhide + tanning supply | Sew Leather Cowl (1 leather) [run] | 48.6k |
 | 20 | Cut sapphire | 91.3k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Leather Chaps (1 leather) [run] | 70.9k |
-| 30 | Cut emerald | 123.3k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 40 | Cut ruby | 155.2k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 50 | Cut diamond | 196.3k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 60 | Sew green Dragonhide Chaps (2 dragon leather) | 325.5k | beside a bank (needle + thread) | needle, thread, dragon leather; members | dragon_leather supply (2 per item; dragon hides need dragon kills + tanning) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 70 | Sew green Dragonhide Body (3 dragon leather) | 488.2k | beside a bank (needle + thread) | needle, thread, dragon leather; members | dragon_leather supply (3 per item; dragon hides need dragon kills + tanning) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 80 | Sew red Dragonhide Body (3 dragon leather red) | 614.2k | beside a bank (needle + thread) | needle, thread, dragon leather red; members | dragon_leather_red supply (3 per item; dragon hides need dragon kills + tanning) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 90 | Sew black Dragonhide Body (3 dragon leather black) | 677.2k | beside a bank (needle + thread) | needle, thread, dragon leather black; members | dragon_leather_black supply (3 per item; dragon hides need dragon kills + tanning) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
-| 99 | Sew black Dragonhide Body (3 dragon leather black) | 677.2k | beside a bank (needle + thread) | needle, thread, dragon leather black; members | dragon_leather_black supply (3 per item; dragon hides need dragon kills + tanning) | Sew Hard Leather Body (1 hard leather) [can] | 91.9k |
+| 30 | Cut emerald | 123.3k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 40 | Cut ruby | 155.2k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 50 | Cut diamond | 196.3k | beside a bank | chisel + uncut gems | uncut-gem supply (gem rocks 28,70 roll; no gem source in the fleet) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 60 | Sew green Dragonhide Chaps (2 dragon leather) | 325.5k | beside a bank (needle + thread) | needle, thread, dragon leather; members | dragon_leather supply (2 per item; dragon hides need dragon kills + tanning) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 70 | Sew green Dragonhide Body (3 dragon leather) | 488.2k | beside a bank (needle + thread) | needle, thread, dragon leather; members | dragon_leather supply (3 per item; dragon hides need dragon kills + tanning) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 80 | Sew red Dragonhide Body (3 dragon leather red) | 614.2k | beside a bank (needle + thread) | needle, thread, dragon leather red; members | dragon_leather_red supply (3 per item; dragon hides need dragon kills + tanning) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 90 | Sew black Dragonhide Body (3 dragon leather black) | 677.2k | beside a bank (needle + thread) | needle, thread, dragon leather black; members | dragon_leather_black supply (3 per item; dragon hides need dragon kills + tanning) | Sew Leather Chaps (1 leather) [run] | 70.9k |
+| 99 | Sew black Dragonhide Body (3 dragon leather black) | 677.2k | beside a bank (needle + thread) | needle, thread, dragon leather black; members | dragon_leather_black supply (3 per item; dragon hides need dragon kills + tanning) | Sew Leather Chaps (1 leather) [run] | 70.9k |
 
 ## Smithing
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
@@ -333,17 +342,17 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 ## Mining
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
 |---|---|---|---|---|---|---|---|
-| 1 | Copper (power-mine, drop) | 6.0k | Lumbridge swamp / Rimmington / Varrock SE | pickaxe | success roll + rock respawn | Copper (power-mine, drop) [run] | 5.4k |
-| 10 | Copper (power-mine, drop) | 7.8k | Lumbridge swamp / Rimmington / Varrock SE | pickaxe | success roll + rock respawn | Copper (power-mine, drop) [run] | 6.2k |
-| 20 | Iron (power-mine, drop) | 14.9k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 11.9k |
-| 30 | Iron (power-mine, drop) | 19.1k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 13.6k |
-| 40 | Iron (power-mine, drop) | 24.1k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 15.1k |
-| 50 | Iron (power-mine, drop) | 30.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 16.6k |
-| 60 | Iron (power-mine, drop) | 31.9k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 17.9k |
-| 70 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 18.3k |
-| 80 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 18.3k |
-| 90 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 18.3k |
-| 99 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 18.3k |
+| 1 | Copper (power-mine, drop) | 6.0k | Lumbridge swamp / Rimmington / Varrock SE | pickaxe | success roll + rock respawn | Copper (power-mine, drop) [run] | 6.8k |
+| 10 | Copper (power-mine, drop) | 7.8k | Lumbridge swamp / Rimmington / Varrock SE | pickaxe | success roll + rock respawn | Copper (power-mine, drop) [run] | 7.8k |
+| 20 | Iron (power-mine, drop) | 14.9k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 14.9k |
+| 30 | Iron (power-mine, drop) | 19.1k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 16.8k |
+| 40 | Iron (power-mine, drop) | 24.1k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 18.6k |
+| 50 | Iron (power-mine, drop) | 30.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 20.3k |
+| 60 | Iron (power-mine, drop) | 31.9k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 21.7k |
+| 70 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 22.1k |
+| 80 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 22.1k |
+| 90 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 22.1k |
+| 99 | Iron (power-mine, drop) | 32.3k | Rimmington / Al Kharid / Mining Guild (60) / Varrock SE | pickaxe | success roll + rock respawn | Iron (power-mine, drop) [run] | 22.1k |
 
 ## Herblore
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
@@ -378,23 +387,23 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 ## Thieving
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
 |---|---|---|---|---|---|---|---|
-| 1 | Pickpocket Man/Woman | 7.8k | Lumbridge / Varrock / Draynor | none | success roll + 8t stun on a fail (1 hp) | Pickpocket Man/Woman [run] | 7.8k |
-| 10 | Pickpocket Farmer | 10.7k | Draynor / Lumbridge farms | none | success roll + 8t stun on a fail (1 hp) | Pickpocket Farmer [can] | 10.7k |
-| 20 | Pickpocket Farmer | 11.9k | Draynor / Lumbridge farms | none | success roll + 8t stun on a fail (1 hp) | Pickpocket Farmer [can] | 11.9k |
-| 30 | Pickpocket Al-Kharid warrior | 15.6k | Al Kharid | food | success roll + 8t stun on a fail (2 hp) | Pickpocket Al-Kharid warrior [can] | 15.6k |
-| 40 | Pickpocket Guard | 22.8k | Falador / Varrock / Ardougne | food | success roll + 8t stun on a fail (2 hp) | Pickpocket Guard [can] | 22.8k |
-| 50 | Pickpocket Fremennik citizen | 38.4k | Rellekka (Viking market) | food | success roll + 8t stun on a fail (2 hp) | Pickpocket Fremennik citizen [can] | 38.4k |
-| 60 | Pickpocket Knight of Ardougne | 66.5k | East Ardougne (Plague City for entry) | food | success roll + 8t stun on a fail (3 hp) | Pickpocket Knight of Ardougne [can] | 66.5k |
-| 70 | Pickpocket Knight of Ardougne | 84.5k | East Ardougne (Plague City for entry) | food | success roll + 8t stun on a fail (3 hp) | Pickpocket Knight of Ardougne [can] | 84.5k |
-| 80 | Pickpocket Knight of Ardougne | 109.7k | East Ardougne (Plague City for entry) | food | success roll + 8t stun on a fail (3 hp) | Pickpocket Knight of Ardougne [can] | 109.7k |
-| 90 | Pickpocket Knight of Ardougne | 143.2k | East Ardougne (Plague City for entry) | food | success roll + 8t stun on a fail (3 hp) | Pickpocket Knight of Ardougne [can] | 143.2k |
-| 99 | Pickpocket Knight of Ardougne | 192.9k | East Ardougne (Plague City for entry) | food | success roll + 8t stun on a fail (3 hp) | Pickpocket Knight of Ardougne [can] | 192.9k |
+| 1 | Pickpocket Man/Woman | 7.8k | Lumbridge / Varrock / Draynor | none | success roll + 8t stun; FOOD: 405 hp/h lost (1 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Man/Woman [run] | 7.8k |
+| 10 | Pickpocket Farmer | 10.7k | Draynor / Lumbridge farms | none | success roll + 8t stun; FOOD: 452 hp/h lost (1 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Farmer [can] | 10.7k |
+| 20 | Pickpocket Farmer | 11.9k | Draynor / Lumbridge farms | none | success roll + 8t stun; FOOD: 436 hp/h lost (1 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Farmer [can] | 11.9k |
+| 30 | Pickpocket Al-Kharid warrior | 15.6k | Al Kharid | food | success roll + 8t stun; FOOD: 961 hp/h lost (2 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Al-Kharid warrior [can] | 15.6k |
+| 40 | Pickpocket Guard | 22.8k | Falador / Varrock / Ardougne | food | success roll + 8t stun; FOOD: 1005 hp/h lost (2 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Guard [can] | 22.8k |
+| 50 | Pickpocket Fremennik citizen | 38.4k | Rellekka (Viking market) | food | success roll + 8t stun; FOOD: 964 hp/h lost (2 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Fremennik citizen [can] | 38.4k |
+| 60 | Pickpocket Knight of Ardougne | 66.5k | East Ardougne (Plague City for entry) | food | success roll + 8t stun; FOOD: 1327 hp/h lost (3 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Knight of Ardougne [can] | 66.5k |
+| 70 | Pickpocket Knight of Ardougne | 84.5k | East Ardougne (Plague City for entry) | food | success roll + 8t stun; FOOD: 1199 hp/h lost (3 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Knight of Ardougne [can] | 84.5k |
+| 80 | Pickpocket Knight of Ardougne | 109.7k | East Ardougne (Plague City for entry) | food | success roll + 8t stun; FOOD: 1019 hp/h lost (3 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Knight of Ardougne [can] | 109.7k |
+| 90 | Pickpocket Knight of Ardougne | 143.2k | East Ardougne (Plague City for entry) | food | success roll + 8t stun; FOOD: 781 hp/h lost (3 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Knight of Ardougne [can] | 143.2k |
+| 99 | Pickpocket Knight of Ardougne | 192.9k | East Ardougne (Plague City for entry) | food | success roll + 8t stun; FOOD: 427 hp/h lost (3 hp a fail; Lumbridge death-heal does not exist elsewhere) | Pickpocket Knight of Ardougne [can] | 192.9k |
 
 ## Runecraft
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
 |---|---|---|---|---|---|---|---|
-| 1 | Craft Air runes (trade-fed crafter) | 102.4k | Air altar | Air talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Air runes (trade-fed crafter) [can] | 102.4k |
-| 10 | Craft Earth runes (trade-fed crafter) | 133.2k | Earth altar | Earth talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Earth runes (trade-fed crafter) [can] | 133.2k |
+| 1 | Craft Air runes (trade-fed crafter) | 102.4k | Air altar | Air talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | none (blocked) |  |
+| 10 | Craft Earth runes (trade-fed crafter) | 133.2k | Earth altar | Earth talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | none (blocked) |  |
 | 20 | Craft Body runes (trade-fed crafter) | 153.7k | Body altar | Body talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
 | 30 | Craft Cosmic runes (trade-fed crafter) | 163.9k | Cosmic altar | Cosmic talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
 | 40 | Craft Chaos runes (trade-fed crafter) | 174.1k | Chaos altar | Chaos talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
