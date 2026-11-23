@@ -430,6 +430,23 @@ fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
     *t = Some((held, done));
 }
 
+/// diagnostics: the hand-in desk has a line but no one is picked (every 20 s): why the pick would skip each one
+fn hub_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, trading: bool) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let (q, cur, why) = {
+        let s = sh.lock().unwrap();
+        let Some(d) = s.desks.get("supply_in") else { return };
+        if d.queue.is_empty() || d.current.is_some() { return; }
+        let spec = supply_in_desk();
+        let why: Vec<String> = d.queue.iter().map(|n| { let l = s.live.get(n); format!("{n}: load {:?}, holds {:?}, near {:?}", load_for(&s, &spec, n), l.map(|l| l.inv.iter().filter(|(_, c)| *c > 0).count()), l.map(|l| l.pos)) }).collect();
+        (d.queue.len(), d.current.clone(), why)
+    };
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { return; }
+    *last = Some(Instant::now());
+    ev(format!("{name}: SUPPLY hub line {q}, current {cur:?}, trading {trading}, in_trade {}: {}", crate::army::in_trade(w), why.join("; ")));
+}
+
 pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, coin: &mut DeskCtl) {
     // travel within web walking's danger caps: the RC army's "fast" mode (session default for non-fleet jobs) ignores
     // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
@@ -506,6 +523,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     // (also while a window is open: the first frame of a Smith's trade has no `seen` yet, and waiting for one stalled it)
     if !exec.busy() && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= 3 {
         crate::desk::owner_tick(name, &[&supply_in_desk()], w, out, sh, ctl, &load_for);
+        hub_note(name, w, sh, trading);
     }
     if exec.busy() || trading { return; }
     if let Some(v) = buyer_plan(m, w, &exec.routes, sh) { if !v.is_empty() { exec.set(v); } }
