@@ -616,6 +616,13 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
 const WARE_BATCH: u32 = 4;
 /// ...or the oldest wares have waited this long
 const WARE_WAIT: Duration = Duration::from_secs(150);
+/// The think's bar-run check (fleet.rs): the run has gone on too long (no keeper bars in time): it is over, and not tried again
+/// for as long.
+pub fn bar_run_over(name: &str) -> bool {
+    let over = BAR_RUN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() > BAR_RUN_MAX);
+    if over { BAR_RUN.lock().unwrap().remove(name); BAR_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + BAR_RUN_MAX); }
+    over
+}
 /// bars worth a ferry trip
 const BAR_MIN: u32 = 8;
 /// a bar run that has not been paid by now is given up, and not tried again for as long
@@ -659,19 +666,18 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // the bar ferry (user 2026-11-22: furnace and anvil Smiths never walk to each other): bars from the furnace Smiths' keeper at
     // the Falador bar spot to the anvil Smiths at the station
     let bars_held: u32 = crate::fleet::BARS.iter().map(|b| w.inv.count(*b)).sum();
-    if bars_held >= BAR_MIN { sh.lock().unwrap().fleet.bar_need.remove(&m.name); }
+    if bars_held >= BAR_MIN { sh.lock().unwrap().fleet.bar_need.remove(&m.name); BAR_RUN.lock().unwrap().remove(&m.name); }
     if held == 0 && bars_held < BAR_MIN {
         let (short, other) = { let s = sh.lock().unwrap(); (crate::fleet::anvil_short(&s), crate::supply::couriers(&s).iter().any(|c| c != &m.name && s.fleet.bar_need.contains_key(c))) };
         let skip = BAR_SKIP.lock().unwrap().get(&m.name).is_some_and(|t| Instant::now() < *t);
         if let (Some((bar, furnace)), false, false) = (short, other, skip) {
             if furnace >= BAR_MIN {
-                let started = *BAR_RUN.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
-                if started.elapsed() > BAR_RUN_MAX {
-                    BAR_RUN.lock().unwrap().remove(&m.name); BAR_SKIP.lock().unwrap().insert(m.name.clone(), Instant::now() + BAR_RUN_MAX);
-                    sh.lock().unwrap().fleet.bar_need.remove(&m.name);
-                    note(m, w, "bar run gave up (no keeper bars in time)", 0);
-                } else {
-                    sh.lock().unwrap().fleet.bar_need.insert(m.name.clone(), (bar, crate::supply::BAR_TRIP));
+                {
+                    BAR_RUN.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
+                    // (no more than the pack has room for, or the keeper has: the bar desk pays a courier only the whole shortfall)
+                    let target = crate::supply::BAR_TRIP.min(w.free_slots().saturating_sub(3) as u32).min(furnace);
+                    if target < BAR_MIN { note(m, w, "bar run: no room in the pack", 0); return Some(vec![]); }
+                    sh.lock().unwrap().fleet.bar_need.insert(m.name.clone(), (bar, target));
                     let spot = crate::fleet::BAR_SPOT;
                     note(m, w, &format!("bar run: {furnace} bars at the furnace side, to the Falador bar spot"), 0);
                     if !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(spot.0, spot.1) <= 6) { return Some(vec![Action::Travel(Goal::near(0, spot.0, spot.1, 3))]); }

@@ -559,7 +559,10 @@ pub fn wanted_counts(held: &HashMap<u16, u32>, room: usize) -> Load {
     let mut v: Load = got.into_iter().collect(); v.sort(); v
 }
 /// free slots of the courier at the anvils (28 less its pack)
-fn courier_room(s: &Shared, courier: &str) -> usize { 28usize.saturating_sub(s.live.get(courier).map_or(28, |l| l.inv.iter().filter(|(_, c)| *c > 0).count())) }
+/// (less COURIER_RESERVE: its food, rune kit and bars ride in the rest: a courier filled to the last slot by the Smiths could not buy
+/// its runes, "no inventory space", 2026-11-22)
+fn courier_room(s: &Shared, courier: &str) -> usize { 28usize.saturating_sub(COURIER_RESERVE + s.live.get(courier).map_or(28, |l| l.inv.iter().filter(|(_, c)| *c > 0).count())) }
+const COURIER_RESERVE: usize = 7;
 /// the wares of `objs` that fill an open order (a Smith's keep list)
 pub fn wanted_wares(objs: &[u16]) -> Vec<u16> {
     let b = BOOK.lock().unwrap();
@@ -588,8 +591,11 @@ pub fn couriers(s: &Shared) -> Vec<String> {
 /// the first by name. None: the Smiths keep smithing and hold their wares.
 pub fn station_courier(s: &Shared) -> Option<String> {
     let spec = ware_desk();
-    couriers(s).into_iter().find(|n| s.live.get(n).is_some_and(|l| l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
-        && l.inv.iter().filter(|(_, c)| *c > 0).count() <= COURIER_FULL))
+    let here = |n: &String| s.live.get(n).is_some_and(|l| l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius));
+    let bars = |n: &String| s.live.get(n).map_or(0, |l| l.inv.iter().filter(|(o, _)| crate::fleet::BARS.contains(o)).map(|(_, c)| *c).sum::<u32>());
+    let at: Vec<String> = couriers(s).into_iter().filter(|n| here(n)).collect();
+    // a courier back with bars owns the desk (it hands them out, and has no room for wares until it has)
+    at.iter().find(|n| bars(n) > 0).or_else(|| at.iter().find(|n| s.live.get(*n).is_some_and(|l| l.inv.iter().filter(|(_, c)| *c > 0).count() <= COURIER_FULL))).cloned()
 }
 /// the desk's load: the wares the Smith holds for open orders (as many as the courier has room for)
 pub fn ware_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
@@ -698,6 +704,8 @@ pub fn giving(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> bool {
 /// orderer to serve it, or giving up on it. True when it took this think.
 pub fn deliver_serve(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) -> bool {
     let trading = trading_now(name, w, ctl);
+    // (a window that sits open 6 s with nothing offered: what the deliverer holds, and where its exec and offer stand)
+    stuck_note(name, w, sh, || format!("deliverer: holds {:?}, offered {:?}, exec {}, ctl seen {:?} ms", items(&w.inv), items(&w.trade_mine), exec.describe(), ctl.seen().map(|t| t.elapsed().as_millis())));
     // a delivery under way: where its orderer is now
     // nothing left to give this orderer (it's ours no more, or the order changed): drop the delivery
     let d = {

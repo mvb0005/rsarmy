@@ -446,12 +446,17 @@ pub fn enlist(s: &mut Shared) -> Option<String> {
 /// book orders put against the bars already made (so a book with nothing to fill gets one anvil, an order backlog up to half
 /// the Smiths), set once per Smith and never flipped (a flip is a 240-tile walk).
 fn assign_smith_roles(s: &mut Shared) {
+    // not until the army has run a minute, every Smith's levels are in and the book has orders: the split is data, and right
+    // after a (re)start there is none (an empty book would make every Smith a furnace)
+    static T0: LazyLock<Instant> = LazyLock::new(Instant::now);
+    if !cfg!(test) && (T0.elapsed() < Duration::from_secs(60) || crate::supply::bars_wanted() == 0) { return; }
+    if s.roster.iter().any(|m| m.job == Job::Smith && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && !s.fleet.stats.contains_key(&m.name)) { return; }
     let lvl = |s: &Shared, n: &str| s.fleet.stats.get(n).map_or(1, |x| x.0[5]);
     let smiths: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && lvl(s, &m.name) >= 15).map(|m| m.name.clone()).collect();
     let mut open: Vec<String> = smiths.iter().filter(|n| s.roster.iter().any(|m| &m.name == *n && m.anvil.is_none())).cloned().collect();
     if open.is_empty() { return; }
     let stock: u32 = bar_counts(s).values().sum();
-    let demand = crate::supply::bars_wanted();
+    let demand = if cfg!(test) { 0 } else { crate::supply::bars_wanted() };
     let share = demand as f64 / (demand + stock + 28) as f64;
     let target = ((smiths.len() as f64 * share).round() as usize).clamp(1, (smiths.len() / 2).max(1));
     let mut anvils = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).count();
@@ -1468,10 +1473,8 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     let anvils: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online)).collect();
     let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
     let (bar, per) = crate::supply::book_bar(lvl).unwrap_or((IRON_BAR, 5));
-    anvils.iter().any(|m| bars_all_of(s, &m.name, bar) < per).then(|| {
-        let made: u32 = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil != Some(true)).map(|m| bars_all_of(s, &m.name, bar)).sum();
-        (bar, made)
-    })
+    // (what the keeper holds and banks: it is the one that pays the courier at the bar desk)
+    anvils.iter().any(|m| bars_all_of(s, &m.name, bar) < per).then(|| (bar, bar_keeper(s).map_or(0, |k| bars_all_of(s, &k, bar))))
 }
 /// an anvil Smith wants the courier's bars now: none (of any kind) in the pack or the bank
 pub fn anvil_wants_bars(w: &World) -> bool {
@@ -1794,7 +1797,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // (products, coins, pickaxes, gems, event junk) goes in the bank, and the hammer comes back out at Varrock.
     // (book wares waiting for a courier stay in the pack at every bank step: a Smith deposited its finished pieces at the
     // smelter's bank, and they were never delivered)
-    let wares = crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>());
+    let wares = if !anvil { vec![] } else { crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>()) };
     let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
         let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
@@ -2300,7 +2303,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let mut s = sh.lock().unwrap();
         match s.fleet.bar_need.get(name).copied() {
             Some((bar, target)) => {
-                if w.inv.count(bar) >= target && !in_trade(w) { s.fleet.bar_need.remove(name); drop(s); crate::desk::leave(sh, &bar_spec, name); None }
+                if (w.inv.count(bar) >= target || crate::courier::bar_run_over(name)) && !in_trade(w) { s.fleet.bar_need.remove(name); drop(s); crate::desk::leave(sh, &bar_spec, name); None }
                 else { let k = bar_keeper(&s); k.map(|k| (k, bar)) }
             }
             None => None,
