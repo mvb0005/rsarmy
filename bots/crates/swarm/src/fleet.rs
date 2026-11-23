@@ -430,13 +430,46 @@ pub fn enlist(s: &mut Shared) -> Option<String> {
     if fleet_size(s) >= s.fleet.size { return None; }
     let name = names().into_iter().find(|n| !s.roster.iter().any(|m| &m.name == n))?;
     let job = if s.fleet.mode != FleetMode::Wood && count(s, Job::Quartermaster) == 0 { Job::Quartermaster } else { Job::Woodcutter };
-    s.roster.push(Member { name: name.clone(), job, stage: crate::army::stage::TUTORIAL, retired: false, site: None });
+    s.roster.push(Member { name: name.clone(), job, stage: crate::army::stage::TUTORIAL, retired: false, site: None, anvil: None });
     if job == Job::Woodcutter { assign_job(s, &name); }
     let j = s.roster.iter().find(|m| m.name == name).map(|m| m.job);
     s.event(format!("fleet: enlisting {name} as {j:?}"));
     s.save_roster();
     s.spawn_q.push(name.clone());
     Some(name)
+}
+
+/// The Smiths' fixed roles at Smithing 15+ (user 2026-11-22: "a smith should either be a furnace or anvil variant. They should
+/// never do both"): an anvil Smith lives at the Varrock west anvils (takes bars from a courier, smiths the book's wares, hands
+/// them to a courier); a furnace Smith lives at the Falador furnace and bank (smelts, keeps the bars for the courier ferry and
+/// the Steels). The anvils take the highest levels (a mithril body is 68). How many: the share of the bar demand the open
+/// book orders put against the bars already made (so a book with nothing to fill gets one anvil, an order backlog up to half
+/// the Smiths), set once per Smith and never flipped (a flip is a 240-tile walk).
+fn assign_smith_roles(s: &mut Shared) {
+    // not until the army has run a minute, every Smith's levels are in and the book has orders: the split is data, and right
+    // after a (re)start there is none (an empty book would make every Smith a furnace)
+    static T0: LazyLock<Instant> = LazyLock::new(Instant::now);
+    if !cfg!(test) && (T0.elapsed() < Duration::from_secs(60) || crate::supply::bars_wanted() == 0) { return; }
+    if s.roster.iter().any(|m| m.job == Job::Smith && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && !s.fleet.stats.contains_key(&m.name)) { return; }
+    let lvl = |s: &Shared, n: &str| s.fleet.stats.get(n).map_or(1, |x| x.0[5]);
+    let smiths: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && lvl(s, &m.name) >= 15).map(|m| m.name.clone()).collect();
+    let mut open: Vec<String> = smiths.iter().filter(|n| s.roster.iter().any(|m| &m.name == *n && m.anvil.is_none())).cloned().collect();
+    if open.is_empty() { return; }
+    let stock: u32 = bar_counts(s).values().sum();
+    let demand = if cfg!(test) { 0 } else { crate::supply::bars_wanted() };
+    let share = demand as f64 / (demand + stock + 28) as f64;
+    let target = ((smiths.len() as f64 * share).round() as usize).clamp(1, (smiths.len() / 2).max(1));
+    let mut anvils = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).count();
+    // (those already at Varrock first, so the first assignment sends the fewest across the map; then the highest levels)
+    let at_var = |s: &Shared, n: &str| s.live.get(n).and_then(|l| l.pos).is_some_and(|p| p.0 >= 3100);
+    open.sort_by(|a, b| at_var(s, b).cmp(&at_var(s, a)).then_with(|| lvl(s, b).cmp(&lvl(s, a))).then_with(|| a.cmp(b)));
+    for n in open {
+        let anvil = anvils < target;
+        if anvil { anvils += 1; }
+        if let Some(m) = member_mut(s, &n) { m.anvil = Some(anvil); }
+        s.event(format!("{n}: Smith role → {} (Smithing {}; {} of {} Smiths are anvils, book wants {demand} bars, {stock} made)", if anvil { "anvil (Varrock west)" } else { "furnace (Falador)" }, lvl(s, &n), anvils, smiths.len()));
+    }
+    s.save_roster();
 }
 
 /// Every control poll: rebalance the fleet's sites and drafts.
@@ -467,6 +500,7 @@ fn rebalance(s: &mut Shared) {
         }
         fletch_swaps(s, &mut moves);
     }
+    assign_smith_roles(s);
     // everything else: carriers, smiths, cooks (never in the wood process: its roster file
     // still lists the other groups' accounts)
     if mode != FleetMode::Wood {
@@ -1190,9 +1224,8 @@ fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
 }
 
 /// Bronze to Smithing 15 (user, 2026-11-17: the accounts the iron pipeline needs). Collect 13 copper + 13 tin (the
-/// Diggers' dropped ore first, else mine it), smelt at the Lumbridge furnace (one use per bar), smith
-/// the most-bars item at a Varrock west anvil ("Make 10", 5 ticks an item), drop the products. The menu clicks are in
-/// think (smith_ui). A level-up box stops a loop (authentic); the Wait ends on it and the next use carries on.
+/// Diggers' dropped ore first, else mine it), smelt at the Lumbridge furnace (one use per bar) and drop the bars: a furnace
+/// Smith only, never the Varrock anvils (user 2026-11-22). A level-up box stops a loop (authentic); the next use carries on.
 fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     if w.level(STAT_SMITHING) >= 15 {
         if let Some(v) = keeper_plan(m, w, rt, sh) { return Some(v); }
@@ -1200,7 +1233,6 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     }
     let sm = sites().smithy.as_ref()?;
     let mine = sites().site(&sm.mine)?;
-    let (_, _, _, per) = smith_product(w.level(STAT_SMITHING));
     const SMITH_KEEP: [u16; 11] = [HAMMER, COINS, BRONZE_PICKAXE, COPPER, TIN, BRONZE_BAR, 1267, 1269, 1273, 1271, 1275];
     if w.inv.slots.iter().flatten().any(|(o, _)| !SMITH_KEEP.contains(o)) { return Some(vec![Action::Drop { keep: SMITH_KEEP.to_vec() }]); }
     let (cu, tin, bars) = (w.inv.count(COPPER), w.inv.count(TIN), w.inv.count(BRONZE_BAR));
@@ -1214,25 +1246,9 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
         // one use per bar, like cooking. 2026-11-17: a "wait for 10" after it made 1 bar per 45 s timeout.
         return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: COPPER, until: Cond::CountBelow(COPPER, cu), timeout: 20 }]);
     }
-    // smith: no ore left to smelt, enough bars for the item
-    if pairs == 0 && bars >= per {
-        if !w.has(HAMMER) {
-            // broke (a death drops the coins): the treasury first (a 0-coin buy failed silently forever, 2026-11-17)
-            if let Some(v) = want_coins(m, w, rt, sh, 30) { return Some(v); }
-            // Lumbridge general store, stock slot 7 (index 6): hammer
-            let v = go(rt, w, (sm.store[0], sm.store[1]), &["spawn_to_general_store".to_string(), "tower_to_general_store".to_string()], 3)?;
-            if !v.is_empty() { return Some(v); }
-            return Some(vec![Action::Shop { npc: crate::ids::NPC_GENERAL_STORE, sell: vec![], buy: Some((HAMMER, 6)), until: Cond::Has(HAMMER), timeout: 60 }]);
-        }
-        let [aid, ax, az] = smith_anvil(&sh.lock().unwrap(), sm, &m.name);
-        let v = go(rt, w, (ax, az), &[], 3)?;
-        if !v.is_empty() { return Some(v); }
-        let left = (bars as i64 - (per * 10) as i64 + 1).max(1) as u32;
-        return Some(vec![
-            Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: BRONZE_BAR, until: Cond::CountBelow(BRONZE_BAR, bars), timeout: 20 },
-            Action::Wait { until: Cond::Any(vec![Cond::CountBelow(BRONZE_BAR, left), Cond::CountBelow(BRONZE_BAR, per), Cond::Msg("Congratulations")]), timeout: 60 },
-        ]);
-    }
+    // no anvil leg (user 2026-11-22: furnace Smiths never walk to Varrock): the xp is the smelting, so the bars are dropped
+    // once a pack-full stands (they are worth nothing: bronze gear no Steel wears)
+    if pairs == 0 && bars >= 14 { return Some(vec![Action::Drop { keep: SMITH_KEEP.iter().copied().filter(|o| *o != BRONZE_BAR).collect() }]); }
     // collect: the scarcer of copper/tin, up to 13 each
     let c = (mine.center[0], mine.center[1]);
     let v = go(rt, w, c, &cands(&mine.name, &["spawn", "tower"]), 10)?;
@@ -1450,11 +1466,27 @@ pub fn smith_capacity(s: &Shared) -> (Vec<(u16, u32)>, u8) {
     (stock, level)
 }
 
+/// The bar an anvil Smith lacks, if any: some online anvil Smith holds and banks fewer than the oldest order's piece costs
+/// (the bar of the oldest open order, else iron for xp); the courier ferries it from the furnace Smiths' bars. (bar, how many
+/// furnace-side bars exist). None: no anvil Smith is short.
+pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
+    let anvils: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online)).collect();
+    let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
+    let (bar, per) = crate::supply::book_bar(lvl).unwrap_or((IRON_BAR, 5));
+    // (what the keeper holds and banks: it is the one that pays the courier at the bar desk)
+    anvils.iter().any(|m| bars_all_of(s, &m.name, bar) < per).then(|| (bar, bar_keeper(s).map_or(0, |k| bars_all_of(s, &k, bar))))
+}
+/// an anvil Smith wants the courier's bars now: none (of any kind) in the pack or the bank
+pub fn anvil_wants_bars(w: &World) -> bool {
+    w.inv.slots.iter().flatten().filter(|(o, _)| BARS.contains(o)).map(|(_, n)| *n).sum::<u32>() < 5
+        && w.bank_seen && BARS.iter().map(|b| w.bank.count(*b)).sum::<u32>() < 5
+}
+
 /// The iron smith that keeps bars for the Steels. The pick sticks while that smith qualifies and isn't dry; otherwise
 /// the iron smith holding the most bars (ties: first by name). The first-by-name rule picked Nia Fisher, who held none
 /// and smelted on, while Una Wright carried 15 and Zed Sawyer 10; no Steel was ever paid (2026-11-18).
 pub fn bar_keeper(s: &Shared) -> Option<String> {
-    let smith = |n: &str| s.roster.iter().any(|m| m.name == n && m.job == Job::Smith && !m.retired) && s.fleet.stats.get(n).is_some_and(|x| x.0[5] >= 15);
+    let smith = |n: &str| s.roster.iter().any(|m| m.name == n && m.job == Job::Smith && !m.retired && m.anvil != Some(true)) && s.fleet.stats.get(n).is_some_and(|x| x.0[5] >= 15);
     let dry = |n: &str| bars_all(s, n) == 0 && s.fleet.bar_dry.get(n).is_some_and(|t| t.elapsed() < BAR_DRY);
     if let Some(k) = &s.fleet.bar_keeper { if smith(k) && !dry(k) { return Some(k.clone()); } }
     s.roster.iter().filter(|m| smith(&m.name) && !dry(&m.name))
@@ -1762,16 +1794,16 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // The armour book (supply.rs, user 2026-11-22: "equip our bots with the best armor we can craft"): the oldest order this
     // Smith can make from the bars it holds or banks comes before xp items. Finished wares are handed to the armour courier at the anvils (supply.rs handover; the Smith never leaves its loop).
     let bars_at = |o: u16| w.inv.count(o) + if w.bank_seen { w.bank.count(o) } else { 0 };
-    let book = crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + w.trade_mine.count(o), &bars_at);
+    // a Smith is a furnace or an anvil Smith, never both (m.anvil, assign_smith_roles): the furnace smelts and banks bars at
+    // Falador, the anvil smiths at Varrock from the bars a courier brings
+    let anvil = m.anvil == Some(true);
+    if m.anvil.is_none() { return Some(vec![]); } // (assigned within 10 s)
+    let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + w.trade_mine.count(o), &bars_at) } else { None };
     let make = book.as_ref().filter(|mk| mk.left > 0);
     let (bar, per) = match make.and_then(|mk| mk.gear.smith.as_ref()) { Some(sm) => (sm.bar.unwrap_or(IRON_BAR), sm.bars), None => (IRON_BAR, iron_product(w.level(STAT_SMITHING)).3) };
-    // (ore: raw ore and coal in the pack, notes: any ore note)
-    let raw: u32 = { let mut o: Vec<u16> = sites().recipes.iter().flat_map(|r| [Some(r.ore), r.sec]).flatten().collect(); o.sort(); o.dedup(); o.iter().map(|x| w.inv.count(*x)).sum() };
-    let (ore, bars, notes) = (raw, w.inv.count(bar), sites().trades.iter().map(|t| w.inv.count(t.cert)).sum::<u32>());
+    let (bars, notes) = (w.inv.count(bar), sites().trades.iter().map(|t| w.inv.count(t.cert)).sum::<u32>());
     if w.bank_seen { sh.lock().unwrap().fleet.bar_bank.insert(m.name.clone(), BARS.iter().map(|b| (*b, w.bank.count(*b))).collect()); }
     let bank_bars = if w.bank_seen { w.bank.count(bar) } else { 0 };
-    let bank_ore = if w.bank_seen { w.bank.count(IRON) } else { 1 };
-    let qm_notes = sh.lock().unwrap().fleet.stock_of(CERT_IRON);
     let smelt = loaded_recipe(w);
     // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
     // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
@@ -1779,7 +1811,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // (products, coins, pickaxes, gems, event junk) goes in the bank, and the hammer comes back out at Varrock.
     // (book wares waiting for a courier stay in the pack at every bank step: a Smith deposited its finished pieces at the
     // smelter's bank, and they were never delivered)
-    let wares = crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>());
+    let wares = if !anvil { vec![] } else { crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>()) };
     let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
         let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
@@ -1787,10 +1819,22 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
     // smelter to Varrock after its first bar with 20+ ore unsmelted), with SMITH_AT bars in all (or nothing left to
     // smelt); at Varrock keep at it until the bars run out
-    let at_var = w.dist(VAR_W_BOOTH.1, VAR_W_BOOTH.2) <= 30;
     let all_bars = bank_bars + bars;
-    let smithing = make.is_some() && all_bars >= per || ore == 0 && notes == 0 && ((at_var && (bars >= per || bank_bars >= per)) || all_bars >= SMITH_AT
-        || (bank_ore == 0 && qm_notes < 28 && all_bars >= per));
+    let smithing = anvil && all_bars >= per;
+    if anvil && !smithing && !w.bank_seen {
+        // the bank not looked at yet (a fresh login): open it before waiting for bars
+        let (bid, bx, bz) = VAR_W_BOOTH;
+        let v = go(rt, w, (bx - 1, bz), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops: vec![], timeout: 30 }]);
+    }
+    if anvil && !smithing {
+        // no bars of this kind in the pack or the bank: wait beside the anvils for the courier's bars (the think joins the
+        // bar desk; a Smith never goes to the furnace)
+        let v = go(rt, w, crate::supply::STATION, &[], 5)?;
+        sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = format!("waiting for bars at the anvils (need {per} of {bar})");
+        return Some(v);
+    }
     if smithing {
         // a hammer only when none is held or banked (it waits in the bank while we smelt)
         if !w.has(HAMMER) && w.bank_seen && w.bank.count(HAMMER) == 0 {
@@ -2267,6 +2311,27 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // an armour courier delivering a book ware beside its Steel (supply.rs): the trade runs after the handover desk
     let book_give = m.job == Job::Carrier && !on_stage && crate::supply::giving(name, w, sh);
     if book_give { at_desk = true; }
+    // a courier on a bar run (courier.rs ware_plan registered `bar_need`): at the Falador bar spot, take the keeper's bars
+    let bar_spec = bar_out_desk();
+    let bar_run = if m.job == Job::Carrier && !on_stage && w.region() == Region::Surface && w.dist(bar_spec.at.0, bar_spec.at.1) <= bar_spec.radius {
+        let mut s = sh.lock().unwrap();
+        match s.fleet.bar_need.get(name).copied() {
+            Some((bar, target)) => {
+                if (w.inv.count(bar) >= target || crate::courier::bar_run_over(name)) && !in_trade(w) { s.fleet.bar_need.remove(name); drop(s); crate::desk::leave(sh, &bar_spec, name); None }
+                else { let k = bar_keeper(&s); k.map(|k| (k, bar)) }
+            }
+            None => None,
+        }
+    } else { None };
+    if bar_run.is_some() && !exec.busy() { at_desk = true; }
+    // an anvil Smith out of bars at the anvils, the courier there holding some: its bar desk (supply.rs anvil_bar_desk)
+    let abar_spec = crate::supply::anvil_bar_desk();
+    let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && crate::fleet::anvil_wants_bars(w) && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
+        let s = sh.lock().unwrap();
+        crate::supply::station_courier(&s).filter(|c| s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| BARS.contains(o) && *n > 0)))
+    } else { None };
+    if abar.is_some() && !exec.busy() { at_desk = true; }
+    else if m.job == Job::Smith && !window_recent && crate::desk::in_line(sh, &abar_spec, name) { crate::desk::leave(sh, &abar_spec, name); }
     // a Smith with finished wares at the anvils, a courier stationed there: hand them over (supply.rs handover desk)
     let ware_spec = crate::supply::ware_desk();
     let handing = if m.job == Job::Smith && !on_stage { crate::supply::handover(name, w, sh) } else { None };
@@ -2409,9 +2474,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     else if cutling && at_desk { crate::desk::owner_tick(name, &[&kdesk], w, out, sh, &mut ss.dctl, &knife_load); }
     else if let (Some(spec), true) = (&courier_desk, at_desk) {
         if spec.name == "iron_pickup" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::pickup_load); }
-        else if spec.name == "ware_in" { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::supply::ware_load); }
+        else if spec.name == "ware_in" {
+            // the Smiths' wares in, the bars out to the anvil Smiths: one owner at the anvils
+            let bars = crate::supply::anvil_bar_desk();
+            crate::desk::owner_tick(name, &[spec, &bars], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "ware_in" { crate::supply::ware_load(s, sp, p) } else { crate::supply::anvil_bar_load(s, sp, p) });
+        }
         else { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::law_load); }
     }
+    else if let (Some((keeper, bar)), true) = (&bar_run, at_desk) { crate::desk::partner_tick(name, keeper, &bar_spec, &vec![(*bar, 0)], w, out, sh, &mut ss.dctl); }
+    else if let (Some(owner), true) = (&abar, at_desk) { crate::desk::partner_tick(name, owner, &abar_spec, &vec![], w, out, sh, &mut ss.dctl); }
     else if let (Some((owner, load)), true) = (&handing, at_desk) { crate::desk::partner_tick(name, owner, &ware_spec, load, w, out, sh, &mut ss.dctl); }
     else if let (Some(c), true) = (&collector, at_desk) { crate::desk::partner_tick(name, c, &pickup, &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
     else if knife_partner && at_desk {
@@ -2466,7 +2537,7 @@ mod bar_desk_tests {
     fn keeper_and_load() {
         let mut s = Shared::default();
         for (n, smith) in [("Zed Cooper", 52u8), ("Una Wright", 52), ("Ada Bronze", 5)] {
-            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None });
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: None });
             s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, smith], [0; 6]));
         }
         assert_eq!(bar_keeper(&s).as_deref(), Some("Una Wright"), "Ada is bronze-level, Una sorts before Zed");
@@ -2488,7 +2559,7 @@ mod bar_desk_tests {
     fn keeper_has_the_bars() {
         let mut s = Shared::default();
         for n in ["Nia Fisher", "Una Wright", "Zed Sawyer"] {
-            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None });
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: None });
             s.fleet.stats.insert(n.into(), ([1, 1, 43, 1, 1, 53], [0; 6]));
         }
         s.live.insert("Una Wright".into(), Live { inv: vec![(IRON_BAR, 1); 15], ..Default::default() });
@@ -2612,7 +2683,7 @@ mod fletch_tests {
     fn qm_in_and_cook_food_loads() {
         load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         let mut s = Shared::default();
-        let mem = |n: &str, job: Job| Member { name: n.into(), job, stage: 0, retired: false, site: None };
+        let mem = |n: &str, job: Job| Member { name: n.into(), job, stage: 0, retired: false, site: None, anvil: None };
         s.roster = vec![mem("Dig Ger", Job::Digger), mem("Sam Smith", Job::Smith), mem("Car Rier", Job::Carrier), mem("Ann Cook", Job::Cook), mem("Zed Cook", Job::Cook), mem("Wes Hewer", Job::Woodcutter)];
         let live = |s: &mut Shared, n: &str, inv: &[(u16, u32)]| { s.live.entry(n.into()).or_default().inv = inv.to_vec(); };
         live(&mut s, "Dig Ger", &[(CERT_CLAY, 30), (CERT_IRON, 100), (AXE, 1)]);
@@ -2657,7 +2728,7 @@ mod fletch_tests {
     #[test]
     fn knife_load_one_each() {
         let mut s = Shared::default();
-        s.roster.push(Member { name: "Ada Cutler".into(), job: Job::Cutler, stage: 0, retired: false, site: None });
+        s.roster.push(Member { name: "Ada Cutler".into(), job: Job::Cutler, stage: 0, retired: false, site: None, anvil: None });
         let spec = knife_desk();
         assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "the Cutler holds none");
         s.live.insert("Ada Cutler".into(), Live { inv: vec![(KNIFE, 1); 3], ..Default::default() });
@@ -2726,13 +2797,40 @@ mod ore_tests {
         assert!(sh[&COAL] < 12.0 / 17.0 && sh[&IRON] > 4.0 / 17.0);
     }
 
+    /// every Smith at 15+ is a furnace or an anvil Smith for good: the highest levels take the anvils, at most half of them, the
+    /// bronze Smiths none; the keeper is a furnace Smith; a role never flips
+    #[test]
+    fn smiths_are_furnace_or_anvil_never_both() {
+        let mut s = Shared::default();
+        for (n, smith) in [("A", 70u8), ("B", 60), ("C", 55), ("D", 50), ("E", 40), ("F", 5)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: None });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, smith], [0; 6]));
+        }
+        assign_smith_roles(&mut s);
+        let role = |s: &Shared, n: &str| s.roster.iter().find(|m| m.name == n).unwrap().anvil;
+        assert_eq!(role(&s, "F"), None, "bronze: no role yet");
+        let anvils: Vec<&str> = ["A", "B", "C", "D", "E"].into_iter().filter(|n| role(&s, n) == Some(true)).collect();
+        assert!(!anvils.is_empty() && anvils.len() <= 2, "{anvils:?}");
+        assert_eq!(anvils[0], "A", "the highest level takes an anvil");
+        assert!(["A", "B", "C", "D", "E"].iter().all(|n| role(&s, n).is_some()));
+        // the keeper is never an anvil Smith, even with the most bars
+        for n in &anvils { s.fleet.bar_bank.insert(n.to_string(), [(IRON_BAR, 500)].into_iter().collect()); }
+        assert!(bar_keeper(&s).is_some_and(|k| !anvils.contains(&k.as_str())));
+        // F levels up: it gets a role, the others keep theirs
+        s.fleet.stats.insert("F".into(), ([1, 1, 1, 1, 1, 15], [0; 6]));
+        let before: Vec<_> = ["A", "B", "C", "D", "E"].iter().map(|n| role(&s, n)).collect();
+        assign_smith_roles(&mut s);
+        assert!(role(&s, "F").is_some());
+        assert_eq!(before, ["A", "B", "C", "D", "E"].iter().map(|n| role(&s, n)).collect::<Vec<_>>());
+    }
+
     /// a site this bot found no safe path to is skipped for that bot only, and assign_job deals another
     #[test]
     fn no_safe_path_site_is_skipped_per_bot() {
         load();
         let mut s = Shared::default();
-        s.roster.push(Member { name: "Skip Me".into(), job: Job::Digger, stage: 0, retired: false, site: None });
-        s.roster.push(Member { name: "Other".into(), job: Job::Digger, stage: 0, retired: false, site: None });
+        s.roster.push(Member { name: "Skip Me".into(), job: Job::Digger, stage: 0, retired: false, site: None, anvil: None });
+        s.roster.push(Member { name: "Other".into(), job: Job::Digger, stage: 0, retired: false, site: None, anvil: None });
         for n in ["Skip Me", "Other"] { s.fleet.stats.insert(n.into(), ([1, 1, 70, 1, 1, 1], [0; 6])); }
         let first = best_site(&s, "Skip Me").expect("a site").name;
         skip_site_for("Skip Me", &first);
@@ -2750,7 +2848,7 @@ mod ore_tests {
         s.fleet.stock.insert(CERT_IRON, 68_000);
         let names: Vec<String> = (0..41).map(|i| format!("Dig {i:02}")).collect();
         for n in &names {
-            s.roster.push(Member { name: n.clone(), job: Job::Digger, stage: 0, retired: false, site: None });
+            s.roster.push(Member { name: n.clone(), job: Job::Digger, stage: 0, retired: false, site: None, anvil: None });
             s.fleet.stats.insert(n.clone(), ([1, 1, 70, 1, 1, 1], [0; 6]));
         }
         for n in &names {
@@ -2792,8 +2890,8 @@ mod ore_tests {
     fn qm_gives_steel_notes() {
         load();
         let mut s = Shared::default();
-        s.roster.push(Member { name: "Sam Smith".into(), job: Job::Smith, stage: 0, retired: false, site: None });
-        s.roster.push(Member { name: "Quincy".into(), job: Job::Quartermaster, stage: 0, retired: false, site: None });
+        s.roster.push(Member { name: "Sam Smith".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: None });
+        s.roster.push(Member { name: "Quincy".into(), job: Job::Quartermaster, stage: 0, retired: false, site: None, anvil: None });
         s.fleet.stats.insert("Sam Smith".into(), ([1, 1, 1, 1, 1, 52], [0; 6]));
         s.fleet.stock.insert(CERT_IRON, 500);
         let spec = qm_iron_desk();

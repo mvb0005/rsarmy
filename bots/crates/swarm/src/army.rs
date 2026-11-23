@@ -134,7 +134,10 @@ pub struct Member { pub name: String, pub job: Job, pub stage: u8,
     /// recycled (stranded / broke): logged out for good, replaced by a fresh account
     #[serde(default)] pub retired: bool,
     /// fleet: interim work site (fleet-sites.json)
-    #[serde(default)] pub site: Option<String> }
+    #[serde(default)] pub site: Option<String>,
+    /// a Smith's fixed role at Smithing 15+ (user 2026-11-22: "a smith should either be a furnace or anvil variant, never both"):
+    /// Some(true) the Varrock west anvils, Some(false) the Falador furnace. Assigned once (fleet.rs `assign_smith_roles`).
+    #[serde(default)] pub anvil: Option<bool> }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
@@ -413,7 +416,7 @@ impl Shared {
     /// Add a fresh runner (next unused name) and queue its session. It starts at the tutorial.
     pub fn enlist(&mut self) -> String {
         let fresh = names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n)).unwrap_or_else(|| format!("Geode{}", self.roster.len()));
-        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false, site: None });
+        self.roster.push(Member { name: fresh.clone(), job: Job::Runner, stage: stage::TUTORIAL, retired: false, site: None, anvil: None });
         self.spawn_q.push(fresh.clone());
         self.save_roster();
         fresh
@@ -421,7 +424,7 @@ impl Shared {
     /// Add the next unused combat-family account (docs/COMBAT.md); None when all are enlisted.
     pub fn enlist_duelist(&mut self) -> Option<String> {
         let fresh = crate::duel::names().into_iter().find(|n| !self.roster.iter().any(|m| &m.name == n))?;
-        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false, site: None });
+        self.roster.push(Member { name: fresh.clone(), job: Job::Duelist, stage: stage::TUTORIAL, retired: false, site: None, anvil: None });
         self.spawn_q.push(fresh.clone());
         self.save_roster();
         Some(fresh)
@@ -1955,7 +1958,7 @@ mod stage_tests {
             assert_eq!(r.len(), n);
         }
     }
-    fn runner(stage: u8) -> Member { Member { name: "R".into(), job: Job::Runner, stage, retired: false, site: None } }
+    fn runner(stage: u8) -> Member { Member { name: "R".into(), job: Job::Runner, stage, retired: false, site: None, anvil: None } }
     fn at_aubury(inv: Vec<(u16, u32)>) -> World {
         let mut w = World::default(); w.me.pos = Some((3253, 3401, 0)); w.inv.slots = inv.into_iter().map(Some).collect(); w
     }

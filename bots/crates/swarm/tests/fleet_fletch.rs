@@ -11,7 +11,7 @@ fn site_of(tier: usize) -> String {
 fn bot(s: &mut Shared, name: &str, site: &str, wc: u8, fletch: Option<u8>) {
     // (fletch_swaps saves the roster: keep it out of the source tree)
     s.roster_path = std::env::temp_dir().join("fleet_fletch_roster.json").to_string_lossy().into_owned();
-    s.roster.push(Member { name: name.into(), job: Job::Woodcutter, stage: 0, retired: false, site: Some(site.into()) });
+    s.roster.push(Member { name: name.into(), job: Job::Woodcutter, stage: 0, retired: false, site: Some(site.into()), anvil: None });
     s.live.insert(name.into(), Live { online: true, ..Default::default() });
     s.fleet.stats.insert(name.into(), ([wc, 1, 1, 1, 1, 1], [0; 6]));
     if let Some(f) = fletch { s.fleet.fletch.insert(name.into(), f); }
@@ -70,7 +70,7 @@ fn tier_woodcutters_claim_their_own_trees() {
     // a mainland tree: one west of White Wolf Mountain sends a coinless woodcutter to earn its boat fare first (05c6d38),
     // and the tier's first tree is there since the hostile-reach filter (e5a472a) reordered the catalog
     let t = *fleet::sites().site("trees_normal").unwrap().locs.iter().find(|l| l[1] >= 2970).unwrap();
-    let mk = |n: &str| Member { name: n.into(), job: Job::Woodcutter, stage: swarm::army::stage::DONE, retired: false, site: Some("trees_normal".into()) };
+    let mk = |n: &str| Member { name: n.into(), job: Job::Woodcutter, stage: swarm::army::stage::DONE, retired: false, site: Some("trees_normal".into()), anvil: None };
     let (a, b) = (mk("Ada Hewer"), mk("Bo Hewer"));
     s.roster = vec![a.clone(), b.clone()];
     let sh = std::sync::Arc::new(std::sync::Mutex::new(s));

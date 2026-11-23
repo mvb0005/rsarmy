@@ -45,10 +45,10 @@ fn load_roster(path: &str, runners: usize) -> Vec<Member> {
     let (mut roster, notes) = std::fs::read_to_string(path).map(|t| army::parse_roster(&t)).unwrap_or_default();
     for n in notes { eprintln!("[rcarmy] {n}"); }
     let names = army::names();
-    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false, site: None }); }
+    if roster.is_empty() { roster.push(Member { name: names[0].clone(), job: Job::Crafter, stage: army::stage::TUTORIAL, retired: false, site: None, anvil: None }); }
     let mut i = 1;
     while roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && !m.job.is_fleet() && !m.retired).count() < runners && i < names.len() {
-        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false, site: None }); }
+        if !roster.iter().any(|m| m.name == names[i]) { roster.push(Member { name: names[i].clone(), job: Job::Runner, stage: army::stage::TUTORIAL, retired: false, site: None, anvil: None }); }
         i += 1;
     }
     roster
