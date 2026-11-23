@@ -132,13 +132,19 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
     }
 }
 
+/// A stage whose food is for a fight the bot can die in (the shed's four forms): the food fetch is never waived for it
+/// (Kit and Ivo Steel entered the shed with 0-1 food after the 12-min cap / 3-empty-withdraw waivers, 2026-11-23).
+pub fn fight_stage(quest: &str, stage: usize) -> bool { quest == "ball" && (1..=3).contains(&stage) }
+
 /// food carried (pieces)
 pub fn food_count(w: &World) -> u32 { FOOD.iter().map(|(o, _)| w.inv.count(*o)).sum() }
 /// the objs the bank-first rule must keep for a stage that needs food
 pub fn keep() -> impl Iterator<Item = u16> { FOOD.iter().map(|(o, _)| *o).chain(RAW.iter().map(|(r, _)| *r)) }
 
 /// Get the food before the step (None = carrying enough, or inside a pocket where no supply trip is possible).
-pub fn supply(w: &World, n: &Need) -> Option<Do> {
+pub fn supply(w: &World, n: &Need) -> Option<Do> { supply_with(w, n, false) }
+/// `no_bank`: the bank's food withdraws came back empty (`food_stall`), so go to the cows instead of planning them again.
+pub fn supply_with(w: &World, n: &Need, no_bank: bool) -> Option<Do> {
     if food_count(w) >= n.food || (n.pocket)(w) { return None; }
     // cook what we carry once it covers the need (or the pack is full): one range trip, not one per cow
     let raw_count: u32 = RAW.iter().map(|(r, _)| w.inv.count(*r)).sum();
@@ -154,9 +160,9 @@ pub fn supply(w: &World, n: &Need) -> Option<Do> {
     }
     // exact counts (Do::WithdrawN): a withdraw-all overfilled the pack and the bank rule banked it again, for 2 h
     let short = n.food.saturating_sub(food_count(w));
-    if !w.bank_seen { return Some(Do::WithdrawN { obj: FOOD[0].0, n: w.inv.count(FOOD[0].0) + short, booth: BOOTH }); }
-    if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::WithdrawN { obj: *o, n: w.inv.count(*o) + short, booth: BOOTH }); }
-    if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::WithdrawN { obj: *r, n: w.inv.count(*r) + short, booth: BOOTH }); }
+    if !w.bank_seen && !no_bank { return Some(Do::WithdrawN { obj: FOOD[0].0, n: w.inv.count(FOOD[0].0) + short, booth: BOOTH }); }
+    if no_bank {} else if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::WithdrawN { obj: *o, n: w.inv.count(*o) + short, booth: BOOTH }); }
+    if !no_bank { if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::WithdrawN { obj: *r, n: w.inv.count(*r) + short, booth: BOOTH }); } }
     // nothing in the bank: beef from the cows (cooked once there's enough)
     if w.free_slots() > 0 { return Some(Do::Kill { npc: COW, at: cows, drop: RAW_BEEF }); }
     None
@@ -405,6 +411,18 @@ impl Eater {
 #[cfg(test)]
 mod supply_fit_tests {
     use super::*;
+    #[test]
+    fn fight_stage_never_waives_and_skips_a_dry_bank() {
+        assert!(fight_stage("ball", 3) && !fight_stage("ball", 4) && !fight_stage("squire", 3));
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((2142, 10))];
+        let n = Need { food: 14, safe: (0, 0, 0), pocket: |_| false };
+        assert!(matches!(supply_with(&w, &n, false), Some(Do::WithdrawN { obj: 2142, .. })));
+        assert!(matches!(supply_with(&w, &n, true), Some(Do::Kill { npc: COW, .. })), "bank came up empty: the cows");
+    }
+
     #[test]
     fn supply_takes_only_what_fits() {
         // Mae Steel: 24 quest items + 3 cooked meat, 1 slot free, a stage wanting 6: carry the 3, don't loop on 6

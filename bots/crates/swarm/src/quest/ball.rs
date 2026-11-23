@@ -42,6 +42,8 @@ const BACK_DOOR: u16 = 2862;
 const FOUNTAIN: u16 = 2864;
 const SHED_DOOR: u16 = 2863;
 
+/// food carried to enter the shed (= survive::need for stage 3)
+const SHED_FOOD: u32 = 14;
 pub const AT_BOY: (u8, i32, i32) = (0, 2928, 3456);
 const AT_POT: (u8, i32, i32) = (0, 2900, 3474);
 /// outside the front door (the door is in the house's west wall at 2901,3473)
@@ -260,6 +262,10 @@ fn step(stage: usize, w: &World) -> Do {
             if unarmed(w) {
                 if let Some(o) = WEAPONS.iter().find(|o| w.has(**o)) { return Do::Wear { obj: *o }; }
             }
+            // the shed's four forms need the stage's food (survive::need), and no supply trip runs behind these doors: out
+            // to the cows / range first (Kit and Ivo Steel fought it with 0-1 food and fled, 2026-11-23). Once in the shed
+            // the fight goes on (the flee rule and the tick-eater handle it).
+            if !in_shed(w) && super::survive::food_count(w) < SHED_FOOD { if let Some(d) = escape(w) { return d; } }
             if !in_property(w) { return enter_house(w); }
             if in_cellar(w) { return if past_gate(w) { through_gate(w) } else { cellar_up() }; }
             if in_house(w) {
@@ -396,18 +402,30 @@ mod tests {
         assert!(to_fountain(&w).is_none());
     }
 
+    fn fed(mut w: World) -> World { for i in 14..28 { w.inv.slots[i] = Some((2142, 1)); } w }
+
+    #[test]
+    fn stage_three_needs_food_before_the_property() {
+        let mut w = at(OUT_SHED.1, OUT_SHED.2, 0); // outside the shed door, the key in hand, no food
+        w.inv.slots[0] = Some((SHEDKEY, 1));
+        assert!(matches!(step(3, &w), Do::Travel { .. } | Do::OpLocLand { .. }), "no food: back out, not the shed: {:?}", step(3, &w));
+        for i in 1..15 { w.inv.slots[i] = Some((2142, 1)); }
+        assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, .. } | Do::Wait { .. } | Do::Travel { .. }), "14 food: on to the shed");
+        assert!(!matches!(step(3, &w), Do::OpLocLand { loc: BACK_DOOR, .. }));
+    }
+
     #[test]
     fn stage_three_diary_key_shed_fight() {
         let npc = |ntype: u16, x: i32, z: i32| rs_proto::npc::Npc { nid: 2, ntype, x, z, anim: 0xffff, anim_n: 0, face: 0xffff };
         // a carried weapon is wielded first
-        let mut w = at(2928, 3456, 0);
+        let mut w = fed(at(2928, 3456, 0));
         w.worn.slots = vec![None; 14];
         w.inv.slots[0] = Some((1333, 1));
         assert!(matches!(step(3, &w), Do::Wear { obj: 1333 }));
         w.worn.slots[3] = Some((1325, 1));
         assert!(!matches!(step(3, &w), Do::Wear { .. }), "armed already: no swap");
         // in the house, diary unread: take it upstairs, then read it
-        let mut w = at(2904, 3471, 0);
+        let mut w = fed(at(2904, 3471, 0));
         assert!(matches!(step(3, &w), Do::TakeAt { obj: DIARY, .. }));
         w.inv.slots[0] = Some((DIARY, 1));
         assert!(matches!(step(3, &w), Do::OpHeld { obj: DIARY, .. }));
@@ -416,21 +434,21 @@ mod tests {
         w.me.pos = Some((PORCH.1, PORCH.2, 0));
         assert!(matches!(step(3, &w), Do::OpLocLand { loc: BACK_DOOR, .. }));
         // garden without the shed key: to the fountain, then search it
-        let w = at(2910, 3469, 0);
+        let w = fed(at(2910, 3469, 0));
         assert!(matches!(step(3, &w), Do::OpLoc { loc: FOUNTAIN, op: 2, .. }));
         // at the shed door with the key, the witch far: unlock it
-        let mut w = at(OUT_SHED.1, OUT_SHED.2, 0);
+        let mut w = fed(at(OUT_SHED.1, OUT_SHED.2, 0));
         w.inv.slots[0] = Some((SHEDKEY, 1));
         w.npcs.list.push(npc(WITCH, 2905, 3463));
         assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, loc: SHED_DOOR, .. }));
         // someone inside: the door's refusal box is up, so wait it out instead of re-clicking the key
-        let mut w2 = at(OUT_SHED.1, OUT_SHED.2, 0);
+        let mut w2 = fed(at(OUT_SHED.1, OUT_SHED.2, 0));
         w2.inv.slots[0] = Some((SHEDKEY, 1));
         w2.chat = Some(4882);
         w2.texts.insert(4885, "I'd better not go in there yet... I think I can hear someone inside!".into());
         assert!(matches!(step(3, &w2), Do::Wait { .. }), "{:?}", step(3, &w2));
         // in the shed: fight whichever form is up; none up: reach for the ball (calls the glob)
-        let mut w = at(2935, 3463, 0);
+        let mut w = fed(at(2935, 3463, 0));
         assert!(matches!(step(3, &w), Do::TakeAt { obj: BALL, .. }));
         w.npcs.list.push(npc(SHAPES[2], 2935, 3462));
         assert!(matches!(step(3, &w), Do::Clear { npc: 899, .. }));
