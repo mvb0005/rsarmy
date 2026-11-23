@@ -14,6 +14,7 @@ pub mod events;
 pub mod farm;
 pub mod exec;
 pub mod fleet;
+pub mod gear;
 pub mod ids;
 pub mod metrics;
 pub mod mule;
