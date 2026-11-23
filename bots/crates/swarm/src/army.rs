@@ -1279,7 +1279,7 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     }
     // (the offer moves the talisman out of the pack: 2 in hand drops to 1 mid-window, and the ferry walked off to the bank)
     if w.inv.count(site().talisman) + w.trade_mine.count(site().talisman) >= 2 {
-        if !at_ruins && !in_trade(w) { if !exec.label().starts_with("walk near") { exec.set(vec![Action::WalkNear(site().outside.0, site().outside.1, 1)]); } return true; }
+        if !at_ruins && !in_trade(w) { if !exec.label().starts_with("walk near") && !exec.traveling() { exec.set(vec![walk_outside()]); } return true; }
         if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Return); }
         return true;
     }
