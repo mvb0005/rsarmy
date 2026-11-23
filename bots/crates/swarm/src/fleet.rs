@@ -1735,7 +1735,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // The armour book (supply.rs, user 2026-11-22: "equip our bots with the best armor we can craft"): the oldest order this
     // Smith can make from the bars it holds or banks comes before xp items. Finished wares go to the Buyer at the hub.
     let bars_at = |o: u16| w.inv.count(o) + if w.bank_seen { w.bank.count(o) } else { 0 };
-    let book = crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o), &bars_at);
+    let book = crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + w.trade_mine.count(o), &bars_at);
     if let Some(mk) = book.as_ref().filter(|mk| mk.left == 0 && mk.held > 0) {
         if let Some(v) = book_handover(m, w, sh, mk.gear) { return Some(v); }
     }
