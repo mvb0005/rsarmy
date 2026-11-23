@@ -450,6 +450,7 @@ pub struct Make { pub gear: &'static Gear, pub left: u32, pub held: u32 }
 pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn Fn(u16) -> u32) -> Option<Make> {
     let mut b = BOOK.lock().unwrap();
     b.claims.retain(|_, c| c.since.elapsed() < CLAIM_MAX);
+    let open_n = b.claims.get(smith).map(|c| c.obj).map(|o| ware_demand_orders(&b, o, Instant::now()));
     if let Some(c) = b.claims.get_mut(smith) {
         let h = held(c.obj);
         // (fewer in the pack than were made: the rest were delivered, and the claim shrinks with them)
@@ -459,7 +460,7 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
             let sm = g.smith.as_ref()?;
             let can = sm.bar.map(|bar| bars(bar) / sm.bars.max(1)).unwrap_or(0);
             let left = c.n.saturating_sub(h).min(can);
-            if left == 0 { c.n = h; if h == 0 { b.claims.remove(smith); return None; } }
+            if left == 0 { c.n = h.min(open_n.unwrap_or(h).max(1)); if h == 0 { b.claims.remove(smith); return None; } }
             return Some(Make { gear: g, left, held: h });
         }
     }
@@ -469,7 +470,8 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
     let reclaim = b.orders.values().flatten().filter(|o| o.route == Route::Smith && now.duration_since(o.at) < STALE).find_map(|o| acceptable(o, &|x| held(x) > 0));
     if let Some(obj) = reclaim {
         let h = held(obj);
-        b.claims.insert(smith.to_string(), Claim { obj, n: h, made: h, since: now });
+        let n = h.min(ware_demand(&b, smith, obj, now).max(1));
+        b.claims.insert(smith.to_string(), Claim { obj, n, made: h, since: now });
         b.log.push(format!("{smith}: SUPPLY smith re-claims {h} {} it holds for the book", name_of(obj)));
         return Some(Make { gear: gear::get(obj)?, left: 0, held: h });
     }
@@ -536,11 +538,23 @@ pub fn ware_desk() -> DeskSpec {
 const COURIER_FULL: usize = 20;
 /// The wares of `objs` that fill an open order now, plus the one a claim holds: what a Smith keeps in its pack through the
 /// bank steps (never deposited: the iron xp products are combat gear too, so "any combat piece" would keep them all)
-pub fn keep_wares(smith: &str, objs: &[u16]) -> Vec<u16> {
+pub fn keep_wares(smith: &str, objs: &[u16], held: &dyn Fn(u16) -> u32) -> Vec<u16> {
     let b = BOOK.lock().unwrap();
+    let now = Instant::now();
     let mut v: Vec<u16> = b.orders.values().flatten().filter_map(|o| acceptable(o, &|x| objs.contains(&x))).collect();
     if let Some(c) = b.claims.get(smith) { if objs.contains(&c.obj) { v.push(c.obj); } }
-    v.sort(); v.dedup(); v
+    v.sort(); v.dedup();
+    // not more than the open orders (and its claim) can use: a Smith holding 21 kiteshields for a few orders banks them (a pack
+    // full of wares left no room for hammer and bars: a bank step that changed nothing, the 2026-11-22 livelock)
+    v.retain(|&obj| held(obj) <= ware_demand(&b, smith, obj, now).max(1));
+    v
+}
+/// how many of `obj` the open Smith-route orders (and the Smith's own claim) can still use
+fn ware_demand(b: &Book, smith: &str, obj: u16, now: Instant) -> u32 {
+    ware_demand_orders(b, obj, now).max(b.claims.get(smith).filter(|c| c.obj == obj).map_or(0, |c| c.n))
+}
+fn ware_demand_orders(b: &Book, obj: u16, now: Instant) -> u32 {
+    b.orders.values().flatten().filter(|o| o.route == Route::Smith && now.duration_since(o.at) < STALE && acceptable(o, &|x| x == obj) == Some(obj)).count() as u32
 }
 /// The wares of `held` (obj → count) that fill open orders, one per order (the same order-by-order count the Buyer's shopping
 /// does), at most `room` pieces: what a Smith hands the courier. A Smith that made 27 platelegs for a few orders keeps the rest
@@ -1058,6 +1072,20 @@ mod tests {
         // the other delivered too: closed
         let _ = make_next("S1", 70, &|_| 0, &|_| 0);
         assert!(BOOK.lock().unwrap().claims.is_empty());
+        // 21 held for two orders: the claim caps at the demand and the surplus is not kept (the Smith banks it)
+        {
+            let mut b = BOOK.lock().unwrap();
+            *b = Book::default();
+            b.orders.insert("A".into(), vec![order(body, Route::Smith, 0, &st)]);
+            b.orders.insert("C".into(), vec![order(body, Route::Smith, 0, &st)]);
+        }
+        let m = make_next("S1", 70, &|o| if o == body { 21 } else { 0 }, &|_| 0).expect("re-claimed");
+        assert_eq!((m.left, m.held), (0, 21));
+        assert_eq!(BOOK.lock().unwrap().claims["S1"].n, 2);
+        let _ = make_next("S1", 70, &|o| if o == body { 21 } else { 0 }, &|_| 0);
+        assert_eq!(BOOK.lock().unwrap().claims["S1"].n, 2);
+        assert!(keep_wares("S1", &[body], &|_| 21).is_empty());
+        assert_eq!(keep_wares("S1", &[body], &|_| 2), vec![body]);
         // a ware nobody ordered is not claimed
         BOOK.lock().unwrap().orders.clear();
         assert!(make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0).is_none());
@@ -1140,7 +1168,7 @@ mod tests {
         }
         // the body fills A's order; the helm is an xp product no one ordered
         assert_eq!(wanted_wares(&[key("iron_platebody"), key("iron_full_helm"), 2347]), vec![key("iron_platebody")]);
-        assert_eq!(keep_wares("S1", &[key("iron_platebody"), key("iron_full_helm")]), vec![key("iron_platebody")]);
+        assert_eq!(keep_wares("S1", &[key("iron_platebody"), key("iron_full_helm")], &|_| 1), vec![key("iron_platebody")]);
         BOOK.lock().unwrap().orders.clear();
     }
 }

@@ -1814,7 +1814,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // (products, coins, pickaxes, gems, event junk) goes in the bank, and the hammer comes back out at Varrock.
     // (book wares waiting for a courier stay in the pack at every bank step: a Smith deposited its finished pieces at the
     // smelter's bank, and they were never delivered)
-    let wares = if !anvil { vec![] } else { crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>()) };
+    let wares = if !anvil { vec![] } else { crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>(), &|o| w.inv.count(o)) };
     let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
         let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o)).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
