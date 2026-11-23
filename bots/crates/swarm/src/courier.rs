@@ -684,6 +684,13 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if held == 0 && bars_held < BAR_MIN {
         let (short, other) = { let s = sh.lock().unwrap(); (crate::fleet::anvil_short(&s), crate::supply::couriers(&s).iter().any(|c| c != &m.name && s.fleet.bar_need.contains_key(c))) };
         let skip = BAR_SKIP.lock().unwrap().get(&m.name).is_some_and(|t| Instant::now() < *t);
+        { let mut s = sh.lock().unwrap(); let why = match (short, other, skip) {
+            (None, _, _) => "no anvil Smith is short of bars".to_string(),
+            (Some((bar, f)), _, _) if f < BAR_MIN => format!("the furnace side holds {f} of bar {bar} (a run needs {BAR_MIN})"),
+            (_, true, _) => "another courier is on a bar run".to_string(),
+            (_, _, true) => "skipped after a run given up".to_string(),
+            _ => "starting".to_string() };
+          crate::fleet::bar_event(&mut s, &m.name, format!("bar run waits: {why}")); }
         if let (Some((bar, furnace)), false, false) = (short, other, skip) {
             if furnace >= BAR_MIN {
                 {
