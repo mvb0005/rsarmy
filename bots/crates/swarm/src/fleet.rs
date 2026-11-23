@@ -1527,9 +1527,23 @@ fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> O
 const NURMOF: (u16, i32, i32) = (594, 2998, 9844);
 const TRAPDOOR: (i32, i32) = (3019, 3450);
 const DWARF_LADDER: (u16, i32, i32) = (1755, 3019, 9850);
-/// the tool the book orders for `m` now (supply::tool_buy), None when nothing better is for sale or the shop is sold out
+/// bots on a tool trip (granted by `want_tool`): at most TOOL_TRIPS_MAX at once per pod, or 49 woodcutters left their trees for Bob's
+/// counter together (his steel axe restocks one per 4 min). An entry ends when the tool is bought, or after TOOL_TRIP_FOR.
+static TOOL_TRIPS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+const TOOL_TRIPS_MAX: usize = 4;
+const TOOL_TRIP_FOR: Duration = Duration::from_secs(600);
+/// the tool the book orders for `m` now (supply::tool_buy), None when nothing better is for sale, the shop is sold out, or the
+/// trips allowed at once are taken
 fn want_tool(m: &Member, w: &World) -> Option<crate::supply::ToolBuy> {
-    crate::supply::tool_buy(&m.name, m.job, w).filter(|b| !tool_out(b.npc, b.obj))
+    let mut trips = TOOL_TRIPS.lock().unwrap();
+    trips.retain(|(_, t)| t.elapsed() < TOOL_TRIP_FOR);
+    let Some(b) = crate::supply::tool_buy(&m.name, m.job, w) else { trips.retain(|(n, _)| *n != m.name); return None };
+    if tool_out(b.npc, b.obj) { return None; }
+    if !trips.iter().any(|(n, _)| *n == m.name) {
+        if trips.len() >= TOOL_TRIPS_MAX { return None; }
+        trips.push((m.name.clone(), Instant::now()));
+    }
+    Some(b)
 }
 fn in_dwarf_mine(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2960..=3080).contains(&x) && (9780..=9900).contains(&z)) }
 
