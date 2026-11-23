@@ -485,7 +485,7 @@ pub fn collecting(s: &Shared) -> Option<String> {
     l.pos.filter(|(x, z, lv)| *lv == 0 && (x - PICKUP.0).abs().max((z - PICKUP.1).abs()) <= 4).map(|_| c)
 }
 fn at_pickup(w: &World) -> bool { w.pos().is_some_and(|p| p.2 == 0) && w.dist(PICKUP.0, PICKUP.1) <= 4 }
-fn qm_iron(sh: &Arc<Mutex<Shared>>) -> u32 { sh.lock().unwrap().fleet.stock[2] }
+fn qm_iron(sh: &Arc<Mutex<Shared>>) -> u32 { sh.lock().unwrap().fleet.stock_of(crate::fleet::CERT_IRON) }
 /// the Ardougne hub's Diggers' load (ToOwner: everything noted they hold)
 pub fn pickup_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     s.live.get(partner).is_some_and(|l| l.inv.iter().any(|(o, _)| *o == crate::fleet::CERT_IRON)).then(|| vec![(crate::fleet::CERT_IRON, 0)])

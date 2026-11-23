@@ -407,6 +407,182 @@
     3222
    ]
   ],
+  "f_tower_to_coal_lumbridge_swamp": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3236,
+    3166
+   ]
+  ],
+  "f_doric_to_coal_lumbridge_swamp": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3236,
+    3166
+   ]
+  ],
+  "f_spawn_to_coal_lumbridge_swamp": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3236,
+    3166
+   ]
+  ],
+  "f_coal_lumbridge_swamp_to_spawn": [
+   0,
+   [
+    3236,
+    3166
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_coal_barbarian_village": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3088,
+    3432
+   ]
+  ],
+  "f_doric_to_coal_barbarian_village": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3088,
+    3432
+   ]
+  ],
+  "f_spawn_to_coal_barbarian_village": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3088,
+    3432
+   ]
+  ],
+  "f_coal_barbarian_village_to_spawn": [
+   0,
+   [
+    3088,
+    3432
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_coal_dark_wizards_tower": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2910,
+    3364
+   ]
+  ],
+  "f_doric_to_coal_dark_wizards_tower": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2910,
+    3364
+   ]
+  ],
+  "f_spawn_to_coal_dark_wizards_tower": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2910,
+    3364
+   ]
+  ],
+  "f_coal_dark_wizards_tower_to_spawn": [
+   0,
+   [
+    2910,
+    3364
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_mithril_lumbridge_swamp": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3243,
+    3162
+   ]
+  ],
+  "f_doric_to_mithril_lumbridge_swamp": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3243,
+    3162
+   ]
+  ],
+  "f_spawn_to_mithril_lumbridge_swamp": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3243,
+    3162
+   ]
+  ],
+  "f_mithril_lumbridge_swamp_to_spawn": [
+   0,
+   [
+    3243,
+    3162
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_fish_rimmington": [
    0,
    [
@@ -880,6 +1056,160 @@
     3238
    ]
   ],
+  "f_coal_lumbridge_swamp_to_hbank": [
+   0,
+   [
+    3236,
+    3166
+   ],
+   [
+    3268,
+    3165
+   ]
+  ],
+  "f_hbank_coal_lumbridge_swamp_back": [
+   0,
+   [
+    3268,
+    3165
+   ],
+   [
+    3236,
+    3166
+   ]
+  ],
+  "f_hbank_coal_lumbridge_swamp_to_qm": [
+   0,
+   [
+    3268,
+    3165
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_qm_to_coal_lumbridge_swamp": [
+   0,
+   [
+    2946,
+    3370
+   ],
+   [
+    3236,
+    3166
+   ]
+  ],
+  "f_coal_barbarian_village_to_hbank": [
+   0,
+   [
+    3088,
+    3432
+   ],
+   [
+    3095,
+    3490
+   ]
+  ],
+  "f_hbank_coal_barbarian_village_back": [
+   0,
+   [
+    3095,
+    3490
+   ],
+   [
+    3088,
+    3432
+   ]
+  ],
+  "f_hbank_coal_barbarian_village_to_qm": [
+   0,
+   [
+    3095,
+    3490
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_qm_to_coal_barbarian_village": [
+   0,
+   [
+    2946,
+    3370
+   ],
+   [
+    3088,
+    3432
+   ]
+  ],
+  "f_coal_dark_wizards_tower_to_hbank": [
+   0,
+   [
+    2910,
+    3364
+   ],
+   [
+    2945,
+    3368
+   ]
+  ],
+  "f_hbank_coal_dark_wizards_tower_back": [
+   0,
+   [
+    2945,
+    3368
+   ],
+   [
+    2910,
+    3364
+   ]
+  ],
+  "f_mithril_lumbridge_swamp_to_hbank": [
+   0,
+   [
+    3243,
+    3162
+   ],
+   [
+    3268,
+    3165
+   ]
+  ],
+  "f_hbank_mithril_lumbridge_swamp_back": [
+   0,
+   [
+    3268,
+    3165
+   ],
+   [
+    3243,
+    3162
+   ]
+  ],
+  "f_hbank_mithril_lumbridge_swamp_to_qm": [
+   0,
+   [
+    3268,
+    3165
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_qm_to_mithril_lumbridge_swamp": [
+   0,
+   [
+    2946,
+    3370
+   ],
+   [
+    3243,
+    3162
+   ]
+  ],
   "f_smith_mine_to_furnace": [
    0,
    [
@@ -1096,6 +1426,46 @@
    [
     2973,
     3238
+   ]
+  ],
+  [
+   2213,
+   0,
+   3268,
+   3164,
+   [
+    3236,
+    3166
+   ]
+  ],
+  [
+   2213,
+   0,
+   3095,
+   3489,
+   [
+    3088,
+    3432
+   ]
+  ],
+  [
+   2213,
+   0,
+   2945,
+   3367,
+   [
+    2910,
+    3364
+   ]
+  ],
+  [
+   2213,
+   0,
+   3268,
+   3164,
+   [
+    3243,
+    3162
    ]
   ],
   [

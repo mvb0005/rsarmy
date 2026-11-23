@@ -32,6 +32,10 @@ pub const CERT_COPPER: u16 = 437;
 pub const TIN: u16 = 438;
 pub const IRON: u16 = 440;
 pub const CERT_IRON: u16 = 441;
+pub const MITHRIL_ORE: u16 = 447;
+pub const CERT_MITHRIL: u16 = 448;
+pub const COAL: u16 = 453;
+pub const CERT_COAL: u16 = 454;
 pub const NET: u16 = 303;
 pub const AXE: u16 = 1351;
 /// Gerrant's Fishing Supplies, Port Sarim (3013,3225): stock slot 0 = net (5 gp)
@@ -84,6 +88,8 @@ const COM_SMITH_COL1: u16 = 1119;
 const COM_SMITH_COL2: u16 = 1120;
 const COM_SMITH_COL3: u16 = 1121;
 pub const IRON_BAR: u16 = 2351;
+pub const STEEL_BAR: u16 = 2353;
+pub const MITHRIL_BAR: u16 = 2359;
 /// Falador's furnace (26 tiles from the west bank, where the Quartermaster holds the iron notes)
 const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
 /// Varrock west bank booth and its anvils' bank side
@@ -94,8 +100,9 @@ const SMITH_AT: u32 = 100;
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
 pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
-/// what the Quartermaster trades: the three note stacks (couriers' and Diggers' notes in, iron to the smelters)
-const QM_TRADES: [u16; 3] = [CERT_CLAY, CERT_COPPER, CERT_IRON];
+/// what the Quartermaster trades: every mined ore's note stack (Diggers' and couriers' notes in, iron, coal and mithril
+/// to the smelters), read from content (gen-fleet-sites.py `trades`), never a hand list
+fn qm_trades() -> Vec<u16> { sites().trades.iter().map(|t| t.cert).collect() }
 /// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
 /// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
 pub const KEEP: [u16; 23] = [AXE, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
@@ -191,14 +198,41 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub cook_idle: Option<[i32; 2]>,
     /// iron: the bank booth [loc, x, z] the site's Diggers bank their ore at (gen-fleet-sites.py iron_sites)
     #[serde(default)] pub haul_bank: Option<[i32; 3]>,
+    /// an ore site: the ore obj its rocks give and the noted obj (mine.dbrow, the obj pack); None reads as iron
+    #[serde(default)] pub ore: Option<u16>, #[serde(default)] pub cert: Option<u16>,
     /// a regional hub ("ardougne"): the iron stays in the haul bank for local smelters, never walked to Falador
     #[serde(default)] pub hub: Option<String> }
+
+impl Site {
+    /// the ore this mining site's rocks give, and its note (plain iron for a site without one)
+    pub fn ore_obj(&self) -> u16 { self.ore.unwrap_or(IRON) }
+    pub fn cert_obj(&self) -> u16 { self.cert.unwrap_or(CERT_IRON) }
+}
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Smithy { pub mine: String, pub furnace: [i32; 3], pub anvils: Vec<[i32; 3]>, pub store: [i32; 2] }
 
+/// a furnace recipe (smelting.struct): `n` of `ore` plus `sec_n` of `sec` (coal) make one `bar` at Smithing `level`
 #[derive(Deserialize, Clone, Debug)]
-pub struct Sites { #[serde(default)] pub smithy: Option<Smithy>, pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
+pub struct Recipe { pub name: String, pub bar: u16, pub level: u8, pub ore: u16, pub n: u32, #[serde(default)] pub sec: Option<u16>, #[serde(default)] pub sec_n: u32 }
+impl Recipe {
+    /// bars a full pack makes
+    pub fn pack(&self) -> u32 { 28 / (self.n + self.sec_n).max(1) }
+    /// the ore and the secondary a full pack carries
+    pub fn loads(&self) -> (u32, u32) { (self.pack() * self.n, self.pack() * self.sec_n) }
+}
+
+/// a mined ore and its noted obj (mine.dbrow rock_output, the obj pack's `cert_<ore>`)
+#[derive(Deserialize, Clone, Debug)]
+pub struct Trade { pub name: String, pub ore: u16, pub cert: u16 }
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sites { #[serde(default)] pub trades: Vec<Trade>, #[serde(default)] pub recipes: Vec<Recipe>, #[serde(default)] pub smithy: Option<Smithy>, pub dbank: [i32; 2], pub gerrant: [i32; 2], pub bob: [i32; 2], pub spawn: [i32; 2], pub qm_spot: [i32; 2], pub fal_w_booth: [i32; 3], pub doric: [i32; 2], pub gather: Site, pub sites: Vec<Site> }
+
+impl FleetState {
+    /// the notes of this noted obj the Quartermaster holds
+    pub fn stock_of(&self, cert: u16) -> u32 { self.stock.get(&cert).copied().unwrap_or(0) }
+}
 
 impl Sites {
     pub fn site(&self, name: &str) -> Option<&Site> { self.sites.iter().find(|s| s.name == name) }
@@ -238,9 +272,9 @@ impl FleetMode {
 #[derive(Default)]
 pub struct FleetState {
     pub mode: FleetMode,
-    /// notes the Quartermaster holds: clay, copper, iron
-    pub stock: [u32; 3],
-    pub ore_in: [u64; 3],
+    /// notes the Quartermaster holds, by noted obj (qm_trades: clay, copper, iron, coal, mithril), and how many came in
+    pub stock: HashMap<u16, u32>,
+    pub ore_in: HashMap<u16, u64>,
     /// the fish desk: target number of cooks (control "fleet.cooks"), one trade desk per cook, raw fish taken in
     pub cooks: usize, pub cook_desks: HashMap<String, Desk>, pub fish_in: u64, pub fish_dropped: u64,
     /// cooks scale with demand between `cooks` (control, the floor) and `cooks_max`: cook_target is today's number
@@ -252,12 +286,14 @@ pub struct FleetState {
     /// coins a worker is collecting at the treasury (a pickaxe purchase): name → the total it must hold. The desk gives
     /// the shortfall at the pick, and the worker is out of line once it holds the total (never paid twice)
     pub coin_need: HashMap<String, u32>,
-    /// iron bars a questing Steel is collecting at the bar desk (The Knight's Sword: quest::role bar_ask): name → bars it
-    /// must hold. Re-registered every think by the Steel at the desk (a hot reload rebuilds Shared)
-    pub bar_need: HashMap<String, u32>,
+    /// bars a Steel (The Knight's Sword: quest::role bar_ask) or a smith's book is collecting at the bar desk: name → (the bar
+    /// obj, how many it must hold). Re-registered every think by the Steel at the desk (a hot reload rebuilds Shared)
+    pub bar_need: HashMap<String, (u16, u32)>,
     /// the bar keeper picked (sticky: the Steels' partner block stores bar_keeper()'s answer), and smiths found with no
     /// bars held or banked → when (skipped as keeper for BAR_DRY)
     pub bar_keeper: Option<String>,
+    /// each smith's banked bars by type, as it last saw its bank (bar_counts)
+    pub bar_bank: HashMap<String, HashMap<u16, u32>>,
     pub bar_dry: HashMap<String, Instant>,
     cook_check: Option<(Instant, u64, u32)>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
@@ -309,10 +345,53 @@ fn site_load(s: &Shared, site: &str, except: &str) -> usize {
 /// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
 /// evenly instead of 35 bots queueing on 8 trees (2026-11-17 audit).
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
+    // Diggers are dealt by ore demand: the ore the stock is shortest of first (ore_deficit)
+    let digger = s.roster.iter().find(|m| m.name == name).is_none_or(|m| m.job == Job::Digger);
+    let gap = if digger { ore_gaps(s, name) } else { HashMap::new() };
     // (a hub site west of White Wolf Mountain takes two boat fares: a bot without them earns them first, earn_fare)
     sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name))
-        .min_by_key(|x| { let l = site_load(s, &x.name, name); (l >= x.cap, std::cmp::Reverse(x.min), l * 1000 / x.cap.max(1), x.name.clone()) })
+        .min_by_key(|x| {
+            let l = site_load(s, &x.name, name);
+            // (the ore sites share iron's band for a Digger: the stock decides among them, by how short each ore is)
+            let ore = x.ore.filter(|_| digger);
+            let band = if ore.is_some() { x.min.min(15) } else { x.min };
+            let d = ore.and_then(|o| gap.get(&o)).copied().unwrap_or(0);
+            (l >= x.cap, std::cmp::Reverse(band), std::cmp::Reverse(d), l * 1000 / x.cap.max(1), x.name.clone())
+        })
         .cloned()
+}
+
+/// What the Diggers' ores are worth: the ore of each mined stack the Quartermaster trades, by the bars the mix asks of
+/// the furnace recipes (steel 4 : mithril 1; `BAR_MIX`): ore needed per bar of the mix, read from the recipes.
+fn ore_need(rs: &[Recipe]) -> HashMap<u16, u32> {
+    let mut v: HashMap<u16, u32> = HashMap::new();
+    for r in rs.iter().filter(|r| mix_weight(r.bar) > 0) {
+        *v.entry(r.ore).or_default() += mix_weight(r.bar) * r.n;
+        if let Some(x) = r.sec { *v.entry(x).or_default() += mix_weight(r.bar) * r.sec_n; }
+    }
+    v
+}
+/// ore supply goal per unit of need (notes of stock): iron 4 per bundle x this = 4,000 notes, coal 12,000, mithril 1,000
+const ORE_GOAL: u32 = 1000;
+/// The Diggers' share of each ore (by ore obj, summing to 1): the need of the mix, scaled by how far the Quartermaster's
+/// stock is under its goal (need x ORE_GOAL notes). An ore at its goal gets no Diggers; with every ore full, the need itself.
+fn ore_shares(need: &HashMap<u16, u32>, stock_of_ore: &dyn Fn(u16) -> u32) -> HashMap<u16, f64> {
+    let lack: HashMap<u16, f64> = need.iter().map(|(o, n)| (*o, *n as f64 * (1.0 - stock_of_ore(*o) as f64 / (*n * ORE_GOAL) as f64).max(0.0))).collect();
+    let (sum, base): (f64, f64) = (lack.values().sum(), need.values().map(|n| *n as f64).sum());
+    need.iter().map(|(o, n)| (*o, if sum > 0.0 { lack[o] / sum } else { *n as f64 / base })).collect()
+}
+/// per ore obj: Diggers the stock wants there, less the Diggers there now (not counting `except`); positive = short.
+/// Scaled x100 for an integer sort key. Only ores some site mines.
+fn ore_gaps(s: &Shared, except: &str) -> HashMap<u16, i64> {
+    let shares = ore_shares(&ore_need(&sites().recipes), &|o| cert_of(o).map_or(0, |c| s.fleet.stock_of(c)));
+    let mut here: HashMap<u16, i64> = HashMap::new();
+    let mut total = 0i64;
+    for m in s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && m.name != except) {
+        total += 1;
+        if let Some(o) = m.site.as_deref().and_then(|n| sites().site(n)).and_then(|x| x.ore) { *here.entry(o).or_default() += 1; }
+    }
+    let (n, _) = (total + 1, ());
+    shares.iter().map(|(o, sh)| (*o, (sh * n as f64 * 100.0) as i64 - here.get(o).copied().unwrap_or(0) * 100)).collect()
 }
 
 /// Sites a worker found no safe way to (nav: every road over MAX_RISK, e.g. the Ardougne/Yanille iron behind White
@@ -438,13 +517,19 @@ fn rebalance(s: &mut Shared) {
         if b.name == cur || site_load(s, &b.name, &name) >= b.cap { continue; }
         let over = site_load(s, &cur, "") > c.cap;
         // (woodcutters move up a band by Fletching instead: fletch_swaps)
-        let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc";
-        if !(over || promoted) { continue; }
+        let both_ore = c.ore.is_some() && b.ore.is_some();
+        let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc" && !both_ore;
+        // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps; the hub's banked iron stays for its couriers)
+        let shifted = both_ore && c.ore != b.ore && b.hub.is_none() && {
+            let gap = ore_gaps(s, &name);
+            gap.get(&c.ore.unwrap_or(0)).is_some_and(|g| *g <= 0) && gap.get(&b.ore.unwrap_or(0)).is_some_and(|g| *g >= 100)
+        };
+        if !(over || promoted || shifted) { continue; }
         // the bronze smiths live on this mine's dropped copper/tin: keep 10 Diggers here until every smith has 15
         let smithy_mine = sites().smithy.as_ref().is_some_and(|sm| sm.mine == cur);
         let smiths_learning = s.roster.iter().any(|m| m.job == Job::Smith && !m.retired && s.fleet.stats.get(&m.name).is_none_or(|x| x.0[5] < 15));
         if promoted && smithy_mine && smiths_learning && site_load(s, &cur, "") <= 10 { continue; }
-        s.event(format!("{name}: rebalance {cur} ({}/{}) → {} ({}/{}){}", site_load(s, &cur, ""), c.cap, b.name, site_load(s, &b.name, ""), b.cap, if promoted { " (level band)" } else { "" }));
+        s.event(format!("{name}: rebalance {cur} ({}/{}) → {} ({}/{}){}", site_load(s, &cur, ""), c.cap, b.name, site_load(s, &b.name, ""), b.cap, if promoted { " (level band)" } else if shifted { " (ore demand)" } else { "" }));
         assign_job(s, &name); moves += 1;
     }
 }
@@ -499,8 +584,9 @@ pub fn status(s: &Shared) -> serde_json::Value {
     let carriers: HashMap<String, crate::courier::Row> = { let r = crate::courier::rows(); members.iter().filter(|m| m.job == Job::Carrier).map(|m| (m.name.clone(), r.get(&m.name).cloned().unwrap_or_default())).collect() };
     serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site,
         "target": { "size": f.size },
-        "qm": { "stock": { "clay": f.stock[0], "copper": f.stock[1], "iron": f.stock[2] },
-                "ore_in": { "clay": f.ore_in[0], "copper": f.ore_in[1], "iron": f.ore_in[2] } },
+        "qm": { "stock": sites().trades.iter().map(|t| (t.name.clone(), f.stock.get(&t.cert).copied().unwrap_or(0))).collect::<HashMap<_, _>>(),
+                "ore_in": sites().trades.iter().map(|t| (t.name.clone(), f.ore_in.get(&t.cert).copied().unwrap_or(0))).collect::<HashMap<_, _>>(),
+                "bars": bars_by_name(s) },
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "qm_in": crate::desk::status(s, &qm_in_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()), "cook_food": crate::desk::status(s, &cook_food_desk()) },
         "carriers": carriers,
@@ -635,7 +721,7 @@ fn deposit_junk(w: &World) -> Vec<BankOp> {
     v.into_iter().map(BankOp::DepositAll).collect()
 }
 
-fn has_notes(w: &World) -> bool { QM_TRADES.iter().any(|c| w.has(*c)) }
+fn has_notes(w: &World) -> bool { qm_trades().iter().any(|c| w.has(*c)) }
 
 /// Per-session planner state: failures in a row, and the gather loop's own state (task::gather)
 #[derive(Default)]
@@ -700,8 +786,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // window open or a partner picked (the desks run in think)
             // (two locks of Shared in one expression deadlock: one at a time)
             let idle = crate::desk::current(sh, &qm_iron_desk()).is_none() && crate::desk::current(sh, &qm_in_desk()).is_none() && !in_trade(w);
-            if idle && w.inv.slots.iter().flatten().any(|(o, _)| !QM_TRADES.contains(o)) {
-                let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !QM_TRADES.contains(o)).collect();
+            if idle && w.inv.slots.iter().flatten().any(|(o, _)| !qm_trades().contains(o)) {
+                let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !qm_trades().contains(o)).collect();
                 junk.sort(); junk.dedup();
                 return vec![Action::BankOps { booth: sites().booth(), ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
             }
@@ -1038,7 +1124,8 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let [bid, bx, bz] = site.haul_bank?;
     let qm = sites().qm();
     let qm_bank = (bx - qm.0).abs().max((bz - qm.1).abs()) <= 10;
-    let (notes, ore) = (w.inv.count(CERT_IRON), w.inv.count(IRON));
+    let (ore_obj, cert_obj) = (site.ore_obj(), site.cert_obj());
+    let (notes, ore) = (w.inv.count(cert_obj), w.inv.count(ore_obj));
     if notes > 0 && (notes >= HAUL_BATCH || qm_bank) && ore == 0 && site.hub.is_none() {
         if let Some(v) = go(rt, w, qm, &[], 3) { return Some(v); } // at the desk: partner_tick
     }
@@ -1052,7 +1139,7 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !PICKAXES.contains(o) && !is_food(*o)).collect();
         kinds.sort(); kinds.dedup();
         let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
-        if road { ops.push(BankOp::Withdraw { obj: IRON, got: CERT_IRON, noted: true, min: 1 }); }
+        if road { ops.push(BankOp::Withdraw { obj: ore_obj, got: cert_obj, noted: true, min: 1 }); }
         return Some(vec![Action::BankOps { booth: (bid as u16, bx, bz), ops, timeout: 60 }]);
     }
     None
@@ -1323,10 +1410,10 @@ const BAR_DRY: Duration = Duration::from_secs(10 * 60);
 /// and smelted on, while Una Wright carried 15 and Zed Sawyer 10; no Steel was ever paid (2026-11-18).
 pub fn bar_keeper(s: &Shared) -> Option<String> {
     let smith = |n: &str| s.roster.iter().any(|m| m.name == n && m.job == Job::Smith && !m.retired) && s.fleet.stats.get(n).is_some_and(|x| x.0[5] >= 15);
-    let dry = |n: &str| bars_of(s, n) == 0 && s.fleet.bar_dry.get(n).is_some_and(|t| t.elapsed() < BAR_DRY);
+    let dry = |n: &str| bars_all(s, n) == 0 && s.fleet.bar_dry.get(n).is_some_and(|t| t.elapsed() < BAR_DRY);
     if let Some(k) = &s.fleet.bar_keeper { if smith(k) && !dry(k) { return Some(k.clone()); } }
     s.roster.iter().filter(|m| smith(&m.name) && !dry(&m.name))
-        .max_by(|a, b| bars_of(s, &a.name).cmp(&bars_of(s, &b.name)).then_with(|| b.name.cmp(&a.name)))
+        .max_by(|a, b| bars_all(s, &a.name).cmp(&bars_all(s, &b.name)).then_with(|| b.name.cmp(&a.name)))
         .map(|m| m.name.clone())
 }
 /// The bar desk's step log: one army event per change of a bot's state (registered, keeper picked, fetching, on the
@@ -1336,21 +1423,33 @@ pub fn bar_event(s: &mut Shared, who: &str, state: String) {
     let mut m = BAR_STATE.lock().unwrap();
     if m.get(who) != Some(&state) { s.event(format!("bar desk: {who}: {state}")); m.insert(who.to_string(), state); }
 }
-fn bars_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == IRON_BAR).map(|(_, n)| *n).sum()).unwrap_or(0) }
+/// the bars the smelters make (the bar desk hands out any of them)
+pub const BARS: [u16; 3] = [IRON_BAR, STEEL_BAR, MITHRIL_BAR];
+fn bars_of(s: &Shared, name: &str, bar: u16) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == bar).map(|(_, n)| *n).sum()).unwrap_or(0) }
+/// bars of every type a bot holds (the keeper is the smith holding the most)
+fn bars_all(s: &Shared, name: &str) -> u32 { BARS.iter().map(|b| bars_of(s, name, *b)).sum() }
 /// bars still owed to the Steels in line (what they registered, less what they hold)
-fn bar_demand(s: &Shared) -> u32 { s.fleet.bar_need.iter().map(|(n, t)| t.saturating_sub(bars_of(s, n))).sum() }
+fn bar_demand(s: &Shared) -> u32 { s.fleet.bar_need.iter().map(|(n, (b, t))| t.saturating_sub(bars_of(s, n, *b))).sum() }
+/// the first bar type still owed (by name), and how many
+fn bar_owed(s: &Shared) -> Option<(u16, u32)> {
+    let mut v: Vec<(&String, &(u16, u32))> = s.fleet.bar_need.iter().collect();
+    v.sort();
+    v.into_iter().map(|(n, (b, t))| (*b, t.saturating_sub(bars_of(s, n, *b)))).find(|(_, n)| *n > 0)
+}
 /// a Steel's shortfall, when the keeper holds it
 fn bar_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
-    let need = s.fleet.bar_need.get(partner)?.saturating_sub(bars_of(s, partner));
-    (need > 0 && bars_of(s, &bar_keeper(s)?) >= need).then(|| vec![(IRON_BAR, need)])
+    let (bar, t) = *s.fleet.bar_need.get(partner)?;
+    let need = t.saturating_sub(bars_of(s, partner, bar));
+    (need > 0 && bars_of(s, &bar_keeper(s)?, bar) >= need).then(|| vec![(bar, need)])
 }
 /// The keeper's plan while Steels are owed bars: bars out of the bank (unnoted: Thurgo takes real ones), then stand at
 /// the spot (the desk runs in think). None: nobody is owed bars, or the bank has none (the iron plan smelts more).
 fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let (keeper, demand) = { let s = sh.lock().unwrap(); (bar_keeper(&s), bar_demand(&s)) };
+    let (keeper, demand, owed) = { let s = sh.lock().unwrap(); (bar_keeper(&s), bar_demand(&s), bar_owed(&s)) };
     if keeper.as_deref() != Some(m.name.as_str()) || demand == 0 { return None; }
-    let held = w.inv.count(IRON_BAR);
-    let banked = if w.bank_seen { w.bank.count(IRON_BAR) } else { 1 };
+    let bar = owed.map_or(IRON_BAR, |(b, _)| b);
+    let held = w.inv.count(bar);
+    let banked = if w.bank_seen { w.bank.count(bar) } else { 1 };
     if held >= demand.min(2) || (held > 0 && banked == 0) {
         // empty: at the spot, the desk takes over (think: keeping → at_desk)
         let v = go(rt, w, BAR_SPOT, &[], 2);
@@ -1369,7 +1468,11 @@ fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> O
     let v = to_qm(rt, w)?;
     if !v.is_empty() { return Some(v); }
     // (the ore a smelter carries in first: a pack full of it has no room for bars)
-    Some(vec![Action::BankOps { booth: sites().booth(), ops: vec![BankOp::DepositAll(IRON), BankOp::DepositAll(CERT_IRON), BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: 1 }], timeout: 60 }])
+    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != bar).collect();
+    kinds.sort(); kinds.dedup();
+    let mut ops: Vec<BankOp> = kinds.into_iter().map(BankOp::DepositAll).collect();
+    ops.push(BankOp::Withdraw { obj: bar, got: bar, noted: false, min: 1 });
+    Some(vec![Action::BankOps { booth: sites().booth(), ops, timeout: 60 }])
 }
 
 // ---------------------------------------------------------------- better pickaxes (Nurmof, the Dwarven Mine)
@@ -1494,12 +1597,12 @@ pub fn qm_in_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { level: 0, name: "qm_in", flow: crate::desk::Flow::ToOwner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
 }
 /// every note stack we hold (the partner's load at qm_in)
-fn qm_notes_held(w: &World) -> crate::desk::Load { QM_TRADES.iter().filter(|c| w.inv.count(**c) > 0).map(|c| (*c, 0)).collect() }
+fn qm_notes_held(w: &World) -> crate::desk::Load { qm_trades().into_iter().filter(|c| w.inv.count(*c) > 0).map(|c| (c, 0)).collect() }
 /// the notes a Digger or carrier holds (the owner's load at qm_in, from its live inventory)
 fn qm_in_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     if !s.roster.iter().any(|m| m.name == partner && matches!(m.job, Job::Digger | Job::Carrier)) { return None; }
     let l = s.live.get(partner)?;
-    let v: crate::desk::Load = QM_TRADES.iter().filter(|c| l.inv.iter().any(|(o, n)| o == *c && *n > 0)).map(|c| (*c, 0)).collect();
+    let v: crate::desk::Load = qm_trades().into_iter().filter(|c| l.inv.iter().any(|(o, n)| *o == *c && *n > 0)).map(|c| (c, 0)).collect();
     (!v.is_empty()).then_some(v)
 }
 fn qm_load(s: &Shared, spec: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
@@ -1525,17 +1628,65 @@ fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Optio
     let n = need.min(room).min(stock);
     (n > 0).then(|| vec![(crate::courier::SHRIMPS, n)])
 }
-/// what the Quartermaster gives a smelter: up to 300 of its iron-ore notes (none under a load's worth)
+/// The bars one pack of ore makes is capped by the pack: a smelter takes at most this many packs' worth of notes at once
+const SMELT_PACKS: u32 = 10;
+/// the bar mix the smelters keep: steel bars per mithril bar (a policy; the ores follow from the recipes, ore_shares)
+const BAR_MIX: [(u16, u32); 2] = [(STEEL_BAR, 4), (MITHRIL_BAR, 1)];
+fn mix_weight(bar: u16) -> u32 { BAR_MIX.iter().find(|(b, _)| *b == bar).map_or(0, |(_, w)| *w) }
+fn cert_of(ore: u16) -> Option<u16> { sites().trades.iter().find(|t| t.ore == ore).map(|t| t.cert) }
+
+/// The recipe a smelter makes next: the steel or mithril recipe that a full pack of what is `have` (by ore obj) allows at
+/// this Smithing level, the one whose bars `made` are fewest against the mix; else plain iron while any iron is within
+/// reach (iron production carries on while coal ramps up); None = no ore to smelt (the Quartermaster's desk).
+fn pick_recipe<'a>(rs: &'a [Recipe], lvl: u8, have: &dyn Fn(u16) -> u32, made: &dyn Fn(u16) -> u32) -> Option<&'a Recipe> {
+    let full = |r: &Recipe| { let (o, c) = r.loads(); r.pack() > 0 && have(r.ore) >= o && r.sec.is_none_or(|x| have(x) >= c) };
+    rs.iter().filter(|r| r.sec.is_some() && r.level <= lvl && mix_weight(r.bar) > 0 && full(r))
+        .min_by(|a, b| (made(a.bar) * mix_weight(b.bar)).cmp(&(made(b.bar) * mix_weight(a.bar))).then(b.level.cmp(&a.level)))
+        .or_else(|| rs.iter().find(|r| r.sec.is_none() && r.level <= lvl && have(r.ore) >= 1))
+}
+/// the recipe a pack is loaded for: the highest the pack runs now (coal beats nothing: 2 coal turns iron into steel)
+fn loaded_recipe(w: &World) -> Option<&'static Recipe> {
+    let lvl = w.level(STAT_SMITHING);
+    sites().recipes.iter().filter(|r| r.level <= lvl && w.inv.count(r.ore) >= r.n && r.sec.is_none_or(|x| w.inv.count(x) >= r.sec_n))
+        .max_by_key(|r| (r.sec_n, r.level))
+}
+/// bars made so far, by type: what the smiths hold and last saw banked (fleet status "bars")
+fn bar_counts(s: &Shared) -> HashMap<u16, u32> {
+    let mut v: HashMap<u16, u32> = BARS.iter().map(|b| (*b, 0)).collect();
+    for m in s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired) {
+        for b in BARS { *v.entry(b).or_default() += bars_of(s, &m.name, b) + s.fleet.bar_bank.get(&m.name).and_then(|x| x.get(&b)).copied().unwrap_or(0); }
+    }
+    v
+}
+/// bars made, by recipe name (status JSON)
+fn bars_by_name(s: &Shared) -> HashMap<String, u32> { let c = bar_counts(s); sites().recipes.iter().map(|r| (r.name.clone(), c.get(&r.bar).copied().unwrap_or(0))).collect() }
+/// What the Quartermaster gives a smelter of this Smithing level: notes for up to SMELT_PACKS packs of the recipe its stock
+/// allows (iron-ore notes only for plain iron, from a load's worth: 28)
+fn qm_smelt_load(s: &Shared, lvl: u8) -> Option<crate::desk::Load> {
+    let made = bar_counts(s);
+    let have = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
+    let r = pick_recipe(&sites().recipes, lvl, &have, &|b| made.get(&b).copied().unwrap_or(0))?;
+    let (ore_c, sec_c) = (cert_of(r.ore)?, r.sec.and_then(cert_of));
+    let Some(sec_c) = sec_c else { let n = have(r.ore); return (n >= 28).then(|| vec![(ore_c, n.min(300))]) };
+    let (o, c) = r.loads();
+    let packs = (have(r.ore) / o).min(have(r.sec?) / c).min(SMELT_PACKS);
+    (packs > 0).then(|| vec![(ore_c, packs * o), (sec_c, packs * c)])
+}
 fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     if !s.roster.iter().any(|m| m.name == partner && m.job == Job::Smith) { return None; }
-    let qm = s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired)?;
-    let notes: u32 = s.live.get(&qm.name)?.inv.iter().filter(|(o, _)| *o == CERT_IRON).map(|(_, n)| *n).sum();
-    (notes >= 28).then(|| vec![(CERT_IRON, notes.min(300))])
+    s.roster.iter().find(|m| m.job == Job::Quartermaster && !m.retired)?;
+    qm_smelt_load(s, s.fleet.stats.get(partner).map_or(1, |x| x.0[5]))
+}
+/// what a smelter holds or has banked, as notes un-noted: counts by ore obj (the notes in the pack count as banked)
+fn smelter_have(w: &World, obj: u16) -> u32 {
+    w.inv.count(obj) + if w.bank_seen { w.bank.count(obj) } else { 0 } + cert_of(obj).map_or(0, |c| w.inv.count(c))
 }
 /// a smelter at the Quartermaster with nothing to smelt: no ore or notes on us, none in the bank, not off to smith
 fn smelter_needs_ore(w: &World) -> bool {
-    w.level(STAT_SMITHING) >= 15 && w.inv.count(IRON) == 0 && w.inv.count(CERT_IRON) == 0 && w.inv.count(IRON_BAR) == 0
-        && w.bank_seen && w.bank.count(IRON) == 0 && w.bank.count(IRON_BAR) < SMITH_AT
+    let lvl = w.level(STAT_SMITHING);
+    lvl >= 15 && w.bank_seen && w.inv.count(IRON_BAR) == 0 && w.bank.count(IRON_BAR) < SMITH_AT
+        && pick_recipe(&sites().recipes, lvl, &|o| smelter_have(w, o), &|_| 0).is_none()
+        && loaded_recipe(w).is_none() && !sites().trades.iter().any(|t| w.inv.count(t.cert) > 0)
 }
 
 /// Iron (user, 2026-11-17: "iron will be the bulk of our training"). At Falador: un-note the Quartermaster's iron-ore
@@ -1543,11 +1694,15 @@ fn smelter_needs_ore(w: &World) -> bool {
 /// bars. With SMITH_AT bars banked (or nothing left to smelt), smith them at the Varrock west anvils: "Make 10" of
 /// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
 fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
-    let (ore, bars, notes) = (w.inv.count(IRON), w.inv.count(IRON_BAR), w.inv.count(CERT_IRON));
+    // (ore: raw ore and coal in the pack, notes: any ore note)
+    let raw: u32 = { let mut o: Vec<u16> = sites().recipes.iter().flat_map(|r| [Some(r.ore), r.sec]).flatten().collect(); o.sort(); o.dedup(); o.iter().map(|x| w.inv.count(*x)).sum() };
+    let (ore, bars, notes) = (raw, w.inv.count(IRON_BAR), sites().trades.iter().map(|t| w.inv.count(t.cert)).sum::<u32>());
+    if w.bank_seen { sh.lock().unwrap().fleet.bar_bank.insert(m.name.clone(), BARS.iter().map(|b| (*b, w.bank.count(*b))).collect()); }
     let (_, _, _, per) = iron_product(w.level(STAT_SMITHING));
     let bank_bars = if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 };
     let bank_ore = if w.bank_seen { w.bank.count(IRON) } else { 1 };
-    let qm_notes = sh.lock().unwrap().fleet.stock[2];
+    let qm_notes = sh.lock().unwrap().fleet.stock_of(CERT_IRON);
+    let smelt = loaded_recipe(w);
     // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
     // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
     // three spare pickaxes left Vera Hewer 15 ore a trip), a smith at the anvils its hammer and bars. Everything else
@@ -1593,22 +1748,31 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         ops.push(BankOp::Withdraw { obj: IRON_BAR, got: IRON_BAR, noted: false, min: per });
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
-    // smelt: ore in hand → the furnace, one use per ore (the ore goes either way; half become bars)
+    // smelt: a loaded pack → the furnace, one use per bar (the ore goes either way; half the iron becomes bars; with 2+ coal
+    // in the pack an iron ore makes steel, smelting.rs2)
     let [fid, fx, fz] = FAL_FURNACE;
-    if ore > 0 {
+    if let Some(r) = smelt {
         let v = go(rt, w, (fx, fz), &cands("furnace", &["falbank"]), 3)?;
         if !v.is_empty() { return Some(v); }
-        return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: IRON, until: Cond::CountBelow(IRON, ore), timeout: 20 }]);
+        let held = w.inv.count(r.ore);
+        return Some(vec![Action::UseOnLoc { id: fid as u16, x: fx, z: fz, obj: r.ore, until: Cond::CountBelow(r.ore, held), timeout: 20 }]);
     }
-    // bank: everything but ore in (bars, notes, which un-note on deposit, the hammer, coins, pickaxes), ore out
-    if bars > 0 || notes > 0 || !w.bank_seen || bank_ore > 0 || w.inv.slots.iter().flatten().any(|(o, _)| *o != IRON) {
+    // bank: everything in, then the next recipe's load out (the Quartermaster's notes un-note on deposit): iron by the
+    // pack-full, steel and mithril the exact ore and coal counts of a full pack
+    let next = { let s = sh.lock().unwrap(); let made = bar_counts(&s);
+        pick_recipe(&sites().recipes, w.level(STAT_SMITHING), &|o| smelter_have(w, o), &|b| made.get(&b).copied().unwrap_or(0)) };
+    if bars > 0 || notes > 0 || !w.bank_seen || next.is_some() || w.inv.slots.iter().flatten().next().is_some() {
         let v = to_qm(rt, w)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[IRON]);
-        ops.push(BankOp::Withdraw { obj: IRON, got: IRON, noted: false, min: 1 });
+        let mut ops = junk_ops(&[]);
+        match next {
+            Some(r) if r.sec.is_none() => ops.push(BankOp::Withdraw { obj: r.ore, got: r.ore, noted: false, min: 1 }),
+            Some(r) => { let (o, c) = r.loads(); ops.push(BankOp::WithdrawN { obj: r.ore, n: o }); if let Some(x) = r.sec { ops.push(BankOp::WithdrawN { obj: x, n: c }); } }
+            None => {}
+        }
         return Some(vec![Action::BankOps { booth: sites().booth(), ops, timeout: 60 }]);
     }
-    // nothing anywhere: the Quartermaster's iron desk (think: smelter_needs_ore → desk::partner_tick)
+    // nothing anywhere: the Quartermaster's ore desk (think: smelter_needs_ore → desk::partner_tick)
     to_qm(rt, w)
 }
 
@@ -1752,7 +1916,7 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
 // ---------------------------------------------------------------- one think of a fleet bot's session (called by rcarmy)
 pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_since: Option<Instant>, trade_seen: Option<Instant>,
     /// the Quartermaster's note counts at the last think outside a trade (ore_in books the rises)
-    qm_stock: Option<[u32; 3]>,
+    qm_stock: Option<HashMap<u16, u32>>,
     ui_seen: (Option<u16>, Option<u16>, Instant), last_dismiss: Instant, last_wield: Instant,
     /// a fisher at the fish desk since (COOK_WAIT)
     desk_since: Option<Instant>,
@@ -2010,7 +2174,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a smelter with nothing to smelt, at the Quartermaster while it has notes to give: the iron desk (swarm::desk)
     if m.job == Job::Smith {
         let spec = qm_iron_desk();
-        let wants = smelter_needs_ore(w) && w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || sh.lock().unwrap().fleet.stock[2] >= 28);
+        let wants = smelter_needs_ore(w) && w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || qm_smelt_load(&sh.lock().unwrap(), w.level(STAT_SMITHING)).is_some());
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
@@ -2040,7 +2204,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the bar keeper at its spot with bars while Steels are owed some (or mid-trade): the bar desk, not the plan
     let keeping = m.job == Job::Smith && {
         let s = sh.lock().unwrap();
-        bar_keeper(&s).as_deref() == Some(name) && (in_trade(w) || (bar_demand(&s) > 0 && w.inv.count(IRON_BAR) > 0))
+        bar_keeper(&s).as_deref() == Some(name) && (in_trade(w) || bar_owed(&s).is_some_and(|(b, _)| w.inv.count(b) > 0))
     } && w.dist(BAR_SPOT.0, BAR_SPOT.1) <= 3 && w.region() == Region::Surface;
     if keeping && !exec.busy() { at_desk = true; }
     // the knife desk (fletching): the Cutler on the spawn while someone is in line; a woodcutter that came for a knife
@@ -2129,10 +2293,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // the stock is what it holds; a rise between two thinks outside a trade is a delivery (ore_in). The first look after a
         // (re)load only sets the baseline: a whole stock is not a delivery
         if !in_trade(w) {
-            let now = [w.inv.count(CERT_CLAY), w.inv.count(CERT_COPPER), w.inv.count(CERT_IRON)];
+            let now: HashMap<u16, u32> = qm_trades().into_iter().map(|c| (c, w.inv.count(c))).collect();
             let mut s = sh.lock().unwrap();
-            if let Some(was) = ss.qm_stock { for i in 0..3 { s.fleet.ore_in[i] += now[i].saturating_sub(was[i]) as u64; } }
-            s.fleet.stock = now; ss.qm_stock = Some(now);
+            if let Some(was) = &ss.qm_stock { for (c, n) in &now { *s.fleet.ore_in.entry(*c).or_default() += n.saturating_sub(was.get(c).copied().unwrap_or(0)) as u64; } }
+            s.fleet.stock = now.clone(); ss.qm_stock = Some(now);
         }
         crate::desk::owner_tick(name, &[&iron, &notes], w, out, sh, &mut ss.dctl, &qm_load);
     }
@@ -2155,7 +2319,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     else if m.job == Job::Smith && at_desk {
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
-        if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
+        if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![], w, out, sh, &mut ss.dctl); }
     }
     else if food_serving { crate::desk::owner_tick(name, &[&food], w, out, sh, &mut ss.dctl, &cook_food_load); }
     else if food_role && at_desk {
@@ -2200,7 +2364,7 @@ mod bar_desk_tests {
         }
         assert_eq!(bar_keeper(&s).as_deref(), Some("Una Wright"), "Ada is bronze-level, Una sorts before Zed");
         let spec = bar_out_desk();
-        s.fleet.bar_need.insert("Ada Steel".into(), 2);
+        s.fleet.bar_need.insert("Ada Steel".into(), (IRON_BAR, 2));
         s.live.insert("Ada Steel".into(), Live { inv: vec![(IRON_BAR, 1)], ..Default::default() });
         assert_eq!(bar_load(&s, &spec, "Ada Steel"), None, "the keeper holds no bars");
         assert_eq!(bar_demand(&s), 1);
@@ -2393,5 +2557,126 @@ mod fletch_tests {
         assert_eq!(knife_load(&s, &spec, "Bo Hewer"), Some(vec![(KNIFE, 1)]));
         s.live.insert("Bo Hewer".into(), Live { inv: vec![(KNIFE, 1)], ..Default::default() });
         assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "already has one");
+    }
+}
+
+#[cfg(test)]
+mod ore_tests {
+    use super::*;
+    fn load() { let _ = load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")); }
+    fn recipes() -> Vec<Recipe> {
+        let r = |name: &str, bar, level, ore, sec: Option<u16>, sec_n| Recipe { name: name.into(), bar, level, ore, n: 1, sec, sec_n };
+        vec![r("iron", IRON_BAR, 15, IRON, None, 0), r("steel", STEEL_BAR, 30, IRON, Some(COAL), 2), r("mithril", MITHRIL_BAR, 50, MITHRIL_ORE, Some(COAL), 4)]
+    }
+
+    /// the Quartermaster's note list comes from content (generated trades): coal and mithril notes join clay, copper, iron
+    #[test]
+    fn trades_come_from_content() {
+        load();
+        let t = qm_trades();
+        for c in [CERT_CLAY, CERT_COPPER, CERT_IRON, CERT_COAL, CERT_MITHRIL] { assert!(t.contains(&c), "{c} missing from {t:?}"); }
+        assert_eq!(cert_of(COAL), Some(CERT_COAL));
+        assert_eq!(cert_of(MITHRIL_ORE), Some(CERT_MITHRIL));
+        // the generated recipes are the furnace's: steel 1 iron + 2 coal at 30, mithril 1 ore + 4 coal at 50
+        let rs = &sites().recipes;
+        let steel = rs.iter().find(|r| r.bar == STEEL_BAR).expect("steel recipe");
+        assert_eq!((steel.level, steel.ore, steel.n, steel.sec, steel.sec_n), (30, IRON, 1, Some(COAL), 2));
+        let mith = rs.iter().find(|r| r.bar == MITHRIL_BAR).expect("mithril recipe");
+        assert_eq!((mith.level, mith.ore, mith.n, mith.sec, mith.sec_n), (50, MITHRIL_ORE, 1, Some(COAL), 4));
+    }
+
+    /// every ore site names the ore and note of its rocks; coal and mithril sites exist, each with rocks and a bank
+    #[test]
+    fn ore_sites_exist() {
+        load();
+        for (ore, cert, min) in [(IRON, CERT_IRON, 15), (COAL, CERT_COAL, 30), (MITHRIL_ORE, CERT_MITHRIL, 55)] {
+            let v: Vec<&Site> = sites().sites.iter().filter(|x| x.ore == Some(ore)).collect();
+            assert!(!v.is_empty(), "no site for ore {ore}");
+            for x in v { assert_eq!((x.cert, x.min), (Some(cert), min), "{}", x.name); assert!(!x.locs.is_empty() && x.haul_bank.is_some(), "{}", x.name); }
+        }
+    }
+
+    /// the Diggers' shares: an ore at its goal gets none, the rest follow the mix's need (iron 4 : mithril 1 : coal 12)
+    #[test]
+    fn shares_follow_stock() {
+        let need = ore_need(&recipes());
+        assert_eq!((need[&IRON], need[&MITHRIL_ORE], need[&COAL]), (4, 1, 12));
+        let sh = ore_shares(&need, &|o| if o == IRON { 68_000 } else { 0 });
+        assert_eq!(sh[&IRON], 0.0, "iron is stocked");
+        assert!((sh[&COAL] - 12.0 / 13.0).abs() < 1e-9 && (sh[&MITHRIL_ORE] - 1.0 / 13.0).abs() < 1e-9);
+        // all empty: the mix itself; all full: still the mix
+        let sh = ore_shares(&need, &|_| 0);
+        assert!((sh[&IRON] - 4.0 / 17.0).abs() < 1e-9 && (sh.values().sum::<f64>() - 1.0).abs() < 1e-9);
+        let sh = ore_shares(&need, &|_| u32::MAX / 2);
+        assert!((sh[&COAL] - 12.0 / 17.0).abs() < 1e-9);
+        // coal filling up shifts the share to what is still short
+        let sh = ore_shares(&need, &|o| if o == COAL { 6_000 } else { 0 });
+        assert!(sh[&COAL] < 12.0 / 17.0 && sh[&IRON] > 4.0 / 17.0);
+    }
+
+    /// 41 Diggers dealt one at a time: iron is stocked and coal and mithril are empty, so coal and mithril fill to their rocks
+    /// (one Digger per rock) and the overflow goes to iron
+    #[test]
+    fn diggers_split_by_demand() {
+        load();
+        let mut s = Shared::default();
+        s.fleet.stock.insert(CERT_IRON, 68_000);
+        let names: Vec<String> = (0..41).map(|i| format!("Dig {i:02}")).collect();
+        for n in &names {
+            s.roster.push(Member { name: n.clone(), job: Job::Digger, stage: 0, retired: false, site: None });
+            s.fleet.stats.insert(n.clone(), ([1, 1, 70, 1, 1, 1], [0; 6]));
+        }
+        for n in &names {
+            let x = best_site(&s, n).expect("a site");
+            s.roster.iter_mut().find(|m| &m.name == n).unwrap().site = Some(x.name);
+        }
+        let by_ore = |o: u16| s.roster.iter().filter(|m| m.site.as_deref().and_then(|n| sites().site(n)).and_then(|x| x.ore) == Some(o)).count();
+        let cap = |o: u16| sites().sites.iter().filter(|x| x.ore == Some(o)).map(|x| x.cap).sum::<usize>();
+        let (c, m, i) = (by_ore(COAL), by_ore(MITHRIL_ORE), by_ore(IRON));
+        eprintln!("coal {c}/{} mithril {m}/{} iron {i}/{}", cap(COAL), cap(MITHRIL_ORE), cap(IRON));
+        assert_eq!((c, m), (cap(COAL), cap(MITHRIL_ORE)), "the short ores fill to their rocks: coal {c} mithril {m} iron {i}");
+        assert_eq!(c + m + i, 41, "the rest go to iron");
+    }
+
+    /// what a smelter makes: steel from 9 iron + 18 coal in reach, mithril when mithril and coal allow and steel is ahead
+    /// of the mix, plain iron while coal is short
+    #[test]
+    fn recipes_pick() {
+        let rs = recipes();
+        let have = |iron: u32, coal: u32, mith: u32| move |o: u16| match o { IRON => iron, COAL => coal, MITHRIL_ORE => mith, _ => 0 };
+        let none = |_: u16| 0;
+        assert_eq!(pick_recipe(&rs, 52, &have(100, 5, 0), &none).map(|r| r.bar), Some(IRON_BAR), "coal short: iron carries on");
+        assert_eq!(pick_recipe(&rs, 52, &have(100, 18, 0), &none).map(|r| r.bar), Some(STEEL_BAR));
+        assert_eq!(pick_recipe(&rs, 29, &have(100, 99, 0), &none).map(|r| r.bar), Some(IRON_BAR), "steel needs Smithing 30");
+        assert_eq!(pick_recipe(&rs, 52, &have(0, 99, 5), &none).map(|r| r.bar), Some(MITHRIL_BAR));
+        assert_eq!(pick_recipe(&rs, 49, &have(0, 99, 5), &none).map(|r| r.bar), None, "no iron and no Smithing 50: nothing");
+        // both feasible: the one whose bars made are fewer against the 4 : 1 mix
+        let both = have(100, 99, 5);
+        assert_eq!(pick_recipe(&rs, 52, &both, &|b| if b == STEEL_BAR { 40 } else { 11 }).map(|r| r.bar), Some(STEEL_BAR), "40:11 is under 4:1 mithril-heavy");
+        assert_eq!(pick_recipe(&rs, 52, &both, &|b| if b == STEEL_BAR { 40 } else { 9 }).map(|r| r.bar), Some(MITHRIL_BAR));
+        assert_eq!(pick_recipe(&rs, 52, &have(0, 0, 0), &none).map(|r| r.bar), None);
+        // a pack: 9 steel bars (9 iron + 18 coal), 5 mithril bars (5 + 20)
+        assert_eq!((rs[1].pack(), rs[1].loads()), (9, (9, 18)));
+        assert_eq!((rs[2].pack(), rs[2].loads()), (5, (5, 20)));
+    }
+
+    /// the Quartermaster's desk hands a smelter notes for the recipe the stock allows: iron and coal for steel
+    #[test]
+    fn qm_gives_steel_notes() {
+        load();
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Sam Smith".into(), job: Job::Smith, stage: 0, retired: false, site: None });
+        s.roster.push(Member { name: "Quincy".into(), job: Job::Quartermaster, stage: 0, retired: false, site: None });
+        s.fleet.stats.insert("Sam Smith".into(), ([1, 1, 1, 1, 1, 52], [0; 6]));
+        s.fleet.stock.insert(CERT_IRON, 500);
+        let spec = qm_iron_desk();
+        assert_eq!(qm_iron_load(&s, &spec, "Sam Smith"), Some(vec![(CERT_IRON, 300)]), "no coal yet: iron notes");
+        s.fleet.stock.insert(CERT_COAL, 100);
+        assert_eq!(qm_iron_load(&s, &spec, "Sam Smith"), Some(vec![(CERT_IRON, 45), (CERT_COAL, 90)]), "5 packs of 9 + 18");
+        s.fleet.stock.insert(CERT_COAL, 5000);
+        assert_eq!(qm_iron_load(&s, &spec, "Sam Smith"), Some(vec![(CERT_IRON, 90), (CERT_COAL, 180)]), "10 packs at most");
+        s.fleet.stock.insert(CERT_MITHRIL, 20);
+        s.fleet.bar_bank.insert("Sam Smith".into(), [(STEEL_BAR, 100), (MITHRIL_BAR, 0)].into_iter().collect());
+        assert_eq!(qm_iron_load(&s, &spec, "Sam Smith"), Some(vec![(CERT_MITHRIL, 20), (CERT_COAL, 80)]), "mithril is behind the mix: 4 packs of 5 + 20");
     }
 }

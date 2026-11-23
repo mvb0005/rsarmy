@@ -188,8 +188,26 @@ rock_sites(('copperrock1', 'copperrock2', 'tinrock1', 'tinrock2'), 'mine_', 6, 1
 # "not a valid loc option") and the bank never opens. 2026-11-17: the Fight Arena site banked at the closed booth at
 # Yanille (2614,3097); its Diggers timed out on every trip. `newbiebankbooth` is Tutorial Island's.
 IRON_BOOTHS = sorted({(ids['loc']['bankbooth'], x, z) for x, z in locs.get(ids['loc']['bankbooth'], []) if z < 4000})
-def iron_sites():
-    at = {p: ids['loc'][n] for n in ('ironrock1', 'ironrock2') for p in locs.get(ids['loc'][n], [])}
+# the mining tables (skill_mining/configs/mine.dbrow): ore → (rocks, level, output obj). Iron, coal and mithril sites read
+# their rocks, level and ore from here, and the noted id from the obj pack (`cert_<ore>`), never a hand list
+def mining_tables():
+    tabs, cur = {}, None
+    for line in open(os.path.join(C, 'scripts/skill_mining/configs/mine.dbrow'), errors='ignore'):
+        line = line.strip()
+        m = re.match(r'^\[(\w+)_rock_table\]', line)
+        if m: cur = tabs[m[1]] = {'rocks': []}; continue
+        if cur is None or not line.startswith('data='): continue
+        k, *v = line[5:].split(',')
+        if k == 'rock' and not v[0].startswith('macro_'): cur['rocks'].append(v[0])
+        elif k == 'rock_output': cur['out'] = v[0]
+        elif k == 'rock_level': cur['lvl'] = int(v[0])
+    return tabs
+MINING = mining_tables()
+obj_ids = {n: int(i) for i, n in (l.strip().split('=', 1) for l in open(os.path.join(C, 'pack/obj.pack')) if '=' in l)}
+def ore_sites(ore, partial=False):
+    t = MINING[ore]
+    at = {p: ids['loc'][n] for n in t['rocks'] for p in locs.get(ids['loc'][n], [])}
+    if partial: at = {p: i for p, i in at.items() if ok_tile(*p)}  # coal/mithril: a safe rock stays if its neighbour isn't
     left = set(at)
     while left:
         grp = [left.pop()]; q = list(grp)
@@ -200,15 +218,36 @@ def iron_sites():
         c = [round(sum(p[0] for p in grp) / len(grp)), round(sum(p[1] for p in grp) / len(grp))]
         b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - c[0]), abs(b[2] - c[1])))
         if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
-        site = {'name': 'iron_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                'cap': len(grp), 'skill': 'mine', 'min': 15, 'haul_bank': list(b)}  # one Digger per rock (fleet.rs home_rank)
+        site = {'name': ore + '_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
+                'cap': len(grp), 'skill': 'mine', 'min': t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
+                'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']]}
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
         # shopkeeper (khazardshop stock 1 = bronze pickaxe), coins from the hub bank
+        if c[0] < 2800 and ore != 'iron': continue  # the hub's couriers and smelters take iron only
         if c[0] < 2800: site.update({'hub': 'ardougne', 'shop': [555, 0, 2641, 3171], 'bank': list(b)})
         sites.append(site)
-iron_sites()
+for ore in ('iron', 'coal', 'mithril'): ore_sites(ore, partial=ore != 'iron')
+# furnace recipes (skill_smithing/configs/smelting/smelting.struct): the bars the smelters make from the Quartermaster's
+# stock. `ore` x `n` plus `sec` x `sec_n` (coal) per bar; with 2+ coal in the pack an iron ore smelts to steel (smelting.rs2)
+def smelting_recipes():
+    structs, cur = {}, None
+    for line in open(os.path.join(C, 'scripts/skill_smithing/configs/smelting/smelting.struct'), errors='ignore'):
+        line = line.strip()
+        m = re.match(r'^\[smelting_(\w+)_bar\]', line)
+        if m: cur = structs[m[1]] = {}; continue
+        if cur is not None and line.startswith('param='): k, v = line[6:].split(',', 1); cur[k] = v
+    out = []
+    for name in ('iron', 'steel', 'mithril'):
+        t = structs[name]
+        out.append({'name': name, 'bar': obj_ids[t['product']], 'level': int(t['levelrequired']), 'ore': obj_ids[t['ingredient']],
+                    'n': int(t['bar_count']), 'sec': obj_ids[t['ingredient_secondary']] if 'ingredient_secondary' in t else None,
+                    'sec_n': int(t.get('ingredient_secondary_count', 0))})
+    return out
+recipes = smelting_recipes()
+# the note stacks the Quartermaster trades (fleet.rs qm_trades): every mined ore's noted obj, in this order
+trades = [{'name': o, 'ore': obj_ids[MINING[o]['out']], 'cert': obj_ids['cert_' + MINING[o]['out']]} for o in ('clay', 'copper', 'iron', 'coal', 'mithril')]
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 # Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81
@@ -404,7 +443,7 @@ for a, pa in (('qm', list(QM_SPOT)), ('spawn', list(SPAWN))):
 for s in sites:
     for i, x, z in s.get('cook', []): approach.append([i, 0, x, z, s['center']])
 
-out = {'smithy': smithy, 'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites}
+out = {'smithy': smithy, 'dbank': DBANK, 'gerrant': GERRANT, 'bob': BOB, 'spawn': SPAWN, 'qm_spot': QM_SPOT, 'fal_w_booth': FAL_W_BOOTH, 'doric': DORIC, 'gather': gather, 'sites': sites, 'trades': trades, 'recipes': recipes}
 os.makedirs(os.path.join(ROOT, 'bots/data'), exist_ok=True)
 json.dump(out, open(os.path.join(ROOT, 'bots/data/fleet-sites.json'), 'w'), indent=1)
 # desk lines (gen-lines.mts): where bots stand waiting their turn, k-th in line on tile k (swarm::line)

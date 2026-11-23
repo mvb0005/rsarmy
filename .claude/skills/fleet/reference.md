@@ -110,3 +110,17 @@ Design: docs/COURIER.md. Code: bots/crates/swarm/src/courier.rs. ADR in docs/DEC
 - A hot reload resets the per-courier Zaff memory, so a staffless courier walks to Zaff once more.
 - `Job::Courier` is a different role: the RC bank pipeline's note carrier.
 
+
+## Coal, mithril and steel (toolkit 10 phase 3, 2026-11-22)
+- **Sites:** `gen-fleet-sites.py ore_sites(ore)` reads `mine.dbrow` (rocks, level, output) for iron, coal (30) and mithril
+  (55); every site carries `ore` and `cert` (the obj pack's `cert_<ore>`) and a `haul_bank`. Coal and mithril keep a safe
+  rock when its neighbour is unsafe (`partial`) and skip the Ardougne hub (only iron has couriers and smelters there).
+  `trades` (the QM's note stacks) and `recipes` (smelting.struct) are generated too; `fleet.rs qm_trades()` reads them.
+- **Diggers split by demand:** `ore_shares` = the 4 steel : 1 mithril mix (`BAR_MIX`) turned into ore need by the recipes
+  (iron 4, mithril 1, coal 12), scaled by how far the QM stock is under need x `ORE_GOAL`; `best_site` deals Diggers to
+  the shortest ore, `rebalance` moves a surplus Digger ("ore demand" event). Iron stock full means no Diggers on iron.
+- **Smelters** (`iron_plan`): `pick_recipe` = steel or mithril (fewest bars against the mix) when a full pack's ore and
+  coal are in reach, else plain iron. A pack is 9 iron + 18 coal (steel) or 5 mithril + 20 coal (mithril); with 2+ coal in
+  the pack an iron ore smelts to steel (smelting.rs2), so iron packs never carry coal. The QM desk (`qm_smelt_load`)
+  hands the notes for up to 10 packs. Status: `fleet.qm.stock/ore_in/bars` by name.
+- **Bar desk** (`bar_out`): `bar_need` is name -> (bar obj, count); the keeper is the smith holding the most bars of any type.

@@ -151,7 +151,7 @@ pub enum BankOp {
     Withdraw { obj: u16, got: u16, noted: bool, min: u32 },
     /// withdraw exactly one `obj` (bank_main:inv INV_BUTTON1); skipped once held or when the bank has none
     WithdrawOne(u16),
-    /// withdraw one at a time until `n` are held (or the bank runs out, or the pack is full): an exact count. Withdraw-all
+    /// withdraw in chunks of 10, 5 and 1 until `n` are held (or the bank runs out, or the pack is full): an exact count. Withdraw-all
     /// of food overfilled the pack ("You don't have enough inventory space to withdraw that many."), the full pack sent
     /// the next plan to bank the food again, and Tam and Lux Steel cycled between booth and pack for 2 h with no failure
     /// (2026-11-19)
@@ -997,7 +997,10 @@ impl Exec {
                     Some(BankOp::WithdrawN { obj, n }) => {
                         if w.inv.count(*obj) >= *n || w.bank.count(*obj) == 0 || w.free_slots() == 0 || self.st.sends >= *n + 4 { self.st.idx += 1; self.st.sends = 0; }
                         else if tick {
-                            if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(1, *obj, slot, crate::ids::COM_BANK_INV); }
+                            // the biggest chunk that can't overshoot: withdraw-10 (button 3), -5 (2), -1 (bank.rs2)
+                            let left = *n - w.inv.count(*obj);
+                            let btn = if left >= 10 { 3 } else if left >= 5 { 2 } else { 1 };
+                            if let Some(slot) = w.bank.first_slot(*obj) { out.inv_button(btn, *obj, slot, crate::ids::COM_BANK_INV); }
                             self.st.sends += 1; self.st.last_send = Some(now);
                         }
                     }
