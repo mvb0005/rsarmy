@@ -113,6 +113,10 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             let bad = claims.unreachable();
             let mut locs: Vec<Key> = all.iter().filter(|l| !bad.contains(l)).copied().collect();
             if locs.is_empty() { locs = all.clone(); }
+            // never work a tree inside a hostile spawn's reach (Ned Mason cut oaks at 2925,3262 in the Dark Wizards' reach and died,
+            // 2026-11-23); if the whole site is in reach, work it anyway
+            let calm: Vec<Key> = locs.iter().filter(|l| crate::nav::spawns_near((l.1, l.2), 2) == 0).copied().collect();
+            if !calm.is_empty() { locs = calm; }
             let home_loc = home.map(|h| (all[h.rank % all.len()], h.count));
             let dead = st.dead_home();
             st.home = home_loc.map(|(k, _)| k).filter(|k| dead != Some(*k) && locs.contains(k));
@@ -221,15 +225,15 @@ mod tests {
     }
     fn trees(locs: &[Key]) -> Gather { Gather { task: "wc", source: Source::Locs { locs: locs.to_vec(), per: 1, home: None }, full: Full::Drop { keep: vec![1351], process: None } } }
     fn op_at(v: &[Action]) -> Option<Key> { match v.first() { Some(Action::OpLoc { id, x, z, .. }) => Some((*id, *x, *z)), _ => None } }
-    const A: Key = (1276, 3200, 3200);
-    const B: Key = (1276, 3204, 3200);
+    const A: Key = (1276, 3200, 3100);
+    const B: Key = (1276, 3204, 3100);
 
     /// refused at the nearest tree: our click is dropped, the next step takes another, and the refused one stays ours to skip
     #[test]
     fn refused_tree_moves_on() {
         let (mut st, mut c) = (State::default(), Claims::default());
         let g = trees(&[A, B]);
-        let w = bot((3200, 3201), 10);
+        let w = bot((3200, 3101), 10);
         assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(A));
         let (ours, ev) = on_refused("Ada", A, &mut st, &mut c);
         assert!(ours && ev.is_none(), "one bot's refusal is not fleet-wide");
@@ -242,12 +246,12 @@ mod tests {
     /// attacked at A (an npc beside it): A and B (4 tiles off) are left; the far tree C is worked next
     #[test]
     fn danger_skips_the_locs_near_the_attacker() {
-        const C: Key = (1276, 3220, 3200);
+        const C: Key = (1276, 3180, 3100);
         let (mut st, mut c) = (State::default(), Claims::default());
         let g = trees(&[A, B, C]);
-        let w = bot((3200, 3201), 10);
+        let w = bot((3200, 3101), 10);
         assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(A));
-        let bad = on_danger("Ada", (3201, 3200), &[A, B, C], &mut st, &mut c);
+        let bad = on_danger("Ada", (3201, 3100), &[A, B, C], &mut st, &mut c);
         assert!(bad.contains(&A) && bad.contains(&B) && !bad.contains(&C), "{bad:?}");
         assert!(matches!(step(&g, "Ada", &w, &mut st, &mut c).first(), Some(Action::Travel(_))), "C is out of sight: walk there, not back to A");
     }
@@ -257,7 +261,7 @@ mod tests {
     fn all_marked_still_works() {
         let (mut st, mut c) = (State::default(), Claims::default());
         for who in ["X", "Y"] { c.refuse(who, A); }
-        assert!(op_at(&step(&trees(&[A]), "Ada", &bot((3200, 3201), 10), &mut st, &mut c)).is_some());
+        assert!(op_at(&step(&trees(&[A]), "Ada", &bot((3200, 3101), 10), &mut st, &mut c)).is_some());
     }
 
     /// a fishing spot: one op per inventory, until full (a re-click ends the server's fishing loop)
@@ -312,8 +316,8 @@ mod tests {
     /// upstairs above the trees (the knife desk): travel down to one, never click it from the floor above
     #[test]
     fn other_floor_travels() {
-        let mut w = bot((3200, 3201), 10);
-        w.me.pos = Some((3200, 3201, 1));
+        let mut w = bot((3200, 3101), 10);
+        w.me.pos = Some((3200, 3101, 1));
         let v = step(&trees(&[A]), "Ada", &w, &mut State::default(), &mut Claims::default());
         assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
     }
@@ -322,7 +326,7 @@ mod tests {
     #[test]
     fn done_records_yield() {
         let (mut st, mut c) = (State::default(), Claims::default());
-        let mut w = bot((3200, 3201), 10);
+        let mut w = bot((3200, 3101), 10);
         w.frames = 100;
         step(&trees(&[A]), "Ada", &w, &mut st, &mut c);
         w.inv.slots[27] = Some((1511, 1)); w.frames = 107;
