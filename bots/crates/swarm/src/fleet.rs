@@ -667,6 +667,8 @@ pub fn status(s: &Shared) -> serde_json::Value {
             "hp": l.map(|l| [l.hp.0, l.hp.1]).unwrap_or_default(), "poisoned": l.is_some_and(|l| l.poison > 0), "poison_due": l.map(|l| l.poison).unwrap_or(0) })
     }).collect();
     let carriers: HashMap<String, crate::courier::Row> = { let r = crate::courier::rows(); members.iter().filter(|m| m.job == Job::Carrier).map(|m| (m.name.clone(), r.get(&m.name).cloned().unwrap_or_default())).collect() };
+    crate::armour_flow::observe_all(s, bar_counts(s).values().map(|n| *n as u64).sum());
+    let armour_flow = crate::armour_flow::status();
     serde_json::json!({ "members": members.len(), "online": online, "jobs": jobs, "sites": by_site,
         "target": { "size": f.size },
         "qm": { "stock": sites().trades.iter().map(|t| (t.name.clone(), f.stock.get(&t.cert).copied().unwrap_or(0))).collect::<HashMap<_, _>>(),
@@ -675,6 +677,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "qm_in": crate::desk::status(s, &qm_in_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()), "cook_food": crate::desk::status(s, &cook_food_desk()) },
         "carriers": carriers,
+        "armour_flow": armour_flow,
         "fletching": fletch_status(s),
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,

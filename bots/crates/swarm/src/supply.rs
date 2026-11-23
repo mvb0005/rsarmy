@@ -454,7 +454,7 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
     if let Some(c) = b.claims.get_mut(smith) {
         let h = held(c.obj);
         // (fewer in the pack than were made: the rest were delivered, and the claim shrinks with them)
-        if h < c.made { c.n = c.n.saturating_sub(c.made - h); c.made = h; } else { c.made = h; }
+        if h < c.made { c.n = c.n.saturating_sub(c.made - h); c.made = h; } else { crate::armour_flow::bump("made", (h - c.made) as u64); c.made = h; }
         if c.n == 0 { b.claims.remove(smith); }
         else if let Some(g) = gear::get(c.obj) {
             let sm = g.smith.as_ref()?;
@@ -897,6 +897,17 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
     Some(vec![Action::Travel(Goal::near(0, tx, tz, 2))])
 }
 
+/// A courier's wares split by the book: (how many fill an open order, the objs no open order wants). The dead ones (iron pieces made
+/// for orders that went to steel and mithril since) filled the pack: held > 0 forever, so the bar run never started and the pack had
+/// no room for the Smiths (live 2026-11-22: Tia Turner 9 and Wren Chandl 8 dead wares, ware_in 0 for 30 min).
+pub fn ware_split(w: &World) -> (u32, Vec<u16>) {
+    let held: HashMap<u16, u32> = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m });
+    let want: HashMap<u16, u32> = wanted_counts(&held, 28).into_iter().collect();
+    let mut dead: Vec<u16> = held.keys().filter(|o| !want.contains_key(o)).copied().collect(); dead.sort();
+    (want.values().sum(), dead)
+}
+/// orders filled so far (the armour_flow `equipped` link)
+pub fn given_total() -> u64 { BOOK.lock().unwrap().given as u64 }
 /// status JSON (army status → `supply`)
 pub fn status(s: &Shared) -> serde_json::Value {
     let b = BOOK.lock().unwrap();
