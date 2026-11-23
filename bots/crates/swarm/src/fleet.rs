@@ -1720,15 +1720,13 @@ fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<
 fn smelter_have(w: &World, obj: u16) -> u32 {
     w.inv.count(obj) + if w.bank_seen { w.bank.count(obj) } else { 0 } + cert_of(obj).map_or(0, |c| w.inv.count(c))
 }
-/// A Smith holding finished book wares: to the Buyer's hub (the think hook trades them at `supply_in`). None: the Buyer is
-/// offline (the wares stay in the pack, and the claim runs out), carry on with the xp items.
-fn book_handover(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, _g: &crate::gear::Gear) -> Option<Vec<Action>> {
-    let up = { let s = sh.lock().unwrap(); crate::supply::buyer(&s).is_some_and(|b| s.live.get(&b).is_some_and(|l| l.online)) };
-    if !up { return None; }
-    let (hx, hz) = crate::supply::HUB;
-    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "handing the book wares to the Buyer".into();
-    if w.region() == Region::Surface && w.dist(hx, hz) <= 6 { return Some(vec![]); }
-    Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, hx, hz, 3))])
+/// A Smith holding finished book wares: walk them to the Steel that ordered one (supply.rs deliver_plan; the think hook
+/// runs the trade). None: no orderer is deliverable now (in a quest pocket, offline): it keeps the wares and carries on.
+fn book_deliver(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let v = crate::supply::deliver_plan(&m.name, w, sh)?;
+    let to = crate::supply::delivering_to(&m.name).unwrap_or_default();
+    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = format!("delivering the book wares to {to}");
+    Some(v)
 }
 /// a smelter at the Quartermaster with nothing to smelt: no ore or notes on us, none in the bank, not off to smith
 fn smelter_needs_ore(w: &World) -> bool {
@@ -1744,11 +1742,11 @@ fn smelter_needs_ore(w: &World) -> bool {
 /// the most-bars iron item the level allows (25 xp a bar, 5 ticks an item), products banked.
 fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     // The armour book (supply.rs, user 2026-11-22: "equip our bots with the best armor we can craft"): the oldest order this
-    // Smith can make from the bars it holds or banks comes before xp items. Finished wares go to the Buyer at the hub.
+    // Smith can make from the bars it holds or banks comes before xp items. Finished wares go to the Steel that ordered one.
     let bars_at = |o: u16| w.inv.count(o) + if w.bank_seen { w.bank.count(o) } else { 0 };
     let book = crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + w.trade_mine.count(o), &bars_at);
-    if let Some(mk) = book.as_ref().filter(|mk| mk.left == 0 && mk.held > 0) {
-        if let Some(v) = book_handover(m, w, sh, mk.gear) { return Some(v); }
+    if book.as_ref().is_some_and(|mk| mk.left == 0 && mk.held > 0) {
+        if let Some(v) = book_deliver(m, w, sh) { return Some(v); }
     }
     let make = book.as_ref().filter(|mk| mk.left > 0);
     let (bar, per) = match make.and_then(|mk| mk.gear.smith.as_ref()) { Some(sm) => (sm.bar.unwrap_or(IRON_BAR), sm.bars), None => (IRON_BAR, iron_product(w.level(STAT_SMITHING)).3) };
@@ -1807,7 +1805,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         // reach ("no path … to 0,3186,3437~3", Una Wright 2026-11-17)
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let made = make.map(|mk| mk.gear.obj).unwrap_or(0);
+        let made = book.as_ref().map(|mk| mk.gear.obj).unwrap_or(0);
         let mut ops = junk_ops(&[HAMMER, bar, made]);
         ops.push(BankOp::WithdrawOne(HAMMER));
         ops.push(BankOp::Withdraw { obj: bar, got: bar, noted: false, min: per });
@@ -1994,10 +1992,12 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     /// last furnace/anvil menu click (smith_ui)
     smith_click: Option<Instant>,
     /// the shared trade engine's per-session control (swarm::desk)
-    dctl: crate::desk::DeskCtl }
+    dctl: crate::desk::DeskCtl,
+    /// a Smith's trade control as a book deliverer (supply::deliver_serve)
+    give: crate::desk::DeskCtl }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None, qm_stock: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default() } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default(), give: Default::default() } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -2247,13 +2247,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
-    // a Smith holding a book ware at the Buyer's hub: the supply_in desk (supply.rs), before any other desk
-    let book_in = m.job == Job::Smith && w.region() == Region::Surface && {
-        let spec = crate::supply::supply_in_desk();
-        w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || !crate::supply::smith_offer(name, w).is_empty())
-    };
-    if book_in && !exec.busy() { at_desk = true; }
-    else if !book_in && m.job == Job::Smith && !in_trade(w) && crate::desk::in_line(sh, &crate::supply::supply_in_desk(), name) { crate::desk::leave(sh, &crate::supply::supply_in_desk(), name); }
+    // a Smith delivering a book ware beside its Steel (supply.rs): the trade runs before any other desk
+    let book_give = m.job == Job::Smith && !on_stage && crate::supply::giving(name, w, sh);
+    if book_give { at_desk = true; }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
     // the owner cook serves it between fish trades
     let food = cook_food_desk();
@@ -2403,22 +2399,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let t = treasurer(&sh.lock().unwrap());
         if let Some(t) = t { crate::desk::partner_tick(name, &t, spec, load, w, out, sh, &mut ss.dctl); }
     }
-    else if book_in && at_desk {
-        let b = crate::supply::buyer(&sh.lock().unwrap());
-        if let Some(b) = b {
-            // diagnostic (supply_in windows closing without the load, Hal Weaver 2026-11-22): both sides of the window, 1/s
-            if in_trade(w) {
-                static DBG: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-                let due = { let mut d = DBG.lock().unwrap(); let ok = d.get(name).is_none_or(|t| t.elapsed() > Duration::from_millis(900)); if ok { d.insert(name.to_string(), Instant::now()); } ok };
-                if due {
-                    let cur = sh.lock().unwrap().desks.get("supply_in").and_then(|d| d.current.clone());
-                    let it = |i: &rs_proto::inv::Inv| i.slots.iter().flatten().copied().collect::<Vec<_>>();
-                    sh.lock().unwrap().event(format!("{name}: SUPPLY smith window: main_if {:?} with {:?}, mine {:?}, other {:?}, pack {:?}, offer {:?}, desk current {cur:?}, exec {}", w.main_if, w.texts.get(&3417), it(&w.trade_mine), it(&w.trade_other), it(&w.inv), crate::supply::smith_offer(name, w), exec.describe()));
-                }
-            }
-            crate::desk::partner_tick(name, &b, &crate::supply::supply_in_desk(), &crate::supply::smith_offer(name, w), w, out, sh, &mut ss.dctl);
-        }
-    }
+    else if book_give { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
     else if m.job == Job::Smith && at_desk {
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
         if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![], w, out, sh, &mut ss.dctl); }

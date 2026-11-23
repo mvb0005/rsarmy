@@ -858,3 +858,11 @@ read the stale host `.tui` once. It filtered by epochs and log line numbers by h
 **Surprise.** Entries filed just after a deploy stayed NOT-LIVE until the next deploy. The pods have no git, so
 `committed()` fell back to the entry's ledger time, and that time came after the reload. Liveness is now ancestry of
 the `army up … sha` running binary.
+
+## 2026-11-22: Smiths deliver the armour book themselves (user decision)
+Flint's supply_in (taking from Smiths at the hub), supply_out round trips (~243 ticks per item) and shop buys left the hub
+unattended and Smiths timed out (74 open orders, 6 filled). Now a Smith that finishes a claimed ware walks to the Steel that
+ordered it (`supply::deliver_plan`) and trades it as a ToPartner desk owner (`supply_out:<deliverer>`, one per deliverer,
+`supply::deliver_serve`), the same machinery the Buyer uses for its shop buys. A Steel in a quest pocket/box or off the
+surface is not deliverable; the Smith keeps the ware. Claims shrink as wares leave the pack, and a Smith holding a ware that
+fills an open order re-claims it after a hot reload. `supply_in` and its diagnostics are deleted.

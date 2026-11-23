@@ -77,6 +77,9 @@ pub const ALL: &[&[&Area]] = &[
     super::priestperil::BOXES, super::sheepherder::BOXES, super::waterfall::BOXES,
 ];
 
+/// the bot stands in some quest room or pocket box (a deliverer can't walk in: web walking has no path)
+pub fn in_any_box(w: &World) -> bool { ALL.iter().flat_map(|g| g.iter()).any(|a| a.at(w)) }
+
 #[cfg(test)]
 mod tests {
     use super::*;

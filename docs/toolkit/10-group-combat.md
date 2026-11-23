@@ -59,7 +59,7 @@ group) holds food, potions, spare gear and takes loot.
 ## Phases
 1. **Gear knowledge** (DONE 2026-11-22: `bots/tools/gen-gear.py` → `bots/data/gear.json`, `swarm::gear::best_for`) (toolkit slice 2 shape): generate `gear.json` from content — every wearable: slot, wear levels,
    bonuses, and its sources (smith recipe, craft recipe, shop, drop). A fighter computes its best wearable per slot.
-2. **Armour book** (DONE 2026-11-22: supply.rs book per slot; Smith route = a Smith claims the oldest order it can make and hands it to the Buyer at the `supply_in` desk; shop route = the Buyer buys; equip on receipt for every slot, quest garments left alone): supply.rs v2 — a demand book for any ware (weapons + every armour slot), a stock at the Quartermaster,
+2. **Armour book** (DONE 2026-11-22: supply.rs book per slot; Smith route = a Smith claims the oldest order it can make and delivers it to the Steel that ordered it (since 2026-11-22; `supply_out:<name>` desks, no `supply_in`); shop route = the Buyer buys; equip on receipt for every slot, quest garments left alone): supply.rs v2 — a demand book for any ware (weapons + every armour slot), a stock at the Quartermaster,
    delivery by desk; the receiver equips (new: equip on receipt for all slots). Smiths switch from xp iron bodies to
    filling the book (iron today; steel/mithril after phase 3).
 3. **Coal and mithril**: add coal and mithril sites to gen-fleet-sites.py (danger filter applies), Diggers mine them,

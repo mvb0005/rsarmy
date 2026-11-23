@@ -6,13 +6,15 @@
 //! stats allow that we can source now (`gear::best_for`: smithable from the bars the Smiths can get, or a shop) and, if
 //! that beats everything it carries, wears or banks, orders it. The order says how it is filled:
 //! - **Smith route** (armour; any ware a Smith can make): a Smith claims it (`make_next`: the oldest order it can make
-//!   from the bars it holds or banks) and hands the product to the Buyer at the `supply_in` desk (`desk::Flow::ToOwner`).
+//!   from the bars it holds or banks) and delivers the product to the Steel that ordered it (user 2026-11-22: the Buyer only
+//!   buys from shops), the way the Buyer delivers: `deliver_plan` walks to the Steel, `deliver_serve` runs the trade.
 //! - **Shop route** (a ware only a shop supplies, like Zeke's mithril scimitar): the Buyer buys it (content `owned_shop`
 //!   npcs and their stock from gear.json), with a lower ware that is still an upgrade standing in while it is sold out.
 //! - **The Buyer** (`Job::Buyer`, control `"buyer": "<name>"`, like the mule) holds both, and runs the handout desk
-//!   (`supply_out`, `desk::Flow::ToPartner`) at the Al Kharid bank. Its coins come from the treasury (`fleet::want_coins`).
+//!   (`supply_out:<name>`, `desk::Flow::ToPartner`, wherever the deliverer stands). Its coins come from the treasury (`fleet::want_coins`).
 //! - **Delivery** (user 2026-11-18, "Buyer delivers"): Steels quest almost all the time, and their 5-minute rests kept
-//!   ending before a walk to Al Kharid did. So the Buyer walks to an orderer whose wares it holds and trades them there.
+//!   ending before a walk to Al Kharid did. So a deliverer (the Buyer with its shop buys, a Smith with what it made) walks to an
+//!   orderer whose wares it holds and trades them there. An orderer in a quest pocket is not delivered to (`deliverable`).
 //!   The orderer pauses only for the trade: an interruptible step (travel, walk, wait) is dropped, and a dialogue, bank or
 //!   shop step finishes first. The quester re-plans from its stage and inventory afterwards.
 //! - **Equip on receipt**, every slot: a worn slot is replaced by something better only outside a quest (a quest wears its
@@ -38,16 +40,16 @@ use crate::world::{Region, World};
 
 use crate::gear::{self, Gear, Sources, Stats};
 
-/// the handout desk: the Buyer stands east of the Al Kharid bank booths (booths at x 3268, z 3164-3169)
+/// the Buyer's spot: east of the Al Kharid bank booths (booths at x 3268, z 3164-3169)
 pub const HUB: (i32, i32) = (3270, 3167);
 /// the booth beside it (pack/loc.pack 2213 bankbooth, m51_49.jm2)
 pub const BOOTH: (u16, i32, i32) = (crate::ids::LOC_BANK_BOOTH, 3268, 3167);
-pub fn desk() -> DeskSpec {
-    DeskSpec { level: 0, name: "supply_out", flow: Flow::ToPartner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::Always }
-}
-/// the Smiths' hand-in: the Buyer at the hub takes the book wares a Smith made
-pub fn supply_in_desk() -> DeskSpec {
-    DeskSpec { level: 0, name: "supply_in", flow: Flow::ToOwner, at: HUB, radius: 10, timeout: Duration::from_secs(12), requeue: Requeue::IfHolding }
+/// The handout desk of one deliverer (the Buyer or a Smith), where it stands: each has its own, so deliveries run side by
+/// side. The name is interned (a desk's state is keyed by a `&'static str`).
+pub fn give_desk(deliverer: &str, at: (i32, i32)) -> DeskSpec {
+    static NAMES: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
+    let name = *NAMES.lock().unwrap().entry(deliverer.to_string()).or_insert_with(|| Box::leak(format!("supply_out:{deliverer}").into_boxed_str()));
+    DeskSpec { level: 0, name, flow: Flow::ToPartner, at, radius: SERVE + 3, timeout: Duration::from_secs(12), requeue: Requeue::Always }
 }
 /// an order not refreshed for this long is dropped (its orderer went questing, logged out, or got the item elsewhere)
 /// (30 min: a Steel orders during a 5-minute rest between quests and collects at a later one; 2 min dropped every order
@@ -86,12 +88,12 @@ fn shop_options(o: &Order) -> Vec<&'static Gear> {
 fn weapon_ok(g: &Gear) -> bool { g.slot != "righthand" || crate::duel::WEAPONS.contains(&g.obj) }
 /// the shop to buy `g` at: the one nearest the hub
 fn shop_of(g: &'static Gear) -> Option<&'static gear::Shop> { g.shops.iter().min_by_key(|s| (s.at[0] - HUB.0).abs().max((s.at[1] - HUB.1).abs())) }
-/// a Smith's claim on the book: `n` of `obj` to make (and hand to the Buyer), from `since`
+/// a Smith's claim on the book: `n` of `obj` to make (and deliver), from `since`
 #[derive(Clone, Debug)]
 struct Claim { obj: u16, n: u32, made: u32, since: Instant }
-/// a claim not completed within this is dropped (its Smith went off or the Buyer never came)
+/// a claim not completed within this is dropped (its Smith went off or no orderer was ever deliverable)
 const CLAIM_MAX: Duration = Duration::from_secs(25 * 60);
-/// most pieces one Smith claims at a time (it carries them to the hub)
+/// most pieces one Smith claims at a time (it carries them to the orderers)
 const CLAIM_CAP: u32 = 6;
 #[derive(Clone, Debug)]
 struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32), serving: Option<Instant> }
@@ -118,16 +120,18 @@ struct Book {
     trip: Option<(u16, u32, u32, Instant, u64)>,
     /// wares whose price beat our coins once: ask the treasury for more next time
     dear: HashSet<u16>,
-    /// orderers whose item the Buyer holds (they walk to the desk)
-    ready: HashSet<String>,
+    /// orderers a deliverer holds the item for and can be delivered to now: orderer → the deliverers (Buyer, Smiths)
+    ready: HashMap<String, HashSet<String>>,
     /// handed out (for the status line)
     given: u64,
-    /// the delivery under way
-    deliver: Option<Delivery>,
+    /// the deliveries under way, by deliverer
+    delivers: HashMap<String, Delivery>,
+    /// when each deliverer last stood within SERVE of its target, ready to trade (stale after 3 s)
+    near: HashMap<String, Instant>,
     /// orderers we gave up delivering to for a while (unreachable, never stood still)
     skip: HashMap<String, Instant>,
-    /// the Buyer's Live.fails at the last unsafe-path skip (each failure counts once)
-    unsafe_seen: u64,
+    /// a deliverer's Live.fails at its last unsafe-path skip (each failure counts once)
+    unsafe_seen: HashMap<String, u64>,
     log: Vec<String>,
 }
 /// Lock order: `Shared` before `BOOK` (the desk's load_for and the status writer run under `Shared`). Never lock `Shared`
@@ -136,23 +140,19 @@ static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 
 fn ev(l: String) { BOOK.lock().unwrap().log.push(l); }
 
-fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
-/// last think (epoch ms) the Buyer stood within SERVE of its delivery target, ready to trade (stale after 3 s)
-static BUYER_NEAR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn buyer_near() -> bool { now_ms().saturating_sub(BUYER_NEAR_MS.load(std::sync::atomic::Ordering::Relaxed)) < 3000 }
 /// orderers holding still for their delivery
 static HOLDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 const HOLD_GRACE: Duration = Duration::from_secs(20);
-/// The Buyer is delivering to us and stands close: hold still for the trade, questing or not (army::plan returns an
-/// empty plan; the session's combat tick is skipped). The Buyer's SERVE_MAX bounds it: it gives up and walks off.
+/// A deliverer is delivering to us and stands close: hold still for the trade, questing or not (army::plan returns an
+/// empty plan; the session's combat tick is skipped). The deliverer's SERVE_MAX bounds it: it gives up and walks off.
 /// (A 60 s cap here that never reset left Ula standing beside Flint for 25 min without asking, 2026-11-18.)
 pub fn hold_for_pickup(name: &str, _w: &World) -> bool {
-    let to_us = BOOK.lock().unwrap().deliver.as_ref().is_some_and(|d| d.to == name);
-    // sticky for HOLD_GRACE after the Buyer was last beside us: a one-think gap let the quest plan a step, and pausing it
+    let to_us = { let b = BOOK.lock().unwrap(); b.delivers.iter().find(|(_, d)| d.to == name).map(|(f, _)| b.near.get(f).is_some_and(|t| t.elapsed() < Duration::from_secs(3))) };
+    // sticky for HOLD_GRACE after the deliverer was last beside us: a one-think gap let the quest plan a step, and pausing it
     // again closed the trade window that was just opening ("Other player declined trade", Gus, Fen, 2026-11-19)
     let mut h = HOLDING.lock().unwrap();
-    if to_us && buyer_near() { h.insert(name.to_string(), Instant::now()); }
-    let held = to_us && h.get(name).is_some_and(|t| t.elapsed() < HOLD_GRACE);
+    if to_us == Some(true) { h.insert(name.to_string(), Instant::now()); }
+    let held = to_us.is_some() && h.get(name).is_some_and(|t| t.elapsed() < HOLD_GRACE);
     if !held { h.remove(name); }
     held
 }
@@ -208,8 +208,11 @@ fn order_for(stats: &Stats, slot: &'static str, owned: Option<i32>, src: &Source
 
 /// the Buyer is handing us our order right now (the session skips our combat tick)
 pub fn picking(name: &str) -> bool { HOLDING.lock().unwrap().contains_key(name) }
-/// the delivery desk: wherever the Buyer stands
-fn desk_at(at: (i32, i32)) -> DeskSpec { DeskSpec { at, radius: SERVE + 3, ..desk() } }
+/// An orderer a deliverer may walk to now: on the surface and outside every quest pocket and box (web walking can't enter
+/// those: "no safe path", Eli in a dungeon, 2026-11-19). Otherwise the deliverer holds the item and moves on.
+pub fn deliverable(w: &World) -> bool {
+    w.pos().is_some_and(|(_, z, l)| l == 0 && z < 6400) && !crate::quest::boxes::in_any_box(w)
+}
 /// a step we may drop for the trade (the quester re-plans from stage and inventory); dialogues, banks, shops finish first
 pub(crate) fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "walk", "wait"].iter().any(|p| exec.label().starts_with(p)) }
 
@@ -255,12 +258,13 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             }
         }
     }
-    let (buyer, bheld, bpos, src) = {
+    // the deliverers: the Buyer and the Smiths, with what each holds and where it stands
+    let (dels, src) = {
         let s = sh.lock().unwrap();
         let b = buyer(&s);
-        let l = b.as_ref().and_then(|b| s.live.get(b)).filter(|l| l.online);
-        let held: Vec<u16> = l.map(|l| l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect()).unwrap_or_default();
-        (b, held, l.and_then(|l| l.pos), book_sources(&s))
+        let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && (m.job == Job::Smith || Some(&m.name) == b.as_ref()))
+            .filter_map(|m| s.live.get(&m.name).filter(|l| l.online).map(|l| (m.name.clone(), l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect(), l.pos))).collect();
+        (dels, book_sources(&s))
     };
     // the orders: recomputed every few seconds (what we own and what the Smiths can make change by the minute)
     let now = Instant::now();
@@ -292,36 +296,46 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         if want.is_empty() { b.ready.remove(name); } else { b.orders.insert(name.to_string(), want); }
         b.log.extend(log);
     }
-    // what the Buyer can hand us now (in the trade window our items have left the Buyer's inventory (Live): read the window
-    // then, or we stop accepting and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula, 2026-11-19))
+    // what the deliverers can hand us now (in the trade window our items have left the deliverer's inventory (Live): read the
+    // window then, or we stop accepting and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula, 2026-11-19))
     let room = w.free_slots();
-    let (give, orders) = {
+    let avail = deliverable(w);
+    let (give, orders, from) = {
         let mut b = BOOK.lock().unwrap();
         let Some(orders) = b.orders.get(name).cloned() else { return };
-        let mut give = gives(&orders, &|obj| bheld.contains(&obj) || (trading && w.trade_other.count(obj) > 0));
+        let from = b.delivers.iter().find(|(_, d)| d.to == name).map(|(f, _)| f.clone());
+        let mut able: HashSet<String> = HashSet::new();
+        let mut give: Vec<u16> = vec![];
+        for (dn, held, _) in &dels {
+            let ours = from.as_deref() == Some(dn.as_str());
+            let g = gives(&orders, &|obj| held.contains(&obj) || (trading && ours && w.trade_other.count(obj) > 0));
+            if !g.is_empty() { able.insert(dn.clone()); }
+            if ours { give = g; }
+        }
         give.truncate(room.max(if trading { 28 } else { 0 }));
-        if !give.is_empty() && (room >= 1 || trading) { b.ready.insert(name.to_string()); } else { b.ready.remove(name); }
-        (give, orders)
+        if !able.is_empty() && avail && (room >= 1 || trading) { b.ready.insert(name.to_string(), able); } else { b.ready.remove(name); }
+        (give, orders, from)
     };
-    stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, buyer holds {bheld:?}, orders {}, exec {}", orders.len(), exec.describe()));
-    // the delivery: the Buyer stands within NEAR (same floor), its turn is ours
-    let Some(buyer) = buyer else { return };
-    let close = bpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
+    stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, from {from:?}, orders {}, exec {}", orders.len(), exec.describe()));
+    // the delivery: the deliverer stands within NEAR (same floor), its turn is ours
+    let Some(from) = from else { return };
+    let fpos = dels.iter().find(|d| d.0 == from).and_then(|d| d.2);
+    let close = fpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
     if give.is_empty() { return; }
     if !((room >= 1) && close && hold_for_pickup(name, w)) && !trading { return; }
-    let Some((bx, bz, _)) = bpos else { return };
+    let Some((bx, bz, _)) = fpos else { return };
     // never within 3 s of a trade window (the gap between its two screens reads as "not trading")
     let near_window = trading || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !near_window && exec.busy() {
         if !interruptible(exec) { return; } // a dialogue, bank or shop step finishes first
         exec.set(vec![]); // (no close_modal: it closed trade windows as they opened)
-        ev(format!("{name}: SUPPLY pausing ({}) for the Buyer's delivery", if questing { "quest" } else { "combat" }));
+        ev(format!("{name}: SUPPLY pausing ({}) for {from}'s delivery", if questing { "quest" } else { "combat" }));
     }
     reached(name);
-    crate::desk::partner_tick(name, &buyer, &desk_at((bx, bz)), &give.iter().map(|o| (*o, 1)).collect(), w, out, sh, ctl);
+    crate::desk::partner_tick(name, &from, &give_desk(&from, (bx, bz)), &give.iter().map(|o| (*o, 1)).collect(), w, out, sh, ctl);
 }
-/// the Buyer's last frame in a trade window
-static LAST_WINDOW: Mutex<Option<Instant>> = Mutex::new(None);
+/// a deliverer's last frame in a trade window
+static LAST_WINDOW: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static WIELD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// diagnostics for a supply trade window that sits open (5 in a row closed by the 20 s watchdog with both sides idle,
@@ -340,21 +354,15 @@ fn stuck_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, extra: impl FnOnce
         due
     };
     if !due { return; }
-    let desk = { let s = sh.lock().unwrap(); s.desks.get("supply_out").map(|d| format!("current {:?} load {:?} queue {}", d.current, d.load, d.queue.len())).unwrap_or_default() };
+    let desk = { let s = sh.lock().unwrap(); s.desks.iter().filter(|(k, _)| k.starts_with("supply_out:")).map(|(k, d)| format!("{k}: current {:?} load {:?} queue {}", d.current, d.load, d.queue.len())).collect::<Vec<_>>().join("; ") };
     let r = REACHED.lock().unwrap().get(name).map(|t| t.elapsed().as_millis());
     ev(format!("{name}: SUPPLY trade open 6 s: main_if {:?} with {:?}, mine {:?}, other {:?}, desk {desk}, desk tick {r:?} ms ago, {}",
         w.main_if, w.texts.get(&3417), items(&w.trade_mine), items(&w.trade_other), extra()));
 }
 
-/// what the desks hand or take: at `supply_out` the wares the Buyer holds for this orderer; at `supply_in` what a Smith made
-fn load_for(s: &Shared, spec: &DeskSpec, partner: &str) -> Option<Load> {
-    if spec.name == "supply_in" {
-        // (the claim alone: once the Smith's offer is in the window the wares have left its Live inventory, and a load that
-        // needs them there closed every open window as "no line of ours holds"; the desk checks the pack at the pick)
-        let c = BOOK.lock().unwrap().claims.get(partner).cloned()?;
-        return Some(vec![(c.obj, 0)]);
-    }
-    let l = s.live.get(&buyer(s)?)?;
+/// what a deliverer's desk hands one orderer: the wares the deliverer holds for it, one per open order
+fn load_for(s: &Shared, deliverer: &str, partner: &str) -> Option<Load> {
+    let l = s.live.get(deliverer)?;
     let has = |obj: u16| l.inv.iter().any(|(o, n)| *o == obj && *n > 0);
     let objs = BOOK.lock().unwrap().orders.get(partner).map(|o| gives(o, &has))?;
     (!objs.is_empty()).then(|| objs.into_iter().map(|o| (o, 1)).collect())
@@ -372,8 +380,9 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
     b.claims.retain(|_, c| c.since.elapsed() < CLAIM_MAX);
     if let Some(c) = b.claims.get_mut(smith) {
         let h = held(c.obj);
-        c.made = c.made.max(h);
-        if h == 0 && c.made > 0 { b.claims.remove(smith); }
+        // (fewer in the pack than were made: the rest were delivered, and the claim shrinks with them)
+        if h < c.made { c.n = c.n.saturating_sub(c.made - h); c.made = h; } else { c.made = h; }
+        if c.n == 0 { b.claims.remove(smith); }
         else if let Some(g) = gear::get(c.obj) {
             let sm = g.smith.as_ref()?;
             let can = sm.bar.map(|bar| bars(bar) / sm.bars.max(1)).unwrap_or(0);
@@ -383,6 +392,15 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
         }
     }
     let now = Instant::now();
+    // after a hot reload the claims are gone but the pack still holds the wares: a ware held that fills an open Smith-route
+    // order is claimed again as made, whatever the bars (the Smith then delivers it, not wanders on with an orphan)
+    let reclaim = b.orders.values().flatten().filter(|o| o.route == Route::Smith && now.duration_since(o.at) < STALE).find_map(|o| acceptable(o, &|x| held(x) > 0));
+    if let Some(obj) = reclaim {
+        let h = held(obj);
+        b.claims.insert(smith.to_string(), Claim { obj, n: h, made: h, since: now });
+        b.log.push(format!("{smith}: SUPPLY smith re-claims {h} {} it holds for the book", name_of(obj)));
+        return Some(Make { gear: gear::get(obj)?, left: 0, held: h });
+    }
     let mut open: Vec<(Instant, u16)> = vec![];
     for o in b.orders.values().flatten().filter(|o| o.route == Route::Smith && now.duration_since(o.at) < STALE) { open.push((o.placed, o.obj)); }
     open.sort();
@@ -406,11 +424,6 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
 }
 /// The Smith's claimed ware (the anvil menu click reads its position)
 pub fn making(smith: &str) -> Option<&'static Gear> { BOOK.lock().unwrap().claims.get(smith).and_then(|c| gear::get(c.obj)) }
-/// What a Smith offers at `supply_in`: its claimed ware, when its pack (or its open offer) holds one
-pub fn smith_offer(smith: &str, w: &World) -> Load {
-    BOOK.lock().unwrap().claims.get(smith).filter(|c| w.inv.count(c.obj) + w.trade_mine.count(c.obj) > 0).map(|c| vec![(c.obj, 0)]).unwrap_or_default()
-}
-
 /// The Buyer's think (session loop): serve the desk when anyone's in line, else plan the next buy.
 /// tripwire: the Buyer's ladder wares (inventory + its trade offer) and the desk's completed trades at the last think
 static TRIP_WIRE: Mutex<Option<(u32, u64)>> = Mutex::new(None);
@@ -418,7 +431,7 @@ fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
     // (not around a trade window: an offered item shows in both inventory and offer for a frame, a false alarm)
     if crate::army::in_trade(w) { *TRIP_WIRE.lock().unwrap() = None; return; }
     let held: u32 = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).map(|(_, n)| *n).sum();
-    let done = sh.lock().unwrap().desks.get("supply_out").map(|d| d.done).unwrap_or(0);
+    let done = sh.lock().unwrap().desks.get(give_desk(name, HUB).name).map(|d| d.done).unwrap_or(0);
     let mut t = TRIP_WIRE.lock().unwrap();
     if let Some((h0, d0)) = *t {
         // fewer wares, and no handout completed since: lost (two mithril scimitars vanished, 2026-11-18/19)
@@ -430,30 +443,13 @@ fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
     *t = Some((held, done));
 }
 
-/// diagnostics: the hand-in desk has a line but no one is picked (every 20 s): why the pick would skip each one
-fn hub_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, trading: bool) {
-    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    let (q, cur, why) = {
-        let s = sh.lock().unwrap();
-        let Some(d) = s.desks.get("supply_in") else { return };
-        if d.queue.is_empty() || d.current.is_some() { return; }
-        let spec = supply_in_desk();
-        let why: Vec<String> = d.queue.iter().map(|n| { let l = s.live.get(n); format!("{n}: load {:?}, holds {:?}, near {:?}", load_for(&s, &spec, n), l.map(|l| l.inv.iter().filter(|(_, c)| *c > 0).count()), l.map(|l| l.pos)) }).collect();
-        (d.queue.len(), d.current.clone(), why)
-    };
-    let mut last = LAST.lock().unwrap();
-    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { return; }
-    *last = Some(Instant::now());
-    ev(format!("{name}: SUPPLY hub line {q}, current {cur:?}, trading {trading}, in_trade {}: {}", crate::army::in_trade(w), why.join("; ")));
-}
-
 pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, coin: &mut DeskCtl) {
     // travel within web walking's danger caps: the RC army's "fast" mode (session default for non-fleet jobs) ignores
     // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
     exec.fast = false;
     tripwire(name, w, exec, sh);
     { let mut b = BOOK.lock().unwrap(); b.buyer_inv = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m }); }
-    stuck_note(name, w, sh, || { let b = BOOK.lock().unwrap(); format!("buyer: deliver {:?}, exec {}", b.deliver.as_ref().map(|d| (&d.to, d.obj, d.serving.map(|t| t.elapsed().as_secs()))), exec.describe()) });
+    stuck_note(name, w, sh, || { let b = BOOK.lock().unwrap(); format!("buyer: deliver {:?}, exec {}", b.delivers.get(name).map(|d| (&d.to, d.obj, d.serving.map(|t| t.elapsed().as_secs()))), exec.describe()) });
     // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
     let cout = crate::fleet::coin_out_desk();
     let (target, treasurer) = { let s = sh.lock().unwrap(); (s.fleet.coin_need.get(name).copied(), crate::fleet::treasurer(&s)) };
@@ -468,11 +464,37 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
             if at_spot && (!exec.busy() || in_coin_trade) { crate::desk::partner_tick(name, &t, &cout, &vec![(COINS, 0)], w, out, sh, coin); return; }
         }
     } else if crate::desk::in_line(sh, &cout, name) && !crate::army::in_trade(w) { crate::desk::leave(sh, &cout, name); }
-    // (3 s after any trade window, ours or not: a declined window closes a tick before the offered ware comes back, and
-    // that one think read "nothing left to give", dropped the delivery and walked to Zeke's for another, 5 min, 2026-11-19)
-    if crate::army::in_trade(w) { *LAST_WINDOW.lock().unwrap() = Some(Instant::now()); }
-    let after_window = LAST_WINDOW.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-    let trading = crate::army::in_trade(w) || after_window || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    // a delivery (a shop buy for an orderer) under way, or its trade
+    if deliver_serve(name, w, out, exec, sh, ctl) { return; }
+    if exec.busy() || trading_now(name, w, ctl) { return; }
+    if let Some(v) = buyer_plan(m, w, &exec.routes, sh) { if !v.is_empty() { exec.set(v); } }
+}
+
+/// a trade window up, or just closed (3 s after any trade window, ours or not: a declined window closes a tick before the
+/// offered ware comes back, and that one think read "nothing left to give", dropped the delivery and walked to Zeke's for
+/// another, 5 min, 2026-11-19)
+fn trading_now(name: &str, w: &World, ctl: &DeskCtl) -> bool {
+    if crate::army::in_trade(w) { LAST_WINDOW.lock().unwrap().insert(name.to_string(), Instant::now()); }
+    let after_window = LAST_WINDOW.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    crate::army::in_trade(w) || after_window || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+}
+
+/// who `name` is delivering to now
+pub fn delivering_to(name: &str) -> Option<String> { BOOK.lock().unwrap().delivers.get(name).map(|d| d.to.clone()) }
+
+/// Is `name` giving a delivery right now: a delivery to a target within SERVE, or its trade window? (the session skips its
+/// own plan for that, and `deliver_serve` runs the trade)
+pub fn giving(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> bool {
+    let Some(to) = BOOK.lock().unwrap().delivers.get(name).map(|d| d.to.clone()) else { return false };
+    if crate::army::in_trade(w) { return true; }
+    let (Some((x, z, l)), Some((tx, tz, tl))) = (w.pos(), sh.lock().unwrap().live.get(&to).filter(|l| l.online).and_then(|l| l.pos)) else { return false };
+    tl == l && (tx - x).abs().max((tz - z).abs()) <= SERVE
+}
+
+/// The deliverer's side of a delivery (the Buyer's think and a Smith's): the trade in progress, or standing beside the
+/// orderer to serve it, or giving up on it. True when it took this think.
+pub fn deliver_serve(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) -> bool {
+    let trading = trading_now(name, w, ctl);
     // a delivery under way: where its orderer is now
     // nothing left to give this orderer (it's ours no more, or the order changed): drop the delivery
     let d = {
@@ -480,53 +502,41 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
         // (what we hold counts our open offer: in the trade the ware sits there, and the frame between the two trade screens
         // read "nothing to give", dropped the delivery, and the confirm screen waited out the 20 s watchdog with nobody
         // accepting on our side: Ada, Ula, 2026-11-19)
-        let ok = b.deliver.as_ref().is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) + w.trade_mine.count(obj) > 0).is_empty()));
-        if !ok && !trading { b.deliver = None; }
-        b.deliver.clone()
+        let ok = b.delivers.get(name).is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) + w.trade_mine.count(obj) > 0).is_empty()));
+        if !ok && !trading { b.delivers.remove(name); }
+        b.delivers.get(name).cloned()
+    };
+    let run = |x: i32, z: i32, w: &World, out: &mut Out, ctl: &mut DeskCtl| {
+        BOOK.lock().unwrap().near.insert(name.to_string(), Instant::now());
+        reached(name);
+        crate::desk::owner_tick(name, &[&give_desk(name, (x, z))], w, out, sh, ctl, &|s: &Shared, _: &DeskSpec, p: &str| load_for(s, name, p));
     };
     // our supply trade under way (the desk saw its window lately): the desk runs it to the end, delivery or not
     if trading && ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
-        if let Some((x, z, _)) = w.pos() {
-            BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
-            reached(name);
-            crate::desk::owner_tick(name, &[&desk_at((x, z)), &supply_in_desk()], w, out, sh, ctl, &load_for);
-            return;
-        }
+        if let Some((x, z, _)) = w.pos() { run(x, z, w, out, ctl); return true; }
     }
     if let (Some(d), Some((x, z, lv))) = (d, w.pos()) {
         let tpos = sh.lock().unwrap().live.get(&d.to).filter(|l| l.online).and_then(|l| l.pos);
         match tpos {
             Some((tx, tz, tl)) if tl == lv && (tx - x).abs().max((tz - z).abs()) <= SERVE => {
                 // overdue (beside them SERVE_MAX, or DELIVER_MAX in all): give up, skip them a while, walk on
-                let serving = { let mut b = BOOK.lock().unwrap(); b.deliver.as_mut().map(|d| *d.serving.get_or_insert_with(Instant::now)).unwrap_or_else(Instant::now) };
+                let serving = { let mut b = BOOK.lock().unwrap(); b.delivers.get_mut(name).map(|d| *d.serving.get_or_insert_with(Instant::now)).unwrap_or_else(Instant::now) };
                 if !trading && (serving.elapsed() > SERVE_MAX || d.since.elapsed() > DELIVER_MAX) {
-                    { let mut b = BOOK.lock().unwrap(); b.deliver = None; b.skip.insert(d.to.clone(), Instant::now() + SKIP_FOR); }
+                    { let mut b = BOOK.lock().unwrap(); b.delivers.remove(name); b.skip.insert(d.to.clone(), Instant::now() + SKIP_FOR); }
                     ev(format!("{name}: SUPPLY gave up delivering to {} (beside them {} s, {} s in all); skipping them {} min", d.to, serving.elapsed().as_secs(), d.since.elapsed().as_secs(), SKIP_FOR.as_secs() / 60));
-                    crate::desk::leave(sh, &desk(), &d.to);
-                    return;
+                    crate::desk::leave(sh, &give_desk(name, (x, z)), &d.to);
+                    return true;
                 }
                 // close: stop walking, serve from here
                 if exec.busy() && !trading && exec.label().starts_with("travel") { exec.set(vec![]); }
-                if !exec.busy() || trading {
-                    BUYER_NEAR_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
-                    reached(name);
-                    crate::desk::owner_tick(name, &[&desk_at((x, z)), &supply_in_desk()], w, out, sh, ctl, &load_for);
-                    return;
-                }
+                if !exec.busy() || trading { run(x, z, w, out, ctl); return true; }
             }
             // the orderer walked on: re-aim the trip (a travel's goal is fixed when it starts)
             Some((tx, tz, _)) if exec.busy() && !trading && exec.label().starts_with("travel") && (tx - d.goal.0).abs().max((tz - d.goal.1).abs()) > 10 => { exec.set(vec![]); }
             _ => {}
         }
     }
-    // idle at the hub: the Smiths' hand-in desk (the book wares they made)
-    // (also while a window is open: the first frame of a Smith's trade has no `seen` yet, and waiting for one stalled it)
-    if !exec.busy() && w.region() == Region::Surface && w.dist(HUB.0, HUB.1) <= 3 {
-        crate::desk::owner_tick(name, &[&supply_in_desk()], w, out, sh, ctl, &load_for);
-        hub_note(name, w, sh, trading);
-    }
-    if exec.busy() || trading { return; }
-    if let Some(v) = buyer_plan(m, w, &exec.routes, sh) { if !v.is_empty() { exec.set(v); } }
+    false
 }
 
 /// The Buyer's next step. Some(empty) = stand (at the desk).
@@ -542,7 +552,7 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         let mut b = BOOK.lock().unwrap();
         b.orders.retain(|_, v| { v.retain(|o| now.duration_since(o.at) < STALE); !v.is_empty() });
         let live: HashSet<String> = b.orders.keys().cloned().collect();
-        b.ready.retain(|n| live.contains(n));
+        b.ready.retain(|n, _| live.contains(n));
         // the last shop visit came up short: that ware is sold out until its restock
         if let Some((obj, before, target, at, seq)) = b.trip.take() {
             let have = w.inv.count(obj);
@@ -557,7 +567,7 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
             }
         }
         // each Shop-route order is covered by a ware we hold (best first), else it needs the best ware in stock that satisfies it
-        // (Smith-route orders are the Smiths': their wares come in at the supply_in desk)
+        // (Smith-route orders are the Smiths': they deliver what they make themselves)
         let open = |obj: u16| b.sold_out.get(&obj).is_none_or(|t| now >= *t);
         let mut have: HashMap<u16, u32> = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m });
         let mut per: HashMap<u16, u32> = HashMap::new();
@@ -572,11 +582,11 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
         let mut need: Vec<(&'static Gear, u32)> = per.iter().filter_map(|(o, n)| gear::get(*o).map(|g| (g, *n))).collect();
         need.sort_by_key(|(g, _)| (g.cost, g.obj));
         // serve before shopping: someone whose wares we hold is on the way (Flint left for Zeke's as Sol arrived)
-        let coming = b.ready.iter().any(|n| b.orders.get(n).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty()));
+        let coming = b.ready.iter().filter(|(_, f)| f.contains(&m.name)).any(|(n, _)| b.orders.get(n).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty()));
         (if coming { vec![] } else { need }, b.dear.clone())
     };
     // deliveries first: the orderer nearest to us whose item we hold, on the ground floor of the surface
-    if let Some(v) = deliver_plan(m, w, sh) { return Some(v); }
+    if let Some(v) = deliver_plan(&m.name, w, sh) { return Some(v); }
     let Some(&(x, n)) = need.first() else {
         // nothing to buy: stand at the desk (spend the treasury's coins on nothing)
         sh.lock().unwrap().fleet.coin_need.remove(&m.name);
@@ -609,51 +619,52 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
     Some(vec![Action::Shop { npc: shop.npc, sell: vec![], buy: Some((x.obj, shop.slot)), until: Cond::AtLeast(x.obj, target), timeout: 25 }])
 }
 
-/// The next delivery step: Some(walk to the orderer) / Some(empty: there, serving); None = nothing to deliver.
-fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+/// The next delivery step of a deliverer (the Buyer, a Smith): Some(walk to the orderer) / Some(empty: there, serving);
+/// None = nothing to deliver (no orderer it holds a ware for is deliverable now: it keeps the ware and moves on).
+pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let now = Instant::now();
     let me = w.pos()?;
     let live: HashMap<String, (i32, i32, u8)> = { let s = sh.lock().unwrap(); s.live.iter().filter(|(_, l)| l.online).filter_map(|(n, l)| l.pos.map(|p| (n.clone(), p))).collect() };
     // read under Shared BEFORE taking BOOK: Shared then BOOK is the order (status() runs under Shared). Locking Shared with BOOK held
     // deadlocked the whole army against the status writer (all 4 workers parked, rcarmy.json stale 15 min, 2026-11-19 16:33)
-    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(&m.name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
+    let unsafe_now = { let s = sh.lock().unwrap(); s.live.get(name).map(|l| (l.fails, l.last_error.contains("no safe path"))) };
     let mut b = BOOK.lock().unwrap();
     b.skip.retain(|_, t| now < *t);
     // the current one: still wanted, still ours to give, not overdue
-    if let Some(d) = b.deliver.clone() {
-        let ok = b.ready.contains(&d.to) && b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty());
-        if !ok { b.deliver = None; }
+    if let Some(d) = b.delivers.get(name).cloned() {
+        let ok = b.ready.get(&d.to).is_some_and(|f| f.contains(name)) && b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty());
+        if !ok { b.delivers.remove(name); }
         else if now.duration_since(d.since) > DELIVER_MAX {
-            b.deliver = None; b.skip.insert(d.to.clone(), now + SKIP_FOR);
-            b.log.push(format!("{}: SUPPLY gave up delivering to {} after {} s; skipping them {} min", m.name, d.to, DELIVER_MAX.as_secs(), SKIP_FOR.as_secs() / 60));
+            b.delivers.remove(name); b.skip.insert(d.to.clone(), now + SKIP_FOR);
+            b.log.push(format!("{name}: SUPPLY gave up delivering to {} after {} s; skipping them {} min", d.to, DELIVER_MAX.as_secs(), SKIP_FOR.as_secs() / 60));
         }
     }
     // the last trip to them failed as unsafe (Live.last_error, set by the session on an exec failure): skip them a while
-    if let (Some(d), Some((fails, true))) = (b.deliver.clone(), unsafe_now) {
-        if b.unsafe_seen != fails {
-            b.unsafe_seen = fails;
-            b.deliver = None; b.skip.insert(d.to.clone(), now + SKIP_FOR);
-            b.log.push(format!("{}: SUPPLY no safe path to {}; skipping them {} min", m.name, d.to, SKIP_FOR.as_secs() / 60));
+    if let (Some(d), Some((fails, true))) = (b.delivers.get(name).cloned(), unsafe_now) {
+        if b.unsafe_seen.get(name) != Some(&fails) {
+            b.unsafe_seen.insert(name.to_string(), fails);
+            b.delivers.remove(name); b.skip.insert(d.to.clone(), now + SKIP_FOR);
+            b.log.push(format!("{name}: SUPPLY no safe path to {}; skipping them {} min", d.to, SKIP_FOR.as_secs() / 60));
         }
     }
-    if b.deliver.is_none() {
-        let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|n| !b.skip.contains_key(*n))
-            .filter_map(|n| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = *gives(o, &|obj| w.inv.count(obj) > 0).first()?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
+    if !b.delivers.contains_key(name) {
+        let mut cands: Vec<(i32, String, u16)> = b.ready.iter().filter(|(n, f)| f.contains(name) && !b.skip.contains_key(*n))
+            .filter_map(|(n, _)| { let o = b.orders.get(n)?; let p = live.get(n)?; let g = *gives(o, &|obj| w.inv.count(obj) > 0).first()?; (p.2 == 0 && p.1 < 6400).then(|| ((p.0 - me.0).abs().max((p.1 - me.1).abs()), n.clone(), g)) })
             .collect();
         cands.sort();
         let (_, to, obj) = cands.into_iter().next()?;
         let p = live.get(&to)?;
-        b.log.push(format!("{}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", m.name, name_of(obj), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
-        b.deliver = Some(Delivery { to, obj, since: now, goal: (p.0, p.1), serving: None });
+        b.log.push(format!("{name}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", name_of(obj), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
+        b.delivers.insert(name.to_string(), Delivery { to, obj, since: now, goal: (p.0, p.1), serving: None });
     }
-    let d = b.deliver.as_mut()?;
+    let d = b.delivers.get_mut(name)?;
     let (tx, tz, tl) = *live.get(&d.to)?;
     // they went upstairs or underground (a quest dungeon): try someone else, them again in 5 min (Flint retried Eli in a
     // dungeon at 3038,9581 for minutes: "no safe path", 2026-11-19)
     if tl != 0 || tz >= 6400 {
         let to = d.to.clone();
-        b.deliver = None; b.skip.insert(to.clone(), now + Duration::from_secs(300));
-        b.log.push(format!("{}: SUPPLY {to} left the surface ({tx},{tz} level {tl}); skipping them 5 min", m.name));
+        b.delivers.remove(name); b.skip.insert(to.clone(), now + Duration::from_secs(300));
+        b.log.push(format!("{name}: SUPPLY {to} left the surface ({tx},{tz} level {tl}); skipping them 5 min"));
         return Some(vec![]);
     }
     if tl == me.2 && (tx - me.0).abs().max((tz - me.1).abs()) <= SERVE { return Some(vec![]); }
@@ -664,19 +675,21 @@ fn deliver_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Ac
 /// status JSON (army status → `supply`)
 pub fn status(s: &Shared) -> serde_json::Value {
     let b = BOOK.lock().unwrap();
-    let mut orders: Vec<_> = b.orders.iter().flat_map(|(n, v)| v.iter().map(move |o| (n, o))).map(|(n, o)| serde_json::json!({ "by": n, "slot": o.slot, "item": name_of(o.obj), "route": format!("{:?}", o.route), "age_s": o.placed.elapsed().as_secs(), "ready": b.ready.contains(n) })).collect();
+    let mut orders: Vec<_> = b.orders.iter().flat_map(|(n, v)| v.iter().map(move |o| (n, o))).map(|(n, o)| serde_json::json!({ "by": n, "slot": o.slot, "item": name_of(o.obj), "route": format!("{:?}", o.route), "age_s": o.placed.elapsed().as_secs(), "ready": b.ready.contains_key(n) })).collect();
     orders.sort_by(|a, b| (a["by"].as_str(), a["slot"].as_str()).cmp(&(b["by"].as_str(), b["slot"].as_str())));
     let held: Vec<_> = buyer(s).and_then(|n| s.live.get(&n).map(|l| l.inv.iter().filter(|(o, n)| *n > 0 && is_book_ware(*o)).map(|(o, n)| serde_json::json!({ "item": name_of(*o), "n": n })).collect())).unwrap_or_default();
-    let deliver = b.deliver.as_ref().map(|d| serde_json::json!({ "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() }));
+    let deliver: Vec<_> = b.delivers.iter().map(|(f, d)| serde_json::json!({ "by": f, "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() })).collect();
     let claims: Vec<_> = b.claims.iter().map(|(n, c)| serde_json::json!({ "smith": n, "item": name_of(c.obj), "n": c.n, "made": c.made, "for_s": c.since.elapsed().as_secs() })).collect();
     serde_json::json!({ "buyer": buyer(s), "orders": orders, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
         "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": name_of(*o), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
-        "desk": crate::desk::status(s, &desk()), "desk_in": crate::desk::status(s, &supply_in_desk()) })
+        "desks": s.desks.keys().filter(|k| k.starts_with("supply_out:")).map(|k| (k.to_string(), crate::desk::status(s, &DeskSpec { name: *k, ..give_desk("", HUB) }))).collect::<serde_json::Map<_, _>>() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// the book is a module static: tests that touch it run one at a time
+    static SERIAL: Mutex<()> = Mutex::new(());
     #[test]
     fn lock_probe_sees_a_held_book() {
         let mut v = vec![]; lock_probe(&mut v);
@@ -772,6 +785,7 @@ mod tests {
 
     #[test]
     fn a_smith_claims_the_oldest_order_it_can_make() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let st = stats(40, 30);
         let body = gear::all().find(|g| g.key == "iron_platebody").unwrap().obj;
         let helm = gear::all().find(|g| g.key == "iron_full_helm").unwrap().obj;
@@ -803,6 +817,73 @@ mod tests {
         assert_eq!((m.left, m.held), (0, 2));
         assert!(make_next("S1", 70, &none, &|_| 0).is_none());
         assert!(BOOK.lock().unwrap().claims.is_empty());
+    }
+
+    fn body_and_stats() -> (u16, Stats) {
+        (gear::all().find(|g| g.key == "iron_platebody").unwrap().obj, Stats { attack: 40, strength: 40, defence: 30, ranged: 1, magic: 1, quests: vec![] })
+    }
+
+    #[test]
+    fn a_reload_reclaims_the_wares_a_smith_still_holds() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (body, st) = body_and_stats();
+        {
+            let mut b = BOOK.lock().unwrap();
+            *b = Book::default(); // (a reload: no claims, no bars at hand)
+            b.orders.insert("A".into(), vec![order(body, Route::Smith, 0, &st)]);
+            b.orders.insert("C".into(), vec![order(body, Route::Smith, 0, &st)]);
+        }
+        let m = make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0).expect("re-claimed");
+        assert_eq!((m.gear.obj, m.left, m.held), (body, 0, 2));
+        {
+            let b = BOOK.lock().unwrap();
+            let c = &b.claims["S1"];
+            assert_eq!((c.obj, c.n, c.made), (body, 2, 2));
+        }
+        // one delivered (one left in the pack): the claim shrinks and the Smith doesn't go and make a replacement
+        let m = make_next("S1", 70, &|o| if o == body { 1 } else { 0 }, &|_| 100).expect("claim holds");
+        assert_eq!((m.left, m.held), (0, 1));
+        // the other delivered too: closed
+        let _ = make_next("S1", 70, &|_| 0, &|_| 0);
+        assert!(BOOK.lock().unwrap().claims.is_empty());
+        // a ware nobody ordered is not claimed
+        BOOK.lock().unwrap().orders.clear();
+        assert!(make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0).is_none());
+    }
+
+    #[test]
+    fn a_smith_delivers_to_the_steel_that_ordered_it() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (body, st) = body_and_stats();
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        {
+            let mut s = sh.lock().unwrap();
+            for (n, p) in [("S1", (3000, 3000, 0u8)), ("A", (3030, 3010, 0)), ("B", (3005, 3000, 0)), ("C", (3040, 3000, 1))] {
+                let l = s.live.entry(n.to_string()).or_default(); l.online = true; l.pos = Some(p);
+            }
+            let mut b = BOOK.lock().unwrap();
+            *b = Book::default();
+            for n in ["A", "B", "C"] { b.orders.insert(n.into(), vec![order(body, Route::Smith, 0, &st)]); }
+            // B stands near but is in a quest pocket (not deliverable: no `ready`); C is upstairs; A is the one
+            for n in ["A", "C"] { b.ready.insert(n.into(), ["S1".to_string()].into()); }
+        }
+        let mut w = World::default();
+        w.me.pos = Some((3000, 3000, 0));
+        w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((body, 1));
+        let v = deliver_plan("S1", &w, &sh).expect("a walk");
+        assert_eq!(v.len(), 1, "travel to the Steel: {v:?}");
+        assert_eq!(delivering_to("S1").as_deref(), Some("A"), "A, not the nearer B (no ware wanted by a pocketed Steel) or C (upstairs)");
+        // beside them: stand and serve
+        w.me.pos = Some((3028, 3010, 0));
+        assert!(deliver_plan("S1", &w, &sh).is_some_and(|v| v.is_empty()));
+        assert!(giving("S1", &w, &sh));
+        // no ware left (it was handed over): the delivery closes and there is nothing to plan
+        w.inv.slots[0] = None;
+        assert!(deliver_plan("S1", &w, &sh).is_none());
+        // A turns unavailable: nothing to deliver to
+        BOOK.lock().unwrap().ready.clear();
+        w.inv.slots[0] = Some((body, 1));
+        assert!(deliver_plan("S1", &w, &sh).is_none());
     }
 }
 
