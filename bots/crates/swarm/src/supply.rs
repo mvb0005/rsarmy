@@ -634,8 +634,12 @@ pub fn station_courier(s: &Shared) -> Option<String> {
     for k in ["bar_anvil", "ware_in"] {
         if let Some(o) = s.desks.get(k).filter(|d| d.current.is_some()).and_then(|d| d.owner.as_ref()) { if at.contains(o) { return Some(o.clone()); } }
     }
-    // a courier back with bars owns the desk (it hands them out, and has no room for wares until it has)
-    at.iter().find(|n| bars(n) > 0).or_else(|| at.iter().find(|n| s.live.get(*n).is_some_and(|l| l.inv.iter().filter(|(_, c)| *c > 0).count() <= COURIER_FULL))).cloned()
+    // a courier back with bars an anvil Smith here would take owns the desk (it hands them out first)
+    let wanted = |n: &String| bars(n) > 0 && s.live.get(n).is_some_and(|l| crate::fleet::station_wants_bars(s, &|b| l.inv.iter().any(|(o, c)| *c > 0 && crate::fleet::bar_type(*o) == Some(b))));
+    if let Some(n) = at.iter().find(|n| wanted(n)) { return Some(n.clone()); }
+    // else the one with the most room for wares (ties: first by name). Bars nobody wants never own it: all three couriers held
+    // ~300 steel notes, the first by name had 0 room, and every handover was empty (handed 0 for 25 min, 2026-11-24)
+    at.iter().map(|n| (courier_room(s, n), n)).filter(|(r, _)| *r > 0).max_by_key(|(r, n)| (*r, std::cmp::Reverse(*n))).map(|(_, n)| n.clone())
 }
 /// the desk's load: the wares the Smith holds for open orders (as many as the courier has room for)
 pub fn ware_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
@@ -658,13 +662,20 @@ pub fn handover(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(Strin
     if objs.is_empty() { HAND.lock().unwrap().remove(name); return None; }
     if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
     // (Shared before any module static: never lock Shared with one held)
-    let (owner, room) = { let s = sh.lock().unwrap(); let o = station_courier(&s)?; let r = courier_room(&s, &o); (o, r) };
+    // (a silent None here hid the 2026-11-24 stall: say why a Smith holding wares at the desk hands nothing, every 2 min)
+    let blocked = |why: String| {
+        static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+        let mut nt = NOTE.lock().unwrap();
+        if nt.get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(120)) { nt.insert(name.to_string(), Instant::now()); drop(nt); ev(format!("{name}: SUPPLY handover blocked: {} wares held, {why}", objs.len())); }
+    };
+    let (owner, room) = { let s = sh.lock().unwrap(); match station_courier(&s) { Some(o) => { let r = courier_room(&s, &o); (Some(o), r) } None => (None, 0) } };
+    let Some(owner) = owner else { blocked("no station courier (none here with room or bars a Smith wants)".into()); return None };
     let mut held: HashMap<u16, u32> = HashMap::new();
     // (trade_mine keeps the last offer after the window closes: counted outside a trade it was a phantom ware)
     let offered = if crate::army::in_trade(w) { w.trade_mine.slots.iter().flatten().copied().collect::<Vec<_>>() } else { vec![] };
     for (o, n) in w.inv.slots.iter().flatten().chain(offered.iter()) { *held.entry(*o).or_default() += *n; }
     let load = wanted_counts(&held, room);
-    if load.is_empty() { return None; }
+    if load.is_empty() { blocked(format!("owner {owner} has room {room}")); return None; }
     let n = load.len();
     let mut h = HAND.lock().unwrap();
     let e = h.entry(name.to_string()).or_insert((Instant::now(), n));
@@ -962,9 +973,10 @@ mod tests {
     static SERIAL: Mutex<()> = Mutex::new(());
     #[test]
     fn lock_probe_sees_a_held_book() {
-        let mut v = vec![]; lock_probe(&mut v);
-        assert!(v.iter().any(|(n, h)| n.ends_with("::BOOK") && !h), "free: not held");
-        let _g = BOOK.lock().unwrap();
+        // (other tests hold the book in parallel, fleet.rs's without SERIAL: seen free at least once in a second, not on the first look)
+        let free = (0..200).any(|_| { let mut v = vec![]; lock_probe(&mut v); let f = v.iter().any(|(n, h)| n.ends_with("::BOOK") && !h); if !f { std::thread::sleep(Duration::from_millis(5)); } f });
+        assert!(free, "free: not held");
+        let _g = BOOK.lock().unwrap_or_else(|e| e.into_inner());
         let mut v = vec![]; lock_probe(&mut v);
         assert!(v.iter().any(|(n, h)| *n == "swarm::supply::BOOK" && *h), "held: {v:?}");
     }
@@ -1213,6 +1225,49 @@ mod tests {
         // the body fills A's order; the helm is an xp product no one ordered
         assert_eq!(wanted_wares(&[key("iron_platebody"), key("iron_full_helm"), 2347]), vec![key("iron_platebody")]);
         assert_eq!(keep_wares("S1", &[key("iron_platebody"), key("iron_full_helm")], &|_| 1), vec![key("iron_platebody")]);
+        BOOK.lock().unwrap().orders.clear();
+    }
+
+    /// live 2026-11-24 (handed 0 for 25 min): three couriers at the anvils, each with ~300 steel notes no Smith wanted; the first by
+    /// name (Mira Tanner, 21 slots) owned the desks with 0 room, so every Smith's handover was empty. Bars own the desk only while an
+    /// anvil Smith there would take them; otherwise the courier with the most room takes the wares.
+    #[test]
+    fn the_station_courier_is_the_one_with_room_unless_a_smith_wants_its_bars() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::army::Live;
+        use crate::fleet::{bar_cert, STEEL_BAR};
+        let body = gear::all().find(|g| g.key == "mithril_platebody").unwrap().obj;
+        let mith = gear::all().find(|g| g.key == "mithril_platebody").unwrap().smith.as_ref().unwrap().bar.unwrap();
+        let st = Stats { attack: 40, strength: 40, defence: 40, ranged: 1, magic: 1, quests: vec![] };
+        {
+            let mut b = BOOK.lock().unwrap();
+            *b = Book::default();
+            for n in ["Ada Steel", "Bo Steel", "Eli Steel", "Fen Steel", "Gus Steel", "Ivo Steel", "Kit Steel"] { b.orders.insert(n.into(), vec![order(body, Route::Smith, 0, &st)]); }
+        }
+        let mut s = Shared::default();
+        s.fleet.stock.insert(crate::fleet::CERT_IRON, crate::courier::IRON_WANT); // no iron shipper
+        let (sx, sz) = STATION;
+        for (n, slots) in [("Mira Tanner", 21usize), ("Tia Turner", 19), ("Wren Chandl", 13)] {
+            s.roster.push(Member { name: n.into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+            let mut inv = vec![(bar_cert(STEEL_BAR), 280)];
+            inv.extend((1..slots).map(|i| (1000 + i as u16, 1)));
+            s.live.insert(n.into(), Live { online: true, pos: Some((sx + 3, sz - 2, 0)), inv, ..Default::default() });
+        }
+        s.roster.push(Member { name: "Zed Cooper".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
+        let mut inv = vec![(body, 1); 6]; inv.push((crate::fleet::HAMMER, 1)); inv.extend(vec![(mith, 1); 9]);
+        s.live.insert("Zed Cooper".into(), Live { online: true, pos: Some((3183, 3425, 0)), inv, ..Default::default() });
+        s.fleet.bar_bank.insert("Zed Cooper".into(), [(STEEL_BAR, 300), (mith, 0)].into_iter().collect());
+        assert_eq!(station_courier(&s).as_deref(), Some("Wren Chandl"), "steel nobody wants: the most room (28-7-13 = 8)");
+        assert_eq!(ware_load(&s, &ware_desk(), "Zed Cooper"), Some(vec![(body, 6)]), "all six bodies fit Wren's room");
+        // a Smith short of steel: the bar courier first by name hands its notes first
+        s.fleet.bar_bank.insert("Zed Cooper".into(), [(STEEL_BAR, 0)].into_iter().collect());
+        assert_eq!(station_courier(&s).as_deref(), Some("Mira Tanner"));
+        // its bank unseen: it would not queue for bars (fleet::anvil_wants_bars), so the bars don't own the desk
+        s.fleet.bar_bank.clear();
+        assert_eq!(station_courier(&s).as_deref(), Some("Wren Chandl"));
+        // no room anywhere and no bars wanted: no owner (the Smiths log "handover blocked")
+        for n in ["Tia Turner", "Wren Chandl"] { s.live.get_mut(n).unwrap().inv.extend((0..8).map(|i| (1100 + i, 1))); }
+        assert_eq!(station_courier(&s), None);
         BOOK.lock().unwrap().orders.clear();
     }
 }
