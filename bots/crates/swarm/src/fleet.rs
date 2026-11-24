@@ -1974,7 +1974,9 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // Falador, the anvil smiths at Varrock from the bars a courier brings
     let anvil = m.anvil == Some(true);
     if m.anvil.is_none() { return Some(vec![]); } // (assigned within 10 s)
-    let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + w.trade_mine.count(o), &bars_at) } else { None };
+    // (trade_mine keeps the last offer after the window closes: counted outside a trade it was a phantom ware, so six Smiths held claims
+    // of 1 "made" for good and never smithed, 2026-11-23)
+    let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &bars_at) } else { None };
     let make = book.as_ref().filter(|mk| mk.left > 0);
     let (bar, per) = match make.and_then(|mk| mk.gear.smith.as_ref()) { Some(sm) => (sm.bar.unwrap_or(IRON_BAR), sm.bars), None => (IRON_BAR, iron_product(w.level(STAT_SMITHING)).3) };
     let (bars, notes) = (w.inv.count(bar), sites().trades.iter().map(|t| w.inv.count(t.cert)).sum::<u32>());
