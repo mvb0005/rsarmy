@@ -54,6 +54,8 @@ pub type Load = Vec<(u16, u32)>;
 
 #[derive(Default)]
 pub struct DeskState {
+    /// partner -> (when it last sent the owner a trade request, the pick_id it believed was its turn); read by the stranger-window event
+    pub asked: std::collections::HashMap<String, (Instant, u64)>,
     pub queue: VecDeque<String>,
     pub current: Option<String>,
     /// a desk that several accounts can hold (the farm's hide runners): who holds it now. The caller resolves and
@@ -224,7 +226,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                         active = Some(sp);
                     }
                     _ => {
-                        let st: Vec<String> = specs.iter().map(|sp| s.desks.get(sp.name).map_or(format!("{}: none", sp.name), |d| format!("{}: cur {:?} queued {} benched {} load {}", sp.name, d.current, d.queue.iter().any(|n| is(n)), d.benched.keys().any(|n| is(n)), load_for(&s, sp, &who).is_some()))).collect();
+                        let st: Vec<String> = specs.iter().map(|sp| s.desks.get(sp.name).map_or(format!("{}: none", sp.name), |d| format!("{}: cur {:?} queued {} benched {} load {} asked {:?} pick_id {} mismatch {}f", sp.name, d.current, d.queue.iter().any(|n| is(n)), d.benched.keys().any(|n| is(n)), load_for(&s, sp, &who).is_some(), d.asked.iter().find(|(k, _)| is(k)).map(|(_, (t, p))| (t.elapsed().as_millis() as u64, *p)), d.pick_id, w.frames.saturating_sub(ctl.mismatch_since.unwrap_or(w.frames))))).collect();
                         s.event(format!("desk: a trade window with {who} no line of ours holds; closing it (owner {owner}; {})", st.join(" | ")));
                         drop(s); out.close_modal(); return false;
                     }
@@ -423,7 +425,10 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
             let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
             let busy = w.msg_since(ctl.req_seq, "is busy at the moment");
             let due = match ctl.requested { None => true, Some(t) => t.elapsed() > if busy { Duration::from_millis(1200) } else { Duration::from_secs(4) } };
-            if due && !gap && w.chat.is_none() { out.op_player_trade(pid); ctl.requested = Some(Instant::now()); ctl.req_seq = w.msg_seq; }
+            if due && !gap && w.chat.is_none() {
+                out.op_player_trade(pid); ctl.requested = Some(Instant::now()); ctl.req_seq = w.msg_seq;
+                let mut s = sh.lock().unwrap(); state(&mut s, spec).asked.insert(name.to_string(), (Instant::now(), pick));
+            }
         }
     }
     true
