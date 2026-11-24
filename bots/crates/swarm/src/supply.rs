@@ -515,16 +515,24 @@ pub fn book_bar(level: u8) -> Option<(u16, u32)> {
 pub fn anvil_bar_desk() -> DeskSpec {
     DeskSpec { level: 0, name: "bar_anvil", flow: Flow::ToPartner, at: STATION, radius: 12, timeout: Duration::from_secs(12), requeue: Requeue::Always }
 }
-/// the most bars one trade moves (a bar is a slot; a courier carries some 20)
-pub const BAR_TRIP: u32 = 20;
-/// what the courier hands an anvil Smith: the bars it holds, up to the Smith's free slots less its hammer and wares
+/// the most notes one anvil Smith takes from a run (the rest go to the next Smith short of bars); ANVIL_BUF is what it keeps ahead
+pub const BAR_GIVE: u32 = 60;
+/// what the courier hands an anvil Smith: its noted bars (one slot: the Smith needs a free one or a stack of that note), at most
+/// BAR_GIVE; all of them (offer-all) when that is what it holds. Unnoted bars left from before the noted carry go the same way,
+/// as many as the Smith's pack has room for.
 pub fn anvil_bar_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
     let owner = station_courier(s)?;
     let c = s.live.get(&owner)?;
-    let room = 28usize.saturating_sub(s.live.get(partner)?.inv.iter().filter(|(_, n)| *n > 0).count()).saturating_sub(2) as u32;
-    let bar = crate::fleet::BARS.iter().copied().max_by_key(|b| c.inv.iter().filter(|(o, _)| o == b).map(|(_, n)| *n).sum::<u32>())?;
-    let n = c.inv.iter().filter(|(o, _)| *o == bar).map(|(_, n)| *n).sum::<u32>().min(room).min(BAR_TRIP);
-    (n > 0).then(|| vec![(bar, n)])
+    let p = s.live.get(partner)?;
+    let count = |inv: &[(u16, u32)], o: u16| inv.iter().filter(|(x, _)| *x == o).map(|(_, n)| *n).sum::<u32>();
+    let used = p.inv.iter().filter(|(_, n)| *n > 0).count();
+    let objs = crate::fleet::BARS.iter().flat_map(|b| [crate::fleet::bar_cert(*b), *b]);
+    let (obj, have) = objs.map(|o| (o, count(&c.inv, o))).filter(|(_, n)| *n > 0).max_by_key(|(o, n)| (crate::fleet::bar_type(*o) != Some(*o), *n))?;
+    let noted = crate::fleet::bar_type(obj) != Some(obj);
+    let room = if noted { if used < 28 || count(&p.inv, obj) > 0 { u32::MAX } else { 0 } } else { 28usize.saturating_sub(used).saturating_sub(2) as u32 };
+    let n = have.min(room).min(if noted { BAR_GIVE } else { 20 });
+    if n == 0 { return None; }
+    Some(vec![(obj, if n == have { 0 } else { n })])
 }
 
 // ---------------------------------------------------------------- Smith → courier handover
@@ -606,8 +614,13 @@ pub fn couriers(s: &Shared) -> Vec<String> {
 pub fn station_courier(s: &Shared) -> Option<String> {
     let spec = ware_desk();
     let here = |n: &String| s.live.get(n).is_some_and(|l| l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius));
-    let bars = |n: &String| s.live.get(n).map_or(0, |l| l.inv.iter().filter(|(o, _)| crate::fleet::BARS.contains(o)).map(|(_, c)| *c).sum::<u32>());
+    let bars = |n: &String| s.live.get(n).map_or(0, |l| l.inv.iter().filter(|(o, _)| crate::fleet::bar_type(*o).is_some()).map(|(_, c)| *c).sum::<u32>());
     let at: Vec<String> = couriers(s).into_iter().filter(|n| here(n)).collect();
+    // a turn in progress keeps its owner: the offered stack is out of its pack while it sits in the window, and a courier with
+    // "no bars" lost the desk to the next by name mid-trade
+    for k in ["bar_anvil", "ware_in"] {
+        if let Some(o) = s.desks.get(k).filter(|d| d.current.is_some()).and_then(|d| d.owner.as_ref()) { if at.contains(o) { return Some(o.clone()); } }
+    }
     // a courier back with bars owns the desk (it hands them out, and has no room for wares until it has)
     at.iter().find(|n| bars(n) > 0).or_else(|| at.iter().find(|n| s.live.get(*n).is_some_and(|l| l.inv.iter().filter(|(_, c)| *c > 0).count() <= COURIER_FULL))).cloned()
 }

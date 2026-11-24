@@ -123,4 +123,12 @@ Design: docs/COURIER.md. Code: bots/crates/swarm/src/courier.rs. ADR in docs/DEC
   coal are in reach, else plain iron. A pack is 9 iron + 18 coal (steel) or 5 mithril + 20 coal (mithril); with 2+ coal in
   the pack an iron ore smelts to steel (smelting.rs2), so iron packs never carry coal. The QM desk (`qm_smelt_load`)
   hands the notes for up to 10 packs. Status: `fleet.qm.stock/ore_in/bars` by name.
-- **Bar desk** (`bar_out`): `bar_need` is name -> (bar obj, count); the keeper is the smith holding the most bars of any type.
+- **Bar desk** (`bar_out`): the questing Steels' unnoted bars. `bar_need` is name -> (bar obj, count); the keeper is the smith holding the most bars of any type.
+- **Bar carry (2026-11-23, replaced the unnoted ferry):** furnace Smiths stay at Falador, anvil Smiths at Varrock west, Carriers move
+  the bars as ONE NOTED stack (cert = bar id + 1: 2352/2354/2360). A Carrier registers `fleet.bar_carry` (courier.rs `carry_plan`)
+  and waits at BAR_SPOT; the keeper (`note_keeper`, pinned as `bar_note` desk owner) banks and withdraws the bar as notes only once
+  the Carrier is there, then hands the stack at desk `bar_note` (radius 4, load `(cert, 0)` = offer-all). At the station the Carrier
+  owns `bar_anvil` (≤ `BAR_GIVE` 60 notes per Smith short of that bar); the anvil Smith deposits the notes (un-noted) and withdraws
+  bars. `ferried` = `bar_anvil` moved. Why the ferry stalled: the Carrier's `keep()` lacked bars, so its plan DROPPED every
+  load ("drop junk" at the bar spot), and the keeper's desk was gated on holding bars, so a whole-pack offer stopped its ticks
+  before "Accepted trade." and booked done trades as "closed without the load". Gate owners on the open turn, never on the pack.
