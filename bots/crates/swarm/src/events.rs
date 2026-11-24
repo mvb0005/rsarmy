@@ -375,6 +375,8 @@ impl EventCtl {
                 self.poison_bank = Some(Instant::now());
                 self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}), no cure or food held, due >= hp: to the nearest bank for food", w.poison_sev()));
                 return Some(plan);
+            } else if crate::quest::survive::poison_bank_plan(w).is_some() {
+                // the bank trip is under way (debounced): never replace it with a rest (Jasper hp 9, due 15 rested 1 tick after the bank decision and died, 2026-11-24)
             } else if !crate::quest::survive::FOOD.iter().any(|(f, _)| w.has(*f)) && self.poison_rest.is_none_or(|(t, secs)| t.elapsed().as_secs() > secs) {
                 // (as long as this poison lasts: 3 min for a triffid's, 16 for a tribesman's; poison_secs_left)
                 let secs = w.poison_secs_left() + 20;
@@ -710,6 +712,13 @@ mod tests {
         let mut ev = EventCtl { flee_attackers: true, poison_care: true, ..Default::default() };
         let p = ev.interrupt("Otto Barite", &mut poisoned(10, 0, false), false, true, &none, &[]);
         assert!(matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
+        // Jasper (hp 9, due 15): the next tick inside the 45 s debounce must not turn into a rest
+        let mut w = poisoned(9, 0, false);
+        let p = ev.interrupt("Jasper", &mut w, false, true, &none, &[]);
+        assert!(p.is_none() || matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
+        let p = ev.interrupt("Jasper", &mut w, false, true, &none, &[]);
+        assert!(p.is_none(), "debounced bank trip is left running, never a rest: {p:?}");
+        assert!(!ev.log.iter().any(|l| l.contains("resting") && l.contains("hp 9")), "{:?}", ev.log);
         // a Thief's death is its heal; a bot with hp well over the poison due just works on; trading: never
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
         assert!(thief.interrupt("Tam Thief", &mut poisoned(8, 40, true), false, true, &none, &[]).is_none());
