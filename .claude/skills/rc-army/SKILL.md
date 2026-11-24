@@ -81,6 +81,10 @@ Use `xph_60m` from a window with **no restarts**. Restarts dip the 10-minute rat
 runner count, trades/h (count `→ crafter` lines), declines, and tick ms. Baselines (2026-11-14): ~420 essence/h per
 delivering runner (≈2.1k xp/h each at 5 xp/ess); a clean trade takes ≈2 s, so the crafter saturates around ~50 runners.
 If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so stop adding runners.
+**xp/h tracks the BankFerry count** (2026-11-24): ferries fell 30 → 22 over two days and Runelord fell 140k → 107k with
+slow "open" phases and an empty queue, which looked like a trade or login-order problem but was supply. Check the ferry count
+first (`scripts/q sql` on snap, job='BankFerry', hourly) before tuning trades; ~640 ess/h per ferry. Ferries were lost when
+a talisman rescue demoted the donor to Miner mid-trade (fixed 6fec269/4511fc9/9c11979).
 
 ## Failure catalog (all hit live on 2026-11-14; read before touching the code)
 | Symptom | Cause | Fix in code |
