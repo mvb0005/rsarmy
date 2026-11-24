@@ -118,7 +118,7 @@ fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.
 
 /// trademain's "Trading With: <name>" (the window says who the trade is with; it outlives the screen gap)
 const COM_TRADE_OTHERPLAYER: u16 = 3417;
-fn window_partner(w: &World) -> Option<String> { w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string())) }
+pub fn window_partner(w: &World) -> Option<String> { w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string())) }
 
 fn near(l: &Live, spec: &DeskSpec) -> bool {
     l.online && l.pos.is_some_and(|(x, z, lv)| lv == spec.level && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)

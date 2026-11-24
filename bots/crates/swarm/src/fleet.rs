@@ -2574,7 +2574,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if knife_partner && !exec.busy() { at_desk = true; }
     else if !window_recent && m.job == Job::Woodcutter && crate::desk::in_line(sh, &kdesk, name) { crate::desk::leave(sh, &kdesk, name); }
     // couriers (courier.rs shipments): the iron pickup at the Ardougne south bank, or the law desk beside a Steel
-    let courier_desk = if m.job == Job::Carrier { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
+    // (not while its open window is the book delivery to its Steel: the ware/law desk read that window as its own and nobody offered the
+    // ware, every supply_out trade of Tia Turner / Mira Tanner sat 20 s until the watchdog closed it, 2026-11-23)
+    let delivery_window = book_give && in_trade(w) && delivery_window_of(crate::desk::window_partner(w).as_deref(), crate::supply::delivering_to(name).as_deref());
+    let courier_desk = if m.job == Job::Carrier && !delivery_window { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
     if courier_desk.is_some() && !exec.busy() { at_desk = true; }
     // a hub Digger holding its noted iron at the pickup while a courier collects there
     let pickup = crate::courier::pickup_desk();
@@ -3300,5 +3303,19 @@ mod ore_tests {
         s.fleet.stock.insert(CERT_MITHRIL, 20);
         s.fleet.bar_bank.insert("Sam Smith".into(), [(STEEL_BAR, 100), (MITHRIL_BAR, 0)].into_iter().collect());
         assert_eq!(qm_iron_load(&s, &spec, "Sam Smith"), Some(vec![(CERT_MITHRIL, 20), (CERT_COAL, 80)]), "mithril is behind the mix: 4 packs of 5 + 20");
+    }
+}
+
+/// the open trade window is with the Steel this Carrier is delivering a book ware to
+fn delivery_window_of(partner: Option<&str>, to: Option<&str>) -> bool { matches!((partner, to), (Some(p), Some(t)) if p.eq_ignore_ascii_case(t)) }
+#[cfg(test)]
+mod delivery_window_tests {
+    use super::delivery_window_of;
+    #[test]
+    fn only_the_delivery_target() {
+        assert!(delivery_window_of(Some("fen steel"), Some("Fen Steel")));
+        assert!(!delivery_window_of(Some("Ada Steel"), Some("Fen Steel")));
+        assert!(!delivery_window_of(None, Some("Fen Steel")));
+        assert!(!delivery_window_of(Some("Fen Steel"), None));
     }
 }
