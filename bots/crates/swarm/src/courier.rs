@@ -719,7 +719,15 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // the bar carry (user 2026-11-23: "sure lets use the carriers to move the bars"): the furnace keeper's bars as one noted stack
     // at the Falador bar spot (fleet.rs bar_note desk), walked to the anvil Smiths at the station (the think runs bar_anvil there)
     let carried: u32 = w.inv.slots.iter().flatten().filter(|(o, _)| crate::fleet::bar_type(*o).is_some()).map(|(_, n)| *n).sum();
-    if carried > 0 {
+    // (parked only while a Smith here would take them: three couriers stood at the anvils with ~300 steel notes each that no Smith
+    // wanted, so no mithril run ever started, 2026-11-24. Unwanted notes ride along as one slot.)
+    let holds = |b: u16| w.inv.count(b) + w.inv.count(crate::fleet::bar_cert(b)) > 0;
+    let (wanted, on_run) = if carried == 0 { (false, false) } else {
+        let s = sh.lock().unwrap();
+        // (a run for another bar, still unpaid: carry_plan keeps it going, not a walk back with the old notes)
+        (crate::fleet::station_wants_bars(&s, &holds), s.fleet.bar_carry.get(&m.name).is_some_and(|b| !holds(*b)))
+    };
+    if carried > 0 && !on_run && (wanted || !at_station) {
         { let mut s = sh.lock().unwrap(); s.fleet.bar_carry.remove(&m.name); }
         CARRY.lock().unwrap().remove(&m.name);
         if !at_station { note(m, w, &format!("{carried} noted bars to the anvil Smiths"), 0); return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]); }
@@ -757,6 +765,8 @@ fn carry_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Acti
         return None;
     }
     let (bar, furnace) = short?;
+    // (holding that bar's notes already: a run would be "paid" on arrival by the notes it brought, a walk there and back for nothing)
+    if w.inv.count(bar) + w.inv.count(crate::fleet::bar_cert(bar)) > 0 { return None; }
     if w.free_slots() == 0 { note(m, w, "bar run: no free slot for the notes", 0); return None; }
     CARRY.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
     { let mut s = sh.lock().unwrap(); s.fleet.bar_carry.insert(m.name.clone(), bar);

@@ -1550,6 +1550,19 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
 pub fn anvil_wants_bars(w: &World, bar: u16) -> bool {
     w.inv.count(bar) + w.inv.count(bar_cert(bar)) + if w.bank_seen { w.bank.count(bar) } else { ANVIL_BUF } < ANVIL_BUF
 }
+/// `anvil_wants_bars` read from Shared (the pack in Live, the bank as the Smith last saw it): an anvil Smith online at the
+/// station that would queue at the bar desk for a bar `has` says the courier holds. An unseen bank wants nothing, like
+/// `anvil_wants_bars`: a bar owner no Smith queues for held the ware desk too (Mira Tanner, 315 steel notes nobody took and
+/// 0 room for wares: handed 0 for 25 min, 2026-11-24)
+pub fn station_wants_bars(s: &Shared, has: &dyn Fn(u16) -> bool) -> bool {
+    let (sx, sz) = crate::supply::STATION;
+    let r = crate::supply::anvil_bar_desk().radius;
+    s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).any(|m| {
+        let here = s.live.get(&m.name).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - sx).abs().max((z - sz).abs()) <= r));
+        let Some(bank) = s.fleet.bar_bank.get(&m.name).filter(|_| here) else { return false };
+        BARS.iter().any(|b| has(*b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < ANVIL_BUF)
+    })
+}
 /// the bars an anvil Smith keeps ahead (pack + bank): the ferry takes 2.5 min a way, and a Smith that waited for the courier at 0 bars
 /// stood idle each trip
 pub const ANVIL_BUF: u32 = 20;
