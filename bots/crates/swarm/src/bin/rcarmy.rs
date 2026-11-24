@@ -411,7 +411,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 job = member.job;
                 // bank pipeline: after the quest, talisman holders ferry (up to MAX_BANK_FERRIES), everyone else mines.
                 // A talisman holder switches once its current load is delivered; a hauler switches right away.
-                if member.stage == army::stage::DONE && !army::in_trade(&w) && !w.has(swarm::ids::ESSENCE_NOTE) {
+                // (nor in the frame between the two trade screens: the offered talisman sits in neither pack nor window, and the
+                // rescuer read as talisman-less → Miner; 5 donors went mining for good, ferries 30 → 22, 2026-11-24)
+                let window_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)));
+                if member.stage == army::stage::DONE && !army::in_trade(&w) && !window_recent && !w.has(swarm::ids::ESSENCE_NOTE) {
                     let site = swarm::site::site();
                     let tal = w.has(site.talisman);
                     // a ferry mid-switch (holding the old site's talisman, or the new one still in its bank) stays a ferry
@@ -419,7 +422,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
 ;
                     let mut s = sh.lock().unwrap();
                     let hide_target = swarm::farm::runners_target();
+                    let donor = s.talisman_debt.as_ref().is_some_and(|d| d.0 == name);
                     let want = match job {
+                        // a talisman donor (rescue, or a spare one handed on: army::talisman_return_tick) ferries again: it takes the talisman back at the ruins
+                        Job::Miner if donor && w.region() == swarm::world::Region::Surface && w.inv.count(ESSENCE) == 0 => Some(Job::BankFerry),
                         Job::Miner if s.job_count(Job::HideRunner) < hide_target && w.region() == swarm::world::Region::Surface
                             && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::HideRunner),
                         Job::HideRunner if s.job_count(Job::HideRunner) > hide_target && !army::in_trade(&w) => Some(Job::Miner),
@@ -434,7 +440,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             && w.inv.count(ESSENCE) == 0 => Some(Job::BankFerry),
                         Job::Miner if s.job_count(Job::Courier) < army::COURIERS && w.region() == swarm::world::Region::Surface
                             && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 6 && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::Courier),
-                        Job::BankFerry if !tal_any && w.region() == swarm::world::Region::Surface && !s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) => Some(Job::Miner),
+                        Job::BankFerry if !tal_any && w.region() == swarm::world::Region::Surface && !donor && s.rescuer.as_deref() != Some(name) => Some(Job::Miner),
                         _ => None,
                     };
                     if let Some(j) = want { s.set_job(name, j); job = j; exec.set(vec![]); }

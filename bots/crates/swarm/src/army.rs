@@ -1111,6 +1111,10 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 return vec![Action::BankOps { booth, ops: site::RUNES.iter().map(|r| BankOp::DepositAll(*r)).collect(), timeout: 30 }];
             }
             if ess == 0 && near_bank { crate::dispatch::cancel(name); }
+            // the chosen spare giver (talisman_return_tick) takes a second talisman out of its bank; it hands it on at the ruins
+            if ess == 0 && near_bank && is_spare_giver(name) && w.inv.count(s.talisman) == 1 && w.bank_seen && w.bank.count(s.talisman) > 0 {
+                return vec![Action::BankOps { booth, ops: vec![BankOp::WithdrawN { obj: s.talisman, n: 2 }], timeout: 30 }];
+            }
             if w.has(ESSENCE_NOTE) {
                 if !near_bank { return to_bank(); }
                 let mut ops = vec![BankOp::DepositAll(ESSENCE_NOTE)];
@@ -1274,6 +1278,29 @@ pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
 /// Talisman return. The donor (debt holder) waits at the ruins as a desk; a ferry holding two talismans hands one back.
 /// Returns true when this bot is busy with it (the caller skips its own planning and loop).
 pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) -> bool {
+    // Spare talismans arm talisman-less miners as ferries, one at a time, through the return desk (the taker is the "donor").
+    // Each rescue whose donor went mining left a spare (Jasper and Juno Peridot held 2 each for hours), and the ferries'
+    // banks held 48 more, while ferries were 22 of a 40 target: Runelord 140k → 107k xp/h (2026-11-24).
+    if w.region() == Region::Surface && !in_trade(w) {
+        let tal = site().talisman;
+        let mut s = sh.lock().unwrap();
+        let short = s.talisman_debt.is_none() && s.job_count(Job::BankFerry) < s.ferry_target().min(SPARE_FERRY_CAP);
+        let mut g = SPARE_GIVER.lock().unwrap();
+        if g.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(SPARE_GIVER_SECS)) { *g = None; }
+        if short && w.inv.count(tal) >= 2 {
+            if let Some(m) = spare_talisman_taker(&s) {
+                s.event(format!("{name}: spare talisman; {m} takes it at the ruins and ferries"));
+                s.talisman_debt = Some((m, Instant::now()));
+                if g.as_ref().is_some_and(|(n, _)| n == name) { *g = None; }
+            }
+        // (picked on the way back, empty-handed: at the bank the plan already runs the notes → essence swap before this tick)
+        } else if short && g.is_none() && w.inv.count(tal) == 1 && w.bank_seen && w.bank.count(tal) > 0 && w.inv.count(ESSENCE) == 0
+            && spare_talisman_taker(&s).is_some() {
+            *g = Some((name.into(), Instant::now()));
+            let (n, cap) = (s.job_count(Job::BankFerry), s.ferry_target().min(SPARE_FERRY_CAP));
+            s.event(format!("{name}: ferries short ({n} of {cap}); taking a spare talisman out of the bank ({} there)", w.bank.count(tal)));
+        }
+    }
     let debt = sh.lock().unwrap().talisman_debt.clone();
     let Some((donor, since)) = debt else { return false };
     if since.elapsed() > Duration::from_secs(300) {
@@ -1296,6 +1323,24 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
         return true;
     }
     false
+}
+
+/// Spare talismans arm new ferries up to this many: the 8-tick cycle takes ~20k essence/h, ~31 ferries at ~640/h each
+/// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23)
+pub const SPARE_FERRY_CAP: usize = 32;
+/// the ferry fetching a spare talisman out of its bank (one at a time; dropped after SPARE_GIVER_SECS)
+pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+const SPARE_GIVER_SECS: u64 = 180;
+fn is_spare_giver(name: &str) -> bool { SPARE_GIVER.lock().unwrap().as_ref().is_some_and(|(n, _)| n == name) }
+
+/// Who takes a spare talisman: an online, empty-handed, talisman-less Miner (quest done) on the surface, nearest the ruins.
+pub fn spare_talisman_taker(s: &Shared) -> Option<String> {
+    let (ox, oz) = site().outside;
+    s.roster.iter().filter(|m| m.job == Job::Miner && m.stage == stage::DONE && !m.retired)
+        .filter_map(|m| s.live.get(&m.name).map(|l| (m, l)))
+        .filter(|(_, l)| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == site().talisman || *o == ESSENCE))
+        .filter_map(|(m, l)| l.pos.map(|(x, z, _)| ((x - ox).abs().max((z - oz).abs()), m.name.clone())))
+        .min().map(|(_, n)| n)
 }
 
 /// set once at startup from routes.json "_altar_queue"
@@ -2111,5 +2156,34 @@ mod plant_turn_tests {
         for s in [0u8, 1, 2, 3] { w.stats.insert(s, (1154, 10)); }
         w.me.pos = Some((3000, 3200, 0));
         assert!(!mountain_fragile(&w));
+    }
+}
+
+#[cfg(test)]
+mod spare_talisman_tests {
+    use super::*;
+    fn member(name: &str, job: Job) -> Member { Member { name: name.into(), job, stage: stage::DONE, retired: false, site: None, anvil: None } }
+    fn live(region: &str, pos: (i32, i32), inv: Vec<(u16, u32)>) -> Live {
+        let mut l = Live::default(); l.online = true; l.region = region.into(); l.pos = Some((pos.0, pos.1, 0)); l.inv = inv; l
+    }
+    /// A spare talisman goes to the nearest empty-handed, talisman-less miner on the surface; never to a ferry, a miner in the
+    /// mine, one carrying essence, or one that already holds a talisman.
+    #[test]
+    fn spare_goes_to_nearest_empty_surface_miner() {
+        let (ox, oz) = site().outside;
+        let mut s = Shared::default();
+        for (n, j, l) in [
+            ("Ferry", Job::BankFerry, live("Surface", (ox + 1, oz), vec![])),
+            ("InMine", Job::Miner, live("Mine", (ox + 2, oz), vec![])),
+            ("Laden", Job::Miner, live("Surface", (ox + 3, oz), vec![(ESSENCE, 27)])),
+            ("Armed", Job::Miner, live("Surface", (ox + 4, oz), vec![(site().talisman, 1)])),
+            ("Far", Job::Miner, live("Surface", (ox + 90, oz), vec![(1265, 1)])),
+            ("Near", Job::Miner, live("Surface", (ox + 20, oz - 5), vec![])),
+        ] { s.roster.push(member(n, j)); s.live.insert(n.into(), l); }
+        assert_eq!(spare_talisman_taker(&s).as_deref(), Some("Near"));
+        s.live.get_mut("Near").unwrap().online = false;
+        assert_eq!(spare_talisman_taker(&s).as_deref(), Some("Far"));
+        s.roster.retain(|m| m.name != "Far");
+        assert_eq!(spare_talisman_taker(&s), None);
     }
 }
