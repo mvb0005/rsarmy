@@ -75,16 +75,23 @@ pub fn transient_login_error(e: &anyhow::Error) -> bool {
 }
 
 /// Outgoing packets (owns the encryptor). Buffered; the session loop flushes.
-pub struct Out { enc: Isaac, pub buf: Vec<u8> }
+pub struct Out { enc: Isaac, pub buf: Vec<u8>, /** a fragile bot's tile: a walk click whose straight line enters White Wolf Mountain is not sent (exec sets it per tick) */ pub guard: Option<(i32, i32)>, /** the click the guard refused */ pub refused: Option<(i32, i32)> }
 
 impl Out {
-    pub fn new(enc: Isaac) -> Self { Out { enc, buf: Vec::with_capacity(256) } }
+    pub fn new(enc: Isaac) -> Self { Out { enc, buf: Vec::with_capacity(256), guard: None, refused: None } }
     pub fn enc_state(&self) -> rs_proto::isaac::IsaacState { self.enc.state() }
     pub fn send(&mut self, op: u8, len: i16, body: &[u8]) { self.buf.extend(login::encode(&mut self.enc, op, len, body)); }
     fn p2s(vals: &[i32]) -> Vec<u8> { let mut b = Buf::new(); for v in vals { b.p2(*v); } b.data }
     pub fn keepalive(&mut self) { self.send(prot::client::NO_TIMEOUT, prot::client_len::NO_TIMEOUT, &[]); }
     pub fn move_click(&mut self, x: i32, z: i32, run: bool) {
+        if self.blocked(x, z) { return; }
         self.send(prot::client::MOVE_GAMECLICK, prot::client_len::MOVE_GAMECLICK, &rs_proto::local::move_click_body(x, z, run));
+    }
+    /// The mountain guard: true (and `refused` set) when the guarded bot stands outside the box and the straight line to
+    /// (x, z) enters it. A bot already inside may walk out.
+    fn blocked(&mut self, x: i32, z: i32) -> bool {
+        let Some(p) = self.guard else { return false };
+        if crate::routes::segment_enters_mountain(p, (x, z)) { self.refused = Some((x, z)); true } else { false }
     }
     /// Like the real client: walk next to the loc (server paths when NODE_CLIENT_ROUTEFINDER=false), then op it.
     /// `approach`: engine-verified tile to stand on (forceapproach-aware); defaults to the loc tile (server moves near).
@@ -95,6 +102,7 @@ impl Out {
         self.send(opcode, 6, &Self::p2s(&[x, z, id as i32]));
     }
     pub fn op_loc_from(&mut self, op: u8, id: u16, x: i32, z: i32, approach: (i32, i32), run: bool) {
+        if self.blocked(approach.0, approach.1) { return; }
         self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(approach.0, approach.1, run));
         let opcode = match op { 1 => prot::client::OPLOC1, 2 => prot::client::OPLOC2, 3 => prot::client::OPLOC3, 4 => prot::client::OPLOC4, _ => prot::client::OPLOC5 };
         self.send(opcode, 6, &Self::p2s(&[x, z, id as i32]));

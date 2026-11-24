@@ -960,7 +960,7 @@ fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
         let mut v = vec![];
         if w.dist(site::AIR.outside.0, site::AIR.outside.1) <= 25 && !on_route(rt, "falador_bank_to_edgeville_bank", w, 25) { v.push(Action::Route("air_exit_to_falador_bank".into())); }
         else if !(w.dist(FAL_BANK.0, FAL_BANK.1) <= 30 || on_route(rt, "falador_bank_to_edgeville_bank", w, 25)) {
-            if !on_route(rt, s.tower_to_bank, w, 25) { v.extend(to_tower(w, rt)); }
+            if !on_route(rt, s.tower_to_bank, w, 25) { v.extend(to_tower(w, rt)); if mountain_fragile(w) { return v; } }
             v.push(Action::Route(s.tower_to_bank.into()));
             return v;
         }
@@ -968,7 +968,7 @@ fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
         return v;
     }
     let mut v = vec![];
-    if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); }
+    if !on_route(rt, "tower_to_air_ruins", w, 25) { v.extend(to_tower(w, rt)); if mountain_fragile(w) { return v; } }
     v.push(Action::Route("tower_to_air_ruins".into()));
     v.push(Action::Route("air_exit_to_falador_bank".into()));
     v
