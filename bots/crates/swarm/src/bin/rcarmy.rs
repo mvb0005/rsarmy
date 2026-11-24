@@ -367,7 +367,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // ground-floor teleport spot: drop the running action so the planner starts the recovery from here (docs/RECOVERY.md)
                 {
                     use swarm::recovery;
-                    let jumped = matches!((rec_prev, w.pos()), (Some((ax, az, al)), Some((x, z, l))) if al == 0 && l == 0 && (ax - x).abs().max((az - z).abs()) > 40) && recovery::at_spot(&w);
+                    let jumped = matches!((rec_prev, w.pos()), (Some((ax, az, al)), Some((x, z, l))) if al == 0 && l == 0 && (ax - x).abs().max((az - z).abs()) > 40) && recovery::at_spot(&w) && !exec.traveling(); // (a long walk leg ending at the Edgeville trapdoor read as a teleport, Zed Steel 2026-11-23)
                     // (not mid web-walk: a trip's boat leg stands on the ship's deck, level 1 at sea, and recovery took Ula Steel
                     // off the Ardougne → Brimhaven deck back to Ardougne, round and round, 2026-11-20; a trip that fails re-plans)
                     let lost = (recovery::lost(job, &w) && !questing && !exec.traveling()) || exec.label().starts_with("walk rec_");

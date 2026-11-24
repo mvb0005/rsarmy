@@ -461,6 +461,14 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
             Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
     }
     if pen.from_spawn.is_empty() {
+        // inside the Travel radius of the camp but outside the zone (Zed Steel stood at 3246,3243, 1 tile west of the goblin zone,
+        // 17 min: the trip counts as arrived, tick says not here, 2026-11-23): step onto the camp itself
+        if pen.near(w, 4) {
+            static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+            let mut t = NOTE.lock().unwrap();
+            if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) { t.insert(name.to_string(), Instant::now()); eprintln!("[rcarmy] {name}: FARM at {:?} is outside {} zone: walking to camp {:?}", w.pos(), pen.name, pen.camp); }
+            return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 1)];
+        }
         // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
         return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
     }
@@ -737,6 +745,15 @@ mod tests {
         assert_eq!(FETCHED.lock().unwrap()["Nf Test"].1, 3, "an old stamp is replaced by the next trip");
         assert_eq!(bar_secs(-2), 600);
         assert_eq!(bar_secs(-1), 10);
+    }
+
+    #[test]
+    fn fighter_just_west_of_the_goblin_zone_walks_onto_the_camp() {
+        let mut w = World::default(); w.me.pos = Some((3246, 3243, 0));
+        ASSIGN.lock().unwrap().insert("Edge Test".into(), &GOBLINS);
+        let v = fighter_plan("Edge Test", &w, &Routes::default());
+        ASSIGN.lock().unwrap().remove("Edge Test");
+        assert!(matches!(v.as_slice(), [Action::WalkNear(3249, 3243, 1)]), "{v:?}");
     }
 
     #[test]
