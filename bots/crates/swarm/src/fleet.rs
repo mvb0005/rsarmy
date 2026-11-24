@@ -2696,6 +2696,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         }
         crate::desk::owner_tick(name, &[&iron, &notes], w, out, sh, &mut ss.dctl, &qm_load);
     }
+    // (the open window is the book delivery to the Steel we deliver to: it owns the window ahead of every desk role; Wren Chandl's Fen Steel window timed out 8x)
+    else if delivery_window { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
     else if m.job == Job::Treasurer && at_desk { crate::chatmarket::owner_tick(name, &cout, w, out, sh); crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk {
         crate::desk::owner_tick(name, &[&bar_out_desk(), &note_spec], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "bar_note" { note_load(s, sp, p) } else { bar_load(s, sp, p) }); }
