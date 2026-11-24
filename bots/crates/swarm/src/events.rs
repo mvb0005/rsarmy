@@ -108,6 +108,7 @@ pub struct EventCtl {
     /// the last cure/eat sent, and the rest started for a poison with its timeout in seconds (one each, not one per think)
     poison_ate: Option<Instant>,
     poison_rest: Option<(Instant, u64)>,
+    poison_bank: Option<Instant>,
     /// the npc our running action works (a pickpocket mark, an attack target) and when we last saw it so (note_target):
     /// never fled from. A failed pickpocket stuns and hits us, and the mark keeps facing us after the op ends
     engaged: Option<(u16, Instant)>,
@@ -369,6 +370,11 @@ impl EventCtl {
                     self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}): consuming {o}", w.poison_sev()));
                     return Some(vec![Action::OpHeld { obj: o, until: Cond::Any(vec![Cond::Msg("You eat"), Cond::Msg("You drink")]), timeout: 4 }]);
                 }
+            } else if let Some(plan) = crate::quest::survive::poison_bank_plan(w).filter(|_| self.poison_bank.is_none_or(|t| t.elapsed() > Duration::from_secs(45))) {
+                // resting is death when more poison is due than hp: fetch food from the nearest bank instead
+                self.poison_bank = Some(Instant::now());
+                self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}), no cure or food held, due >= hp: to the nearest bank for food", w.poison_sev()));
+                return Some(plan);
             } else if !crate::quest::survive::FOOD.iter().any(|(f, _)| w.has(*f)) && self.poison_rest.is_none_or(|(t, secs)| t.elapsed().as_secs() > secs) {
                 // (as long as this poison lasts: 3 min for a triffid's, 16 for a tribesman's; poison_secs_left)
                 let secs = w.poison_secs_left() + 20;
@@ -694,11 +700,16 @@ mod tests {
         assert!(matches!(p.as_deref(), Some([Action::OpHeld { obj: OBJ_TRIFFID_FRUIT, .. }])), "{p:?}");
         assert!(ev.interrupt("Siv Tanner", &mut poisoned(10, 20, true), false, true, &none, &[]).is_none(), "one eat per 3 s");
         let mut ev = EventCtl { flee_attackers: true, poison_care: true, ..Default::default() };
-        let mut w = poisoned(8, 40, false);
+        let hp = poisoned(10, 40, false).poison_left() as u8 + 2; // in peril, but due < hp - 1: resting survives
+        let mut w = poisoned(hp, 40, false);
         let p = ev.interrupt("Siv Tanner", &mut w, false, true, &none, &[]);
         assert!(matches!(p.as_deref(), Some([Action::Wait { until: Cond::PoisonOver, timeout }]) if *timeout >= 140), "{p:?}");
         assert!(ev.log.iter().any(|l| l.contains("resting 161 s until it runs out")), "{:?}", ev.log);
         assert!(ev.interrupt("Siv Tanner", &mut w, false, true, &none, &[]).is_none(), "one rest per poison");
+        // due >= hp - 1 with no food: resting is death, so the bank
+        let mut ev = EventCtl { flee_attackers: true, poison_care: true, ..Default::default() };
+        let p = ev.interrupt("Otto Barite", &mut poisoned(10, 0, false), false, true, &none, &[]);
+        assert!(matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
         // a Thief's death is its heal; a bot with hp well over the poison due just works on; trading: never
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
         assert!(thief.interrupt("Tam Thief", &mut poisoned(8, 40, true), false, true, &none, &[]).is_none());

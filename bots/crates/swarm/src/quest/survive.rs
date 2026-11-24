@@ -270,6 +270,27 @@ pub fn poison_cure(w: &World) -> Option<u16> {
     held().find(|(_, h)| hp.saturating_add(*h) <= base).or_else(|| if hp as u32 <= 2 + POISON_MARGIN { held().last() } else { None }).map(|(o, _)| *o)
 }
 
+/// Poisoned with more due than hp (resting it out is death: Otto Barite, 10 hp, ~15 due, rested and died, 2026-11-23), holding no
+/// cure and no food: the way to the nearest bank and a few food from it (the next poison_cure eats). None: not that case
+/// (rest is fine, or food/cure is held, or we're not on the surface).
+pub fn poison_bank_plan(w: &World) -> Option<Vec<crate::exec::Action>> {
+    use crate::exec::{Action, BankOp};
+    let (hp, left) = (w.level(3) as u32, w.poison_left());
+    if hp == 0 || left == 0 || left + 1 < hp { return None; }
+    if FOOD.iter().any(|(f, _)| w.has(*f)) || ANTIPOISON.iter().any(|a| w.has(*a)) || w.has(crate::events::OBJ_TRIFFID_FRUIT) { return None; }
+    let (x, z, l) = w.pos()?;
+    if l != 0 || z >= 6400 { return None; }
+    let b = crate::fleet::BANKS.iter().copied().min_by_key(|(_, bx, bz)| (bx - x).abs().max((bz - z).abs()))?;
+    let foods: Vec<u16> = match FOOD.iter().find(|(o, _)| w.bank_seen && w.bank.count(*o) > 0) {
+        Some((o, _)) => vec![*o],
+        None => [379u16, 373, 361, 333, 315].to_vec(),
+    };
+    let mut v = vec![];
+    if w.dist(b.1, b.2) > 3 { v.push(Action::Travel(crate::webwalk::render::Goal::near(0, b.1, b.2, 3))); }
+    v.push(Action::BankOps { booth: b, ops: foods.into_iter().map(|o| BankOp::WithdrawN { obj: o, n: 3 }).collect(), timeout: 40 });
+    Some(v)
+}
+
 /// Somewhere to flee to: the stage's safe spot when it's near, else the nearest bank (walking 500 tiles across the
 /// map at 2 hp to the Waterfall's spot from the Falador cows was its own danger: Ula Steel, 2026-11-18).
 pub fn refuge(w: &World, safe: Option<(u8, i32, i32)>) -> (u8, i32, i32) {
@@ -611,6 +632,24 @@ mod tests {
     }
 
     /// poison.rs2 → 15 damage over 180 s and it kills (no 1-hp floor): the peril rule and what each holder consumes
+    #[test]
+    fn poison_bank_plan_when_rest_is_death() {
+        use crate::world::Poison;
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.stats.insert(3, (1154, 10));
+        w.poison = Some(Poison { sev: crate::world::POISON_PRIOR, at: 0, hits: 0 });
+        w.me.pos = Some((3086, 3464, 0));
+        assert_eq!(w.poison_left(), 15);
+        let p = poison_bank_plan(&w).expect("hp 10, due 15, no food: bank");
+        assert!(matches!(p.last(), Some(crate::exec::Action::BankOps { .. })));
+        w.inv.slots[0] = Some((315, 1));
+        assert!(poison_bank_plan(&w).is_none(), "food held: eat, not bank");
+        w.inv.slots[0] = None;
+        w.stats.insert(3, (1154, 20));
+        assert!(poison_bank_plan(&w).is_none(), "hp well over due: rest");
+    }
+
     #[test]
     fn poison_peril_and_cure() {
         use crate::world::{poison_due, Poison};
