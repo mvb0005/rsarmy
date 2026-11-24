@@ -1318,6 +1318,9 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     }
     // (the offer moves the talisman out of the pack: 2 in hand drops to 1 mid-window, and the ferry walked off to the bank)
     if w.inv.count(site().talisman) + w.trade_mine.count(site().talisman) >= 2 {
+        // a taker still far off (a miner ~200 tiles away walks ~2 min): keep ferrying until it is close (Juno Peridot and Ren
+        // Onyx stood at the ruins with 2 each while Cuprite walked from Varrock, 2026-11-24)
+        if !in_trade(w) && !donor_near(&sh.lock().unwrap()) { return false; }
         if !at_ruins && !in_trade(w) { if !heading_outside(exec) { exec.set(vec![walk_outside()]); } return true; }
         if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Return); }
         return true;
@@ -1332,6 +1335,13 @@ pub const SPARE_FERRY_CAP: usize = 32;
 pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const SPARE_GIVER_SECS: u64 = 180;
 fn is_spare_giver(name: &str) -> bool { SPARE_GIVER.lock().unwrap().as_ref().is_some_and(|(n, _)| n == name) }
+
+/// The debt holder (talisman donor or spare taker) is on the surface within DONOR_NEAR tiles of the ruins: givers go there now.
+pub fn donor_near(s: &Shared) -> bool {
+    let (ox, oz) = site().outside;
+    s.talisman_debt.as_ref().and_then(|(d, _)| s.live.get(d)).is_some_and(|l| l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - ox).abs().max((z - oz).abs()) <= DONOR_NEAR))
+}
+const DONOR_NEAR: i32 = 40;
 
 /// Who takes a spare talisman: an online, empty-handed, talisman-less Miner (quest done) on the surface, nearest the ruins.
 pub fn spare_talisman_taker(s: &Shared) -> Option<String> {
@@ -2185,5 +2195,11 @@ mod spare_talisman_tests {
         assert_eq!(spare_talisman_taker(&s).as_deref(), Some("Far"));
         s.roster.retain(|m| m.name != "Far");
         assert_eq!(spare_talisman_taker(&s), None);
+        // givers wait for the taker only once it is near the ruins
+        s.talisman_debt = Some(("Far".into(), Instant::now()));
+        s.live.get_mut("Far").unwrap().pos = Some((ox + 90, oz, 0));
+        assert!(!donor_near(&s));
+        s.live.get_mut("Far").unwrap().pos = Some((ox + 30, oz, 0));
+        assert!(donor_near(&s));
     }
 }

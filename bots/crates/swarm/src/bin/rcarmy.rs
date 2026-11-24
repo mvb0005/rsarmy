@@ -523,7 +523,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w)
                     || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
                 let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
-                    || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || w.inv.count(swarm::site::site().talisman) >= 2)) };
+                    || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || (w.inv.count(swarm::site::site().talisman) >= 2 && army::donor_near(&s)))) };
                 // (a Steel handing its laws to a courier beside it holds still: courier.rs law_giver_tick)
                 if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing && !swarm::courier::giving_laws(name, sh, &w) {
                     army::PLANNING.with(|c| *c.borrow_mut() = Some(army::PlanCtx { recovering: rec.is_some(), hold: None }));
