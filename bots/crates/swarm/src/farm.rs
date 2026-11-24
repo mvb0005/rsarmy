@@ -719,13 +719,13 @@ mod tests {
     #[test]
     fn giant_fighter_without_bankable_food_works_the_goblins() {
         let mut w = giant_fighter("Gi Dry", (3230, 3297), vec![], (55, 15000));
-        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GIANTS), "bank not looked at yet: go fetch");
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "bank not looked at yet: go fetch");
         w.bank_seen = true;
-        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GOBLINS));
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name);
         w.bank.slots.push(Some((379, 9)));
-        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GIANTS), "the bank has lobsters");
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "the bank has lobsters");
         FETCHED.lock().unwrap().insert("Gi Dry".into(), (Instant::now() - Duration::from_secs(60), 0));
-        assert!(std::ptr::eq(pen_for("Gi Dry", &w).unwrap(), &GOBLINS), "a trip that brought nothing");
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name, "a trip that brought nothing");
     }
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
     #[test]
