@@ -178,6 +178,10 @@ pub const OBJ_PICKAXE_HANDLE: u16 = 466;
 pub const PICKAXE_HEADS: [u16; 6] = [480, 482, 484, 486, 488, 490];
 const WEARPOS_RHAND: usize = 3;
 
+/// A flee direction must not head toward the npc that hurts us: the ring is rotated per try around the episode's first origin, and Edda Thatch's
+/// tries 8-10 ran (-1,-1) into the river troll standing south of her (2997,3172 vs 2997,3173), 10 flees on one tile, died (2026-11-24).
+fn flee_away(rx: i32, rz: i32, to_npc: (i32, i32)) -> bool { rx * to_npc.0 + rz * to_npc.1 <= 0 }
+
 impl EventCtl {
     /// `f` is our own flee walk timing out short of its tile (a wall, a river): the danger is behind us, so it is not a
     /// failure to count toward a relog or report as "reach" (Kit Weaver, Lumbridge thieves, 2026-11-21)
@@ -358,7 +362,7 @@ impl EventCtl {
                         // 10 tiles north into the white wolves (2870,3438), which chased and killed them (2026-11-22)
                         let order = [0usize, 2, 6, 4, 1, 7, 3, 5];
                         let pick = (0..8).map(|i| (tries + i) % 8).map(|i| RING[(base + order[i]) % 8])
-                            .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0))
+                            .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0) && flee_away(*rx, *rz, (hx as i32 - x as i32, hz as i32 - z as i32)))
                             .unwrap_or(RING[(base + order[tries % 8]) % 8]);
                         let (rx, rz) = pick;
                         // a skill guardian (river troll, tree spirit, zombie) chases past 10 tiles and killed a 10-hp fisher that fled 10 (Bram Thatch, 2026-11-24): 20
@@ -513,6 +517,12 @@ impl EventCtl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn flee_never_heads_into_the_npc() {
+        // npc directly south (0,-1): (-1,-1), (0,-1), (1,-1) are toward it, the rest are not
+        assert!(!super::flee_away(-1, -1, (0, -1)) && !super::flee_away(0, -1, (0, -1)) && !super::flee_away(1, -1, (0, -1)));
+        assert!(super::flee_away(0, 1, (0, -1)) && super::flee_away(1, 0, (0, -1)) && super::flee_away(-1, 0, (0, -1)));
+    }
     #[test]
     fn casters_reach_beyond_melee() {
         // dark wizards cast from attackrange 5 (+1 slack); a jail guard and an unknown npc hit from next to us; a white
