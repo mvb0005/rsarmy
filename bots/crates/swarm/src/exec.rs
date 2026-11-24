@@ -496,6 +496,11 @@ impl Exec {
             },
             Action::Route(name) => {
                 let Some(route) = self.routes.get(name).cloned() else { return self.fail(format!("unknown route {name}")); };
+                // a fragile bot never walks a named route over White Wolf Mountain, whoever planned it (Tigereye, Ren Onyx, Rex Hematite
+                // died there, 2026-11-23/24: a Genie teleport west, rec_32 east; webwalk's Travel refuses it, the named routes didn't)
+                if route.crosses_mountain() && crate::webwalk::graph::Caps::of(w).risk_budget() < 340 {
+                    return self.fail(format!("{name}: crosses White Wolf Mountain and the bot is fragile at {:?}; refused", w.pos()));
+                }
                 if self.st.idx == 0 && self.st.leg_started.is_none() && self.st.sends == 0 && route.exact {
                     // one-way-door mazes: only resume from a waypoint tile we stand on exactly (walls everywhere)
                     if let Some(i) = route.steps.iter().rposition(|st| matches!(st, Step::Walk(x, z) if w.dist(*x, *z) == 0)) { self.st.idx = i; }
@@ -1119,6 +1124,22 @@ mod tests {
     fn exec() -> Exec { Exec::new(Arc::new(Default::default()), Arc::new(Default::default())) }
     fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
     fn world() -> World { let mut w = World::default(); w.me.pos = Some((3200, 3200, 0)); w.inv.slots = vec![None; 28]; w }
+    /// a fragile bot is refused any named route whose leg crosses White Wolf Mountain (rec_32: 2745,3402 → 2847,3474 → ...)
+    #[test]
+    fn fragile_bot_refuses_mountain_route() {
+        let mk = |pts: &[(i32, i32)]| Route { level: 0, steps: pts.iter().map(|p| Step::Walk(p.0, p.1)).collect(), target: *pts.last().unwrap(), from: pts[0], exact: false };
+        let over = mk(&[(2745, 3402), (2800, 3450), (2900, 3500)]);
+        assert!(over.crosses_mountain());
+        assert!(!mk(&[(3200, 3200), (3250, 3250)]).crosses_mountain());
+        let mut routes = std::collections::HashMap::new();
+        routes.insert("rec_32".to_string(), over);
+        let mut e = Exec::new(Arc::new(routes), Arc::new(Default::default()));
+        let (mut o, mut w) = (out(), world());
+        w.me.pos = Some((2745, 3402, 0));
+        e.set(vec![Action::Route("rec_32".into())]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Failed(f) if f.contains("White Wolf")));
+    }
+
     fn backdate(e: &mut Exec, secs: u64) { e.st.started = Some(Instant::now() - Duration::from_secs(secs)); }
 
     /// Fletch: knife on the logs, Make X once the menu opens (a stale `chat` from before doesn't count), the count once

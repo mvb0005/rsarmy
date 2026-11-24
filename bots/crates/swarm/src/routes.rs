@@ -7,6 +7,27 @@ pub enum Step { Walk(i32, i32), Door { id: u16, x: i32, z: i32 } }
 #[derive(Debug, Clone)]
 pub struct Route { pub level: u8, pub steps: Vec<Step>, pub target: (i32, i32), pub from: (i32, i32), /** maze: waypoints are exact tiles; resume only from a tile we stand on */ pub exact: bool }
 
+/// White Wolf Mountain's wolves and ice warriors (x 2840-2870, z 3440-3520): the box no fragile bot may walk through.
+pub const MOUNTAIN: ((i32, i32), (i32, i32)) = ((2840, 2870), (3440, 3520));
+
+impl Route {
+    /// Does a ground route's walk (its start and each leg, straight lines) pass through the mountain box?
+    pub fn crosses_mountain(&self) -> bool {
+        if self.level != 0 { return false; }
+        let ((x0, x1), (z0, z1)) = MOUNTAIN;
+        let inside = |x: i32, z: i32| (x0..=x1).contains(&x) && (z0..=z1).contains(&z);
+        let mut prev = self.from;
+        for st in &self.steps {
+            if let Step::Walk(x, z) = st {
+                let n = (x - prev.0).abs().max((z - prev.1).abs()).max(1);
+                if (0..=n).step_by(3).any(|i| inside(prev.0 + (x - prev.0) * i / n, prev.1 + (z - prev.1) * i / n)) || inside(*x, *z) { return true; }
+                prev = (*x, *z);
+            }
+        }
+        false
+    }
+}
+
 /// Engine-verified approach tiles for loc interactions: (loc id, x, z) → tile to MOVE_OPCLICK to.
 /// Air Altar queue tiles (tools/gen-altar-queue.mts): index 0 is next to the crafter, then wrapping around the altar.
 pub fn load_altar_queue(path: &str, key: &str) -> Vec<(i32, i32)> {
