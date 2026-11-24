@@ -902,7 +902,13 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
     // the current one: still wanted, still ours to give, not overdue
     if let Some(d) = b.delivers.get(name).cloned() {
         let ok = b.ready.get(&d.to).is_some_and(|f| f.contains(name)) && b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty());
-        if !ok { b.delivers.remove(name); }
+        if !ok {
+            let rdy = b.ready.get(&d.to).is_some_and(|f| f.contains(name));
+            let open = b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) > 0).is_empty());
+            let at = live.get(&d.to).copied();
+            b.log.push(format!("{name}: SUPPLY delivery to {} dropped after {} s: ready-for-us {rdy}, order we can fill {open}, they are at {at:?}, we are at {me:?}", d.to, now.duration_since(d.since).as_secs()));
+            b.delivers.remove(name);
+        }
         else if now.duration_since(d.since) > DELIVER_MAX {
             b.delivers.remove(name); b.skip.insert(d.to.clone(), now + SKIP_FOR);
             b.log.push(format!("{name}: SUPPLY gave up delivering to {} after {} s; skipping them {} min", d.to, DELIVER_MAX.as_secs(), SKIP_FOR.as_secs() / 60));
