@@ -372,7 +372,7 @@ fn west_without_fares(w: &World) -> bool {
 pub(crate) fn west_side(x: i32) -> bool { x < 2850 }
 /// True when a Travel to `goal` crosses White Wolf Mountain and the bot can't pay the boats (2*BOAT_FARE+10 coins): the walk
 /// has no safe path (exposed 332 > 330) and the trip would only fail, call for help and relog.
-fn mountain_blocked(w: &World, goal: &Goal) -> bool {
+pub(crate) fn mountain_blocked(w: &World, goal: &Goal) -> bool {
     let Some(p) = w.pos() else { return false };
     let (lvl, gx, _) = goal.center();
     if p.2 != 0 || p.1 >= 6400 || lvl != 0 || w.region() != Region::Surface { return false }

@@ -660,10 +660,13 @@ fn hold(why: &str) -> Vec<Action> {
 /// Web walking for the army (user 2026-11-17: minimum travel): Some([]) when there, Some([Travel]) when a way exists
 /// or is being rendered, Some(hold) when there is none (hold and call for help, never a blind walk). None: no map
 /// data (the named routes below).
-fn travel_to(w: &World, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Action>> {
-    crate::webwalk::service::Service::get()?;
+fn travel_to(w: &World, rt: &Routes, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Action>> {
     let p = w.pos()?;
     let goal = crate::webwalk::render::Goal::near(0, dest.0, dest.1, r);
+    // THE gate for every army trip (Pyrite, a fragile Miner at Catherby with 0 coins, relogged forever, 2026-11-24): the army's
+    // `fast` render ignores the risk cap, so webwalk planned the walk over the mountain and the click guard refused it
+    if mountain_fragile(w) && crate::fleet::mountain_blocked(w, &goal) { return Some(fare_gate(w, rt)); }
+    crate::webwalk::service::Service::get()?;
     if goal.reached_pos((p.2, p.0, p.1)) { return Some(vec![]); }
     match crate::travel::ask(w, &goal)? {
         crate::webwalk::service::Lookup::Failed(e) => Some(hold(&format!("no way to {what}: {e}"))),
@@ -678,16 +681,19 @@ pub fn mountain_fragile(w: &World) -> bool {
         && !crate::quest::role::on_karamja(w) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340
 }
 
+/// A fragile bot west of the mountain without both boat fares: earn them first (the fleet's earn_fare), else hold and call for help.
+fn fare_gate(w: &World, rt: &Routes) -> Vec<Action> {
+    crate::fleet::try_sites().and_then(|_| crate::fleet::earn_fare(w, rt)).unwrap_or_else(|| hold("west of White Wolf Mountain without the boat fares"))
+}
+
 /// From a surface position anywhere, how to get to the tower ladder room.
 pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(TOWER_OUT.0, TOWER_OUT.1) <= 2 { return vec![]; }
     // a fragile bot west of White Wolf Mountain (a Genie's teleport to Ardougne put Tigereye there, 10 hp, no food: it
     // walked rec_35 over the mountain and died to wolves and ice warriors, 2026-11-23): no ground walk. Without both boat fares
     // it earns them first (the fleet's earn_fare); with them webwalk's Travel goes by boat or refuses (hold).
-    if mountain_fragile(w) && w.inv.count(crate::ids::COINS) < 2 * crate::fleet::BOAT_FARE + 10 {
-        return crate::fleet::try_sites().and_then(|_| crate::fleet::earn_fare(w, rt)).unwrap_or_else(|| hold("west of White Wolf Mountain without the boat fares"));
-    }
-    if let Some(v) = travel_to(w, TOWER_OUT, 1, "the Wizards' Tower") { return v; }
+    if mountain_fragile(w) && w.inv.count(crate::ids::COINS) < 2 * crate::fleet::BOAT_FARE + 10 { return fare_gate(w, rt); }
+    if let Some(v) = travel_to(w, rt, TOWER_OUT, 1, "the Wizards' Tower") { return v; }
     for r in ["castle_to_tower_ladder", "air_exit_to_tower_ladder", "body_exit_to_tower_ladder", "aubury_to_tower_ladder", "bob_to_tower_ladder"] {
         if on_route(rt, r, w, 25) && !(r == "castle_to_tower_ladder" && w.dist(SPAWN.0, SPAWN.1) <= 12) { return vec![Action::Route(r.into())]; }
     }
@@ -867,7 +873,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                     Region::Surface if w.inv.count(COINS) == 0 && w.inv.slots.iter().flatten().any(|(o, _)| ![AIR_TALISMAN, COINS].contains(o)) => {
                         let mut v = vec![];
                         if w.dist(3210, 3246) > 10 {
-                            if let Some(t) = travel_to(w, (3210, 3246), 3, "the general store") { return t; }
+                            if let Some(t) = travel_to(w, rt, (3210, 3246), 3, "the general store") { return t; }
                             if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_general_store".into())); }
                             else { if !on_route(rt, "tower_to_general_store", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_general_store".into())); }
                         }
@@ -882,7 +888,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                     Region::Surface if w.inv.count(COINS) == 0 => {
                         let mut v = vec![];
                         if w.dist(3092, 3243) > 6 {
-                            if let Some(t) = travel_to(w, (3093, 3243), 2, "Draynor bank") { return t; }
+                            if let Some(t) = travel_to(w, rt, (3093, 3243), 2, "Draynor bank") { return t; }
                             if w.dist(SPAWN.0, SPAWN.1) <= 30 { v.push(Action::Route("spawn_to_draynor_bank".into())); }
                             else { if !on_route(rt, "tower_to_draynor_bank", w, 25) { v.extend(to_tower(w, rt)); } v.push(Action::Route("tower_to_draynor_bank".into())); }
                         }
@@ -896,7 +902,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
                             // The fixed routes (draynor_bank_to_bob passes 3127,3251, spawn_to_draynor_bank 3134,3254)
                             // cut through his wander box: Fen Beryl and Nia Fluorite (10 hp) died there 15 min apart,
                             // 2026-11-22. The routes stay as the fallback while the service is unreachable.
-                            if let Some(t) = travel_to(w, (3231, 3204), 2, "Bob's Axes") { return t; }
+                            if let Some(t) = travel_to(w, rt, (3231, 3204), 2, "Bob's Axes") { return t; }
                             if on_route(rt, "draynor_bank_to_bob", w, 25) { v.push(Action::Route("draynor_bank_to_bob".into())); }
                             else if w.dist(3210, 3246) <= 25 { v.push(Action::Route("general_store_to_bob".into())); }
                             // anywhere else (e.g. Varrock, ~200 tiles: past the server's 104-tile pathfinding): tower → store → Bob
@@ -937,7 +943,7 @@ fn mine_plan(w: &World, keep: usize, portal_until: Cond) -> Vec<Action> {
 
 fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
     if w.dist(VAR_BANK.0, VAR_BANK.1) <= 3 { return vec![]; }
-    if let Some(v) = travel_to(w, VAR_BANK, 1, "the Varrock east bank") { return v; }
+    if let Some(v) = travel_to(w, rt, VAR_BANK, 1, "the Varrock east bank") { return v; }
     if w.dist(AUBURY_AREA.0, AUBURY_AREA.1) <= 25 { return vec![Action::Route("aubury_to_varrock_bank".into())]; }
     let s = site();
     if w.dist(s.bank.0, s.bank.1) <= 30 || on_route(rt, s.bank_to_varrock, w, 25) { return vec![Action::Route(s.bank_to_varrock.into())]; }
@@ -952,7 +958,7 @@ fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
 fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
     let s = site();
     if w.dist(s.bank.0, s.bank.1) <= 3 { return vec![]; }
-    if let Some(v) = travel_to(w, s.bank, 1, "the ferry bank") { return v; }
+    if let Some(v) = travel_to(w, rt, s.bank, 1, "the ferry bank") { return v; }
     if w.dist(VAR_BANK.0, VAR_BANK.1) <= 30 || on_route(rt, s.varrock_to_bank, w, 25) { return vec![Action::Route(s.varrock_to_bank.into())]; }
     if w.dist(s.outside.0, s.outside.1) <= 25 || on_route(rt, s.exit_to_bank, w, 25) { return vec![Action::Route(s.exit_to_bank.into())]; }
     if std::ptr::eq(s, &site::BODY) {
@@ -978,7 +984,7 @@ fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
 fn to_site_ruins(w: &World, rt: &Routes) -> Vec<Action> {
     let s = site();
     if w.dist(s.ruins.1, s.ruins.2) <= 25 { return vec![]; }
-    if let Some(v) = travel_to(w, s.outside, 2, "the ruins") { return v; }
+    if let Some(v) = travel_to(w, rt, s.outside, 2, "the ruins") { return v; }
     if w.dist(s.bank.0, s.bank.1) <= 30 || on_route(rt, s.bank_to_ruins, w, 25) { return vec![Action::Route(s.bank_to_ruins.into())]; }
     // the switch: the crafter walks from the air ruins straight to the body ruins
     if std::ptr::eq(s, &site::BODY) && (w.dist(site::AIR.outside.0, site::AIR.outside.1) <= 25 || on_route(rt, "air_exit_to_body_ruins", w, 25)) {
@@ -1041,7 +1047,7 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
                 return v;
             }
             if crate::webwalk::service::Service::get().is_some() && w.dist(3253, 3401) > 5 {
-                return travel_to(w, (3253, 3401), 2, "Aubury").unwrap_or_default();
+                return travel_to(w, rt, (3253, 3401), 2, "Aubury").unwrap_or_default();
             }
             if w.dist(AUBURY_AREA.0, AUBURY_AREA.1) <= 25 {
                 let mut v = vec![];
@@ -1120,7 +1126,7 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 if !near_bank { crate::dispatch::on_the_way(name); }
                 // the whole loaded trip on one timeline, the talisman on the ruins included (webwalk ruins transports):
                 // the op goes out on the frame the walk ends, no stillness wait (user 2026-11-18)
-                if let Some(v) = travel_to(w, s.crafter_spot, 10, "the altar") { return v; }
+                if let Some(v) = travel_to(w, rt, s.crafter_spot, 10, "the altar") { return v; }
                 let mut v = to_site_ruins(w, rt);
                 v.push(site::enter_ruins());
                 return v;
@@ -2062,6 +2068,24 @@ mod plant_turn_tests {
         events_observe("Near", &wa, &sh, &mut ea);
         sh.lock().unwrap().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
         assert!(events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "after the grace anyone may try");
+    }
+
+    /// Pyrite (Miner, Catherby 2813,3434, 0 coins, 27 essence) and a Kandarin landing: every army trip east is a fare gate, never a Travel or rec_ Route
+    #[test]
+    fn fragile_west_bot_trips_east_are_gated() {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (1154, 10)); }
+        let rt: Routes = HashMap::new();
+        for pos in [(2813, 3434, 0), (2516, 3423, 0)] {
+            w.me.pos = Some(pos);
+            let v = travel_to(&w, &rt, VAR_BANK, 1, "the Varrock east bank");
+            assert!(matches!(&v, Some(v) if !v.iter().any(|a| matches!(a, Action::Travel(_) | Action::Route(_)))), "{pos:?}: {v:?}");
+            let v = to_tower(&w, &rt);
+            assert!(!v.iter().any(|a| matches!(a, Action::Travel(_) | Action::Route(_))), "{pos:?}: {v:?}");
+        }
+        w.me.pos = Some((3000, 3200, 0));
+        assert!(!mountain_fragile(&w));
     }
 
     #[test]
