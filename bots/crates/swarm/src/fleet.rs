@@ -780,7 +780,7 @@ const RISKY_TRIP: i32 = 120;
 /// F2P-side banks the fleet can reach (booths from the maps; Al Kharid is behind the toll gate)
 /// plus the western hub's two (Ardougne south, Yanille): a Thief or Digger stranded west of White Wolf Mountain with
 /// loot to bank held "no route toward a bank" (every east bank is exposed 332 > 330 from there, 2026-11-22: Finn Thatch)
-const BANKS: [(u16, i32, i32); 8] = [(2213, 2947, 3367), (2213, 3011, 3354), (2213, 3091, 3243), (2213, 3095, 3489), (2213, 3186, 3436), (2213, 3252, 3419),
+pub(crate) const BANKS: [(u16, i32, i32); 8] = [(2213, 2947, 3367), (2213, 3011, 3354), (2213, 3091, 3243), (2213, 3095, 3489), (2213, 3186, 3436), (2213, 3252, 3419),
     (2213, 2656, 3283), (2213, 2614, 3094)];
 
 fn has_bankables(w: &World) -> bool { w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o) || *o == COINS) }
