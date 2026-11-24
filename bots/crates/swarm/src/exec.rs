@@ -451,7 +451,15 @@ impl Exec {
         }
         let was_idle = self.current.is_none();
         let sent0 = out.buf.len();
+        // the lowest-level mountain guard (Tigereye, Ren Onyx, Rex Hematite, Jasper died on White Wolf Mountain, 2026-11-23/24):
+        // whoever planned the walk (a Route's first leg from afar, WalkNear, a Travel leg), a fragile bot's click into the box isn't sent
+        out.guard = w.pos().filter(|p| p.2 == 0 && (2700..3000).contains(&p.0) && (3340..3620).contains(&p.1) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340).map(|p| (p.0, p.1));
+        out.refused = None;
         let r = self.tick_inner(w, out);
+        out.guard = None;
+        if let Some((x, z)) = out.refused.take() {
+            return self.fail(format!("walk to {x},{z} crosses White Wolf Mountain and the bot is fragile at {:?}; refused", w.pos()));
+        }
         if was_idle && self.current.is_some() {
             // an action started: how long after the previous one finished (only contiguous chains count)
             self.st.start_f = w.frames;
@@ -1138,6 +1146,27 @@ mod tests {
         w.me.pos = Some((2745, 3402, 0));
         e.set(vec![Action::Route("rec_32".into())]);
         assert!(matches!(e.tick(&w, &mut o), Status::Failed(f) if f.contains("White Wolf")));
+    }
+
+    /// the click guard: WalkTo / WalkNear from the west across the box send nothing and fail; from inside the box they walk out
+    #[test]
+    fn fragile_bot_walk_click_into_mountain_refused() {
+        let (mut o, mut w) = (out(), world());
+        w.me.pos = Some((2787, 3515, 0));
+        let mut e = exec();
+        e.set(vec![Action::WalkTo(3000, 3480)]);
+        let n = o.buf.len();
+        assert!(matches!(e.tick(&w, &mut o), Status::Failed(f) if f.contains("White Wolf")));
+        assert_eq!(o.buf.len(), n, "no click sent");
+        e.set(vec![Action::WalkNear(3000, 3480, 1)]);
+        assert!(matches!(e.tick(&w, &mut o), Status::Failed(_)));
+        w.me.pos = Some((2847, 3476, 0)); // already inside: walking out is allowed
+        e.set(vec![Action::WalkTo(2800, 3490)]);
+        assert!(!matches!(e.tick(&w, &mut o), Status::Failed(_)));
+        assert!(o.buf.len() > n);
+        w.me.pos = Some((2787, 3515, 0)); // west, not crossing
+        e.set(vec![Action::WalkTo(2780, 3520)]);
+        assert!(!matches!(e.tick(&w, &mut o), Status::Failed(_)));
     }
 
     fn backdate(e: &mut Exec, secs: u64) { e.st.started = Some(Instant::now() - Duration::from_secs(secs)); }

@@ -10,6 +10,15 @@ pub struct Route { pub level: u8, pub steps: Vec<Step>, pub target: (i32, i32), 
 /// White Wolf Mountain's wolves and ice warriors (x 2840-2870, z 3440-3520): the box no fragile bot may walk through.
 pub const MOUNTAIN: ((i32, i32), (i32, i32)) = ((2840, 2870), (3440, 3520));
 
+pub fn in_mountain(x: i32, z: i32) -> bool { let ((x0, x1), (z0, z1)) = MOUNTAIN; (x0..=x1).contains(&x) && (z0..=z1).contains(&z) }
+
+/// A straight walk from `from` to `to` that enters the box. Starting inside it is not entering: a bot there walks out.
+pub fn segment_enters_mountain(from: (i32, i32), to: (i32, i32)) -> bool {
+    if in_mountain(from.0, from.1) { return false; }
+    let n = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
+    (0..=n).any(|i| in_mountain(from.0 + (to.0 - from.0) * i / n, from.1 + (to.1 - from.1) * i / n))
+}
+
 impl Route {
     /// Does a ground route's walk (its start and each leg, straight lines) pass through the mountain box?
     pub fn crosses_mountain(&self) -> bool {
