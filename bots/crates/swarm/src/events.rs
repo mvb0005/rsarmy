@@ -145,6 +145,9 @@ const ATTACK_SECS: u64 = 6;
 /// Aubury's mugger (npc 175, max hit 1, wander 12 around 3249,3391): fleeing it in circles beside Aubury's door cost Galena
 /// 8 hp over 60 s and a death (2026-11-22); at the door the plan's one-click teleport is the escape, so it isn't fled there
 const NPC_MUGGER: u16 = 175;
+/// at 5 hp or less the mugger's zone is no longer ignored: Siv Coral died twice there at hp 10 inside the package dialogue
+/// (the one-click teleport never came), 2026-11-24; a flee beats a third death
+fn mugger_deadly(w: &World) -> bool { w.stats.get(&3).is_some_and(|s| s.1 <= 5) }
 /// How far from an npc's SW tile its attack lands, plus a tile of slack (it may have stepped since the hit): its reach
 /// (config attackrange with an ai_applayer2 handler, else 1) + size - 1 + 1, from bots/data/danger-npcs.json
 /// (gen-danger-npcs.py). Melee 2, dark wizards 6 (attackrange 5: Vic Smith died at Draynor trees, hurt from 4 tiles with
@@ -273,13 +276,13 @@ impl EventCtl {
         // chopping, "last flee none", 2026-11-21): hurt within ATTACK_SECS by an npc within 2 tiles that faces our slot,
         // not the npc we work ourselves (a pickpocket mark's stun)
         let attacker = if hostile.is_none() && self.flee_attackers && w.hurt_recently(ATTACK_SECS) {
-            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
+            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12 && !mugger_deadly(w))).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
         } else { None };
         // widened second match (a wolf facing us at distance 4 was missed, "hurt, no flee", 2026-11-22): only when the tight one found
         // nothing, hurt within 3 s, reach + 2, and not a poison tick (poison's hits face no npc)
         let attacker = attacker.or_else(|| {
             if hostile.is_some() || !self.flee_attackers || !w.hurt_recently(3) || w.poison_sev() > 0 { return None; }
-            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) + 2 && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
+            w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) + 2 && !self.engaged_with(n.nid) && !(n.ntype == NPC_MUGGER && w.dist(3253, 3401) <= 12 && !mugger_deadly(w))).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
         });
         let hostile = hostile.or(attacker);
         // instrument (Digger deaths at mine_exam_centre 2026-11-22: hp 10 to 0 in under a minute, no flee, no npc seen): every hp
@@ -634,6 +637,9 @@ mod tests {
         let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
         let mut w = far(); w.npcs.list[0].x = 3103; w.npcs.list[0].ntype = NPC_MUGGER; w.me.pos = Some((3253, 3401, 0)); w.npcs.list[0].x = 3256; w.npcs.list[0].z = 3401;
         assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the mugger in its zone");
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        w.stats.insert(3, (1154, 4));
+        assert!(flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the mugger at 4 hp");
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
         thief.note_target(Some(40));
         assert!(!flees(&thief.interrupt("Kit Thief", &mut far(), false, true, &none, &[])), "a thief's mark");
