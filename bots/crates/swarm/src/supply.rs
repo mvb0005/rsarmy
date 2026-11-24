@@ -607,7 +607,7 @@ pub fn wanted_wares(objs: &[u16]) -> Vec<u16> {
 fn held_objs(w: &World) -> Vec<u16> { w.inv.slots.iter().flatten().map(|(o, _)| *o).collect() }
 /// the wares a Smith's pack holds for the book (in a trade window, its offer counts)
 pub fn smith_wares(w: &World) -> Vec<u16> {
-    let mut o = held_objs(w); o.extend(w.trade_mine.slots.iter().flatten().map(|(x, _)| *x)); wanted_wares(&o)
+    let mut o = held_objs(w); if crate::army::in_trade(w) { o.extend(w.trade_mine.slots.iter().flatten().map(|(x, _)| *x)); } wanted_wares(&o)
 }
 /// How many book wares a courier holds, by obj; refreshes what the book counts as covered (`make_next`)
 pub fn report_held(name: &str, w: &World) -> u32 {
@@ -660,7 +660,9 @@ pub fn handover(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(Strin
     // (Shared before any module static: never lock Shared with one held)
     let (owner, room) = { let s = sh.lock().unwrap(); let o = station_courier(&s)?; let r = courier_room(&s, &o); (o, r) };
     let mut held: HashMap<u16, u32> = HashMap::new();
-    for (o, n) in w.inv.slots.iter().flatten().chain(w.trade_mine.slots.iter().flatten()) { *held.entry(*o).or_default() += *n; }
+    // (trade_mine keeps the last offer after the window closes: counted outside a trade it was a phantom ware)
+    let offered = if crate::army::in_trade(w) { w.trade_mine.slots.iter().flatten().copied().collect::<Vec<_>>() } else { vec![] };
+    for (o, n) in w.inv.slots.iter().flatten().chain(offered.iter()) { *held.entry(*o).or_default() += *n; }
     let load = wanted_counts(&held, room);
     if load.is_empty() { return None; }
     let n = load.len();
@@ -668,7 +670,12 @@ pub fn handover(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(Strin
     let e = h.entry(name.to_string()).or_insert((Instant::now(), n));
     if e.1 != n { *e = (Instant::now(), n); }
     if e.0.elapsed() > HAND_WAIT + HAND_REST { *e = (Instant::now(), n); }
-    if e.0.elapsed() > HAND_WAIT { return None; }
+    if e.0.elapsed() > HAND_WAIT {
+        static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+        let mut nt = NOTE.lock().unwrap();
+        if nt.get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(120)) { nt.insert(name.to_string(), Instant::now()); drop(nt); ev(format!("{name}: SUPPLY handover resting: waited {} s at the desk with {n} wares for {owner}, no trade", e.0.elapsed().as_secs())); }
+        return None;
+    }
     Some((owner, load))
 }
 /// The Smith's claimed ware (the anvil menu click reads its position)
@@ -753,7 +760,7 @@ pub fn deliver_serve(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: 
         // (what we hold counts our open offer: in the trade the ware sits there, and the frame between the two trade screens
         // read "nothing to give", dropped the delivery, and the confirm screen waited out the 20 s watchdog with nobody
         // accepting on our side: Ada, Ula, 2026-11-19)
-        let ok = b.delivers.get(name).is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) + w.trade_mine.count(obj) > 0).is_empty()));
+        let ok = b.delivers.get(name).is_some_and(|d| b.orders.get(&d.to).is_some_and(|o| !gives(o, &|obj| w.inv.count(obj) + if crate::army::in_trade(w) { w.trade_mine.count(obj) } else { 0 } > 0).is_empty()));
         if !ok && !trading { b.delivers.remove(name); }
         b.delivers.get(name).cloned()
     };
