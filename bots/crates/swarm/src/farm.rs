@@ -72,7 +72,9 @@ pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293
 /// Overflow sites (no named routes: `from_spawn` empty = `Action::Travel` there; loot 0 = no loot, bones only via bone_step).
 /// Spawns from content/maps NPC sections: goblin (100/101/102) x 3244-3260, z 3233-3252 (16); al_kharid_warrior (18)
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
-pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3243, 3232, 3262, 3253), camp: (3252, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, food: 0,
+/// The zone starts at x 3247: the spawns at x 3244-3246 stand inside the fenced hut at the pen's west edge ("I can't reach that!",
+/// Ora/Fen Steel stood at 3244,3242 for 10 min, 2026-11-23); webwalk finds no route to the old camp 3252,3243 or to 3246,3245.
+pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "" };
 pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "" };
@@ -710,8 +712,8 @@ mod tests {
 
     #[test]
     fn fence_edge_of_the_goblin_pen_is_not_stranded() {
-        let mut w = World::default(); w.me.pos = Some((3242, 3243, 0));
-        assert!(!GOBLINS.here(&w) && in_pen(&w), "3242,3243 (west of the zone) counts as pen work");
+        let mut w = World::default(); w.me.pos = Some((3243, 3243, 0));
+        assert!(!GOBLINS.here(&w) && in_pen(&w), "3243,3243 (west of the zone) counts as pen work");
         w.me.pos = Some((3230, 3243, 0));
         assert!(!in_pen(&w));
     }
