@@ -273,7 +273,7 @@ impl EventCtl {
         let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype) || NPC_GUARDIANS.contains(&n.ntype)
             // the angry drunken dwarf (opplayer2 mode, face ffff in our view) hit Fen Cooper 10 to 0 at fish_rimmington, "hurt, no flee", 2026-11-24: a hostile one only once it hurts us
             || (n.ntype == NPC_DWARF && w.hurt_recently(10)))
-            && w.dist(n.x, n.z) <= 3 && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
+            && w.dist(n.x, n.z) <= if NPC_GUARDIANS.contains(&n.ntype) { 8 } else { 3 } && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
         // any other npc hitting a gatherer (a nasty tree a site filter missed killed Max Miller at Draynor Manor still
         // chopping, "last flee none", 2026-11-21): hurt within ATTACK_SECS by an npc within 2 tiles that faces our slot,
         // not the npc we work ourselves (a pickpocket mark's stun)
@@ -353,7 +353,9 @@ impl EventCtl {
                             .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0))
                             .unwrap_or(RING[(base + order[tries % 8]) % 8]);
                         let (rx, rz) = pick;
-                        let to = (x + rx * 10, z + rz * 10);
+                        // a skill guardian (river troll, tree spirit, zombie) chases past 10 tiles and killed a 10-hp fisher that fled 10 (Bram Thatch, 2026-11-24): 20
+                        let far = if NPC_GUARDIANS.contains(&hostile.map(|h| h.2).unwrap_or(0)) { 20 } else { 10 };
+                        let to = (x + rx * far, z + rz * far);
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
                         self.log.push(format!("flee: from {x},{z} to {},{} (origin {ox},{oz}, try {tries}, hp {:?}, poison due {})", to.0, to.1, w.stats.get(&3), w.poison_left()));
@@ -626,6 +628,18 @@ mod tests {
         let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
         let mut w = attacked(false); w.npcs.list[0].ntype = 956; w.hurt_at = None;
         assert!(!flees(&ev.interrupt("Fen Cooper", &mut w, false, true, &owners, &[])), "unhurt: not hostile yet");
+    }
+
+    /// an owned river troll (391) appears 6 tiles off, face ffff, nothing hurt yet: a far (20 tile) flee (Bram Thatch, 2026-11-24)
+    #[test]
+    fn owned_guardian_far_flee() {
+        let mut owners = std::collections::HashMap::new();
+        owners.insert(40u16, "Bram Thatch".to_string());
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = attacked(false); w.hurt_at = None;
+        w.npcs.list[0].ntype = 391; w.npcs.list[0].x = 3106;
+        let p = ev.interrupt("Bram Thatch", &mut w, false, true, &owners, &[]);
+        match p.as_deref() { Some([Action::WalkNear(x, z, _)]) => assert!((*x as i32 - 3100).abs().max((*z as i32 - 3340).abs()) >= 20), o => panic!("{o:?}") }
     }
 
     /// a flee that leaves us still hit is retried after 3 s, not 8 (tree spirit 438, Finn Fletch 2026-11-23)
