@@ -517,11 +517,18 @@ pub fn bars_wanted() -> u32 {
 }
 /// The bar the anvils need next: the bar of the oldest open Smith-route order a Smith of `level` can make (what the courier
 /// ferries from the furnace), and its cost per piece. None: no such order (the anvils smith iron for xp).
-pub fn book_bar(level: u8) -> Option<(u16, u32)> {
+/// every bar the open Smith orders need, oldest order first (one entry per bar). The oldest order alone was a steel kiteshield: every
+/// anvil Smith had steel, "no anvil Smith is short", and the mithril orders behind it got no bar run for 70 min (2026-11-24)
+pub fn book_bars(level: u8) -> Vec<(u16, u32)> {
     let b = BOOK.lock().unwrap();
     let mut open: Vec<(Instant, u16)> = b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.at.elapsed() < STALE).map(|o| (o.placed, o.obj)).collect();
     open.sort();
-    open.into_iter().find_map(|(_, obj)| { let sm = gear::get(obj)?.smith.as_ref()?; (sm.level <= level && sm.col > 0).then(|| sm.bar.map(|bar| (bar, sm.bars)))? })
+    let mut v: Vec<(u16, u32)> = vec![];
+    for (_, obj) in open {
+        let Some(sm) = gear::get(obj).and_then(|g| g.smith.as_ref()) else { continue };
+        if sm.level <= level && sm.col > 0 { if let Some(bar) = sm.bar { if !v.iter().any(|(x, _)| *x == bar) { v.push((bar, sm.bars)); } } }
+    }
+    v
 }
 /// the bar desk at the anvils (ToPartner, owner = the stationed courier): the bars the courier ferried, to an anvil Smith
 /// with none
@@ -1231,6 +1238,24 @@ mod tests {
         // the body fills A's order; the helm is an xp product no one ordered
         assert_eq!(wanted_wares(&[key("iron_platebody"), key("iron_full_helm"), 2347]), vec![key("iron_platebody")]);
         assert_eq!(keep_wares("S1", &[key("iron_platebody"), key("iron_full_helm")], &|_| 1), vec![key("iron_platebody")]);
+        BOOK.lock().unwrap().orders.clear();
+    }
+
+    /// live 2026-11-24: the oldest open order was a steel kiteshield, every anvil Smith had steel, and the mithril orders behind it got no bar run.
+    #[test]
+    fn the_book_lists_every_bar_its_orders_need() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let st = Stats { attack: 40, strength: 40, defence: 40, ranged: 1, magic: 1, quests: vec![] };
+        let mith = gear::all().find(|g| g.key == "mithril_platebody").unwrap().obj;
+        let steel = gear::all().find(|g| g.key == "steel_kiteshield").unwrap().obj;
+        {
+            let mut b = BOOK.lock().unwrap();
+            *b = Book::default();
+            b.orders.insert("Ada Steel".into(), vec![order(steel, Route::Smith, 0, &st), order(mith, Route::Smith, 0, &st)]);
+        }
+        let bars = book_bars(72);
+        assert_eq!(bars.len(), 2, "steel and mithril: {bars:?}");
+        assert_eq!(book_bars(55).len(), 1, "a level-55 Smith can only make the steel");
         BOOK.lock().unwrap().orders.clear();
     }
 

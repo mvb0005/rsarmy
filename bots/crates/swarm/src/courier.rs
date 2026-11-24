@@ -661,7 +661,7 @@ const WARE_BATCH: u32 = 4;
 /// ...or the oldest wares have waited this long
 const WARE_WAIT: Duration = Duration::from_secs(150);
 /// bars worth a carry: the furnace side holds at least this many of the bar an anvil Smith lacks
-const BAR_MIN: u32 = 8;
+pub const BAR_MIN: u32 = 8;
 /// a bar run not paid by now is over (no keeper came), and not tried again for as long
 const CARRY_MAX: Duration = Duration::from_secs(5 * 60);
 /// courier → when its bar run started; courier → no run until

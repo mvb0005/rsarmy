@@ -1541,9 +1541,13 @@ pub fn smith_capacity(s: &Shared) -> (Vec<(u16, u32)>, u8) {
 pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     let anvils: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online)).collect();
     let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
-    let (bar, per) = crate::supply::book_bar(lvl).unwrap_or((IRON_BAR, 5));
-    // (what the keeper holds and banks: it is the one that pays the courier at the bar desk)
-    anvils.iter().any(|m| bars_all_of(s, &m.name, bar) < per.max(ANVIL_BUF)).then(|| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar))))
+    let mut bars = crate::supply::book_bars(lvl);
+    if bars.is_empty() { bars.push((IRON_BAR, 5)); }
+    // (the first bar of the book some anvil Smith is short of; what the keeper holds and banks pays the courier at the bar desk)
+    let short: Vec<(u16, u32)> = bars.into_iter().filter(|(bar, per)| anvils.iter().any(|m| bars_all_of(s, &m.name, *bar) < (*per).max(ANVIL_BUF)))
+        .map(|(bar, _)| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar)))).collect();
+    // (one the furnace side can fill first: a bar it lacks must not hold up the next)
+    short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
 }
 /// an anvil Smith wants the courier's `bar` now: fewer than ANVIL_BUF of that bar in the pack (unnoted or noted) and the bank
 /// (any type counted against a steel run kept the Smiths "full" of iron while the book waited for steel)
