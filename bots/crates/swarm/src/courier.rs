@@ -175,6 +175,9 @@ fn keep(w: &World) -> Vec<u16> {
     // (the armour book's wares the Smiths handed over ride until they're delivered)
     let mut k: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| crate::supply::is_book_ware(*o)).collect();
     k.extend([COINS, STAFF_OF_AIR, AIR, WATER, EARTH, FIRE, MIND, CHAOS, DEATH, LAW, ARDY_SCROLL, crate::fleet::CERT_IRON]);
+    // the bars it carries to the anvils, noted (and any unnoted left from before): dropping them as junk is where every ferried
+    // bar went (Tia Turner "drop junk" at the bar spot with 5 of 14 steel bars left; ferried 0 for 4 h, 2026-11-22)
+    k.extend(crate::fleet::BARS.iter().flat_map(|b| [*b, crate::fleet::bar_cert(*b)]));
     k.extend(survive::FOOD.iter().map(|(o, _)| *o));
     k
 }
@@ -417,15 +420,19 @@ mod tests {
         assert_eq!(crate::supply::couriers(&s).len(), 3, "Mira serves the anvils too");
     }
     #[test]
-    fn a_bar_run_over_three_minutes_is_abandoned() {
-        let sh = Arc::new(Mutex::new(Shared::default()));
-        BAR_RUN.lock().unwrap().insert("T Bar".into(), Instant::now());
-        assert!(!bar_run_stale("T Bar", &sh));
-        BAR_RUN.lock().unwrap().insert("T Bar".into(), Instant::now() - BAR_RUN_MAX - Duration::from_secs(1));
-        sh.lock().unwrap().fleet.bar_need.insert("T Bar".into(), (2353, 10));
-        assert!(bar_run_stale("T Bar", &sh));
-        assert!(sh.lock().unwrap().fleet.bar_need.is_empty());
-        assert!(BAR_SKIP.lock().unwrap().get("T Bar").is_some_and(|t| *t > Instant::now()));
+    fn a_bar_run_over_five_minutes_is_over() {
+        CARRY.lock().unwrap().insert("T Bar".into(), Instant::now());
+        assert!(!carry_over("T Bar"));
+        CARRY.lock().unwrap().insert("T Bar".into(), Instant::now() - CARRY_MAX - Duration::from_secs(1));
+        assert!(carry_over("T Bar"));
+        assert!(CARRY.lock().unwrap().get("T Bar").is_none());
+        assert!(CARRY_SKIP.lock().unwrap().get("T Bar").is_some_and(|t| *t > Instant::now()));
+    }
+    /// the carried bars are never junk: the courier dropped every ferried bar (keep() lacked them), ferried 0 for 4 h
+    #[test]
+    fn carried_bars_are_kept() {
+        let k = keep(&World::default());
+        for o in [2351u16, 2352, 2353, 2354, 2359, 2360] { assert!(k.contains(&o), "{o}"); }
     }
     #[test]
     fn a_pack_full_of_food_banks_the_surplus() {
@@ -481,7 +488,7 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
 pub const PICKUP_BOOTH: (u16, i32, i32) = (2213, 2656, 3283);
 pub const PICKUP: (i32, i32) = (2656, 3284);
 /// ship while the Quartermaster holds fewer iron notes than this
-const IRON_WANT: u32 = 3000;
+pub const IRON_WANT: u32 = 3000;
 /// the loaded leg's runes: Falador Teleport (magic_spells.dbrow: 1 law, 1 water, 3 air)
 const TRIP_RUNES: [(u16, u32); 3] = [(LAW, 1), (WATER, 1), (AIR, 3)];
 /// laws a courier carries (the rest wait in its bank: runes in small batches, user 2026-11-18)
@@ -652,19 +659,19 @@ fn ship_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
 const WARE_BATCH: u32 = 4;
 /// ...or the oldest wares have waited this long
 const WARE_WAIT: Duration = Duration::from_secs(150);
-/// The think's bar-run check (fleet.rs): the run has gone on too long (no keeper bars in time): it is over, and not tried again
-/// for as long.
-pub fn bar_run_over(name: &str) -> bool {
-    let over = BAR_RUN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() > BAR_RUN_MAX);
-    if over { BAR_RUN.lock().unwrap().remove(name); BAR_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + BAR_RUN_MAX); }
+/// bars worth a carry: the furnace side holds at least this many of the bar an anvil Smith lacks
+const BAR_MIN: u32 = 8;
+/// a bar run not paid by now is over (no keeper came), and not tried again for as long
+const CARRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// courier → when its bar run started; courier → no run until
+static CARRY: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+static CARRY_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// The think's check at the bar spot (fleet.rs): this run has waited CARRY_MAX unpaid, it is over (skipped as long)
+pub fn carry_over(name: &str) -> bool {
+    let over = CARRY.lock().unwrap().get(name).is_some_and(|t| t.elapsed() > CARRY_MAX);
+    if over { CARRY.lock().unwrap().remove(name); CARRY_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + CARRY_MAX); }
     over
 }
-/// bars worth a ferry trip
-const BAR_MIN: u32 = 8;
-/// a bar run that has not been paid by now is given up, and not tried again for as long
-const BAR_RUN_MAX: Duration = Duration::from_secs(3 * 60);
-static BAR_RUN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-static BAR_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// when each armour courier last took on wares (the batch timer), and how many it held then
 static WARE_GAIN: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
 
@@ -708,43 +715,18 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
             return Some(vec![]);
         }
     }
-    // the bar ferry (user 2026-11-22: furnace and anvil Smiths never walk to each other): bars from the furnace Smiths' keeper at
-    // the Falador bar spot to the anvil Smiths at the station
-    let bars_held: u32 = crate::fleet::BARS.iter().map(|b| w.inv.count(*b)).sum();
-    if bars_held >= BAR_MIN { sh.lock().unwrap().fleet.bar_need.remove(&m.name); BAR_RUN.lock().unwrap().remove(&m.name); }
-    if held == 0 && bars_held < BAR_MIN && bar_run_stale(&m.name, sh) { return Some(vec![]); }
-    if held == 0 && bars_held < BAR_MIN {
-        let (short, other) = { let s = sh.lock().unwrap(); (crate::fleet::anvil_short(&s), crate::supply::couriers(&s).iter().any(|c| c != &m.name && s.fleet.bar_need.contains_key(c))) };
-        let skip = BAR_SKIP.lock().unwrap().get(&m.name).is_some_and(|t| Instant::now() < *t);
-        { let mut s = sh.lock().unwrap(); let why = match (short, other, skip) {
-            (None, _, _) => "no anvil Smith is short of bars".to_string(),
-            (Some((bar, f)), _, _) if f < BAR_MIN => format!("the furnace side holds {f} of bar {bar} (a run needs {BAR_MIN})"),
-            (_, true, _) => "another courier is on a bar run".to_string(),
-            (_, _, true) => "skipped after a run given up".to_string(),
-            _ => "starting".to_string() };
-          crate::fleet::bar_event(&mut s, &m.name, format!("bar run waits: {why}")); }
-        if let (Some((bar, furnace)), false, false) = (short, other, skip) {
-            if furnace >= BAR_MIN {
-                {
-                    BAR_RUN.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
-                    // (no more than the pack has room for, or the keeper has: the bar desk pays a courier only the whole shortfall)
-                    let target = crate::supply::BAR_TRIP.min(w.free_slots().saturating_sub(3) as u32).min(furnace);
-                    if target < BAR_MIN { note(m, w, "bar run: no room in the pack", 0); return Some(vec![]); }
-                    sh.lock().unwrap().fleet.bar_need.insert(m.name.clone(), (bar, target));
-                    let spot = crate::fleet::BAR_SPOT;
-                    note(m, w, &format!("bar run: {furnace} bars at the furnace side, to the Falador bar spot"), 0);
-                    { let mut s = sh.lock().unwrap(); let k = crate::fleet::bar_keeper_for(&s, Some(bar)); s.fleet.bar_keeper = k.clone();
-                      crate::fleet::bar_event(&mut s, &m.name, format!("bar run: {target} of bar {bar} from {}", k.as_deref().unwrap_or("nobody"))); }
-                    if !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(spot.0, spot.1) <= 6) { return Some(vec![Action::Travel(Goal::near(0, spot.0, spot.1, 3))]); }
-                    return Some(vec![]);
-                }
-            }
-        }
+    // the bar carry (user 2026-11-23: "sure lets use the carriers to move the bars"): the furnace keeper's bars as one noted stack
+    // at the Falador bar spot (fleet.rs bar_note desk), walked to the anvil Smiths at the station (the think runs bar_anvil there)
+    let carried: u32 = w.inv.slots.iter().flatten().filter(|(o, _)| crate::fleet::bar_type(*o).is_some()).map(|(_, n)| *n).sum();
+    if carried > 0 {
+        { let mut s = sh.lock().unwrap(); s.fleet.bar_carry.remove(&m.name); }
+        CARRY.lock().unwrap().remove(&m.name);
+        if !at_station { note(m, w, &format!("{carried} noted bars to the anvil Smiths"), 0); return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]); }
+        note(m, w, &format!("at the anvils with {carried} noted bars for the anvil Smiths"), 0);
+        return Some(vec![]);
     }
-    if held == 0 && bars_held < BAR_MIN { BAR_RUN.lock().unwrap().remove(&m.name); }
-    if bars_held >= BAR_MIN && !at_station {
-        note(m, w, &format!("{bars_held} bars to the anvil Smiths"), 0);
-        return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]);
+    if held == 0 {
+        if let Some(v) = carry_plan(m, w, sh) { return Some(v); }
     }
     if !at_station {
         note(m, w, "back to the Varrock anvils", 0);
@@ -754,18 +736,35 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     Some(vec![])
 }
 
-/// The courier's duties, in priority: 1 the iron shipment (only while the Quartermaster wants iron: `shipper`), 2 deliveries of wares an
-/// open order wants, 3 ware_in / bar_anvil at the anvils (the stationed courier), 4 a bar run. A bar run that has gone on BAR_RUN_MAX
-/// (it never started: no room, no keeper, the keeper's trade failing) is abandoned here, wherever the courier is: the run's own clock
-/// in the think only ran at the Falador bar spot. True: just abandoned (the caller holds this think; the next serves the anvils).
-fn bar_run_stale(name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
-    let over = BAR_RUN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() > BAR_RUN_MAX);
-    if !over { return false; }
-    BAR_RUN.lock().unwrap().remove(name);
-    BAR_SKIP.lock().unwrap().insert(name.to_string(), Instant::now() + BAR_RUN_MAX);
-    let mut s = sh.lock().unwrap(); s.fleet.bar_need.remove(name);
-    crate::fleet::bar_event(&mut s, name, format!("bar run abandoned after {} s: the courier serves ware_in and deliveries, not retried for {} s", BAR_RUN_MAX.as_secs(), BAR_RUN_MAX.as_secs()));
-    true
+/// A bar run: while an anvil Smith is short of a bar the furnace side holds BAR_MIN of, and no other courier is on a run,
+/// register for it (`fleet.bar_carry`) and wait at the Falador bar spot for the keeper's noted stack. None: no run.
+fn carry_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let skip = CARRY_SKIP.lock().unwrap().get(&m.name).is_some_and(|t| Instant::now() < *t);
+    let (short, other, mine) = { let s = sh.lock().unwrap();
+        (crate::fleet::anvil_short(&s), s.fleet.bar_carry.keys().any(|c| c != &m.name && crate::supply::couriers(&s).contains(c)), s.fleet.bar_carry.contains_key(&m.name)) };
+    let why = match (short, other, skip) {
+        (None, _, _) => "no anvil Smith is short of bars".to_string(),
+        (Some((bar, f)), _, _) if f < BAR_MIN => format!("the furnace side holds {f} of bar {bar} (a run needs {BAR_MIN})"),
+        (_, true, _) => "another courier is on a bar run".to_string(),
+        (_, _, true) => "skipped after a run that timed out".to_string(),
+        _ => String::new(),
+    };
+    if !why.is_empty() {
+        if mine { sh.lock().unwrap().fleet.bar_carry.remove(&m.name); }
+        CARRY.lock().unwrap().remove(&m.name);
+        crate::fleet::bar_event(&mut sh.lock().unwrap(), &m.name, format!("bar run waits: {why}"));
+        return None;
+    }
+    let (bar, furnace) = short?;
+    if w.free_slots() == 0 { note(m, w, "bar run: no free slot for the notes", 0); return None; }
+    CARRY.lock().unwrap().entry(m.name.clone()).or_insert_with(Instant::now);
+    { let mut s = sh.lock().unwrap(); s.fleet.bar_carry.insert(m.name.clone(), bar);
+      let k = crate::fleet::note_keeper(&s, bar);
+      crate::fleet::bar_event(&mut s, &m.name, format!("bar run: {furnace} of bar {bar} at the furnace side, as notes from {}", k.as_deref().unwrap_or("nobody"))); }
+    let spot = crate::fleet::BAR_SPOT;
+    note(m, w, &format!("bar run: {furnace} bars at the furnace side, to the Falador bar spot"), 0);
+    if !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(spot.0, spot.1) <= 2) { return Some(vec![Action::Travel(Goal::near(0, spot.0, spot.1, 1))]); }
+    Some(vec![])
 }
 /// Dead wares at the anvils: bank them (bank non-essentials), at the nearest bank. None: none held, or not near the station.
 fn dead_wares_plan(m: &Member, w: &World, rt: &Routes, dead: &[u16]) -> Option<Vec<Action>> {

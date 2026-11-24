@@ -129,8 +129,10 @@ pub fn current(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec) -> Option<String> { sh.
 /// anyone waiting or being served
 pub fn has_work(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec) -> bool { sh.lock().unwrap().desks.get(spec.name).is_some_and(|d| d.current.is_some() || !d.queue.is_empty()) }
 /// in line or being served
-pub fn in_line(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec, name: &str) -> bool {
-    sh.lock().unwrap().desks.get(spec.name).is_some_and(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name))
+pub fn in_line(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec, name: &str) -> bool { in_line_locked(&sh.lock().unwrap(), spec, name) }
+/// `in_line` for a caller already holding Shared
+pub fn in_line_locked(s: &Shared, spec: &DeskSpec, name: &str) -> bool {
+    s.desks.get(spec.name).is_some_and(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name))
 }
 /// paid: leave the line but NOT the counter. The owner books the trade (RATE line, done, CHAT served) on its own think
 /// once the window closed and "Accepted trade." arrived; clearing `current` from our side first (we see the coins a
@@ -300,11 +302,14 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             d.closed_at = None; d.fails_row += 1;
             let pf = { let e = d.partner_fails.entry(partner.clone()).or_insert(0); *e += 1; *e };
             let desk_fails = d.fails_row;
+            let why = format!("owner held {:?} at the pick, {:?} now; trace [{}]", d.before, now_c,
+                d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect::<Vec<_>>().join(" "));
             d.current = None;
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
             else if spec.flow != Flow::ToOwner || holds { d.queue.push_back(partner.clone()); }
             if desk_fails >= 5 { d.fails_row = 0; d.queue.clear(); }
-            s.event(format!("desk {}: trade with {partner} closed without the load ({pf} in a row{}{}; holds {holds})", spec.name,
+            let pstate = s.live.get(&partner).map(|l| l.state.clone()).unwrap_or_default();
+            s.event(format!("desk {}: trade with {partner} closed without the load ({pf} in a row{}{}; holds {holds}; {why}; partner '{pstate}')", spec.name,
                 if pf >= 3 { "; benched 60 s" } else { "" }, if desk_fails >= 5 { "; 5 desk-wide: desk reset" } else { "" }));
             *ctl = DeskCtl::default();
             return false;
