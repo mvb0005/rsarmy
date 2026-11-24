@@ -114,16 +114,6 @@ pub fn spawns_near(p: (i32, i32), margin: i32) -> i32 {
     k
 }
 
-/// The nearest hostile spawn (x, z) within 16 tiles of p, if any: the flee origin when the attacker stands on our tile.
-pub fn nearest_spawn(p: (i32, i32)) -> Option<(i32, i32)> {
-    let d = danger(); let (gx, gz) = (p.0.div_euclid(32), p.1.div_euclid(32));
-    let mut best: Option<(i32, (i32, i32))> = None;
-    for x in gx - 1..=gx + 1 { for z in gz - 1..=gz + 1 { if let Some(v) = d.get(&(x, z)) {
-        for (sx, sz, _) in v.iter() { let c = cheb(p, (*sx, *sz)); if c <= 16 && c > 0 && best.is_none_or(|b| c < b.0) { best = Some((c, (*sx, *sz))); } }
-    } } }
-    best.map(|b| b.1)
-}
-
 /// The nearest tile outside every hostile spawn's reach (plus `margin`) for a bot that stands still in `p`'s reach, or None
 /// when `p` is already clear. A bot holding (an empty plan, a back-off) must never hold in a caster's reach: Wyn Cooper
 /// stood idle at 2916,3335 beside the Dark Wizards' Tower (reach 8) and died, the 5th woodcutter death there.
