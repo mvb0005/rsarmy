@@ -224,7 +224,8 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                         active = Some(sp);
                     }
                     _ => {
-                        s.event(format!("desk: a trade window with {who} no line of ours holds; closing it"));
+                        let st: Vec<String> = specs.iter().map(|sp| s.desks.get(sp.name).map_or(format!("{}: none", sp.name), |d| format!("{}: cur {:?} queued {} benched {} load {}", sp.name, d.current, d.queue.iter().any(|n| is(n)), d.benched.keys().any(|n| is(n)), load_for(&s, sp, &who).is_some()))).collect();
+                        s.event(format!("desk: a trade window with {who} no line of ours holds; closing it (owner {owner}; {})", st.join(" | ")));
                         drop(s); out.close_modal(); return false;
                     }
                 }
