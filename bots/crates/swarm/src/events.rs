@@ -397,6 +397,14 @@ impl EventCtl {
                         let safe = |d: &(i32, i32)| [5, 10].iter().all(|k| crate::nav::spawns_near((me.0 + d.0 * k, me.1 + d.1 * k), 4) == 0) && flee_away(d.0, d.1, (hx as i32 - me.0, hz as i32 - me.1));
                         let to = walk.and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, far, (hx as i32, hz as i32), safe))
                             .unwrap_or((me.0 + pick.0 * far, me.1 + pick.1 * far));
+                        // upstairs (the Cutler's knife room, 3218,3418 level 1: a 5-tile room, the flags above ground are not the server's, Lux Carter died there
+                        // fleeing 8 times to 3219,3413 and walking back between, 2026-11-24): leave by the stairs, to the street 20 tiles off, with webwalk
+                        if w.pos().is_some_and(|p| p.2 >= 1) {
+                            let g = (me.0 + pick.0 * 20, me.1 + pick.1 * 20);
+                            self.flee_to = None;
+                            self.log.push(format!("flee: from {x},{z} level {} downstairs to near {},{} (origin {ox},{oz}, try {tries}, hp {:?})", w.pos().map(|p| p.2).unwrap_or(1), g.0, g.1, w.stats.get(&3)));
+                            return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, g.0, g.1, 6))]);
+                        }
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
                         self.log.push(format!("flee: from {x},{z} to {},{} (origin {ox},{oz}, try {tries}, hp {:?}, poison due {})", to.0, to.1, w.stats.get(&3), w.poison_left()));
@@ -671,6 +679,17 @@ mod tests {
         w
     }
     fn flees(p: &Option<Vec<Action>>) -> bool { matches!(p.as_deref(), Some([Action::WalkNear(..)])) }
+
+    /// upstairs (the Cutler's room, level 1) a flee is a webwalk Travel down to level 0, not a same-floor walk
+    #[test]
+    fn upstairs_flee_travels_down() {
+        let none = std::collections::HashMap::new();
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = attacked(true);
+        w.me.pos = Some((3218, 3418, 1)); w.npcs.list[0].x = 3217; w.npcs.list[0].z = 3417;
+        let p = ev.interrupt("Lux Carter", &mut w, false, true, &none, &[]);
+        assert!(matches!(p.as_deref(), Some([Action::Travel(crate::webwalk::render::Goal::Near { level: 0, .. })])), "{p:?}");
+    }
 
     /// a Woodcutter hurt by a facing npc flees, says so, and reports where it was attacked; not when unhurt or not faced
     #[test]
