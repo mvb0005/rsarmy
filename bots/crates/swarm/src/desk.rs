@@ -335,7 +335,14 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     // (main_if is None for a frame there): ending the turn there left a trade at its confirm screen that no turn
     // owned, and it sat 20 s until a watchdog closed it (2026-11-17, the coin desks)
     let in_gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
-    if !open && !in_gap && !s.live.get(&partner).is_some_and(|l| near(l, spec)) { state(&mut s, spec).current = None; return false; }
+    if !open && !in_gap && !s.live.get(&partner).is_some_and(|l| near(l, spec)) {
+        // (silent until 2026-11-23: the turn ended with no event, and the partner's late ask then opened a window nobody held: Una Wright at qm_iron)
+        let lv = s.live.get(&partner).map(|l| format!("pos {:?} state '{}' online {}", l.pos, l.state, l.online)).unwrap_or_else(|| "no live".into());
+        let ago = s.desks.get(spec.name).and_then(|d| d.asked.iter().find(|(k, _)| k.eq_ignore_ascii_case(&partner)).map(|(_, (t, p))| format!("asked {} ms ago pick {p}", t.elapsed().as_millis()))).unwrap_or_default();
+        let pick_id = s.desks.get(spec.name).map_or(0, |d| d.pick_id);
+        s.event(format!("desk {}: {partner} left the desk, turn over ({lv}; {ago}; pick_id {pick_id})", spec.name));
+        state(&mut s, spec).current = None; return false;
+    }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let d = state(&mut s, spec);
     let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
