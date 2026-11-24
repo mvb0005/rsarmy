@@ -697,6 +697,9 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         if held > e.1 || held == 0 { *e = (Instant::now(), held); }
         e.0.elapsed()
     };
+    // (wares in the pack but no Steel ready for them: the courier stood at the anvils with 5-7 wares and no bar run ever started,
+    // so the Smiths had no mithril and nothing was made or ferried for 70 min, 2026-11-24)
+    let mut nothing_to_deliver = false;
     if held > 0 {
         let ready = held >= WARE_BATCH || waited >= WARE_WAIT;
         if ready {
@@ -711,6 +714,7 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
                 note(m, w, &format!("delivering {held} book wares (next: {to})"), 0);
                 return Some(v);
             }
+            nothing_to_deliver = true;
         } else if at_station {
             note(m, w, &format!("at the anvils with {held} wares, a batch is {WARE_BATCH}"), 0);
             return Some(vec![]);
@@ -734,7 +738,7 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         note(m, w, &format!("at the anvils with {carried} noted bars for the anvil Smiths"), 0);
         return Some(vec![]);
     }
-    if held == 0 {
+    if held == 0 || nothing_to_deliver {
         if let Some(v) = carry_plan(m, w, sh) { return Some(v); }
     }
     if !at_station {
