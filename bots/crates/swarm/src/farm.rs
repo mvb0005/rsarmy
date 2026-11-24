@@ -148,7 +148,35 @@ pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) 
     }
     out
 }
-pub fn pen_of(name: &str) -> Option<&'static Pen> { ASSIGN.lock().unwrap().get(name).copied() }
+pub fn pen_of(name: &str) -> Option<&'static Pen> {
+    if let Some((p, until)) = MOVED.lock().unwrap().get(name) { if Instant::now() < *until { return Some(p); } }
+    ASSIGN.lock().unwrap().get(name).copied()
+}
+/// fighters re-dealt to another pen after idling with no pickable target (goblins wander in and out of the fenced
+/// hut at x 3244-3246, so a pen's zone alone can't keep a fighter busy, 2026-11-23): name -> (pen, until)
+static MOVED: LazyLock<Mutex<HashMap<String, (&'static Pen, Instant)>>> = LazyLock::new(Default::default);
+static IDLE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+pub const IDLE_REDEAL: Duration = Duration::from_secs(60);
+pub const REDEAL_FOR: Duration = Duration::from_secs(15 * 60);
+/// the open pen (not gated) other than `cur` with room and the fewest fighters
+pub fn redeal_pick(cur: &Pen, load: &dyn Fn(&Pen) -> usize) -> Option<&'static Pen> {
+    PENS.iter().copied().filter(|p| p.min_hp == 0 && p.name != cur.name && load(p) < p.cap).min_by_key(|p| load(p))
+}
+/// after IDLE_REDEAL with no target, moves the fighter to another pen for REDEAL_FOR
+fn idle_note(name: &str, cur: &Pen, idle: bool) {
+    let mut t = IDLE.lock().unwrap();
+    if !idle { t.remove(name); return; }
+    let since = *t.entry(name.to_string()).or_insert_with(Instant::now);
+    if since.elapsed() < IDLE_REDEAL { return; }
+    t.remove(name);
+    drop(t);
+    let load = |p: &Pen| { let a = ASSIGN.lock().unwrap(); let m = MOVED.lock().unwrap();
+        a.iter().filter(|(n, home)| m.get(*n).filter(|(_, u)| Instant::now() < *u).map(|(q, _)| q.name == p.name).unwrap_or(home.name == p.name)).count() };
+    if let Some(p) = redeal_pick(cur, &load) {
+        eprintln!("[rcarmy] {name}: FARM idle {}s in {}, re-dealt to {} for {} min", IDLE_REDEAL.as_secs(), cur.name, p.name, REDEAL_FOR.as_secs() / 60);
+        MOVED.lock().unwrap().insert(name.to_string(), (p, Instant::now() + REDEAL_FOR));
+    }
+}
 /// the pen this fighter works right now: its assignment, except a food pen whose fighter is short of food with none in
 /// the bank (already looked: `bank_seen`) works the goblins until the bank has some
 pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
@@ -306,8 +334,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
             .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z)));
         match pick {
-            Some((nid, at)) => { claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
+            Some((nid, at)) => { idle_note(name, pen, false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
+                idle_note(name, pen, true);
                 // instrument (Ora/Tam Steel stood in the chicken pen 30+ min, 2026-11-23): why no target, once per 2 min
                 { static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
                   let mut t = NOTE.lock().unwrap();
@@ -753,6 +782,18 @@ mod tests {
         w.objs.clear(); w.inv.slots.push(Some((BIG_BONES, 1)));
         let mut c = ctl_killed((3113, 9836), 3); c.g_bones_owed = 1;
         assert_eq!(bone_step(&w, &GIANTS, &c, false), Some(BoneStep::Bury(1)));
+    }
+
+    #[test]
+    fn idle_fighter_is_redealt_to_another_pen_with_room() {
+        let load = |p: &Pen| if p.name == "cows" { COWS.cap } else if p.name == "chickens" { 1 } else { 2 };
+        assert_eq!(redeal_pick(&GOBLINS, &load).unwrap().name, "chickens");
+        assert!(redeal_pick(&GOBLINS, &|p: &Pen| p.cap).is_none());
+        IDLE.lock().unwrap().insert("Idler Test".into(), Instant::now() - IDLE_REDEAL - Duration::from_secs(1));
+        ASSIGN.lock().unwrap().insert("Idler Test".into(), &GOBLINS);
+        idle_note("Idler Test", &GOBLINS, true);
+        assert_ne!(pen_of("Idler Test").unwrap().name, "goblins");
+        ASSIGN.lock().unwrap().remove("Idler Test"); MOVED.lock().unwrap().remove("Idler Test");
     }
 
     #[test]
