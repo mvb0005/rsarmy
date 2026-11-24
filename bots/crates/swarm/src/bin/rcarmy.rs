@@ -440,7 +440,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             && w.inv.count(ESSENCE) == 0 => Some(Job::BankFerry),
                         Job::Miner if s.job_count(Job::Courier) < army::COURIERS && w.region() == swarm::world::Region::Surface
                             && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 6 && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::Courier),
-                        Job::BankFerry if !tal_any && w.region() == swarm::world::Region::Surface && !donor && s.rescuer.as_deref() != Some(name) => Some(Job::Miner),
+                        // (the mine too: a talisman-less ferry's plan is empty there, Marble stood in it after a reload dropped its debt)
+                        Job::BankFerry if !tal_any && matches!(w.region(), swarm::world::Region::Surface | swarm::world::Region::Mine) && !donor && s.rescuer.as_deref() != Some(name) => Some(Job::Miner),
                         _ => None,
                     };
                     if let Some(j) = want { s.set_job(name, j); job = j; exec.set(vec![]); }

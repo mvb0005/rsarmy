@@ -1308,6 +1308,12 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
         if s.talisman_debt.as_ref().is_some_and(|d| d.0 == donor) { s.talisman_debt = None; s.event(format!("{donor}: talisman not returned in 5 min; going mining")); }
         return false;
     }
+    // a taker picked on its way into the essence mine lands there (Marble via Aubury: "no path" from 2909,4836, and the
+    // talisman-less ferry plan is empty there): step out first
+    if donor == name && !w.has(site().talisman) && matches!(w.region(), Region::Mine | Region::Basement) {
+        if !exec.busy() { exec.set(if w.region() == Region::Mine { vec![op_loc(1, nearest_portal(w), Cond::NotRegion(Region::Mine), 40)] } else { up_ladder() }); }
+        return true;
+    }
     if w.region() != Region::Surface { return false; }
     let at_ruins = w.dist(site().outside.0, site().outside.1) <= 2;
     if donor == name {
