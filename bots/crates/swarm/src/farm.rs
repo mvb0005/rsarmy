@@ -56,6 +56,10 @@ pub struct Pen {
 }
 impl Pen {
     pub fn contains(&self, x: i32, z: i32) -> bool { (self.zone.0..=self.zone.2).contains(&x) && (self.zone.1..=self.zone.3).contains(&z) }
+    /// within `m` tiles of the zone (a fighter at the fence edge, e.g. goblins at x 3242, still works the pen)
+    pub fn near(&self, w: &World, m: i32) -> bool {
+        w.pos().is_some_and(|(x, z, l)| l == 0 && (self.zone.0 - m..=self.zone.2 + m).contains(&x) && (self.zone.1 - m..=self.zone.3 + m).contains(&z))
+    }
     pub fn here(&self, w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && self.contains(x, z)) }
 }
 
@@ -175,7 +179,7 @@ fn retreat(pen: &Pen, w: &World) -> bool {
     pen.food > 0 && pen.here(w) && (food_held(w) == 0 || (food_held(w) <= 2 && w.level(3) as u32 * 10 < w.base_level(3) as u32 * 7))
 }
 /// in either pen (the stranded check counts both as work)
-pub fn in_pen(w: &World) -> bool { PENS.iter().any(|p| p.here(w)) }
+pub fn in_pen(w: &World) -> bool { PENS.iter().any(|p| p.near(w, 4)) }
 
 /// npc nid → (fighter, last confirmed): one fighter per npc. A claim nobody refreshed for 5 s is free.
 static CLAIMS: LazyLock<Mutex<HashMap<u16, (String, Instant)>>> = LazyLock::new(Default::default);
@@ -702,6 +706,14 @@ mod tests {
         assert_eq!(FETCHED.lock().unwrap()["Nf Test"].1, 3, "an old stamp is replaced by the next trip");
         assert_eq!(bar_secs(-2), 600);
         assert_eq!(bar_secs(-1), 10);
+    }
+
+    #[test]
+    fn fence_edge_of_the_goblin_pen_is_not_stranded() {
+        let mut w = World::default(); w.me.pos = Some((3242, 3243, 0));
+        assert!(!GOBLINS.here(&w) && in_pen(&w), "3242,3243 (west of the zone) counts as pen work");
+        w.me.pos = Some((3230, 3243, 0));
+        assert!(!in_pen(&w));
     }
 
     #[test]
