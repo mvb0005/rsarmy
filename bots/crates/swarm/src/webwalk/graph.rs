@@ -222,6 +222,11 @@ pub struct Danger {
     views: Mutex<HashMap<u64, Arc<View>>>,
 }
 
+/// What a spawn weighs for a fragile bot it can kill in about 4 hits (an aggressive npc that attacks it and hp <= 4 x max hit):
+/// one tile of its reach costs 40 tiles of an ordinary hostile's. Digger Hal Dyer (10 hp) died to the Draynor jail guards
+/// (max hit 3) on a route the plain weight 1 rated 32 (2026-11-23). A sturdy bot's weight is already hp-relative.
+pub const LETHAL_WEIGHT: u8 = 40;
+
 /// No-go boxes for low-level bots (copied from gen-routes.mts AVOID, with its sources): dark wizards south of Varrock,
 /// highwaymen on the tower → air ruins road, Al Kharid mine scorpions, giant spiders, dark/brown bears, the aggressive
 /// black knights, and the whole wilderness (z ≥ 3520 on the surface: no route crosses the ditch; fragile bots only).
@@ -274,9 +279,28 @@ impl Danger {
         for id in ids { let t = self.threat(id, hp, combat); if t.0 > 0 { (id, t).hash(&mut h); } }
         h.finish() | 2
     }
+    /// can npc `id` kill a fragile bot in about 4 hits (it attacks it, and hp <= 4 x its max hit)? Unknown npcs count.
+    fn lethal(&self, id: u16, hp: u8, combat: u8) -> bool {
+        match self.npcs.get(&id) {
+            None => true,
+            Some(n) => (!n.too_strong || combat as u16 <= 2 * n.level) && hp as u32 <= 4 * n.maxhit as u32,
+        }
+    }
+    /// 1 (the plain fragile view) unless some spawn is lethal to this profile, else a hash of the lethal npc ids (|1 | 4)
+    fn lethal_key(&self, c: &Caps) -> u64 {
+        if c.hp == 0 { return 1; }
+        use std::hash::{Hash, Hasher};
+        let mut ids: Vec<u16> = self.spawns.iter().map(|s| s[3] as u16).filter(|id| self.lethal(*id, c.hp, c.combat)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() { return 1; }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ids.hash(&mut h);
+        h.finish() | 4
+    }
     /// cache-key part of the danger layer this bot walks over
     pub fn key(&self, c: &Caps) -> u64 {
-        if c.fragile { 1 } else if c.hp == 0 { 0 } else { self.profile_key(c.hp, c.combat) }
+        if c.fragile { self.lethal_key(c) } else if c.hp == 0 { 0 } else { self.profile_key(c.hp, c.combat) }
     }
     /// The danger layer for this bot: fragile → every spawn once and every box; hp 0 → none; else level-relative
     /// (built once per distinct profile)
@@ -284,6 +308,13 @@ impl Danger {
         let key = self.key(c);
         match key { 1 => return self.fragile.clone(), 0 => return self.none.clone(), _ => {} }
         if let Some(v) = self.views.lock().unwrap().get(&key) { return v.clone(); }
+        if c.fragile {
+            let mut grid = Grid::new();
+            for &[sx, sz, r, id] in &self.spawns { add(&mut grid, sx, sz, r, if self.lethal(id as u16, c.hp, c.combat) { LETHAL_WEIGHT } else { 1 }, None); }
+            let v = Arc::new(View { grid, boxes: vec![true; AVOID.len()], key, empty: false });
+            self.views.lock().unwrap().insert(key, v.clone());
+            return v;
+        }
         let mut grid = Grid::new();
         let mut boxes = vec![false; AVOID.len()];
         for &[sx, sz, r, id] in &self.spawns {
@@ -551,10 +582,13 @@ mod danger_tests {
     fn fragile_counts_every_spawn_and_box() {
         let d = danger(SPAWNS, Some(NPCS));
         let v = d.view(&caps(10, 3));
-        assert_eq!(v.key, 1);
-        assert_eq!(v.spawns(0, 3030, 3510), 1);
-        assert_eq!(v.spawns(0, 3100, 3300), 1);
+        assert_eq!(v.spawns(0, 3100, 3300), 1, "a goblin (max hit 1) weighs 1");
+        assert_eq!(v.spawns(0, 3030, 3510), LETHAL_WEIGHT, "the knight (max hit 4) kills 10 hp in 3 hits");
+        assert_ne!(v.key, 1);
         assert!(v.no_go(0, 3030, 3510) && v.no_go(0, 3100, 3700), "every box, the wilderness included");
+        // a fragile bot of 17+ hp is out of the knight's 4-hit reach (max hit 4)
+        let v = d.view(&caps(17, 3));
+        assert_eq!(v.spawns(0, 3030, 3510), 1);
     }
 
     #[test]

@@ -338,7 +338,11 @@ impl EventCtl {
                         };
                         self.flee_ep = Some((ox, oz, Instant::now(), tries));
                         const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
-                        let (dx, dz) = ((x as i32 - ox).signum(), (z as i32 - oz).signum());
+                        let (mut dx, mut dz) = ((x as i32 - ox).signum(), (z as i32 - oz).signum());
+                        // the attacker stands on our tile: (0,0) defaulted east; run from the nearest known hostile spawn instead
+                        if (dx, dz) == (0, 0) {
+                            if let Some((sx, sz)) = crate::nav::nearest_spawn((x as i32, z as i32)) { (dx, dz) = ((x as i32 - sx).signum(), (z as i32 - sz).signum()); }
+                        }
                         let base = RING.iter().position(|d| *d == (dx, dz)).unwrap_or(0);
                         // not into a known hostile spawn's reach: a swarm event at the Taverley trees sent Lena Reeve and Hal Fisher
                         // 10 tiles north into the white wolves (2870,3438), which chased and killed them (2026-11-22)
