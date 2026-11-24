@@ -484,7 +484,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     _ => {}
                 }
                 // nothing but the trade loop may send packets while a trade window is open: any walk/op closes it
-                if army::in_trade(&w) && exec.busy() {
+                if army::in_trade(&w) && exec.busy() && !exec.label().starts_with("event:") {
                     sh.lock().unwrap().event(format!("{name}: cancelling '{}' (trade window open)", exec.label()));
                     exec.set(vec![]);
                 }

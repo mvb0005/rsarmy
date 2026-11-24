@@ -92,6 +92,8 @@ pub fn maze_resume(x: i32, z: i32) -> Option<(&'static str, i32, i32)> {
 pub struct EventCtl {
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
+    /// event npcs that called our name (nid, type, when): kept 60 s until the talk is ordered and not cancelled (a desk trade opening cancelled Talc's talk and the dwarf turned angry, 2026-11-24)
+    called: Vec<(u16, u16, Instant)>,
     in_maze: bool,
     fled: Option<Instant>,
     /// flee episode: where the hostile first stood, when we last fled, how many tries (the direction must not flip as the npc circles us)
@@ -181,6 +183,8 @@ impl EventCtl {
     /// failure to count toward a relog or report as "reach" (Kit Weaver, Lumbridge thieves, 2026-11-21)
     /// seconds since our last flee walk was ordered, and its target (death instrumentation)
     /// the npc our running action works (Exec::npc_target), kept ENGAGED_FOR after the action ends
+    /// a talk order was cancelled (a trade window opened): answer the call again
+    pub fn untalk(&mut self) { self.talked.clear(); }
     pub fn note_target(&mut self, nid: Option<u16>) { if let Some(n) = nid { self.engaged = Some((n, Instant::now())); } }
     fn engaged_with(&self, nid: u16) -> bool { !self.poison_care && self.engaged.is_some_and(|(n, t)| n == nid && t.elapsed() < ENGAGED_FOR) }
     pub fn flee_note(&self) -> String { self.flee_to.map(|(x, z, t)| format!("{}s ago to {x},{z}", t.elapsed().as_secs())).unwrap_or_else(|| "none".into()) }
@@ -234,6 +238,10 @@ impl EventCtl {
         let me = name.to_lowercase();
         let said: Vec<(u16, u16, String)> = w.npc_said.drain(..).collect();
         self.talked.retain(|(_, t)| t.elapsed() < Duration::from_secs(30));
+        self.called.retain(|(_, _, t)| t.elapsed() < Duration::from_secs(60));
+        for (nid, ntype, text) in &said {
+            if [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF].contains(ntype) && text.to_lowercase().contains(&me) && !others(*nid) && !self.called.iter().any(|(n, _, _)| n == nid) { self.called.push((*nid, *ntype, Instant::now())); }
+        }
         if region != Region::Maze { self.in_maze = false; }
         // strange plant (triffid event): pick its fruit; that ends the event before it turns hostile
         for m in w.messages.iter() {
@@ -354,7 +362,7 @@ impl EventCtl {
                             .unwrap_or(RING[(base + order[tries % 8]) % 8]);
                         let (rx, rz) = pick;
                         // a skill guardian (river troll, tree spirit, zombie) chases past 10 tiles and killed a 10-hp fisher that fled 10 (Bram Thatch, 2026-11-24): 20
-                        let far = if NPC_GUARDIANS.contains(&hostile.map(|h| h.2).unwrap_or(0)) { 20 } else { 10 };
+                        let far = if NPC_GUARDIANS.contains(&hostile.map(|h| h.2).unwrap_or(0)) || hostile.is_some_and(|h| h.2 == NPC_DWARF) { 20 } else { 10 };
                         let to = (x + rx * far, z + rz * far);
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
@@ -364,7 +372,8 @@ impl EventCtl {
                 }
             }
         }
-        if trading { return None; }
+        // a call from our own event npc is answered even mid-trade (the caller closes the trade window)
+        if trading && !self.called.iter().any(|(n, _, _)| !self.talked.iter().any(|(t, _)| t == n)) { return None; }
 
         // poisoned within reach of death (poison takes hp to 0: Siv Tanner, 10 hp, died 97 s after a triffid's poison with
         // no npc near, 2026-11-22): cure or eat what we hold, else stand still out of the way until it has run out. The
@@ -394,14 +403,12 @@ impl EventCtl {
         }
 
         // someone is calling our name
-        for (nid, ntype, text) in &said {
-            // (not when the registry says it's someone else's: "Pebble" is a substring of "Bo Pebble", and Pebble walked off to
-            // answer Bo Pebble's Old Man, 2026-11-17; events_observe picks the longest name)
-            if ![NPC_OLD_MAN, NPC_GENIE, NPC_DWARF].contains(ntype) || !text.to_lowercase().contains(&me) || others(*nid) { continue; }
-            if self.talked.iter().any(|(n, _)| n == nid) { continue; }
+        let calls: Vec<(u16, u16)> = self.called.iter().map(|(n, t, _)| (*n, *t)).collect();
+        for (nid, ntype) in &calls {
+            if others(*nid) || self.talked.iter().any(|(n, _)| n == nid) { continue; }
             self.talked.push((*nid, Instant::now()));
             self.claims.push((*nid, "called us"));
-            self.log.push(format!("random event: npc {ntype} says \"{text}\"; talking to it"));
+            self.log.push(format!("random event: npc {ntype} called us; talking to it (trading {trading})"));
             return Some(vec![
                 Action::OpNpcId { op: 1, nid: *nid, until: Cond::ChatOpen, timeout: 15 },
                 Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 20 },
@@ -628,6 +635,19 @@ mod tests {
         let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
         let mut w = attacked(false); w.npcs.list[0].ntype = 956; w.hurt_at = None;
         assert!(!flees(&ev.interrupt("Fen Cooper", &mut w, false, true, &owners, &[])), "unhurt: not hostile yet");
+    }
+
+    /// a call heard mid-trade is still answered, and again after the order is cancelled
+    #[test]
+    fn dwarf_call_survives_trade_and_cancel() {
+        let none = std::collections::HashMap::new();
+        let mut w = attacked(false); w.npcs.list[0].ntype = 956; w.hurt_at = None;
+        w.npc_said.push((w.npcs.list[0].nid, 956, "'Ello der Talc! *hic*".into()));
+        let mut ev = EventCtl::default();
+        assert!(ev.interrupt("Talc", &mut w, true, false, &none, &[]).is_some(), "answered mid-trade");
+        ev.untalk();
+        assert!(ev.interrupt("Talc", &mut w, false, false, &none, &[]).is_some(), "asked again after the cancel");
+        assert!(ev.interrupt("Talc", &mut w, false, false, &none, &[]).is_none(), "once talked: not again");
     }
 
     /// an owned river troll (391) appears 6 tiles off, face ffff, nothing hurt yet: a far (20 tile) flee (Bram Thatch, 2026-11-24)
