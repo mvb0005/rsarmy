@@ -503,7 +503,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let trading = army::in_trade(&w);
                     let (owners, plant_turn) = army::events_observe(name, &w, sh, &mut ev);
                     // a questing bot fights its quest's Kill steps: only random-event npcs for it
-                    ev.flee_attackers = member.job.flees_attackers() && !questing;
+                    ev.flee_attackers = member.job.flees_attackers() && (!questing || swarm::quest::role::survival(name).is_none());
                     ev.poison_care = ev.flee_attackers && member.job != army::Job::Thief;
                     ev.note_target(exec.npc_target());
                     ev.fled_from = None; // no claimed work locs on this path (fleet.rs marks its own)

@@ -147,9 +147,9 @@ const ATTACK_SECS: u64 = 6;
 /// Aubury's mugger (npc 175, max hit 1, wander 12 around 3249,3391): fleeing it in circles beside Aubury's door cost Galena
 /// 8 hp over 60 s and a death (2026-11-22); at the door the plan's one-click teleport is the escape, so it isn't fled there
 const NPC_MUGGER: u16 = 175;
-/// at 5 hp or less the mugger's zone is no longer ignored: Siv Coral died twice there at hp 10 inside the package dialogue
+/// at 6 hp or less (a 10-hp bot, Cy Amber died there at hp 10 in the package dialogue with no flee: flee_attackers was off while questing) the mugger's zone is no longer ignored: Siv Coral died twice there at hp 10 inside the package dialogue
 /// (the one-click teleport never came), 2026-11-24; a flee beats a third death
-fn mugger_deadly(w: &World) -> bool { w.stats.get(&3).is_some_and(|s| s.1 <= 5) }
+fn mugger_deadly(w: &World) -> bool { w.stats.get(&3).is_some_and(|s| s.1 <= 6) }
 /// How far from an npc's SW tile its attack lands, plus a tile of slack (it may have stepped since the hit): its reach
 /// (config attackrange with an ai_applayer2 handler, else 1) + size - 1 + 1, from bots/data/danger-npcs.json
 /// (gen-danger-npcs.py). Melee 2, dark wizards 6 (attackrange 5: Vic Smith died at Draynor trees, hurt from 4 tiles with
@@ -775,8 +775,8 @@ mod tests {
         let mut w = far(); w.npcs.list[0].x = 3103; w.npcs.list[0].ntype = NPC_MUGGER; w.me.pos = Some((3253, 3401, 0)); w.npcs.list[0].x = 3256; w.npcs.list[0].z = 3401;
         assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the mugger in its zone");
         let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
-        w.stats.insert(3, (1154, 4));
-        assert!(flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the mugger at 4 hp");
+        w.stats.insert(3, (1154, 6));
+        assert!(flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the mugger at 6 hp");
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
         thief.note_target(Some(40));
         assert!(!flees(&thief.interrupt("Kit Thief", &mut far(), false, true, &none, &[])), "a thief's mark");

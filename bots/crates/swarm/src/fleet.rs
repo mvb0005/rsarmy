@@ -2400,7 +2400,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
-        ev.flee_attackers = m.job.flees_attackers() && !crate::quest::role::active(name);
+        ev.flee_attackers = m.job.flees_attackers() && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
         ev.poison_care = ev.flee_attackers && m.job != Job::Thief;
         ev.note_target(exec.npc_target());
         if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) {
