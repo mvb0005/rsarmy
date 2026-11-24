@@ -451,6 +451,9 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let Some(pen) = pen_for(name, w) else { return vec![] };
     if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
+    if w.region() == Region::Surface && !in_dungeon(w) {
+        if let Some(bank) = loot_bank_plan(w, pen, rt) { return bank; }
+    }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
     if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
         // short of food for a hard pen: the Draynor bank first (the way to Edgeville passes it)
@@ -483,6 +486,10 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         }
         return vec![Action::Route(pen.from_fal.into())];
     }
+    // banked loot at a non-Falador bank: back to the pen in one trip (the routes start at Falador or the tower)
+    if w.region() == Region::Surface && crate::fleet::BANKS.iter().any(|b| w.dist(b.1, b.2) <= 6) {
+        return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
+    }
     // (spawn_* only from the spawn itself: inside Lumbridge castle its first leg is behind walls; to_tower handles the castle)
     if w.dist(crate::army::SPAWN.0, crate::army::SPAWN.1) <= 12 && on_route(rt, pen.from_spawn, w, 25) { return vec![Action::Route(pen.from_spawn.into())]; }
     for r in [pen.from_fal, pen.from_tower] { if on_route(rt, r, w, 25) { return vec![Action::Route(r.into())]; } }
@@ -490,6 +497,33 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     v.push(Action::Route(pen.from_tower.into()));
     v
 }
+/// What a farm fighter keeps when its pack fills: food, coins, its gear, the hides the hide desk takes, feathers, the pen's
+/// bones (buried in the respawn gap) and the wooden shield. Gear is kept except the leather armour pieces cows drop (chaps
+/// and the like: loot, not what the supply desk equips).
+fn keeps_loot(o: u16, pen: &Pen) -> bool {
+    FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER
+        || o == crate::duel::WOODEN_SHIELD || o == pen.bones || (crate::gear::all().any(|g| g.obj == o) && !crate::quest::train::PRODUCTS.contains(&o))
+}
+
+/// The loot kinds a fighter banks: none while it has more than 2 free slots.
+fn bankable_loot(w: &World, pen: &Pen) -> Vec<u16> {
+    if w.free_slots() > 2 { return vec![]; }
+    let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen)).collect();
+    junk.sort(); junk.dedup();
+    junk
+}
+
+/// A fighter with <= 2 free slots banks its loot (the user's rule: bank what the task doesn't need, never drop it; a full
+/// pack kept every courier's ware out of reach, 2026-11-24). At a bank it deposits; elsewhere it travels to the nearest one.
+fn loot_bank_plan(w: &World, pen: &Pen, rt: &Routes) -> Option<Vec<Action>> {
+    let junk = bankable_loot(w, pen);
+    if junk.is_empty() { return None; }
+    match crate::fleet::nearest_bank(rt, w)? {
+        Ok(b) => Some(vec![Action::BankOps { booth: b, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }]),
+        Err(trip) => Some(trip),
+    }
+}
+
 fn on_route(rt: &Routes, name: &str, w: &World, d: i32) -> bool {
     use crate::routes::Step;
     rt.get(name).is_some_and(|r| w.dist(r.from.0, r.from.1) <= d || r.steps.iter().any(|s| matches!(s, Step::Walk(x, z) if w.dist(*x, *z) <= d)))
@@ -695,6 +729,24 @@ mod tests {
 
     /// the whole think: with a chicken free to fight, the fighter attacks it even with bones waiting; with every chicken
     /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
+    #[test]
+    fn full_pack_fighter_banks_its_loot_keeping_food_and_gear() {
+        let rt = Routes::default();
+        let mut w = pen_world((3253, 3280), vec![(COW_HIDE, 1), (526, 1)], &[]);
+        let mut slots: Vec<Option<(u16, u32)>> = vec![Some((crate::ids::COINS, 50)), Some((FOOD[0], 2)), Some((crate::duel::WOODEN_SHIELD, 1)), Some((COW_HIDE, 3))];
+        slots.extend((0..24).map(|i| Some(([1095u16, 1741, 317, 321][i % 4], 1))));
+        w.inv.slots = slots;
+        assert_eq!(bankable_loot(&w, &COWS), vec![317, 321, 1095, 1741], "loot only: food, coins, shield, hides stay");
+        let b = crate::fleet::BANKS[0];
+        w.me.pos = Some((b.1, b.2, 0));
+        let Some(Ok(_)) = crate::fleet::nearest_bank(&rt, &w) else { panic!("at a bank") };
+        let Some(p) = loot_bank_plan(&w, &COWS, &rt) else { panic!("deposit plan") };
+        let [Action::BankOps { ops, .. }] = p.as_slice() else { panic!("{p:?}") };
+        for o in [crate::ids::COINS, FOOD[0], crate::duel::WOODEN_SHIELD, COW_HIDE] { assert!(!ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if *x == o)), "kept {o}"); }
+        assert!(ops.iter().any(|op| matches!(op, BankOp::DepositAll(1095))));
+        w.inv.slots.truncate(10);
+        assert!(loot_bank_plan(&w, &COWS, &rt).is_none(), "room: no trip");
+    }
     fn stats_ok(hp: u8, att: u8) -> impl Fn(&str, &Pen) -> bool { move |_, p| hp >= p.min_hp && att >= p.min_att }
     /// giants first and only for fighters who can take them (hp 40+, attack/strength 25+); the rest deal over the open pens
     #[test]

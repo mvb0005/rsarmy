@@ -301,12 +301,6 @@ fn equip_pick(w: &World, stats: &Stats, on_quest: bool, quest_weapon: bool) -> O
     None
 }
 
-/// Loot a fighter picks up on its pens that no job uses (leather chaps, hard leather, raw fish, bones; cowhide last, the hide
-/// desk takes it): dropped when a full pack keeps a courier's ware out (all 10 ordering Steels held 28 slots of it, no Steel was
-/// ever ready and the couriers filled with undeliverable wares, 2026-11-24).
-pub const FARM_JUNK: [u16; 6] = [1095, 1741, 317, 321, 526, 1739];
-pub fn farm_junk_slot(w: &World) -> Option<(u16, usize)> { FARM_JUNK.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) }
-
 /// The orderer's think (session loop, every Steel): keep its orders on the book (placed in combat mode; a questing Steel
 /// only keeps what it has), take a delivery, and wear what it holds.
 pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, questing: bool) {
@@ -378,7 +372,6 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // window then, or we stop accepting and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula, 2026-11-19))
     let room = w.free_slots();
     let avail = deliverable(w);
-    let mut full_with_wares = false;
     let (give, orders, from) = {
         let mut b = BOOK.lock().unwrap();
         let Some(orders) = b.orders.get(name).cloned() else { drop(b); window_accept(name, w, out, sh, ctl, &dels); return };
@@ -392,18 +385,9 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             if ours { give = g; }
         }
         give.truncate(room.max(if trading { 28 } else { 0 }));
-        full_with_wares = !able.is_empty() && avail && room == 0 && !trading;
         if !able.is_empty() && avail && (room >= 1 || trading) { b.ready.insert(name.to_string(), able); } else { b.ready.remove(name); }
         (give, orders, from)
     };
-    // a courier holds a ware for this order but the pack is full: drop one piece of farm junk (one per 1.2 s at most)
-    if full_with_wares && !exec.in_dialog() {
-        if let Some((o, slot)) = farm_junk_slot(w) {
-            static LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-            let mut l = LAST.lock().unwrap();
-            if l.get(name).is_none_or(|t| t.elapsed() > Duration::from_millis(1200)) { l.insert(name.to_string(), Instant::now()); drop(l); out.drop_slot(o, slot); ev(format!("{name}: SUPPLY pack full, a courier holds its ware: dropping junk {o}")); }
-        }
-    }
     stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, from {from:?}, orders {}, exec {}", orders.len(), exec.describe()));
     // the delivery: the deliverer stands within NEAR (same floor), its turn is ours
     let Some(from) = from else { window_accept(name, w, out, sh, ctl, &dels); return };
@@ -1328,15 +1312,6 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
 #[cfg(test)]
 mod tool_tests {
 
-    /// live 2026-11-24: every ordering Steel held 28 slots of pen loot, so none was ever ready for a courier's ware
-    #[test]
-    fn a_full_pack_of_pen_loot_has_a_junk_slot_to_drop() {
-        let mut w = World::default();
-        w.inv.slots = vec![Some((995, 100)), Some((2142, 1)), Some((1739, 1)), Some((317, 1)), Some((1095, 1))];
-        assert_eq!(farm_junk_slot(&w), Some((1095, 4)), "chaps before fish before cowhide");
-        w.inv.slots = vec![Some((995, 100)), Some((2142, 1))];
-        assert_eq!(farm_junk_slot(&w), None, "coins and food are never junk");
-    }
     use super::*;
     fn key(k: &str) -> u16 { gear::all().find(|g| g.key == k).unwrap().obj }
     fn gatherer(stat: u8, lvl: u8, attack_xp: u32, inv: &[u16], worn: &[u16]) -> World {
