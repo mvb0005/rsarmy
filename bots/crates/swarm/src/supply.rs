@@ -429,7 +429,7 @@ static STUCK: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(
 static REACHED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 fn reached(name: &str) { REACHED.lock().unwrap().insert(name.to_string(), Instant::now()); }
 fn items(i: &rs_proto::inv::Inv) -> Vec<(u16, u32)> { i.slots.iter().flatten().copied().collect() }
-fn stuck_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, extra: impl FnOnce() -> String) {
+pub(crate) fn stuck_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, extra: impl FnOnce() -> String) {
     if !crate::army::in_trade(w) { STUCK.lock().unwrap().remove(name); return; }
     let due = {
         let mut m = STUCK.lock().unwrap();

@@ -2597,6 +2597,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // ware, every supply_out trade of Tia Turner / Mira Tanner sat 20 s until the watchdog closed it, 2026-11-23)
     let delivery_window = book_give && in_trade(w) && delivery_window_of(crate::desk::window_partner(w).as_deref(), crate::supply::delivering_to(name).as_deref());
     let courier_desk = if m.job == Job::Carrier && !delivery_window { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
+    // (a Carrier's window open 6 s: which branch of the desk chain owns it; the deliverer's own note never fired for Mira Tanner
+    // while Fen/Eli/Bo Steel logged an empty window from her, 2026-11-24)
+    if m.job == Job::Carrier { crate::supply::stuck_note(name, w, sh, || format!("carrier chain: book_give {book_give} delivery_window {delivery_window} courier_desk {:?} at_desk {at_desk} on_stage {on_stage} partner {:?} delivering_to {:?} exec {}", courier_desk.as_ref().map(|d| d.name), crate::desk::window_partner(w), crate::supply::delivering_to(name), exec.describe())); }
     if courier_desk.is_some() && !exec.busy() { at_desk = true; }
     // a hub Digger holding its noted iron at the pickup while a courier collects there
     let pickup = crate::courier::pickup_desk();
