@@ -182,6 +182,30 @@ const WEARPOS_RHAND: usize = 3;
 /// tries 8-10 ran (-1,-1) into the river troll standing south of her (2997,3172 vs 2997,3173), 10 flees on one tile, died (2026-11-24).
 fn flee_away(rx: i32, rz: i32, to_npc: (i32, i32)) -> bool { rx * to_npc.0 + rz * to_npc.1 <= 0 }
 
+/// A flee target on land: for each ring direction (in order, those `ok` first) the nearest tile to `src + dir * far` that the server's own
+/// move-click BFS can reach (its closest-approach rule: sea and walls are replaced by the nearest reachable tile within 10), kept if it is
+/// at least half the wanted distance away and farther from the hostile than we are. None of them: the reachable tile farthest from the hostile.
+/// One BFS per direction, no route render.
+fn flee_tile<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, level: u8, src: (i32, i32), dirs: &[(i32, i32)], far: i32, hostile: (i32, i32), ok: impl Fn(&(i32, i32)) -> bool) -> Option<(i32, i32)> {
+    thread_local! { static PF: std::cell::RefCell<crate::webwalk::pathfinder::PathFinder> = std::cell::RefCell::new(crate::webwalk::pathfinder::PathFinder::new()); }
+    let cheb = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+    let (here, mut best): (i32, Option<((i32, i32), i32)>) = (cheb(src, hostile), None);
+    let ends: Vec<((i32, i32), bool)> = dirs.iter().map(|d| {
+        let nominal = (src.0 + d.0 * far, src.1 + d.1 * far);
+        let end = PF.with(|p| p.borrow_mut().move_click(m, level, src, nominal)).last().copied();
+        (end.unwrap_or(src), ok(d))
+    }).collect();
+    for pass in [true, false] {
+        for (e, good) in &ends {
+            if *good != pass || cheb(*e, src) < (far / 2).max(3) { continue; }
+            let away = cheb(*e, hostile);
+            if pass && away > here { return Some(*e); }
+            if best.is_none_or(|b| away > b.1) { best = Some((*e, away)); }
+        }
+    }
+    best.filter(|b| b.1 > here).map(|b| b.0)
+}
+
 impl EventCtl {
     /// `f` is our own flee walk timing out short of its tile (a wall, a river): the danger is behind us, so it is not a
     /// failure to count toward a relog or report as "reach" (Kit Weaver, Lumbridge thieves, 2026-11-21)
@@ -361,13 +385,18 @@ impl EventCtl {
                         // not into a known hostile spawn's reach: a swarm event at the Taverley trees sent Lena Reeve and Hal Fisher
                         // 10 tiles north into the white wolves (2870,3438), which chased and killed them (2026-11-22)
                         let order = [0usize, 2, 6, 4, 1, 7, 3, 5];
-                        let pick = (0..8).map(|i| (tries + i) % 8).map(|i| RING[(base + order[i]) % 8])
+                        let cands: Vec<(i32, i32)> = (0..8).map(|i| (tries + i) % 8).map(|i| RING[(base + order[i]) % 8]).collect();
+                        let pick = cands.iter().copied()
                             .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0) && flee_away(*rx, *rz, (hx as i32 - x as i32, hz as i32 - z as i32)))
                             .unwrap_or(RING[(base + order[tries % 8]) % 8]);
-                        let (rx, rz) = pick;
                         // a skill guardian (river troll, tree spirit, zombie) chases past 10 tiles and killed a 10-hp fisher that fled 10 (Bram Thatch, 2026-11-24): 20
                         let far = if NPC_GUARDIANS.contains(&hostile.map(|h| h.2).unwrap_or(0)) || hostile.is_some_and(|h| h.2 == NPC_DWARF) { 20 } else { 10 };
-                        let to = (x + rx * far, z + rz * far);
+                        // the ring tile may be sea or a wall (Edda Thatch fled 4 times to 2977,3153 and never moved, 2026-11-24): walkable, reachable tiles only
+                        let me = (x as i32, z as i32);
+                        let walk = crate::webwalk::graph().map(|g| &g.map);
+                        let safe = |d: &(i32, i32)| [5, 10].iter().all(|k| crate::nav::spawns_near((me.0 + d.0 * k, me.1 + d.1 * k), 4) == 0) && flee_away(d.0, d.1, (hx as i32 - me.0, hz as i32 - me.1));
+                        let to = walk.and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, far, (hx as i32, hz as i32), safe))
+                            .unwrap_or((me.0 + pick.0 * far, me.1 + pick.1 * far));
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
                         self.log.push(format!("flee: from {x},{z} to {},{} (origin {ox},{oz}, try {tries}, hp {:?}, poison due {})", to.0, to.1, w.stats.get(&3), w.poison_left()));
@@ -517,6 +546,33 @@ impl EventCtl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn flee_target_is_replaced_off_the_sea() {
+        // coast at 2997,3173: the sea is x < 2990 (west) and z < 3165 (south); the ring tile (-1,-1) * 20 = 2977,3153 is sea
+        struct Coast;
+        impl crate::webwalk::pathfinder::Flags for Coast {
+            fn get(&self, x: i32, z: i32, _l: u8) -> u32 { if x < 2990 || z < 3165 { 0x200000 } else { 0 } }
+        }
+        let (src, hostile) = ((2997, 3173), (2997, 3172));
+        let dirs = [(-1, -1), (0, 1), (1, 0)];
+        let t = super::flee_tile(&Coast, 0, src, &dirs, 20, hostile, |d| super::flee_away(d.0, d.1, (0, -1)) || true).unwrap();
+        assert!(t.0 >= 2990 && t.1 >= 3165, "{t:?}");
+        // the walkable-only ring: the first usable direction is taken as it is
+        let t = super::flee_tile(&Coast, 0, src, &[(0, 1)], 20, hostile, |d| super::flee_away(d.0, d.1, (0, -1))).unwrap();
+        assert_eq!(t, (2997, 3193));
+        // a dead end (boxed in) with no tile farther from the hostile: None
+        struct Box1;
+        impl crate::webwalk::pathfinder::Flags for Box1 { fn get(&self, x: i32, z: i32, _l: u8) -> u32 { if (x - 100).abs() > 1 || (z - 100).abs() > 1 { 0x200000 } else { 0 } } }
+        assert_eq!(super::flee_tile(&Box1, 0, (100, 100), &[(1, 0)], 10, (99, 100), |_| true), None);
+    }
+    #[test]
+    fn flee_target_real_coast() {
+        let Ok(m) = crate::webwalk::map::Map::load(&crate::webwalk::data_dir().join("collision.bin")) else { return };
+        let ring = [(-1, -1), (0, 1), (1, 0), (-1, 0), (0, -1)];
+        let t = super::flee_tile(&m, 0, (2997, 3173), &ring, 20, (2997, 3172), |d| super::flee_away(d.0, d.1, (0, -1))).unwrap();
+        eprintln!("real coast flee: {t:?}");
+        assert!(m.standable(t.0, t.1, 0) && t != (2977, 3153));
+    }
     #[test]
     fn flee_never_heads_into_the_npc() {
         // npc directly south (0,-1): (-1,-1), (0,-1), (1,-1) are toward it, the rest are not
