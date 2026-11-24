@@ -573,7 +573,8 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
 /// at the pickup with both desks live: the law line wins when it has anyone (the pickup has no current partner here)
 fn law_wins(at_pickup_desk: bool, law_line: bool) -> bool { !at_pickup_desk || law_line }
 pub fn heard_request(sh: &Arc<Mutex<Shared>>, name: &str, w: &World, who: &str) {
-    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::give_desk(name, crate::supply::HUB)], who, w.frames);
+    // (bar_anvil too: without it the stationed courier never answered an anvil Smith's request, every turn timed out at 12 s)
+    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::anvil_bar_desk(), &crate::supply::give_desk(name, crate::supply::HUB)], who, w.frames);
     if let Some(p) = w.pos() { crate::desk::heard_request(sh, &[&law_desk((p.0, p.1))], who, w.frames); }
 }
 /// a note arrived at the pickup (fleet think sees the count rise)
