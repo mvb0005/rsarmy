@@ -374,7 +374,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let avail = deliverable(w);
     let (give, orders, from) = {
         let mut b = BOOK.lock().unwrap();
-        let Some(orders) = b.orders.get(name).cloned() else { return };
+        let Some(orders) = b.orders.get(name).cloned() else { drop(b); window_accept(name, w, out, sh, ctl, &dels); return };
         let from = b.delivers.iter().find(|(_, d)| d.to == name).map(|(f, _)| f.clone());
         let mut able: HashSet<String> = HashSet::new();
         let mut give: Vec<u16> = vec![];
@@ -390,10 +390,10 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     };
     stuck_note(name, w, sh, || format!("orderer: give {give:?}, room {room}, from {from:?}, orders {}, exec {}", orders.len(), exec.describe()));
     // the delivery: the deliverer stands within NEAR (same floor), its turn is ours
-    let Some(from) = from else { return };
+    let Some(from) = from else { window_accept(name, w, out, sh, ctl, &dels); return };
     let fpos = dels.iter().find(|d| d.0 == from).and_then(|d| d.2);
     let close = fpos.zip(w.pos()).is_some_and(|((bx, bz, bl), (x0, z0, l0))| bl == l0 && (bx - x0).abs().max((bz - z0).abs()) <= NEAR);
-    if give.is_empty() { return; }
+    if give.is_empty() { window_accept(name, w, out, sh, ctl, &dels); return; }
     if !((room >= 1) && close && hold_for_pickup(name, w)) && !trading { return; }
     let Some((bx, bz, _)) = fpos else { return };
     // never within 3 s of a trade window (the gap between its two screens reads as "not trading")
@@ -405,6 +405,19 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     }
     reached(name);
     crate::desk::partner_tick(name, &from, &give_desk(&from, (bx, bz)), &give.iter().map(|o| (*o, 1)).collect(), w, out, sh, ctl);
+}
+/// A deliverer's window is open but our book no longer lists the ware (order filled or withdrawn, the delivery entry gone):
+/// accept what it offers instead of idling to the 20 s watchdog, which booked "closed without the load ... partner 'thinking'"
+/// (Wren Chandl / Lux Steel, 2026-11-24).
+fn window_accept(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, dels: &[(String, Vec<u16>, Option<(i32, i32, u8)>)]) {
+    if !crate::army::in_trade(w) { return; }
+    let Some(p) = crate::desk::window_partner(w) else { return };
+    let Some(d) = dels.iter().find(|d| d.0.eq_ignore_ascii_case(&p)) else { return };
+    let load: Vec<(u16, u32)> = items(&w.trade_other);
+    if load.is_empty() { return; }
+    let at = d.2.map(|(x, z, _)| (x, z)).or_else(|| w.pos().map(|(x, z, _)| (x, z))).unwrap_or(HUB);
+    reached(name);
+    crate::desk::partner_tick(name, &d.0, &give_desk(&d.0, at), &load, w, out, sh, ctl);
 }
 /// a deliverer's last frame in a trade window
 static LAST_WINDOW: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
