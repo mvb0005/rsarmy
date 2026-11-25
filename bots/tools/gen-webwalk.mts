@@ -415,6 +415,10 @@ const DOOR_RULES: Record<string, DoorRule> = {
     // first and takes ethenea / liquid honey / sulphuric broline, then lets you pass: a Biohazard quester carrying the
     // vials must not route through here (the quest spec walks this leg itself).
     _varrock_gate: () => Environment.node?.members ?? true,
+    // Fishing Guild door (2611,3394, skill_fishing/scripts/fishing_guild.rs2 oploc1,loc_2025): entering (off the door's tile)
+    // needs Fishing 68; leaving from the door tile is free. The guild has the bank (2585,3418-3422), a range (2616,3396)
+    // and the lobster/swordfish spots (fish_tiers, 2026-11-25).
+    loc_2025: (a, b, d) => onAxis(a, d) || { stat: [['fishing', 68]] },
 };
 const ruleOf = (d: Door) => DOOR_RULES[d.script] ?? DOOR_RULES[LocType.get(d.id).debugname ?? ''];
 // walk-through doors (open_and_close): the op itself puts the player on the far side of the door

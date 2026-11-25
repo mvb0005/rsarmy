@@ -43,7 +43,7 @@ pub enum Source {
     Locs { locs: Vec<Key>, per: usize, home: Option<Home> },
     /// a fishing spot npc type: one op per inventory. `at`: every tile the spot can teleport to (content
     /// fishing_movement enums, gen-fleet-sites.py `spots`); with none in view the bot walks to the next one
-    Spot { ntype: u16, at: Vec<(i32, i32)> },
+    Spot { ntype: u16, at: Vec<(i32, i32)>, op: u8 },
 }
 
 /// this bot is worker `rank` of `count` on the source: it owns `locs[rank % len]`, and locs from `count` on are nobody's
@@ -94,7 +94,7 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
         };
     }
     match &g.source {
-        Source::Spot { ntype, at } => {
+        Source::Spot { ntype, at, op } => {
             let Some((mx, mz, _)) = w.pos() else { return vec![] };
             if !w.npcs.list.iter().any(|n| n.ntype == *ntype) {
                 // no spot in view: it moved. The nearest of its tiles we can't see from here, else any we don't stand by
@@ -106,7 +106,7 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             st.started = Some((*ntype, w.frames, w.free_slots()));
             // ends with a full pack, or as soon as the spot leaves our view (it teleported: walk after it, don't wait out
             // the timeout)
-            vec![Action::OpNpc { op: 1, ntype: *ntype, until: Cond::Any(vec![Cond::FreeAtMost(0), Cond::NpcGone(*ntype, mx, mz, VIEW)]), timeout: 600 }]
+            vec![Action::OpNpc { op: (*op).max(1), ntype: *ntype, until: Cond::Any(vec![Cond::FreeAtMost(0), Cond::NpcGone(*ntype, mx, mz, VIEW)]), timeout: 600 }]
         }
         Source::Locs { locs: all, per, home } => {
             if all.is_empty() { return vec![]; }
@@ -285,7 +285,7 @@ mod tests {
     /// a fishing spot: one op per inventory, until full (a re-click ends the server's fishing loop)
     #[test]
     fn fishing_is_one_op_per_load() {
-        let g = Gather { task: "fish", source: Source::Spot { ntype: 316, at: vec![(3086, 3230)] }, full: Full::Drop { keep: vec![303], process: None } };
+        let g = Gather { task: "fish", source: Source::Spot { ntype: 316, at: vec![(3086, 3230)], op: 1 }, full: Full::Drop { keep: vec![303], process: None } };
         let mut w = bot((3086, 3228), 27);
         w.npcs.list.push(rs_proto::npc::Npc { nid: 7, ntype: 316, x: 3086, z: 3230, anim: 0, anim_n: 0, face: 0xffff });
         let v = step(&g, "Ada", &w, &mut State::default(), &mut Claims::default());
@@ -296,7 +296,7 @@ mod tests {
     /// of its tiles we can't see, never wait at the old one
     #[test]
     fn moved_spot_is_followed() {
-        let g = Gather { task: "fish", source: Source::Spot { ntype: 325, at: vec![(2986, 3177), (2990, 3169), (2996, 3155)] }, full: Full::Caller };
+        let g = Gather { task: "fish", source: Source::Spot { ntype: 325, at: vec![(2986, 3177), (2990, 3169), (2996, 3155)], op: 1 }, full: Full::Caller };
         let v = step(&g, "Ada", &bot((2987, 3178), 20), &mut State::default(), &mut Claims::default());
         assert!(matches!(v.as_slice(), [Action::Travel(Goal::Near { x: 2996, z: 3155, .. })]), "{v:?}");
     }

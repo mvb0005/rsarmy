@@ -345,6 +345,24 @@ for nid, c in ((327, (3086, 3229)), (325, (2991, 3168))):
         site.update({'cook_room': [2963, 3209, 2970, 3216], 'cook_wait': [2969, 3218], 'cook_idle': [2969, 3209],
                      'cook_line': [[2968, 3209], [2968, 3215], [2969, 3215], [2969, 3217], [2961, 3217], [2961, 3200]]})
     sites.append(site)
+# the Fishing Guild (Fishing 68; fish_tiers, 2026-11-25): the rarefish spots (npc 312: op1 Cage = lobster with a lobster pot,
+# Fishing 40; op3 Harpoon = tuna 35 / swordfish 50), a bank (booths 2585,3418-3422) and a range (2616,3396) all inside. The
+# door (2611,3394) is gated in the webwalk graph by gen-webwalk.mts (loc_2025). Guild Fishers hand the raw fish to guild
+# Cooks at the range; the Cooks bank the cooked fish at the guild booth. Tools: Gerrant, Port Sarim (stock 2 each, a
+# restock every 400 ticks: fleet.rs fish_upgrade sends a few at a time). Rimmington keeps a crew (the dealer's cap).
+GUILD_RANGE = [ids['loc']['range'], 2616, 3396]
+if all(p in [tuple(x) for x in locs.get(ids['loc']['range'], [])] for p in [(2616, 3396)]) and 312 in npcs:
+    gspots = spot_positions(312)
+    g = {'name': 'fish_guild', 'kind': 'fish', 'center': [2606, 3417], 'npc': 312, 'cap': 35, 'skill': 'fish', 'min': 68, 'spots': gspots,
+         'op': 1, 'tool': obj_ids['lobster_pot'], 'tool_slot': 4, 'tool_price': 60,
+         'raw': [obj_ids[n] for n in ('raw_lobster', 'raw_tuna', 'raw_swordfish')],
+         'cooked': [obj_ids[n] for n in ('lobster', 'tuna', 'swordfish')],
+         'burnt': [obj_ids[n] for n in ('burnt_lobster', 'burntfish4', 'burnt_swordfish', 'burntfish2', 'burntfish3', 'burntfish5')],
+         'cook': [GUILD_RANGE], 'cook_wait': [2615, 3397], 'cook_idle': [2615, 3396], 'cooks': 10, 'bank': [2213, 2585, 3419]}
+    sites.append(g)
+    sites.append({'name': 'fish_guild_harpoon', 'kind': 'fish', 'center': [2606, 3417], 'npc': 312, 'cap': 20, 'skill': 'fish', 'min': 68, 'spots': gspots,
+                  'op': 3, 'tool': obj_ids['harpoon'], 'tool_slot': 3, 'tool_price': 40, 'desk': 'fish_guild',
+                  'raw': g['raw'], 'cooked': g['cooked'], 'burnt': g['burnt']})
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
 people = [ids['npc'][n] for n in ('man', 'man2', 'man3', 'woman', 'woman2', 'woman3')]

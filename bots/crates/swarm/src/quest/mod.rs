@@ -1033,7 +1033,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         Do::FishSpot { ntype, at } => {
-            let g = crate::task::gather::Gather { task: "fish", source: crate::task::gather::Source::Spot { ntype, at: at.to_vec() }, full: crate::task::gather::Full::Caller };
+            let g = crate::task::gather::Gather { task: "fish", source: crate::task::gather::Source::Spot { ntype, at: at.to_vec(), op: 1 }, full: crate::task::gather::Full::Caller };
             let v = crate::task::gather::step(&g, title, w, &mut crate::task::gather::State::default(), &mut crate::claims::Claims::default());
             if v.is_empty() { Plan::Wait } else { Plan::Act(v) }
         }
