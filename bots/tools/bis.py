@@ -32,7 +32,7 @@ SLOTNAME = dict(SLOTS)
 STYLES = ['melee-str', 'melee-tank', 'melee-acc', 'ranged', 'magic']
 BRACKETS = [1, 10, 20, 30, 40, 50, 60, 70]
 BARS = {2349: 'bronze', 2351: 'iron', 2353: 'steel', 2355: 'silver', 2357: 'gold', 2359: 'mithril', 2361: 'adamant', 2363: 'rune'}
-MINED = {'bronze', 'iron'}   # the Diggers mine iron/copper/tin only (doc 10): no coal, mithril, adamant
+MINED = {'bronze', 'iron', 'steel', 'mithril', 'adamant'}   # the Diggers mine copper/tin, iron, coal, mithril and adamantite (doc 11 slices 2 and 4)
 QUEST_ALIASES = {'dragon_slayer': ('dragon_slayer', 'dragon'), 'heroes': ('heroes', 'hero'), 'legends': ('legends',),
                  'zanaris': ('zanaris', 'lostcity'), 'regicide': ('regicide',), 'viking': ('viking', 'fremennik')}
 HS = {'attack': 1, 'defence': 2, 'strength': 3, 'hp': 4, 'ranged': 5, 'prayer': 6, 'magic': 7, 'crafting': 13, 'smithing': 14, 'mining': 15}

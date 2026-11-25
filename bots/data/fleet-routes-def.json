@@ -671,6 +671,94 @@
     3222
    ]
   ],
+  "f_tower_to_adamantite_lumbridge_swamp": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3242,
+    3164
+   ]
+  ],
+  "f_doric_to_adamantite_lumbridge_swamp": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3242,
+    3164
+   ]
+  ],
+  "f_spawn_to_adamantite_lumbridge_swamp": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3242,
+    3164
+   ]
+  ],
+  "f_adamantite_lumbridge_swamp_to_spawn": [
+   0,
+   [
+    3242,
+    3164
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_adamantite_pirates_hideout": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3055,
+    3944
+   ]
+  ],
+  "f_doric_to_adamantite_pirates_hideout": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3055,
+    3944
+   ]
+  ],
+  "f_spawn_to_adamantite_pirates_hideout": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3055,
+    3944
+   ]
+  ],
+  "f_adamantite_pirates_hideout_to_spawn": [
+   0,
+   [
+    3055,
+    3944
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_fish_rimmington": [
    0,
    [
@@ -709,6 +797,94 @@
    [
     2991,
     3168
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_fish_guild": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_doric_to_fish_guild": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_spawn_to_fish_guild": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_fish_guild_to_spawn": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_fish_guild_harpoon": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_doric_to_fish_guild_harpoon": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_spawn_to_fish_guild_harpoon": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_fish_guild_harpoon_to_spawn": [
+   0,
+   [
+    2606,
+    3417
    ],
    [
     3222,
@@ -922,6 +1098,116 @@
    [
     2991,
     3168
+   ]
+  ],
+  "f_fish_guild_to_dbank": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    3092,
+    3243
+   ]
+  ],
+  "f_fish_guild_to_gerrant": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    3014,
+    3225
+   ]
+  ],
+  "f_gerrant_to_fish_guild": [
+   0,
+   [
+    3014,
+    3225
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_fish_guild_to_cookq": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    2615,
+    3397
+   ]
+  ],
+  "f_cookq_fish_guild_back": [
+   0,
+   [
+    2615,
+    3397
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_fish_guild_to_cook0": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    2616,
+    3396
+   ]
+  ],
+  "f_cook0_fish_guild_back": [
+   0,
+   [
+    2616,
+    3396
+   ],
+   [
+    2606,
+    3417
+   ]
+  ],
+  "f_fish_guild_harpoon_to_dbank": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    3092,
+    3243
+   ]
+  ],
+  "f_fish_guild_harpoon_to_gerrant": [
+   0,
+   [
+    2606,
+    3417
+   ],
+   [
+    3014,
+    3225
+   ]
+  ],
+  "f_gerrant_to_fish_guild_harpoon": [
+   0,
+   [
+    3014,
+    3225
+   ],
+   [
+    2606,
+    3417
    ]
   ],
   "f_qm_to_sarim_dock": [
@@ -1151,37 +1437,15 @@
     9738
    ],
    [
-    3015,
-    3355
+    2947,
+    3368
    ]
   ],
   "f_hbank_coal_falador_underground_back": [
    0,
    [
-    3015,
-    3355
-   ],
-   [
-    3041,
-    9738
-   ]
-  ],
-  "f_hbank_coal_falador_underground_to_qm": [
-   0,
-   [
-    3015,
-    3355
-   ],
-   [
-    2946,
-    3370
-   ]
-  ],
-  "f_qm_to_coal_falador_underground": [
-   0,
-   [
-    2946,
-    3370
+    2947,
+    3368
    ],
    [
     3041,
@@ -1305,37 +1569,15 @@
     9736
    ],
    [
-    3015,
-    3355
+    2947,
+    3368
    ]
   ],
   "f_hbank_mithril_falador_underground_back": [
    0,
    [
-    3015,
-    3355
-   ],
-   [
-    3050,
-    9736
-   ]
-  ],
-  "f_hbank_mithril_falador_underground_to_qm": [
-   0,
-   [
-    3015,
-    3355
-   ],
-   [
-    2946,
-    3370
-   ]
-  ],
-  "f_qm_to_mithril_falador_underground": [
-   0,
-   [
-    2946,
-    3370
+    2947,
+    3368
    ],
    [
     3050,
@@ -1384,6 +1626,50 @@
    [
     3243,
     3162
+   ]
+  ],
+  "f_adamantite_lumbridge_swamp_to_hbank": [
+   0,
+   [
+    3242,
+    3164
+   ],
+   [
+    2947,
+    3368
+   ]
+  ],
+  "f_hbank_adamantite_lumbridge_swamp_back": [
+   0,
+   [
+    2947,
+    3368
+   ],
+   [
+    3242,
+    3164
+   ]
+  ],
+  "f_adamantite_pirates_hideout_to_hbank": [
+   0,
+   [
+    3055,
+    3944
+   ],
+   [
+    2947,
+    3368
+   ]
+  ],
+  "f_hbank_adamantite_pirates_hideout_back": [
+   0,
+   [
+    2947,
+    3368
+   ],
+   [
+    3055,
+    3944
    ]
   ],
   "f_smith_mine_to_furnace": [
@@ -1607,8 +1893,8 @@
   [
    2213,
    0,
-   3015,
-   3354,
+   2947,
+   3367,
    [
     3041,
     9738
@@ -1647,8 +1933,8 @@
   [
    2213,
    0,
-   3015,
-   3354,
+   2947,
+   3367,
    [
     3050,
     9736
@@ -1662,6 +1948,26 @@
    [
     3243,
     3162
+   ]
+  ],
+  [
+   2213,
+   0,
+   2947,
+   3367,
+   [
+    3242,
+    3164
+   ]
+  ],
+  [
+   2213,
+   0,
+   2947,
+   3367,
+   [
+    3055,
+    3944
    ]
   ],
   [
@@ -1762,6 +2068,16 @@
    [
     2991,
     3168
+   ]
+  ],
+  [
+   2728,
+   0,
+   2616,
+   3396,
+   [
+    2606,
+    3417
    ]
   ]
  ],

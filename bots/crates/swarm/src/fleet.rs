@@ -34,6 +34,8 @@ pub const IRON: u16 = 440;
 pub const CERT_IRON: u16 = 441;
 pub const MITHRIL_ORE: u16 = 447;
 pub const CERT_MITHRIL: u16 = 448;
+pub const ADAMANTITE_ORE: u16 = 449;
+pub const CERT_ADAMANTITE: u16 = 450;
 pub const COAL: u16 = 453;
 pub const CERT_COAL: u16 = 454;
 pub const NET: u16 = 303;
@@ -97,6 +99,7 @@ const COM_SMITH_COLS: [u16; 5] = [1119, 1120, 1121, 1122, 1123];
 pub const IRON_BAR: u16 = 2351;
 pub const STEEL_BAR: u16 = 2353;
 pub const MITHRIL_BAR: u16 = 2359;
+pub const ADAMANT_BAR: u16 = 2361;
 /// Falador's furnace (26 tiles from the west bank, where the Quartermaster holds the iron notes)
 const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
 /// Varrock west bank booth and its anvils' bank side
@@ -666,18 +669,29 @@ fn rebalance(s: &mut Shared) {
         // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps). Hub Diggers moved too once their ore is in
         // surplus (slice 2, 2026-11-25: the hub's 22 iron Diggers mined iron the Quartermaster held 52 h of while coal gated steel); the
         // trip east takes two boat fares they earn by pickpocketing at Yanille first (Sol Cooper at 8 hp, 2026-11-22)
-        let shifted = both_ore && c.ore != b.ore && b.hub.is_none() && {
-            let gap = ore_gaps(s, &name);
-            gap.get(&c.ore.unwrap_or(0)).is_some_and(|g| *g <= 0) && gap.get(&b.ore.unwrap_or(0)).is_some_and(|g| *g >= 100)
-        };
+        let ore_move = if both_ore { ore_move(s, &name, &c, &b) } else { None };
+        let shifted = ore_move.is_some();
         if !(over || promoted || shifted) { continue; }
         // the bronze smiths live on this mine's dropped copper/tin: keep 10 Diggers here until every smith has 15
         let smithy_mine = sites().smithy.as_ref().is_some_and(|sm| sm.mine == cur);
         let smiths_learning = s.roster.iter().any(|m| m.job == Job::Smith && !m.retired && s.fleet.stats.get(&m.name).is_none_or(|x| x.0[5] < 15));
         if promoted && smithy_mine && smiths_learning && site_load(s, &cur, "") <= 10 { continue; }
-        s.event(format!("{name}: rebalance {cur} ({}/{}) → {} ({}/{}){}", site_load(s, &cur, ""), c.cap, b.name, site_load(s, &b.name, ""), b.cap, if promoted { " (level band)" } else if shifted { " (ore demand)" } else { "" }));
+        s.event(format!("{name}: rebalance {cur} ({}/{}) → {} ({}/{}){}", site_load(s, &cur, ""), c.cap, b.name, site_load(s, &b.name, ""), b.cap, if promoted { " (level band)" } else { ore_move.unwrap_or("") }));
         assign_job(s, &name); moves += 1;
     }
+}
+/// Why a Digger moves from ore site `c` to ore site `b` (best_site's pick), if it does:
+/// - " (ore demand)": its ore is over its share (ore_gaps) and b's is short;
+/// - " (ore level)": b's ore is short and needs a level c's doesn't (adamantite: Mining 70). Only a Digger at that level can mine it,
+///   so it climbs even off a short ore, and a lower Digger refills its rock by ore demand (slice 4: 29 of the 30 Diggers at 70+ sat on
+///   coal, short itself, and the one iron Digger at 70 was the only one "ore demand" would ever send).
+fn ore_move(s: &Shared, name: &str, c: &Site, b: &Site) -> Option<&'static str> {
+    if c.ore == b.ore || b.hub.is_some() { return None; }
+    let gap = ore_gaps(s, name);
+    let short = gap.get(&b.ore.unwrap_or(0)).is_some_and(|g| *g >= 100);
+    if !short { return None; }
+    if gap.get(&c.ore.unwrap_or(0)).is_some_and(|g| *g <= 0) { return Some(" (ore demand)"); }
+    (b.min > c.min).then_some(" (ore level)")
 }
 
 /// Cooking level to cook a tier's fish (lobster 40, swordfish 45, tuna 30)
@@ -1729,7 +1743,7 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     // no open order: the bars the stock wants (stock.rs; never iron for xp)
     if bars.is_empty() { bars = crate::stock::bars_wanted(lvl, &|o| crate::stock::have(s, o)); }
     // (the first bar of the book some anvil Smith is short of; what the keeper holds and banks pays the courier at the bar desk)
-    let short: Vec<(u16, u32)> = bars.into_iter().filter(|(bar, per)| anvils.iter().any(|m| bars_all_of(s, &m.name, *bar) < (*per).max(ANVIL_BUF)))
+    let short: Vec<(u16, u32)> = bars.into_iter().filter(|(bar, per)| anvils.iter().any(|m| smiths_bar(smith_level(s, &m.name), *bar) && bars_all_of(s, &m.name, *bar) < (*per).max(ANVIL_BUF)))
         .map(|(bar, _)| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar)))).collect();
     // (one the furnace side can fill first: a bar it lacks must not hold up the next)
     short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
@@ -1737,8 +1751,14 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
 /// an anvil Smith wants the courier's `bar` now: fewer than ANVIL_BUF of that bar in the pack (unnoted or noted) and the bank
 /// (any type counted against a steel run kept the Smiths "full" of iron while the book waited for steel)
 pub fn anvil_wants_bars(w: &World, bar: u16) -> bool {
-    w.inv.count(bar) + w.inv.count(bar_cert(bar)) + if w.bank_seen { w.bank.count(bar) } else { ANVIL_BUF } < ANVIL_BUF
+    smiths_bar(w.stats.get(&STAT_SMITHING).map(|x| x.1), bar)
+        && w.inv.count(bar) + w.inv.count(bar_cert(bar)) + if w.bank_seen { w.bank.count(bar) } else { ANVIL_BUF } < ANVIL_BUF
 }
+/// An anvil Smith of this Smithing level (None: not known yet) can use `bar`: it reaches the stock's lowest piece of it (adamant: the
+/// med helm, 73). Bars handed to one under it sat in its bank for good, and the bar runs went on for it (slice 4: three 67-68 anvils)
+pub fn smiths_bar(level: Option<u8>, bar: u16) -> bool { level.is_none_or(|l| l >= crate::stock::bar_level(bar)) }
+/// an anvil Smith's Smithing level as the fleet last saw it
+pub fn smith_level(s: &Shared, name: &str) -> Option<u8> { s.fleet.stats.get(name).map(|x| x.0[5]) }
 /// `anvil_wants_bars` read from Shared (the pack in Live, the bank as the Smith last saw it): an anvil Smith online at the
 /// station that would queue at the bar desk for a bar `has` says the courier holds. An unseen bank wants nothing, like
 /// `anvil_wants_bars`: a bar owner no Smith queues for held the ware desk too (Mira Tanner, 315 steel notes nobody took and
@@ -1749,7 +1769,7 @@ pub fn station_wants_bars(s: &Shared, has: &dyn Fn(u16) -> bool) -> bool {
     s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).any(|m| {
         let here = s.live.get(&m.name).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - sx).abs().max((z - sz).abs()) <= r));
         let Some(bank) = s.fleet.bar_bank.get(&m.name).filter(|_| here) else { return false };
-        BARS.iter().any(|b| has(*b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < ANVIL_BUF)
+        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < ANVIL_BUF)
     })
 }
 /// the bars an anvil Smith keeps ahead (pack + bank): the ferry takes 2.5 min a way, and a Smith that waited for the courier at 0 bars
@@ -1782,7 +1802,7 @@ pub fn bar_event(s: &mut Shared, who: &str, state: String) {
     if m.get(who) != Some(&state) { s.event(format!("bar desk: {who}: {state}")); m.insert(who.to_string(), state); }
 }
 /// the bars the smelters make (the bar desk hands out any of them)
-pub const BARS: [u16; 3] = [IRON_BAR, STEEL_BAR, MITHRIL_BAR];
+pub const BARS: [u16; 4] = [IRON_BAR, STEEL_BAR, MITHRIL_BAR, ADAMANT_BAR];
 /// a bar's banknote (obj.pack: cert_iron_bar 2352, cert_steel_bar 2354, cert_mithril_bar 2360: the bar's id + 1). Bars move
 /// furnace → anvils as one noted stack (user 2026-11-23: "use the carriers to move the bars")
 pub const fn bar_cert(bar: u16) -> u16 { bar + 1 }
@@ -2102,8 +2122,10 @@ fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Optio
 const SMELT_PACKS: u32 = 10;
 /// a furnace Smith stops smelting plain iron at this many iron bars in its bank (the gate was SMITH_AT=100 of the one-Smith loop, which parked all six furnace Smiths at 1000 bars, 2026-11-22)
 const FURNACE_IRON_CAP: u32 = 400;
-/// the bar mix the smelters keep: steel bars per mithril bar (a policy; the ores follow from the recipes, ore_shares)
-const BAR_MIX: [(u16, u32); 2] = [(STEEL_BAR, 4), (MITHRIL_BAR, 1)];
+/// the bar mix the smelters keep: steel 4 : mithril 1 : adamant 1 (a policy; the ores follow from the recipes, ore_shares). Adamantite
+/// is respawn-bound (800 ticks a rock, scaled by the player count), so its weight only gives it a few Diggers; pick_recipe smelts it
+/// first whenever a pack's worth is there, its bars being the fewest against the mix
+const BAR_MIX: [(u16, u32); 3] = [(STEEL_BAR, 4), (MITHRIL_BAR, 1), (ADAMANT_BAR, 1)];
 fn mix_weight(bar: u16) -> u32 { BAR_MIX.iter().find(|(b, _)| *b == bar).map_or(0, |(_, w)| *w) }
 fn cert_of(ore: u16) -> Option<u16> { sites().trades.iter().find(|t| t.ore == ore).map(|t| t.cert) }
 
@@ -2145,7 +2167,9 @@ fn bars_by_name(s: &Shared) -> HashMap<String, u32> { let c = bar_counts(s); sit
 /// allows (iron-ore notes only for plain iron, from a load's worth: 28)
 fn qm_smelt_load(s: &Shared, lvl: u8, iron_banked: u32) -> Option<crate::desk::Load> {
     let made = bar_counts(s);
-    let have = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
+    let stock = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
+    let reserve = coal_reserve(&sites().recipes, lvl, &stock);
+    let have = |o: u16| if o == COAL { stock(o).saturating_sub(reserve) } else { stock(o) };
     let r = pick_recipe(&sites().recipes, lvl, &have, &|b| made.get(&b).copied().unwrap_or(0))?;
     // plain iron only while this smelter's bank holds under FURNACE_IRON_CAP bars (steel and mithril always: the book wants them)
     if r.sec.is_none() && iron_banked >= FURNACE_IRON_CAP { return None; }
@@ -2154,6 +2178,13 @@ fn qm_smelt_load(s: &Shared, lvl: u8, iron_banked: u32) -> Option<crate::desk::L
     let (o, c) = r.loads();
     let packs = (have(r.ore) / o).min(have(r.sec?) / c).min(SMELT_PACKS);
     (packs > 0).then(|| vec![(ore_c, packs * o), (sec_c, packs * c)])
+}
+/// The coal the Quartermaster keeps back from a smelter of `lvl` (slice 4, adamant): the coal for the ore notes it holds of every recipe
+/// above that level, up to one SMELT_PACKS load of each. The smelters take the coal notes as fast as they come in (11 notes on hand,
+/// 2026-11-25) and only one furnace Smith is at Smithing 70: without the reserve the 67s smelt the adamant pack's 24 coal as steel and
+/// the adamantite notes never make a load.
+fn coal_reserve(rs: &[Recipe], lvl: u8, stock: &dyn Fn(u16) -> u32) -> u32 {
+    rs.iter().filter(|r| r.level > lvl && r.sec == Some(COAL) && r.n > 0).map(|r| (stock(r.ore) / r.n * r.sec_n).min(SMELT_PACKS * r.loads().1)).sum()
 }
 fn qm_iron_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     if !s.roster.iter().any(|m| m.name == partner && m.job == Job::Smith) { return None; }
@@ -3024,10 +3055,10 @@ mod bar_desk_tests {
     use super::*;
     use crate::army::Live;
 
-    /// the notes' ids are the content's (obj.pack cert_iron_bar 2352, cert_steel_bar 2354, cert_mithril_bar 2360)
+    /// the notes' ids are the content's (obj.pack cert_iron_bar 2352, cert_steel_bar 2354, cert_mithril_bar 2360, cert_adamantite_bar 2362)
     #[test]
     fn bar_notes_are_the_content_ids() {
-        assert_eq!(BARS.map(bar_cert), [2352, 2354, 2360]);
+        assert_eq!(BARS.map(bar_cert), [2352, 2354, 2360, 2362]);
         assert_eq!(bar_type(2354), Some(STEEL_BAR)); assert_eq!(bar_type(STEEL_BAR), Some(STEEL_BAR)); assert_eq!(bar_type(COINS), None);
     }
     fn carry_world() -> Shared {
@@ -3449,6 +3480,96 @@ mod ore_tests {
         assert_eq!((steel.level, steel.ore, steel.n, steel.sec, steel.sec_n), (30, IRON, 1, Some(COAL), 2));
         let mith = rs.iter().find(|r| r.bar == MITHRIL_BAR).expect("mithril recipe");
         assert_eq!((mith.level, mith.ore, mith.n, mith.sec, mith.sec_n), (50, MITHRIL_ORE, 1, Some(COAL), 4));
+        // slice 4: adamantite notes are traded, and the furnace's adamant bar is 1 ore + 6 coal at 70 (4 bars a pack)
+        assert!(t.contains(&CERT_ADAMANTITE), "{t:?}");
+        let addy = rs.iter().find(|r| r.bar == ADAMANT_BAR).expect("adamant recipe");
+        assert_eq!((addy.level, addy.ore, addy.n, addy.sec, addy.sec_n, addy.loads()), (70, ADAMANTITE_ORE, 1, Some(COAL), 6, (4, 24)));
+    }
+
+    /// slice 4: the adamantite sites (gen-fleet-sites.py, wild=True): Mining 70, every load into the Quartermaster's bank, no hostile
+    /// spawn reaching a rock (the hobgoblin mine and the scorpions' rocks are out), the Wilderness one included
+    #[test]
+    fn adamantite_sites() {
+        load();
+        let v: Vec<&Site> = sites().sites.iter().filter(|x| x.ore == Some(ADAMANTITE_ORE)).collect();
+        assert!(!v.is_empty(), "no adamantite site");
+        let fal_w = sites().fal_w_booth;
+        for x in &v {
+            assert_eq!((x.min, x.cert, x.cap, x.haul_bank), (70, Some(CERT_ADAMANTITE), x.locs.len(), Some(fal_w)), "{}", x.name);
+            assert!(x.flush.unwrap() <= 5, "{}: a slow ore banks early", x.name);
+            for l in &x.locs { assert!(!(3070..=3090).contains(&l[1]) || !(3740..=3780).contains(&l[2]), "{}: a hobgoblin-mine rock {l:?}", x.name); }
+        }
+        assert!(v.iter().any(|x| x.name == "adamantite_lumbridge_swamp" && x.locs.len() == 2), "{:?}", v.iter().map(|x| &x.name).collect::<Vec<_>>());
+        assert!(v.iter().any(|x| crate::webwalk::graph::in_wilderness(x.center[0], x.center[1])), "the Wilderness rock (Pirates' Hideout)");
+    }
+
+    /// slice 4: a coal Digger at Mining 70 climbs to adamantite while it is short (coal short too: only a 70 can mine it), and an iron
+    /// Digger (iron over its share) takes the coal rock it left; a 69 is never sent
+    #[test]
+    fn mining_70_diggers_climb_to_adamantite() {
+        load();
+        let mut s = Shared::default();
+        s.fleet.stock.insert(CERT_IRON, 68_000);
+        for (i, lvl) in [(0, 72u8), (1, 69), (2, 20)] {
+            let n = format!("Dig {i}");
+            s.roster.push(Member { name: n.clone(), job: Job::Digger, stage: 0, retired: false, site: Some(if i == 2 { "iron_rimmington" } else { "coal_falador_underground" }.into()), anvil: None });
+            s.fleet.stats.insert(n, ([1, 1, lvl, 1, 1, 1], [0; 6]));
+        }
+        // (the fleet's 79 Diggers: the shares are of all of them; the rest on iron, so coal is short too)
+        for i in 3..79 { s.roster.push(Member { name: format!("Dig {i}"), job: Job::Digger, stage: 0, retired: false, site: Some("iron_zoo".into()), anvil: None }); }
+        let (coal, iron) = (sites().site("coal_falador_underground").unwrap(), sites().site("iron_rimmington").unwrap());
+        let addy = sites().site("adamantite_lumbridge_swamp").unwrap();
+        assert_eq!(ore_move(&s, "Dig 0", &coal, &addy), Some(" (ore level)"));
+        assert_eq!(best_site(&s, "Dig 1").map(|x| x.ore), Some(Some(COAL)), "a 69 can't be dealt adamantite");
+        assert_eq!(ore_move(&s, "Dig 2", &iron, &coal), Some(" (ore demand)"));
+        assert_eq!(ore_move(&s, "Dig 0", &addy, &coal), None, "never back down while adamantite is short");
+    }
+
+    /// slice 4: the coal for the adamantite notes on hand is kept back from smelters under Smithing 70 (the 67s took every coal note as
+    /// it came in, so an adamant pack's 24 coal never stood at the desk), up to one SMELT_PACKS load
+    #[test]
+    fn adamant_coal_is_kept_for_the_adamant_smelter() {
+        load();
+        let mut s = Shared::default();
+        s.fleet.stock.insert(CERT_IRON, 100_000); s.fleet.stock.insert(CERT_COAL, 30); s.fleet.stock.insert(CERT_ADAMANTITE, 4);
+        let stock = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
+        assert_eq!(coal_reserve(&sites().recipes, 67, &stock), 24, "4 adamantite x 6 coal");
+        assert_eq!(coal_reserve(&sites().recipes, 73, &stock), 0);
+        // a 67 at its iron cap gets nothing (without the reserve: 9 iron + 18 coal, a steel pack)
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), None);
+        assert_eq!(qm_smelt_load(&s, 73, 0), Some(vec![(CERT_ADAMANTITE, 4), (CERT_COAL, 24)]), "the adamant pack");
+        s.fleet.stock.insert(CERT_COAL, 60);
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), Some(vec![(CERT_IRON, 18), (CERT_COAL, 36)]), "the coal over the reserve: 2 steel packs");
+        // the reserve stops at one SMELT_PACKS load of adamant (240 coal) however many notes wait
+        s.fleet.stock.insert(CERT_ADAMANTITE, 500);
+        let stock = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
+        assert_eq!(coal_reserve(&sites().recipes, 67, &stock), 240);
+    }
+
+    /// slice 4: adamant bars go only to anvil Smiths who can smith the stock's adamant (the med helm, 73): the courier hands a 67 its
+    /// steel, never the adamant, and a 67 short of adamant starts no bar run
+    #[test]
+    fn adamant_bars_skip_the_anvils_under_73() {
+        assert_eq!(crate::stock::bar_level(ADAMANT_BAR), 73);
+        assert!(smiths_bar(Some(73), ADAMANT_BAR) && !smiths_bar(Some(72), ADAMANT_BAR) && smiths_bar(None, ADAMANT_BAR) && smiths_bar(Some(67), STEEL_BAR));
+        let mut s = Shared::default();
+        s.fleet.stock.insert(CERT_IRON, 1_000_000); // (no iron shipper: the Carrier is the armour courier)
+        let (sx, sz) = crate::supply::STATION;
+        s.roster.push(Member { name: "Wren Chandl".into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+        s.live.insert("Wren Chandl".into(), crate::army::Live { online: true, pos: Some((sx, sz, 0)), inv: vec![(bar_cert(ADAMANT_BAR), 40), (bar_cert(STEEL_BAR), 10), (COINS, 9)], ..Default::default() });
+        for (n, lvl) in [("Hal Weaver", 67u8), ("Zed Cooper", 75)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
+            s.live.insert(n.into(), crate::army::Live { online: true, pos: Some((sx, sz, 0)), inv: vec![(HAMMER, 1)], ..Default::default() });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, lvl], [0; 6]));
+            s.fleet.bar_bank.insert(n.into(), HashMap::new());
+        }
+        let spec = crate::supply::anvil_bar_desk();
+        assert_eq!(crate::supply::anvil_bar_load(&s, &spec, "Zed Cooper"), Some(vec![(bar_cert(ADAMANT_BAR), 0)]), "the 75 takes the bigger stack");
+        assert_eq!(crate::supply::anvil_bar_load(&s, &spec, "Hal Weaver"), Some(vec![(bar_cert(STEEL_BAR), 0)]), "the 67: steel only");
+        let mut w = World::default(); w.bank_seen = true; w.stats.insert(STAT_SMITHING, (0, 67));
+        assert!(!anvil_wants_bars(&w, ADAMANT_BAR) && anvil_wants_bars(&w, STEEL_BAR));
+        w.stats.insert(STAT_SMITHING, (0, 74));
+        assert!(anvil_wants_bars(&w, ADAMANT_BAR));
     }
 
     /// every ore site names the ore and note of its rocks; coal and mithril sites exist, each with rocks and a bank
@@ -3658,11 +3779,12 @@ mod ore_tests {
         }
         let by_ore = |o: u16| s.roster.iter().filter(|m| m.site.as_deref().and_then(|n| sites().site(n)).and_then(|x| x.ore) == Some(o)).count();
         let cap = |o: u16| sites().sites.iter().filter(|x| x.ore == Some(o)).map(|x| x.cap).sum::<usize>();
-        let (c, m, i) = (by_ore(COAL), by_ore(MITHRIL_ORE), by_ore(IRON));
-        eprintln!("coal {c}/{} mithril {m}/{} iron {i}/{}", cap(COAL), cap(MITHRIL_ORE), cap(IRON));
-        // (slice 2: the Mining Guild's 35 coal rocks make room for every Digger on the short ores; iron, at 17x its goal, gets none)
+        let (c, m, i, a) = (by_ore(COAL), by_ore(MITHRIL_ORE), by_ore(IRON), by_ore(ADAMANTITE_ORE));
+        eprintln!("coal {c}/{} mithril {m}/{} iron {i}/{} adamantite {a}/{}", cap(COAL), cap(MITHRIL_ORE), cap(IRON), cap(ADAMANTITE_ORE));
+        // (slice 2: the Mining Guild's 35 coal rocks make room for every Digger on the short ores; iron, at 17x its goal, gets none.
+        // Slice 4: adamant's mix weight 1 of 6 bars deals adamantite a few, up to its rocks)
         assert_eq!(i, 0, "coal {c} mithril {m} iron {i}");
-        assert!(c >= 35 && m >= 1 && c + m == 41, "coal {c} mithril {m}");
+        assert!(c >= 35 && m >= 1 && a >= 1 && a <= cap(ADAMANTITE_ORE) && c + m + a == 41, "coal {c} mithril {m} adamantite {a}");
     }
 
     /// what a smelter makes: steel from 9 iron + 18 coal in reach, mithril when mithril and coal allow and steel is ahead

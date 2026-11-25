@@ -231,24 +231,35 @@ def entry_level(dst, lo):
     return lo
 # the Dwarven Mine's trapdoor area (fleet.rs in_dwarf_mine): a bot there is on a pickaxe trip and climbs out (dwarf_plan)
 DWARF_MINE = (2960, 9780, 3080, 9900)
-def ore_sites(ore, partial=False):
+# Adamantite (doc 11 slice 4, 2026-11-25): rocks in the Wilderness count too (user, 2026-11-18: the Wilderness is OK; deaths are
+# OK, 2026-11-25) when no hostile spawn reaches the rock (DANGER) and web walking reaches it from the Quartermaster with a trip
+# risk <= TREE_RISK. Such a site banks at the Quartermaster's own bank (no booth within 120 tiles in the Wilderness: every load
+# goes straight in, so a Digger carries nothing but its pickaxe). Kept out: the hobgoblin mine (7 rocks at 3075-3083,3754-3760:
+# 24 hobgoblins within 3-5 tiles), the Dwarven Mine's 3 (king scorpions 2-3 tiles off, risk 152-161), Al Kharid's 2 (scorpions),
+# Crandor and Edgeville dungeon (no path), Karamja (no bank within 120).
+def in_wild(x, z): return 2944 <= x < 3392 and 3520 <= z < 6400
+def ok_wild(x, z):
+    return in_wild(x, z) and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER)
+def ore_sites(ore, partial=False, wild=False):
     t = MINING[ore]
     at = {p: ids['loc'][n] for n in t['rocks'] for p in locs.get(ids['loc'][n], [])}
     # coal/mithril: a safe rock stays if its neighbour isn't; underground rocks only by the rules above
     near_bank = lambda x, z: any(max(abs(b[1] - x), abs(b[2] - (z - UNDER))) <= 120 for b in IRON_BOOTHS)
-    if partial: at = {p: i for p, i in at.items() if ((ok_under(*p) and near_bank(*p) and ww_ok(p, 99)) if p[1] >= UNDER else ok_tile(*p))}
+    is_wild = lambda x, z: wild and ok_wild(x, z) and ww_ok((x, z), 99)
+    if partial: at = {p: i for p, i in at.items() if ((ok_under(*p) and near_bank(*p) and ww_ok(p, 99)) if p[1] >= UNDER else (ok_tile(*p) or is_wild(*p)))}
     left = set(at)
     while left:
         grp = [left.pop()]; q = list(grp)
         while q:
             c = q.pop()
             for p in [p for p in left if max(abs(p[0] - c[0]), abs(p[1] - c[1])) <= 10]: left.discard(p); grp.append(p); q.append(p)
-        if not all(ok_tile(x, z) or (partial and z >= UNDER) for x, z in grp): continue
+        wild_grp = wild and all(in_wild(x, z) for x, z in grp)
+        if not all(ok_tile(x, z) or (partial and z >= UNDER) or wild_grp for x, z in grp): continue
         c = [round(sum(p[0] for p in grp) / len(grp)), round(sum(p[1] for p in grp) / len(grp))]
         under = c[1] >= UNDER
         above = (c[0], c[1] - UNDER if under else c[1])
-        b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - above[0]), abs(b[2] - above[1])))
-        if max(abs(b[1] - above[0]), abs(b[2] - above[1])) > 120: continue
+        b = FAL_W_BOOTH if wild_grp else min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - above[0]), abs(b[2] - above[1])))
+        if not wild_grp and max(abs(b[1] - above[0]), abs(b[2] - above[1])) > 120: continue
         assert not (under and any(DWARF_MINE[0] <= x <= DWARF_MINE[2] and DWARF_MINE[1] <= z <= DWARF_MINE[3] for x, z in grp)), f'{ore} rocks in the Dwarven Mine box: {grp}'
         flush = max(5, min(28, round(1500 / t['respawn'])))
         # a bank within 100 tiles of the Quartermaster: notes every 2 loads (5 loads of coal at the guild is ~75 min a Digger)
@@ -268,7 +279,7 @@ def ore_sites(ore, partial=False):
         if c[0] < 2800 and ore != 'iron': continue  # the hub's couriers and smelters take iron only
         if c[0] < 2800: site.update({'hub': 'ardougne', 'shop': [555, 0, 2641, 3171], 'bank': list(b)})
         sites.append(site)
-for ore in ('iron', 'coal', 'mithril'): ore_sites(ore, partial=ore != 'iron')
+for ore in ('iron', 'coal', 'mithril', 'adamantite'): ore_sites(ore, partial=ore != 'iron', wild=ore == 'adamantite')
 # furnace recipes (skill_smithing/configs/smelting/smelting.struct): the bars the smelters make from the Quartermaster's
 # stock. `ore` x `n` plus `sec` x `sec_n` (coal) per bar; with 2+ coal in the pack an iron ore smelts to steel (smelting.rs2)
 def smelting_recipes():
@@ -279,7 +290,7 @@ def smelting_recipes():
         if m: cur = structs[m[1]] = {}; continue
         if cur is not None and line.startswith('param='): k, v = line[6:].split(',', 1); cur[k] = v
     out = []
-    for name in ('iron', 'steel', 'mithril'):
+    for name in ('iron', 'steel', 'mithril', 'adamantite'):
         t = structs[name]
         out.append({'name': name, 'bar': obj_ids[t['product']], 'level': int(t['levelrequired']), 'ore': obj_ids[t['ingredient']],
                     'n': int(t['bar_count']), 'sec': obj_ids[t['ingredient_secondary']] if 'ingredient_secondary' in t else None,
@@ -287,7 +298,7 @@ def smelting_recipes():
     return out
 recipes = smelting_recipes()
 # the note stacks the Quartermaster trades (fleet.rs qm_trades): every mined ore's noted obj, in this order
-trades = [{'name': o, 'ore': obj_ids[MINING[o]['out']], 'cert': obj_ids['cert_' + MINING[o]['out']]} for o in ('clay', 'copper', 'iron', 'coal', 'mithril')]
+trades = [{'name': o, 'ore': obj_ids[MINING[o]['out']], 'cert': obj_ids['cert_' + MINING[o]['out']]} for o in ('clay', 'copper', 'iron', 'coal', 'mithril', 'adamantite')]
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 # Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81
@@ -398,6 +409,9 @@ PINNED = {
     # straight to it (fleet.rs iron_bank_trip qm_bank; 75 tiles from the guild ladder, risk 0)
     'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
     'mithril_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
+    # Lumbridge swamp's 2 adamantite rocks: the nearest booth is Al Kharid's (26 tiles, but a 503-tile walk round the fence).
+    # Every load goes straight to the Quartermaster's bank instead (152 s), so no 25-note haul holds the ore back for hours
+    'adamantite_lumbridge_swamp': {'haul_bank': list(FAL_W_BOOTH)},
 }
 for s in sites:
     pin = PINNED.get(s['name'])

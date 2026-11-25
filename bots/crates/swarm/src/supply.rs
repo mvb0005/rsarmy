@@ -567,7 +567,10 @@ pub fn anvil_bar_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
     let count = |inv: &[(u16, u32)], o: u16| inv.iter().filter(|(x, _)| *x == o).map(|(_, n)| *n).sum::<u32>();
     let used = p.inv.iter().filter(|(_, n)| *n > 0).count();
     let objs = crate::fleet::BARS.iter().flat_map(|b| [crate::fleet::bar_cert(*b), *b]);
-    let (obj, have) = objs.map(|o| (o, count(&c.inv, o))).filter(|(_, n)| *n > 0).max_by_key(|(o, n)| (crate::fleet::bar_type(*o) != Some(*o), *n))?;
+    // (only bars the Smith's level can use: adamant bars handed to a 67 sat in its bank, slice 4)
+    let lvl = crate::fleet::smith_level(s, partner);
+    let (obj, have) = objs.map(|o| (o, count(&c.inv, o))).filter(|(o, n)| *n > 0 && crate::fleet::bar_type(*o).is_some_and(|b| crate::fleet::smiths_bar(lvl, b)))
+        .max_by_key(|(o, n)| (crate::fleet::bar_type(*o) != Some(*o), *n))?;
     let noted = crate::fleet::bar_type(obj) != Some(obj);
     let room = if noted { if used < 28 || count(&p.inv, obj) > 0 { u32::MAX } else { 0 } } else { 28usize.saturating_sub(used).saturating_sub(2) as u32 };
     let n = have.min(room).min(if noted { BAR_GIVE } else { 20 });
@@ -1090,6 +1093,19 @@ mod tests {
         // holding an iron body: nothing better from iron bars
         let iron_body = gear::all().find(|g| g.key == "iron_platebody").unwrap();
         assert!(order_for(&st, "torso", Some(gear::score(iron_body)), &iron_only()).is_none());
+    }
+
+    /// slice 4: a Steel at Attack 30+ holding a mithril scimitar orders the adamant scimitar from a Smith once one holds 2 adamant bars
+    /// (Smithing 75); with none, or only a 74 among the Smiths, no order (the mithril one stays)
+    #[test]
+    fn the_adamant_scimitar_is_ordered_from_the_smiths() {
+        let (st, addy) = (stats(48, 33), crate::fleet::ADAMANT_BAR);
+        let mith = Some(gear::score(gear::get(1329).unwrap()));
+        let src = |smithing, n| Sources { bars: vec![IRON_BAR, addy], stock: vec![(IRON_BAR, 50), (addy, n)], smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec() };
+        assert_eq!(order_for(&st, "righthand", mith, &src(75, 2)), Some((1331, Route::Smith)));
+        assert_eq!(order_for(&st, "righthand", mith, &src(75, 1)), None, "1 bar: not makeable");
+        assert_eq!(order_for(&st, "righthand", mith, &src(74, 9)), None);
+        assert_eq!(order_for(&stats(29, 33), "righthand", None, &src(75, 9)).map(|x| x.0), Some(1329), "Attack 29: mithril from the shop");
     }
 
     #[test]
