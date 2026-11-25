@@ -28,7 +28,7 @@ _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 import podrun
 podrun.dispatch(__file__)
 
-import argparse, importlib.util, json, re, sys, time
+import argparse, os, importlib.util, json, re, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -70,7 +70,7 @@ def main():
     p.add_argument("--at", default="", help="X,Z[,R]: also REGRESSED by any severity ≥ 2 incident of a bot within R (16) "
                    "tiles of X,Z, whatever its job or class (pockets, doors, spots: the Waterfall chalice room fix was filed "
                    "as quest:waterfall recover-help while its regression showed as Duelist relog-loop and reach, 2026-11-19)")
-    p = sub.add_parser("check"); p.add_argument("--grace", type=float, default=10); p.add_argument("--all", action="store_true")
+    p = sub.add_parser("check"); p.add_argument("--time", action="store_true", help="per-stage timings on stderr"); p.add_argument("--grace", type=float, default=10); p.add_argument("--all", action="store_true")
     p = sub.add_parser("close"); p.add_argument("sha"); p.add_argument("--verdict", required=True, choices=["confirmed", "regressed", "superseded"]); p.add_argument("--note", default="")
     a = ap.parse_args()
 
@@ -97,30 +97,54 @@ def main():
         for l in open(STUCK, errors="ignore"):
             try: stucks.append(json.loads(l))
             except ValueError: pass
-    db = T.load_db(); now = time.time()
+    _t0 = time.time()
+    def tm(label):
+        if a.time: print(f"  [time] {label}: {time.time() - _t0:.1f} s", file=sys.stderr, flush=True)
+    db = T.load_db(); now = time.time(); tm("load_db")
     def latest(db, cols, t0=0):
         # each bot's newest snapshot at/after t0: one snap_n index seek per name (GROUP BY name HAVING t = max(t) walked
         # every row of the 1.7 GB table, minutes per call)
         for (n,) in db.execute("SELECT DISTINCT name FROM snap").fetchall():
             r = db.execute(f"SELECT {cols} FROM snap WHERE name = ? AND t >= ? ORDER BY t DESC LIMIT 1", (n, t0)).fetchone()
             if r: yield (n, *r)
-    _ev = []
-    def events_since(t0):
-        # the events table is read once (every fix used to re-read up to 3 days of it: 1M+ rows each)
-        import bisect
-        if not _ev: _ev.extend(db.execute("SELECT t, bot, msg FROM events WHERE t >= ? ORDER BY t", (now - 4 * 86400,)))
-        if _ev and t0 < _ev[0][0]: return db.execute("SELECT t, bot, msg FROM events WHERE t >= ?", (t0,))
-        return _ev[bisect.bisect_left(_ev, t0, key=lambda r: r[0]):]
-    # every fix re-scanned and re-regexed the same events (16 fixes x 3 days: over 120 s): parse each message once
-    import functools
-    @functools.lru_cache(maxsize=None)
-    def parse(msg, bot):
+    # every fix re-scanned and re-regexed the same events (100 fixes x days of events: over 240 s on swarm-0): parse each
+    # message once, index the events by the bot they belong to (t-sorted), and let each fix bisect only its own bots'
+    # lists from its window start. The index is rebuilt (rarely) when a fix's window starts before it.
+    import bisect, functools
+    def who_of(msg, bot):
         m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
         d = T.DESK.search(msg)
-        if d: who = d.group(2)
-        return who, T.klass(msg[m.end():] if m else msg), msg[:300]
-    jobs = dict(latest(db, "job"))
-    rl_t, rl_sha = T.last_reload(db, now)
+        return d.group(2) if d else who
+    @functools.lru_cache(maxsize=None)
+    def klass_of(msg):  # lazy: only the rows a fix's own bots show up in are classified
+        m = T.NAME.match(msg)
+        return T.klass(msg[m.end():] if m else msg)
+    _idx = {"floor": None, "by": {}}
+    def by_who(t0):
+        if _idx["floor"] is None or t0 < _idx["floor"]:
+            floor = min(now - 4 * 86400, t0 - 86400) if _idx["floor"] is not None else min(now - 4 * 86400, t0)
+            by = {}
+            for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t >= ? ORDER BY t", (floor,)):
+                ts, rows = by.setdefault(who_of(msg, bot), ([], []))
+                ts.append(t); rows.append((t, msg))
+            _idx["floor"], _idx["by"] = floor, by
+        return _idx["by"]
+    def events_of(whos, t0):
+        """[(t, class, msg300)] at/after t0 of the bots in `whos`, each bot's list in time order."""
+        by = by_who(t0); out = []
+        for w in whos:
+            if w in by:
+                ts, rows = by[w]
+                out.extend((t, klass_of(msg), msg[:300]) for t, msg in rows[bisect.bisect_left(ts, t0):])
+        return out
+    _done, _rl = {}, {}
+    def quest_done(what, t0):
+        if "rows" not in _done:
+            _done["rows"] = db.execute("SELECT t, msg FROM events WHERE msg GLOB '*: QUEST * COMPLETE*'").fetchall()
+        needle = f": QUEST {what} COMPLETE"
+        return [t for t, m in _done["rows"] if t >= t0 and needle in m]
+    jobs = dict(latest(db, "job")); tm("jobs")
+    rl_t, rl_sha = T.last_reload(db, now); tm("last_reload")
     print(f"pod clock {int(now)}; last reload at {rl_t} ({T.ago(now, rl_t)}, sha {(rl_sha or '?')[:12]})" if rl_t
           else f"pod clock {int(now)}; no reload in 3 days")
     def commit_time(sha, fallback):
@@ -135,7 +159,8 @@ def main():
         # live from the first restart whose binary contains the commit ("army up … sha <running>", ancestry from the
         # graph); a restart of an unknown sha counts when it came after the commit time
         live, missing = None, None
-        for t, sha in T.reloads(db, c_t - 60):
+        if "all" not in _rl: _rl["all"] = T.reloads(db, 0)
+        for t, sha in (r for r in _rl["all"] if r[0] >= c_t - 60):
             has = podrun.contains(sha, e["sha"]) if sha else None
             if has or (has is None and t >= c_t): live = t; break
         # the pod runs a sha without it now (a deploy from another branch): not live, whatever came before
@@ -148,13 +173,11 @@ def main():
         if kind == "quest":
             hits = [(s.get("t", 0), f"{s.get('bot')}: {str(s.get('why'))[:220]} | seen: {str(s.get('seen'))[:220]}") for s in stucks
                     if s.get("t", 0) >= since and s.get("quest") == what and (e["class"] in ("new", "other") or qklass(str(s.get("why", ""))) == e["class"])]
-            done_t = [t for (t,) in db.execute("SELECT t FROM events WHERE t >= ? AND msg GLOB ?", (since, f"*: QUEST {what} COMPLETE*"))]
+            done_t = quest_done(what, since)
         else:
             bots = {n for n, j in jobs.items() if (j or "").lower() == what.lower()} if kind == "job" else {what}
             act = []
-            for t, bot, msg in events_since(since):
-                who, k, m300 = parse(msg, bot)
-                if who not in bots: continue
+            for t, k, m300 in events_of(bots, since):
                 act.append(t)
                 if e["class"] not in ("new", "other") and k == e["class"]: hits.append((t, m300))
         if e.get("at"):
@@ -162,18 +185,16 @@ def main():
             # each bot's latest position since the fix (snapshots, once a minute) near the spot
             near = {n for n, x, z in latest(db, "x, y", since)
                     if x is not None and abs(x - ax) <= ar and abs(z - az) <= ar}
-            for t, bot, msg in events_since(since):
-                who, k, _ = parse(msg, bot)
-                if who in near:
-                    if k and T.SEV.get(k, 0) >= 2: hits.append((t, f"[{k} near {ax},{az}] {msg[:260]}"))
-        hits.sort()
+            for t, k, m300 in events_of(near, since):
+                if k and T.SEV.get(k, 0) >= 2: hits.append((t, f"[{k} near {ax},{az}] {m300[:260]}"))
+        hits.sort(); tm(f"fix {e['sha'][:8]} {e['scope']}")
         recent = [h for h in hits if h[0] >= recent0]
         # confirmation needs a clean window: since live when nothing ever hit, else since the reload
         c0 = since if not hits else recent0
         if kind == "quest": done = any(t >= c0 for t in done_t)
         else:
             a_t = [t for t in act if t >= c0]
-            done = bool(a_t) and a_t[-1] - c0 >= 3600
+            done = bool(a_t) and max(a_t) - c0 >= 3600
         age = (now - e["t"]) / 3600
         # (live: a refused reload kept the old binary running while three fixes counted as shipped, 2026-11-19)
         verdict = ("NOT-LIVE" if not live else "REGRESSED" if recent else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING")
