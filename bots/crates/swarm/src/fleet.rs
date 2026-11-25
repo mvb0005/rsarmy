@@ -1059,6 +1059,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 let Some(v) = go(rt, w, crate::pantry::stand(desk), &[], 1) else { return lost("the pantry") };
                 return v;
             }
+            // a pantry Cook while the pantry is short of raw fish fishes at the guild like a Fisher (user, 2026-11-25: "Until the system
+            // is saturated I don't think the chefs will have enough to cook, can they fish instead?"); it keeps Job::Cook (pantry::fishing)
+            if pantry && crate::pantry::fishing(&m.name) {
+                let mut f = m.clone(); f.job = Job::Fisher;
+                return plan(&f, w, rt, rot, sh);
+            }
             if let Some(raw) = desk.raw_ids().iter().copied().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
@@ -2785,7 +2791,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let pantry_win = in_trade(w) || ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
     let pantry_site = my_desk.filter(|d| crate::pantry::is_pantry(d));
     let pantry_owner = pantry_site.and_then(|d| crate::pantry::owner(&sh.lock().unwrap(), d));
-    let pantry_role: Option<(&'static Site, String, Option<bool>)> = match (pantry_site, pantry_owner) {
+    let pantry_role: Option<(&'static Site, String, Option<bool>)> = match (pantry_site, pantry_owner.clone()) {
         (Some(d), Some(o)) => {
             let st = crate::pantry::stand(d);
             let near = |r: i32| w.region() == Region::Surface && w.pos().is_some_and(|p| p.2 == 0) && w.dist(st.0, st.1) <= r;
@@ -2794,8 +2800,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 else if m.job == Job::Fisher { (pantry_win || crate::pantry::has_stack(w, d, false)).then_some(Some(false)).filter(|_| near(12)) }
                 // (a Cook with a cooked note stack sells it in, `wts`; one with nothing to cook or draw buys a raw stack, `wtb`)
                 else if m.job == Job::Cook && !holds(d.raw_ids()) && !holds(&d.burnt) {
-                    let sell = crate::pantry::has_stack(w, d, true) || (pantry_win && crate::chatmarket::ask_dir(name) == Some(false));
-                    let buy = !sell && (pantry_win || (crate::pantry::cook_bank_ops(w, d).is_none() && !crate::pantry::has_stack(w, d, false)));
+                    // (a Cook fishing for the pantry sells its raw note stacks like a Fisher, and never asks for raw fish)
+                    let fishing = crate::pantry::fishing(name);
+                    let sell = crate::pantry::has_stack(w, d, true) || (fishing && crate::pantry::has_stack(w, d, false)) || (pantry_win && crate::chatmarket::ask_dir(name) == Some(false));
+                    let buy = !sell && !fishing && (pantry_win || (crate::pantry::cook_bank_ops(w, d).is_none() && !crate::pantry::has_stack(w, d, false)));
                     // (mid-window the stack is already out of the pack: the open ask's direction holds until the trade is over)
                     (sell || buy).then_some(Some(!sell)).filter(|_| near(12))
                 }
@@ -2805,6 +2813,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         _ => None,
     };
     if let Some(d) = pantry_site {
+        // a pantry Cook's activity: cook, or fish while the pantry is short (hysteresis: pantry::fish_switch)
+        if m.job == Job::Cook && pantry_owner.as_deref() != Some(name) {
+            if let Some(e) = crate::pantry::note_mode(name, d, w) { sh.lock().unwrap().event(e); exec.set(vec![]); }
+        }
         // the load traded, or the bot left the pantry: its ask is over
         // (a Cook's sale done, it asks for a raw load: a fresh ask, not the answered sale)
         let flipped = matches!(&pantry_role, Some((_, _, Some(buy))) if crate::chatmarket::ask_dir(name).is_some_and(|a| a != *buy));

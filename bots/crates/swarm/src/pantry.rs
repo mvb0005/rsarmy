@@ -129,7 +129,7 @@ pub fn decide(job: Job, ours: bool, buy: bool, obj: u16, raw: &[u16], cooked: &[
     if !ours { return None; }
     match (job, buy) {
         (Job::Fisher, false) if raw.contains(&obj) => Some(Reply::Take),
-        (Job::Cook, false) if cooked.contains(&obj) => Some(Reply::Take),
+        (Job::Cook, false) if cooked.contains(&obj) || raw.contains(&obj) => Some(Reply::Take),
         (Job::Cook, true) if raw.contains(&obj) => Some(if stock >= CHEF_MIN.min(n.max(1)) { Reply::Give } else { Reply::No }),
         _ => None,
     }
@@ -174,6 +174,28 @@ pub fn cook_visit(site: &Site, notes: &[(u16, u32)], cooked: &[(u16, u32)], raw_
         ops.push(BankOp::Withdraw { obj: k, got: k, noted: false, min: 0 });
     }
     Some(ops)
+}
+
+/// Cooks fishing for the pantry while it is short of raw fish (they keep Job::Cook)
+static FISHING: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+pub fn fishing(name: &str) -> bool { FISHING.lock().unwrap().contains(name) }
+/// A pantry Cook's activity, pure, with hysteresis: it starts fishing when the pantry's raw stock is under one stack (CHEF_MIN)
+/// and it has nothing raw of its own to cook (no raw fish or raw notes held, none in its bank); it goes back to cooking once the
+/// stock reaches two stacks (it may then cook its own banked catch first). In between it keeps what it does.
+pub fn fish_switch(was: bool, stock: u32, raw_work: bool) -> bool {
+    if was { stock < 2 * CHEF_MIN } else { stock < CHEF_MIN && !raw_work }
+}
+/// Every think of a pantry Cook (not the owner): switch its activity; Some(log line) on a switch
+pub fn note_mode(name: &str, site: &Site, w: &World) -> Option<String> {
+    let stock: u32 = { let b = BOOK.lock().unwrap(); if b.owner.is_none() { return None; } site.raw_ids().iter().map(|o| stock_of(&b, *o)).sum() };
+    // (loose cooked fish too: food a Fisher never banks, so a pack of it would leave no room to fish; the Cook banks it first)
+    let raw_work = site.raw_ids().iter().any(|o| w.has(*o) || w.has(note(*o)) || banked(w, *o) > 0) || site.cooked.iter().any(|o| w.has(*o)) || !w.bank_seen;
+    let mut f = FISHING.lock().unwrap();
+    let was = f.contains(name);
+    let now = fish_switch(was, stock, raw_work);
+    if now == was { return None; }
+    if now { f.insert(name.to_string()); Some(format!("{name}: COOK→fish: pantry stock {stock} (under a stack, {CHEF_MIN})")) }
+    else { f.remove(name); Some(format!("{name}: fish→COOK: pantry stock {stock}")) }
 }
 
 /// The PANTRY status line, pure. `stock` by name, `prev` = the raw total at the last line.
@@ -368,13 +390,15 @@ pub fn status(s: &Shared, site: &Site) -> serde_json::Value {
     let b = BOOK.lock().unwrap();
     let stock: HashMap<&str, u32> = site.raw_ids().iter().map(|o| (chatmarket::item_name(*o).unwrap_or("raw"), stock_of(&b, *o))).collect();
     let cooked: HashMap<&str, u32> = site.cooked.iter().map(|o| (chatmarket::item_name(*o).unwrap_or("cooked"), stock_of(&b, *o))).collect();
-    serde_json::json!({ "owner": b.owner, "stock": stock, "cooked": cooked, "givers_waiting": fq, "cooks_waiting": cq, "bank_visits": b.visits,
+    let cooks_fishing = FISHING.lock().unwrap().len();
+    serde_json::json!({ "owner": b.owner, "stock": stock, "cooked": cooked, "givers_waiting": fq, "cooks_waiting": cq, "bank_visits": b.visits, "cooks_fishing": cooks_fishing,
         "in": crate::desk::status(s, &in_desk(site)), "out": crate::desk::status(s, &out_desk(site)) })
 }
 
 /// freeze diagnostics (locks.rs): this module's static mutexes
 pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, BOOK);
+    crate::held!(v, FISHING);
     #[cfg(not(test))] crate::held!(v, PINNED);
 }
 
@@ -410,7 +434,7 @@ mod tests {
     fn owner_answers_trade_or_no() {
         assert_eq!(decide(Job::Fisher, true, false, 377, &RAW, &COOKED, 0, 200), Some(Reply::Take), "a Fisher's stack is always taken");
         assert_eq!(decide(Job::Cook, true, false, 379, &RAW, &COOKED, 0, 200), Some(Reply::Take), "a Cook's cooked stack is taken in");
-        assert_eq!(decide(Job::Cook, true, false, 377, &RAW, &COOKED, 0, 200), None, "a Cook doesn't sell raw fish");
+        assert_eq!(decide(Job::Cook, true, false, 377, &RAW, &COOKED, 0, 200), Some(Reply::Take), "a Cook fishing for the pantry sells its raw stack");
         assert_eq!(decide(Job::Cook, true, true, 377, &RAW, &COOKED, 1200, 200), Some(Reply::Give));
         assert_eq!(decide(Job::Cook, true, true, 377, &RAW, &COOKED, 60, 200), Some(Reply::No), "under a stack: no");
         assert_eq!(decide(Job::Cook, true, true, 371, &RAW, &COOKED, 0, 200), Some(Reply::No));
@@ -419,6 +443,18 @@ mod tests {
         assert_eq!(decide(Job::Fisher, true, true, 377, &RAW, &COOKED, 1200, 200), None, "a Fisher doesn't buy raw fish here");
         assert_eq!(decide(Job::Cook, true, true, 995, &RAW, &COOKED, 1200, 200), None, "coins are the treasury's");
         assert_eq!((note(377), note(379), note(359), note(373)), (378, 380, 360, 374), "pack/obj.pack certs");
+    }
+
+    /// a Cook fishes while the pantry is under a stack (with nothing raw of its own) and cooks again only at two stacks
+    #[test]
+    fn cooks_fish_with_hysteresis() {
+        assert!(fish_switch(false, 0, false), "empty pantry, nothing to cook: fish");
+        assert!(!fish_switch(false, 0, true), "its own raw fish first");
+        assert!(!fish_switch(false, CHEF_MIN, false), "a stack to serve: cook");
+        assert!(fish_switch(true, CHEF_MIN, false), "fishing, one stack: keeps fishing (no flapping)");
+        assert!(fish_switch(true, 2 * CHEF_MIN - 1, true), "its own catch doesn't end the fishing");
+        assert!(!fish_switch(true, 2 * CHEF_MIN, false), "two stacks: back to cooking");
+        assert!(!fish_switch(false, 150, false), "cooking between the thresholds: keeps cooking");
     }
 
     /// the owner holds notes: a bank visit only when it has loose fish or banked fish, else it serves
