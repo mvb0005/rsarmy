@@ -26,10 +26,16 @@ pub const GAS_LOCS: std::ops::RangeInclusive<u16> = 2119..=2138;
 /// skill-event guardians that attack their target, scaled to its combat level (content: macro events/configs/antimacro.npc;
 /// level-1 versions: 20-25 hp, attack/strength 9 — they kill a level-3 bot). Only the target can fight them
 /// ("It's not after you.", player_combat.rs2), so the counter is to walk off: they leash at maxrange 5 and despawn.
-/// 391-396 river troll (fishing), 419-424 zombie, 425-430 shade (prayer: Sol Steel died to 428 burying bones, 2026-11-25), 438-443 tree spirit (woodcutting); golems (mining) above.
-pub const NPC_GUARDIANS: [u16; 24] = [391, 392, 393, 394, 395, 396, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 438, 439, 440, 441, 442, 443];
+/// Generated: bots/data/guardians.json (bots/tools/gen-guardians.py: every macro_* npc with op2=Attack, from content). Families:
+/// river troll (fishing), zombie, shade (prayer: Sol Steel died to 428), watchman, tree spirit/dryhad (woodcutting), golem (mining).
+/// The swarm and angry triffid carry the op too but keep their own handling (not guardians here).
+pub fn is_guardian(t: u16) -> bool {
+    static IDS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    let ids = IDS.get_or_init(|| serde_json::from_str(include_str!("../../../data/guardians.json")).expect("guardians.json"));
+    t != NPC_SWARM && !NPC_TRIFFIDS.contains(&t) && ids.contains(&t)
+}
 /// every random-event npc (their owner is tracked fleet-wide: army::events_observe)
-pub fn is_event_npc(t: u16) -> bool { [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF, NPC_SWARM, NPC_MIME].contains(&t) || NPC_TRIFFIDS.contains(&t) || NPC_GOLEMS.contains(&t) || NPC_GUARDIANS.contains(&t) }
+pub fn is_event_npc(t: u16) -> bool { [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF, NPC_SWARM, NPC_MIME].contains(&t) || NPC_TRIFFIDS.contains(&t) || NPC_GOLEMS.contains(&t) || is_guardian(t) }
 pub const IF_MIME_EMOTES: u16 = 6543;
 /// mime npc anims in content order (macro_event_mime.rs2 %npc_int 0..7) → button macro_mime_emotes:com_(2+i)
 pub const MIME_ANIMS: [u16; 8] = [860, 857, 861, 866, 1130, 1129, 1128, 1131];
@@ -306,10 +312,10 @@ impl EventCtl {
         // only when it is after *us* (face-entity = our slot): a random-event npc targets one player, and at a busy bank
         // "anything within 3 tiles" scattered ~60 bots for one triffid. No target known yet: only when adjacent.
         let mine = w.pid.map(|p| p + 32768);
-        let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype) || NPC_GUARDIANS.contains(&n.ntype)
+        let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype) || is_guardian(n.ntype)
             // the angry drunken dwarf (opplayer2 mode, face ffff in our view) hit Fen Cooper 10 to 0 at fish_rimmington, "hurt, no flee", 2026-11-24: a hostile one only once it hurts us
             || (n.ntype == NPC_DWARF && w.hurt_recently(10)))
-            && w.dist(n.x, n.z) <= if NPC_GUARDIANS.contains(&n.ntype) { 8 } else { 3 } && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
+            && w.dist(n.x, n.z) <= if is_guardian(n.ntype) { 8 } else { 3 } && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
         // any other npc hitting a gatherer (a nasty tree a site filter missed killed Max Miller at Draynor Manor still
         // chopping, "last flee none", 2026-11-21): hurt within ATTACK_SECS by an npc within 2 tiles that faces our slot,
         // not the npc we work ourselves (a pickpocket mark's stun)
@@ -333,7 +339,7 @@ impl EventCtl {
         // instrument (Digger deaths to rock golems that no flee line preceded, Pip Smith / Juno Turner / Jo Miller 2026-11-22): every 3 s
         // while a golem / swarm / guardian is within 8 tiles, why `hostile` is or isn't set: its face vs our slot, the fleet's owner, hp, busy
         if self.flee_attackers && self.ev_near_logged.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-            let near: Vec<String> = w.npcs.list.iter().filter(|n| (NPC_GOLEMS.contains(&n.ntype) || n.ntype == NPC_SWARM || NPC_GUARDIANS.contains(&n.ntype)) && w.dist(n.x, n.z) <= 8)
+            let near: Vec<String> = w.npcs.list.iter().filter(|n| (NPC_GOLEMS.contains(&n.ntype) || n.ntype == NPC_SWARM || is_guardian(n.ntype)) && w.dist(n.x, n.z) <= 8)
                 .take(4).map(|n| format!("{}#{}@{} face {:x} owner {:?}", n.ntype, n.nid, w.dist(n.x, n.z), n.face, owners.get(&n.nid))).collect();
             if !near.is_empty() {
                 self.ev_near_logged = Some(Instant::now());
@@ -390,7 +396,7 @@ impl EventCtl {
                             .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0) && flee_away(*rx, *rz, (hx as i32 - x as i32, hz as i32 - z as i32)))
                             .unwrap_or(RING[(base + order[tries % 8]) % 8]);
                         // a skill guardian (river troll, tree spirit, zombie) chases past 10 tiles and killed a 10-hp fisher that fled 10 (Bram Thatch, 2026-11-24): 20
-                        let far = if NPC_GUARDIANS.contains(&hostile.map(|h| h.2).unwrap_or(0)) || hostile.is_some_and(|h| h.2 == NPC_DWARF) { 20 } else { 10 };
+                        let far = if is_guardian(hostile.map(|h| h.2).unwrap_or(0)) || hostile.is_some_and(|h| h.2 == NPC_DWARF) { 20 } else { 10 };
                         // the ring tile may be sea or a wall (Edda Thatch fled 4 times to 2977,3153 and never moved, 2026-11-24): walkable, reachable tiles only
                         let me = (x as i32, z as i32);
                         let walk = crate::webwalk::graph().map(|g| &g.map);
@@ -562,6 +568,15 @@ impl EventCtl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guardians_come_from_content() {
+        use super::is_guardian;
+        // watchman 431-436, zombie 419-424, shade 425-430, golem 413-418, river troll 391-396, tree spirit 438-443
+        for r in [431..=436u16, 419..=424, 425..=430, 413..=418, 391..=396, 438..=443] { for t in r { assert!(is_guardian(t), "{t}"); } }
+        // ents 444-452, whirlpools 403-406, bigfish, geni, mage, swarm, triffids, dwarf
+        for t in (444..=452u16).chain(403..=406).chain([390, 409, 410, 411, 407, 408, 956]) { assert!(!is_guardian(t), "{t}"); }
+    }
+
     #[test]
     fn flee_target_is_replaced_off_the_sea() {
         // coast at 2997,3173: the sea is x < 2990 (west) and z < 3165 (south); the ring tile (-1,-1) * 20 = 2977,3153 is sea
