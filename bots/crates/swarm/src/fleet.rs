@@ -179,7 +179,7 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
 /// (a Fisher on a combat shift: the shift's food, farm::SHIFT_FOOD)
 fn food_want(job: Job, name: &str) -> u32 {
     if job == Job::Fisher && crate::farm::on_shift(name) { return crate::farm::SHIFT_FOOD; }
-    match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_SHRIMPS, _ => 0 }
+    match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_FOOD, _ => 0 }
 }
 /// a cook mid-trade with a fisher at the legacy fish desk (the food desk waits for it)
 fn in_trade_legacy(sh: &Arc<Mutex<Shared>>, name: &str) -> bool { sh.lock().unwrap().fleet.cook_desks.get(name).is_some_and(|d| d.current.is_some()) }
@@ -3087,12 +3087,17 @@ mod fletch_tests {
         assert_eq!(cook_food_load(&s, &food, "Car Rier").is_none(), true);
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12)]);
         assert_eq!(cook_food_load(&s, &food, "Car Rier"), Some(vec![(crate::courier::SHRIMPS, crate::courier::QUEST_FOOD)]), "a courier's want");
-        // a giants Steel is given GIANT_SHRIMPS (the owner keeps COOK_FOOD_KEEP of them)
+        // a giants Steel is given GIANT_FOOD (the owner keeps COOK_FOOD_KEEP of them)
         s.roster.push(mem("Ada Steel", Job::Duelist));
         live(&mut s, "Ada Steel", &[(crate::duel::BRONZE_SWORD, 1)]);
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, COOK_FOOD_KEEP)]);
-        assert_eq!(cook_food_load(&s, &food, "Ada Steel"), Some(vec![(crate::courier::SHRIMPS, crate::farm::GIANT_SHRIMPS)]));
-        assert!(COOK_FOOD_KEEP >= crate::farm::GIANT_SHRIMPS);
+        assert_eq!(cook_food_load(&s, &food, "Ada Steel"), Some(vec![(crate::courier::SHRIMPS, crate::farm::GIANT_FOOD)]));
+        assert!(COOK_FOOD_KEEP >= crate::farm::GIANT_FOOD);
+        // a cook holding only anchovies serves a giants Steel; anchovies held count as food
+        live(&mut s, "Ann Cook", &[(crate::farm::ANCHOVIES, COOK_FOOD_KEEP)]);
+        assert_eq!(cook_food_load(&s, &food, "Ada Steel"), Some(vec![(crate::farm::ANCHOVIES, crate::farm::GIANT_FOOD)]));
+        live(&mut s, "Ada Steel", &[(crate::duel::BRONZE_SWORD, 1), (crate::farm::ANCHOVIES, crate::farm::GIANT_FOOD)]);
+        assert_eq!(cook_food_load(&s, &food, "Ada Steel"), None, "fed on anchovies");
         // a Fisher on a combat shift (farm.rs) wants SHIFT_FOOD, anchovies first, then shrimps; off shift, GATHER_FOOD shrimps
         s.roster.push(mem("Ike Fisher-cf", Job::Fisher));
         live(&mut s, "Ike Fisher-cf", &[(NET, 1)]);

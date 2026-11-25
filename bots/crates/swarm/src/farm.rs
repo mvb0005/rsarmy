@@ -93,8 +93,8 @@ pub const BIG_BONES: u16 = 532;
 /// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
 /// attack rate 6 ticks) hits up to 4, about 3-4 hp lost per kill, so 18 shrimps (54 hp) last ~15 kills; a fighter goes for more
 /// below two thirds of that.
-pub const GIANT_SHRIMPS: u32 = 18;
-pub const GIANT_HEAL: u32 = GIANT_SHRIMPS * 3;
+pub const GIANT_FOOD: u32 = 18;
+pub const GIANT_HEAL: u32 = GIANT_FOOD * 3;
 /// the cows and chickens are for fighters up to this Attack/Strength; stronger ones take the goblins, warriors or giants
 pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
@@ -1266,7 +1266,7 @@ mod tests {
         assert!(!cook_hungry(&GIANTS, &giant_fighter("Gi Cook", (cx, cz), vec![(315, 18)], (55, 15000))));
         assert!(!cook_hungry(&GIANTS, &giant_fighter("Gi Cook", (cx, cz), vec![(379, 6)], (55, 15000))));
         assert!(cook_hungry(&GIANTS, &giant_fighter("Gi Cook", (cx, cz), vec![(315, 6)], (55, 15000))));
-        assert!(GIANTS.cap == 8 && GIANT_SHRIMPS * 3 == GIANT_HEAL);
+        assert!(GIANTS.cap == 8 && GIANT_FOOD * 3 == GIANT_HEAL);
     }
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
     #[test]
