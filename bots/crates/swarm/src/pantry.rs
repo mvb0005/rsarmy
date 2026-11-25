@@ -229,7 +229,13 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
     };
     match owner_step(w.bank_seen, cook, fisher, &pack, &bank, &other, free) {
         Step::Look => exec.set(vec![Action::BankOps { booth: booth(site), ops: vec![], timeout: 30 }]),
-        Step::Deposit(objs) => exec.set(vec![Action::BankOps { booth: booth(site), ops: objs.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }]),
+        // (everything it carries, coins too: a Cook's 28 cooked fish need all 28 slots, and a deposit of only the fish it didn't
+        // hold looped on an empty bank visit, live 2026-11-25)
+        Step::Deposit(objs) => {
+            let mut all: Vec<u16> = objs.into_iter().chain(w.inv.slots.iter().flatten().map(|(o, _)| *o)).collect();
+            all.sort(); all.dedup();
+            exec.set(vec![Action::BankOps { booth: booth(site), ops: all.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }])
+        }
         Step::Withdraw(obj, n) => exec.set(vec![Action::BankOps { booth: booth(site), ops: other.iter().map(|o| BankOp::DepositAll(*o)).chain([BankOp::WithdrawN { obj, n }]).collect(), timeout: 45 }]),
         Step::Serve(a, _) => {
             let order: [&DeskSpec; 2] = if a == OUT { [&pout, &pin] } else { [&pin, &pout] };
