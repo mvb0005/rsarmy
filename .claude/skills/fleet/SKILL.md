@@ -214,7 +214,7 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
 - **Fishers:**
   - A Fisher banks each full pack itself at the guild booth, with everything but its spot's one tool (coins, food,
     the other tool, event junk): 27 slots are fish (user: "just holding the tool they are using and nothing else").
-  - Once its bank holds `FISHER_HANDIN` (200) of a raw kind, that visit withdraws the kind as notes.
+  - Once its bank holds `FISHER_HANDIN` (200) raw fish in all, that visit withdraws every raw kind as notes.
   - At the booth it says `wts raw lobster <n>`, and the owner answers `<name> trade me`. A Fisher with a few fish never offers.
 - **Cooks:**
   - With nothing to cook or draw, a Cook says `wtb raw lobster 200`. It gets a stack of at least `CHEF_MIN` (100), or
