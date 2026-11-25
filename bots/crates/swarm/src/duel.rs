@@ -20,11 +20,13 @@ const COM_HACK_ACCURATE: u16 = 2429;
 const COM_HACK_AGGRESSIVE: u16 = 2432;
 pub const BRONZE_SWORD: u16 = 1277;
 pub const WOODEN_SHIELD: u16 = 1171;
-const SCIMITARS: [u16; 4] = [1321, 1323, 1325, 1329];
+const SCIMITARS: [u16; 5] = [1321, 1323, 1325, 1329, 1331];
 /// one-handed weapons best first by strength bonus (max hit is what speeds kills; skill_combat/configs/melee/*.obj):
-/// mithril scimitar/sword, steel scimitar 14, steel sword 12, iron scimitar 9, iron sword 7, bronze scimitar 6, bronze sword 5,
-/// iron dagger 4 (stab +5: a wash with the bronze sword, so only a fallback), bronze dagger 3. Longswords hit slower.
-pub const WEAPONS: [u16; 11] = [1329, 1285, 1325, 1281, 1323, 1279, 1321, BRONZE_SWORD, 1207, 1203, 1205];
+/// adamant scimitar 28 (Attack 30, smithed from the stock's adamant: slice 4), mithril scimitar/sword, steel scimitar 14, steel sword 12,
+/// iron scimitar 9, iron sword 7, bronze scimitar 6, bronze sword 5, iron dagger 4 (stab +5: a wash with the bronze sword, so only a
+/// fallback), bronze dagger 3. Longswords hit slower. (Not the adamant sword: slash+strength 42 against the mithril scimitar's 41, for
+/// a Buyer trip to a shop that stocks 2.)
+pub const WEAPONS: [u16; 12] = [1331, 1329, 1285, 1325, 1281, 1323, 1279, 1321, BRONZE_SWORD, 1207, 1203, 1205];
 fn rank(o: u16) -> Option<usize> { WEAPONS.iter().position(|&x| x == o) }
 const ATTACK: u8 = 0;
 const DEFENCE: u8 = 1;

@@ -22566,6 +22566,65 @@
    "haul": 25
   },
   {
+   "name": "adamantite_lumbridge_swamp",
+   "kind": "mine",
+   "center": [
+    3242,
+    3164
+   ],
+   "locs": [
+    [
+     2104,
+     3242,
+     3165
+    ],
+    [
+     2105,
+     3243,
+     3164
+    ]
+   ],
+   "cap": 2,
+   "skill": "mine",
+   "min": 70,
+   "haul_bank": [
+    2213,
+    2947,
+    3367
+   ],
+   "ore": 449,
+   "cert": 450,
+   "flush": 5,
+   "haul": 25
+  },
+  {
+   "name": "adamantite_pirates_hideout",
+   "kind": "mine",
+   "center": [
+    3055,
+    3944
+   ],
+   "locs": [
+    [
+     2104,
+     3055,
+     3944
+    ]
+   ],
+   "cap": 1,
+   "skill": "mine",
+   "min": 70,
+   "haul_bank": [
+    2213,
+    2947,
+    3367
+   ],
+   "ore": 449,
+   "cert": 450,
+   "flush": 5,
+   "haul": 10
+  },
+  {
    "name": "fish_rimmington",
    "kind": "fish",
    "center": [
@@ -22981,6 +23040,11 @@
    "name": "mithril",
    "ore": 447,
    "cert": 448
+  },
+  {
+   "name": "adamantite",
+   "ore": 449,
+   "cert": 450
   }
  ],
  "recipes": [
@@ -23010,6 +23074,15 @@
    "n": 1,
    "sec": 453,
    "sec_n": 4
+  },
+  {
+   "name": "adamantite",
+   "bar": 2361,
+   "level": 70,
+   "ore": 449,
+   "n": 1,
+   "sec": 453,
+   "sec_n": 6
   }
  ]
 }

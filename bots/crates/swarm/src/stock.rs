@@ -7,7 +7,10 @@
 //!    withdraws them noted and hands them in at the Quartermaster's qm_in desk;
 //! 3. the Quartermaster banks everything it doesn't trade, so they land in its bank: the stock.
 //! The mix (a small call, 2026-11-25): mithril axes first (tools beat armour for gatherers, Q6), then a steel kit and
-//! scimitar, then the mithril scimitar and kit, each toward a fixed target; the piece furthest below its target goes next.
+//! scimitar, then the mithril scimitar and kit, then adamant (slice 4), each toward a fixed target; the piece furthest below its
+//! target goes next. With nothing under target that a Smith can make, the targets count double (RAISE): the Smiths keep making
+//! the steel and mithril kits the recruits will wear at Defence 5 and 20, and keep levelling toward the adamant armour (77-88),
+//! instead of idling at 67-75.
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -32,7 +35,16 @@ pub const STOCK: &[(u16, u16, u32)] = &[
     (1197, 1198, 40),  // mithril kiteshield (62)
     (1071, 1072, 40),  // mithril platelegs (66)
     (1121, 1122, 40),  // mithril platebody (68)
+    // adamant (slice 4; Attack / Defence 30): the Smiths at 73-75 make the med helm and the scimitar now; the rest waits for 77-88
+    (1331, 1332, 30),  // adamant scimitar (75)
+    (1145, 1146, 30),  // adamant med helm (73)
+    (1161, 1162, 20),  // adamant full helm (77)
+    (1199, 1200, 20),  // adamant kiteshield (82)
+    (1073, 1074, 20),  // adamant platelegs (86)
+    (1123, 1124, 20),  // adamant platebody (88)
 ];
+/// the target multipliers, in turn: a Smith with nothing under the targets that it can make works toward double them
+const RAISE: [u32; 2] = [1, 2];
 /// pieces a Smith banks before it hands a batch to the courier
 pub const HAND_MIN: u32 = 10;
 /// pieces a courier banks before it takes them to the Quartermaster
@@ -72,28 +84,43 @@ pub fn in_bank(s: &Shared, obj: u16) -> u32 {
     s.roster.iter().filter(|m| m.job == Job::Quartermaster && !m.retired).filter_map(|m| s.fleet.stock_seen.get(&m.name)).map(|b| b.get(&obj).copied().unwrap_or(0)).sum()
 }
 
-/// The stock's next piece for a Smith of `level`: of the pieces under target that it can smith from the bars it holds or
-/// banks (`bars`), the one furthest below its target (ties: STOCK order, so axes first). None: nothing to make.
-pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
+/// The lowest Smithing level the stock's pieces of `bar` need (adamant: the med helm, 73; 1 for a bar the stock makes nothing of):
+/// an anvil Smith under it gets none of that bar (fleet::smiths_bar)
+pub fn bar_level(bar: u16) -> u8 {
+    STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().filter(|sm| sm.bar == Some(bar)).map(|sm| sm.level)).min().unwrap_or(1)
+}
+/// the stock's pieces under `t x mult` that a Smith of `level` can smith (by its menu): (how far below, x1000; STOCK index; piece)
+fn under(level: u8, have: &dyn Fn(u16) -> u32, mult: u32) -> Vec<(u32, usize, &'static Gear)> {
     STOCK.iter().enumerate().filter_map(|(i, (o, _, t))| {
         let g = gear::get(*o)?;
         let sm = g.smith.as_ref()?;
-        let h = have(*o);
-        (h < *t && sm.col > 0 && sm.level <= level && sm.bar.is_some_and(|b| bars(b) >= sm.bars)).then_some((h * 1000 / t, i, g))
-    }).min_by_key(|(r, i, _)| (*r, *i)).map(|(_, _, g)| g)
+        let (h, t) = (have(*o), t * mult);
+        (h < t && sm.col > 0 && sm.level <= level && sm.bar.is_some()).then_some((h * 1000 / t, i, g))
+    }).collect()
+}
+/// The stock's next piece for a Smith of `level`: of the pieces under target that it can smith from the bars it holds or
+/// banks (`bars`), the one furthest below its target (ties: STOCK order, so axes first). With none, the same against the raised
+/// targets (RAISE). None: nothing to make.
+pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
+    RAISE.iter().find_map(|m| {
+        under(level, have, *m).into_iter().filter(|(_, _, g)| g.smith.as_ref().is_some_and(|sm| sm.bar.is_some_and(|b| bars(b) >= sm.bars)))
+            .min_by_key(|(r, i, _)| (*r, *i)).map(|(_, _, g)| g)
+    })
 }
 /// The bars the stock wants at the anvils (the courier's bar runs, fleet.rs anvil_short): the bar of every piece under target
-/// a Smith of `level` can make, furthest below target first, with its cost per piece (one entry per bar).
+/// a Smith of `level` can make, furthest below target first, with its cost per piece (one entry per bar); then those of the
+/// raised targets, so a bar the base targets want and nobody has yet (adamant) never stops the runs that keep the anvils busy.
 pub fn bars_wanted(level: u8, have: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
-    let mut v: Vec<(u32, usize, u16, u32)> = STOCK.iter().enumerate().filter_map(|(i, (o, _, t))| {
-        let sm = gear::get(*o)?.smith.as_ref()?;
-        let h = have(*o);
-        let bar = sm.bar?;
-        (h < *t && sm.col > 0 && sm.level <= level).then_some((h * 1000 / t, i, bar, sm.bars))
-    }).collect();
-    v.sort();
     let mut out: Vec<(u16, u32)> = vec![];
-    for (_, _, bar, per) in v { if !out.iter().any(|(b, _)| *b == bar) { out.push((bar, per)); } }
+    for m in RAISE {
+        let mut v = under(level, have, m);
+        v.sort_by_key(|(r, i, _)| (*r, *i));
+        for (_, _, g) in v {
+            let Some(sm) = g.smith.as_ref() else { continue };
+            let Some(bar) = sm.bar else { continue };
+            if !out.iter().any(|(b, _)| *b == bar) { out.push((bar, sm.bars)); }
+        }
+    }
     out
 }
 
@@ -307,6 +334,42 @@ mod tests {
         assert_eq!(pick(68, &|b| if b == mith { 50 } else { 0 }, &only_mith_body).unwrap().key, "mithril_platebody");
         // everything at target: nothing (no iron for xp)
         assert!(pick(99, &|_| 999, &|_| 999).is_none());
+    }
+
+    /// slice 4: adamant pieces by level (med helm 73, scimitar 75; the armour waits for 77-88), from adamant bars only
+    #[test]
+    fn adamant_pieces_by_level() {
+        let addy = crate::fleet::ADAMANT_BAR;
+        let only_addy = |b: u16| if b == addy { 10 } else { 0 };
+        let none = |_: u16| 0u32;
+        assert!(pick(72, &only_addy, &none).is_none(), "no adamant piece under 73");
+        assert_eq!(pick(73, &only_addy, &none).unwrap().key, "adamant_med_helm");
+        assert_eq!(pick(75, &only_addy, &none).unwrap().key, "adamant_scimitar", "STOCK order at a tie");
+        let scims = |o: u16| if o == 1331 { 15 } else { 0 };
+        assert_eq!(pick(75, &only_addy, &scims).unwrap().key, "adamant_med_helm", "the scimitars half way: the helm is further below");
+        assert_eq!(pick(99, &only_addy, &|o| if [1331u16, 1145].contains(&o) { 999 } else { 0 }).unwrap().key, "adamant_full_helm");
+        assert_eq!(bar_level(addy), 73);
+        assert_eq!(bar_level(crate::fleet::IRON_BAR), 1, "no iron piece in the stock");
+        assert!(bars_wanted(75, &|o| if is_piece(o) && gear::get(o).unwrap().key.starts_with("adamant") { 0 } else { 999 })[0] == (addy, 2));
+    }
+
+    /// with nothing under target it can make, a Smith works toward double the targets (RAISE), and the courier's bar list carries
+    /// those bars after the base targets' (adamant first while it is short)
+    #[test]
+    fn raised_targets_when_all_are_met() {
+        let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
+        let at_target = |o: u16| STOCK.iter().find(|s| s.0 == o).map_or(0, |s| s.2);
+        // every target met: the furthest below double (all at half of it: STOCK order, the axe)
+        assert_eq!(pick(70, &|_| 50, &at_target).unwrap().key, "mithril_axe");
+        let steel_only = |b: u16| if b == steel { 50 } else { 0 };
+        assert_eq!(pick(70, &steel_only, &at_target).unwrap().key, "steel_scimitar");
+        // the adamant scimitar short but no adamant bar: the 75 smiths steel toward the raised targets meanwhile
+        let addy_short = |o: u16| if o == 1331 { 0 } else { at_target(o) };
+        assert_eq!(pick(75, &steel_only, &addy_short).unwrap().key, "steel_scimitar");
+        assert_eq!(bars_wanted(75, &addy_short), vec![(addy, 2), (mith, 1), (steel, 2)]);
+        // double met: nothing (no iron for xp)
+        assert!(pick(99, &|_| 999, &|o| 2 * at_target(o)).is_none());
+        assert!(bars_wanted(99, &|o| 2 * at_target(o)).is_empty());
     }
 
     #[test]
