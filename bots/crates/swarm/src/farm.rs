@@ -484,7 +484,8 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
             return vec![Action::WalkNear(crate::ids::FAL_WEST_BANK.0, crate::ids::FAL_WEST_BANK.1, 1),
                 Action::BankOps { booth: crate::ids::FAL_WEST_BOOTH, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }];
         }
-        return vec![Action::Route(pen.from_fal.into())];
+        // the named fal_west_bank_to_* routes stalled at the chicken pen's closed gate (3230,3302, 2026-11-24): webwalk opens doors
+        return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
     }
     // banked loot at a non-Falador bank: back to the pen in one trip (the routes start at Falador or the tower)
     if w.region() == Region::Surface && crate::fleet::BANKS.iter().any(|b| w.dist(b.1, b.2) <= 6) {
@@ -492,7 +493,8 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     }
     // (spawn_* only from the spawn itself: inside Lumbridge castle its first leg is behind walls; to_tower handles the castle)
     if w.dist(crate::army::SPAWN.0, crate::army::SPAWN.1) <= 12 && on_route(rt, pen.from_spawn, w, 25) { return vec![Action::Route(pen.from_spawn.into())]; }
-    for r in [pen.from_fal, pen.from_tower] { if on_route(rt, r, w, 25) { return vec![Action::Route(r.into())]; } }
+    if on_route(rt, pen.from_fal, w, 25) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]; }
+    if on_route(rt, pen.from_tower, w, 25) { return vec![Action::Route(pen.from_tower.into())]; }
     let mut v = crate::army::to_tower(w, rt);
     v.push(Action::Route(pen.from_tower.into()));
     v
