@@ -144,6 +144,17 @@ fn style_for(att: u8, str_: u8, def: u8, weapon: Option<u16>) -> u16 {
     match (str_ <= att, slash) { (true, false) => COM_STAB_AGGRESSIVE, (false, false) => COM_STAB_ACCURATE, (true, true) => COM_HACK_AGGRESSIVE, (false, true) => COM_HACK_ACCURATE }
 }
 
+/// Publish a fighter's levels from the World's own skills (base levels from xp). Called every frame from rcarmy, trip or not:
+/// `tick` is skipped during a trip, so a reload left every Steel stat-less and farm::refresh re-dealt them pens (2026-11-25).
+pub fn publish_levels(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
+    if w.stats.get(&ATTACK).is_none() { return; }
+    let lv = |s: u8| w.stats.get(&s).map(|x| base_level(x.0)).unwrap_or(1);
+    let xp = combat_xp(w);
+    let mut s = sh.lock().unwrap();
+    s.duel.stats.insert(name.to_string(), (lv(ATTACK), lv(STRENGTH), lv(DEFENCE), lv(HITPOINTS).max(10), xp));
+    s.duel.base.entry(name.to_string()).or_insert(xp);
+}
+
 /// Drive a fighter: publish its levels, then farm (farm.rs). Returns true while farm owns the bot.
 pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &mut DuelCtl) -> bool {
     // publish levels (base levels from xp: hitpoints drop during a fight)
