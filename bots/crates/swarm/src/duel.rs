@@ -118,7 +118,23 @@ fn wield(w: &World, out: &mut Out, c: &mut DuelCtl) -> Option<u16> {
 pub const DEF_LAG: u8 = 10;
 /// defensive style buttons (player_attackstyles.rs2: set_attackstyle(n) → the weapon's style table; stab swords
 /// accurate/aggressive/defensive = stab0..2, scimitars accurate/aggressive/controlled/defensive = hack0..3)
-const COM_STAB_DEFENSIVE: u16 = 2284;
+/// (stab2 is the stab table's second aggressive style, lunge: combat.dbrow weapon_stab_table is accurate, aggressive,
+/// aggressive, defensive, so defensive is stab3, 2283. 2284 trained Strength, not Defence)
+const COM_STAB_DEFENSIVE: u16 = 2283;
+/// unarmed (no weapon: combat_unarmed, weapon_unarmed_table accurate/aggressive/defensive = unarmed0..2; pack/interface.pack)
+const COM_PUNCH: u16 = 5860;
+const COM_KICK: u16 = 5862;
+const COM_BLOCK: u16 = 5861;
+/// the button for a combat-shift fighter's style (farm::shift_train), by what it wields: unarmed (`bare`), a scimitar, or a stab sword
+fn shift_style(t: crate::farm::Train, weapon: Option<u16>, bare: bool) -> u16 {
+    use crate::farm::Train::*;
+    let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
+    match (t, bare, slash) {
+        (Attack, true, _) => COM_PUNCH, (Strength, true, _) => COM_KICK, (Defence, true, _) => COM_BLOCK,
+        (Attack, _, true) => COM_HACK_ACCURATE, (Strength, _, true) => COM_HACK_AGGRESSIVE, (Defence, _, true) => COM_HACK_DEFENSIVE,
+        (Attack, _, false) => COM_STAB_ACCURATE, (Strength, _, false) => COM_STAB_AGGRESSIVE, (Defence, _, false) => COM_STAB_DEFENSIVE,
+    }
+}
 const COM_HACK_DEFENSIVE: u16 = 2430;
 /// train the lower of attack/strength (strength on ties: max hit is what speeds kills), and defence once it trails
 /// that by more than DEF_LAG
@@ -157,7 +173,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     }
     if xp != c.xp_seen.0 { c.xp_seen = (xp, Some(Instant::now())); }
     let weapon = wield(w, out, c);
-    let want = style_for(att, str_, def, weapon);
+    // a combat-shift fighter (a Fisher, farm.rs shifts) trains Attack 5, Defence 5, then the lowest; bare-handed on the unarmed tab
+    let bare = crate::gear::worn_index("righthand").is_none_or(|i| w.worn.slots.get(i).copied().flatten().is_none());
+    let want = if crate::farm::on_shift(name) { shift_style(crate::farm::shift_train(att, str_, def), weapon, bare) } else { style_for(att, str_, def, weapon) };
     if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
     let hp_now = w.stats.get(&HITPOINTS).map(|x| x.1).unwrap_or(hp);
     crate::farm::tick(name, w, out, c, hp_now, hp)

@@ -971,6 +971,10 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // the combat family farms (farm.rs; dueling and the guard pack were deleted 2026-11-21); "hide_runners" bank the hides
     let hr = v["hide_runners"].as_u64().unwrap_or(2) as usize;
     if swarm::farm::RUNNERS.swap(hr, std::sync::atomic::Ordering::Relaxed) != hr { s.event(format!("control: hide runners → {hr}")); }
+    // "combat_shifts": N → the first N Fishers each take a daily 2 h combat shift at the recruit pens (farm.rs; 0 / absent = off)
+    let cs = v["combat_shifts"].as_u64().unwrap_or(0) as usize;
+    if swarm::farm::SHIFT_PILOTS.swap(cs, std::sync::atomic::Ordering::Relaxed) != cs { s.event(format!("control: combat shift pilots → {cs}")); }
+    swarm::farm::shift_refresh(&s);
     swarm::farm::refresh(&s);
     // "steel_quests": N → up to N of the combat family do quests (quest/role.rs); 0 / absent = off
     let sq = v["steel_quests"].as_u64().unwrap_or(0) as usize;
