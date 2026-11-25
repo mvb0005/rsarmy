@@ -2759,7 +2759,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     // a Smith with finished wares at the anvils, a courier stationed there: hand them over (supply.rs handover desk)
     let ware_spec = crate::supply::ware_desk();
-    let handing = if m.job == Job::Smith && !on_stage { crate::supply::handover(name, w, sh).or_else(|| if m.anvil == Some(true) { crate::stock::handover(w, sh) } else { None }) } else { None };
+    // (stock notes first, on both sides of ware_in: the courier's load_for does the same. Book wares first here while the courier
+    // expected the notes left a window open 20 s to the watchdog, again and again: Zed Cooper / Wren Chandl, 2026-11-25)
+    let handing = if m.job == Job::Smith && !on_stage { (if m.anvil == Some(true) { crate::stock::handover(w, sh) } else { None }).or_else(|| crate::supply::handover(name, w, sh)) } else { None };
     if handing.is_some() && !exec.busy() { at_desk = true; }
     else if m.job == Job::Smith && !window_recent && crate::desk::in_line(sh, &ware_spec, name) { crate::desk::leave(sh, &ware_spec, name); }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
@@ -2929,7 +2931,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let bars = crate::supply::anvil_bar_desk();
             { let mut s = sh.lock().unwrap(); for k in ["ware_in", "bar_anvil"] { s.desks.entry(k).or_default().owner = Some(name.to_string()); } }
             // (a Smith's stock notes come in at ware_in too: stock.rs)
-            crate::desk::owner_tick(name, &[spec, &bars], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "ware_in" { crate::supply::ware_load(s, sp, p).or_else(|| crate::stock::ware_load(s, p)) } else { crate::supply::anvil_bar_load(s, sp, p) });
+            crate::desk::owner_tick(name, &[spec, &bars], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "ware_in" { crate::stock::ware_load(s, p).or_else(|| crate::supply::ware_load(s, sp, p)) } else { crate::supply::anvil_bar_load(s, sp, p) });
         }
         else { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::law_load); }
     }
