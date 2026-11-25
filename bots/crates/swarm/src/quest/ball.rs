@@ -43,7 +43,7 @@ const FOUNTAIN: u16 = 2864;
 const SHED_DOOR: u16 = 2863;
 
 /// food carried to enter the shed (= survive::need for stage 3)
-const SHED_FOOD: u32 = 14;
+pub const SHED_FOOD: u32 = 20;
 pub const AT_BOY: (u8, i32, i32) = (0, 2928, 3456);
 const AT_POT: (u8, i32, i32) = (0, 2900, 3474);
 /// outside the front door (the door is in the house's west wall at 2901,3473)
@@ -265,7 +265,7 @@ fn step(stage: usize, w: &World) -> Do {
             // the shed's four forms need the stage's food (survive::need), and no supply trip runs behind these doors: out
             // to the cows / range first (Kit and Ivo Steel fought it with 0-1 food and fled, 2026-11-23). Once in the shed
             // the fight goes on (the flee rule and the tick-eater handle it).
-            if !in_shed(w) && super::survive::food_count(w) < SHED_FOOD { if let Some(d) = escape(w) { return d; } }
+            if !in_shed(w) && super::survive::food_count(w) < SHED_FOOD && w.free_slots() > 1 { if let Some(d) = escape(w) { return d; } }
             if !in_property(w) { return enter_house(w); }
             if in_cellar(w) { return if past_gate(w) { through_gate(w) } else { cellar_up() }; }
             if in_house(w) {
@@ -402,16 +402,26 @@ mod tests {
         assert!(to_fountain(&w).is_none());
     }
 
-    fn fed(mut w: World) -> World { for i in 14..28 { w.inv.slots[i] = Some((2142, 1)); } w }
+    fn fed(mut w: World) -> World { for i in 8..28 { w.inv.slots[i] = Some((2142, 1)); } w }
 
     #[test]
     fn stage_three_needs_food_before_the_property() {
         let mut w = at(OUT_SHED.1, OUT_SHED.2, 0); // outside the shed door, the key in hand, no food
         w.inv.slots[0] = Some((SHEDKEY, 1));
         assert!(matches!(step(3, &w), Do::Travel { .. } | Do::OpLocLand { .. }), "no food: back out, not the shed: {:?}", step(3, &w));
-        for i in 1..15 { w.inv.slots[i] = Some((2142, 1)); }
-        assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, .. } | Do::Wait { .. } | Do::Travel { .. }), "14 food: on to the shed");
+        for i in 1..21 { w.inv.slots[i] = Some((2142, 1)); }
+        assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, .. } | Do::Wait { .. } | Do::Travel { .. }), "20 food: on to the shed");
         assert!(!matches!(step(3, &w), Do::OpLocLand { loc: BACK_DOOR, .. }));
+    }
+
+    #[test]
+    fn stage_three_full_pack_goes_on_with_what_fits() {
+        // Mae Steel (2026-11-24): the shed needs 20 meat; a pack with no spare slot can't carry more, so it must not
+        // walk back out for food it can't hold
+        let mut w = at(OUT_SHED.1, OUT_SHED.2, 0);
+        w.inv.slots[0] = Some((SHEDKEY, 1));
+        for i in 1..28 { w.inv.slots[i] = Some((if i < 9 { 2142 } else { 1511 }, 1)); }
+        assert!(matches!(step(3, &w), Do::UseOnLocAt { obj: SHEDKEY, .. } | Do::Wait { .. } | Do::Travel { .. }), "{:?}", step(3, &w));
     }
 
     #[test]
