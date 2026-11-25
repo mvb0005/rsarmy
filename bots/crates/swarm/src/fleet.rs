@@ -1074,7 +1074,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 if w.inv.slots.iter().flatten().any(|(o, _)| desk.burnt.contains(o)) { return vec![Action::Drop { keep: desk.cooked.iter().copied().chain([COINS]).collect() }]; }
                 let b = crate::pantry::booth(desk);
                 let cooked = desk.cooked.iter().any(|o| w.has(*o));
-                if let Some(o) = desk.raw_ids().iter().copied().find(|o| !cooked && w.bank_seen && w.bank.count(*o) > 0) {
+                // (its own bank's cooked fish too, from before the pantry or a spell as owner: withdrawn and handed in, so the food
+                // stock ends up in the one bank; the raw first, cooked next)
+                if let Some(o) = desk.raw_ids().iter().chain(&desk.cooked).copied().find(|o| !cooked && w.bank_seen && w.bank.count(*o) > 0) {
                     let Some(v) = go(rt, w, (b.1, b.2 - 2), &[], 2) else { return lost("the guild bank") };
                     if !v.is_empty() { return v; }
                     return vec![Action::BankOps { booth: b, ops: vec![BankOp::WithdrawN { obj: o, n: w.free_slots() as u32 }], timeout: 45 }];
@@ -2776,7 +2778,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let role = if o == name { near(3).then_some(None) }
                 else if m.job == Job::Fisher { (pantry_win || pantry_carrying(name, w, d)).then_some(Some(false)).filter(|_| near(12)) }
                 // (a Cook with cooked fish sells them in, `wts`; an empty one buys a raw load, `wtb`)
-                else if m.job == Job::Cook && !holds(d.raw_ids()) && !holds(&d.burnt) && (pantry_win || holds(&d.cooked) || !(w.bank_seen && d.raw_ids().iter().any(|o| w.bank.count(*o) > 0))) {
+                else if m.job == Job::Cook && !holds(d.raw_ids()) && !holds(&d.burnt) && (pantry_win || holds(&d.cooked) || !(w.bank_seen && d.raw_ids().iter().chain(&d.cooked).any(|o| w.bank.count(*o) > 0))) {
                     // (mid-window the fish are already out of the pack: the open ask's direction holds until the trade is over)
                     near(12).then_some(Some(!holds(&d.cooked) && !(pantry_win && crate::chatmarket::ask_dir(name) == Some(false))))
                 }
