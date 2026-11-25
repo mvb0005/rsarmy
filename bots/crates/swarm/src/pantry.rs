@@ -126,6 +126,8 @@ pub fn status_line(owner: &str, stock: &[(&str, u32)], prev: Option<u32>, fisher
     let total: u32 = stock.iter().map(|(_, n)| *n).sum();
     let d = prev.map(|p| total as i64 - p as i64);
     let verdict = match d {
+        // (Cooks waiting while it rises: the owner, not the Cooks, is the limit)
+        Some(d) if d > LOAD && cooks_waiting > 0 => "rising while Cooks wait: the owner is the limit",
         Some(d) if d > LOAD => "rising: the Cooks can't keep up, need more Cooks",
         Some(d) if d < -LOAD => "falling: the Cooks draw it down",
         _ if total == 0 && cooks_waiting > 0 => "empty: the Cooks wait on the Fishers",
@@ -206,12 +208,16 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
             if v.is_empty() || free < n { return None; }
             Some(v.into_iter().map(|(o, _)| (o, 0)).collect())
         } else {
-            let (k, n) = wants.get(p).copied().unwrap_or((0, 27));
-            let held = |o: u16| pack.iter().find(|(x, _)| *x == o).map_or(0, |(_, c)| *c);
-            let k = if held(k) > 0 { k } else { pack.iter().filter(|(_, c)| *c > 0).max_by_key(|(_, c)| *c).map(|(o, _)| *o)? };
+            // the asked kind first, then every other raw kind held, up to the Cook's room and its ask (any raw fish serves a Cook;
+            // one kind a trade gave loads of 9-12 from a mixed pack, each a 30-tile round trip for the Cook)
+            let (k, n) = wants.get(p).copied().unwrap_or((0, 28));
             let room = 28u32.saturating_sub(s.live.get(p).map_or(28, |l| l.inv.len() as u32));
-            let give = n.min(held(k)).min(room);
-            (give > 0).then(|| vec![(k, give)])
+            let mut left = n.min(room);
+            let mut kinds: Vec<(u16, u32)> = pack.iter().filter(|(_, c)| *c > 0).copied().collect();
+            kinds.sort_by_key(|(o, c)| (*o != k, std::cmp::Reverse(*c)));
+            let mut v: Load = vec![];
+            for (o, c) in kinds { if left == 0 { break; } let g = c.min(left); v.push((o, g)); left -= g; }
+            (!v.is_empty()).then_some(v)
         }
     };
     let busy_desk = { let s = sh.lock().unwrap(); [IN, OUT].iter().any(|d| s.desks.get(d).is_some_and(|d| d.current.is_some())) };
@@ -427,6 +433,7 @@ mod tests {
         assert!(l.starts_with("PANTRY Nia Thatch stock 150 raw (raw lobster 140, raw tuna 10, raw swordfish 0; +90 in 5 min)"), "{l}");
         assert!(l.contains("need more Cooks") && l.contains("cooked stock 900 (+50)"), "{l}");
         assert!(status_line("N", &[("raw lobster", 0)], Some(0), 0, 3, 9, (0, 0), (0, 0), 0, None, 5).contains("Cooks wait on the Fishers"));
+        assert!(status_line("N", &[("raw lobster", 140)], Some(60), 0, 3, 9, (0, 0), (0, 0), 0, None, 5).contains("the owner is the limit"));
         assert!(status_line("N", &[("raw lobster", 50)], Some(40), 0, 0, 9, (0, 0), (0, 0), 0, None, 5).ends_with("steady"));
     }
 
