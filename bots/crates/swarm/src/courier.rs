@@ -745,6 +745,11 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         { let mut s = sh.lock().unwrap(); s.fleet.bar_carry.remove(&m.name); }
         CARRY.lock().unwrap().remove(&m.name);
         if !at_station { note(m, w, &format!("{carried} noted bars to the anvil Smiths"), 0); return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]); }
+        // (another courier parked here holds the station: this one may take a stock or axe run, or none ever starts while some anvil
+        // Smith wants some bar: all three couriers stood here with bar notes, 0 runs in 20 min, 2026-11-25)
+        let others = { let s = sh.lock().unwrap(); let (sx, sz) = crate::supply::STATION;
+            crate::supply::couriers(&s).iter().filter(|c| **c != m.name).any(|c| s.live.get(c).and_then(|l| l.pos).is_some_and(|(x, z, l)| l == 0 && (x - sx).abs().max((z - sz).abs()) <= 6)) };
+        if others { if let Some(v) = stock_errand(m, w, rt, sh, at_station) { return Some(v); } }
         note(m, w, &format!("at the anvils with {carried} noted bars for the anvil Smiths"), 0);
         return Some(vec![]);
     }
