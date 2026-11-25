@@ -880,3 +880,27 @@ Orders are recomputed from the bars one Smith holds or banks (not what a recipe 
 than the recomputed order still fills it; "order filled" is logged only when the Steel owns the ware or better.
 Known gaps: the courier at Varrock never serves Steels west of White Wolf Mountain (`WEST_OF`); `fleet_dead_nodes` and
 `fleet_retool` tests fail on main independent of this change.
+
+## 2026-11-25: Slice 2: coal at the Mining Guild, a stock bank of steel and mithril pieces, mithril axes (doc 11)
+Small calls made in the user's approved direction (memory `decide-small-design-calls`):
+- **Coal:** `gen-fleet-sites.py` now accepts underground rocks (z ≥ 6400) that webwalk reaches from the Quartermaster
+  with risk ≤ 120. The site's `min` is the Mining level the way in needs, found by asking webwalk (the guild ladder: 60).
+  `coal_falador_underground` has 35 rocks and `mithril_falador_underground` has 5. The dwarven-mine side drops out
+  (scorpions, risk 135). Both bank at Falador west, the Quartermaster's bank, not at the nearest booth (Falador east,
+  `PINNED`): every load goes straight to qm_in. Hub iron Diggers may now be dealt east ore while their ore is in
+  surplus (`hub_surplus`). They earn the boat fares at Yanille first. `recovery::lost` leaves a Digger at an
+  underground site alone.
+- **Stock (`stock.rs`):** an anvil Smith with no book order smiths the stock's next piece: the one furthest below its
+  target, with mithril axes first. Targets: mithril axe 20 (topped up), steel scimitar, full helm, kiteshield,
+  platelegs and platebody 60 each, mithril scimitar 60, and mithril full helm, kiteshield, platelegs and platebody 40
+  each. Iron for xp is deleted. Pieces move bank to bank as notes. The Smith banks them, and with 10 banked hands them
+  to the stationed courier at ware_in. The courier banks them at Varrock west, and with 25 banked withdraws them at
+  Falador west and hands them in at qm_in. The QM banks them. The count is the QM's bank plus what's on the way (the
+  Smiths' and couriers' last-seen banks and packs).
+- **Axes across pods:** the Woodcutters and the Cutler run in swarm-wood, and desks don't cross pods. The courier drops
+  ≤ 10 mithril axes on the Cutler's tile. Others see a dropped obj 100 ticks after the drop, and it lies 300 ticks. The
+  Cutler takes what its Woodcutters lack, and the courier takes back what's left at 150 s. A drop the Cutler takes none
+  of rests the runs for an hour. The Cutler hands the axes out at its knife desk (`KNIFE_STOCK` 24 → 12, to make room).
+  The axe rides in the pack: woodcut.rs2 takes the best axe carried, and Attack 1 can't wield mithril.
+- Known: with `bots/data/webwalk/` present in a checkout, `events::reflee_when_still_hit` and
+  `fleet_fletch::tier_woodcutters_claim_their_own_trees` fail. Both pass without it, on main and on this branch.
