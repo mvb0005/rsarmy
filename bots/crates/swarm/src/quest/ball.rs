@@ -67,6 +67,17 @@ const WEAPONS: &[u16] = &[2402, 1333, 1331, 1329, 1325, 1323, 1321, 1277];
 /// Items this quest keeps through the bank rule. Not the weapons: the rule withdraws every banked keep item, and a Steel
 /// banks its spare scimitars (supply wields its best one)
 pub const KEEP: &[u16] = &[crate::ids::COINS, GLOVES, CHEESE, DOORKEY, MAGNET, SHEDKEY, BALL, DIARY];
+/// Body armour the shapeshifter fight needs (torso slot 4): steel, mithril, adamant, black or rune platebody. Every Steel that
+/// finished wore one of these (Ada, Cy, Sol, Tam); Mae Steel (iron platebody, unarmed) burned 18 of 20 food per round and
+/// fled at half hp for two hours, so food can't fix her (2026-11-24)
+const MIN_BODY: &[u16] = &[1119, 1121, 1123, 1125, 1127];
+/// What this Steel lacks to take the quest (quest::missing): None until its worn gear has arrived, or it wears the body armour.
+pub fn missing(w: &World) -> Option<String> {
+    if w.worn.slots.len() < 5 { return None; }
+    let body = w.worn.slots.get(4).copied().flatten().map(|s| s.0);
+    if body.is_some_and(|o| MIN_BODY.contains(&o)) { return None; }
+    Some("Witch's House needs a steel or better platebody worn (the shapeshifter outlasts lighter gear)".into())
+}
 fn unarmed(w: &World) -> bool { w.worn.slots.get(3).is_none_or(|s| s.is_none()) }
 
 use super::boxes::Area;
@@ -368,6 +379,17 @@ mod tests {
         assert!(in_cellar(&at(2907, 9877, 0)) && past_gate(&at(2898, 9873, 0)) && !past_gate(&at(2903, 9873, 0)));
         assert!(in_garden(&at(2901, 3464, 0)) && in_garden(&at(2910, 3470, 0)) && in_garden(&at(2933, 3463, 0)));
         assert!(in_shed(&at(2934, 3463, 0)) && !in_garden(&at(2934, 3463, 0)) && in_garden(&at(2933, 3463, 0)));
+    }
+
+    #[test]
+    fn iron_body_parks_the_quest_until_steel() {
+        let mut w = at(3220, 3218, 0);
+        assert!(missing(&w).is_none(), "worn gear not read yet");
+        w.worn.slots = vec![None; 14];
+        w.worn.slots[4] = Some((1115, 1));
+        assert!(missing(&w).is_some(), "iron platebody");
+        w.worn.slots[4] = Some((1119, 1));
+        assert!(missing(&w).is_none(), "steel platebody");
     }
 
     #[test]
