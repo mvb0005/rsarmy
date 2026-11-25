@@ -71,16 +71,19 @@ they then DM back)". Built into `chatmarket.rs` (`meet_tick`, `want_step`), feat
 - Logs: `PM <from> → <to>: …` on both sides, and `MEET <bank> …` at each step.
 
 ## The pantry (2026-11-25)
-User: "Should we have a desk for banking the food and doling it out to the chefs?" … "Can we make it use chat as well".
-This is the second public-chat desk, in `pantry.rs`. It runs on the same `chatmarket` pieces as the treasury: `asker_tick`
-(by desk and direction, with the pure `ask_step`) and `owner_listen` (the owner's half, shared with `coin_out`).
-- Items: `raw lobster`, `raw tuna`, `raw swordfish`, `lobster`, `tuna`, `swordfish`.
-- **Fisher → owner:** `wts raw lobster <n>`. The owner answers `<fisher> trade me`. ToOwner desk `pantry_in`; the owner banks.
-- **Cook → owner:** `wts lobster <n>` (its cooked fish in, on `pantry_in`), then `wtb raw lobster 27`. The owner answers
-  `<cook> trade me` on ToPartner desk `pantry_out`, or `<cook> no raw lobster`. `OnNo::Wait(60 s)`: a Cook told no waits
-  and asks again, and doesn't fall back to the queue.
-- `taken` (first speaker wins) only counts answers said at or after the ask's frame. An old `<name> trade me` still in
-  the 50-line buffer no longer blocks that bot's next ask.
+User: "Should we have a desk for banking the food and doling it out to the chefs?" … "Can we make it use chat as well" …
+"make it only deal in notes which are then unnoted by the chefs" … "the fisher banks the fish and only trades them over
+when there are enough". This is the second public-chat desk, in `pantry.rs`, on the same `chatmarket` pieces as the
+treasury: `asker_tick` (by desk and direction, with the pure `ask_step`) and `owner_listen` (the owner's half, shared with
+`coin_out`).
+- Items: `raw lobster`, `raw tuna`, `raw swordfish`, `lobster`, `tuna`, `swordfish`. Every trade moves the item's note
+  stack (cert = obj + 1).
+- **Fisher → owner:** `wts raw lobster <n>`, once its own bank held 200 and it withdrew them as notes. The owner answers
+  `<fisher> trade me` (ToOwner desk `pantry_in`).
+- **Cook → owner:** `wtb raw lobster 200`. The owner answers `<cook> trade me` (ToPartner desk `pantry_out`, at least 100
+  notes), or `<cook> no raw lobster`. `OnNo::Wait(60 s)`: the Cook waits and asks again, without the queue fallback.
+- **Cook → owner, cooked:** `wts lobster <n>` with its banked cooked fish as notes, once it has 200.
+- `taken` (first speaker wins) only counts answers said at or after the ask's frame.
+- Unnamed speakers: after a hot reload, a player who was already in view is heard as `pidN`. `owner_listen` maps the index
+  to the online roster bot that holds it.
 - The fallback is unchanged: no answer in ASK_WAIT, and the asker joins the desk queue.
-- Unnamed speakers: after a hot reload, a player who was already in view is heard as `pidN`, because no appearance block
-  named it. `owner_listen` maps the index to the online roster bot that holds it.
