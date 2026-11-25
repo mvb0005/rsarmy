@@ -102,6 +102,10 @@ read after Runelord), open 6t with a ferry waiting 0.51%, craft late 0.42%. Fixe
   again inside the maze. Runelord mazes ~0.1/h (13 in 134 h, the most of 131 bots; median bot 3), ~0.35% of ticks long-run.
 - **Ferries:** body target = 2 per 3 done miners, capped at 35 (`body_ferry_target`). One per 2 held 32 with 63 miners while miners
   mined ~2x the crafter's use (`ess_flow`); talismans were never the gate (13 in one ferry's bank).
+- **After (19:56-20:30, 34 min, 35 ferries):** 720 trades/h, 3.97% idle (was 8.5%), xph_60m 147k, tick 210 ms mean / 356 p95
+  at 484 players. close 3t: 0 (was 0.83%); timing slips 0.88% + queue dry 0.62%; the rest (2.5%) was two loops where a ferry
+  had just had a genie/old man event in the altar and every trade with it closed "we closed it" every ~4 s until benched (also
+  seen ~1/h on 11-24/25). rcarmy now logs `event plan closes the trade: …` for the one unlogged close: read it next.
 ## Failure catalog (all hit live on 2026-11-14; read before touching the code)
 | Symptom | Cause | Fix in code |
 |---|---|---|
