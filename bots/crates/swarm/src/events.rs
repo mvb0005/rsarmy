@@ -26,8 +26,8 @@ pub const GAS_LOCS: std::ops::RangeInclusive<u16> = 2119..=2138;
 /// skill-event guardians that attack their target, scaled to its combat level (content: macro events/configs/antimacro.npc;
 /// level-1 versions: 20-25 hp, attack/strength 9 — they kill a level-3 bot). Only the target can fight them
 /// ("It's not after you.", player_combat.rs2), so the counter is to walk off: they leash at maxrange 5 and despawn.
-/// 391-396 river troll (fishing), 419-424 zombie, 438-443 tree spirit (woodcutting); golems (mining) above.
-pub const NPC_GUARDIANS: [u16; 18] = [391, 392, 393, 394, 395, 396, 419, 420, 421, 422, 423, 424, 438, 439, 440, 441, 442, 443];
+/// 391-396 river troll (fishing), 419-424 zombie, 425-430 shade (prayer: Sol Steel died to 428 burying bones, 2026-11-25), 438-443 tree spirit (woodcutting); golems (mining) above.
+pub const NPC_GUARDIANS: [u16; 24] = [391, 392, 393, 394, 395, 396, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 438, 439, 440, 441, 442, 443];
 /// every random-event npc (their owner is tracked fleet-wide: army::events_observe)
 pub fn is_event_npc(t: u16) -> bool { [NPC_OLD_MAN, NPC_GENIE, NPC_DWARF, NPC_SWARM, NPC_MIME].contains(&t) || NPC_TRIFFIDS.contains(&t) || NPC_GOLEMS.contains(&t) || NPC_GUARDIANS.contains(&t) }
 pub const IF_MIME_EMOTES: u16 = 6543;
