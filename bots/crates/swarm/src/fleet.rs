@@ -139,8 +139,6 @@ pub const COOK_ANCHOVY_KEEP: u32 = 6;
 /// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// bot → when it first stood at the cooks' food desk short of food
-/// Fishers whose wait at a banking desk (the guild) ran out: they bank the raw catch at the desk's booth instead of dropping it
-static RAW_BANK: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
 static FOOD_AT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static FOOD_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
@@ -787,6 +785,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_carry": f.bar_carry.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
+        "pantry": sites().sites.iter().find(|x| crate::pantry::is_pantry(x)).map(|d| crate::pantry::status(s, d)),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
@@ -1055,6 +1054,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
                 return earn_fare(w, rt).unwrap_or_default();
             }
+            // the pantry's owner (the guild; pantry.rs) stands at the booth and never cooks: think runs it there
+            let pantry = crate::pantry::is_pantry(desk);
+            if pantry && crate::pantry::owner(&sh.lock().unwrap(), desk).as_deref() == Some(m.name.as_str()) {
+                let Some(v) = go(rt, w, crate::pantry::stand(desk), &[], 1) else { return lost("the pantry") };
+                return v;
+            }
             if let Some(raw) = desk.raw_ids().iter().copied().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
@@ -1075,6 +1080,19 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     if !v.is_empty() { return v; }
                     return vec![Action::BankOps { booth: (b[0] as u16, b[1], b[2]), ops: desk.cooked.iter().map(|o| BankOp::DepositAll(*o)).collect(), timeout: 60 }];
                 }
+            }
+            // a pantry Cook (pantry.rs): its own banked raw fish first (a former owner's stock), else to the booth, where think asks
+            // the owner for a load
+            if pantry {
+                let b = crate::pantry::booth(desk);
+                if let Some(o) = desk.raw_ids().iter().copied().find(|o| w.bank_seen && w.bank.count(*o) > 0) {
+                    let Some(v) = go(rt, w, (b.1, b.2 - 2), &[], 2) else { return lost("the guild bank") };
+                    if !v.is_empty() { return v; }
+                    return vec![Action::BankOps { booth: b, ops: vec![BankOp::WithdrawN { obj: o, n: w.free_slots() as u32 }], timeout: 45 }];
+                }
+                let st = crate::pantry::stand(desk);
+                let Some(v) = go(rt, w, st, &[], 3) else { return lost("the pantry") };
+                return v;
             }
             // idle: on the range's approach tile (the line starts beside it)
             let idle = desk.cook_idle.map(|t| (t[0], t[1])).unwrap_or((x, z));
@@ -1150,20 +1168,16 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             // a full fisher takes its raw catch to the fish desk (a cook with a short line), else drops it
             let desk = { let s = sh.lock().unwrap(); desk_site_of(&s, &m.name) };
-            // a banking desk (the guild) that kept us waiting: the raw catch goes into the desk's booth (bank-to-bank; the Cooks or a later task cook it)
+            // the pantry (the guild; pantry.rs): a full catch goes to the owner at the booth, where think asks it in chat and trades
             if m.job == Job::Fisher {
-                if let Some(d) = desk.filter(|d| d.banks_fish() && !d.raw.is_empty()) {
-                    let has = d.raw_ids().iter().any(|o| w.has(*o));
-                    if !has { RAW_BANK.lock().unwrap().remove(&m.name); }
-                    else if RAW_BANK.lock().unwrap().contains(&m.name) {
-                        let b = d.bank.unwrap_or_default();
-                        let Some(v) = go(rt, w, (b[1], b[2] - 2), &[], 2) else { return lost("the guild bank") };
-                        if !v.is_empty() { return v; }
-                        return vec![Action::BankOps { booth: (b[0] as u16, b[1], b[2]), ops: d.raw_ids().iter().map(|o| BankOp::DepositAll(*o)).collect(), timeout: 60 }];
+                if let Some(d) = desk.filter(|d| crate::pantry::is_pantry(d)) {
+                    if pantry_carrying(&m.name, w, d) {
+                        let Some(v) = go(rt, w, crate::pantry::stand(d), &[], 3) else { return lost("the pantry") };
+                        return v;
                     }
                 }
             }
-            if m.job == Job::Fisher && w.free_slots() == 0 && desk.is_some_and(|d| d.raw_ids().iter().any(|o| w.has(*o))) {
+            if m.job == Job::Fisher && w.free_slots() == 0 && desk.is_some_and(|d| !crate::pantry::is_pantry(d) && d.raw_ids().iter().any(|o| w.has(*o))) {
                 let desk = desk.unwrap();
                 let to = { let s = sh.lock().unwrap(); if s.fleet.fish_line.iter().any(|n| n == &m.name) || serving(&s, &m.name).is_some() { wait_tile(desk) } else { cook_for(&s, desk) } };
                 if to.is_none() && desk.raw.is_empty() { sh.lock().unwrap().fleet.loads_turned_away += 1; } // line full: dropped below
@@ -2388,7 +2402,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
 fn cook_site() -> Option<&'static Site> { sites().sites.iter().find(|x| x.kind == "fish" && !x.cook.is_empty() && x.raw.is_empty()) }
 /// the desk a member works (a fishing site with a range): its site's own, or the site's `desk`; the Rimmington desk for a
 /// member with neither. Cooks and Fishers of one desk trade only among themselves (fish_tiers: the Fishing Guild has its own)
-fn desk_site_of(s: &Shared, name: &str) -> Option<&'static Site> {
+pub(crate) fn desk_site_of(s: &Shared, name: &str) -> Option<&'static Site> {
     let site = s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| sites().site(n));
     site.and_then(|x| x.desk.as_deref()).and_then(|n| sites().site(n)).or(site).filter(|x| x.kind == "fish" && !x.cook.is_empty()).or_else(cook_site)
 }
@@ -2425,6 +2439,10 @@ fn line_len(s: &Shared, site: &Site) -> usize { s.fleet.fish_line.iter().filter(
 fn line_open(s: &Shared, site: &Site) -> bool { let n = ready_cooks(s, site).len(); n > 0 && line_len(s, site) < n * COOK_LINE }
 /// where a full fisher should take its catch: the room's waiting tile, if the line has room
 fn cook_for(s: &Shared, site: &Site) -> Option<(i32, i32)> { if line_open(s, site) { wait_tile(site) } else { None } }
+/// a pantry Fisher with its catch (pantry.rs): a full pack of raw fish, or a smaller one it already offered in chat
+fn pantry_carrying(name: &str, w: &World, site: &Site) -> bool {
+    site.raw_ids().iter().any(|o| w.has(*o)) && (w.free_slots() == 0 || crate::chatmarket::asking(name))
+}
 /// the cook serving this fisher right now
 fn serving(s: &Shared, name: &str) -> Option<String> { s.fleet.cook_desks.iter().find(|(_, d)| d.current.as_deref() == Some(name)).map(|(c, _)| c.clone()) }
 fn raw_count(inv: &[(u16, u32)], raw: &[u16]) -> u32 { inv.iter().filter(|(o, _)| raw.contains(o)).map(|(_, n)| *n).sum() }
@@ -2580,6 +2598,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 sh.lock().unwrap().fleet.cook_desks.entry(name.into()).or_default().req = Some((who.to_string(), Instant::now()));
                 let owner = cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name);
                 if owner { crate::desk::heard_request(sh, &[&cook_food_desk()], who, w.frames); }
+                // the pantry's owner (pantry.rs) answers on its two desks
+                let pantry = { let s = sh.lock().unwrap(); desk_site_of(&s, name).filter(|d| crate::pantry::is_pantry(d) && crate::pantry::owner(&s, d).as_deref() == Some(name)) };
+                if let Some(d) = pantry { crate::desk::heard_request(sh, &[&crate::pantry::in_desk(d), &crate::pantry::out_desk(d)], who, w.frames); }
             }
             if msg.contains("Accepted trade") { let mut s = sh.lock().unwrap(); let d = s.fleet.cook_desks.entry(name.into()).or_default(); if d.current.is_some() { d.done_at = Some(Instant::now()); } }
         }
@@ -2652,7 +2673,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
       // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s
-      let orphan = match m.job {
+      // (a pantry trade is desk.rs's, with its own timeouts: never an orphan)
+      let pantry_bot = { let s = sh.lock().unwrap(); desk_site_of(&s, name).is_some_and(crate::pantry::is_pantry) };
+      let orphan = !pantry_bot && match m.job {
         // only a fisher holding raw fish is at the fish desk; empty-handed it is paid at the treasury (coin_out), not orphaned (2026-11-21)
         Job::Fisher => { let s = sh.lock().unwrap(); serving(&s, name).is_none()
             // a full fisher paid at the treasury (coin_out/coin_in) still holds raw fish: that window is the desk's, not an orphan (Ike Fisher, 2026-11-21)
@@ -2725,12 +2748,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock().unwrap(); desk_site_of(&s, name) } else { None };
     let fish_desk = match (m.job, my_desk) {
-        (Job::Cook, Some(d)) => { let held = d.held_ids(); w.inv.slots.iter().flatten().all(|(o, _)| held.contains(o) || *o == COINS) && in_room(d, w.pos())
-            // a banking desk's cook with cooked or burnt fish in the pack goes to the booth first (plan): standing here full, it took no loads
-            // (all 7 guild Cooks held 27 lobsters at the desk, every Fisher timed out, 2026-11-25)
-            && !(d.banks_fish() && w.inv.slots.iter().flatten().any(|(o, _)| d.cooked.contains(o) || d.burnt.contains(o))) }
+        // (the guild's Cooks and Fishers trade at the pantry instead: pantry.rs, below)
+        (_, Some(d)) if crate::pantry::is_pantry(d) => false,
+        (Job::Cook, Some(d)) => { let held = d.held_ids(); w.inv.slots.iter().flatten().all(|(o, _)| held.contains(o) || *o == COINS) && in_room(d, w.pos()) }
         // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
-        (Job::Fisher, Some(d)) => in_trade(w) || (!RAW_BANK.lock().unwrap().contains(name) && w.free_slots() == 0 && d.raw_ids().iter().any(|o| w.has(*o)) && {
+        (Job::Fisher, Some(d)) => in_trade(w) || (w.free_slots() == 0 && d.raw_ids().iter().any(|o| w.has(*o)) && {
             let s = sh.lock().unwrap();
             s.fleet.fish_line.iter().any(|n| n == name) || serving(&s, name).is_some()
                 || ((in_room(d, w.pos()) || wait_tile(d).is_some_and(|(x, z)| w.dist(x, z) <= 4)) && line_open(&s, d)) }),
@@ -2744,16 +2766,38 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 let mut s = sh.lock().unwrap();
                 s.fleet.fish_line.retain(|n| n != name);
                 for d in s.fleet.cook_desks.values_mut() { if d.current.as_deref() == Some(name) { d.current = None; } }
-                let bank_it = my_desk.is_some_and(|d| d.banks_fish() && !d.raw.is_empty());
-                if my_desk.is_none_or(|d| d.raw.is_empty()) { s.fleet.fish_dropped += raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>(), &my_raw) as u64; }
-                s.event(format!("{name}: fish desk wait over {} s; {} the catch", COOK_WAIT.as_secs(), if bank_it { "banking" } else { "dropping" }));
+                s.fleet.fish_dropped += raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>(), &my_raw) as u64;
+                s.event(format!("{name}: fish desk wait over {} s; dropping the catch", COOK_WAIT.as_secs()));
                 drop(s);
-                if bank_it { RAW_BANK.lock().unwrap().insert(name.to_string()); exec.set(vec![]); } else { exec.set(vec![Action::Drop { keep: KEEP.to_vec() }]); }
+                exec.set(vec![Action::Drop { keep: KEEP.to_vec() }]);
                 ss.desk_since = None;
             }
         } else if !fish_desk { ss.desk_since = None; }
     }
     at_desk |= fish_desk && !exec.busy();
+    // the pantry at the Fishing Guild (pantry.rs): its owner at the booth; a Fisher with its catch or an empty Cook near it
+    let pantry_win = in_trade(w) || ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
+    let pantry_site = my_desk.filter(|d| crate::pantry::is_pantry(d));
+    let pantry_owner = pantry_site.and_then(|d| crate::pantry::owner(&sh.lock().unwrap(), d));
+    let pantry_role: Option<(&'static Site, String, Option<bool>)> = match (pantry_site, pantry_owner) {
+        (Some(d), Some(o)) => {
+            let st = crate::pantry::stand(d);
+            let near = |r: i32| w.region() == Region::Surface && w.pos().is_some_and(|p| p.2 == 0) && w.dist(st.0, st.1) <= r;
+            let holds = |ids: &[u16]| w.inv.slots.iter().flatten().any(|(o, _)| ids.contains(o));
+            let role = if o == name { near(3).then_some(None) }
+                else if m.job == Job::Fisher { (pantry_win || pantry_carrying(name, w, d)).then_some(Some(false)).filter(|_| near(12)) }
+                else if m.job == Job::Cook { (pantry_win || (!holds(d.raw_ids()) && !holds(&d.held_ids()) && !(w.bank_seen && d.raw_ids().iter().any(|o| w.bank.count(*o) > 0)))).then_some(Some(true)).filter(|_| near(12)) }
+                else { None };
+            role.map(|r| (d, o, r))
+        }
+        _ => None,
+    };
+    if let Some(d) = pantry_site {
+        if m.job == Job::Cook { crate::pantry::note_cook(name, d, w); }
+        // the load traded, or the bot left the pantry: its ask is over
+        if pantry_role.is_none() && !pantry_win { crate::pantry::done(name, d, sh); }
+    }
+    if pantry_role.is_some() && !exec.busy() { at_desk = true; }
     // the coin desks (swarm::desk): the Treasurer at its spot; a thief with a batch; a worker collecting what it registered
     let (cin, cout) = (coin_in_desk(), coin_out_desk());
     let at_treasury = w.dist(cin.at.0, cin.at.1) <= cin.radius && w.region() == Region::Surface;
@@ -3054,6 +3098,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let qm = sh.lock().unwrap().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
         if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![], w, out, sh, &mut ss.dctl); }
     }
+    else if let (Some((d, _, None)), true) = (&pantry_role, at_desk) { crate::pantry::owner_tick(name, d, w, out, exec, sh, &mut ss.dctl); }
+    else if let (Some((d, owner, Some(buy))), true) = (&pantry_role, at_desk) { crate::pantry::partner_tick(name, d, owner, *buy, w, out, sh, &mut ss.dctl); }
     else if food_serving { crate::desk::owner_tick(name, &[&food], w, out, sh, &mut ss.dctl, &cook_food_load); }
     else if food_role && at_desk {
         let owner = cook_food_owner(&sh.lock().unwrap());
@@ -3940,9 +3986,10 @@ mod fish_tier_tests {
         assert_eq!(desk_site_of(&s, "D Fish").unwrap().name, "fish_rimmington");
         assert_eq!(cooks_at(&s, "fish_guild"), 1);
         assert_eq!(cook_food_owner(&s).as_deref(), Some("B Cook"), "a guild cook never owns the shrimp food desk");
-        // lines are counted per desk
-        s.fleet.fish_line = ["C Fish", "D Fish"].iter().map(|n| n.to_string()).collect();
-        assert_eq!((line_len(&s, sites().site("fish_guild").unwrap()), line_len(&s, cook_site().unwrap())), (1, 1));
+        // the line is Rimmington's (the guild trades at its pantry: pantry.rs)
+        s.fleet.fish_line = ["D Fish"].iter().map(|n| n.to_string()).collect();
+        assert_eq!(line_len(&s, cook_site().unwrap()), 1);
+        assert!(crate::pantry::is_pantry(sites().site("fish_guild").unwrap()));
     }
 
     /// the tier is dealt only to a bot holding its tool, at its level, with the boat fares; the Rimmington crew stays

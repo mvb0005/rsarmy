@@ -19,6 +19,7 @@ pub mod gear;
 pub mod ids;
 pub mod metrics;
 pub mod mule;
+pub mod pantry;
 pub mod nav;
 pub mod quest;
 pub mod line;

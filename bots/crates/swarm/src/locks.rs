@@ -58,6 +58,7 @@ fn probe(sh: &Arc<Mutex<Shared>>) -> Vec<(&'static str, bool)> {
     crate::nav::lock_probe(&mut v);
     crate::courier::lock_probe(&mut v);
     crate::fleet::lock_probe(&mut v);
+    crate::pantry::lock_probe(&mut v);
     v
 }
 
