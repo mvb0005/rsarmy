@@ -139,6 +139,8 @@ pub const COOK_ANCHOVY_KEEP: u32 = 6;
 /// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// bot → when it first stood at the cooks' food desk short of food
+/// Fishers whose wait at a banking desk (the guild) ran out: they bank the raw catch at the desk's booth instead of dropping it
+static RAW_BANK: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
 static FOOD_AT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static FOOD_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
@@ -1148,6 +1150,19 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             // a full fisher takes its raw catch to the fish desk (a cook with a short line), else drops it
             let desk = { let s = sh.lock().unwrap(); desk_site_of(&s, &m.name) };
+            // a banking desk (the guild) that kept us waiting: the raw catch goes into the desk's booth (bank-to-bank; the Cooks or a later task cook it)
+            if m.job == Job::Fisher {
+                if let Some(d) = desk.filter(|d| d.banks_fish() && !d.raw.is_empty()) {
+                    let has = d.raw_ids().iter().any(|o| w.has(*o));
+                    if !has { RAW_BANK.lock().unwrap().remove(&m.name); }
+                    else if RAW_BANK.lock().unwrap().contains(&m.name) {
+                        let b = d.bank.unwrap_or_default();
+                        let Some(v) = go(rt, w, (b[1], b[2] - 2), &[], 2) else { return lost("the guild bank") };
+                        if !v.is_empty() { return v; }
+                        return vec![Action::BankOps { booth: (b[0] as u16, b[1], b[2]), ops: d.raw_ids().iter().map(|o| BankOp::DepositAll(*o)).collect(), timeout: 60 }];
+                    }
+                }
+            }
             if m.job == Job::Fisher && w.free_slots() == 0 && desk.is_some_and(|d| d.raw_ids().iter().any(|o| w.has(*o))) {
                 let desk = desk.unwrap();
                 let to = { let s = sh.lock().unwrap(); if s.fleet.fish_line.iter().any(|n| n == &m.name) || serving(&s, &m.name).is_some() { wait_tile(desk) } else { cook_for(&s, desk) } };
@@ -2700,9 +2715,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock().unwrap(); desk_site_of(&s, name) } else { None };
     let fish_desk = match (m.job, my_desk) {
-        (Job::Cook, Some(d)) => { let held = d.held_ids(); w.inv.slots.iter().flatten().all(|(o, _)| held.contains(o) || *o == COINS) && in_room(d, w.pos()) }
+        (Job::Cook, Some(d)) => { let held = d.held_ids(); w.inv.slots.iter().flatten().all(|(o, _)| held.contains(o) || *o == COINS) && in_room(d, w.pos())
+            // a banking desk's cook with cooked or burnt fish in the pack goes to the booth first (plan): standing here full, it took no loads
+            // (all 7 guild Cooks held 27 lobsters at the desk, every Fisher timed out, 2026-11-25)
+            && !(d.banks_fish() && w.inv.slots.iter().flatten().any(|(o, _)| d.cooked.contains(o) || d.burnt.contains(o))) }
         // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
-        (Job::Fisher, Some(d)) => in_trade(w) || (w.free_slots() == 0 && d.raw_ids().iter().any(|o| w.has(*o)) && {
+        (Job::Fisher, Some(d)) => in_trade(w) || (!RAW_BANK.lock().unwrap().contains(name) && w.free_slots() == 0 && d.raw_ids().iter().any(|o| w.has(*o)) && {
             let s = sh.lock().unwrap();
             s.fleet.fish_line.iter().any(|n| n == name) || serving(&s, name).is_some()
                 || ((in_room(d, w.pos()) || wait_tile(d).is_some_and(|(x, z)| w.dist(x, z) <= 4)) && line_open(&s, d)) }),
@@ -2716,9 +2734,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 let mut s = sh.lock().unwrap();
                 s.fleet.fish_line.retain(|n| n != name);
                 for d in s.fleet.cook_desks.values_mut() { if d.current.as_deref() == Some(name) { d.current = None; } }
+                let bank_it = my_desk.is_some_and(|d| d.banks_fish() && !d.raw.is_empty());
                 if my_desk.is_none_or(|d| d.raw.is_empty()) { s.fleet.fish_dropped += raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>(), &my_raw) as u64; }
-                s.event(format!("{name}: fish desk wait over {} s; dropping the catch", COOK_WAIT.as_secs()));
-                drop(s); exec.set(vec![Action::Drop { keep: KEEP.to_vec() }]); ss.desk_since = None;
+                s.event(format!("{name}: fish desk wait over {} s; {} the catch", COOK_WAIT.as_secs(), if bank_it { "banking" } else { "dropping" }));
+                drop(s);
+                if bank_it { RAW_BANK.lock().unwrap().insert(name.to_string()); exec.set(vec![]); } else { exec.set(vec![Action::Drop { keep: KEEP.to_vec() }]); }
+                ss.desk_since = None;
             }
         } else if !fish_desk { ss.desk_since = None; }
     }
