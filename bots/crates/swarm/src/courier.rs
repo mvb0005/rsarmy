@@ -695,6 +695,9 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if let Some(v) = surplus_food_plan(m, w, rt) { return Some(v); }
     // wares no open order wants any more (dead weight: they kept `held` above 0, so no bar run ever started, and cost the Smiths their room)
     if let Some(v) = dead_wares_plan(m, w, rt, &dead) { return Some(v); }
+    // the Smiths' stock notes into the Varrock west bank at once (stock.rs; they rode with a batch of book wares and took the room the
+    // Smiths' hand-overs need: Mira Tanner at room 0, every Smith "handover blocked", 2026-11-25)
+    if at_station && crate::stock::has_certs(w) && !crate::stock::on_run(&m.name) { if let Some(v) = stock_errand(m, w, rt, sh, at_station) { return Some(v); } }
     let waited = {
         let mut g = WARE_GAIN.lock().unwrap();
         let e = g.entry(m.name.clone()).or_insert((Instant::now(), held));

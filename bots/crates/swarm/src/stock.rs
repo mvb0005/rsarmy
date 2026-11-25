@@ -165,6 +165,7 @@ pub fn courier_plan(m: &Member, w: &World, at_station: bool, bank: &dyn Fn(Vec<B
     let qm = crate::fleet::sites().qm();
     let held = has_certs(w);
     let running = on_run(&m.name);
+    // (notes held at the anvils go in before any axe run: stock_errand asks axe_plan first)
     if !running { RUN.lock().unwrap().remove(&m.name); }
     // 1. the origin bank: notes from the Smiths go in at Varrock west (deposit un-notes them)
     if held && !running && at_station {
@@ -212,6 +213,7 @@ fn cutler_resting() -> bool { CUTLER_FULL.lock().unwrap().is_some_and(|t| t.elap
 /// The courier's axe run: at the anvils with mithril axes banked (and no other courier on one), take AXE_DROP out, walk up to the
 /// knife spot, drop them, wait RECLAIM, take back what's left. None: no run.
 pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool, bank: &dyn Fn(Vec<BankOp>) -> Option<Vec<Action>>, note: &dyn Fn(&str)) -> Option<Vec<Action>> {
+    if has_certs(w) && !axe_run(&m.name) { return None; } // (the notes are banked first: courier_plan)
     let (lvl, x, z) = crate::fleet::KNIFE_SPOT;
     let held = w.inv.count(MITHRIL_AXE);
     let at_spot = w.pos().is_some_and(|p| p.2 == lvl && w.dist(x, z) == 0);
