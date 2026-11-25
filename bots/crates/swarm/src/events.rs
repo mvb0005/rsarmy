@@ -115,6 +115,9 @@ pub struct EventCtl {
     /// set by the caller each think: a gather / non-combat job (flee_attackers) that isn't a Thief (a death is its heal):
     /// poisoned within reach of death, it stops working and cures, eats or rests it out (survive::poison_peril)
     pub poison_care: bool,
+    /// set by the caller each think: a Miner, whose Aubury teleport (op4) is the escape from his mugger (npc 175), not a 20-tile walk
+    pub mugger_teleport: bool,
+    mugger_tp_since: Option<Instant>,
     /// the last cure/eat sent, and the rest started for a poison with its timeout in seconds (one each, not one per think)
     poison_ate: Option<Instant>,
     poison_rest: Option<(Instant, u64)>,
@@ -344,9 +347,25 @@ impl EventCtl {
             w.npcs.list.iter().filter(|n| Some(n.face) == mine && w.dist(n.x, n.z) <= attack_reach(n.ntype) + 2 && !self.engaged_with(n.nid)).min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.x, n.z, n.ntype))
         });
         let hostile = hostile.or(attacker);
+        // the teleport is the flee (66 Miners fled the mugger 20 tiles from Aubury's door and walked back, 2026-11-25): a Miner hit by the mugger
+        // within reach of Aubury, hp >= 4, the mugger not between us and him, keeps the plan's teleport op (or its walk to the bank); a hit
+        // still coming 12 s on (the op failed) falls back to the walk flee
+        let mut tp_skip = false;
+        if let (true, Some((ax, az, NPC_MUGGER)), Some((x, z, 0))) = (self.mugger_teleport, attacker, w.pos()) {
+            let aub = w.npcs.list.iter().find(|n| n.ntype == crate::ids::NPC_AUBURY).map(|n| (n.x as i32, n.z as i32)).unwrap_or((3253, 3402));
+            let d = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+            let (me, mug) = ((x as i32, z as i32), (ax as i32, az as i32));
+            let between = d(mug, aub) < d(me, aub) && d(mug, me) < d(me, aub);
+            if d(me, aub) <= 8 && w.level(3) >= 4 && !between && w.region() == Region::Surface
+                && self.mugger_tp_since.is_none_or(|t| t.elapsed() < Duration::from_secs(12)) {
+                if self.mugger_tp_since.is_none() { self.mugger_tp_since = Some(Instant::now()); self.log.push(format!("mugger hit at {x},{z} (hp {}): the Aubury teleport is the flee", w.level(3))); }
+                tp_skip = true;
+            }
+        } else if !w.hurt_recently(20) { self.mugger_tp_since = None; }
+        let hostile = if tp_skip { None } else { hostile };
         // instrument (Digger deaths at mine_exam_centre 2026-11-22: hp 10 to 0 in under a minute, no flee, no npc seen): every hp
         // drop of a gatherer that did not trigger a flee, with each npc within 4 tiles (type, dist, face vs our slot) and the poison
-        if hostile.is_none() && self.flee_attackers && w.hurt_recently(2) && self.hurt_logged.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+        if hostile.is_none() && !tp_skip && self.flee_attackers && w.hurt_recently(2) && self.hurt_logged.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
             self.hurt_logged = Some(Instant::now());
             let near: Vec<String> = w.npcs.list.iter().filter(|n| w.dist(n.x, n.z) <= 4).take(6).map(|n| format!("{}#{}@{} face {:x}", n.ntype, n.nid, w.dist(n.x, n.z), n.face)).collect();
             self.log.push(format!("hurt, no flee: hp {:?} at {:?} slot {:?} poison {} npcs [{}]", w.stats.get(&3), w.pos(), mine, w.poison_sev(), near.join(", ")));
@@ -886,6 +905,17 @@ mod tests {
         let mut w = far(); w.npcs.list[0].x = 3103; w.npcs.list[0].ntype = NPC_MUGGER; w.me.pos = Some((3253, 3401, 0)); w.npcs.list[0].x = 3256; w.npcs.list[0].z = 3401;
         w.stats.insert(3, (1154, 9));
         assert!(flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "a mugger hit at hp 9 flees");
+        // a Miner at Aubury's door: the teleport is the flee at hp 8, the walk (20 tiles) at hp 3
+        let mut ev = EventCtl { flee_attackers: true, mugger_teleport: true, ..Default::default() };
+        w.stats.insert(3, (1154, 8));
+        assert!(!flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "miner, mugger hit, hp 8: teleport, no flee");
+        let mut ev = EventCtl { flee_attackers: true, mugger_teleport: true, ..Default::default() };
+        w.stats.insert(3, (1154, 3));
+        assert!(flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "miner, hp 3: flee");
+        let mut ev = EventCtl { flee_attackers: true, mugger_teleport: true, ..Default::default() };
+        ev.mugger_tp_since = Some(Instant::now() - Duration::from_secs(13));
+        w.stats.insert(3, (1154, 8));
+        assert!(flees(&ev.interrupt("Max Miller", &mut w, false, true, &none, &[])), "the teleport didn't take in 12 s: flee");
         let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
         thief.note_target(Some(40));
