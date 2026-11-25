@@ -282,6 +282,22 @@ pub fn is_keeper(o: u16) -> bool {
 /// cure and no food. Deaths are fine when recoverable, so no trek for food (user, 2026-11-25): when the bank snapshot holds food,
 /// the way to a bank and a few of it (the next poison_cure eats); otherwise everything but the tools is deposited (a bank within 3
 /// tiles) or dropped, so the death rule keeps the tools. Plan and its log line; None: not that case, or nothing left to shed.
+/// Ticks until the poison has taken all the hp (regen ignored: 1 hp per 100 ticks): the hits come every POISON_HIT_TICKS, each
+/// `poison_hit(%poison)` with %poison falling by one per hit; u64::MAX when it never kills.
+pub fn poison_ticks_to_death(w: &World) -> u64 {
+    let (hp, mut sev) = (w.level(3) as u32, w.poison_sev());
+    let (mut taken, mut hits) = (0, 0u64);
+    while sev > 0 {
+        taken += crate::world::poison_hit(sev); hits += 1; sev -= 1;
+        if taken >= hp { return hits * crate::world::POISON_HIT_TICKS; }
+    }
+    u64::MAX
+}
+
+/// Ticks to walk `d` tiles to a bank and withdraw: a tile a tick walking (running is faster), 1.5 x for detours and doors, plus the
+/// booth's few ticks and the eat; by walk speed alone, no route render.
+pub fn bank_trip_ticks(d: i32) -> u64 { d.max(0) as u64 * 3 / 2 + 10 }
+
 pub fn poison_lethal_plan(w: &World) -> Option<(Vec<crate::exec::Action>, String)> {
     use crate::exec::{Action, BankOp};
     let (hp, left) = (w.level(3) as u32, w.poison_left());
@@ -290,7 +306,9 @@ pub fn poison_lethal_plan(w: &World) -> Option<(Vec<crate::exec::Action>, String
     let (x, z, l) = w.pos()?;
     let b = crate::fleet::BANKS.iter().copied().min_by_key(|(_, bx, bz)| (bx - x).abs().max((bz - z).abs()));
     let surface = l == 0 && z < 6400;
-    if let (Some(b), true, Some((food, _))) = (b, surface, FOOD.iter().find(|(o, _)| w.bank_seen && w.bank.count(*o) > 0)) {
+    // a bank trip only when the bank is reached before the poison kills (the death rule keeps tools anyway: shed at once otherwise)
+    let reach = b.is_some_and(|b| bank_trip_ticks(w.dist(b.1, b.2)) < poison_ticks_to_death(w));
+    if let (Some(b), true, true, Some((food, _))) = (b, surface, reach, FOOD.iter().find(|(o, _)| w.bank_seen && w.bank.count(*o) > 0)) {
         let mut v = vec![];
         if w.dist(b.1, b.2) > 3 { v.push(Action::Travel(crate::webwalk::render::Goal::near(0, b.1, b.2, 3))); }
         v.push(Action::BankOps { booth: b, ops: vec![BankOp::WithdrawN { obj: *food, n: 3 }], timeout: 40 });
@@ -679,6 +697,13 @@ mod tests {
         w.bank_seen = true; w.bank.slots = vec![Some((315, 5))];
         let (p, _) = poison_lethal_plan(&w).unwrap();
         assert!(matches!(p.last(), Some(Action::BankOps { ops, .. }) if matches!(ops[..], [BankOp::WithdrawN { obj: 315, n: 3 }])), "bank food known: fetch it");
+        // hp 10, ~15 due: dead after 5 hits = 150 ticks; a bank 200 tiles away (310 ticks) is out of reach: shed at once
+        assert_eq!(poison_ticks_to_death(&w), 150);
+        w.me.pos = Some((3095, 3690, 0));
+        let (p, msg) = poison_lethal_plan(&w).unwrap();
+        assert!(matches!(&p[..], [Action::Drop { .. }]), "bank unreachable in time: drop {p:?}");
+        assert!(msg.starts_with("lethal poison"), "{msg}");
+        w.me.pos = Some((3095, 3490, 0));
         w.inv.slots[3] = Some((315, 1));
         assert!(poison_lethal_plan(&w).is_none(), "food held: eat");
         w.inv.slots[3] = None;
