@@ -109,8 +109,8 @@ pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 fn qm_trades() -> Vec<u16> { sites().trades.iter().map(|t| t.cert).collect() }
 /// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
 /// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
-pub const KEEP: [u16; 28] = [AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
-    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315];
+pub const KEEP: [u16; 29] = [AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
+    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315, crate::farm::ANCHOVIES];
 
 /// Food a gatherer carries against poison (survive::poison_cure eats it; d89c4ee): a triffid's poison deals 15 over
 /// 180 s and a 10-hp gatherer regenerates ~3 of it, so two shrimps (3 each) carry it through (world.rs
@@ -127,6 +127,9 @@ const FOOD_NONE_FOR: Duration = Duration::from_secs(1200);
 const FOOD_WAIT: Duration = Duration::from_secs(150);
 /// the cook that owns the food desk keeps this many cooked shrimps (its pack also takes the fishers' raw catch) and drops the rest
 pub const COOK_FOOD_KEEP: u32 = 20;
+/// of which at most this many are cooked anchovies, for the combat shifts (farm.rs: a shift fighter takes them first; the
+/// others take shrimps first, then anchovies, so the giants' 18 still come out of the same 20)
+pub const COOK_ANCHOVY_KEEP: u32 = 6;
 /// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// bot → when it first stood at the cooks' food desk short of food
@@ -173,7 +176,11 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     crate::courier::to_cook_food(name, w, rt)
 }
 /// the food a job carries: gatherers GATHER_FOOD against poison, couriers a quest's worth
-fn food_want(job: Job) -> u32 { match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_SHRIMPS, _ => 0 } }
+/// (a Fisher on a combat shift: the shift's food, farm::SHIFT_FOOD)
+fn food_want(job: Job, name: &str) -> u32 {
+    if job == Job::Fisher && crate::farm::on_shift(name) { return crate::farm::SHIFT_FOOD; }
+    match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_SHRIMPS, _ => 0 }
+}
 /// a cook mid-trade with a fisher at the legacy fish desk (the food desk waits for it)
 fn in_trade_legacy(sh: &Arc<Mutex<Shared>>, name: &str) -> bool { sh.lock().unwrap().fleet.cook_desks.get(name).is_some_and(|d| d.current.is_some()) }
 /// food trips under way (status)
@@ -966,6 +973,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             v
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
+            // a pilot's daily combat shift (farm.rs): food, kit, the pen; after it, the kit and leftovers to the bank
+            if m.job == Job::Fisher { if let Some(v) = crate::farm::shift_plan(&m.name, w, rt) { return v; } }
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
             if under_level(m, w, site, sh) { return vec![]; }
@@ -1894,16 +1903,22 @@ pub fn cook_food_desk() -> crate::desk::DeskSpec {
 /// the cook that owns the food desk: the first in name order (the others drop their cooked fish)
 pub fn cook_food_owner(s: &Shared) -> Option<String> { s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired).map(|m| m.name.clone()).min() }
 /// shrimps the owner cook holds (its live inventory)
+/// anchovies the owner cook holds (it keeps COOK_ANCHOVY_KEEP for the combat shifts)
+fn cook_food_anchovies(s: &Shared) -> u32 { cook_food_owner(s).and_then(|o| s.live.get(&o).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::farm::ANCHOVIES).map(|(_, n)| *n).sum())).unwrap_or(0) }
 fn cook_food_stock(s: &Shared) -> u32 { cook_food_owner(s).and_then(|o| s.live.get(&o).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::courier::SHRIMPS).map(|(_, n)| *n).sum())).unwrap_or(0) }
 /// what the owner cook gives a gatherer or courier short of food: shrimps up to its want (and its pack's room)
 fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     let job = s.roster.iter().find(|m| m.name == partner)?.job;
     let l = s.live.get(partner)?;
-    let need = food_want(job).saturating_sub(food_held(&l.inv));
+    let need = food_want(job, partner).saturating_sub(food_held(&l.inv));
     let room = 28u32.saturating_sub(l.inv.len() as u32);
-    let stock = cook_food_stock(s);
-    let n = need.min(room).min(stock);
-    (n > 0).then(|| vec![(crate::courier::SHRIMPS, n)])
+    // a combat-shift fighter takes the owner's anchovies first (the shifts' training food), everyone else shrimps first
+    let want = need.min(room);
+    let order = if job == Job::Fisher && crate::farm::on_shift(partner) { [(crate::farm::ANCHOVIES, cook_food_anchovies(s)), (crate::courier::SHRIMPS, cook_food_stock(s))] }
+        else { [(crate::courier::SHRIMPS, cook_food_stock(s)), (crate::farm::ANCHOVIES, cook_food_anchovies(s))] };
+    let mut left = want;
+    let load: crate::desk::Load = order.into_iter().map(|(o, have)| { let k = have.min(left); left -= k; (o, k) }).filter(|(_, k)| *k > 0).collect();
+    (!load.is_empty()).then_some(load)
 }
 /// The bars one pack of ore makes is capped by the pack: a smelter takes at most this many packs' worth of notes at once
 const SMELT_PACKS: u32 = 10;
@@ -2400,7 +2415,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
-        ev.flee_attackers = m.job.flees_attackers() && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
+        // (a Fisher on a combat shift in its pen fights back: farm.rs shifts)
+        ev.flee_attackers = m.job.flees_attackers() && !(m.job == Job::Fisher && crate::farm::shift_fighting(name, w)) && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
         ev.poison_care = ev.flee_attackers && m.job != Job::Thief;
         ev.note_target(exec.npc_target());
         if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) {
@@ -2424,6 +2440,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     w.messages.clear(); // the plant answers re-queued above were for interrupt alone
     for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
     if m.job == Job::Cook { cook_book(name, w, sh); }
+    // a pilot's combat shift starts or ends (farm.rs): a start drops the running gather step so the shift plan takes over
+    if m.job == Job::Fisher && crate::farm::shift_note(name, w, sh).1 && !in_trade(w) { exec.set(vec![]); }
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let fish_desk = match m.job {
@@ -2558,8 +2576,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the owner cook serves it between fish trades
     let food = cook_food_desk();
     let food_owner = m.job == Job::Cook && cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name);
-    let food_role = food_want(m.job) > 0 && crate::courier::food_errand(name) && (!fish_desk || crate::desk::current(sh, &food).as_deref() == Some(name)) && w.region() == Region::Surface && w.dist(food.at.0, food.at.1) <= food.radius
-        && (in_trade(w) || (food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) < food_want(m.job) && w.free_slots() > 0))
+    let food_role = food_want(m.job, name) > 0 && crate::courier::food_errand(name) && (!fish_desk || crate::desk::current(sh, &food).as_deref() == Some(name)) && w.region() == Region::Surface && w.dist(food.at.0, food.at.1) <= food.radius
+        && (in_trade(w) || (food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) < food_want(m.job, name) && w.free_slots() > 0))
         && FOOD_SKIP.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t);
     if food_role {
         let since = *FOOD_AT.lock().unwrap().entry(name.to_string()).or_insert_with(Instant::now);
@@ -2573,7 +2591,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         } else if !at_desk && !exec.busy() { at_desk = true; }
     } else {
         FOOD_AT.lock().unwrap().remove(name);
-        if !in_trade(w) && food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) >= food_want(m.job) { crate::courier::food_errand_end(name); }
+        if !in_trade(w) && food_held(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>()) >= food_want(m.job, name) { crate::courier::food_errand_end(name); }
         if !in_trade(w) && crate::desk::in_line(sh, &food, name) { crate::desk::leave(sh, &food, name); }
     }
     let food_serving = food_owner && at_desk && !in_trade_legacy(sh, name) && (crate::desk::current(sh, &food).is_some() || crate::desk::has_work(sh, &food));
@@ -2615,6 +2633,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if !p.is_empty() { exec.set(p); }
         else { hold_safe(name, &m, w, exec, sh); }
     } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { hold_safe(name, &m, w, exec, sh); }
+    // a Fisher on a combat shift in its pen: fight (farm::shift_tick runs duel::tick, which runs farm::tick)
+    if m.job == Job::Fisher && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
@@ -2678,8 +2698,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // (the food desk's owner keeps COOK_FOOD_KEEP shrimps for the gatherers, and drops the rest)
         let keep_shrimps = if cook_food_owner(&sh.lock().unwrap()).as_deref() == Some(name) { COOK_FOOD_KEEP } else { 0 };
         let held_shrimps = (w.inv.count(crate::courier::SHRIMPS) as usize).saturating_sub(ss.food_drops.len());
+        let keep_anch = if keep_shrimps > 0 { COOK_ANCHOVY_KEEP } else { 0 };
+        let held_anch = (w.inv.count(crate::farm::ANCHOVIES) as usize).saturating_sub(ss.food_drops.len());
+        // (the anchovies kept come out of the shrimps' share: the pack keeps room for the fishers' raw catch)
+        let keep_shrimps = keep_shrimps.saturating_sub(held_anch.min(keep_anch as usize) as u32);
         let slot = w.inv.slots.iter().enumerate().find_map(|(i, x)| match x {
-            Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) && (*o != crate::courier::SHRIMPS || held_shrimps > keep_shrimps as usize) => Some((i, *o)),
+            Some((o, _)) if COOKED_FISH.contains(o) && !ss.food_drops.iter().any(|(j, _)| *j == i) && (*o != crate::courier::SHRIMPS || held_shrimps > keep_shrimps as usize)
+                && (*o != crate::farm::ANCHOVIES || held_anch > keep_anch as usize) => Some((i, *o)),
             _ => None });
         if let Some((i, o)) = slot { out.drop_slot(o, i); ss.food_drops.push((i, Instant::now())); }
     }
@@ -3068,6 +3093,18 @@ mod fletch_tests {
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, COOK_FOOD_KEEP)]);
         assert_eq!(cook_food_load(&s, &food, "Ada Steel"), Some(vec![(crate::courier::SHRIMPS, crate::farm::GIANT_SHRIMPS)]));
         assert!(COOK_FOOD_KEEP >= crate::farm::GIANT_SHRIMPS);
+        // a Fisher on a combat shift (farm.rs) wants SHIFT_FOOD, anchovies first, then shrimps; off shift, GATHER_FOOD shrimps
+        s.roster.push(mem("Ike Fisher-cf", Job::Fisher));
+        live(&mut s, "Ike Fisher-cf", &[(NET, 1)]);
+        live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12), (crate::farm::ANCHOVIES, 1), (crate::farm::ANCHOVIES, 1), (crate::farm::ANCHOVIES, 1)]);
+        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), Some(vec![(crate::courier::SHRIMPS, GATHER_FOOD)]));
+        crate::farm::test_on_shift("Ike Fisher-cf", true);
+        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), Some(vec![(crate::farm::ANCHOVIES, 3), (crate::courier::SHRIMPS, crate::farm::SHIFT_FOOD - 3)]));
+        crate::farm::test_on_shift("Ike Fisher-cf", false);
+        // off shift: shrimps first, then anchovies (they heal the same)
+        live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 1), (crate::farm::ANCHOVIES, 1), (crate::farm::ANCHOVIES, 1)]);
+        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), Some(vec![(crate::courier::SHRIMPS, 1), (crate::farm::ANCHOVIES, 1)]));
+        assert!(KEEP.contains(&crate::farm::ANCHOVIES), "a fisher's full-pack drop keeps its anchovies");
     }
 
     /// the wood pod deals only woodcutting sites, the fleet pod everything else, one process all of them

@@ -243,7 +243,7 @@ fn wields_quest_weapon(quest: Option<&str>, w: &World) -> bool {
 fn level(w: &World, stat: u8) -> u8 { w.stats.get(&stat).map(|x| crate::duel::base_level(x.0)).unwrap_or(1) }
 /// the fighter's levels for gear.json's wear requirements (stat ids: attack 0, defence 1, strength 2, ranged 4, magic 6).
 /// Quests are left empty: every gated piece (rune body: Dragon Slayer) also needs a source we don't have yet.
-fn stats_of(w: &World) -> Stats { Stats { attack: level(w, 0), defence: level(w, 1), strength: level(w, 2), ranged: level(w, 4), magic: level(w, 6), quests: vec![] } }
+pub(crate) fn stats_of(w: &World) -> Stats { Stats { attack: level(w, 0), defence: level(w, 1), strength: level(w, 2), ranged: level(w, 4), magic: level(w, 6), quests: vec![] } }
 /// the best score among the pieces of `slot` we carry, wear or bank (None: nothing; -1 bank not seen is read as nothing).
 /// A weapon the fight code doesn't use (Silverlight, a wolfbane dagger from the quests: all 20 Steels bank both, score 85+) is
 /// not "owned": counting it kept every weapon order at None while 14 Steels wielded nothing (2026-11-25).
@@ -289,7 +289,7 @@ pub(crate) fn interruptible(exec: &Exec) -> bool { !exec.busy() || ["travel", "w
 /// quest rules (a quest's own weapon stays); another slot is replaced outside a quest (a quest in progress gets only its
 /// empty slots filled: it wears its own gasmask, gown and helm, and undoing that is the loop "Wear planned 13 times").
 /// Returns the (obj, inventory slot) to wear.
-fn equip_pick(w: &World, stats: &Stats, on_quest: bool, quest_weapon: bool) -> Option<(u16, usize)> {
+pub(crate) fn equip_pick(w: &World, stats: &Stats, on_quest: bool, quest_weapon: bool) -> Option<(u16, usize)> {
     for slot in gear::COMBAT_SLOTS {
         if slot == "righthand" && quest_weapon { continue; }
         let worn = worn_at(w, slot);
