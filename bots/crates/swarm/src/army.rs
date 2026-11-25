@@ -681,8 +681,29 @@ pub fn mountain_fragile(w: &World) -> bool {
         && !crate::quest::role::on_karamja(w) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340
 }
 
+/// Bots whose walk the mountain guard refused (name -> when): until `GATE_FOR` passes, or they are no longer west-side and fragile or
+/// have the fares, their next think is the shared fare_gate instead of the job planner (Pyrite, Tourmaline, Kai Glazer, Ivo Dolomite:
+/// four different planners emitted the same walk, 2026-11-24).
+static MOUNTAIN_GATED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+const GATE_FOR: Duration = Duration::from_secs(300);
+/// The guard refused `label`'s walk for `name`: gate it. Returns the log line (the planner/exec label that tried).
+pub fn mountain_refused(name: &str, label: &str) -> String {
+    let mut g = MOUNTAIN_GATED.lock().unwrap();
+    g.retain(|e| e.0 != name);
+    g.push((name.to_string(), Instant::now()));
+    format!("mountain guard refused '{label}'; gated to the fare gate for {} min", GATE_FOR.as_secs() / 60)
+}
+/// The fare gate's plan while `name` is mountain-gated (and clears the gate once it no longer applies), else None.
+pub fn mountain_gated(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    let mut g = MOUNTAIN_GATED.lock().unwrap();
+    let i = g.iter().position(|e| e.0 == name)?;
+    if g[i].1.elapsed() > GATE_FOR || !mountain_fragile(w) || w.inv.count(crate::ids::COINS) >= 2 * crate::fleet::BOAT_FARE + 10 { g.remove(i); return None; }
+    drop(g);
+    Some(fare_gate(w, rt))
+}
+
 /// A fragile bot west of the mountain without both boat fares: earn them first (the fleet's earn_fare), else hold and call for help.
-fn fare_gate(w: &World, rt: &Routes) -> Vec<Action> {
+pub(crate) fn fare_gate(w: &World, rt: &Routes) -> Vec<Action> {
     crate::fleet::try_sites().and_then(|_| crate::fleet::earn_fare(w, rt)).unwrap_or_else(|| hold("west of White Wolf Mountain without the boat fares"))
 }
 
@@ -722,6 +743,7 @@ fn up_ladder() -> Vec<Action> {
 /// Quest + work planning for any member. Returns an empty plan when the role's own loop (trade/craft) should run.
 pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     let region = w.region();
+    if let Some(v) = mountain_gated(&m.name, w, rt) { return v; }
     if m.stage == stage::TUTORIAL || region == Region::TutorialIsland {
         return vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 }];
     }
@@ -2147,6 +2169,26 @@ mod plant_turn_tests {
         }
         w.me.pos = Some((3000, 3200, 0));
         assert!(!mountain_fragile(&w));
+    }
+
+    /// the guard's refusal is no failure (FailKind::Mountain, no relog count) and the next plan is the fare gate, whatever the job planner wanted
+    #[test]
+    fn mountain_refusal_gates_the_next_plan() {
+        let f = crate::exec::Fail::new("walk to 2846,3453 crosses White Wolf Mountain and the bot is fragile at Some((2813, 3434, 0)); refused".into(), None);
+        assert_eq!(f.kind, crate::exec::FailKind::Mountain);
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (1154, 10)); }
+        w.me.pos = Some((2813, 3434, 0));
+        let rt: Routes = HashMap::new();
+        assert!(mountain_gated("Ivo Test", &w, &rt).is_none());
+        let l = mountain_refused("Ivo Test", "walk");
+        assert!(l.contains("walk"));
+        let v = mountain_gated("Ivo Test", &w, &rt).expect("gated");
+        assert!(!v.iter().any(|a| matches!(a, Action::Travel(_) | Action::Route(_))), "{v:?}");
+        w.inv.slots[0] = Some((COINS, 500));
+        assert!(mountain_gated("Ivo Test", &w, &rt).is_none(), "fares in hand clear the gate");
+        assert!(mountain_gated("Ivo Test", &w, &rt).is_none());
     }
 
     #[test]

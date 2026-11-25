@@ -551,6 +551,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Status::Failed(why) if questing && swarm::quest::role::chop_quiet(name, &why) => {}
                     // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
                     Status::Failed(why) if why.kind == swarm::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
+                    // the mountain guard's refusal: no fail count, no relog; the next think is the fare gate (army::mountain_gated)
+                    Status::Failed(why) if why.kind == swarm::exec::FailKind::Mountain => {
+                        let l = army::mountain_refused(name, &why.action.as_ref().map_or("?".to_string(), |a| a.label()));
+                        backoff_until = Instant::now() + Duration::from_secs(2);
+                        sh.lock().unwrap().event(format!("{name}: {l} ({why})"));
+                    }
                     Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }

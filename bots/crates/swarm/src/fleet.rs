@@ -2611,8 +2611,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let trade_recent = ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     if !on_stage && !exec.busy() && Instant::now() >= ss.backoff && !trade_recent && !at_desk {
         let routes = exec.routes.clone();
-        let p = plan(&m, w, &routes, &mut ss.rot, sh);
-        let p = gate_mountain(w, &routes, p);
+        let p = match crate::army::mountain_gated(name, w, &routes) { Some(v) => v, None => { let p = plan(&m, w, &routes, &mut ss.rot, sh); gate_mountain(w, &routes, p) } };
         if !p.is_empty() { exec.set(p); }
         else { hold_safe(name, &m, w, exec, sh); }
     } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { hold_safe(name, &m, w, exec, sh); }
@@ -2620,6 +2619,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
         Status::Failed(why) if why.kind == crate::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
+        Status::Failed(why) if why.kind == crate::exec::FailKind::Mountain => {
+            let l = crate::army::mountain_refused(name, &why.action.as_ref().map_or("?".to_string(), |a| a.label()));
+            ss.backoff = Instant::now() + Duration::from_secs(1);
+            sh.lock().unwrap().event(format!("{name}: {l} ({why})"));
+        }
         Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
         Status::Failed(why) => {
             ss.rot.fails += 1;

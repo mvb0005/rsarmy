@@ -210,10 +210,10 @@ pub enum Status { Idle, Running, Done, Failed(Fail) }
 #[derive(Debug, Clone)]
 pub struct Fail { pub why: String, pub kind: FailKind, pub action: Option<Action> }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailKind { /** past its own timeout */ Timeout, /** past the wrapper's deadline */ Wedged, /** the open bank has none of the item: not a failure, the planner re-plans from the bank snapshot (World::bank_lacks) */ BankLacks, Other }
+pub enum FailKind { /** past its own timeout */ Timeout, /** past the wrapper's deadline */ Wedged, /** the open bank has none of the item: not a failure, the planner re-plans from the bank snapshot (World::bank_lacks) */ BankLacks, /** the mountain guard refused a walk: no failure, the bot is gated to army::fare_gate (army::gate_mountain) */ Mountain, Other }
 impl Fail {
     pub fn new(why: String, action: Option<Action>) -> Self {
-        let kind = if why.starts_with("wedged") { FailKind::Wedged } else if why.starts_with("bank lacks") { FailKind::BankLacks } else if why.contains("timed out") { FailKind::Timeout } else { FailKind::Other };
+        let kind = if why.starts_with("wedged") { FailKind::Wedged } else if why.starts_with("bank lacks") { FailKind::BankLacks } else if why.contains("crosses White Wolf Mountain") { FailKind::Mountain } else if why.contains("timed out") { FailKind::Timeout } else { FailKind::Other };
         Fail { why, kind, action }
     }
     /// the resource loc of a failed loc op (op_loc / op_loc_once / use_on_loc)
