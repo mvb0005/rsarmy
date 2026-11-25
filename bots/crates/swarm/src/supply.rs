@@ -1016,7 +1016,7 @@ mod tests {
 
     use super::*;
     /// the book is a module static: tests that touch it run one at a time
-    static SERIAL: Mutex<()> = Mutex::new(());
+    pub(super) static SERIAL: Mutex<()> = Mutex::new(());
     #[test]
     fn lock_probe_sees_a_held_book() {
         // (other tests hold the book in parallel, fleet.rs's without SERIAL: seen free at least once in a second, not on the first look)
@@ -1381,6 +1381,7 @@ mod tool_tests {
     #[test]
     fn a_woodcutter_orders_the_steel_axe_bobs_shop_stocks() {
         // a name no other test uses: fleet.rs and stock.rs drive "Wes Hewer" through tool_buy into the shared BOOK.tools, which flipped this one's order
+        let _t = super::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner()); // the book-resetting tests (and their log drain) must not interleave
         let w = gatherer(crate::fleet::STAT_WOODCUTTING, 60, 0, &[key("bronze_axe")], &[]);
         let b = tool_buy("Axe Orderer", Job::Woodcutter, &w).unwrap();
         // mithril and better need a Smith (no shop sells them): the shop tier is steel
