@@ -1220,6 +1220,14 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
         // good while its partner stayed current: no ferry took notes, the Edgeville courier kept its 2.6k, and the
         // Varrock courier never set off (it held 117k notes, Runelord at 5k xp/h for an hour, 2026-11-20). Off the bank
         // and out of a trade: give the desk up, partner and all
+        // holding notes between trades (a courier's 270-note chunk just landed and the courier was re-picked at once, so
+        // `current` was never none): the owner never plans, so it never banked them, `at_bank` stayed false and no
+        // desk tick answered the partner's requests; 8-10 ferries stood idle for 8+ min (2026-11-25). Give the desk up.
+        if s.bank_owner.as_deref() == Some(name) && w.has(ESSENCE_NOTE) && !in_trade(w) && !tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+            let partner = s.bank_q.current.take();
+            s.bank_owner = None;
+            s.event(format!("{name}: holding {} notes with the miners' desk (partner {partner:?}); releasing it to bank them", w.inv.count(ESSENCE_NOTE)));
+        }
         let off_bank = w.region() != Region::Surface || w.dist(bank.0, bank.1) > 6;
         if s.bank_owner.as_deref() == Some(name) && off_bank && !in_trade(w) && !tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
             let partner = s.bank_q.current.take();
