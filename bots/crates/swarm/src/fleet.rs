@@ -2667,7 +2667,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock().unwrap(); desk_site_of(&s, name) } else { None };
     let fish_desk = match (m.job, my_desk) {
-        (Job::Cook, Some(d)) => { let held = d.held_ids(); w.inv.slots.iter().flatten().all(|(o, _)| held.contains(o)) && in_room(d, w.pos()) }
+        (Job::Cook, Some(d)) => { let held = d.held_ids(); w.inv.slots.iter().flatten().all(|(o, _)| held.contains(o) || *o == COINS) && in_room(d, w.pos()) }
         // already in a line, or a cook here with a short one (else plan() drops the catch: no line of 8, 2026-11-17)
         (Job::Fisher, Some(d)) => in_trade(w) || (w.free_slots() == 0 && d.raw_ids().iter().any(|o| w.has(*o)) && {
             let s = sh.lock().unwrap();
