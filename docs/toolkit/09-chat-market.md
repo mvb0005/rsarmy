@@ -82,3 +82,5 @@ This is the second public-chat desk, in `pantry.rs`. It runs on the same `chatma
 - `taken` (first speaker wins) only counts answers said at or after the ask's frame. An old `<name> trade me` still in
   the 50-line buffer no longer blocks that bot's next ask.
 - The fallback is unchanged: no answer in ASK_WAIT, and the asker joins the desk queue.
+- Unnamed speakers: after a hot reload, a player who was already in view is heard as `pidN`, because no appearance block
+  named it. `owner_listen` maps the index to the online roster bot that holds it.
