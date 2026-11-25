@@ -117,6 +117,11 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             // 2026-11-23); if the whole site is in reach, work it anyway
             let calm: Vec<Key> = locs.iter().filter(|l| crate::nav::spawns_near((l.1, l.2), 2) == 0).copied().collect();
             if !calm.is_empty() { locs = calm; }
+            // a fragile bot never picks a tree the exec's mountain guard would refuse (Kai Glazer relogged in a loop at 2873,3495)
+            if let (true, Some(p)) = (crate::routes::guarded(w), w.pos()) {
+                locs.retain(|l| !crate::routes::loc_blocked((p.0, p.1), (l.1, l.2)));
+                if locs.is_empty() { return vec![]; }
+            }
             let home_loc = home.map(|h| (all[h.rank % all.len()], h.count));
             let dead = st.dead_home();
             st.home = home_loc.map(|(k, _)| k).filter(|k| dead != Some(*k) && locs.contains(k));
@@ -254,6 +259,19 @@ mod tests {
         let bad = on_danger("Ada", (3201, 3100), &[A, B, C], &mut st, &mut c);
         assert!(bad.contains(&A) && bad.contains(&B) && !bad.contains(&C), "{bad:?}");
         assert!(matches!(step(&g, "Ada", &w, &mut st, &mut c).first(), Some(Action::Travel(_))), "C is out of sight: walk there, not back to A");
+    }
+
+    /// a fragile bot east of the mountain box never picks the tree whose approach is in it (Kai Glazer, 2873,3495 -> 2870,3520)
+    #[test]
+    fn fragile_bot_skips_trees_the_mountain_guard_refuses() {
+        const IN: Key = (1315, 2871, 3521);
+        const OK: Key = (1315, 2880, 3490);
+        let (mut st, mut c) = (State::default(), Claims::default());
+        let g = trees(&[IN, OK]);
+        let w = bot((2873, 3495), 10);
+        assert_eq!(op_at(&step(&g, "Kai", &w, &mut st, &mut c)), Some(OK));
+        let g = trees(&[IN]);
+        assert!(step(&g, "Kai", &w, &mut st, &mut c).is_empty(), "no legal tree: hold, don't click into the box");
     }
 
     /// every loc marked unreachable: work them all rather than plan nothing

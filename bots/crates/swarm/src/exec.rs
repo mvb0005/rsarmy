@@ -453,7 +453,7 @@ impl Exec {
         let sent0 = out.buf.len();
         // the lowest-level mountain guard (Tigereye, Ren Onyx, Rex Hematite, Jasper died on White Wolf Mountain, 2026-11-23/24):
         // whoever planned the walk (a Route's first leg from afar, WalkNear, a Travel leg), a fragile bot's click into the box isn't sent
-        out.guard = w.pos().filter(|p| p.2 == 0 && (2700..3000).contains(&p.0) && (3340..3620).contains(&p.1) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340).map(|p| (p.0, p.1));
+        out.guard = w.pos().filter(|_| crate::routes::guarded(w)).map(|p| (p.0, p.1));
         out.refused = None;
         let r = self.tick_inner(w, out);
         out.guard = None;

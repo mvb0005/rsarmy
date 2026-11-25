@@ -19,6 +19,20 @@ pub fn segment_enters_mountain(from: (i32, i32), to: (i32, i32)) -> bool {
     (0..=n).any(|i| in_mountain(from.0 + (to.0 - from.0) * i / n, from.1 + (to.1 - from.1) * i / n))
 }
 
+/// The exec guard's predicate (exec.rs tick): a ground bot in the mountain's region with a risk budget under 340 (a fragile bot) is
+/// kept out of the box. Shared so the planners (gather's tree pick) and the guard can't disagree.
+pub fn guarded(w: &crate::world::World) -> bool {
+    w.pos().is_some_and(|p| p.2 == 0 && (2700..3000).contains(&p.0) && (3340..3620).contains(&p.1)) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340
+}
+
+/// A loc the guard would refuse a click toward from `from`: the straight walk enters the box, or the loc stands within 2 tiles of it
+/// (its approach tile is in the box: Kai Glazer at 2873,3495 clicked 2870,3520 for the tree at 2871,3521 until it relogged).
+pub fn loc_blocked(from: (i32, i32), loc: (i32, i32)) -> bool {
+    let ((x0, x1), (z0, z1)) = MOUNTAIN;
+    if in_mountain(from.0, from.1) { return false; }
+    segment_enters_mountain(from, loc) || ((x0 - 2..=x1 + 2).contains(&loc.0) && (z0 - 2..=z1 + 2).contains(&loc.1))
+}
+
 impl Route {
     /// Does a ground route's walk (its start and each leg, straight lines) pass through the mountain box?
     pub fn crosses_mountain(&self) -> bool {
