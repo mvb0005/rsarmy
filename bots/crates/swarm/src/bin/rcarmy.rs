@@ -640,7 +640,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                                 (_, Some(owner)) => {
                                     sh.lock().unwrap().fleet.coin_need.insert(name.to_string(), target);
                                     let at_spot = w.region() == swarm::world::Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius;
-                                    if at_spot && (!exec.busy() || trading) && (trading || swarm::chatmarket::asker_tick(name, &owner, cout.at, swarm::ids::COINS, target.saturating_sub(have), &w, &mut ss.out, sh)) { swarm::desk::partner_tick(name, &owner, &cout, &vec![(swarm::ids::COINS, 0)], &w, &mut ss.out, sh, &mut qcoin); }
+                                    if at_spot && (!exec.busy() || trading) && (trading || swarm::chatmarket::asker_tick(name, &owner, cout.name, cout.at, true, swarm::ids::COINS, target.saturating_sub(have), swarm::chatmarket::OnNo::Fall, &w, &mut ss.out, sh)) { swarm::desk::partner_tick(name, &owner, &cout, &vec![(swarm::ids::COINS, 0)], &w, &mut ss.out, sh, &mut qcoin); }
                                 }
                                 _ => {}
                             }

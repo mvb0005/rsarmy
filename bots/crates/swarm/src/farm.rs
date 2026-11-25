@@ -247,11 +247,12 @@ fn heal_held(w: &World) -> u32 { crate::quest::survive::FOOD.iter().map(|(o, h)|
 fn cook_hungry(pen: &Pen, w: &World) -> bool { pen.food > 0 && !in_dungeon(w) && !pen.here(w) && heal_held(w) < GIANT_HEAL * 2 / 3 }
 /// per fighter at the cooks' desk: (since when it has stood there, the food pieces it held then)
 static COOK_AT: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
-/// fighter → (do not try the cooks until, after a service: not again until). The desk gave nothing in COOK_WAIT: 20 min off
+/// fighter → (do not try the cooks until, after a service: not again until). The desk gave nothing in COOK_WAIT: COOK_OFF_NONE off
 /// (goblins meanwhile); it gave food: 10 min before the next trip (a short stock must not loop the fighter back at once)
 static COOK_OFF: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 const COOK_WAIT: Duration = Duration::from_secs(150);
-const COOK_OFF_NONE: Duration = Duration::from_secs(20 * 60);
+/// (5 min since 2026-11-25: the starved giants Steels sat 20 min on the goblins between tries)
+const COOK_OFF_NONE: Duration = Duration::from_secs(5 * 60);
 const COOK_OFF_FED: Duration = Duration::from_secs(10 * 60);
 fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t) }
 /// Every think of a Steel that is hungry for a food pen and stands at the cooks' food desk: ask the owner cook for shrimps
@@ -740,7 +741,12 @@ const KIT_PIECES: u32 = 6;
 const DESK_TRY: Duration = Duration::from_secs(200);
 
 static PILOTS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
-struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Option<Instant>, banked: bool, kit: u32, refill_at: Option<Instant> }
+struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Option<Instant>, banked: bool, kit: u32, refill_at: Option<Instant>, deaths: u32 }
+/// this many deaths in one shift end it, and the bot goes back to fishing (user, 2026-11-25: covers no food in the bank or at the
+/// desk); the window it was ended in is not restarted
+pub const SHIFT_DEATHS: u32 = 2;
+/// name → the window (start, epoch s) a shift was ended in by its deaths
+static QUIT: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
 static ON: LazyLock<Mutex<HashMap<String, OnShift>>> = LazyLock::new(Default::default);
 /// the fighting state of each shift fighter (the fleet Sess has none: duel::tick's timers live here)
 static CTL: LazyLock<Mutex<HashMap<String, DuelCtl>>> = LazyLock::new(Default::default);
@@ -777,20 +783,35 @@ pub fn is_pilot(name: &str) -> bool { PILOTS.lock().unwrap().iter().any(|x| x ==
 pub fn on_shift(name: &str) -> bool { ON.lock().unwrap().contains_key(name) }
 /// A death on shift lost the food and kit: the next think redoes the supply round (bank, else the cooks' desk) before the pen,
 /// instead of walking back in unfed (Hugo Fletch died 3 times in 17 min that way, 2026-11-25)
+/// (the SHIFT_DEATHS-th ends the shift: shift_note, on the next think)
 pub fn shift_died(name: &str) {
-    if let Some(o) = ON.lock().unwrap().get_mut(name) { o.banked = false; o.desk_at = None; o.kit = 0; }
+    if let Some(o) = ON.lock().unwrap().get_mut(name) { o.banked = false; o.desk_at = None; o.kit = 0; o.deaths += 1; }
+}
+
+/// What shift_note does with a pilot this think, pure: `win` = the pilot's window now, `cur` = the shift it is on (its window),
+/// `deaths` on it, `quit` = the window a shift was last ended in by deaths.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Decide { /** on shift, carry on */ Keep, /** SHIFT_DEATHS deaths: end it, and not again in this window */ Quit, /** in a window: a shift may start */ MayStart, /** no shift (ends one that's running) */ Off }
+pub fn shift_decide(win: Option<u64>, cur: Option<u64>, deaths: u32, quit: Option<u64>) -> Decide {
+    if cur.is_some() && deaths >= SHIFT_DEATHS { return Decide::Quit; }
+    if cur.is_some() && win == cur { return Decide::Keep; }
+    if win.is_some() && win != quit { return Decide::MayStart; }
+    Decide::Off
 }
 /// on shift and at a pen: no fleeing from the npc we attack
 pub fn shift_fighting(name: &str, w: &World) -> bool { on_shift(name) && in_pen(w) }
 
 fn combat_levels(w: &World) -> [u8; 4] { [w.base_level(0), w.base_level(2), w.base_level(1), w.base_level(3)] }
 fn combat_xp_of(w: &World) -> u64 { [0u8, 1, 2, 3].iter().map(|s| w.xp(*s) as u64).sum() }
-fn raw_held(w: &World) -> u32 { w.inv.count(RAW_SHRIMPS) + w.inv.count(RAW_ANCHOVIES) }
+/// every raw fish a Fisher catches: the small net's, and the Fishing Guild's lobster, tuna and swordfish (a guild pilot starts its
+/// shift only after the pantry took its catch, and never banks the catch itself)
+const RAW_ALL: [u16; 5] = [RAW_SHRIMPS, RAW_ANCHOVIES, 377, 359, 371];
+fn raw_held(w: &World) -> u32 { RAW_ALL.iter().map(|o| w.inv.count(*o)).sum() }
 /// a combat piece (weapon, helm, body, legs, shield), not a tool
 fn is_kit(o: u16) -> bool { crate::gear::get(o).is_some_and(|g| g.tool.is_none() && crate::gear::COMBAT_SLOTS.contains(&g.slot.as_str())) }
 fn worn_kit(w: &World) -> Vec<u16> { w.worn.slots.iter().flatten().map(|(o, _)| *o).filter(|o| is_kit(*o)).collect() }
 /// what a Fisher keeps through the end-of-shift bank visit: its tools, coins, the poison cure, its catch
-fn fisher_keeps(o: u16) -> bool { o == crate::fleet::NET || o == crate::ids::COINS || o == crate::events::OBJ_TRIFFID_FRUIT || o == RAW_SHRIMPS || o == RAW_ANCHOVIES }
+fn fisher_keeps(o: u16) -> bool { [crate::fleet::NET, crate::fleet::LOBSTER_POT, crate::fleet::HARPOON, crate::ids::COINS, crate::events::OBJ_TRIFFID_FRUIT].contains(&o) || RAW_ALL.contains(&o) }
 /// after a shift: kit worn or carried, or more food than a gatherer keeps (crate::fleet::GATHER_FOOD), or loot
 fn shift_leftovers(w: &World) -> bool {
     !worn_kit(w).is_empty() || food_held(w) > crate::fleet::GATHER_FOOD
@@ -803,16 +824,19 @@ fn shift_leftovers(w: &World) -> bool {
 pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, bool) {
     let now = crate::army::epoch();
     let win = pilot_window(name, now);
-    let cur = ON.lock().unwrap().get(name).map(|o| o.start);
-    if let (Some(st), Some(c)) = (win, cur) { if st == c { return (Shift::Fight, false); } }
+    let (cur, deaths) = ON.lock().unwrap().get(name).map_or((None, 0), |o| (Some(o.start), o.deaths));
+    let quit = QUIT.lock().unwrap().get(name).copied();
+    let decide = shift_decide(win, cur, deaths, quit);
+    if decide == Decide::Keep { return (Shift::Fight, false); }
+    if decide == Decide::Quit { if let Some(c) = cur { QUIT.lock().unwrap().insert(name.to_string(), c); } }
     let stats_in = w.stats.get(&3).is_some_and(|x| x.0 > 0);
-    if let Some(st) = win {
+    if let (Some(st), Decide::MayStart) = (win, decide) {
         // (a shift already under way, its record lost to a hot reload: in a pen, or carrying the kit or the shift's food, resumes
         // to the window's end; only a fresh start needs SHIFT_MIN_LEFT. Gus Fisher left his pen 18 min early after a reload)
         let resuming = in_pen(w) || shift_leftovers(w);
         if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && stats_in && raw_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
-            ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None });
+            ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0 });
             CTL.lock().unwrap().insert(name.to_string(), DuelCtl::default());
             sh.lock().unwrap().event(format!("{name}: SHIFT start ({} min left; att/str/def/hp {}/{}/{}/{}, food {}, at {:?})",
                 (st + SHIFT_SECS - now) / 60, lv[0], lv[1], lv[2], lv[3], food_held(w), w.pos()));
@@ -826,7 +850,8 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
         let lv = combat_levels(w);
         let gained = combat_xp_of(w).saturating_sub(o.xp0);
         let mins = o.since.elapsed().as_secs().max(60) / 60;
-        sh.lock().unwrap().event(format!("{name}: SHIFT end: +{gained} combat xp in {mins} min ({}/h); att {}->{} str {}->{} def {}->{} hp {}->{}",
+        let why = if decide == Decide::Quit { format!(" ({} deaths: back to fishing for the rest of the window)", o.deaths) } else { String::new() };
+        sh.lock().unwrap().event(format!("{name}: SHIFT end{why}: +{gained} combat xp in {mins} min ({}/h); att {}->{} str {}->{} def {}->{} hp {}->{}",
             gained * 60 / mins, o.lv0[0], lv[0], o.lv0[1], lv[1], o.lv0[2], lv[2], o.lv0[3], lv[3]));
     }
     (if is_pilot(name) && shift_leftovers(w) { Shift::Return } else { Shift::Off }, false)
@@ -858,7 +883,7 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         return vec![Action::Wield { obj, until: crate::exec::Cond::Worn(obj), timeout: 10 }];
     }
     if raw_held(w) > 0 {
-        let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != RAW_SHRIMPS && *o != RAW_ANCHOVIES).collect();
+        let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !RAW_ALL.contains(o)).collect();
         return vec![Action::Drop { keep }];
     }
     let bank_food = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
@@ -964,7 +989,7 @@ pub fn shifts_json(s: &Shared) -> serde_json::Value {
 /// (tests) put a bot on shift without the clock
 #[cfg(test)]
 pub(crate) fn test_on_shift(name: &str, on: bool) {
-    if on { ON.lock().unwrap().insert(name.to_string(), OnShift { start: 0, xp0: 0, lv0: [1, 1, 1, 10], since: Instant::now(), desk_at: None, banked: false, kit: 0, refill_at: None }); }
+    if on { ON.lock().unwrap().insert(name.to_string(), OnShift { start: 0, xp0: 0, lv0: [1, 1, 1, 10], since: Instant::now(), desk_at: None, banked: false, kit: 0, refill_at: None, deaths: 0 }); }
     else { ON.lock().unwrap().remove(name); }
 }
 
@@ -1514,6 +1539,37 @@ mod tests {
         test_on_shift(me, false);
         ASSIGN.lock().unwrap().remove(me);
     }
+
+    /// two deaths in one shift end it, and the same window doesn't start it again; the next window does
+    #[test]
+    fn two_deaths_end_the_shift_for_the_window() {
+        let me = "Zed Deathtest";
+        test_on_shift(me, true);
+        shift_died(me);
+        assert_eq!(ON.lock().unwrap()[me].deaths, 1);
+        assert_eq!(shift_decide(Some(0), Some(0), 1, None), Decide::Keep, "one death: the supply round again, the shift goes on");
+        shift_died(me);
+        let d = ON.lock().unwrap()[me].deaths;
+        assert_eq!(d, SHIFT_DEATHS);
+        assert_eq!(shift_decide(Some(0), Some(0), d, None), Decide::Quit);
+        // ended in window 0: not restarted inside it (the bot fishes), but the next day's window starts fresh
+        assert_eq!(shift_decide(Some(0), None, 0, Some(0)), Decide::Off);
+        assert_eq!(shift_decide(Some(DAY), None, 0, Some(0)), Decide::MayStart);
+        assert_eq!(shift_decide(None, Some(0), 0, None), Decide::Off, "the window closed: the shift ends");
+        test_on_shift(me, false);
+        shift_died(me); // off shift: nothing to count
+        assert!(!on_shift(me));
+    }
+
+    /// a guild pilot holding lobsters doesn't start a shift, and its pot, harpoon and catch are never banked as junk
+    #[test]
+    fn guild_catch_and_tools_are_kept_through_a_shift() {
+        let mut w = World::default();
+        w.inv.slots = vec![Some((377, 1)), Some((crate::fleet::LOBSTER_POT, 1))];
+        assert_eq!(raw_held(&w), 1);
+        for o in [377, 359, 371, crate::fleet::LOBSTER_POT, crate::fleet::HARPOON, crate::fleet::NET] { assert!(fisher_keeps(o), "{o}"); }
+        assert!(!fisher_keeps(COW_HIDE));
+    }
 }
 
 
@@ -1525,4 +1581,5 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, ON);
     crate::held!(v, CTL);
     crate::held!(v, PILOTS);
+    crate::held!(v, QUIT);
 }

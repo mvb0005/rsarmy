@@ -403,6 +403,8 @@ impl Shared {
         if self.events.len() > 60 { self.events.pop_front(); }
     }
     pub fn save_roster(&self) {
+        // (no roster file: a test's Shared::default; writing ".tmp" here left a junk file in the crate)
+        if self.roster_path.is_empty() { return; }
         // Job::Buyer is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
         // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
         // Job::Cutler likewise, as a Woodcutter at site "cutler" (no such site): fleet.rs think turns it back into the Cutler.

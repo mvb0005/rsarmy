@@ -27,7 +27,9 @@ use crate::net::Out;
 use crate::world::World;
 
 /// item names the market speaks, → obj ids (extend as desks join)
-const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS), ("feathers", FEATHER)];
+/// (the raw fish are the Fishing Guild pantry's: crate::pantry)
+const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS), ("feathers", FEATHER), ("raw lobster", 377), ("raw tuna", 359), ("raw swordfish", 371),
+    ("lobster", 379), ("tuna", 361), ("swordfish", 373)];
 pub const FEATHER: u16 = crate::farm::FEATHER;
 pub fn item_id(name: &str) -> Option<u16> { ITEMS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, o)| *o) }
 pub fn item_name(obj: u16) -> Option<&'static str> { ITEMS.iter().find(|(_, o)| *o == obj).map(|(n, _)| *n) }
@@ -89,56 +91,86 @@ pub fn render_got(item: &str, n: u32) -> String { format!("got {item} {n}") }
 pub fn render_no_pm(item: &str) -> String { format!("no {item}") }
 
 // ---------------------------------------------------------------- the asker
-struct Ask { since: Instant, first: u64, last: Option<Instant>, answered: bool, fell: bool, walked: Option<Instant> }
-static ASKS: LazyLock<Mutex<HashMap<String, Ask>>> = LazyLock::new(Default::default);
-/// the ask is over (paid, refused, given up): the next one starts afresh
-pub fn clear(name: &str) { ASKS.lock().unwrap().remove(name); }
+/// what a `no` answer does to an ask: the coin desk's asker falls back to the queue (it decides there); a pantry Cook waits
+/// this long and asks again (the stock is empty: the queue couldn't serve it either)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OnNo { Fall, Wait(Duration) }
 
-/// One think of a Steel collecting `n` of `obj` at a desk owned by `owner` standing at `spot`. Returns true when the
-/// in-process partner flow (desk::partner_tick) should run: the owner answered us, or chat gave up (the fallback).
-pub fn asker_tick(name: &str, owner: &str, spot: (i32, i32), obj: u16, n: u32, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) -> bool {
-    let Some(item) = item_name(obj) else { return true };
-    // earshot is the owner's: it stands off the spot (Hal Forger 13 tiles from the treasury's centre), and only hears what is in its view
-    let spot = sh.lock().unwrap().live.get(owner).and_then(|l| l.pos).map(|(x, z, _)| (x, z)).unwrap_or(spot);
-    // the owner queues us only when it answers "trade me"; its reply line may never reach us (Ned Steel, 2026-11-23: picked 9 times,
-    // timed out 12 s each, waiting for a line we never heard), so being in line is the answer (read before the ASKS lock: Shared first)
+pub struct Ask { since: Instant, first: u64, last: Option<Instant>, answered: bool, fell: bool, walked: Option<Instant>, no_at: Option<Instant>, buy: Option<bool> }
+impl Ask { pub fn new(now: Instant, frame: u64) -> Self { Ask { since: now, first: frame, last: None, answered: false, fell: false, walked: None, no_at: None, buy: None } } }
+static ASKS: LazyLock<Mutex<HashMap<String, Ask>>> = LazyLock::new(Default::default);
+/// the ask is over (paid, refused, given up, the load traded): the next one starts afresh
+pub fn clear(name: &str) { ASKS.lock().unwrap().remove(name); }
+/// an ask of ours is open (asking, answered or fallen back)
+pub fn asking(name: &str) -> bool { ASKS.lock().unwrap().contains_key(name) }
+/// the open ask's direction: Some(true) `wtb`, Some(false) `wts`
+pub fn ask_dir(name: &str) -> Option<bool> { ASKS.lock().unwrap().get(name).and_then(|a| a.buy) }
+
+/// what one think of an asker does
+#[derive(Debug, Clone, PartialEq)]
+pub enum AskDo { /** out of earshot: walk to the owner */ Walk, /** say this */ Say(String), /** wait for the answer (or a `no` to run out) */ Wait, /** run the desk's partner side: answered, queued, or chat gave up */ Serve }
+
+/// One think of an asker, pure: `heard` = what the owner said since our ask began (text), `queued` = the owner put us in its
+/// desk's line (its reply may never reach us: Ned Steel, 2026-11-23), `far` = out of earshot. Returns what to do and a log line.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_step(name: &str, item: &str, buy: bool, n: u32, on_no: OnNo, st: &mut Ask, now: Instant, frame: u64, heard: &[String], queued: bool, far: bool) -> (AskDo, Option<String>) {
+    if st.answered || st.fell { return (AskDo::Serve, None); }
     let me = norm_name(name);
-    let queued = sh.lock().unwrap().desks.get("coin_out").is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == me) || d.queue.iter().any(|q| norm_name(q) == me));
-    let mut a = ASKS.lock().unwrap();
-    let st = a.entry(name.to_string()).or_insert_with(|| Ask { since: Instant::now(), first: w.frames, last: None, answered: false, fell: false, walked: None });
-    if st.answered || st.fell { return true; }
-    let mut log: Option<String> = None;
-    // an answer from the owner after we first asked
     let mut no = false;
-    for (_, text, _) in w.heard_from(owner, st.first) {
+    for text in heard {
         match parse(text) {
             Some(Msg::Trade { who }) if norm_name(&who) == me => { st.answered = true; }
             Some(Msg::No { who, .. }) if norm_name(&who) == me => { no = true; }
             _ => {}
         }
     }
-    if !st.answered && queued {
-        st.answered = true;
-        log = Some(format!("{name}: CHAT answered by the queue (owner queued us; reply line not heard)"));
+    if st.answered { return (AskDo::Serve, Some(format!("{name}: CHAT answered {name} {item} {n}: trade me"))); }
+    if queued { st.answered = true; return (AskDo::Serve, Some(format!("{name}: CHAT answered by the queue (owner queued us; reply line not heard)"))); }
+    if let Some(t) = st.no_at {
+        // told no: wait, then a fresh ask (its answer is read from that frame on)
+        if now.duration_since(t) < match on_no { OnNo::Wait(d) => d, OnNo::Fall => Duration::ZERO } { return (AskDo::Wait, None); }
+        *st = Ask { walked: st.walked, buy: st.buy, ..Ask::new(now, frame) };
     }
-    if st.answered {
-        drop(a);
-        if let Some(l) = log { sh.lock().unwrap().event(l); }
-        return true;
+    if no {
+        return match on_no {
+            OnNo::Fall => { st.fell = true; (AskDo::Serve, Some(format!("{name}: CHAT fallback {name} {item} {n}: the desk has none"))) }
+            OnNo::Wait(d) => { st.no_at = Some(now); (AskDo::Wait, Some(format!("{name}: CHAT told no {item}: waiting {} s", d.as_secs()))) }
+        };
     }
-    if no { st.fell = true; log = Some(format!("{name}: CHAT fallback {name} {item} {n}: the desk has none")); }
-    else if st.since.elapsed() > ASK_WAIT { st.fell = true; log = Some(format!("{name}: CHAT fallback {name} {item} {n}: no answer in {} s", ASK_WAIT.as_secs())); }
-    else if w.dist(spot.0, spot.1) > EARSHOT {
-        if st.walked.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { out.move_click(spot.0, spot.1, true); st.walked = Some(Instant::now()); }
-    } else if st.last.is_none_or(|t| t.elapsed() >= ASK_EVERY) {
-        out.say(&render_ask(true, item, n));
-        st.last = Some(Instant::now());
-        log = Some(format!("{name}: CHAT ask {name} {item} {n}"));
+    if now.duration_since(st.since) > ASK_WAIT { st.fell = true; return (AskDo::Serve, Some(format!("{name}: CHAT fallback {name} {item} {n}: no answer in {} s; the desk queue", ASK_WAIT.as_secs()))); }
+    if far { return (AskDo::Walk, None); }
+    if st.last.is_none_or(|t| now.duration_since(t) >= ASK_EVERY) {
+        st.last = Some(now);
+        let text = render_ask(buy, item, n);
+        return (AskDo::Say(text.clone()), Some(format!("{name}: CHAT ask {name} {text}")));
     }
-    let fell = st.fell;
+    (AskDo::Wait, None)
+}
+
+/// One think of a bot that wants `n` of `obj` traded at `desk` (owned by `owner`, standing at `spot`): walk within earshot,
+/// ask (`wtb` when `buy`, else `wts`), and return true when the in-process partner flow (desk::partner_tick) should run:
+/// the owner answered us, or chat gave up (the fallback after ASK_WAIT). Nothing breaks if chat does.
+#[allow(clippy::too_many_arguments)]
+pub fn asker_tick(name: &str, owner: &str, desk: &str, spot: (i32, i32), buy: bool, obj: u16, n: u32, on_no: OnNo, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) -> bool {
+    let Some(item) = item_name(obj) else { return true };
+    // earshot is the owner's: it stands off the spot (Hal Forger 13 tiles from the treasury's centre), and only hears what is in its view
+    let spot = sh.lock().unwrap().live.get(owner).and_then(|l| l.pos).map(|(x, z, _)| (x, z)).unwrap_or(spot);
+    // (read before the ASKS lock: Shared first)
+    let me = norm_name(name);
+    let queued = sh.lock().unwrap().desks.get(desk).is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == me) || d.queue.iter().any(|q| norm_name(q) == me));
+    let mut a = ASKS.lock().unwrap();
+    let st = a.entry(name.to_string()).or_insert_with(|| Ask::new(Instant::now(), w.frames));
+    st.buy = Some(buy);
+    let heard: Vec<String> = w.heard_from(owner, st.first).map(|h| h.1.clone()).collect();
+    let (todo, log) = ask_step(name, item, buy, n, on_no, st, Instant::now(), w.frames, &heard, queued, w.dist(spot.0, spot.1) > EARSHOT);
+    match &todo {
+        AskDo::Walk => { if st.walked.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { out.move_click(spot.0, spot.1, true); st.walked = Some(Instant::now()); } }
+        AskDo::Say(t) => out.say(t),
+        _ => {}
+    }
     drop(a);
     if let Some(l) = log { sh.lock().unwrap().event(l); }
-    fell
+    todo == AskDo::Serve
 }
 
 // ---------------------------------------------------------------- the desk owner
@@ -153,9 +185,15 @@ struct Owner {
 }
 static OWNERS: LazyLock<Mutex<HashMap<String, Owner>>> = LazyLock::new(Default::default);
 
-/// One think of the coin_out owner at its desk: read the chat heard since the last think, answer `wtb coins <n>`
-/// (`<asker> trade me` + queue them, or `<asker> no coins`), speak one reply per think, and log served trades.
-pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
+/// A heard ask, for the owner's answer: the asker's exact roster name, `wtb` (buy) or `wts`, the item and its obj, the count
+pub struct Heard<'a> { pub who: &'a str, pub buy: bool, pub obj: u16, pub item: &'a str, pub n: u32 }
+
+/// One think of a desk owner listening: read the public chat heard since the last think, and for each `wtb|wts <item> <n>`
+/// from a roster bot within HEARING (on `level`) that nobody answered since it asked, that we didn't answer lately, and that
+/// isn't already in one of `desks`' lines, ask `answer` (Shared held: it enqueues) for the reply line and a log line. Speaks
+/// one reply per think (socialProtect). Humans get "bots only" at most once per 5 min, never goods.
+pub fn owner_listen(owner: &str, level: u8, desks: &[&str], w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
+                    answer: &mut dyn FnMut(&mut Shared, &Heard) -> Option<(String, String)>) {
     // (taken out of the map while we work: no Shared lock may be taken under a module static)
     let mut o = OWNERS.lock().unwrap().remove(owner).unwrap_or_default();
     let fresh = w.heard_seq.saturating_sub(o.mark).min(w.heard.len() as u64) as usize;
@@ -163,11 +201,10 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
     let lines: Vec<(String, String, u64)> = w.heard.iter().skip(w.heard.len() - fresh).cloned().collect();
     let me = norm_name(owner);
     let mut events: Vec<String> = Vec::new();
-    for (i, (speaker, text, _)) in lines.iter().enumerate() {
+    for (i, (speaker, text, frame)) in lines.iter().enumerate() {
         if *speaker == me { continue; }
-        let Some(Msg::Ask { buy: true, item, n }) = parse(text) else { continue };
+        let Some(Msg::Ask { buy, item, n }) = parse(text) else { continue };
         let Some(obj) = item_id(&item) else { continue };
-        if obj != crate::ids::COINS { continue; }
         let mut s = sh.lock().unwrap();
         let Some(m) = s.roster.iter().find(|m| norm_name(&m.name) == *speaker).cloned() else {
             // not ours: never goods; a human gets a polite word at most once per 5 min
@@ -177,43 +214,59 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
             }
             continue;
         };
-        let near = s.live.get(&m.name).and_then(|l| l.pos).is_some_and(|(x, z, lv)| lv == spec.level && w.dist(x, z) <= HEARING);
+        let near = s.live.get(&m.name).and_then(|l| l.pos).is_some_and(|(x, z, lv)| lv == level && w.dist(x, z) <= HEARING);
         if !near { continue; }
-        // first speaker wins: someone already answered this asker (in this batch or before it), or we did lately
+        // first speaker wins: someone answered this ask since it was said (in this batch or before it), or we did lately.
+        // (only lines from the ask's frame on: an answer to this bot's last ask, still in the buffer, is not one to this)
         let said = |t: &str| matches!(parse(t), Some(Msg::Trade { who }) if norm_name(&who) == *speaker);
-        let taken = w.heard.iter().any(|(sp, t, _)| sp != speaker && said(t)) || lines[i + 1..].iter().any(|(sp, t, _)| sp != &me && said(t));
+        let taken = w.heard.iter().any(|(sp, t, f)| *f >= *frame && sp != speaker && sp != &me && said(t)) || lines[i + 1..].iter().any(|(sp, t, _)| sp != &me && said(t));
         if taken { continue; }
         if o.answered.get(speaker).is_some_and(|t| t.elapsed() < SERVED_QUIET) { continue; }
-        let queued = s.desks.get(spec.name).is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == *speaker) || d.queue.iter().any(|q| norm_name(q) == *speaker));
+        let queued = desks.iter().any(|dn| s.desks.get(dn).is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == *speaker) || d.queue.iter().any(|q| norm_name(q) == *speaker)));
         if queued { continue; }
-        let have = w.inv.count(obj);
-        let theirs = s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == obj).map(|(_, c)| *c).sum::<u32>()).unwrap_or(0);
-        o.answered.insert(speaker.clone(), Instant::now());
-        if n > 0 && have >= n {
-            s.fleet.coin_need.entry(m.name.clone()).or_insert(theirs + n);
-            crate::desk::enqueue(&mut s, spec, &m.name);
-            o.replies.push_back(render_trade(&m.name));
-            events.push(format!("{owner}: CHAT answer {} {item} {n}", m.name));
-        } else {
-            o.replies.push_back(render_no(&m.name, &item));
-            events.push(format!("{owner}: CHAT answer {} {item} {n}: no coins (hold {have})", m.name));
+        if let Some((reply, log)) = answer(&mut s, &Heard { who: &m.name, buy, obj, item: &item, n }) {
+            o.answered.insert(speaker.clone(), Instant::now());
+            o.replies.push_back(reply);
+            events.push(log);
         }
     }
     while o.replies.len() > 6 { o.replies.pop_front(); }
     // one public line per tick (socialProtect)
     if let Some(r) = o.replies.pop_front() { out.say(&r); }
+    OWNERS.lock().unwrap().insert(owner.to_string(), o);
+    if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(e); } }
+}
+
+/// One think of the coin_out owner at its desk: answer `wtb coins <n>` (`<asker> trade me` + queue them, or `<asker> no
+/// coins`), and log served trades.
+pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
+    let have = w.inv.count(crate::ids::COINS);
+    owner_listen(owner, spec.level, &[spec.name], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
+        if !h.buy || h.obj != crate::ids::COINS { return None; }
+        let theirs = s.live.get(h.who).map(|l| l.inv.iter().filter(|(o, _)| *o == h.obj).map(|(_, c)| *c).sum::<u32>()).unwrap_or(0);
+        if h.n > 0 && have >= h.n {
+            s.fleet.coin_need.entry(h.who.to_string()).or_insert(theirs + h.n);
+            crate::desk::enqueue(s, spec, h.who);
+            Some((render_trade(h.who), format!("{owner}: CHAT answer {} {} {}", h.who, h.item, h.n)))
+        } else {
+            Some((render_no(h.who, h.item), format!("{owner}: CHAT answer {} {} {}: no coins (hold {have})", h.who, h.item, h.n)))
+        }
+    });
     // a coin_out trade finished with an asker we answered: served
     let (done, last) = { let s = sh.lock().unwrap(); s.desks.get(spec.name).map(|d| (d.done, d.rates.back().cloned())).unwrap_or_default() };
+    let mut owners = OWNERS.lock().unwrap();
+    let Some(o) = owners.get_mut(owner) else { return };
+    let mut served = None;
     if done > o.done {
         if o.done > 0 || done == 1 {
             if let Some((partner, items, _)) = last {
-                if o.answered.get(&norm_name(&partner)).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) { events.push(format!("{owner}: CHAT served {partner} coins {items}")); }
+                if o.answered.get(&norm_name(&partner)).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) { served = Some(format!("{owner}: CHAT served {partner} coins {items}")); }
             }
         }
         o.done = done;
     }
-    OWNERS.lock().unwrap().insert(owner.to_string(), o);
-    if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(e); } }
+    drop(owners);
+    if let Some(e) = served { sh.lock().unwrap().event(e); }
 }
 
 // ---------------------------------------------------------------- the private-message meet

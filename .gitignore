@@ -9,3 +9,4 @@ target/
 bots/data/rcarmy-roster.json
 bots/data/fleet-roster.json*
 bots/data/webwalk/
+bots/crates/swarm/.tmp
