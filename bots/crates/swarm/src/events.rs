@@ -439,13 +439,14 @@ impl EventCtl {
                     self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}): consuming {o}", w.poison_sev()));
                     return Some(vec![Action::OpHeld { obj: o, until: Cond::Any(vec![Cond::Msg("You eat"), Cond::Msg("You drink")]), timeout: 4 }]);
                 }
-            } else if let Some(plan) = crate::quest::survive::poison_bank_plan(w).filter(|_| self.poison_bank.is_none_or(|t| t.elapsed() > Duration::from_secs(45))) {
-                // resting is death when more poison is due than hp: fetch food from the nearest bank instead
-                self.poison_bank = Some(Instant::now());
-                self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}), no cure or food held, due >= hp: to the nearest bank for food (at {:?}, bank_seen {}, bank food {:?}, coins {})", w.poison_sev(), w.pos(), w.bank_seen, crate::quest::survive::FOOD.iter().filter(|(f, _)| w.bank.count(*f) > 0).map(|(f, _)| (*f, w.bank.count(*f))).collect::<Vec<_>>(), w.inv.count(crate::ids::COINS)));
-                return Some(plan);
-            } else if crate::quest::survive::poison_bank_plan(w).is_some() {
-                // the bank trip is under way (debounced): never replace it with a rest (Jasper hp 9, due 15 rested 1 tick after the bank decision and died, 2026-11-24)
+            } else if let Some((plan, why)) = crate::quest::survive::poison_lethal_plan(w) {
+                // resting is death when more poison is due than hp: shed all but the tools (or fetch known bank food); debounced, and
+                // never replaced by a rest while it runs (Jasper hp 9, due 15 rested 1 tick after the decision and died, 2026-11-24)
+                if self.poison_bank.is_none_or(|t| t.elapsed() > Duration::from_secs(45)) {
+                    self.poison_bank = Some(Instant::now());
+                    self.log.push(if why.starts_with("lethal poison") { why } else { format!("poisoned at hp {hp}, ~{left} poison due, no cure or food held: {why}") });
+                    return Some(plan);
+                }
             } else if !crate::quest::survive::FOOD.iter().any(|(f, _)| w.has(*f)) && self.poison_rest.is_none_or(|(t, secs)| t.elapsed().as_secs() > secs) {
                 // (as long as this poison lasts: 3 min for a triffid's, 16 for a tribesman's; poison_secs_left)
                 let secs = w.poison_secs_left() + 20;

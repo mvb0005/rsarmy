@@ -270,25 +270,46 @@ pub fn poison_cure(w: &World) -> Option<u16> {
     held().find(|(_, h)| hp.saturating_add(*h) <= base).or_else(|| if hp as u32 <= 2 + POISON_MARGIN { held().last() } else { None }).map(|(o, _)| *o)
 }
 
+/// A tool or job-essential item the death rule must keep (the engine keeps the 3 priciest items, worn included: death.rs2
+/// player_death_lose_items): axes and pickaxes (gear table), net/rod/pot/harpoon, tinderbox, hammer, knife, chisel, needle,
+/// a talisman (1438..=1462), and coins.
+pub fn is_keeper(o: u16) -> bool {
+    crate::gear::get(o).is_some_and(|g| g.tool.is_some())
+        || matches!(o, 301 | 303 | 307 | 309 | 311 | 590 | 946 | 1733 | 1755 | 2347 | crate::ids::COINS) || (1438..=1462).contains(&o)
+}
+
 /// Poisoned with more due than hp (resting it out is death: Otto Barite, 10 hp, ~15 due, rested and died, 2026-11-23), holding no
-/// cure and no food: the way to the nearest bank and a few food from it (the next poison_cure eats). None: not that case
-/// (rest is fine, or food/cure is held, or we're not on the surface).
-pub fn poison_bank_plan(w: &World) -> Option<Vec<crate::exec::Action>> {
+/// cure and no food. Deaths are fine when recoverable, so no trek for food (user, 2026-11-25): when the bank snapshot holds food,
+/// the way to a bank and a few of it (the next poison_cure eats); otherwise everything but the tools is deposited (a bank within 3
+/// tiles) or dropped, so the death rule keeps the tools. Plan and its log line; None: not that case, or nothing left to shed.
+pub fn poison_lethal_plan(w: &World) -> Option<(Vec<crate::exec::Action>, String)> {
     use crate::exec::{Action, BankOp};
     let (hp, left) = (w.level(3) as u32, w.poison_left());
     if hp == 0 || left == 0 || left + 1 < hp { return None; }
     if FOOD.iter().any(|(f, _)| w.has(*f)) || ANTIPOISON.iter().any(|a| w.has(*a)) || w.has(crate::events::OBJ_TRIFFID_FRUIT) { return None; }
     let (x, z, l) = w.pos()?;
-    if l != 0 || z >= 6400 { return None; }
-    let b = crate::fleet::BANKS.iter().copied().min_by_key(|(_, bx, bz)| (bx - x).abs().max((bz - z).abs()))?;
-    let foods: Vec<u16> = match FOOD.iter().find(|(o, _)| w.bank_seen && w.bank.count(*o) > 0) {
-        Some((o, _)) => vec![*o],
-        None => [379u16, 373, 361, 333, 315].to_vec(),
+    let b = crate::fleet::BANKS.iter().copied().min_by_key(|(_, bx, bz)| (bx - x).abs().max((bz - z).abs()));
+    let surface = l == 0 && z < 6400;
+    if let (Some(b), true, Some((food, _))) = (b, surface, FOOD.iter().find(|(o, _)| w.bank_seen && w.bank.count(*o) > 0)) {
+        let mut v = vec![];
+        if w.dist(b.1, b.2) > 3 { v.push(Action::Travel(crate::webwalk::render::Goal::near(0, b.1, b.2, 3))); }
+        v.push(Action::BankOps { booth: b, ops: vec![BankOp::WithdrawN { obj: *food, n: 3 }], timeout: 40 });
+        return Some((v, format!("to the nearest bank for food {food} (bank has {})", w.bank.count(*food))));
+    }
+    let mut keep: Vec<u16> = vec![];
+    let mut shed: Vec<u16> = vec![];
+    for (o, _) in w.inv.slots.iter().flatten() {
+        let v = if is_keeper(*o) { &mut keep } else { &mut shed };
+        if !v.contains(o) { v.push(*o); }
+    }
+    if shed.is_empty() { return None; }
+    let n: u32 = w.inv.slots.iter().flatten().filter(|(o, _)| shed.contains(o)).count() as u32;
+    let near_bank = b.filter(|b| surface && w.dist(b.1, b.2) <= 3);
+    let (plan, verb) = match near_bank {
+        Some(b) => (vec![Action::BankOps { booth: b, ops: shed.iter().map(|o| BankOp::DepositAll(*o)).collect(), timeout: 40 }], "depositing"),
+        None => (vec![Action::Drop { keep: keep.clone() }], "dropping"),
     };
-    let mut v = vec![];
-    if w.dist(b.1, b.2) > 3 { v.push(Action::Travel(crate::webwalk::render::Goal::near(0, b.1, b.2, 3))); }
-    v.push(Action::BankOps { booth: b, ops: foods.into_iter().map(|o| BankOp::WithdrawN { obj: o, n: 3 }).collect(), timeout: 40 });
-    Some(v)
+    Some((plan, format!("lethal poison: keeping tools {keep:?}, {verb} {n} items (hp {hp}, ~{left} due, bank_seen {}, coins {})", w.bank_seen, w.inv.count(crate::ids::COINS))))
 }
 
 /// Somewhere to flee to: the stage's safe spot when it's near, else the nearest bank (walking 500 tiles across the
@@ -631,23 +652,38 @@ mod tests {
         assert_eq!(e.tick(&at(15, 9), &mut out), Tick::Idle, "low but not hit lately: no eat (the gate rests or eats)");
     }
 
-    /// poison.rs2 → 15 damage over 180 s and it kills (no 1-hp floor): the peril rule and what each holder consumes
+    /// poison.rs2 → 15 damage over 180 s and it kills (no 1-hp floor): shed everything but the tools
     #[test]
-    fn poison_bank_plan_when_rest_is_death() {
+    fn lethal_poison_keeps_tools() {
+        use crate::exec::{Action, BankOp};
         use crate::world::Poison;
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
+        w.inv.slots[0] = Some((1265, 1)); // bronze pickaxe
+        w.inv.slots[1] = Some((436, 9)); // copper ore
+        w.inv.slots[2] = Some((995, 50));
         w.stats.insert(3, (1154, 10));
         w.poison = Some(Poison { sev: crate::world::POISON_PRIOR, at: 0, hits: 0 });
         w.me.pos = Some((3086, 3464, 0));
         assert_eq!(w.poison_left(), 15);
-        let p = poison_bank_plan(&w).expect("hp 10, due 15, no food: bank");
-        assert!(matches!(p.last(), Some(crate::exec::Action::BankOps { .. })));
-        w.inv.slots[0] = Some((315, 1));
-        assert!(poison_bank_plan(&w).is_none(), "food held: eat, not bank");
-        w.inv.slots[0] = None;
+        let (p, msg) = poison_lethal_plan(&w).expect("hp 10, due 15, no food: shed");
+        assert!(matches!(&p[..], [Action::Drop { keep }] if keep.contains(&1265) && keep.contains(&995) && !keep.contains(&436)), "{p:?}");
+        assert!(msg.starts_with("lethal poison: keeping tools [1265, 995], dropping 1 items"), "{msg}");
+        w.me.pos = Some((3095, 3490, 0)); // Edgeville bank
+        let (p, msg) = poison_lethal_plan(&w).unwrap();
+        assert!(matches!(&p[..], [Action::BankOps { ops, .. }] if matches!(ops[..], [BankOp::DepositAll(436)])), "{p:?}");
+        assert!(msg.contains("depositing 1 items"), "{msg}");
+        w.inv.slots[1] = None;
+        assert!(poison_lethal_plan(&w).is_none(), "only tools left");
+        w.inv.slots[1] = Some((436, 9));
+        w.bank_seen = true; w.bank.slots = vec![Some((315, 5))];
+        let (p, _) = poison_lethal_plan(&w).unwrap();
+        assert!(matches!(p.last(), Some(Action::BankOps { ops, .. }) if matches!(ops[..], [BankOp::WithdrawN { obj: 315, n: 3 }])), "bank food known: fetch it");
+        w.inv.slots[3] = Some((315, 1));
+        assert!(poison_lethal_plan(&w).is_none(), "food held: eat");
+        w.inv.slots[3] = None;
         w.stats.insert(3, (1154, 20));
-        assert!(poison_bank_plan(&w).is_none(), "hp well over due: rest");
+        assert!(poison_lethal_plan(&w).is_none(), "hp well over due: rest");
     }
 
     #[test]
