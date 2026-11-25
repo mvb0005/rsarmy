@@ -649,15 +649,8 @@ fn rebalance(s: &mut Shared) {
                 s.event(format!("{n}: cook over target ({}) → site work", s.fleet.cook_target)); assign_job(s, &n); moves += 1;
             }
         }
-        // the tiers' desks (the Fishing Guild): a fixed number of Cooks, the best cooking among the online Fishers
-        for site in sites().sites.iter().filter(|x| x.kind == "fish" && x.cooks > 0 && !x.cook.is_empty()) {
-            while cooks_at(s, &site.name) < site.cooks && moves < 4 {
-                let Some(n) = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && skill_level(s, &m.name, "fish") >= site.min)
-                    .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone()) else { break };
-                if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
-                s.event(format!("{n}: fisher → Cook at the {} desk ({} of {})", site.name, cooks_at(s, &site.name), site.cooks)); s.save_roster(); moves += 1;
-            }
-        }
+        // the tiers' desks (the Fishing Guild): a fixed number of Cooks that can cook the catch
+        tier_cooks(s, &mut moves);
     }
     let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief))
         .filter(|m| s.live.get(&m.name).is_some_and(|l| l.online)).filter_map(|m| Some((m.name.clone(), m.site.clone()?))).collect();
@@ -687,6 +680,27 @@ fn rebalance(s: &mut Shared) {
     }
 }
 
+/// Cooking level to cook a tier's fish (lobster 40, swordfish 45, tuna 30)
+const TIER_COOK_MIN: u8 = 45;
+/// The tier desks' Cooks (`Site.cooks` each): a Cook under TIER_COOK_MIN goes back to site work; the vacancies are filled with
+/// the highest-cooking Cooks of another desk (never one mid-trade) or online Fishers, at TIER_COOK_MIN or more. (Live 2026-11-25:
+/// the first draft took the "best cooking" Fishers, all Cooking 1, and ten Cooks stood at the guild range unable to cook.)
+fn tier_cooks(s: &mut Shared, moves: &mut usize) {
+    let lvl = |s: &Shared, n: &str| s.fleet.stats.get(n).map_or(1, |x| x.0[3]);
+    for site in sites().sites.iter().filter(|x| x.kind == "fish" && x.cooks > 0 && !x.cook.is_empty()) {
+        let weak: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && m.site.as_deref() == Some(site.name.as_str()) && lvl(s, &m.name) < TIER_COOK_MIN
+            && s.live.get(&m.name).is_some_and(|l| l.online) && s.fleet.stats.contains_key(&m.name) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none())).map(|m| m.name.clone()).collect();
+        for n in weak { if *moves >= 4 { return; } s.event(format!("{n}: Cooking {} is under the {} desk's {TIER_COOK_MIN}; → site work", lvl(s, &n), site.name)); assign_job(s, &n); *moves += 1; }
+        while cooks_at(s, &site.name) < site.cooks && *moves < 4 {
+            let Some(n) = s.roster.iter().filter(|m| !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && lvl(s, &m.name) >= TIER_COOK_MIN
+                && match m.job { Job::Cook => m.site.as_deref() != Some(site.name.as_str()) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()),
+                                 Job::Fisher => skill_level(s, &m.name, "fish") >= site.min, _ => false })
+                .max_by_key(|m| (lvl(s, &m.name), m.name.clone())).map(|m| m.name.clone()) else { break };
+            if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
+            s.event(format!("{n}: → Cook at the {} desk (Cooking {}; {} of {})", site.name, lvl(s, &n), cooks_at(s, &site.name), site.cooks)); s.save_roster(); *moves += 1;
+        }
+    }
+}
 /// Cooks assigned to a desk site
 fn cooks_at(s: &Shared, site: &str) -> usize { s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && m.site.as_deref() == Some(site)).count() }
 /// Once a minute: a full line or loads turned away/dropped since the last check → 2 more cooks (up to cooks_max);
@@ -3789,6 +3803,26 @@ mod fish_tier_tests {
         w.stats.insert(STAT_COOKING, (13_034_431, 90));
         w.inv.slots = inv;
         w
+    }
+
+    /// the guild's Cooks are the highest-cooking Cooks of Rimmington (Fishers have Cooking 1: lobster needs 40); a weak guild Cook is sent back
+    #[test]
+    fn guild_cooks_are_drafted_by_cooking_level() {
+        load();
+        let mut s = Shared::default();
+        let cook = |s: &mut Shared, n: &str, site: &str, lvl: u8| { s.roster.push(mem(n, Job::Cook, site)); s.fleet.stats.insert(n.into(), ([1, 77, 1, lvl, 1, 1], [0; 6])); s.live.insert(n.into(), Live { online: true, ..Default::default() }); };
+        cook(&mut s, "Weak Cook", "fish_guild", 1);
+        for i in 0..12 { cook(&mut s, &format!("R{i:02} Cook"), "fish_rimmington", 60 + i as u8); }
+        cook(&mut s, "Low Cook", "fish_rimmington", 20);
+        fisher(&mut s, "Raw Fisher", 77, vec![]); // Cooking 90 in the helper: a Fisher qualifies too, but a Cook with more wins
+        s.fleet.stats.get_mut("Raw Fisher").unwrap().0[3] = 1;
+        let mut moves = 0;
+        tier_cooks(&mut s, &mut moves);
+        assert!(moves <= 4);
+        assert_ne!(s.roster.iter().find(|m| m.name == "Weak Cook").unwrap().site.as_deref(), Some("fish_guild"), "the Cooking-1 guild Cook went back to site work");
+        let at: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Cook && m.site.as_deref() == Some("fish_guild")).map(|m| m.name.as_str()).collect();
+        assert!(at.contains(&"R11 Cook") && at.contains(&"R10 Cook"), "highest cooking first: {at:?}");
+        assert!(!at.contains(&"Low Cook") && !at.contains(&"Raw Fisher"), "{at:?}");
     }
 
     /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"
