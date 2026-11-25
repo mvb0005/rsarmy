@@ -772,7 +772,13 @@ mod tests {
         let mut w = attacked(false); w.hurt_at = None;
         w.npcs.list[0].ntype = 391; w.npcs.list[0].x = 3106;
         let p = ev.interrupt("Bram Thatch", &mut w, false, true, &owners, &[]);
-        match p.as_deref() { Some([Action::WalkNear(x, z, _)]) => assert!((*x as i32 - 3100).abs().max((*z as i32 - 3340).abs()) >= 20), o => panic!("{o:?}") }
+        match p.as_deref() { Some([Action::WalkNear(x, z, _)]) => {
+            // graph-independent: with the webwalk graph loaded flee_tile keeps a BFS end >= far/2 away and farther from the hostile than we are; without it, the nominal far tile
+            let cheb = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+            let t = (*x as i32, *z as i32);
+            assert!(cheb(t, (3100, 3340)) >= 10, "far from start: {t:?}");
+            assert!(cheb(t, (3106, 3340)) > 6, "farther from the guardian than we were: {t:?}");
+        }, o => panic!("{o:?}") }
     }
 
     /// a flee that leaves us still hit is retried after 3 s, not 8 (tree spirit 438, Finn Fletch 2026-11-23)
