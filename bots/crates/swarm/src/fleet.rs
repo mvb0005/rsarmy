@@ -1603,6 +1603,15 @@ fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Op
     }
     drop(s);
     sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = if axe { "fetching a mithril axe".into() } else { "fetching a knife".into() };
+    // a full pack: the Cutler's offer is refused by the server ("doesn't have enough inventory space"), and the partner then declines
+    // (3 closes in a row, benched 60 s, 2026-11-25): drop all of one non-tool item (a log) first so the knife and axe have room
+    let need = (!w.has(KNIFE)) as usize + axe as usize;
+    if w.free_slots() < need.max(1) {
+        if let Some(junk) = w.inv.slots.iter().flatten().map(|(o, _)| *o).find(|o| !KEEP.contains(o)) {
+            let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != junk).collect();
+            return Some(vec![Action::Drop { keep }]);
+        }
+    }
     if at_knife_spot(w) { return Some(vec![]); }
     Some(vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 2))])
 }
