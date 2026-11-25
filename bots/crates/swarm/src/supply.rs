@@ -649,7 +649,7 @@ pub fn report_held(name: &str, w: &World) -> u32 {
 /// the armour couriers: the online Carriers but the iron shipper (courier.rs)
 pub fn couriers(s: &Shared) -> Vec<String> {
     let ship = crate::courier::shipper(s);
-    let mut v: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && ship.as_deref() != Some(m.name.as_str()) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect();
+    let mut v: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && !crate::courier::lobster::is_lobster(m) && ship.as_deref() != Some(m.name.as_str()) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect();
     v.sort(); v
 }
 /// the courier that takes wares at the anvils now: stationed there (on the ground floor, in the desk's reach) with room;

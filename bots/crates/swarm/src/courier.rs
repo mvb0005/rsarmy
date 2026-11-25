@@ -233,6 +233,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
         if w.dist(x, z) > 3 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
         return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 400 }]);
     }
+    // the lobster courier (lobster below) does nothing else
+    if let Some(v) = lobster::plan(m, w, rt, sh) { return Some(v); }
     // the iron shipment first (user, 2026-11-20), but never from inside Plague City's pockets (web walking can't leave them)
     if w.level(STAT_MAGIC) >= 37 && !crate::quest::elena::in_pocket(w) {
         if let Some(v) = ship_plan(m, w, rt, sh) { crate::quest::role::unguest(&m.name); return Some(v); }
@@ -475,6 +477,7 @@ mod tests {
 pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, ROWS);
     crate::held!(v, VISIT);
+    lobster::lock_probe(v);
 }
 
 // ---------------------------------------------------------------- shipments (docs/COURIER.md build order 2-3)
@@ -525,7 +528,7 @@ pub fn shipper(s: &Shared) -> Option<String> {
     // none while the Quartermaster holds all the iron it wants: the shipper idled at the Falador bank ("waiting for the law-farm phase")
     // while two couriers served every ware, and was the one that started a bar run when it flickered offline (2026-11-22)
     if s.fleet.stock_of(crate::fleet::CERT_IRON) >= IRON_WANT { return None; }
-    s.roster.iter().filter(|m| m.job == crate::army::Job::Carrier && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min()
+    s.roster.iter().filter(|m| m.job == crate::army::Job::Carrier && !m.retired && !lobster::is_lobster(m) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min()
 }
 /// is a courier collecting at the pickup right now (standing there)? For the hub Diggers' side (fleet.rs)
 pub fn collecting(s: &Shared) -> Option<String> {
@@ -576,7 +579,7 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
 fn law_wins(at_pickup_desk: bool, law_line: bool) -> bool { !at_pickup_desk || law_line }
 pub fn heard_request(sh: &Arc<Mutex<Shared>>, name: &str, w: &World, who: &str) {
     // (bar_anvil too: without it the stationed courier never answered an anvil Smith's request, every turn timed out at 12 s)
-    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::anvil_bar_desk(), &crate::supply::give_desk(name, crate::supply::HUB)], who, w.frames);
+    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::anvil_bar_desk(), &crate::supply::give_desk(name, crate::supply::HUB), &lobster::desk()], who, w.frames);
     if let Some(p) = w.pos() { crate::desk::heard_request(sh, &[&law_desk((p.0, p.1))], who, w.frames); }
 }
 /// a note arrived at the pickup (fleet think sees the count rise)
@@ -972,4 +975,429 @@ pub fn law_giver_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh:
 pub fn giving_laws(name: &str, _sh: &Arc<Mutex<Shared>>, w: &World) -> bool {
     if !LAW_FROM.lock().unwrap().contains_key(name) { return false; }
     w.has(LAW) || (w.bank_seen && w.bank.count(LAW) > 0)
+}
+
+// ---------------------------------------------------------------- the lobster courier (user, 2026-11-25: "start the lobster courier for the Steels")
+/// The hill-giant Steels' food: cooked lobsters from the Fishing Guild pantry (pantry.rs) to a food desk at the Edgeville bank,
+/// beside the dungeon. One system: the chat market (chatmarket.rs) in front of desk.rs desks, bank to bank.
+/// - **The courier:** one guild Fisher (Fishing ≥ 68, so the guild gate opens) becomes a `Job::Carrier` tagged with site SITE
+///   (the tag is the pin: the roster file keeps it). `draft` picks the online guild Fisher holding the most coins.
+/// - **Pickup:** with its stock (bank + pack, loose and noted) under REFILL_AT, it goes to the guild booth (boat fares for the
+///   round trip from the Treasurer, as the guild Cooks get theirs) and says `wtb lobster REFILL_ASK`. The pantry owner answers
+///   `<name> trade me` and gives a cooked note stack (`pantry_out`), or `<name> no lobster` (it asks again in NO_WAIT).
+/// - **Bank to bank:** at Edgeville it deposits the notes (the bank keeps them as lobsters) and stands at the booth.
+/// - **The desk** (`lobster_out`, ToPartner): a Steel bound for the giants says `wtb lobster <n>` (steel_ask, 7 with nothing
+///   carried); the courier answers `<name> trade me` and trades n unnoted lobsters from a pack buffer (BUFFER, topped up at the
+///   booth whenever it holds under STEEL_MAX), or `<name> no lobster`.
+/// - **Logs:** `LOBSTER answer` per request, `LOBSTER served` per trade (and desk.rs's RATE line), `LOBSTER pickup` per stack,
+///   the Steel's `CHAT ask` and `FARM lobsters from <courier>`, and `LOBSTER DESK stock N` every STATUS_EVERY.
+pub mod lobster {
+    use super::*;
+    use crate::army::{in_trade, Job};
+    use crate::chatmarket::{self, Heard, Msg, OnNo};
+    use crate::desk::{DeskCtl, DeskSpec, Flow, Load, Requeue};
+    use crate::exec::BankOp;
+    use crate::fleet::Site;
+    use crate::world::Region;
+    use rs_proto::chat::norm_name;
+
+    pub const LOBSTER: u16 = 379;
+    pub const NOTE: u16 = 380;
+    /// the roster tag (Member.site) of the lobster courier: no such fleet site, so nothing deals it work
+    pub const SITE: &str = crate::pantry::COOKED_TAKER_SITE;
+    /// the Edgeville bank booth (fleet::BANKS "edgeville")
+    pub const BOOTH: (u16, i32, i32) = crate::fleet::BANKS[3];
+    pub const DESK: &str = "lobster_out";
+    /// back to the pantry under this many lobsters (bank + pack): about 8 Steels' worth
+    pub const REFILL_AT: u32 = 60;
+    /// one note stack per pickup (one slot)
+    pub const REFILL_ASK: u32 = 500;
+    /// loose lobsters kept in the pack for the Steels, topped up at the booth whenever it holds under STEEL_MAX
+    pub const BUFFER: u32 = 20;
+    /// the most one Steel gets per trade
+    pub const STEEL_MAX: u32 = 8;
+    pub const STATUS_EVERY: Duration = Duration::from_secs(180);
+    /// the pantry said no: ask again this much later
+    const NO_WAIT: Duration = Duration::from_secs(60);
+    /// a Steel's whole try at the desk; then STEEL_OFF (the cooks meanwhile)
+    const STEEL_WAIT: Duration = Duration::from_secs(150);
+    const STEEL_OFF: Duration = Duration::from_secs(5 * 60);
+    /// boat fares for the round trip west to the guild and back (2 each way), with a margin
+    pub const FARES: u32 = 4 * crate::fleet::BOAT_FARE + 10;
+    const TWO_FARES: u32 = 2 * crate::fleet::BOAT_FARE + 10;
+    /// the desk counts as open to the Steels while the courier stood at it this recently
+    const OPEN_FRESH: Duration = Duration::from_secs(30);
+
+    pub fn is_lobster(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(SITE) }
+    pub fn desk() -> DeskSpec { DeskSpec { name: DESK, flow: Flow::ToPartner, at: (BOOTH.1, BOOTH.2), level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::Always } }
+    fn guild() -> Option<&'static Site> { crate::fleet::sites().sites.iter().find(|x| crate::pantry::is_pantry(x)) }
+    fn on_ground(w: &World) -> bool { w.region() == Region::Surface && w.pos().is_some_and(|p| p.2 == 0) }
+    /// standing at the Edgeville booth (the desk)
+    pub fn by_desk(w: &World) -> bool { on_ground(w) && w.dist(BOOTH.1, BOOTH.2) <= 4 }
+    fn at_guild(w: &World, site: &Site) -> bool { let st = crate::pantry::stand(site); on_ground(w) && w.dist(st.0, st.1) <= 3 }
+    /// everything but coins and lobsters (loose or noted) goes into the bank (bank non-essentials: the lobster pot too)
+    fn junk(w: &World) -> Vec<u16> {
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| ![COINS, LOBSTER, NOTE].contains(o)).collect();
+        v.sort(); v.dedup(); v
+    }
+
+    #[derive(Default)]
+    struct Book {
+        courier: Option<String>,
+        loose: u32, notes: u32, bank: u32,
+        /// at the desk and serving (the Steels come only then)
+        open: bool,
+        seen: Option<Instant>,
+        /// Steel → the lobsters it asked for
+        wants: HashMap<String, u32>,
+        /// desk trades booked (the desk's `done` as last seen), lobsters served, pickups
+        done: u64, served: u64, lobsters: u64, pickups: u64, picked: u64,
+        answers: u64, nos: u64,
+        line: Option<(Instant, u32, u64, u64)>,
+        started: Option<Instant>,
+    }
+    static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
+    /// Steel → (at the desk since, lobsters held then, frame then)
+    static STEELS: LazyLock<Mutex<HashMap<String, (Instant, u32, u64)>>> = LazyLock::new(Default::default);
+    /// the courier's pickup ask: from this frame (the owner's `trade me` is read from it on), and no new ask until
+    static PICK_FROM: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+    static PICK_RETRY: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+    /// Steel → no lobster desk until
+    static OFF: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+    // ------------------------------------------------ pure decisions (unit tested)
+    /// The refill decision: back to the pantry once the stock (bank + pack, loose and noted) is under REFILL_AT, never with a
+    /// note stack still to bank or a Steel in the desk's line.
+    pub fn refill(stock: u32, notes: u32, serving: bool) -> bool { notes == 0 && !serving && stock < REFILL_AT }
+    /// The desk's answer to a heard ask: None = not the desk's (a Steel's `wtb lobster <n>` only); Some(true) = `trade me`,
+    /// Some(false) = `no lobster`. A big ask is served STEEL_MAX.
+    pub fn answer(steel: bool, buy: bool, obj: u16, n: u32, stock: u32) -> Option<bool> {
+        if !steel || !buy || obj != LOBSTER || n == 0 { return None; }
+        Some(stock >= n.min(STEEL_MAX))
+    }
+    /// What a trade with a Steel moves: its ask (at most STEEL_MAX) of the pack's loose lobsters. None until the pack holds it.
+    pub fn serve_load(loose: u32, want: u32) -> Option<Load> { let n = want.clamp(1, STEEL_MAX); (loose >= n).then(|| vec![(LOBSTER, n)]) }
+    /// The courier's booth visit at Edgeville (None: none needed): the junk and a carried note stack in, and the pack's loose
+    /// lobsters topped up to BUFFER while it holds under STEEL_MAX.
+    pub fn bank_step(loose: u32, notes: u32, bank: u32, junk: &[u16]) -> Option<Vec<BankOp>> {
+        let mut ops: Vec<BankOp> = junk.iter().map(|o| BankOp::DepositAll(*o)).collect();
+        if notes > 0 { ops.push(BankOp::DepositAll(NOTE)); }
+        if loose < STEEL_MAX && bank + notes > 0 { ops.push(BankOp::WithdrawN { obj: LOBSTER, n: (loose + bank + notes).min(BUFFER) }); }
+        (!ops.is_empty()).then_some(ops)
+    }
+    /// A Steel's ask: half again the giants' heal target (farm::GIANT_HEAL) less the healing it carries, in lobsters (heal 12),
+    /// at least 1 and at most STEEL_MAX and its free slots (0: no room, no ask).
+    pub fn steel_ask(heal_held: u32, free: usize) -> u32 {
+        (crate::farm::GIANT_HEAL * 3 / 2).saturating_sub(heal_held).div_ceil(12).clamp(1, STEEL_MAX).min(free as u32)
+    }
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub enum Food { Lobster, Shrimp }
+    /// Where a hungry giants Steel gets food: the Edgeville lobster desk while it is open to it, else the Rimmington cooks'
+    /// shrimps, else nowhere (the goblins meanwhile).
+    pub fn steel_food(lobster_ok: bool, cooks_ok: bool) -> Option<Food> {
+        if lobster_ok { Some(Food::Lobster) } else if cooks_ok { Some(Food::Shrimp) } else { None }
+    }
+    /// The LOBSTER DESK status line.
+    #[allow(clippy::too_many_arguments)]
+    pub fn status_line(who: &str, loose: u32, notes: u32, bank: u32, open: bool, prev: Option<u32>, served: (u64, u64), pickups: u64, mins: u64) -> String {
+        let stock = loose + notes + bank;
+        format!("LOBSTER DESK stock {stock} ({loose} in the pack, {notes} noted, {bank} banked; {} in {mins} min) · {who} {} · served {} Steels {} lobsters, {pickups} pickups in {mins} min",
+            prev.map_or("?".into(), |p| format!("{:+}", stock as i64 - p as i64)), if open { "at the desk" } else if refill(stock, notes, false) { "off to the pantry" } else { "away" }, served.0, served.1)
+    }
+
+    /// the lobster desk is open to this Steel: the courier stands at it with a Steel's worth, and it didn't fail us lately
+    pub fn lobster_ok(name: &str) -> bool {
+        let open = { let b = BOOK.lock().unwrap(); b.open && b.seen.is_some_and(|t| t.elapsed() < OPEN_FRESH) && b.loose + b.bank >= STEEL_MAX };
+        open && OFF.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t)
+    }
+    pub fn to_desk() -> Vec<Action> { vec![Action::Travel(Goal::near(0, BOOTH.1, BOOTH.2, 3))] }
+
+    /// One guild Fisher (Fishing ≥ 68) becomes the lobster courier, once: the online one holding the most coins (the fares).
+    pub fn draft(s: &mut Shared, moves: &mut usize) {
+        if *moves >= 4 || s.roster.iter().any(|m| !m.retired && is_lobster(m)) { return; }
+        let fish = |n: &str| s.fleet.stats.get(n).map_or(1, |x| x.0[1]);
+        let coins = |n: &str| s.live.get(n).map_or(0, |l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, c)| *c).sum::<u32>());
+        let pick = s.roster.iter()
+            .filter(|m| m.job == Job::Fisher && !m.retired && m.site.as_deref().is_some_and(|x| x.starts_with("fish_guild")) && s.live.get(&m.name).is_some_and(|l| l.online)
+                && fish(&m.name) >= 68 && !crate::farm::on_shift(&m.name))
+            .max_by_key(|m| (coins(&m.name), std::cmp::Reverse(m.name.clone()))).map(|m| (m.name.clone(), fish(&m.name), coins(&m.name)));
+        let Some((n, f, c)) = pick else { return };
+        if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = Job::Carrier; m.site = Some(SITE.into()); }
+        s.event(format!("{n}: guild Fisher → lobster courier (Fishing {f}, {c} coins): the pantry's cooked lobsters to the Steels' food desk at Edgeville"));
+        s.save_roster();
+        *moves += 1;
+    }
+
+    /// What the courier's think does at a desk (fleet::think): None = its plan runs
+    pub enum Mode { Pickup { site: &'static Site, owner: String }, Serve }
+    fn counts(w: &World) -> (u32, u32, u32) { (w.inv.count(LOBSTER), w.inv.count(NOTE), if w.bank_seen { w.bank.count(LOBSTER) } else { 0 }) }
+
+    /// Every think of the lobster courier: publish its stock, book a pickup, the status line, and say which desk it works now.
+    pub fn think(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: bool) -> Option<Mode> {
+        let (loose, notes, bank) = counts(w);
+        let stock = loose + notes + bank;
+        let serving = crate::desk::has_work(sh, &desk());
+        let mut events: Vec<String> = vec![];
+        let site = guild();
+        // a pickup done: the note stack is in the pack and the window closed
+        if notes > 0 && !window_recent && chatmarket::asking(name) {
+            if let Some(g) = site { crate::pantry::done(name, g, sh); }
+            PICK_FROM.lock().unwrap().remove(name);
+            let mut b = BOOK.lock().unwrap(); b.pickups += 1; b.picked += notes as u64;
+            events.push(format!("{name}: LOBSTER pickup: {notes} lobster notes from the pantry (stock {} → {stock}); to Edgeville", stock - notes));
+        }
+        let retry = PICK_RETRY.lock().unwrap().get(name).is_some_and(|t| Instant::now() < *t);
+        let pickup = site.filter(|g| at_guild(w, g) && ((window_recent && chatmarket::asking(name)) || (!retry && refill(stock, notes, serving) && w.free_slots() > 0 && junk(w).is_empty() && w.bank_seen)));
+        let mode = if let Some(g) = pickup {
+            crate::pantry::owner(&sh.lock().unwrap(), g).map(|owner| Mode::Pickup { site: g, owner })
+        } else if by_desk(w) && notes == 0 && (window_recent || serving || !refill(stock, notes, false)) { Some(Mode::Serve) } else { None };
+        {
+            let mut b = BOOK.lock().unwrap();
+            b.courier = Some(name.to_string());
+            if !window_recent { b.loose = loose; b.notes = notes; if w.bank_seen { b.bank = bank; } }
+            b.open = matches!(mode, Some(Mode::Serve)) && !refill(stock, notes, false);
+            b.seen = Some(Instant::now());
+            b.started.get_or_insert_with(Instant::now);
+            if b.line.is_none_or(|l| l.0.elapsed() >= STATUS_EVERY) {
+                let prev = b.line;
+                let mins = prev.map_or(0, |p| p.0.elapsed().as_secs() / 60);
+                let served = (b.served - prev.map_or(0, |p| p.2), b.lobsters - prev.map_or(0, |p| p.3));
+                events.push(status_line(name, b.loose, b.notes, b.bank, b.open, prev.map(|p| p.1), served, b.pickups, mins));
+                b.line = Some((Instant::now(), b.loose + b.notes + b.bank, b.served, b.lobsters));
+            }
+        }
+        if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(e); } }
+        mode
+    }
+
+    /// The courier's desk work this frame (fleet::think, at_desk): ask the pantry for a stack, or serve the Steels.
+    pub fn tick(name: &str, mode: &Mode, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+        let window = in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        match mode {
+            Mode::Pickup { site, owner } => {
+                let spec = crate::pantry::out_desk(site);
+                let f0 = *PICK_FROM.lock().unwrap().entry(name.to_string()).or_insert(w.frames);
+                if window || crate::desk::in_line(sh, &spec, name) { crate::desk::partner_tick(name, owner, &spec, &vec![], w, out, sh, ctl); return; }
+                if chatmarket::asker_tick(name, owner, spec.name, spec.at, true, LOBSTER, REFILL_ASK, OnNo::Wait(NO_WAIT), w, out, sh) {
+                    // only on the owner's `trade me`: chat's fallback (the asker queues itself after ASK_WAIT) would put us in
+                    // pantry_out's line, whose default load is the Cooks' raw notes
+                    let me = norm_name(name);
+                    let answered = w.heard_from(owner, f0).any(|h| matches!(chatmarket::parse(&h.1), Some(Msg::Trade { who }) if norm_name(&who) == me));
+                    if answered { crate::desk::partner_tick(name, owner, &spec, &vec![], w, out, sh, ctl); }
+                    else {
+                        chatmarket::clear(name);
+                        crate::desk::leave(sh, &spec, name);
+                        PICK_FROM.lock().unwrap().remove(name);
+                        PICK_RETRY.lock().unwrap().insert(name.to_string(), Instant::now() + NO_WAIT);
+                        sh.lock().unwrap().event(format!("{name}: LOBSTER pickup: {owner} didn't answer `wtb lobster {REFILL_ASK}` in {} s; asking again in {} s", chatmarket::ASK_WAIT.as_secs(), NO_WAIT.as_secs()));
+                    }
+                }
+            }
+            Mode::Serve => serve(name, window, w, out, exec, sh, ctl),
+        }
+    }
+
+    fn serve(name: &str, window: bool, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+        let spec = desk();
+        let (loose, _, bank) = counts(w);
+        let stock = loose + bank;
+        // the asks heard (Shared held; BOOK after it, never the other way)
+        chatmarket::owner_listen(name, 0, &[DESK], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
+            let steel = s.roster.iter().any(|m| m.name == h.who && m.job == Job::Duelist && !m.retired);
+            let yes = answer(steel, h.buy, h.obj, h.n, stock)?;
+            let ask = chatmarket::render_ask(h.buy, h.item, h.n);
+            let mut b = BOOK.lock().unwrap();
+            if yes {
+                crate::desk::enqueue(s, &spec, h.who);
+                b.wants.insert(h.who.to_string(), h.n);
+                b.answers += 1;
+                Some((chatmarket::render_trade(h.who), format!("{name}: LOBSTER answer {} {ask}: trade me (stock {stock})", h.who)))
+            } else {
+                b.nos += 1;
+                Some((chatmarket::render_no(h.who, "lobster"), format!("{name}: LOBSTER answer {} {ask}: no lobster (stock {stock})", h.who)))
+            }
+        });
+        // a trade booked by the desk: one line per Steel served
+        let (done, last) = { let s = sh.lock().unwrap(); s.desks.get(DESK).map(|d| (d.done, d.rates.back().cloned())).unwrap_or_default() };
+        let served = {
+            let mut b = BOOK.lock().unwrap();
+            if done > b.done {
+                b.done = done;
+                last.map(|(p, items, ticks)| { b.served += 1; b.lobsters += items as u64; b.wants.remove(&p); format!("{name}: LOBSTER served {p} {items} lobsters in {ticks} ticks (stock {stock})") })
+            } else { None }
+        };
+        if let Some(e) = served { sh.lock().unwrap().event(e); }
+        let wants = BOOK.lock().unwrap().wants.clone();
+        let load_for = move |_: &Shared, _: &DeskSpec, p: &str| -> Option<Load> { serve_load(loose, wants.get(p).copied().unwrap_or(7)) };
+        let current = crate::desk::current(sh, &spec).is_some();
+        if window || current {
+            if !exec.busy() { crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &load_for); }
+            return;
+        }
+        if exec.busy() { return; }
+        if !w.bank_seen { exec.set(vec![Action::BankOps { booth: BOOTH, ops: vec![], timeout: 30 }]); return; }
+        if let Some(ops) = bank_step(loose, 0, bank, &junk(w)) {
+            sh.lock().unwrap().event(format!("{name}: LOBSTER bank: {loose} in the pack, {bank} banked; topping up to {BUFFER}"));
+            exec.set(vec![Action::BankOps { booth: BOOTH, ops, timeout: 45 }]);
+            return;
+        }
+        crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &load_for);
+    }
+
+    /// The courier's plan (courier::plan, before everything but the escape): refill at the guild, else stand at the Edgeville desk.
+    pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+        if !is_lobster(m) { return None; }
+        let (loose, notes, bank) = counts(w);
+        let stock = loose + notes + bank;
+        let serving = crate::desk::has_work(sh, &desk());
+        let Some((x, _, _)) = w.pos() else { return Some(vec![]) };
+        let west = crate::fleet::west_side(x);
+        let coins = w.inv.count(COINS);
+        let state = |s: &str| sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = s.into();
+        let Some(g) = guild() else { return Some(vec![]) };
+        if refill(stock, notes, serving) {
+            // the boat fares for the round trip west and back, from the Treasurer (the guild Cooks' way); pickpocket only if it can't
+            if !west && coins < FARES {
+                if let Some(v) = crate::fleet::want_coins(m, w, rt, sh, FARES) { state("lobster courier: fares from the Treasurer"); return Some(v); }
+                if coins < TWO_FARES { state("lobster courier: earning the boat fare"); return Some(crate::fleet::earn_fare(w, rt).unwrap_or_default()); }
+            }
+            if !at_guild(w, g) { let st = crate::pantry::stand(g); return Some(vec![Action::Travel(Goal::near(0, st.0, st.1, 2))]); }
+            let junk = junk(w);
+            if !junk.is_empty() || !w.bank_seen {
+                return Some(vec![Action::BankOps { booth: crate::pantry::booth(g), ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }]);
+            }
+            // think's pickup mode asks the pantry
+            return Some(vec![]);
+        }
+        if west && coins < TWO_FARES { state("lobster courier: earning the boat fare"); return Some(crate::fleet::earn_fare(w, rt).unwrap_or_default()); }
+        if !by_desk(w) { return Some(to_desk()); }
+        if let Some(ops) = bank_step(loose, notes, bank, &junk(w)) {
+            if notes > 0 { sh.lock().unwrap().event(format!("{}: LOBSTER bank: {notes} notes in at Edgeville (bank {bank} → {})", m.name, bank + notes)); }
+            return Some(vec![Action::BankOps { booth: BOOTH, ops, timeout: 60 }]);
+        }
+        if !w.bank_seen { return Some(vec![Action::BankOps { booth: BOOTH, ops: vec![], timeout: 30 }]); }
+        Some(vec![])
+    }
+
+    /// A giants Steel at the Edgeville desk (farm::cook_tick, before the cooks): ask the courier for lobsters, take the trade.
+    /// true = the lobster desk has this think (the cooks' desk waits).
+    #[allow(clippy::too_many_arguments)]
+    pub fn steel_tick(name: &str, hungry: bool, heal_held: u32, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) -> bool {
+        let spec = desk();
+        let trading = in_trade(w);
+        let held = w.inv.count(LOBSTER);
+        let since = STEELS.lock().unwrap().get(name).copied();
+        let end = |why: Option<String>| {
+            STEELS.lock().unwrap().remove(name);
+            chatmarket::clear(name);
+            crate::desk::leave(sh, &spec, name);
+            if let Some(e) = why { sh.lock().unwrap().event(e); }
+        };
+        if !(by_desk(w) && (trading || (hungry && (since.is_some() || lobster_ok(name))))) {
+            if let Some((_, h0, _)) = since {
+                if trading { return true; }
+                end((held > h0).then(|| format!("{name}: FARM lobsters from the courier: {h0} -> {held}")));
+            }
+            return false;
+        }
+        let Some(owner) = BOOK.lock().unwrap().courier.clone() else { return false };
+        let (t0, h0, f0) = *STEELS.lock().unwrap().entry(name.to_string()).or_insert((Instant::now(), held, w.frames));
+        if !trading && held > h0 { end(Some(format!("{name}: FARM lobsters from {owner}: {h0} -> {held}"))); return true; }
+        let me = norm_name(name);
+        let told_no = w.heard_from(&owner, f0).any(|h| matches!(chatmarket::parse(&h.1), Some(Msg::No { who, .. }) if norm_name(&who) == me));
+        if !trading && (told_no || t0.elapsed() > STEEL_WAIT) {
+            OFF.lock().unwrap().insert(name.to_string(), Instant::now() + STEEL_OFF);
+            end(Some(format!("{name}: FARM no lobsters from {owner} ({}): the cooks for {} min", if told_no { "no lobster" } else { "no trade in 150 s" }, STEEL_OFF.as_secs() / 60)));
+            return true;
+        }
+        let n = steel_ask(heal_held, w.free_slots());
+        if n == 0 { end(None); return false; }
+        if trading || !exec_busy {
+            let go = chatmarket::asker_tick(name, &owner, DESK, spec.at, true, LOBSTER, n, OnNo::Wait(STEEL_WAIT), w, out, sh);
+            if trading || go { crate::desk::partner_tick(name, &owner, &spec, &vec![], w, out, sh, ctl); }
+        }
+        true
+    }
+
+    /// fleet status → "lobster"
+    pub fn status() -> serde_json::Value {
+        let b = BOOK.lock().unwrap();
+        serde_json::json!({ "courier": b.courier, "open": b.open, "stock": b.loose + b.notes + b.bank, "pack": b.loose, "notes": b.notes, "bank": b.bank,
+            "served": b.served, "lobsters": b.lobsters, "answers": b.answers, "nos": b.nos, "pickups": b.pickups, "picked": b.picked,
+            "steels_at_desk": STEELS.lock().unwrap().len() })
+    }
+
+    pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+        crate::held!(v, BOOK);
+        crate::held!(v, STEELS);
+        crate::held!(v, OFF);
+        crate::held!(v, PICK_FROM);
+        crate::held!(v, PICK_RETRY);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// it refills under REFILL_AT, never with notes to bank or a Steel in line
+        #[test]
+        fn refill_decision() {
+            assert!(refill(0, 0, false), "empty: to the pantry");
+            assert!(refill(REFILL_AT - 1, 0, false));
+            assert!(!refill(REFILL_AT, 0, false), "a refill's worth left: keep serving");
+            assert!(!refill(500, 0, false));
+            assert!(!refill(10, 0, true), "a Steel in line: serve it first");
+            assert!(!refill(0, 500, false), "holding a stack: bank it at Edgeville");
+        }
+
+        /// `wtb lobster 7` from a Steel is answered `trade me` and served 7 loose lobsters, once the pack holds them
+        #[test]
+        fn serves_wtb_lobster_7() {
+            use rs_proto::chat::{pack, unpack};
+            let heard = unpack(&pack(&chatmarket::render_ask(true, "lobster", steel_ask(0, 20))));
+            let Some(Msg::Ask { buy, item, n }) = chatmarket::parse(&heard) else { panic!("{heard}") };
+            assert_eq!((buy, item.as_str(), n), (true, "lobster", 7), "a Steel with nothing carried asks 7");
+            let obj = chatmarket::item_id(&item).unwrap();
+            assert_eq!(answer(true, buy, obj, n, 480), Some(true));
+            assert_eq!(answer(true, buy, obj, n, 5), Some(false), "under the ask: no lobster");
+            assert_eq!(answer(false, buy, obj, n, 480), None, "only Steels");
+            assert_eq!(answer(true, false, obj, n, 480), None, "a wts is not ours");
+            assert_eq!(answer(true, true, 377, n, 480), None, "raw lobster is the pantry's");
+            assert_eq!(serve_load(20, n), Some(vec![(LOBSTER, 7)]));
+            assert_eq!(serve_load(5, n), None, "the pack first");
+            assert_eq!(serve_load(20, 50), Some(vec![(LOBSTER, STEEL_MAX)]), "a big ask is capped");
+            // the booth tops the pack up (notes in first); a full enough pack needs no visit
+            let ops = bank_step(3, 500, 0, &[301]).unwrap();
+            assert!(matches!(ops[0], BankOp::DepositAll(301)) && matches!(ops[1], BankOp::DepositAll(NOTE)) && matches!(ops[2], BankOp::WithdrawN { obj: LOBSTER, n: BUFFER }), "{ops:?}");
+            assert!(bank_step(STEEL_MAX, 0, 400, &[]).is_none());
+            assert!(bank_step(0, 0, 0, &[]).is_none(), "nothing to draw");
+            assert_eq!(chatmarket::parse(&unpack(&pack(&chatmarket::render_no("Fen Steel", "lobster")))), Some(Msg::No { who: "fen steel".into(), item: "lobster".into() }));
+        }
+
+        /// the ask: half again GIANT_HEAL less what it carries, in lobsters
+        #[test]
+        fn steel_asks_by_heal() {
+            assert_eq!(steel_ask(0, 20), 7);
+            assert_eq!(steel_ask(36, 20), 4);
+            assert_eq!(steel_ask(200, 20), 1);
+            assert_eq!(steel_ask(0, 3), 3, "its free slots");
+            assert_eq!(steel_ask(0, 0), 0);
+        }
+
+        /// the giants' food: the Edgeville lobster desk first, then the Rimmington shrimps, then none (goblins)
+        #[test]
+        fn steel_food_source_order() {
+            assert_eq!(steel_food(true, true), Some(Food::Lobster));
+            assert_eq!(steel_food(true, false), Some(Food::Lobster));
+            assert_eq!(steel_food(false, true), Some(Food::Shrimp));
+            assert_eq!(steel_food(false, false), None);
+        }
+
+        #[test]
+        fn status_line_reads() {
+            let l = status_line("Bo Mason", 20, 0, 460, true, Some(500), (3, 21), 1, 3);
+            assert!(l.starts_with("LOBSTER DESK stock 480 (20 in the pack, 0 noted, 460 banked; -20 in 3 min) · Bo Mason at the desk · served 3 Steels 21 lobsters"), "{l}");
+            assert!(status_line("B", 0, 0, 10, false, None, (0, 0), 0, 0).contains("off to the pantry"));
+        }
+    }
 }

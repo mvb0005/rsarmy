@@ -231,7 +231,7 @@ fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
 /// the bank (already looked: `bank_seen`) works the goblins until the bank has some
 pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     let p = pen_of(name)?;
-    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && !cooks_ok(name) { return Some(&GOBLINS); }
+    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && crate::courier::lobster::steel_food(crate::courier::lobster::lobster_ok(name), cooks_ok(name)).is_none() { return Some(&GOBLINS); }
     Some(p)
 }
 /// the bank may still give this fighter food: not looked yet, or it holds some and our last trip there (more than 20 s
@@ -259,6 +259,7 @@ fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().unwrap().get(name).is_none_or(
 /// (swarm::desk, the same desk the gatherers use). Served or not in COOK_WAIT, it goes on (cooks_ok / COOK_OFF).
 pub fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) {
     let Some(pen) = pen_of(name).filter(|p| p.food > 0) else { return };
+    if crate::courier::lobster::steel_tick(name, cook_hungry(pen, w), heal_held(w), w, out, sh, ctl, exec_busy) { return; }
     let spec = crate::fleet::cook_food_desk();
     let at = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     let trading = in_trade(w);
@@ -568,10 +569,17 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         return vec![Action::WalkNear(DRAYNOR_BANK.0, DRAYNOR_BANK.1, 1),
             Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
     }
-    // no bank food: the cooks' food desk (cook_tick runs the trade once we stand there)
-    if cook_hungry(pen, w) && cooks_ok(name) && !can_fetch(name, w) {
-        if crate::courier::by_cooks(w, 10) { return vec![]; }
-        if let Some(v) = crate::courier::to_cook_food(name, w, rt) { return v; }
+    // no bank food: the Edgeville lobster desk (courier.rs lobster), else the cooks' food desk (cook_tick runs the trade once we stand there)
+    if cook_hungry(pen, w) && !can_fetch(name, w) {
+        use crate::courier::lobster::{self as lob, Food};
+        match lob::steel_food(lob::lobster_ok(name), cooks_ok(name)) {
+            Some(Food::Lobster) => return if lob::by_desk(w) { vec![] } else { lob::to_desk() },
+            Some(Food::Shrimp) => {
+                if crate::courier::by_cooks(w, 10) { return vec![]; }
+                if let Some(v) = crate::courier::to_cook_food(name, w, rt) { return v; }
+            }
+            None => {}
+        }
     }
     if pen.from_spawn.is_empty() {
         // inside the Travel radius of the camp but outside the zone (Zed Steel stood at 3246,3243, 1 tile west of the goblin zone,

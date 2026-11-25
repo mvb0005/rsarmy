@@ -244,3 +244,20 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
     Note stacks replaced them.
 - Combat shifts: 2 deaths in one shift end it for that window (`farm::SHIFT_DEATHS`), and the pilot fishes again. Guild
   raw fish and the pot or harpoon count as the Fisher's (`raw_held`, `fisher_keeps`).
+
+## The lobster courier (2026-11-25, courier.rs `lobster`)
+The hill-giant Steels' food: the pantry's cooked lobsters carried to a food desk at the Edgeville bank, beside the dungeon.
+- **Who:** one guild Fisher with Fishing ≥ 68 (the guild gate) and the most coins becomes a `Job::Carrier` with roster site
+  `lobster` (`pantry::COOKED_TAKER_SITE`). The tag is the pin. It sits outside `fleet.carriers`, the iron shipper, the armour
+  couriers and weapon orders.
+- **Pickup:** once stock (bank + pack, loose and noted) is under `REFILL_AT` (60), it takes 4 boat fares + 10 from the Treasurer
+  and says `wtb lobster 500` at the guild booth. The owner answers with a cooked note stack (`pantry::courier_reply` /
+  `cooked_load`, at least 100). It trades only on `<name> trade me`. Silence means a retry in 60 s, never chat's queue
+  fallback, because `pantry_out`'s default load is the Cooks' raw notes.
+- **Desk** `lobster_out` (ToPartner) at the Edgeville booth: it banks the notes (bank to bank) and keeps 20 loose lobsters in
+  its pack. A Steel says `wtb lobster <n>`: `steel_ask` gives 7 with no food carried (81 heal less what it holds, ÷ 12, at
+  most 8 and its free slots). The courier answers `<name> trade me` or `<name> no lobster`.
+- **Steels (farm.rs):** a hungry giants Steel tries the lobster desk (`lobster_ok`: courier at the desk with ≥ 8), then the
+  Rimmington shrimps, then goblins. A `no`, or no trade in 150 s, means the cooks for 5 min.
+- **Check:** `state` → `fleet.lobster` (courier, open, stock, pack, bank, served, lobsters, pickups). Logs: `LOBSTER answer|served|pickup|bank`,
+  `LOBSTER DESK stock N` every 3 min, the Steel's `CHAT ask … wtb lobster 7` and `FARM lobsters from <courier>: a -> b`.
