@@ -112,6 +112,18 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    bot 9.4k before, 9.2-9.7k during (fish_in unusable: 12 hot reloads in the hour, and `fish-tiers` drafted 20 Fishers to
    Cooks). Tick 391 ms mean before, 135-286 during (other loads moved too; ~3 extra fighters is noise). 0 pilot deaths.
 
+4. **Adamant (2026-11-25, Q5; ADR "Slice 4").** Adamantite at Lumbridge swamp (2 rocks) and the Pirates' Hideout (1 rock,
+   Wilderness 54), both banked at the Quartermaster's. The hobgoblin mine (7 rocks) is out: 24 hobgoblins stand 3-5 tiles
+   from its rocks. The Dwarven Mine's 3 are out too (king scorpions 2-3 tiles away). Mining-70 Diggers climb to adamantite
+   ("ore level"). The Quartermaster keeps the adamant notes' coal from smelters under 70. Adamant bars go to anvils at 73+.
+   Stock: adamant scimitar and med helm now, armour at 77-88. With nothing makeable under target, the targets double.
+   The adamant scimitar is a Steel weapon. **Live:** measured 20:35-21:21 UTC, 46 min. 3 Diggers moved in within 2 min (2 by ore demand off mithril/iron, 1 hub iron
+   Digger who bought a rune pickaxe first). About 12 adamantite mined (~15/h; the rocks cap it near 25/h at 484 players).
+   Una Wright (73) smelted the first 4 adamant bars from a reserved 24-coal pack. 0 adamant pieces yet: a bar run needs 8
+   bars at the furnace. Coal at the QM: 1,397 in 15 min (lumpy hand-ins; ≥ 1.5k/h held). 0 Digger deaths at the adamant
+   sites. Tick 150 ms mean / 224 p95 at 484 players (153 / 290 before). RAISE restarted the anvils at once. It also exposed a
+   hand-over bug: 27 bars and a hammer left no slot for the notes, and 5 Smiths' withdraws timed out. Fixed in 95faca5 (0 since).
+
 ## (f) Open questions for the user
 1. Stock bank: the QM's bank, or a dedicated "Armoury" account?
 2. The combat budget: is 2 h per bot per day right, and should the RC group and the Diggers be exempt?
@@ -137,5 +149,5 @@ bots all the time, given how run energy works."
   is supply-bound on ferries; see the rc-army skill). Diggers come after the pilot.
 - **Iron (Q4):** stop iron platebodies for xp; keep the iron ore for steel (coal is the limit). Sell surplus iron
   platebodies only if coins are ever short (the Treasurer holds 12.2M).
-- **Adamant (Q5):** wait until mithril flows (slice 2), then mine adamantite (Wilderness OK).
+- **Adamant (Q5):** wait until mithril flows (slice 2), then mine adamantite (Wilderness OK). Started 2026-11-25 (slice 4, (e) 4).
 - **Axes (Q6):** yes, upgrade Woodcutter axes from stock in slice 2 (tools beat armour for gatherers).

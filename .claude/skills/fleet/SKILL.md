@@ -135,6 +135,25 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - **Axes to swarm-wood:** desks don't cross pods, so a courier drops ≤ 10 mithril axes on the Cutler's tile (the knife
   spot). The Cutler takes what its Woodcutters lack (60 s after the drop), and the courier takes the rest back at 150 s.
   The Cutler hands them out at the knife desk. Look for `STOCK axe run` events and `fleet.stock.axes`.
+## Adamant (slice 4, 2026-11-25; doc 11 (e) 4)
+- **Ore:** `gen-fleet-sites.py` mines adamantite (Mining 70) where no hostile spawn reaches a rock, **the Wilderness included**
+  (`ok_wild`), with webwalk risk ≤ 120 from the Quartermaster: `adamantite_lumbridge_swamp` (2 rocks) and
+  `adamantite_pirates_hideout` (1 rock, Wilderness 54). Both bank at the Quartermaster's bank (every load to qm_in; a
+  Digger carries only its pickaxe). Out: the hobgoblin mine (7 rocks, 24 hobgoblins 3-5 tiles away), the Dwarven Mine's 3
+  (king scorpions 2-3 tiles, risk 152-161), Al Kharid (scorpions), Crandor and the Edgeville dungeon (no path), Karamja
+  (no bank). A rock respawns in 800 ticks scaled by the player count (~700 ticks at 484 players): about 8 ore/h a rock.
+- **Diggers:** the bar mix (`BAR_MIX` steel 4 : mithril 1 : adamant 1) deals adamantite a few Diggers. A Digger at Mining 70
+  climbs off a short ore too (`ore_move` " (ore level)"), and a lower Digger refills its rock by ore demand.
+- **Smelting:** only a 70+ furnace Smith smelts it (pick_recipe smelts it first). The Quartermaster keeps 6 coal per
+  adamantite note (up to one 10-pack load, 240) back from smelters under 70 (`coal_reserve`).
+- **Anvils:** adamant bars go only to anvil Smiths at 73+ (`smiths_bar`, `stock::bar_level`: the med helm). Stock: adamant
+  scimitar 30 (75), med helm 30 (73); full helm, kite, legs and body 20 each wait for 77-88. With nothing under target a
+  Smith can make, every target counts double (`RAISE`), so the anvils keep making steel and mithril kits.
+- **Steels:** `duel::WEAPONS` starts with the adamant scimitar (slash style), so the book orders it from a 75 once a Smith
+  holds 2 adamant bars. Pickaxes stay Nurmof's (rune for 45 of 79 Diggers); the adamant axe is not in the stock yet (the
+  cross-pod axe drop is `MITHRIL_AXE` only).
+- Watch: `state` → `fleet.qm.bars.adamantite`, `fleet.qm.ore_in.adamantite`, `fleet.stock.pieces.adamant_*`; log
+  `YIELD mine 2104|2105`, `(ore level)`.
 ## Combat shifts (slice 3 pilot, 2026-11-25; farm.rs "combat shifts")
 - Control `"combat_shifts": N` (swarm pod): the first N Fishers by sorted name are pilots. Pilot i's window starts at
   i x 86400/N s into each UTC day and lasts 2 h (stateless: survives reloads), so 40 pilots means 3-4 on shift at once.

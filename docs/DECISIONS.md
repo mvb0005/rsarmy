@@ -917,3 +917,37 @@ heal 3 and were added to survive::FOOD and the fleet KEEP. The owner cook keeps 
   Steels never trained Defence.
 - Bare-handed fighters need the unarmed buttons (5860/5862/5861).
 - The pens' paper load counted questing and stat-less Steels.
+
+## 2026-11-25: Slice 4: the adamant tier (adamantite sites, a coal reserve, adamant stock, raised targets) (doc 11)
+Q5 said: once mithril flows, mine adamantite (Wilderness OK). It flowed (the stock went 0 → 556 pieces in 48 min, and every
+target was met), so the Smiths were about to idle. Small calls made in the approved direction:
+- **Sites from the content, by the generator's own rules plus the Wilderness:** adamantite rocks count where no hostile spawn
+  reaches them, Wilderness included, and webwalk risk from the Quartermaster is ≤ 120. Two sites pass. Lumbridge swamp has 2
+  rocks. The Pirates' Hideout has 1, in Wilderness 54. Both bank at the Quartermaster's bank: Al Kharid's booth is a 503-tile
+  walk, and the Wilderness has none. Rejected: the hobgoblin mine (7 rocks, but 24 hobgoblins 3-5 tiles from every rock; a
+  10-hp Defence-1 Digger would flee or die every visit, so "deaths OK" buys no ore). The Dwarven Mine's 3 (king scorpions 2-3
+  tiles away, risk 152-161). Al Kharid's 2 (scorpions). Crandor and Edgeville dungeon (no path). Karamja (no bank within 120).
+- **Rate is respawn-bound:** 800 ticks a rock, scaled by the player count (about 700 at 484 players), so about 8 ore/h a rock
+  and about 25/h for the 3 rocks. Coal is not the gate at this rate: about 150 coal/h of 2k. The mix weight is adamant 1 (of
+  steel 4 : mithril 1), which deals adamantite 3-4 Diggers, the rocks' cap.
+- **Diggers climb by level:** "ore demand" moves a Digger only off an ore over its share. But 29 of the 30 Mining-70 Diggers
+  sat on coal, short itself, so a new "ore level" move lets a Digger climb to a short ore that needs a level its own doesn't.
+  A lower Digger refills the coal rock by ore demand.
+- **Coal reserve:** the smelters drain the coal notes as they come in (11 on hand), and only one furnace Smith is at 70 (Una
+  Wright, 73). So the Quartermaster keeps 6 coal per adamantite note (up to one 10-pack load) back from smelters under 70.
+- **Adamant bars only to anvils at 73+:** the courier's bar desk handed out its biggest stack, whatever the bar. A 67 given
+  adamant would bank it for good and keep the bar runs going (`smiths_bar`; the level is the stock's lowest adamant piece,
+  the med helm).
+- **Stock:** adamant scimitar 30 (Smithing 75: Zed Cooper) and med helm 30 (73: Nia Fisher, Zed Sawyer, Zed Cooper). Full
+  helm, kite, legs and body (77-88) are listed at 20 each and wait for the levels. **When nothing under target is makeable,
+  every target counts double (RAISE)**: the anvils make steel and mithril kits for the recruits' Defence 5 and 20 and keep
+  levelling toward 77-88, instead of idling. Training on "the best xp/bar item" would give the same xp, since smithing pays
+  per bar, but would make pieces nobody wears.
+- **Consumers:** the adamant scimitar joins `duel::WEAPONS` (slash), so a Steel at Attack 30 orders it from the Smiths once
+  one holds 2 adamant bars. The adamant sword stays out: its slash+strength is 42 against the mithril scimitar's 41, for a
+  shop that stocks 2. Pickaxes stay Nurmof's (45 of 79 Diggers hold rune). The adamant axe waits: the cross-pod drop is
+  wired to the mithril axe.
+**Surprise:** with the anvils smithing again (RAISE), every stock hand-over failed. A pack of 27 bars and a hammer had no slot
+for the noted withdraws ("timed out at op 0", 5 Smiths in 3 min). The hand-over's bank step now banks the bars too (95faca5).
+**Live (46 min):** 3 Diggers on 3 rocks; about 12 adamantite (~15/h); the first 4 adamant bars smelted; 0 deaths; tick 150 ms
+mean at 484 players.
