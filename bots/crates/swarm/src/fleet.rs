@@ -1178,7 +1178,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     // a full pack: banked by the Fisher itself at the guild booth with its junk (knives, axes, a Rimmington catch: the next
                     // pack is all fish), and once its bank holds FISHER_HANDIN of a kind, that kind comes out as a note stack. (User,
                     // 2026-11-25: "the fisher banks the fish and only trades them over when there are enough")
-                    if let Some(ops) = crate::pantry::fisher_bank_ops(w, d, &pantry_junk(w, d)) {
+                    if let Some(ops) = crate::pantry::fisher_bank_ops(w, d, &pantry_junk(w, d, site.tool)) {
                         let Some(v) = go(rt, w, st, &[], 2) else { return lost("the guild bank") };
                         if !v.is_empty() { return v; }
                         return vec![Action::BankOps { booth: crate::pantry::booth(d), ops, timeout: 60 }];
@@ -2447,10 +2447,11 @@ fn line_len(s: &Shared, site: &Site) -> usize { s.fleet.fish_line.iter().filter(
 fn line_open(s: &Shared, site: &Site) -> bool { let n = ready_cooks(s, site).len(); n > 0 && line_len(s, site) < n * COOK_LINE }
 /// where a full fisher should take its catch: the room's waiting tile, if the line has room
 fn cook_for(s: &Shared, site: &Site) -> Option<(i32, i32)> { if line_open(s, site) { wait_tile(site) } else { None } }
-/// what a guild Fisher carries that isn't its job's: everything but the fishing tools, coins, food, the poison cure and the
-/// guild's raw fish (banked at the booth after a delivery)
-pub(crate) fn pantry_junk(w: &World, site: &Site) -> Vec<u16> {
-    let keep = |o: u16| [LOBSTER_POT, HARPOON, NET, COINS, crate::events::OBJ_TRIFFID_FRUIT].contains(&o) || is_food(o) || site.raw_ids().contains(&o);
+/// what a guild Fisher banks at every visit besides its catch: everything but the one tool of its spot (user, 2026-11-25: "they
+/// can probably get away with just holding the tool they are using and nothing else": coins, food, the other tool, event junk
+/// and notes go in, and 27 slots are fish)
+pub(crate) fn pantry_junk(w: &World, site: &Site, tool: Option<u16>) -> Vec<u16> {
+    let keep = |o: u16| Some(o) == tool || site.raw_ids().contains(&o);
     let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep(*o)).collect();
     v.sort(); v.dedup();
     v
@@ -4120,7 +4121,10 @@ mod fish_tier_tests {
         let g = sites().site("fish_guild").unwrap();
         let mut w = World::default();
         w.inv.slots = [(KNIFE, 1), (KNIFE, 1), (317, 1), (321, 1), (AXE, 1), (560, 40), (LOBSTER_POT, 1), (HARPOON, 1), (NET, 1), (COINS, 9), (315, 1), (377, 1), (crate::events::OBJ_TRIFFID_FRUIT, 1)].into_iter().map(Some).collect();
-        assert_eq!(pantry_junk(&w, g), vec![317, 321, 560, KNIFE, AXE].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
+        // only the spot's tool stays (the pot at fish_guild): coins, food, the other tools, the fruit and event junk go in
+        let mut want = vec![317, 321, 560, KNIFE, AXE, HARPOON, NET, COINS, 315, crate::events::OBJ_TRIFFID_FRUIT]; want.sort(); want.dedup();
+        assert_eq!(pantry_junk(&w, g, g.tool), want);
+        assert!(pantry_junk(&w, g, Some(HARPOON)).contains(&LOBSTER_POT), "a harpoon Fisher banks the pot");
     }
 
     #[test]

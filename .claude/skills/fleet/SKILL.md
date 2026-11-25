@@ -212,7 +212,8 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
   - It holds the stock as notes in its pack. A bank visit only turns loose or banked fish into notes.
   - Desks: `pantry_in` (ToOwner: note stacks in), `pantry_out` (ToPartner: raw notes to Cooks).
 - **Fishers:**
-  - A Fisher banks each full pack itself at the guild booth, together with its junk (knives, axes, a Rimmington catch).
+  - A Fisher banks each full pack itself at the guild booth, with everything but its spot's one tool (coins, food,
+    the other tool, event junk): 27 slots are fish (user: "just holding the tool they are using and nothing else").
   - Once its bank holds `FISHER_HANDIN` (200) of a raw kind, that visit withdraws the kind as notes.
   - At the booth it says `wts raw lobster <n>`, and the owner answers `<name> trade me`. A Fisher with a few fish never offers.
 - **Cooks:**
