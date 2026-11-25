@@ -612,9 +612,21 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
 /// What a farm fighter keeps when its pack fills: food, coins, its gear, the hides the hide desk takes, feathers, the pen's
 /// bones (buried in the respawn gap) and the wooden shield. Gear is kept except the leather armour pieces cows drop (chaps
 /// and the like: loot, not what the supply desk equips).
-fn keeps_loot(o: u16, pen: &Pen) -> bool {
+fn keeps_loot(o: u16, pen: &Pen, w: &World) -> bool {
     FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || o == COW_HIDE
-        || o == crate::duel::WOODEN_SHIELD || o == pen.bones || (crate::gear::all().any(|g| g.obj == o) && !crate::quest::train::PRODUCTS.contains(&o))
+        || o == crate::duel::WOODEN_SHIELD || (o == pen.bones && w.inv.count(o) <= BONE_BATCH) || keeps_gear(o, w)
+}
+/// bones a fighter carries for its respawn-gap burying; more go to the bank
+const BONE_BATCH: u32 = 5;
+/// A gear item is kept only if it is a tool or beats what the fighter wears in its combat slot (and it can wear it): 18 of 20
+/// Steels carried 1-7 unworn iron/steel/mithril pieces and priest gowns while wearing mithril (2026-11-25). The rest is banked.
+fn keeps_gear(o: u16, w: &World) -> bool {
+    let Some(g) = crate::gear::get(o) else { return false };
+    if crate::quest::train::PRODUCTS.contains(&o) { return false; }
+    if g.tool.is_some() || !crate::gear::COMBAT_SLOTS.contains(&g.slot.as_str()) { return true; }
+    let worn = crate::gear::worn_index(&g.slot).and_then(|i| w.worn.slots.get(i).copied().flatten()).and_then(|(x, _)| crate::gear::get(x))
+        .filter(|x| x.slot == g.slot).map(crate::gear::score).unwrap_or(0);
+    crate::gear::score(g) > worn && crate::supply::stats_of(w).can_wear(g)
 }
 
 /// feathers stack in one slot, so a Steel carried 20-89k of them (lost on death, 2026-11-25): bank them from this many
@@ -622,7 +634,7 @@ const FEATHER_BANK_AT: u32 = 500;
 /// The loot kinds a fighter banks: none while it has more than 2 free slots, except a big stack of feathers.
 fn bankable_loot(w: &World, pen: &Pen) -> Vec<u16> {
     if w.free_slots() > 2 { return if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] }; }
-    let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen)).collect();
+    let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect();
     junk.sort(); junk.dedup();
     junk
 }
@@ -1153,6 +1165,13 @@ mod tests {
         slots.extend((0..24).map(|i| Some(([1095u16, 1741, 317, 321][i % 4], 1))));
         w.inv.slots = slots;
         assert_eq!(bankable_loot(&w, &COWS), vec![317, 321, 1095, 1741], "loot only: food, coins, shield, hides stay");
+        // gear: a piece that does not beat the worn one is banked
+        let (iron, mith) = (crate::duel::WEAPONS[0], *crate::duel::WEAPONS.last().unwrap());
+        let mut gw = pen_world((3253, 3280), vec![], &[]);
+        gw.worn.slots = vec![None; 14]; gw.worn.slots[3] = Some((mith, 1));
+        assert!(!keeps_gear(iron, &gw), "worse gear is banked");
+        gw.worn.slots[3] = Some((iron, 1));
+        assert!(!keeps_gear(iron, &gw), "equal gear is banked");
         let mut fw = pen_world((3253, 3280), vec![(FEATHER, 499)], &[]);
         assert!(bankable_loot(&fw, &COWS).is_empty(), "a small feather stack stays");
         fw.inv.slots[0] = Some((FEATHER, 600));

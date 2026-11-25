@@ -189,6 +189,16 @@ pub const OBJ_PICKAXE_HANDLE: u16 = 466;
 /// macro_<metal>_pickaxehead, bronze..rune (the lost-pickaxe event throws it up to 7 tiles away)
 pub const PICKAXE_HEADS: [u16; 6] = [480, 482, 484, 486, 488, 490];
 const WEARPOS_RHAND: usize = 3;
+/// the Mime event's costume reward (macro_mime_mask..boots): never worn, dropped
+pub const MIME_COSTUME: [u16; 5] = [3057, 3058, 3059, 3060, 3061];
+/// what the lost-axe event leaves: macro_hatchethandle, the broken hatchets (494..506 even) and the hatchet heads (508..520 even);
+/// dropped once the bot holds a working axe
+pub const AXE_PARTS: [u16; 15] = [492, 494, 496, 498, 500, 502, 504, 506, 508, 510, 512, 514, 516, 518, 520];
+/// the junk item to drop now: JUNK and the mime costume always, axe leftovers while a working axe is carried or wielded
+pub(crate) fn junk_to_drop(w: &World, keep: &[u16]) -> Option<(u16, usize)> {
+    let axe = crate::fleet::AXES.iter().any(|a| w.has(*a) || w.worn.slots.iter().flatten().any(|(o, _)| o == a));
+    JUNK.iter().chain(MIME_COSTUME.iter()).chain(AXE_PARTS.iter().filter(|_| axe)).filter(|o| !keep.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s)))
+}
 
 /// A flee direction must not head toward the npc that hurts us: the ring is rotated per try around the episode's first origin, and Edda Thatch's
 /// tries 8-10 ran (-1,-1) into the river troll standing south of her (2997,3172 vs 2997,3173), 10 flees on one tile, died (2026-11-24).
@@ -267,7 +277,7 @@ impl EventCtl {
                 _ => {}
             }
         }
-        if let Some((o, slot)) = JUNK.iter().filter(|o| !keep.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.drop_slot(o, slot); self.house_last = Some(Instant::now()); return 1; }
+        if let Some((o, slot)) = junk_to_drop(w, keep) { out.drop_slot(o, slot); self.house_last = Some(Instant::now()); return 1; }
         0
     }
 
@@ -614,6 +624,14 @@ impl EventCtl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn axe_parts_drop_only_with_a_working_axe() {
+        let mut w = crate::world::World::default();
+        w.inv.slots = vec![Some((494, 1)), Some((510, 1)), Some((3057, 1))];
+        assert_eq!(super::junk_to_drop(&w, &[]), Some((3057, 2)), "mime costume goes, broken axe parts stay without an axe");
+        w.inv.slots.push(Some((crate::fleet::AXE, 1)));
+        assert_eq!(super::junk_to_drop(&w, &[3057]), Some((494, 0)));
+    }
     #[test]
     fn guardians_come_from_content() {
         use super::is_guardian;
