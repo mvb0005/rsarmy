@@ -390,8 +390,16 @@ impl EventCtl {
                     self.fled = Some(Instant::now());
                     let (dx, dz) = ((x as i32 - gx).signum(), (z as i32 - gz).signum());
                     let (dx, dz) = if (dx, dz) == (0, 0) { (1, 0) } else { (dx, dz) };
-                    let to = (x as i32 + dx * 6, z as i32 + dz * 6);
-                    self.log.push(format!("gas rock at {gx},{gz}: stepping off from {x},{z} to {},{} (hp {:?})", to.0, to.1, w.stats.get(&3)));
+                    let me = (x as i32, z as i32);
+                    // the straight line may end at a wall (Tove Tanner at the Falador coal mine, 3047,9737: 6 tiles off timed out, looped 2026-11-25):
+                    // a tile the server's move click reaches, away from the rock, else a 2-tile step
+                    const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+                    let base = RING.iter().position(|d| *d == (dx, dz)).unwrap_or(0);
+                    let cands: Vec<(i32, i32)> = [0usize, 1, 7, 2, 6, 3, 5, 4].iter().map(|o| RING[(base + o) % 8]).collect();
+                    let found = crate::webwalk::graph().map(|g| &g.map).and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, 6, (gx, gz), |_| true));
+                    let to = found.unwrap_or((me.0 + dx * 2, me.1 + dz * 2));
+                    self.flee_to = Some((to.0, to.1, Instant::now()));
+                    self.log.push(format!("gas rock at {gx},{gz}: stepping off from {x},{z} to {},{} (reachable {}, hp {:?})", to.0, to.1, found.is_some(), w.stats.get(&3)));
                     return Some(vec![Action::WalkNear(to.0, to.1, 3)]);
                 }
             }
