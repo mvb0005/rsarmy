@@ -2627,6 +2627,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let on_stage = ev.mime_tick(w, out) || (!in_trade(w) && ev.cube_tick(w, out));
     // mime stage: EventCtl drives it; drop the stale "talk to the Old Man" op (it tripped the exec wedge watchdog)
     if w.region() == Region::MimeStage && exec.busy() { exec.set(vec![]); }
+    // a pilot's combat shift starts or ends (farm.rs): a start drops the running gather step so the shift plan takes over.
+    // (before the events: after a hot reload the shift restarts here, and a first think without it fled the cow it fought)
+    if m.job == Job::Fisher && crate::farm::shift_note(name, w, sh).1 && !in_trade(w) { exec.set(vec![]); }
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
@@ -2655,8 +2658,6 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     w.messages.clear(); // the plant answers re-queued above were for interrupt alone
     for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
     if m.job == Job::Cook { cook_book(name, w, sh); }
-    // a pilot's combat shift starts or ends (farm.rs): a start drops the running gather step so the shift plan takes over
-    if m.job == Job::Fisher && crate::farm::shift_note(name, w, sh).1 && !in_trade(w) { exec.set(vec![]); }
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock().unwrap(); desk_site_of(&s, name) } else { None };
