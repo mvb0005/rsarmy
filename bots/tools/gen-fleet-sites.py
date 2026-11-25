@@ -205,27 +205,62 @@ def mining_tables():
     return tabs
 MINING = mining_tables()
 obj_ids = {n: int(i) for i, n in (l.strip().split('=', 1) for l in open(os.path.join(C, 'pack/obj.pack')) if '=' in l)}
+# Underground rocks (z >= UNDER; the floor above is z - UNDER). Coal is the gate (docs/toolkit/11-fleet-progression.md (d),
+# 2026-11-25): the Mining Guild under Falador holds ~37 coal and 5 mithril rocks against the surface's 13 coal slots.
+# ok_tile keeps surface work on the surface, so an underground rock is kept when no hostile spawn reaches it (DANGER) and
+# web walking reaches it from the Quartermaster with a trip risk <= TREE_RISK; the dwarven-mine side (scorpions: risk 135)
+# drops out. Its site's `min` is the Mining level the way in needs (the guild ladder: Mining 60), asked of webwalk.
+UNDER = 6400
+def ok_under(x, z):
+    return z >= UNDER and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER)
+def ww_risk(dst, mining):
+    """the trip risk from the Quartermaster to a tile next to `dst` for a bot with this Mining level (None: no safe path)"""
+    r = subprocess.run([WW, 'route', f'0,{QM_SPOT[0]},{QM_SPOT[1]}', f'0,{dst[0]},{dst[1]},1', '--level', f'mining:{mining}'], capture_output=True, text=True, timeout=60)
+    m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
+    return int(m[1]) if m and 'FAIL' not in r.stdout else None
+def ww_ok(dst, mining):
+    risk = ww_risk(dst, mining)
+    return risk is not None and risk <= TREE_RISK
+def entry_level(dst, lo):
+    """the lowest Mining level (>= lo) whose bot web walking takes to `dst` (a skill-gated ladder or door on the way)"""
+    hi = 99
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if ww_ok(dst, mid): hi = mid
+        else: lo = mid + 1
+    return lo
+# the Dwarven Mine's trapdoor area (fleet.rs in_dwarf_mine): a bot there is on a pickaxe trip and climbs out (dwarf_plan)
+DWARF_MINE = (2960, 9780, 3080, 9900)
 def ore_sites(ore, partial=False):
     t = MINING[ore]
     at = {p: ids['loc'][n] for n in t['rocks'] for p in locs.get(ids['loc'][n], [])}
-    if partial: at = {p: i for p, i in at.items() if ok_tile(*p)}  # coal/mithril: a safe rock stays if its neighbour isn't
+    # coal/mithril: a safe rock stays if its neighbour isn't; underground rocks only by the rules above
+    near_bank = lambda x, z: any(max(abs(b[1] - x), abs(b[2] - (z - UNDER))) <= 120 for b in IRON_BOOTHS)
+    if partial: at = {p: i for p, i in at.items() if ((ok_under(*p) and near_bank(*p) and ww_ok(p, 99)) if p[1] >= UNDER else ok_tile(*p))}
     left = set(at)
     while left:
         grp = [left.pop()]; q = list(grp)
         while q:
             c = q.pop()
             for p in [p for p in left if max(abs(p[0] - c[0]), abs(p[1] - c[1])) <= 10]: left.discard(p); grp.append(p); q.append(p)
-        if not all(ok_tile(x, z) for x, z in grp): continue
+        if not all(ok_tile(x, z) or (partial and z >= UNDER) for x, z in grp): continue
         c = [round(sum(p[0] for p in grp) / len(grp)), round(sum(p[1] for p in grp) / len(grp))]
-        b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - c[0]), abs(b[2] - c[1])))
-        if max(abs(b[1] - c[0]), abs(b[2] - c[1])) > 120: continue
-        site = {'name': ore + '_' + slug(place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                'cap': len(grp), 'skill': 'mine', 'min': t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
+        under = c[1] >= UNDER
+        above = (c[0], c[1] - UNDER if under else c[1])
+        b = min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - above[0]), abs(b[2] - above[1])))
+        if max(abs(b[1] - above[0]), abs(b[2] - above[1])) > 120: continue
+        assert not (under and any(DWARF_MINE[0] <= x <= DWARF_MINE[2] and DWARF_MINE[1] <= z <= DWARF_MINE[3] for x, z in grp)), f'{ore} rocks in the Dwarven Mine box: {grp}'
+        flush = max(5, min(28, round(1500 / t['respawn'])))
+        # a bank within 100 tiles of the Quartermaster: notes every 2 loads (5 loads of coal at the guild is ~75 min a Digger)
+        near_qm = max(abs(b[1] - QM_SPOT[0]), abs(b[2] - QM_SPOT[1])) <= 100
+        # (an underground site is named after its bank above: the guild's centre is nearest Falador's park label)
+        site = {'name': ore + '_' + slug(place(b[1], b[2]) + ' underground' if under else place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
+                'cap': len(grp), 'skill': 'mine', 'min': entry_level(c, t['lvl']) if under else t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
                 'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']],
                 # a Digger sits on its own rock and gets one ore per respawn (mine.dbrow rock_respawnrate ticks, 0.6 s each): bank
                 # at the ore count it has after ~25 min (a full pack at iron's 20 ticks; 15 coal at 100, 5 mithril at 400) and
                 # carry a batch of 5 loads' notes to the Quartermaster, or a slow ore's notes never reach it
-                'flush': max(5, min(28, round(1500 / t['respawn']))), 'haul': 5 * max(5, min(28, round(1500 / t['respawn'])))}
+                'flush': flush, 'haul': (2 if near_qm else 5) * flush}
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
@@ -341,6 +376,10 @@ PINNED = {
     # at its south-west corner (3008,3352), where web walking and the engine disagree on the way in: 889 re-plans and
     # relogs, ~470 iron notes stuck in their packs, smiths idle (2026-11-17). Falador west is the Quartermaster's bank.
     'iron_rimmington': {'haul_bank': list(FAL_W_BOOTH)},
+    # the Mining Guild's nearest booth is that same Falador east one: bank at the Quartermaster's instead, every load goes
+    # straight to it (fleet.rs iron_bank_trip qm_bank; 75 tiles from the guild ladder, risk 0)
+    'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
+    'mithril_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
 }
 for s in sites:
     pin = PINNED.get(s['name'])

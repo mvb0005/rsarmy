@@ -30,6 +30,7 @@ pub mod routes;
 pub mod sched;
 pub mod task;
 pub mod site;
+pub mod stock;
 pub mod supply;
 pub mod travel;
 pub mod webwalk;

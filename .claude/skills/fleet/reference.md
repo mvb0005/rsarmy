@@ -64,8 +64,8 @@ the owner's think at the spot and `partner_tick` from the partner's.
 1. Take ≤300 iron-ore notes at the Quartermaster's `qm_iron` desk.
 2. Un-note them at the Falador west bank.
 3. Smelt at the Falador furnace (2975,3368), one use per ore. Half fail without a ring of forging.
-4. Bank the bars. At 100 banked, smith them at the Varrock west anvils: Make 10 of the most-bars item
-   (platebody from 33).
+4. Bank the bars. The anvil Smiths (a separate role at Varrock west) make the book's orders, else the stock's next
+   piece (`stock.rs`, since 2026-11-25; iron platebodies for xp are gone).
 
 **The treasury:**
 - The Treasurer (a former thief) stands at the thieving spot.

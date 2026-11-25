@@ -407,6 +407,50 @@
     3222
    ]
   ],
+  "f_tower_to_coal_falador_underground": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3041,
+    9738
+   ]
+  ],
+  "f_doric_to_coal_falador_underground": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3041,
+    9738
+   ]
+  ],
+  "f_spawn_to_coal_falador_underground": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3041,
+    9738
+   ]
+  ],
+  "f_coal_falador_underground_to_spawn": [
+   0,
+   [
+    3041,
+    9738
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_coal_lumbridge_swamp": [
    0,
    [
@@ -533,6 +577,50 @@
    [
     2910,
     3364
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_mithril_falador_underground": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3050,
+    9736
+   ]
+  ],
+  "f_doric_to_mithril_falador_underground": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3050,
+    9736
+   ]
+  ],
+  "f_spawn_to_mithril_falador_underground": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3050,
+    9736
+   ]
+  ],
+  "f_mithril_falador_underground_to_spawn": [
+   0,
+   [
+    3050,
+    9736
    ],
    [
     3222,
@@ -1056,6 +1144,50 @@
     3238
    ]
   ],
+  "f_coal_falador_underground_to_hbank": [
+   0,
+   [
+    3041,
+    9738
+   ],
+   [
+    3015,
+    3355
+   ]
+  ],
+  "f_hbank_coal_falador_underground_back": [
+   0,
+   [
+    3015,
+    3355
+   ],
+   [
+    3041,
+    9738
+   ]
+  ],
+  "f_hbank_coal_falador_underground_to_qm": [
+   0,
+   [
+    3015,
+    3355
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_qm_to_coal_falador_underground": [
+   0,
+   [
+    2946,
+    3370
+   ],
+   [
+    3041,
+    9738
+   ]
+  ],
   "f_coal_lumbridge_swamp_to_hbank": [
    0,
    [
@@ -1164,6 +1296,50 @@
    [
     2910,
     3364
+   ]
+  ],
+  "f_mithril_falador_underground_to_hbank": [
+   0,
+   [
+    3050,
+    9736
+   ],
+   [
+    3015,
+    3355
+   ]
+  ],
+  "f_hbank_mithril_falador_underground_back": [
+   0,
+   [
+    3015,
+    3355
+   ],
+   [
+    3050,
+    9736
+   ]
+  ],
+  "f_hbank_mithril_falador_underground_to_qm": [
+   0,
+   [
+    3015,
+    3355
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_qm_to_mithril_falador_underground": [
+   0,
+   [
+    2946,
+    3370
+   ],
+   [
+    3050,
+    9736
    ]
   ],
   "f_mithril_lumbridge_swamp_to_hbank": [
@@ -1431,6 +1607,16 @@
   [
    2213,
    0,
+   3015,
+   3354,
+   [
+    3041,
+    9738
+   ]
+  ],
+  [
+   2213,
+   0,
    3268,
    3164,
    [
@@ -1456,6 +1642,16 @@
    [
     2910,
     3364
+   ]
+  ],
+  [
+   2213,
+   0,
+   3015,
+   3354,
+   [
+    3050,
+    9736
    ]
   ],
   [
