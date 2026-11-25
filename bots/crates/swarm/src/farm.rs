@@ -775,6 +775,11 @@ fn pilot_window(name: &str, now: u64) -> Option<u64> {
 pub fn is_pilot(name: &str) -> bool { PILOTS.lock().unwrap().iter().any(|x| x == name) }
 /// on a combat shift right now (fighting, or on the way to it)
 pub fn on_shift(name: &str) -> bool { ON.lock().unwrap().contains_key(name) }
+/// A death on shift lost the food and kit: the next think redoes the supply round (bank, else the cooks' desk) before the pen,
+/// instead of walking back in unfed (Hugo Fletch died 3 times in 17 min that way, 2026-11-25)
+pub fn shift_died(name: &str) {
+    if let Some(o) = ON.lock().unwrap().get_mut(name) { o.banked = false; o.desk_at = None; o.kit = 0; }
+}
 /// on shift and at a pen: no fleeing from the npc we attack
 pub fn shift_fighting(name: &str, w: &World) -> bool { on_shift(name) && in_pen(w) }
 
