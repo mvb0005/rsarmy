@@ -883,16 +883,18 @@ mod tests {
         assert!(matches!(p.as_deref(), Some([Action::Wait { until: Cond::PoisonOver, timeout }]) if *timeout >= 140), "{p:?}");
         assert!(ev.log.iter().any(|l| l.contains("resting 161 s until it runs out")), "{:?}", ev.log);
         assert!(ev.interrupt("Siv Tanner", &mut w, false, true, &none, &[]).is_none(), "one rest per poison");
-        // due >= hp - 1 with no food: resting is death, so the bank
+        // due >= hp - 1 with no food: resting is death, so shed everything but the tools (the death rule keeps the 3 priciest)
         let mut ev = EventCtl { flee_attackers: true, poison_care: true, ..Default::default() };
-        let p = ev.interrupt("Otto Barite", &mut poisoned(10, 0, false), false, true, &none, &[]);
-        assert!(matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
+        let mut ore = poisoned(10, 0, false); ore.inv.slots[0] = Some((1265, 1)); ore.inv.slots[1] = Some((436, 9));
+        let p = ev.interrupt("Otto Barite", &mut ore, false, true, &none, &[]);
+        assert!(matches!(p.as_deref(), Some([Action::Drop { keep }]) if keep == &vec![1265]), "{p:?}");
+        assert!(ev.log.iter().any(|l| l.starts_with("lethal poison: keeping tools [1265], dropping 1 items")), "{:?}", ev.log);
         // Jasper (hp 9, due 15): the next tick inside the 45 s debounce must not turn into a rest
-        let mut w = poisoned(9, 0, false);
+        let mut w = poisoned(9, 0, false); w.inv.slots[1] = Some((436, 9));
         let p = ev.interrupt("Jasper", &mut w, false, true, &none, &[]);
-        assert!(p.is_none() || matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
+        assert!(matches!(p.as_deref(), Some([Action::Drop { .. }])) || p.is_none(), "{p:?}");
         let p = ev.interrupt("Jasper", &mut w, false, true, &none, &[]);
-        assert!(p.is_none(), "debounced bank trip is left running, never a rest: {p:?}");
+        assert!(p.is_none(), "debounced shed is left running, never a rest: {p:?}");
         assert!(!ev.log.iter().any(|l| l.contains("resting") && l.contains("hp 9")), "{:?}", ev.log);
         // a Thief's death is its heal; a bot with hp well over the poison due just works on; trading: never
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
