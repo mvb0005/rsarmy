@@ -89,6 +89,28 @@ pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165
 pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 8, bones: BIG_BONES,
     min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 pub const BIG_BONES: u16 = 532;
+/// Talismans (content obj.pack): every kind a fighter sees on its own kill tiles is picked up (any pen) and banked. Law and
+/// nature are the rare ones (user 2026-11-25: "put some of our combat bots focused on getting law and nature talismans"):
+/// held, they send the fighter to the nearest bank at once; the rest go with the next loot trip.
+pub const LAW_TALISMAN: u16 = 1458;
+pub const NATURE_TALISMAN: u16 = 1462;
+pub const TALISMANS: [(u16, &str); 11] = [(1438, "air"), (1440, "earth"), (1442, "fire"), (1444, "water"), (1446, "body"), (1448, "mind"),
+    (1452, "chaos"), (1454, "cosmic"), (1456, "death"), (LAW_TALISMAN, "law"), (NATURE_TALISMAN, "nature")];
+pub fn talisman(o: u16) -> Option<&'static str> { TALISMANS.iter().find(|(t, _)| *t == o).map(|(_, n)| *n) }
+/// The nature talisman farm: the Wilderness hobgoblin mine (Wilderness 28-32, single-way, no other npc within 25 tiles).
+/// No npc drops a law talisman in rev 274 (only Troll Stronghold and Dunstan's re-gift give one), and the nature talisman
+/// comes only from the gem table `randomjewel` (shared_droptables.rs2: 4/128, and only on the surface: z > 6400 gives
+/// chaos, so the Edgeville dungeon giants never drop one). hobgoblin_unarmed (122, level 28, hp 29, respawn 60 s) calls it
+/// 2/128 per kill: 1/2048. 26 spawns x 3075-3107, z 3742-3774 (wanderrange 15); a mithril Steel kills one in ~28 s
+/// (combat-model), ~115 kills/h, so a cap of 6 leaves room (the spawns absorb ~9) for ~0.34 talismans/h. They hunt
+/// every player in the Wilderness and hit ~3 hp a kill, hence food like the giants; route from Edgeville bank 79 s, risk 187.
+pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064, 3734, 3116, 3782), camp: (3088, 3758), loot: NATURE_TALISMAN, cap: 6,
+    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
+/// Wilderness pen, Draynor for the giants (unchanged)
+pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
+    if pen.name == HOBGOBLINS.name { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
+}
 /// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user
 /// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
 /// attack rate 6 ticks) hits up to 4, about 3-4 hp lost per kill, so 18 shrimps (54 hp) last ~15 kills; a fighter goes for more
@@ -99,7 +121,8 @@ pub const GIANT_HEAL: u32 = GIANT_FOOD * 3;
 pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
 /// chickens (they keep their half of the old split)
-pub const PENS: [&Pen; 5] = [&GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+/// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
+pub const PENS: [&Pen; 6] = [&HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
 /// the Edgeville dungeon around the giants and the way in (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
 pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9925).contains(&z)) }
 
@@ -350,7 +373,9 @@ static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default
 
 /// counters for the status file
 #[derive(Default)]
-pub struct FarmStats { pub kills: HashMap<&'static str, u64>, pub kill_times: Vec<(Instant, &'static str)>, pub hides_banked: u64, pub trips: u64 }
+pub struct FarmStats { pub kills: HashMap<&'static str, u64>, pub kill_times: Vec<(Instant, &'static str)>, pub hides_banked: u64, pub trips: u64,
+    /// talismans by kind: seen dropped on our kill tiles, picked up, banked, lost (gone from the pack away from a bank: a death)
+    pub tal_dropped: HashMap<&'static str, u64>, pub tal_picked: HashMap<&'static str, u64>, pub tal_banked: HashMap<&'static str, u64>, pub tal_lost: HashMap<&'static str, u64> }
 pub static STATS: LazyLock<Mutex<FarmStats>> = LazyLock::new(Default::default);
 pub fn json(s: &Shared) -> serde_json::Value {
     let mut st = STATS.lock().unwrap();
@@ -358,6 +383,8 @@ pub fn json(s: &Shared) -> serde_json::Value {
     let per = |p: &str, secs: u64| st.kill_times.iter().filter(|(t, n)| *n == p && t.elapsed().as_secs() < secs).count();
     serde_json::json!({ "on": true, "kills": st.kills, "cows_10m": per("cows", 600), "chickens_10m": per("chickens", 600),
         "cows_60m": per("cows", 3600), "chickens_60m": per("chickens", 3600), "hides_banked": st.hides_banked, "runner_trips": st.trips,
+        "kills_60m": PENS.iter().map(|p| (p.name, per(p.name, 3600))).collect::<HashMap<_, _>>(),
+        "talismans": { "dropped": st.tal_dropped, "picked": st.tal_picked, "banked": st.tal_banked, "lost": st.tal_lost },
         "desk": hide_owner(s), "hide_desk": crate::desk::status(s, &HIDE_DESK), "shifts": shifts_json(s) })
 }
 
@@ -367,6 +394,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
     if w.main_if.is_some() { if throttle(&c.g_close, 1200) { out.close_modal(); c.g_close = Some(Instant::now()); } return true; }
     // (a fighter with loot due at the bank hands back to the planner: loot_bank_plan walks it there and back)
+    note_talismans(name, w);
     if !pen.here(w) || retreat(pen, w) || !bankable_loot(w, pen).is_empty() { release(name); return false; }
 
     // bones we owe a bury: what the held count rose by just after our own bone pickup (never a quest's bones)
@@ -408,7 +436,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             } else if gone {
                 if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
                     let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name));
-                    if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); } // its bones land here
+                    if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
                 }
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else {
@@ -421,13 +449,17 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // loot only our pen's item (hides capped so a load always fits a runner; feathers stack)
     // (a combat-shift fighter takes no loot: it banks nothing a gatherer needs, and the hide desk serves the Steels only)
     let room = if pen.loot == 0 || on_shift(name) { false } else if pen.loot == COW_HIDE { w.inv.count(COW_HIDE) < HIDE_CAP && w.free_slots() > 0 } else { w.free_slots() > 0 || w.has(FEATHER) };
-    if room && c.g_target.is_none() {
+    // talismans: any pen, with a free slot (they don't stack); the drop is logged once (TALISMAN line)
+    let tal_room = !on_shift(name) && w.free_slots() > 0;
+    if tal_room { talisman_seen(name, w, pen); }
+    if (room || tal_room) && c.g_target.is_none() {
         let bad = c.g_bad_tiles.clone();
+        let want = |o: u16| (room && o == pen.loot) || (tal_room && talisman(o).is_some());
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
-            .filter(|(_, v)| v.iter().any(|(o, _)| *o == pen.loot)).map(|((x, z), _)| (*x, *z)).min_by_key(|(x, z)| w.dist(*x, *z));
-        if let Some((x, z)) = loot {
-            if stale_pile(name, pen.loot, (x, z), w.inv.count(pen.loot)) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
-            if throttle(&c.g_loot, 1200) { out.take_obj_walk(x, z, pen.loot, true); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
+            .filter_map(|(t, v)| v.iter().find(|(o, _)| want(*o)).map(|(o, _)| (*t, *o))).min_by_key(|((x, z), o)| (talisman(*o).is_none(), w.dist(*x, *z)));
+        if let Some(((x, z), obj)) = loot {
+            if stale_pile(name, obj, (x, z), w.inv.count(obj)) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
+            if throttle(&c.g_loot, 1200) { out.take_obj_walk(x, z, obj, true); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
             return true;
         }
     }
@@ -437,9 +469,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
         let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
-            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z)));
+            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype));
         match pick {
-            Some((nid, at)) => { idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
+            Some((nid, at, ntype)) => { TARGET_TYPE.lock().unwrap().insert(name.to_string(), ntype); idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
                 idle_note(name, pen, w.base_level(0).max(w.base_level(2)), true);
                 // instrument (Ora/Tam Steel stood in the chicken pen 30+ min, 2026-11-23): why no target, once per 2 min
@@ -481,6 +513,52 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     true
 }
 
+/// fighter → the npc type it is fighting (for the TALISMAN line), and its recent kills: (tile, npc type, when)
+static TARGET_TYPE: LazyLock<Mutex<HashMap<String, u16>>> = LazyLock::new(Default::default);
+static KILLED: LazyLock<Mutex<HashMap<String, Vec<((i32, i32), u16, Instant)>>>> = LazyLock::new(Default::default);
+/// talisman piles already logged: (x, z, obj) → first seen (a drop lasts 200 ticks)
+static TAL_LOGGED: LazyLock<Mutex<HashMap<(i32, i32, u16), Instant>>> = LazyLock::new(Default::default);
+fn note_kill(name: &str, at: (i32, i32)) {
+    let ntype = TARGET_TYPE.lock().unwrap().get(name).copied().unwrap_or(0);
+    let mut k = KILLED.lock().unwrap();
+    let v = k.entry(name.to_string()).or_default();
+    v.retain(|(_, _, t)| t.elapsed() < BONES_FOR);
+    v.push((at, ntype, Instant::now()));
+}
+/// A talisman on (or a tile from) one of our own recent kill tiles: log it once, count it dropped.
+fn talisman_seen(name: &str, w: &World, pen: &Pen) {
+    let kills = KILLED.lock().unwrap().get(name).cloned().unwrap_or_default();
+    if kills.is_empty() { return; }
+    let mut logged = TAL_LOGGED.lock().unwrap();
+    logged.retain(|_, t| t.elapsed() < Duration::from_secs(300));
+    for ((x, z), v) in w.objs.iter() {
+        for (o, _) in v {
+            let Some(kind) = talisman(*o) else { continue };
+            let Some((_, ntype, _)) = kills.iter().find(|(k, _, t)| t.elapsed() < BONES_FOR && (k.0 - x).abs().max((k.1 - z).abs()) <= 1) else { continue };
+            if logged.contains_key(&(*x, *z, *o)) { continue; }
+            logged.insert((*x, *z, *o), Instant::now());
+            let mut st = STATS.lock().unwrap();
+            *st.tal_dropped.entry(kind).or_default() += 1;
+            eprintln!("[rcarmy] {name}: TALISMAN {kind} dropped by npc {ntype} at {x},{z} ({} pen; dropped so far {:?})", pen.name, st.tal_dropped);
+        }
+    }
+}
+/// each fighter's held talismans on its last look: a rise is a pickup, a fall at a bank is a deposit, a fall elsewhere a loss
+static TAL_HELD: LazyLock<Mutex<HashMap<String, Vec<(u16, u32)>>>> = LazyLock::new(Default::default);
+fn note_talismans(name: &str, w: &World) {
+    let now: Vec<(u16, u32)> = TALISMANS.iter().map(|(t, _)| (*t, w.inv.count(*t))).collect();
+    let prev = TAL_HELD.lock().unwrap().insert(name.to_string(), now.clone());
+    let Some(prev) = prev else { return };
+    let at_bank = crate::fleet::BANKS.iter().any(|b| w.dist(b.1, b.2) <= 8);
+    for ((o, n), (_, p)) in now.iter().zip(prev.iter()) {
+        if n == p { continue; }
+        let kind = talisman(*o).unwrap_or("?");
+        let mut st = STATS.lock().unwrap();
+        let (what, m) = if n > p { ("picked up", &mut st.tal_picked) } else if at_bank { ("banked", &mut st.tal_banked) } else { ("lost", &mut st.tal_lost) };
+        *m.entry(kind).or_default() += n.abs_diff(*p) as u64;
+        eprintln!("[rcarmy] {name}: TALISMAN {what} {} {kind} at {:?} (picked {:?}, banked {:?}, lost {:?})", n.abs_diff(*p), w.pos(), st.tal_picked, st.tal_banked, st.tal_lost);
+    }
+}
 /// free this fighter's claims (left the pen, died, mode switched)
 pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != name); }
 
@@ -555,19 +633,21 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
 /// ever picked up.
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let Some(pen) = pen_for(name, w) else { return vec![] };
-    if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
+    note_talismans(name, w);
+    let (fbank, fbooth) = food_bank(pen);
+    if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
     if w.region() == Region::Surface && !in_dungeon(w) {
         if let Some(bank) = loot_bank_plan(w, pen, rt) { return bank; }
         if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }
     }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
     if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
-        // short of food for a hard pen: the Draynor bank first (the way to Edgeville passes it)
-        if w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
+        // short of food for a hard pen: its food bank first (Draynor: the way to Edgeville passes it; Edgeville for the Wilderness pen)
+        if w.dist(fbank.0, fbank.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
         let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::FOOD[0].0);
         note_fetch(name, food_held(w));
-        return vec![Action::WalkNear(DRAYNOR_BANK.0, DRAYNOR_BANK.1, 1),
-            Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
+        return vec![Action::WalkNear(fbank.0, fbank.1, 1),
+            Action::BankOps { booth: fbooth, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
     }
     // no bank food: the Edgeville lobster desk (courier.rs lobster), else the cooks' food desk (cook_tick runs the trade once we stand there)
     if cook_hungry(pen, w) && !can_fetch(name, w) {
@@ -640,9 +720,11 @@ fn keeps_gear(o: u16, w: &World) -> bool {
 /// feathers stack in one slot, so a Steel carried 20-89k of them (lost on death, 2026-11-25): bank them from this many
 const FEATHER_BANK_AT: u32 = 500;
 /// The loot kinds a fighter banks: none while it has more than 2 free slots, except a big stack of feathers.
+/// A law or nature talisman is banked at once (rare: ~1 per 3 bot-hours, and lost on a Wilderness death).
 fn bankable_loot(w: &World, pen: &Pen) -> Vec<u16> {
-    if w.free_slots() > 2 { return if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] }; }
-    let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect();
+    let mut junk: Vec<u16> = if w.free_slots() > 2 { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
+        else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
+    junk.extend([LAW_TALISMAN, NATURE_TALISMAN].into_iter().filter(|t| w.has(*t)));
     junk.sort(); junk.dedup();
     junk
 }
@@ -1202,7 +1284,8 @@ mod tests {
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let strong = assign_by(&refs, &PENS, &stats_ok(55, 40));
         assert_eq!(strong.values().filter(|p| p.name == GIANTS.name).count(), GIANTS.cap);
-        assert_eq!(strong["S00"].name, "giants", "the first names take the giants");
+        assert_eq!(strong["S00"].name, "hobgoblins", "the first names take the talisman pen");
+        assert_eq!(strong["S06"].name, "giants", "the next ones the giants");
         let weak = assign_by(&refs, &PENS, &stats_ok(35, 40));
         assert!(weak.values().all(|p| p.name != GIANTS.name), "under 40 hp stays out");
         assert_eq!(weak.len(), 14);
@@ -1225,6 +1308,76 @@ mod tests {
         // idle redeal: a level-48 fighter never lands on a recruit pen, a level-10 one may
         assert_eq!(redeal_pick(&GOBLINS, 10, &|p: &Pen| if p.name == "chickens" { 0 } else { p.cap }).unwrap().name, "chickens");
         assert!(redeal_pick(&GOBLINS, 48, &|p: &Pen| if p.name == "chickens" { 0 } else { p.cap }).is_none());
+    }
+    /// the talisman pen: up to its cap (6) of fighters with hp 40+ and attack/strength 25+, before the giants; nobody weaker
+    #[test]
+    fn talisman_pen_deals_to_its_cap_and_level_gate() {
+        let names: Vec<String> = (0..20).map(|i| format!("T{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let a = assign_by(&refs, &PENS, &stats_ok(45, 50));
+        assert_eq!(a.values().filter(|p| p.name == HOBGOBLINS.name).count(), HOBGOBLINS.cap);
+        assert_eq!(a.values().filter(|p| p.name == GIANTS.name).count(), GIANTS.cap, "the giants keep their fighters");
+        assert!((4..=6).contains(&HOBGOBLINS.cap));
+        assert!(assign_by(&refs, &PENS, &stats_ok(39, 50)).values().all(|p| p.name != HOBGOBLINS.name), "under 40 hp stays out");
+        assert!(assign_by(&refs, &PENS, &stats_ok(45, 24)).values().all(|p| p.name != HOBGOBLINS.name), "attack/strength under 25 stays out");
+        // three eligible: all three take the talisman pen, none the giants
+        let few = assign_by(&refs, &PENS, &|n, p| { let hp = if n < "T03" { 45 } else { 30 }; hp >= p.min_hp && 50 >= p.min_att });
+        assert_eq!(few.values().filter(|p| p.name == HOBGOBLINS.name).count(), 3);
+        assert_eq!(few.values().filter(|p| p.name == GIANTS.name).count(), 0);
+        // the Wilderness pen is fed and retreats at Edgeville (the RC site bank), the giants still at Draynor
+        assert_eq!(food_bank(&HOBGOBLINS).0, crate::site::BODY.bank);
+        assert_eq!(food_bank(&GIANTS).0, DRAYNOR_BANK);
+        let mut w = pen_world(HOBGOBLINS.camp, vec![], &[]);
+        assert!(HOBGOBLINS.here(&w) && retreat(&HOBGOBLINS, &w), "no food in the pen: out");
+        w.inv.slots = vec![Some((379, 1)); 6];
+        assert!(!retreat(&HOBGOBLINS, &w));
+        assert!(HOBGOBLINS.zone.1 >= 3520 && HOBGOBLINS.loot == NATURE_TALISMAN && in_pen(&w));
+    }
+    /// talismans: picked up off our own kill tile in any pen (the drop logged and counted), never kept in the pack: law
+    /// and nature go to the bank at once, the others with the next loot trip
+    #[test]
+    fn talismans_are_taken_and_banked() {
+        let (cx, cz) = HOBGOBLINS.camp;
+        let mut w = pen_world((cx, cz), vec![(379, 1); 6], &[]);
+        w.stats.insert(3, (15000, 45));
+        w.objs.insert((cx + 1, cz), vec![(BONES, 1), (NATURE_TALISMAN, 1)]);
+        ASSIGN.lock().unwrap().insert("Tal Test".into(), &HOBGOBLINS);
+        KILLED.lock().unwrap().insert("Tal Test".into(), vec![((cx + 1, cz), 122, Instant::now())]);
+        let mut c = DuelCtl::default();
+        let mut o = out();
+        assert!(tick("Tal Test", &w, &mut o, &mut c, 45, 45));
+        let mut want = out(); want.take_obj_walk(cx + 1, cz, NATURE_TALISMAN, true);
+        assert_eq!(o.buf, want.buf, "the talisman is picked up");
+        assert!(STATS.lock().unwrap().tal_dropped.get("nature").is_some_and(|n| *n >= 1), "the drop is counted");
+        // the giants (loot 0) take a body talisman too
+        let (gx, gz) = GIANTS.camp;
+        let mut g = pen_world((gx, gz), vec![(379, 1); 6], &[]);
+        g.objs.insert((gx, gz + 1), vec![(1446, 1)]);
+        ASSIGN.lock().unwrap().insert("Tal Gi".into(), &GIANTS);
+        let mut o = out();
+        assert!(tick("Tal Gi", &g, &mut o, &mut DuelCtl::default(), 45, 45));
+        let mut want = out(); want.take_obj_walk(gx, gz + 1, 1446, true);
+        assert_eq!(o.buf, want.buf);
+        // held: a nature talisman is bankable at once (plenty of room); a body talisman only with a full pack, never kept
+        let mut h = pen_world((cx, cz), vec![(379, 1), (NATURE_TALISMAN, 1), (1446, 1)], &[]);
+        assert_eq!(bankable_loot(&h, &HOBGOBLINS), vec![NATURE_TALISMAN]);
+        assert!(!tick("Tal Test", &h, &mut out(), &mut DuelCtl::default(), 45, 45), "back to the planner: the bank");
+        for t in [LAW_TALISMAN, NATURE_TALISMAN, 1446] { assert!(!keeps_loot(t, &HOBGOBLINS, &h), "{t} is not kept in the pack"); }
+        h.inv.slots.resize(26, Some((1095, 1)));
+        assert_eq!(bankable_loot(&h, &HOBGOBLINS), vec![1095, 1446, NATURE_TALISMAN]);
+        let rt = Routes::default();
+        let b = crate::fleet::BANKS[3];
+        let mut at = pen_world((b.1, b.2), vec![(379, 1), (LAW_TALISMAN, 1)], &[]);
+        let Some(p) = loot_bank_plan(&at, &HOBGOBLINS, &rt) else { panic!("deposit plan") };
+        let [Action::BankOps { ops, .. }] = p.as_slice() else { panic!("{p:?}") };
+        assert!(matches!(ops.as_slice(), [BankOp::DepositAll(LAW_TALISMAN)]), "{ops:?}");
+        // the counts: held at the bank, then gone there = banked; gone away from a bank = lost
+        TAL_HELD.lock().unwrap().remove("Tal Count");
+        note_talismans("Tal Count", &at);
+        at.inv.slots[1] = None;
+        let before = STATS.lock().unwrap().tal_banked.get("law").copied().unwrap_or(0);
+        note_talismans("Tal Count", &at);
+        assert_eq!(STATS.lock().unwrap().tal_banked.get("law").copied().unwrap_or(0), before + 1);
     }
     #[test]
     fn a_banked_better_weapon_sends_the_fighter_to_a_bank() {
@@ -1375,10 +1528,14 @@ mod tests {
     fn twelve_fighters_over_small_pens_never_exceed_the_caps() {
         let names: Vec<String> = (0..12).map(|i| format!("S{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        let a = assign(&refs, &PENS);
+        // (over the open pens: the gated talisman pen and giants, 6 + 8, would absorb all 12)
+        let open: Vec<&'static Pen> = PENS.iter().copied().filter(|p| p.min_hp == 0).collect();
+        let a = assign(&refs, &open);
         assert_eq!(a.len(), 12);
         for p in PENS { let n = a.values().filter(|q| q.name == p.name).count(); assert!(n <= p.cap, "{} has {n}", p.name); }
-        assert!(PENS.iter().skip(2).all(|p| a.values().any(|q| q.name == p.name)), "overflow reaches the new sites");
+        assert!(open.iter().skip(2).all(|p| a.values().any(|q| q.name == p.name)), "overflow reaches the new sites");
+        let all = assign(&refs, &PENS);
+        for p in PENS { let n = all.values().filter(|q| q.name == p.name).count(); assert!(n <= p.cap, "{} has {n}", p.name); }
         // 20 fighters over the two small pens and goblins: the pens stop at their caps, goblins takes the rest
         let many: Vec<String> = (0..17).map(|i| format!("T{i:02}")).collect();
         let refs: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
