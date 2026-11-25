@@ -3,6 +3,19 @@
 //!   `wtb|wts <item words> <n>`   `<name> trade me`   `<name> no <item>`
 //! The asker (a Steel short of fare coins) walks within earshot of the desk spot, asks, and falls back to the in-process
 //! queue (desk::partner_tick as before) after ASK_WAIT: nothing breaks if chat does.
+//!
+//! **The private-message meet** (user, 2026-11-25: "the accounts that wanted the feathers would DM the steel bot and ask
+//! them to meet at their closest bank (which they then DM back)"). Same grammar, by PM:
+//!   wanter → holder `wtb feathers <n>`;  holder → wanter `meet <bank name>` | `no feathers`;  wanter → holder `got feathers <k>`.
+//! The wanter picks a holder from the Steels' known stock (pack + bank, `STOCK`), the holder answers at a safe moment (no
+//! fight target, not on a quest step) with the bank nearest to it, both go there, the holder withdraws and gives
+//! (the wanter owns a ToOwner desk there: courier.rs law_in's shape), and the wanter banks what it got. No reply in
+//! ASK_WAIT (or `no`): the next holder; none left: the shop (Gerrant, Port Sarim).
+//! Engine rules (rev 274, verified): a PM reaches any online account. Neither the friend list nor the private-chat
+//! setting is checked (FriendServer.ts sendPrivateMessage, World.ts PRIVATE_MESSAGE), so we add no friends: an add
+//! would write a friendlist row and spend the tick's one social packet (socialProtect covers PMs and FRIENDLIST_ADD).
+//! There is no echo to the sender, so ASK_WAIT is the only delivery signal. We PM exact roster names only: a name that
+//! base37-decodes to invalid_name gets the sender banned for 48 h (MessagePrivateHandler.ts).
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -14,7 +27,8 @@ use crate::net::Out;
 use crate::world::World;
 
 /// item names the market speaks, → obj ids (extend as desks join)
-const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS)];
+const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS), ("feathers", FEATHER)];
+pub const FEATHER: u16 = crate::farm::FEATHER;
 pub fn item_id(name: &str) -> Option<u16> { ITEMS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, o)| *o) }
 pub fn item_name(obj: u16) -> Option<&'static str> { ITEMS.iter().find(|(_, o)| *o == obj).map(|(n, _)| *n) }
 
@@ -33,8 +47,12 @@ pub enum Msg {
     Ask { buy: bool, item: String, n: u32 },
     /// `<who> trade me`
     Trade { who: String },
-    /// `<who> no <item>`
+    /// `<who> no <item>`; by PM just `no <item>` (who empty)
     No { who: String, item: String },
+    /// PM `meet <bank name>`
+    Meet { bank: String },
+    /// PM `got <item> <n>`
+    Got { item: String, n: u32 },
 }
 
 fn clean(text: &str) -> String {
@@ -49,6 +67,12 @@ pub fn parse(text: &str) -> Option<Msg> {
         let item = words[1..words.len() - 1].join(" ");
         return Some(Msg::Ask { buy: words[0] == "wtb", item, n });
     }
+    if let Some(bank) = t.strip_prefix("meet ") { return Some(Msg::Meet { bank: bank.to_string() }); }
+    if words.len() >= 3 && words[0] == "got" {
+        let n: u32 = words[words.len() - 1].parse().ok()?;
+        return Some(Msg::Got { item: words[1..words.len() - 1].join(" "), n });
+    }
+    if let Some(item) = t.strip_prefix("no ") { if item_id(item).is_some() { return Some(Msg::No { who: String::new(), item: item.to_string() }); } }
     if let Some(who) = t.strip_suffix(" trade me") { if !who.is_empty() { return Some(Msg::Trade { who: who.to_string() }); } }
     for (item, _) in ITEMS {
         if let Some(who) = t.strip_suffix(&format!(" no {item}")) { if !who.is_empty() { return Some(Msg::No { who: who.to_string(), item: item.to_string() }); } }
@@ -60,6 +84,9 @@ fn spoken(name: &str) -> String { name.to_lowercase().replace('_', " ") }
 pub fn render_ask(buy: bool, item: &str, n: u32) -> String { format!("{} {} {}", if buy { "wtb" } else { "wts" }, item, n) }
 pub fn render_trade(who: &str) -> String { format!("{} trade me", spoken(who)) }
 pub fn render_no(who: &str, item: &str) -> String { format!("{} no {}", spoken(who), item) }
+pub fn render_meet(bank: &str) -> String { format!("meet {bank}") }
+pub fn render_got(item: &str, n: u32) -> String { format!("got {item} {n}") }
+pub fn render_no_pm(item: &str) -> String { format!("no {item}") }
 
 // ---------------------------------------------------------------- the asker
 struct Ask { since: Instant, first: u64, last: Option<Instant>, answered: bool, fell: bool, walked: Option<Instant> }
@@ -189,6 +216,432 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
     if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(e); } }
 }
 
+// ---------------------------------------------------------------- the private-message meet
+/// the banks a meet can be at: fleet::BANKS, named for chat (WordPack-safe: lower case, spaces)
+pub const BANK_NAMES: [&str; 8] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille"];
+pub fn bank_booth(i: usize) -> (u16, i32, i32) { crate::fleet::BANKS[i] }
+pub fn bank_index(name: &str) -> Option<usize> { BANK_NAMES.iter().position(|b| b.eq_ignore_ascii_case(name.trim())) }
+/// on the surface map: a dungeon tile (z ≥ 6400) sits 6400 north of the ground above it
+fn surface(x: i32, z: i32) -> (i32, i32) { (x, if z >= 6400 { z - 6400 } else { z }) }
+/// the bank nearest to (x, z) in a straight line (Chebyshev, dungeons mapped up to the surface)
+pub fn nearest_bank_to(x: i32, z: i32) -> usize {
+    let (x, z) = surface(x, z);
+    (0..BANK_NAMES.len()).min_by_key(|&i| { let b = bank_booth(i); (b.1 - x).abs().max((b.2 - z).abs()) }).unwrap_or(0)
+}
+/// The holder's meeting bank: the nearest by path when web walking already has the trip to any bank rendered (its end
+/// tile is the bank it picked), else the straight-line nearest. No waiting on a render: the reply goes out now.
+fn meet_bank(w: &World) -> Option<usize> {
+    let (x, z, _) = w.pos()?;
+    let goal = crate::webwalk::render::Goal::Any(crate::fleet::BANKS.iter().map(|b| crate::webwalk::render::Goal::near(0, b.1, b.2, 3)).collect());
+    if let Some(crate::webwalk::service::Lookup::Ready(r)) = crate::fleet::ww(w, &goal) {
+        if let Some(&(_, ex, ez)) = r.poly().last() { return Some(nearest_bank_to(ex, ez)); }
+    }
+    Some(nearest_bank_to(x, z))
+}
+
+/// no answer from a holder in this long: the next one (ASK_WAIT, as in public chat)
+pub const PM_WAIT: Duration = ASK_WAIT;
+/// both at the bank and traded within this long of the `meet`, or the wanter tries the next holder
+pub const MEET_WAIT: Duration = Duration::from_secs(10 * 60);
+/// a holder gives up its errand this long after answering (the wanter never came)
+pub const HOLD_MAX: Duration = Duration::from_secs(12 * 60);
+/// after a want ends (served, or the shop), the consumer may not start another one for this long
+const WANT_RETRY: Duration = Duration::from_secs(10 * 60);
+/// the shop fallback: Gerrant's Fishing Supplies (port_sarim.inv [fishingshop] stock7=feather → slot 6)
+const SHOP_AT: (i32, i32) = (3014, 3225);
+const SHOP_FEATHER_SLOT: usize = 6;
+/// the most a shop fallback buys (its stock is 1000; a feather costs 2-3 gp)
+const SHOP_MAX: u32 = 300;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Phase {
+    /// PM'd `holder` (None: pick the next one)
+    Ask,
+    /// the holder said `meet <bank>`: to that bank, then trade
+    Meet { bank: usize },
+    /// got `got` feathers: bank them at the meeting bank
+    Bank { bank: usize, got: u32 },
+    /// no holder could: buy at the shop
+    Shop,
+    Done,
+}
+
+#[derive(Debug, Clone)]
+pub struct Want {
+    pub obj: u16, pub n: u32,
+    pub holder: Option<String>,
+    pub tried: Vec<String>,
+    /// when we PM'd the current holder, and our frame then (its answer is a PM from it at or after that frame)
+    pub asked: Option<(Instant, u64)>,
+    pub phase: Phase,
+    /// when the current phase began
+    pub since: Instant,
+    /// feathers held when the meet was agreed (got = held - before)
+    pub before: u32,
+    /// our bank's count before depositing (the proof line)
+    pub bank_before: Option<u32>,
+}
+impl Want {
+    pub fn new(obj: u16, n: u32, now: Instant) -> Self { Want { obj, n, holder: None, tried: vec![], asked: None, phase: Phase::Ask, since: now, before: 0, bank_before: None } }
+}
+
+/// what a pure step asks the session to do
+#[derive(Debug, Clone, PartialEq)]
+pub enum Say { Pm { to: String, text: String }, Log(String) }
+
+/// The wanter's chat side, pure: `holders` are the candidates in preference order (exact roster names with their known
+/// stock), `pms` the private messages heard from the current holder since we asked it (text only). Moves `st` on and
+/// says what to send and log. Arriving, trading and banking are the session's (`meet_tick`).
+pub fn want_step(me: &str, st: &mut Want, now: Instant, frame: u64, holders: &[(String, u32)], pms: &[String]) -> Vec<Say> {
+    let mut out = vec![];
+    let item = item_name(st.obj).unwrap_or("?");
+    match st.phase.clone() {
+        Phase::Ask => {
+            if let Some(h) = st.holder.clone() {
+                for text in pms {
+                    match parse(text) {
+                        Some(Msg::Meet { bank }) => {
+                            let Some(b) = bank_index(&bank) else { continue };
+                            out.push(Say::Log(format!("PM {h} → {me}: {}", render_meet(BANK_NAMES[b]))));
+                            out.push(Say::Log(format!("MEET {} {me} ← {h} {item} {}: agreed, both on the way", BANK_NAMES[b], st.n)));
+                            st.phase = Phase::Meet { bank: b }; st.since = now;
+                            return out;
+                        }
+                        Some(Msg::No { item: i, .. }) if i == item => {
+                            out.push(Say::Log(format!("PM {h} → {me}: {}", render_no_pm(item))));
+                            st.tried.push(h.clone()); st.holder = None;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if st.holder.is_some() && st.asked.is_some_and(|(t, _)| now.duration_since(t) > PM_WAIT) {
+                    out.push(Say::Log(format!("MEET {me}: no answer from {h} in {} s; next holder", PM_WAIT.as_secs())));
+                    st.tried.push(h); st.holder = None;
+                }
+            }
+            if st.holder.is_none() {
+                match holders.iter().find(|(h, stock)| *stock >= st.n && h != me && !st.tried.contains(h)) {
+                    Some((h, _)) => {
+                        let text = render_ask(true, item, st.n);
+                        out.push(Say::Pm { to: h.clone(), text: text.clone() });
+                        out.push(Say::Log(format!("PM {me} → {h}: {text}")));
+                        st.holder = Some(h.clone()); st.asked = Some((now, frame));
+                    }
+                    None => {
+                        out.push(Say::Log(format!("MEET {me} {item} {}: no holder can (tried {}): the shop", st.n, if st.tried.is_empty() { "none".into() } else { st.tried.join(", ") })));
+                        st.phase = Phase::Shop; st.since = now;
+                    }
+                }
+            }
+        }
+        Phase::Meet { bank } => {
+            if now.duration_since(st.since) > MEET_WAIT {
+                let h = st.holder.take().unwrap_or_default();
+                out.push(Say::Log(format!("MEET {} {me}: no trade with {h} in {} min; next holder", BANK_NAMES[bank], MEET_WAIT.as_secs() / 60)));
+                st.tried.push(h); st.phase = Phase::Ask; st.since = now;
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The holder's answer to `wtb <item> <n>`, pure: `meet <bank>` when it can give `n` (pack + bank), else `no <item>`.
+pub fn holder_answer(item: &str, n: u32, stock: u32, bank: Option<usize>) -> (String, Option<usize>) {
+    match bank { Some(b) if n > 0 && stock >= n => (render_meet(BANK_NAMES[b]), Some(b)), _ => (render_no_pm(item), None) }
+}
+
+/// A holder's errand: give `n` of `obj` to `wanter` at `bank`
+#[derive(Debug, Clone)]
+struct Hold { wanter: String, obj: u16, n: u32, bank: usize, since: Instant, withdrew: bool }
+
+#[derive(Default)]
+struct MeetCtl {
+    want: Option<Want>,
+    hold: Option<Hold>,
+    /// PMs read up to this frame
+    pm_mark: u64,
+    /// asks heard, not yet answered: (roster name, obj, n, when)
+    pending: VecDeque<(String, u16, u32, Instant)>,
+    /// our last PM's frame: one social packet per tick (socialProtect)
+    pm_frame: u64,
+    /// queued PMs (to, text)
+    outbox: VecDeque<(String, String)>,
+    /// a want ended at: no new consumer want before WANT_RETRY
+    ended: Option<Instant>,
+}
+static MEETS: LazyLock<Mutex<HashMap<String, MeetCtl>>> = LazyLock::new(Default::default);
+/// Steel → feathers in pack + bank: the holders' directory (read by wanters in this process)
+static STOCK: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+/// desk names per wanter (DeskSpec.name is &'static: one leaked name per wanter, bounded by the roster)
+static DESK_NAMES: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
+/// the last `meet_test` control value acted on
+static TEST_SEEN: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
+
+fn desk_name(wanter: &str) -> &'static str {
+    *DESK_NAMES.lock().unwrap().entry(wanter.to_string()).or_insert_with(|| Box::leak(format!("meet:{wanter}").into_boxed_str()))
+}
+/// The meet's desk: the wanter owns it at the meeting bank; the holder is its partner and gives (law_in's shape)
+pub fn meet_desk(wanter: &str, bank: usize) -> crate::desk::DeskSpec {
+    let b = bank_booth(bank);
+    crate::desk::DeskSpec { name: desk_name(wanter), flow: crate::desk::Flow::ToOwner, at: (b.1, b.2), level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: crate::desk::Requeue::Always }
+}
+
+/// start a want (the consumer's hook, or the `meet_test` control key): `n` of `obj` from a holder by PM
+pub fn want(name: &str, obj: u16, n: u32) {
+    let mut m = MEETS.lock().unwrap();
+    let c = m.entry(name.to_string()).or_default();
+    if c.want.is_none() && c.hold.is_none() { c.want = Some(Want::new(obj, n, Instant::now())); }
+}
+/// control key `meet_test`: "<Steel>" → that Steel wants 300 feathers by PM, once per new value
+pub fn test_want(name: &str) -> bool {
+    let mut seen = TEST_SEEN.lock().unwrap();
+    if seen.as_deref() == Some(name) { return false; }
+    *seen = Some(name.to_string());
+    drop(seen);
+    want(name, FEATHER, 300);
+    true
+}
+/// on a meet errand (traveling to, trading at, or banking at the meeting bank): the bot's own plan and fights wait
+pub fn meeting(name: &str) -> bool {
+    MEETS.lock().unwrap().get(name).is_some_and(|c| c.hold.is_some() || c.want.as_ref().is_some_and(|w| matches!(w.phase, Phase::Meet { .. } | Phase::Bank { .. } | Phase::Shop)))
+}
+/// a want of ours is open (asking or meeting)
+pub fn wanting(name: &str) -> bool { MEETS.lock().unwrap().get(name).is_some_and(|c| c.want.is_some()) }
+
+/// Fletching's feather want (quest::train fletch makes headless arrows from shafts + feathers): a Steel training Fletching
+/// with a load of shafts and no feathers in its pack or bank asks a holder for enough for them
+const WANT_SHAFTS: u32 = 150;
+fn fletch_want(name: &str, w: &World) -> Option<u32> {
+    let training = crate::quest::role::training(name)?;
+    if !training.starts_with("training Fletching") { return None; }
+    let shafts = w.inv.count(crate::fleet::ARROW_SHAFT);
+    (shafts >= WANT_SHAFTS && !w.has(FEATHER) && w.bank_seen && w.bank.count(FEATHER) == 0).then(|| shafts.clamp(300, 3000))
+}
+
+/// Every think of a Steel (rcarmy): note our stock for the directory, answer PM asks as a holder (at a `safe` moment:
+/// no fight target, not on a quest step, no trade), run a holder errand, and run our own want. Owns `exec` only while
+/// `meeting` (the caller gates the plan and the fights on it).
+pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut crate::desk::DeskCtl, safe: bool) {
+    // (the pack alone until we've seen our bank this session: a chicken fighter carries up to 499, farm FEATHER_BANK_AT)
+    STOCK.lock().unwrap().insert(name.to_string(), if w.bank_seen { w.bank.count(FEATHER) } else { 0 } + w.inv.count(FEATHER));
+    let mut c = MEETS.lock().unwrap().remove(name).unwrap_or_default();
+    let mut events: Vec<String> = vec![];
+    // the consumer's want
+    if c.want.is_none() && c.hold.is_none() && c.ended.is_none_or(|t| t.elapsed() > WANT_RETRY) {
+        if let Some(n) = fletch_want(name, w) { c.want = Some(Want::new(FEATHER, n, Instant::now())); events.push(format!("{name}: MEET want {n} feathers (Fletching: {} shafts, none held or banked)", w.inv.count(crate::fleet::ARROW_SHAFT))); }
+    }
+    // PMs since the last think: asks to us as a holder (from roster Steels only: we answer exact roster names)
+    let fresh: Vec<(String, String, u64)> = w.pms.iter().filter(|p| p.2 > c.pm_mark || (c.pm_mark == 0 && p.2 == 0)).cloned().collect();
+    if let Some(f) = w.pms.back().map(|p| p.2) { c.pm_mark = c.pm_mark.max(f).max(1); }
+    if !fresh.is_empty() {
+        let s = sh.lock().unwrap();
+        for (from, text, f) in &fresh {
+            // (a hot reload re-reads the whole PM buffer: an ask older than the asker's wait is stale)
+            if w.frames.saturating_sub(*f) > PM_WAIT.as_millis() as u64 / 600 { continue; }
+            if let Some(Msg::Ask { buy: true, item, n }) = parse(text) {
+                let Some(obj) = item_id(&item) else { continue };
+                if obj == crate::ids::COINS { continue; }
+                if let Some(m) = s.roster.iter().find(|m| norm_name(&m.name) == norm_name(from)) {
+                    events.push(format!("PM {} → {name}: {}", m.name, render_ask(true, &item, n)));
+                    c.pending.push_back((m.name.clone(), obj, n, Instant::now()));
+                }
+            }
+        }
+    }
+    let trading = crate::army::in_trade(w);
+    // answer one pending ask at a safe moment (a busy holder says no: one errand at a time)
+    // (an ask we sat on past its asker's wait: it has moved on to the next holder)
+    c.pending.retain(|p| p.3.elapsed() < PM_WAIT - Duration::from_secs(15));
+    if let Some((who, obj, n, _)) = c.pending.front().cloned() {
+        let item = item_name(obj).unwrap_or("?");
+        if c.hold.is_some() || c.want.is_some() {
+            c.pending.pop_front();
+            c.outbox.push_back((who.clone(), render_no_pm(item)));
+            events.push(format!("PM {name} → {who}: {} (busy with another meet)", render_no_pm(item)));
+        } else if safe && !trading {
+            c.pending.pop_front();
+            let stock = if w.bank_seen { w.bank.count(obj) } else { 0 } + w.inv.count(obj);
+            let (text, bank) = holder_answer(item, n, stock, meet_bank(w));
+            c.outbox.push_back((who.clone(), text.clone()));
+            events.push(format!("PM {name} → {who}: {text} (holding {stock})"));
+            if let Some(b) = bank {
+                c.hold = Some(Hold { wanter: who.clone(), obj, n, bank: b, since: Instant::now(), withdrew: false });
+                events.push(format!("MEET {} {name} → {who} {item} {n}: on the way", BANK_NAMES[b]));
+            }
+        }
+    }
+    // our want: the chat side
+    if let Some(mut wt) = c.want.take() {
+        let holders: Vec<(String, u32)> = {
+            let s = sh.lock().unwrap();
+            let stock = STOCK.lock().unwrap();
+            let (x, z) = w.pos().map(|(x, z, _)| surface(x, z)).unwrap_or((0, 0));
+            let mut v: Vec<(String, u32, i32)> = s.roster.iter().filter(|m| m.job == crate::army::Job::Duelist && !m.retired && m.name != name)
+                .filter_map(|m| { let l = s.live.get(&m.name).filter(|l| l.online)?; let (hx, hz, _) = l.pos?; let k = *stock.get(&m.name)?; let (hx, hz) = surface(hx, hz); Some((m.name.clone(), k, (hx - x).abs().max((hz - z).abs()))) })
+                .collect();
+            drop(stock); drop(s);
+            v.retain(|(h, _, _)| crate::quest::role::current(h).is_none());
+            v.sort_by_key(|(_, _, d)| *d);
+            v.into_iter().map(|(h, k, _)| (h, k)).collect()
+        };
+        let pms: Vec<String> = match (&wt.holder, wt.asked) { (Some(h), Some((_, f))) => w.pms_from(h, f).map(|p| p.1.clone()).collect(), _ => vec![] };
+        let was = wt.phase.clone();
+        for say in want_step(name, &mut wt, Instant::now(), w.frames, &holders, &pms) {
+            match say { Say::Pm { to, text } => c.outbox.push_back((to, text)), Say::Log(l) => events.push(l) }
+        }
+        match (&was, &wt.phase) {
+            // agreed: what we hold now is the baseline (got = held - before)
+            (Phase::Ask, Phase::Meet { .. }) => wt.before = w.inv.count(wt.obj),
+            // the meet ran out: that holder leaves our desk
+            (Phase::Meet { bank }, Phase::Ask) => { if let Some(h) = wt.tried.last() { crate::desk::leave(sh, &meet_desk(name, *bank), h); } }
+            _ => {}
+        }
+        let keep = want_session(name, &mut wt, w, out, exec, sh, ctl, &mut c.outbox, &mut events);
+        if keep { c.want = Some(wt); } else { c.ended = Some(Instant::now()); }
+    }
+    // our errand as a holder
+    if let Some(mut h) = c.hold.take() {
+        let keep = hold_session(name, &mut h, w, out, exec, sh, ctl, &fresh, &mut events);
+        if keep { c.hold = Some(h); }
+    }
+    // one PM per tick, never on the frame of the last one (socialProtect drops the second)
+    if w.frames > c.pm_frame {
+        if let Some((to, text)) = c.outbox.pop_front() { out.pm(&to, &text); c.pm_frame = w.frames; }
+    }
+    MEETS.lock().unwrap().insert(name.to_string(), c);
+    if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(if e.starts_with(name) { e } else { format!("{name}: {e}") }); } }
+}
+
+/// standing at the meeting bank (within the desk's reach of the booth)
+fn at_bank(w: &World, bank: usize) -> bool { let b = bank_booth(bank); w.pos().is_some_and(|p| p.2 == 0) && w.dist(b.1, b.2) <= 4 }
+fn go_bank(w: &World, exec: &mut crate::exec::Exec, bank: usize) {
+    let b = bank_booth(bank);
+    if !exec.traveling() && !exec.label().starts_with("bank") && !crate::army::in_trade(w) { exec.set(vec![crate::exec::Action::Travel(crate::webwalk::render::Goal::near(0, b.1, b.2, 3))]); }
+}
+
+/// The wanter's legs: to the bank and own the trade there (Meet), deposit what came (Bank), or the shop. false: the want is over.
+#[allow(clippy::too_many_arguments)]
+fn want_session(name: &str, wt: &mut Want, w: &World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut crate::desk::DeskCtl,
+                outbox: &mut VecDeque<(String, String)>, events: &mut Vec<String>) -> bool {
+    use crate::exec::{Action, BankOp, Cond};
+    let item = item_name(wt.obj).unwrap_or("?");
+    match wt.phase.clone() {
+        Phase::Ask => true,
+        Phase::Meet { bank } => {
+            let Some(holder) = wt.holder.clone() else { return true };
+            let spec = meet_desk(name, bank);
+            let trading = crate::army::in_trade(w);
+            let held = w.inv.count(wt.obj);
+            if !trading && held > wt.before && !ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+                let got = held - wt.before;
+                outbox.push_back((holder.clone(), render_got(item, got)));
+                events.push(format!("PM {name} → {holder}: {}", render_got(item, got)));
+                events.push(format!("MEET {} {name} ← {holder}: traded {got} {item}", BANK_NAMES[bank]));
+                crate::desk::leave_paid(sh, &spec, &holder);
+                wt.phase = Phase::Bank { bank, got }; wt.since = Instant::now();
+                return true;
+            }
+            if !at_bank(w, bank) && !trading { go_bank(w, exec, bank); return true; }
+            if exec.traveling() && !trading { exec.set(vec![]); }
+            // room for the stack (a full pack of logs: bank them first)
+            if !trading && w.free_slots() == 0 && !w.has(wt.obj) {
+                if !exec.busy() { if let Some(o) = bulkiest(w) { exec.set(vec![Action::BankOps { booth: bank_booth(bank), ops: vec![BankOp::DepositAll(o)], timeout: 30 }]); } }
+                return true;
+            }
+            if exec.busy() && !trading { return true; }
+            for m in &w.messages { if let Some(who) = m.strip_suffix(":tradereq:") { crate::desk::heard_request(sh, &[&spec], who, w.frames); } }
+            let (obj, n, h2) = (wt.obj, wt.n, holder.clone());
+            crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &move |_, _, p| (norm_name(p) == norm_name(&h2)).then(|| vec![(obj, n)]));
+            true
+        }
+        Phase::Bank { bank, got } => {
+            if crate::army::in_trade(w) { return true; }
+            if w.has(wt.obj) {
+                if wt.bank_before.is_none() && w.bank_seen { wt.bank_before = Some(w.bank.count(wt.obj)); }
+                if !exec.busy() || exec.traveling() { exec.set(vec![Action::BankOps { booth: bank_booth(bank), ops: vec![BankOp::DepositAll(wt.obj)], timeout: 45 }]); }
+                if wt.since.elapsed() > Duration::from_secs(120) { events.push(format!("MEET {} {name}: couldn't bank the {item} in 2 min; keeping them", BANK_NAMES[bank])); return false; }
+                return true;
+            }
+            if exec.busy() { return true; }
+            let after = if w.bank_seen { w.bank.count(wt.obj) } else { 0 };
+            events.push(format!("MEET {} {name}: banked {got} {item} (bank {} → {after})", BANK_NAMES[bank], wt.bank_before.map(|b| b.to_string()).unwrap_or("?".into())));
+            false
+        }
+        Phase::Shop => {
+            let coins = w.inv.count(crate::ids::COINS);
+            let k = wt.n.min(SHOP_MAX).min(coins / 4);
+            if k < 15 || w.free_slots() == 0 && !w.has(wt.obj) {
+                events.push(format!("MEET {name}: shop fallback skipped ({coins} coins, {} free slots): shafts only for now", w.free_slots()));
+                return false;
+            }
+            if w.inv.count(wt.obj) >= k { events.push(format!("MEET {name}: bought {} {item} at the shop", w.inv.count(wt.obj))); return false; }
+            if wt.since.elapsed() > Duration::from_secs(600) { events.push(format!("MEET {name}: shop fallback gave up after 10 min")); return false; }
+            if !exec.busy() {
+                exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, SHOP_AT.0, SHOP_AT.1, 3)),
+                    Action::Shop { npc: crate::fleet::NPC_GERRANT, sell: vec![], buy: Some((wt.obj, SHOP_FEATHER_SLOT)), until: Cond::AtLeast(wt.obj, k), timeout: 60 }]);
+            }
+            true
+        }
+        Phase::Done => false,
+    }
+}
+
+/// the item kind filling the most slots that a bot can spare (not a tool, coins, shafts or what is wanted)
+fn bulkiest(w: &World) -> Option<u16> {
+    let spare = |o: u16| !crate::fleet::KEEP.contains(&o) && o != FEATHER;
+    let mut n: HashMap<u16, usize> = HashMap::new();
+    for (o, _) in w.inv.slots.iter().flatten() { if spare(*o) { *n.entry(*o).or_default() += 1; } }
+    n.into_iter().max_by_key(|(o, k)| (*k, *o)).map(|(o, _)| o)
+}
+
+/// The holder's legs: to the meeting bank, withdraw the load, be the desk's partner until the wanter PMs `got`.
+/// false: the errand is over.
+#[allow(clippy::too_many_arguments)]
+fn hold_session(name: &str, h: &mut Hold, w: &World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut crate::desk::DeskCtl,
+                fresh: &[(String, String, u64)], events: &mut Vec<String>) -> bool {
+    use crate::exec::{Action, BankOp};
+    let item = item_name(h.obj).unwrap_or("?");
+    let spec = meet_desk(&h.wanter, h.bank);
+    let trading = crate::army::in_trade(w);
+    let done = fresh.iter().find(|(f, t, _)| norm_name(f) == norm_name(&h.wanter) && matches!(parse(t), Some(Msg::Got { .. })));
+    if let Some((_, t, _)) = done {
+        events.push(format!("PM {} → {name}: {}", h.wanter, t.to_lowercase()));
+        events.push(format!("MEET {} {name} → {}: done", BANK_NAMES[h.bank], h.wanter));
+        crate::desk::leave(sh, &spec, name);
+        // what's left of the withdrawal goes back (bank non-essentials)
+        if h.withdrew && w.has(h.obj) && at_bank(w, h.bank) && !trading { exec.set(vec![Action::BankOps { booth: bank_booth(h.bank), ops: vec![BankOp::DepositAll(h.obj)], timeout: 30 }]); }
+        return false;
+    }
+    if h.since.elapsed() > HOLD_MAX && !trading {
+        events.push(format!("MEET {} {name} → {}: no trade in {} min; back to work", BANK_NAMES[h.bank], h.wanter, HOLD_MAX.as_secs() / 60));
+        crate::desk::leave(sh, &spec, name);
+        return false;
+    }
+    if trading || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+        crate::desk::partner_tick(name, &h.wanter, &spec, &vec![(h.obj, h.n)], w, out, sh, ctl);
+        return true;
+    }
+    if !at_bank(w, h.bank) { go_bank(w, exec, h.bank); return true; }
+    if exec.traveling() { exec.set(vec![]); }
+    if w.inv.count(h.obj) < h.n {
+        if exec.busy() { return true; }
+        if w.bank_seen && w.bank.count(h.obj) + w.inv.count(h.obj) < h.n && h.withdrew {
+            events.push(format!("MEET {} {name} → {}: only {} {item} after all; giving up", BANK_NAMES[h.bank], h.wanter, w.bank.count(h.obj) + w.inv.count(h.obj)));
+            crate::desk::leave(sh, &spec, name);
+            return false;
+        }
+        // all of the stack (one click; feathers stack) and the rest goes back after the trade
+        exec.set(vec![Action::BankOps { booth: bank_booth(h.bank), ops: vec![BankOp::Withdraw { obj: h.obj, got: h.obj, noted: false, min: 0 }], timeout: 30 }]);
+        h.withdrew = true;
+        return true;
+    }
+    if exec.busy() { return true; }
+    crate::desk::partner_tick(name, &h.wanter, &spec, &vec![(h.obj, h.n)], w, out, sh, ctl);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +674,87 @@ mod tests {
     }
 
     #[test]
-    fn items() { assert_eq!(item_id("Coins"), Some(995)); assert_eq!(item_name(995), Some("coins")); assert_eq!(item_id("rune"), None); }
+    fn parses_the_pm_meet_grammar_through_wordpack() {
+        for (text, want) in [
+            (render_ask(true, "feathers", 300), Msg::Ask { buy: true, item: "feathers".into(), n: 300 }),
+            (render_meet("varrock west"), Msg::Meet { bank: "varrock west".into() }),
+            (render_no_pm("feathers"), Msg::No { who: String::new(), item: "feathers".into() }),
+            (render_got("feathers", 300), Msg::Got { item: "feathers".into(), n: 300 }),
+        ] {
+            let heard = unpack(&pack(&text));
+            assert_eq!(parse(&heard), Some(want), "{text} -> {heard}");
+        }
+        // every bank name survives the round trip and maps back to its index
+        for (i, b) in BANK_NAMES.iter().enumerate() {
+            let Some(Msg::Meet { bank }) = parse(&unpack(&pack(&render_meet(b)))) else { panic!("{b}") };
+            assert_eq!(bank_index(&bank), Some(i), "{b}");
+        }
+        assert_eq!(parse("no idea"), None, "no + a word that isn't an item");
+        assert_eq!(parse("Mae steel no coins"), Some(Msg::No { who: "mae steel".into(), item: "coins".into() }), "the public form still parses");
+    }
+
+    #[test]
+    fn holder_answers_with_its_nearest_bank_or_no() {
+        // the Lumbridge chicken pen: Varrock east (121 tiles) beats Draynor (139) in a straight line
+        assert_eq!(BANK_NAMES[nearest_bank_to(3230, 3298)], "varrock east");
+        assert_eq!(BANK_NAMES[nearest_bank_to(3100, 3250)], "draynor");
+        // a hill giant cave tile (z ≥ 6400) maps up to the ground above it: Edgeville dungeon → edgeville
+        assert_eq!(BANK_NAMES[nearest_bank_to(3112, 9836)], "edgeville");
+        assert_eq!(holder_answer("feathers", 300, 220_000, Some(2)), ("meet draynor".to_string(), Some(2)));
+        assert_eq!(holder_answer("feathers", 300, 299, Some(2)), ("no feathers".to_string(), None));
+    }
+
+    fn pms(v: &[Say]) -> Vec<(String, String)> { v.iter().filter_map(|s| match s { Say::Pm { to, text } => Some((to.clone(), text.clone())), _ => None }).collect() }
+
+    #[test]
+    fn wanter_asks_the_nearest_holder_and_a_meet_reply_sends_it_to_that_bank() {
+        let t0 = Instant::now();
+        let holders = vec![("Ada Steel".to_string(), 0), ("Bo Steel".to_string(), 12_000), ("Cy Steel".to_string(), 9_000)];
+        let mut st = Want::new(FEATHER, 300, t0);
+        let out = want_step("Fen Steel", &mut st, t0, 10, &holders, &[]);
+        assert_eq!(pms(&out), vec![("Bo Steel".into(), "wtb feathers 300".into())], "Ada has none: the first holder with enough");
+        assert!(out.contains(&Say::Log("PM Fen Steel → Bo Steel: wtb feathers 300".into())));
+        // nothing yet: still waiting, no second PM
+        assert!(pms(&want_step("Fen Steel", &mut st, t0 + Duration::from_secs(5), 18, &holders, &[])).is_empty());
+        // the mocked holder answers by PM (sentence case, as the engine delivers it)
+        let reply = unpack(&pack(&holder_answer("feathers", 300, 12_000, Some(4)).0));
+        let out = want_step("Fen Steel", &mut st, t0 + Duration::from_secs(6), 20, &holders, &[reply]);
+        assert_eq!(st.phase, Phase::Meet { bank: 4 });
+        assert!(out.iter().any(|s| matches!(s, Say::Log(l) if l.starts_with("MEET varrock west Fen Steel ← Bo Steel feathers 300"))), "{out:?}");
+        assert_eq!(st.holder.as_deref(), Some("Bo Steel"));
+    }
+
+    #[test]
+    fn wanter_falls_back_to_the_next_holder_on_silence_or_no_then_the_shop() {
+        let t0 = Instant::now();
+        let holders = vec![("Bo Steel".to_string(), 12_000), ("Cy Steel".to_string(), 9_000)];
+        let mut st = Want::new(FEATHER, 300, t0);
+        want_step("Fen Steel", &mut st, t0, 0, &holders, &[]);
+        // Bo never answers: after PM_WAIT, Cy
+        let out = want_step("Fen Steel", &mut st, t0 + PM_WAIT + Duration::from_secs(1), 210, &holders, &[]);
+        assert_eq!(pms(&out), vec![("Cy Steel".into(), "wtb feathers 300".into())]);
+        assert_eq!(st.tried, vec!["Bo Steel".to_string()]);
+        // Cy says no: no holder left, the shop
+        let out = want_step("Fen Steel", &mut st, t0 + PM_WAIT + Duration::from_secs(9), 224, &holders, &["No feathers".into()]);
+        assert!(pms(&out).is_empty());
+        assert_eq!(st.phase, Phase::Shop);
+        assert!(out.iter().any(|s| matches!(s, Say::Log(l) if l.contains("tried Bo Steel, Cy Steel): the shop"))), "{out:?}");
+    }
+
+    #[test]
+    fn a_meet_that_never_trades_moves_on_to_the_next_holder() {
+        let t0 = Instant::now();
+        let holders = vec![("Bo Steel".to_string(), 12_000), ("Cy Steel".to_string(), 9_000)];
+        let mut st = Want::new(FEATHER, 300, t0);
+        want_step("Fen Steel", &mut st, t0, 0, &holders, &[]);
+        want_step("Fen Steel", &mut st, t0, 1, &holders, &["Meet draynor".into()]);
+        assert_eq!(st.phase, Phase::Meet { bank: 2 });
+        want_step("Fen Steel", &mut st, t0 + MEET_WAIT + Duration::from_secs(1), 2000, &holders, &[]);
+        assert_eq!(st.phase, Phase::Ask);
+        let out = want_step("Fen Steel", &mut st, t0 + MEET_WAIT + Duration::from_secs(2), 2001, &holders, &[]);
+        assert_eq!(pms(&out), vec![("Cy Steel".into(), "wtb feathers 300".into())]);
+    }
+
+    #[test]
+    fn items() { assert_eq!(item_id("Coins"), Some(995)); assert_eq!(item_name(995), Some("coins")); assert_eq!(item_id("rune"), None); assert_eq!(item_id("feathers"), Some(314)); }
 }

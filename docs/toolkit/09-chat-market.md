@@ -48,3 +48,24 @@ on :9300) already lists its desks and owners: the feed sidecar merges them today
    `swarm-wood` woodcutter short of fare coins asks at Lumbridge, Hal Forger (`swarm`) is relayed and walks over.
 4. **Every ToPartner/ToOwner desk** speaks the protocol; the in-process `queue` remains only as the owner's ordering of
    answered askers. Delete the per-job "walk to desk and wait" code each desk replaces.
+
+## The private-message meet (2026-11-25)
+User: "the accounts that wanted the feathers would DM the steel bot and ask them to meet at their closest bank (which
+they then DM back)". Built into `chatmarket.rs` (`meet_tick`, `want_step`), feathers first:
+- **Wanter → holder** PM `wtb feathers <n>`. The holder is the nearest online Steel whose known stock (pack + bank,
+  noted every think in `STOCK`) covers `n` and that isn't on a quest step.
+- **Holder → wanter** PM `meet <bank>` (the bank nearest the holder: the webwalk render to any bank when it is cached,
+  else straight distance with dungeons mapped up), or `no feathers`. A holder answers only at a safe moment: no fight
+  target, not on a quest step, no trade window.
+- Both go there. The wanter owns a ToOwner desk at the booth (`meet:<wanter>`, law_in's shape). The holder withdraws its
+  stack, gives `n` as the desk's partner, and puts the rest back. The wanter PMs `got feathers <k>` and deposits them
+  (bank to bank).
+- Fallbacks: no reply within ASK_WAIT, or `no`, means the next holder. A meet with no trade within 10 min also means the
+  next holder. With no holder left, the wanter buys at Gerrant's shop (Port Sarim), up to 300.
+- Engine facts (rev 274): a PM reaches any online account, with no friend-list or private-chat check
+  (`FriendServer.ts sendPrivateMessage`). So the meet adds no friends: an add costs a DB row and the tick's one
+  social packet. The sender gets no echo, and a recipient that decodes to `invalid_name` bans the sender for 48 h, so
+  only exact roster names are PM'd.
+- Consumer: Steels training Fletching make headless arrows (15 xp per use, 1 per feather) from their shafts, using banked
+  feathers when they have them, else a meet. The `meet_test: "<Steel>"` control key forces a 300-feather meet.
+- Logs: `PM <from> → <to>: …` on both sides, and `MEET <bank> …` at each step.

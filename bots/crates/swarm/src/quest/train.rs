@@ -293,7 +293,18 @@ fn axe(w: &World) -> Result<Option<Do>, ()> { tool(w, AXES, super::prince::BOB, 
 /// None: no trees (fleet sites missing), so no logs to fletch or burn
 fn chop() -> Option<Do> { (!trees().is_empty()).then_some(Do::Chop) }
 
+/// headless arrows (arrows.rs2 make_headless_arrows: a feather on a shaft, 15 a use, 1 xp each, no delay)
+pub const HEADLESS_ARROW: u16 = 53;
+pub const FEATHER: u16 = crate::farm::FEATHER;
+/// shafts that make a feather withdrawal worth the bank trip
+const FEATHER_LOAD: u32 = 150;
+
 fn fletch(w: &World) -> Option<Do> {
+    // shafts and feathers: headless arrows first (15 xp a use on top of the shafts' 5 per log: the feathers the Steels
+    // loot, or one brought by a PM meet when none are banked: chatmarket::meet_tick)
+    let shafts = w.inv.count(crate::fleet::ARROW_SHAFT);
+    if shafts > 0 && w.has(FEATHER) { return Some(Do::UseOnHeld { obj: FEATHER, onto: crate::fleet::ARROW_SHAFT, done: super::Done::Msg("You attach") }); }
+    if shafts >= FEATHER_LOAD && w.bank_seen && w.bank.count(FEATHER) > 0 { return Some(Do::Withdraw { obj: FEATHER, booth: BOOTH }); }
     // the knife: held, else banked (see the module header: no source the Steels reach)
     if !held_any(w, &[KNIFE]) {
         return (!w.bank_seen || w.bank.count(KNIFE) > 0).then_some(Do::Withdraw { obj: KNIFE, booth: BOOTH });
@@ -301,7 +312,7 @@ fn fletch(w: &World) -> Option<Do> {
     if let Some(d) = axe(w).ok()? { return Some(d); }
     // a full load of logs: shafts (one Make X for the load; the shafts stack in one slot)
     if w.free_slots() == 0 && w.has(LOGS) { return Some(Do::Fletch { log: LOGS }); }
-    if let Some(d) = room(w, &[LOGS, crate::fleet::ARROW_SHAFT]) { return Some(d); }
+    if let Some(d) = room(w, &[LOGS, crate::fleet::ARROW_SHAFT, HEADLESS_ARROW]) { return Some(d); }
     chop()
 }
 
@@ -579,6 +590,20 @@ mod tests {
         assert_eq!(Some(train("auto:desertrescue", &w, 0).unwrap().1), chop());
         give(&mut w, LOGS, 26);
         assert_eq!(train("auto:desertrescue", &w, 0).unwrap().1, Do::Fletch { log: LOGS });
+    }
+
+    #[test]
+    fn fletching_makes_headless_arrows_from_shafts_and_feathers() {
+        let mut w = steel(&[(STAT_FLETCHING, 5)]);
+        give(&mut w, KNIFE, 1);
+        give(&mut w, crate::fleet::AXE, 1);
+        let stack = |w: &mut World, obj: u16, n: u32| { if let Some(s) = w.inv.slots.iter_mut().find(|s| s.is_none()) { *s = Some((obj, n)); } };
+        stack(&mut w, crate::fleet::ARROW_SHAFT, 200);
+        assert_eq!(Some(train("auto:desertrescue", &w, 0).unwrap().1), chop(), "no feathers anywhere: shafts as before (the meet asks for some)");
+        w.bank.slots = vec![Some((FEATHER, 5000))];
+        assert_eq!(train("auto:desertrescue", &w, 0).unwrap().1, Do::Withdraw { obj: FEATHER, booth: BOOTH }, "a load of shafts: the banked feathers");
+        stack(&mut w, FEATHER, 5000);
+        assert_eq!(train("auto:desertrescue", &w, 0).unwrap().1, Do::UseOnHeld { obj: FEATHER, onto: crate::fleet::ARROW_SHAFT, done: super::super::Done::Msg("You attach") });
     }
 
     #[test]
