@@ -454,6 +454,7 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
     match id {
         "squire" => squire::missing(w),
         "biohazard" => biohazard::missing(w),
+        "ball" => ball::missing(w),
         id if train::reqs(id).is_some() => train::missing(id, w),
         // stage 9's fifty essence come from Aubury's mine, whose teleport needs Rune Mysteries
         "priestperil" => match db().and_then(|d| d.quests.get("runemysteries")).and_then(|q| qstate(w, q.com)) {
