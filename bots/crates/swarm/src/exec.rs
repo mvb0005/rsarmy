@@ -455,7 +455,17 @@ impl Exec {
         // whoever planned the walk (a Route's first leg from afar, WalkNear, a Travel leg), a fragile bot's click into the box isn't sent
         out.guard = w.pos().filter(|_| crate::routes::guarded(w)).map(|p| (p.0, p.1));
         out.refused = None;
-        let r = self.tick_inner(w, out);
+        // a route that just passed a waypoint (or a maze door) goes on to the next step on this same think: one step per
+        // think cost a frame at every waypoint and door (a maze is ~40 of them)
+        let mut r;
+        let mut hops = 0;
+        loop {
+            let (idx0, len0) = (self.st.idx, out.buf.len());
+            r = self.tick_inner(w, out);
+            let hop = matches!(self.current, Some(Action::Route(_))) && matches!(r, Status::Running) && out.buf.len() == len0 && self.st.idx > idx0;
+            if !hop || hops >= 4 { break; }
+            hops += 1;
+        }
         out.guard = None;
         if let Some((x, z)) = out.refused.take() {
             return self.fail(format!("walk to {x},{z} crosses White Wolf Mountain and the bot is fragile at {:?}; refused", w.pos()));
@@ -553,7 +563,11 @@ impl Exec {
                             out.op_loc(1, *id, *x, *z, false);
                             self.st.sends = 1; self.st.last_send = Some(now);
                             Status::Running
-                        } else if since_send >= Duration::from_millis(1800) {
+                        } else if since_send >= Duration::from_millis(1800)
+                            // an exact route (the maze): its doors teleport us onto the next waypoint with no delay (gen-maze.mts:
+                            // own tile → far, far → own; open_and_close_door p_delays only off the door's tile, which those routes
+                            // never use), so go on the frame we land there: the flat 1.8 s cost ~1-2 ticks at each of 16-18 doors
+                            || (route.exact && matches!(route.steps.get(self.st.idx + 1), Some(Step::Walk(nx, nz)) if w.dist(*nx, *nz) == 0)) {
                             // opened (or was already open: server ignores the op on the open-door id)
                             self.st.idx += 1; self.st.sends = 0; self.st.last_send = None; Status::Running
                         } else { Status::Running }
@@ -1146,6 +1160,28 @@ mod tests {
         w.me.pos = Some((2745, 3402, 0));
         e.set(vec![Action::Route("rec_32".into())]);
         assert!(matches!(e.tick(&w, &mut o), Status::Failed(f) if f.contains("White Wolf")));
+    }
+
+    /// a maze door (exact route) teleports us onto the next waypoint: on the frame we land there the route goes on and the
+    /// next walk is clicked in that same think (no flat 1.8 s wait, no frame per passed waypoint)
+    #[test]
+    fn maze_door_goes_on_the_frame_we_land() {
+        let steps = vec![Step::Walk(2903, 4555), Step::Door { id: 3628, x: 2903, z: 4554 }, Step::Walk(2903, 4554), Step::Walk(2890, 4563)];
+        let mut routes = std::collections::HashMap::new();
+        routes.insert("maze_t".to_string(), Route { level: 0, steps, target: (2890, 4563), from: (2903, 4555), exact: true });
+        let mut e = Exec::new(Arc::new(routes), Arc::new(Default::default()));
+        let (mut o, mut w) = (out(), world());
+        w.me.pos = Some((2903, 4555, 0));
+        e.set(vec![Action::Route("maze_t".into())]);
+        e.tick(&w, &mut o);
+        let mut d = out(); d.op_loc(1, 3628, 2903, 4554, false);
+        assert_eq!(o.buf, d.buf, "on the approach tile: the door op, in the same think as the arrival");
+        let mut o = out(); e.tick(&w, &mut o);
+        assert!(o.buf.is_empty(), "waiting for the door");
+        w.me.pos = Some((2903, 4554, 0));
+        let mut o = out(); e.tick(&w, &mut o);
+        assert!(!o.buf.is_empty(), "landed past the door: the next walk goes out now");
+        assert_eq!(e.st.idx, 3);
     }
 
     /// the click guard: WalkTo / WalkNear from the west across the box send nothing and fail; from inside the box they walk out

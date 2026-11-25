@@ -104,6 +104,9 @@ pub struct World {
     pub npc_said: Vec<(u16, u16, String)>,
     /// the other players in view (PLAYER_INFO walked in full: rs_proto::pinfo) and the chat they said: toolkit 09
     pub others: rs_proto::pinfo::Others,
+    /// the last anim each player in view played: pid → (seq id, our frame). Frame-exact timing off another bot's action
+    #[serde(skip)]
+    pub player_anim: std::collections::HashMap<u16, (u16, u64)>,
     /// public chat heard, newest last, at most HEARD_CAP: (speaker as base37 text "hal_forger" or "pid17", text, frame)
     #[serde(skip)]
     pub heard: std::collections::VecDeque<(String, String, u64)>,
@@ -189,6 +192,7 @@ impl World {
                     let who = c.name.unwrap_or_else(|| format!("pid{}", c.pid));
                     self.hear(who, c.text.trim().to_string());
                 }
+                for &(pid, a) in &self.others.anims { self.player_anim.insert(pid, (a, self.frames)); }
             }
             prot::server::MESSAGE_PRIVATE => {
                 if let Some(m) = rs_proto::chat::parse_private_in(body) {

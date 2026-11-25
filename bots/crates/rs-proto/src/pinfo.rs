@@ -32,6 +32,10 @@ pub struct Others {
     pub order: Vec<u16>,
     /// packets skipped because the list was behind the count (a desync that only a view-emptying packet heals)
     pub desynced: u32,
+    /// the anims in the last packet decoded: (pid, seq id). A crafter's bind anim lands in the tick of his craft, so a
+    /// giver counts the craft's p_delay in its own frames (no wall clock shared across sessions)
+    #[serde(skip)]
+    pub anims: Vec<(u16, u16)>,
 }
 
 impl Others {
@@ -41,6 +45,7 @@ impl Others {
         let total_bits = body.len() * 8;
         let mut flagged: Vec<u16> = Vec::new(); // pids with a block, in the order the blocks follow; 0 = us (our pid is not needed)
         let mut removed: Vec<u16> = Vec::new();
+        self.anims.clear();
 
         // local player
         if r.g_bits(1) == 1 {
@@ -107,7 +112,7 @@ impl Others {
                 p += 1 + n;
             }
             let mut skip = 0;
-            if masks & ANIM != 0 { skip += 3; }
+            if masks & ANIM != 0 { if need(p, 3) && pid != 0 { self.anims.push((pid, u16::from_be_bytes([body[p], body[p + 1]]))); } skip += 3; }
             if masks & FACE_ENTITY != 0 { skip += 2; }
             if !need(p, skip) { break; }
             p += skip;
@@ -193,6 +198,25 @@ mod tests {
         assert!(c.is_empty());
         assert_eq!(o.order, vec![9]);
         assert!(o.names.contains_key(&5), "a name outlives the view: the server doesn't resend the appearance on a return");
+    }
+
+    #[test]
+    fn anim_of_a_player_in_view() {
+        let mut o = Others::default();
+        // pid 7 added with APPEARANCE | ANIM (0x03): PlayerInfoAnim(791, 0) = p2 anim, p1 delay
+        let mut b = Bits::new();
+        b.put(1, 0); b.put(8, 0);
+        b.put(11, 7); b.put(5, 1); b.put(5, 1); b.put(1, 0); b.put(1, 1);
+        b.put(11, 2047);
+        let mut body = b.0;
+        body.push(0x03); body.extend(hex(APP)); body.extend([0x03, 0x17, 0x00]);
+        o.on_player_info(&body);
+        assert_eq!(o.anims, vec![(7, 791)]);
+        // next packet: pid 7 idles, no block: the list empties
+        let mut b = Bits::new();
+        b.put(1, 0); b.put(8, 1); b.put(1, 0);
+        o.on_player_info(&b.0);
+        assert!(o.anims.is_empty());
     }
 
     #[test]

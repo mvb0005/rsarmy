@@ -76,6 +76,21 @@ pub const MAX_BANK_FERRIES: usize = 40; // 8-tick crafter cycle takes ~337 ess/m
 pub const FULL_LOAD: u32 = 27;
 /// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
 pub const DELAY_OVER_MS: u64 = 2100;
+/// seq human_runecraft (runecraft.rs2 plays it in the craft's tick, with the xp)
+pub const ANIM_RUNECRAFT: u16 = 791;
+/// A giver at the crafter's desk: may its trade request go out on this frame? The craft's p_delay(3) frees him in the
+/// player loop of tick C+4 (C = the craft) and ops read while he is delayed are dropped, so send on frame C+4 (read at
+/// C+5). C comes from his bind anim in our own frame stream. The wall-clock rule (2.1 s after his think saw the xp) inherited
+/// his think's jitter: an xp think 300-650 ms late sent g.req a tick late (open 6t, 2026-11-25). It stays the fallback
+/// when we didn't see the anim (out of view, a desynced player list). `true` = sent on the anim clock.
+pub fn giver_delay_over(w: &World, crafter_pid: u16, last_craft: Option<Instant>) -> (bool, bool) {
+    match w.player_anim.get(&crafter_pid).filter(|(a, f)| *a == ANIM_RUNECRAFT && w.frames >= *f && w.frames - *f <= 8) {
+        Some((_, f)) => (w.frames >= f + 4, true),
+        None => (last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(DELAY_OVER_MS)), false),
+    }
+}
+/// everything in a trade offer, as one number that changes with any change to it
+fn offer_sig(inv: &rs_proto::inv::Inv) -> u64 { inv.slots.iter().flatten().map(|(o, n)| *o as u64 * 1_000_003 + *n as u64).sum() }
 /// a full load: 27 essence, or every slot taken (a spare talisman leaves room for 26)
 pub fn full_load(w: &World) -> bool { let e = w.inv.count(ESSENCE); e >= FULL_LOAD || (e > 0 && w.free_slots() == 0) }
 /// mule: once the crafter holds this many runes, its next bank-ferry trade hands the whole stack over (the ferry banks
@@ -433,7 +448,7 @@ impl Shared {
     pub fn ferry_target(&self) -> usize {
         let miners = self.roster.iter().filter(|m| m.job == Job::Miner && m.stage == stage::DONE && !m.retired).count();
         // body: the Edgeville ↔ body ruins leg is 117 tiles each way (air: 82), so ~45% more ferries feed the same cycle
-        if std::ptr::eq(site(), &site::BODY) { miners.div_ceil(2).clamp(3, MAX_BANK_FERRIES) } else { miners.div_ceil(3).clamp(3, 30) }
+        if std::ptr::eq(site(), &site::BODY) { body_ferry_target(miners) } else { miners.div_ceil(3).clamp(3, 30) }
     }
     pub fn is_retired(&self, name: &str) -> bool { self.roster.iter().any(|m| m.name == name && m.retired) }
     /// Recycle a member that can't work any more: retire it and enlist a fresh account (tutorial → quest → job).
@@ -1356,6 +1371,11 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     false
 }
 
+/// Body ferries for this many done miners: 2 per 3, up to SPARE_FERRY_CAP. One per 2 held the army at 32 ferries (63 miners)
+/// below the cap of 35 while the miners mined ~2x what the crafter used (ess_flow 2026-11-25: ~730 vs ~350 a minute), and
+/// the crafter's queue ran dry for ~1.7% of ticks. The miners hold their talismans (banked), so the target alone gates it.
+pub fn body_ferry_target(miners: usize) -> usize { (miners * 2).div_ceil(3).clamp(3, SPARE_FERRY_CAP) }
+
 /// Spare talismans arm new ferries up to this many: the 8-tick cycle takes ~20k essence/h, ~31 ferries at ~640/h each
 /// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23). 32 left ~5% idle ticks between 8-tick trades
 /// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gives the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
@@ -1447,7 +1467,9 @@ pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confi
     /// mule desk: the partner's offer (stack total) we last accepted
     other_sig: u64,
     /// last time a trade window was open: a runner whose essence sits in the offer must not plan an exit
-    pub seen: Option<Instant> }
+    pub seen: Option<Instant>,
+    /// giver at the crafter desk: our frame when we accepted the main screen, and whether the blind confirm went out
+    f_accept: Option<u64>, blind_conf: bool }
 
 impl TradeCtl {
     fn due(&self, ms: u64) -> bool { self.last.map(|t| t.elapsed() >= Duration::from_millis(ms)).unwrap_or(true) }
@@ -1507,16 +1529,30 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                     for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}"));
                     // crafter desk: accept in the same packet batch (read after the offer in the same tick): with the crafter's
                     // accept-at-open, the confirm screen can open the very tick after the window did
-                    if desk == Desk::Crafter && tc.x_seq.is_none() { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tt(sh, "g.accept"); }
+                    if desk == Desk::Crafter && tc.x_seq.is_none() { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.f_accept = Some(w.frames); tc.other_sig = offer_sig(&w.trade_other); tt(sh, "g.accept"); }
                 } }
-            } else if !tc.accepted_main || tc.due(3000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); dbg("accept"); if desk == Desk::Crafter { tt(sh, "g.accept"); } }
+            }
+            // the crafter changed his offer (a rune stack or a talisman for us): that reset our accept, so accept again at once
+            // (the 3 s re-accept cost every mule hand-over 5 ticks)
+            else if desk == Desk::Crafter && tc.accepted_main && offer_sig(&w.trade_other) != tc.other_sig {
+                out.if_button(COM_TRADEMAIN_ACCEPT); tc.other_sig = offer_sig(&w.trade_other); tc.f_accept = Some(w.frames); tc.blind_conf = false; tc.last = Some(Instant::now()); dbg("accept (crafter's offer changed)"); tt(sh, "g.reaccept");
+            }
+            else if !tc.accepted_main || tc.due(3000) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tc.f_accept = Some(w.frames); tc.other_sig = offer_sig(&w.trade_other); } dbg("accept"); if desk == Desk::Crafter { tt(sh, "g.accept"); } }
+            // Still on the main screen the frame after our accept: the crafter's packets were read before ours (login order),
+            // our offer reset his blind accept, and he accepts again plus a blind confirm in one batch on this frame. Send our
+            // confirm now: read after his accept in the same tick, the confirm screen is already open and the trade completes
+            // (close 2t instead of 3t). Read before it (other order) the server drops a button on a screen that isn't
+            // open (IfButtonHandler: not visible), and the confirm screen path below confirms as usual. One packet, once.
+            else if desk == Desk::Crafter && !tc.blind_conf && tc.f_accept.is_some_and(|f| w.frames > f) {
+                out.if_button(COM_TRADECONFIRM_ACCEPT); tc.blind_conf = true; tt(sh, "g.blindconf");
+            }
             // offer-X: the server asked "Enter amount" (P_COUNTDIALOG) since we pressed it
             if let Some(seq) = tc.x_seq { if w.count_dialog_seq > seq { out.resume_count(COURIER_CHUNK as i32); tc.x_seq = None; dbg(&format!("offer-X {COURIER_CHUNK}")); } }
         }
         Some(IF_TRADECONFIRM) => { tc.seen = Some(Instant::now()); if !tc.accepted_confirm || tc.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); dbg("confirm"); if desk == Desk::Crafter { tt(sh, "g.confirm"); } } }
         other => {
             if other.is_some() && tc.due(3000) { dbg("unexpected interface open"); }
-            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None;
+            tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None; tc.f_accept = None; tc.blind_conf = false;
             // Strict handshake: exactly one op per side. We request once and wait; the desk answers once (we're adjacent
             // by then, so its op fires instantly). A second pending op on either side makes that player walk to the
             // other *after* the window opened, which closes it ("Other player declined trade").
@@ -1533,12 +1569,13 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 }
                 // craft seen in frame C; p_delay(3) frees the crafter during tick C+4's player loop, and ops sent while it is
                 // delayed are dropped: send on frame C+4 (≥ 2.1 s after the xp frame) so it is read at C+5
-                let delay_over = sh.lock().unwrap().main.last_craft.is_none_or(|t| t.elapsed() >= Duration::from_millis(DELAY_OVER_MS));
+                let last_craft = sh.lock().unwrap().main.last_craft;
+                let (delay_over, on_anim) = giver_delay_over(w, main_pid, last_craft);
                 let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
                 let bounced = w.msg_since(tc.req_seq, "is busy at the moment");
                 let retry = match tc.requested { None => true, Some(t) => if bounced { t.elapsed() > Duration::from_millis(300) } else if receipt { t.elapsed() > Duration::from_secs(8) } else { t.elapsed() > Duration::from_millis(1800) } };
                 if bounced { tt(sh, "g.busy"); }
-                if delay_over && retry && w.chat.is_none() { out.op_player_trade(main_pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq; tc.last = tc.requested; tt(sh, if tc.req_seq > 0 && bounced { "g.req2" } else { "g.req" }); }
+                if delay_over && retry && w.chat.is_none() { out.op_player_trade(main_pid); tc.requested = Some(Instant::now()); tc.req_seq = w.msg_seq; tc.last = tc.requested; tt(sh, if tc.req_seq > 0 && bounced { "g.req2" } else { "g.req" }); if !on_anim { tt(sh, "g.wallclock"); } }
                 return;
             }
             if desk == Desk::Mule {
@@ -1574,7 +1611,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             let quiet = s.last_xp_at.get_or_insert_with(Instant::now).elapsed();
             if quiet >= Duration::from_secs(60) && s.help_since.is_none() {
                 s.help_since = Some(Instant::now());
-                let need = if w.region() != site().region && !w.has(site().talisman) { "needs a talisman at the ruins" } else if w.region() == site().region { "no essence arriving" } else { "stuck" };
+                let need = if matches!(w.region(), Region::Maze | Region::MimeStage) { "in a random event" } else if w.region() != site().region && !w.has(site().talisman) { "needs a talisman at the ruins" } else if w.region() == site().region { "no essence arriving" } else { "stuck" };
                 let m = format!("{name}: HELP: no xp for 60 s ({need}; {:?} at {:?}, queue {}, exec {})", w.region(), w.pos(), s.trade.queue.len(), exec.describe());
                 s.event(m.clone());
                 // a stalled desk (current partner gone or wedged) is the commonest in-altar cause: reset it
@@ -1682,7 +1719,8 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     }
     if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; let q = s.desk(desk); if q.t_open.is_none() { q.t_open = q.picked.map(|t| t.elapsed().as_secs_f32()); } } // progress: the timeout only covers "partner never showed"
     if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
-        s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing"));
+        s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing (main_if {:?} chat {:?} mine {:?} other {:?})", w.main_if, w.chat,
+            w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.trade_other.slots.iter().flatten().collect::<Vec<_>>()));
         let still = match desk {
             Desk::Mule => s.live.get(&partner).is_some_and(|l| l.inv.iter().any(|(o, _)| crate::mule::ITEMS.contains(o))),
             _ => true };
@@ -1724,7 +1762,13 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // the mule takes several stacks: accept again whenever the partner's offer changes (each change resets both accepts)
             else if desk == Desk::Mule && crate::mule::offered(&w.trade_other) > 0 && crate::mule::offered(&w.trade_other) != tc.other_sig {
                 out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.offer_acc = true; tc.other_sig = crate::mule::offered(&w.trade_other); tc.last = Some(Instant::now()); }
-            else if w.trade_other.count(desk_item(desk)) > 0 && (!tc.offer_acc || tc.due(4000)) { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.offer_acc = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
+            else if w.trade_other.count(desk_item(desk)) > 0 && (!tc.offer_acc || tc.due(4000)) {
+                out.if_button(COM_TRADEMAIN_ACCEPT);
+                // the giver's offer reset our blind accept (we were read first): accept and confirm in one batch. The accept
+                // opens the confirm screen at once (trade.rs2), our confirm is read right after it, and the giver's blind
+                // confirm (it sends one the frame after its accept) completes the trade in this same tick
+                if desk == Desk::Crafter && !tc.offer_acc { out.if_button(COM_TRADECONFIRM_ACCEPT); tt(sh, "c.blindconf"); }
+                tc.accepted_main = true; tc.offer_acc = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
             // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
         Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.confirm"); } } }
@@ -1757,7 +1801,10 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 return;
             }
             if let Some((who, at)) = req {
-                if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) && delay_over {
+                // never in the one frame between the two trade screens: a mule hand-over outlasts the crafter's own 4 s request
+                // guard, the giver's request was < 4 s old, and this answer closed the trade at its confirm screen ("Other player
+                // declined trade"): 4-5 failed trades and a desk reset at every mule, every ~2 h (2026-11-24/25)
+                if who == partner && at.elapsed() < Duration::from_secs(4) && tc.answered != Some(at) && delay_over && !window_gap {
                     out.op_player_trade(pid); tc.answered = Some(at); tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.answer"); }
                 }
             }
@@ -2059,6 +2106,15 @@ mod stage_tests {
         assert!(SPARE_FERRY_CAP as f64 * 640.0 >= need * 1.1, "cap {SPARE_FERRY_CAP}");
         assert!(SPARE_FERRY_CAP <= MAX_BANK_FERRIES);
     }
+    /// 63 done miners fill the cap of 35 body ferries (1 per 2 stopped at 32); with 3 promoted (60 left) it holds, so no
+    /// ferry is demoted back (rcarmy: demote above the target); a small roster keeps 2 miners per 3 ferries
+    #[test]
+    fn body_ferries_reach_the_cap() {
+        assert_eq!(body_ferry_target(63), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(60), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(30), 20);
+        assert_eq!(body_ferry_target(0), 3);
+    }
     /// a saved roster naming a deleted job loads (re-mapped), never as an empty roster
     #[test]
     fn roster_with_a_deleted_job_still_loads() {
@@ -2276,5 +2332,87 @@ mod spare_talisman_tests {
         assert!(!donor_near(&s));
         s.live.get_mut("Far").unwrap().pos = Some((ox + 30, oz, 0));
         assert!(donor_near(&s));
+    }
+}
+
+#[cfg(test)]
+mod trade_tick_tests {
+    use super::*;
+    fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
+    /// the same packets sent by hand (Out encrypts each opcode: compare whole buffers from the same seed)
+    fn buttons(coms: &[u16]) -> Vec<u8> { let mut o = out(); for c in coms { o.if_button(*c); } o.buf }
+    fn member(name: &str, job: Job) -> Member { Member { name: name.into(), job, stage: stage::DONE, retired: false, site: None, anvil: None } }
+    fn shared() -> Arc<Mutex<Shared>> {
+        let mut s = Shared::default();
+        s.roster = vec![member("Lord", Job::Crafter), member("Gia", Job::BankFerry)];
+        for (n, pid) in [("Lord", 9), ("Gia", 4)] { let mut l = Live::default(); l.online = true; l.pid = Some(pid); l.region = format!("{:?}", site().region); s.live.insert(n.into(), l); }
+        s.trade.current = Some("Gia".into());
+        Arc::new(Mutex::new(s))
+    }
+    fn ess(n: usize) -> rs_proto::inv::Inv { rs_proto::inv::Inv { slots: (0..n).map(|_| Some((ESSENCE, 1))).collect() } }
+
+    /// the giver's request rides the crafter's bind anim in its own frames: frame C+4, whatever the wall clock says
+    #[test]
+    fn giver_request_on_the_anim_frame() {
+        let mut w = World::default();
+        w.player_anim.insert(9, (ANIM_RUNECRAFT, 100));
+        let fresh = Some(Instant::now()); // a wall-clock rule would say "not yet" for 2.1 s
+        w.frames = 103; assert_eq!(giver_delay_over(&w, 9, fresh), (false, true));
+        w.frames = 104; assert_eq!(giver_delay_over(&w, 9, fresh), (true, true));
+        // another anim, someone else's, or one long ago: the wall clock decides
+        w.frames = 120; assert_eq!(giver_delay_over(&w, 9, fresh), (false, false));
+        assert_eq!(giver_delay_over(&w, 9, None), (true, false));
+        w.frames = 104; w.player_anim.insert(9, (866, 100)); assert_eq!(giver_delay_over(&w, 9, fresh), (false, false));
+    }
+
+    /// wrong login order (crafter read first): the giver is still on the main screen the frame after its accept, so it
+    /// sends one blind confirm; a later change to the crafter's offer (a rune stack) is accepted at once
+    #[test]
+    fn giver_blind_confirm_and_reaccept() {
+        let sh = shared();
+        let mut tc = TradeCtl::default();
+        let mut w = World::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_mine = ess(27); w.frames = 50;
+        let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "accept");
+        let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert!(o.buf.is_empty(), "same frame: nothing more");
+        w.frames = 51;
+        let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "blind confirm the frame after");
+        w.frames = 52;
+        let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert!(o.buf.is_empty(), "only once");
+        w.trade_other = rs_proto::inv::Inv { slots: vec![Some((BODY_RUNE, 100_000))] };
+        let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "the crafter's runes reset our accept: accept again now");
+    }
+
+    /// the crafter seeing the offer after its blind accept (it was read first) accepts and confirms in one batch
+    #[test]
+    fn crafter_accepts_and_confirms_on_the_offer() {
+        let sh = shared();
+        let mut tc = TradeCtl::default();
+        let mut w = World::default();
+        w.main_if = Some(IF_TRADEMAIN);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "blind accept at open");
+        w.trade_other = ess(27);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT, COM_TRADECONFIRM_ACCEPT]), "accept + confirm");
+    }
+
+    /// in the frame between the two trade screens the crafter never answers a request (it closed every mule hand-over)
+    #[test]
+    fn crafter_no_answer_in_the_window_gap() {
+        let sh = shared();
+        sh.lock().unwrap().trade.req = Some(("Gia".into(), Instant::now()));
+        let w = World::default();
+        let mut tc = TradeCtl { seen: Some(Instant::now()), ..Default::default() };
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert!(o.buf.is_empty(), "answered in the window gap");
+        tc.seen = None;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert!(!o.buf.is_empty(), "a request with no window recently: answered");
     }
 }
