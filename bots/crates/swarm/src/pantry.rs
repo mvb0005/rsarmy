@@ -163,13 +163,15 @@ pub fn cook_visit(site: &Site, notes: &[(u16, u32)], cooked: &[(u16, u32)], raw_
     let any_raw = site.raw_ids().iter().any(|o| raw_banked(*o) > 0);
     if notes.is_empty() && cooked.is_empty() && !any_raw { return None; }
     let mut ops: Vec<BankOp> = notes.iter().chain(cooked).map(|(o, _)| BankOp::DepositAll(*o)).collect();
-    if let Some(k) = site.raw_ids().iter().copied().filter(|o| raw_banked(*o) > 0).max_by_key(|o| raw_banked(*o)) {
-        ops.push(BankOp::Withdraw { obj: k, got: k, noted: false, min: 0 });
-    }
+    // (the cooked note stacks before the raw pack: the pack fills every slot, and a stack withdrawn after it found no room and
+    // timed the visit out, Ned Smith 2026-11-25)
     if !cooked_notes_held {
         for o in &site.cooked {
             if bank(*o) + cooked.iter().find(|(x, _)| x == o).map_or(0, |(_, c)| *c) >= COOK_HANDIN { ops.push(BankOp::Withdraw { obj: *o, got: note(*o), noted: true, min: 1 }); }
         }
+    }
+    if let Some(k) = site.raw_ids().iter().copied().filter(|o| raw_banked(*o) > 0).max_by_key(|o| raw_banked(*o)) {
+        ops.push(BankOp::Withdraw { obj: k, got: k, noted: false, min: 0 });
     }
     Some(ops)
 }
@@ -464,6 +466,9 @@ mod tests {
         assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 379, .. })), "126 cooked: not yet a stack");
         let ops = cook_visit(g, &[], &[(379, 26)], false, false, &|o| if o == 379 { 180 } else { 0 }).unwrap();
         assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 379, got: 380, noted: true, .. })), "206 cooked: the stack");
+        let ops = cook_visit(g, &[], &[(379, 26)], false, false, &|o| if o == 379 { 180 } else if o == 377 { 50 } else { 0 }).unwrap();
+        let (st, pk) = (ops.iter().position(|o| matches!(o, BankOp::Withdraw { obj: 379, .. })), ops.iter().position(|o| matches!(o, BankOp::Withdraw { obj: 377, .. })));
+        assert!(st < pk, "the stack comes out before the pack fills the slots: {ops:?}");
         assert_eq!(cook_visit(g, &[], &[], false, false, &none).map(|v| v.len()), None, "nothing to bank or draw: ask the pantry");
         assert_eq!(cook_visit(g, &[(378, 200)], &[], true, false, &none).map(|v| v.len()), None, "raw fish in hand: cook first");
     }
