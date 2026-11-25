@@ -2273,7 +2273,9 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         let (bid, bx, bz) = VAR_W_BOOTH;
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let mut ops = junk_ops(&[HAMMER, bar]);
+        // (the bars go in too: a pack of 27 bars and a hammer has no slot for the notes, and every withdraw timed out at op 0; live
+        // 2026-11-25, once RAISE kept the anvils smithing. The next smithing bank step takes them out again)
+        let mut ops = junk_ops(&[HAMMER]);
         ops.extend(crate::stock::hand_ops(&m.name, w));
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
@@ -3501,6 +3503,31 @@ mod ore_tests {
         }
         assert!(v.iter().any(|x| x.name == "adamantite_lumbridge_swamp" && x.locs.len() == 2), "{:?}", v.iter().map(|x| &x.name).collect::<Vec<_>>());
         assert!(v.iter().any(|x| crate::webwalk::graph::in_wilderness(x.center[0], x.center[1])), "the Wilderness rock (Pirates' Hideout)");
+    }
+
+    /// a hand-over with a pack of bars: the bars go in first, or the noted withdraws find no slot (live 2026-11-25: five anvil Smiths
+    /// with 27 mithril bars and a hammer timed out at op 0, every hand-over)
+    #[test]
+    fn hand_over_banks_the_bars_for_room() {
+        load();
+        let mut s = Shared::default();
+        s.fleet.stock.insert(CERT_IRON, 1_000_000); // (no iron shipper: the Carrier is the armour courier)
+        let (sx, sz) = crate::supply::STATION;
+        s.roster.push(Member { name: "Wren Chandl".into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+        s.live.insert("Wren Chandl".into(), crate::army::Live { online: true, pos: Some((sx, sz, 0)), inv: vec![(COINS, 9)], ..Default::default() });
+        let sh = Arc::new(Mutex::new(s));
+        let m = Member { name: "Zz Handy".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) };
+        let mut w = World::default();
+        let (_, bx, bz) = VAR_W_BOOTH;
+        w.me.pos = Some((bx - 1, bz, 0)); w.bank_seen = true;
+        w.stats.insert(STAT_SMITHING, (1_000_000, 73));
+        w.inv.slots = std::iter::once(Some((HAMMER, 1))).chain(std::iter::repeat_n(Some((MITHRIL_BAR, 1)), 27)).collect();
+        w.bank.slots = vec![Some((1325, 10)), Some((MITHRIL_BAR, 100))];
+        let v = iron_plan(&m, &w, &Routes::default(), &sh).expect("a plan");
+        let Some(Action::BankOps { ops, .. }) = v.first() else { panic!("{v:?}") };
+        let dep = ops.iter().position(|o| matches!(o, BankOp::DepositAll(MITHRIL_BAR))).expect("the bars in");
+        let wd = ops.iter().position(|o| matches!(o, BankOp::Withdraw { obj: 1325, noted: true, .. })).expect("the scimitars out noted");
+        assert!(dep < wd && !ops.iter().any(|o| matches!(o, BankOp::DepositAll(HAMMER))), "{ops:?}");
     }
 
     /// slice 4: a coal Digger at Mining 70 climbs to adamantite while it is short (coal short too: only a 70 can mine it), and an iron
