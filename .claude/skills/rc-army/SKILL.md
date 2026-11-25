@@ -85,6 +85,11 @@ If the trade queue stays ≥ 3, the crafter (trade desk) is the bottleneck, so s
 slow "open" phases and an empty queue, which looked like a trade or login-order problem but was supply. Check the ferry count
 first (`scripts/q sql` on snap, job='BankFerry', hourly) before tuning trades; ~640 ess/h per ferry. Ferries were lost when
 a talisman rescue demoted the donor to Miner mid-trade (fixed 6fec269/4511fc9/9c11979).
+**Ceiling check (2026-11-25, 32 ferries):** back-to-back 8-tick trades = 750/h x 27 x 7.5 = 151.9k xp/h; each trade is already
+8.0 ticks. Clean 57-min window (18:17-19:14): 688 trades/h = ~139-141k xp/h, 9% idle ticks between trades, but 3 holes
+(48/211/54 ticks) were a *random event* on Runelord (Old Man's maze, ~2 min); the rest is ~4% (single 1-tick slips, a few 12-20 tick gaps,
+spread evenly, no waves). Ferries never left 32 (spare cap raised 32 -> 35, but no spare talismans came), so more ferries did not move it.
+Next lever: random events on the crafter (maze solve time), not supply. Measure idle ticks from `→ crafter` timestamps (gap/0.6 s - 8).
 
 ## Failure catalog (all hit live on 2026-11-14; read before touching the code)
 | Symptom | Cause | Fix in code |

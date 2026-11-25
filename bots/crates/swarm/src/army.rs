@@ -1357,8 +1357,9 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
 }
 
 /// Spare talismans arm new ferries up to this many: the 8-tick cycle takes ~20k essence/h, ~31 ferries at ~640/h each
-/// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23)
-pub const SPARE_FERRY_CAP: usize = 32;
+/// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23). 32 left ~5% idle ticks between 8-tick trades
+/// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gives the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
+pub const SPARE_FERRY_CAP: usize = 35;
 /// the ferry fetching a spare talisman out of its bank (one at a time; dropped after SPARE_GIVER_SECS)
 pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const SPARE_GIVER_SECS: u64 = 180;
@@ -2051,6 +2052,13 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
 #[cfg(test)]
 mod stage_tests {
     use super::*;
+    /// back-to-back 8-tick trades need 750 x 27 essence/h; the ferry cap must cover that with >= 10% headroom at ~640/h each
+    #[test]
+    fn ferry_cap_covers_the_trade_ceiling() {
+        let need = 750.0 * 27.0;
+        assert!(SPARE_FERRY_CAP as f64 * 640.0 >= need * 1.1, "cap {SPARE_FERRY_CAP}");
+        assert!(SPARE_FERRY_CAP <= MAX_BANK_FERRIES);
+    }
     /// a saved roster naming a deleted job loads (re-mapped), never as an empty roster
     #[test]
     fn roster_with_a_deleted_job_still_loads() {
