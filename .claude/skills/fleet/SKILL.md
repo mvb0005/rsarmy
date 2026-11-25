@@ -225,7 +225,8 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
     stacks. It keeps `Job::Cook`.
   - It cooks again at two stacks (hysteresis: `pantry::fish_switch`).
   - Logs: `COOK→fish: pantry stock N` / `fish→COOK`. Status: `fleet.pantry.cooks_fishing`.
-  - A Cook with no pot buys one through `retool`. That's a long first trip: coins, then Gerrant's.
+  - Only a Cook holding or banking a pot or harpoon fishes. A toolless one went to buy a pot through `retool` (pickpocketing
+    at Yanille), and 6 stood there hurt with no safe road back. A pot supply for the Cooks is a follow-up.
 - **Fallback:** no answer in ASK_WAIT (120 s), and the asker joins the desk queue itself.
 - What it replaced: RAW_BANK and the guild `fish_line` hand-off are gone; Rimmington keeps its line.
 - Cooked stock: `pantry::cooked_stock(site)`, status `fleet.pantry.cooked`, is the owner's notes plus bank: one stack per
