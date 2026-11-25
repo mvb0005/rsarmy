@@ -110,8 +110,9 @@ pub fn owner_step(bank_seen: bool, cook: Option<(u16, u32)>, fisher: Option<u32>
         // the asked kind while it fills the load, else the kind banked most (any raw fish serves a Cook: live, a Cook asking
         // lobster got the 4 banked while 24 tuna sat beside them)
         let have = |o: u16| bank.iter().find(|(x, _)| *x == o).map_or(0, |(_, c)| *c);
-        let obj = if have(want) >= n.min(free).max(1) { Some(want) } else { bank.iter().filter(|(_, c)| *c > 0).max_by_key(|(_, c)| *c).map(|(o, _)| *o) };
-        return match obj { Some(o) => Step::Withdraw(o, n.min(free).max(1)), None => Step::Idle };
+        let obj = if have(want) >= n.max(1) { Some(want) } else { bank.iter().filter(|(_, c)| *c > 0).max_by_key(|(_, c)| *c).map(|(o, _)| *o) };
+        // (the cooked fish handed in go into the bank in the same visit: room for the whole load; live, a Cook got 4 of its 28)
+        return match obj { Some(o) => Step::Withdraw(o, n.max(1)), None => Step::Idle };
     }
     if !held.is_empty() { return Step::Deposit(held); }
     Step::Idle
@@ -229,7 +230,7 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
     match owner_step(w.bank_seen, cook, fisher, &pack, &bank, &other, free) {
         Step::Look => exec.set(vec![Action::BankOps { booth: booth(site), ops: vec![], timeout: 30 }]),
         Step::Deposit(objs) => exec.set(vec![Action::BankOps { booth: booth(site), ops: objs.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }]),
-        Step::Withdraw(obj, n) => exec.set(vec![Action::BankOps { booth: booth(site), ops: vec![BankOp::WithdrawN { obj, n }], timeout: 45 }]),
+        Step::Withdraw(obj, n) => exec.set(vec![Action::BankOps { booth: booth(site), ops: other.iter().map(|o| BankOp::DepositAll(*o)).chain([BankOp::WithdrawN { obj, n }]).collect(), timeout: 45 }]),
         Step::Serve(a, _) => {
             let order: [&DeskSpec; 2] = if a == OUT { [&pout, &pin] } else { [&pin, &pout] };
             crate::desk::owner_tick(name, &order, w, out, sh, ctl, &load_for);
@@ -364,7 +365,7 @@ mod tests {
         assert_eq!(owner_step(true, None, None, &none, &bank, &[], 27), Step::Idle);
         // cooked fish handed in: banked when idle, never cross-docked to a Cook that wants raw fish
         assert_eq!(owner_step(true, None, None, &none, &bank, &[379], 3), Step::Deposit(vec![379]));
-        assert_eq!(owner_step(true, Some((377, 27)), None, &none, &bank, &[379], 3), Step::Withdraw(377, 3));
+        assert_eq!(owner_step(true, Some((377, 27)), None, &none, &bank, &[379], 3), Step::Withdraw(377, 27), "the cooked go in on the same visit");
     }
 
     /// a Fisher asks once in earshot, re-asks every ASK_EVERY, is served on `<me> trade me` (only its own name), and falls back to
