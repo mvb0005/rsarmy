@@ -439,13 +439,14 @@ impl EventCtl {
                     self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}): consuming {o}", w.poison_sev()));
                     return Some(vec![Action::OpHeld { obj: o, until: Cond::Any(vec![Cond::Msg("You eat"), Cond::Msg("You drink")]), timeout: 4 }]);
                 }
-            } else if let Some(plan) = crate::quest::survive::poison_bank_plan(w).filter(|_| self.poison_bank.is_none_or(|t| t.elapsed() > Duration::from_secs(45))) {
-                // resting is death when more poison is due than hp: fetch food from the nearest bank instead
-                self.poison_bank = Some(Instant::now());
-                self.log.push(format!("poisoned at hp {hp}, ~{left} poison due (severity {}), no cure or food held, due >= hp: to the nearest bank for food (at {:?}, bank_seen {}, bank food {:?}, coins {})", w.poison_sev(), w.pos(), w.bank_seen, crate::quest::survive::FOOD.iter().filter(|(f, _)| w.bank.count(*f) > 0).map(|(f, _)| (*f, w.bank.count(*f))).collect::<Vec<_>>(), w.inv.count(crate::ids::COINS)));
-                return Some(plan);
-            } else if crate::quest::survive::poison_bank_plan(w).is_some() {
-                // the bank trip is under way (debounced): never replace it with a rest (Jasper hp 9, due 15 rested 1 tick after the bank decision and died, 2026-11-24)
+            } else if let Some((plan, why)) = crate::quest::survive::poison_lethal_plan(w) {
+                // resting is death when more poison is due than hp: shed all but the tools (or fetch known bank food); debounced, and
+                // never replaced by a rest while it runs (Jasper hp 9, due 15 rested 1 tick after the decision and died, 2026-11-24)
+                if self.poison_bank.is_none_or(|t| t.elapsed() > Duration::from_secs(45)) {
+                    self.poison_bank = Some(Instant::now());
+                    self.log.push(if why.starts_with("lethal poison") { why } else { format!("poisoned at hp {hp}, ~{left} poison due, no cure or food held: {why}") });
+                    return Some(plan);
+                }
             } else if !crate::quest::survive::FOOD.iter().any(|(f, _)| w.has(*f)) && self.poison_rest.is_none_or(|(t, secs)| t.elapsed().as_secs() > secs) {
                 // (as long as this poison lasts: 3 min for a triffid's, 16 for a tribesman's; poison_secs_left)
                 let secs = w.poison_secs_left() + 20;
@@ -882,16 +883,18 @@ mod tests {
         assert!(matches!(p.as_deref(), Some([Action::Wait { until: Cond::PoisonOver, timeout }]) if *timeout >= 140), "{p:?}");
         assert!(ev.log.iter().any(|l| l.contains("resting 161 s until it runs out")), "{:?}", ev.log);
         assert!(ev.interrupt("Siv Tanner", &mut w, false, true, &none, &[]).is_none(), "one rest per poison");
-        // due >= hp - 1 with no food: resting is death, so the bank
+        // due >= hp - 1 with no food: resting is death, so shed everything but the tools (the death rule keeps the 3 priciest)
         let mut ev = EventCtl { flee_attackers: true, poison_care: true, ..Default::default() };
-        let p = ev.interrupt("Otto Barite", &mut poisoned(10, 0, false), false, true, &none, &[]);
-        assert!(matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
+        let mut ore = poisoned(10, 0, false); ore.inv.slots[0] = Some((1265, 1)); ore.inv.slots[1] = Some((436, 9));
+        let p = ev.interrupt("Otto Barite", &mut ore, false, true, &none, &[]);
+        assert!(matches!(p.as_deref(), Some([Action::Drop { keep }]) if keep == &vec![1265]), "{p:?}");
+        assert!(ev.log.iter().any(|l| l.starts_with("lethal poison: keeping tools [1265], dropping 1 items")), "{:?}", ev.log);
         // Jasper (hp 9, due 15): the next tick inside the 45 s debounce must not turn into a rest
-        let mut w = poisoned(9, 0, false);
+        let mut w = poisoned(9, 0, false); w.inv.slots[1] = Some((436, 9));
         let p = ev.interrupt("Jasper", &mut w, false, true, &none, &[]);
-        assert!(p.is_none() || matches!(p.as_deref(), Some([Action::Travel(_), Action::BankOps { .. }])), "{p:?}");
+        assert!(matches!(p.as_deref(), Some([Action::Drop { .. }])) || p.is_none(), "{p:?}");
         let p = ev.interrupt("Jasper", &mut w, false, true, &none, &[]);
-        assert!(p.is_none(), "debounced bank trip is left running, never a rest: {p:?}");
+        assert!(p.is_none(), "debounced shed is left running, never a rest: {p:?}");
         assert!(!ev.log.iter().any(|l| l.contains("resting") && l.contains("hp 9")), "{:?}", ev.log);
         // a Thief's death is its heal; a bot with hp well over the poison due just works on; trading: never
         let mut thief = EventCtl { flee_attackers: true, ..Default::default() };
