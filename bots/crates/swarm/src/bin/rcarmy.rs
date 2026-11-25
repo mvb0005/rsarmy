@@ -517,7 +517,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     ev.mugger_teleport = member.job == army::Job::Miner;
                     ev.note_target(exec.npc_target());
                     ev.fled_from = None; // no claimed work locs on this path (fleet.rs marks its own)
-                    if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy(), &owners, &plant_turn) { if trading { ss.out.close_modal(); w.main_if = None; } exec.set(p); }
+                    if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy(), &owners, &plant_turn) {
+                        // instrument (2026-11-25): crafter trades with a ferry that just had a genie/old man event kept closing
+                        // "we closed it" every ~4 s with exec idle; this is the one unlogged close of an open trade
+                        if trading { sh.lock().unwrap().event(format!("{name}: event plan closes the trade: {:?}", p.first().map(|a| a.label()))); ss.out.close_modal(); w.main_if = None; }
+                        exec.set(p); }
                     else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading, if questing { swarm::quest::role::keeps(name) } else { &[] }) == 2 && !exec.label().starts_with("wait") {
                         exec.set(vec![swarm::exec::Action::Wait { until: swarm::exec::Cond::All(vec![swarm::exec::Cond::Lacks(swarm::events::OBJ_GENIE_LAMP), swarm::exec::Cond::Lacks(swarm::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
                     }
