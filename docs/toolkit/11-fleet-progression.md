@@ -114,3 +114,20 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    shops' restock?
 6. Should Woodcutter axes (104 bronze axes, 0.35x a rune axe) count as progression, ahead of armour for the
    gatherers?
+
+## (g) Decisions (2026-11-25)
+User: "It could make sense for them to use anchovies for food to train. Also I don't think we want full armor on all the
+bots all the time, given how run energy works."
+- **Armour (Q3):** gatherers and every non-combat job work **without armour**: plate weight drains run energy and slows
+  every trip. A combat kit is worn only for a combat shift (withdrawn at the shift's bank, banked again after). Steels
+  wear their kit full time. Weapons and tools are the exception: a gatherer's best tool is always held.
+- **Training food:** combat shifts use **the fleet's own cheap fish**: cooked anchovies (and shrimps) from the fish desk,
+  not lobsters. A shift starts with a few anchovies, eats below ~50% hp, and refills from the desk. This lets shifts
+  train at monster sites as well as the arena.
+- **Stock bank (Q1):** the Quartermaster's bank, bank-to-bank.
+- **Combat budget (Q2):** a 2 h shift per bot per day as a pilot, Fishers first (slice 3). The RC group is exempt (Runelord
+  is supply-bound on ferries; see the rc-army skill). Diggers come after the pilot.
+- **Iron (Q4):** stop iron platebodies for xp; keep the iron ore for steel (coal is the limit). Sell surplus iron
+  platebodies only if coins are ever short (the Treasurer holds 12.2M).
+- **Adamant (Q5):** wait until mithril flows (slice 2), then mine adamantite (Wilderness OK).
+- **Axes (Q6):** yes, upgrade Woodcutter axes from stock in slice 2 (tools beat armour for gatherers).
