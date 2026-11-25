@@ -37,6 +37,12 @@ Consequences that cost us ticks:
   '{"spec":{"paused":true}}'`, then `false`). A keeper deploy keeps the order (no one relogs); a recreate rebuilds it
   (the crafter logs in last). Measured 2026-11-17: Runelord came back early, and
   3-tick closes went from 20–28% of loads to 85%. One relog brought them to 0 of 60.
+  **Since acb388f (2026-11-25) the wrong order costs nothing at the close:** both sides send a blind confirm (the giver the
+  frame after its accept, the crafter batched with its re-accept), so whichever is read second completes the trade in the
+  same tick. A button for a screen not yet open is dropped silently (`IfButtonHandler`: `isComponentVisible`), so blind
+  buttons are a safe primary-path trick; blind *ops* are not (they walk or reset the interaction).
+- **Time off the other bot's actions in your own frames, not a shared wall clock.** Another session's "I saw X" Instant
+  carries its think jitter. Read the action from your own PLAYER_INFO (`World.player_anim`: pid → (seq, frame)) and count frames.
 - **`p_delay(n)`** (`engine/script/handlers/PlayerOps.ts`): `delayedUntil = tick + 1 + n`; the delay is cleared in
   step 3 of that tick, *after* packets were read. **Ops sent while delayed are dropped**
   (`network/game/client/handler/OpPlayerHandler.ts`: `if (player.delayed) return false`). They aren't queued.
