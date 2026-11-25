@@ -244,11 +244,13 @@ fn level(w: &World, stat: u8) -> u8 { w.stats.get(&stat).map(|x| crate::duel::ba
 /// the fighter's levels for gear.json's wear requirements (stat ids: attack 0, defence 1, strength 2, ranged 4, magic 6).
 /// Quests are left empty: every gated piece (rune body: Dragon Slayer) also needs a source we don't have yet.
 fn stats_of(w: &World) -> Stats { Stats { attack: level(w, 0), defence: level(w, 1), strength: level(w, 2), ranged: level(w, 4), magic: level(w, 6), quests: vec![] } }
-/// the best score among the pieces of `slot` we carry, wear or bank (None: nothing; -1 bank not seen is read as nothing)
+/// the best score among the pieces of `slot` we carry, wear or bank (None: nothing; -1 bank not seen is read as nothing).
+/// A weapon the fight code doesn't use (Silverlight, a wolfbane dagger from the quests: all 20 Steels bank both, score 85+) is
+/// not "owned": counting it kept every weapon order at None while 14 Steels wielded nothing (2026-11-25).
 fn owned_score(w: &World, slot: &str) -> Option<i32> {
     let bank = if w.bank_seen { Some(&w.bank) } else { None };
     w.inv.slots.iter().flatten().chain(w.worn.slots.iter().flatten()).chain(bank.into_iter().flat_map(|b| b.slots.iter().flatten()))
-        .filter_map(|(o, _)| gear::get(*o).filter(|g| g.slot == slot && !g.also.iter().any(|a| a == "lefthand")).map(gear::score)).max()
+        .filter_map(|(o, _)| gear::get(*o).filter(|g| g.slot == slot && !g.also.iter().any(|a| a == "lefthand") && weapon_ok(g)).map(gear::score)).max()
 }
 /// worn slot of a wearpos
 fn worn_at(w: &World, slot: &str) -> Option<u16> { gear::worn_index(slot).and_then(|i| w.worn.slots.get(i).copied().flatten()).map(|(o, _)| o) }
@@ -297,6 +299,24 @@ fn equip_pick(w: &World, stats: &Stats, on_quest: bool, quest_weapon: bool) -> O
             .filter(|(_, g)| g.slot == slot && !g.also.iter().any(|a| a == "lefthand") && stats.can_wear(g) && weapon_ok(g) && gear::score(g) > worn_score)
             .max_by_key(|(_, g)| gear::score(g));
         if let Some((i, g)) = best { return Some((g.obj, i)); }
+    }
+    None
+}
+
+/// A wearable the fighter BANKED that beats what it wears in a combat slot, none carried (so `equip_pick` has nothing): the
+/// plan fetches it. The book counts banked pieces as owned (no duplicate order), but only the pack is ever wielded: 8 of 9 sampled
+/// Steels banked a mithril scimitar while 14 of 20 wielded nothing (2026-11-25; no order was placed because it was "owned").
+/// Quest roles are left alone (they wield their own).
+pub fn bank_fetch(w: &World) -> Option<u16> {
+    if !w.bank_seen || w.free_slots() == 0 || w.stats.get(&3).is_none_or(|x| x.0 == 0) { return None; }
+    let stats = stats_of(w);
+    if equip_pick(w, &stats, false, false).is_some() { return None; }
+    for slot in gear::COMBAT_SLOTS {
+        let worn_score = worn_at(w, slot).and_then(gear::get).filter(|g| g.slot == slot).map(gear::score).unwrap_or(0);
+        let best = w.bank.slots.iter().flatten().filter_map(|(o, _)| gear::get(*o))
+            .filter(|g| g.slot == slot && !g.also.iter().any(|a| a == "lefthand") && stats.can_wear(g) && weapon_ok(g) && gear::score(g) > worn_score)
+            .max_by_key(|g| gear::score(g));
+        if let Some(g) = best { return Some(g.obj); }
     }
     None
 }
@@ -1029,6 +1049,29 @@ mod tests {
     fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], stock: vec![], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec() } }
     fn stats(att: u8, def: u8) -> Stats { Stats { attack: att, strength: att, defence: def, ranged: 1, magic: 1, quests: vec![] } }
     fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), at: Instant::now() } }
+
+    #[test]
+    fn a_banked_scimitar_is_fetched_and_quest_junk_is_not_a_weapon() {
+        // 2026-11-25: Steels banked a mithril scimitar and wielded nothing; "owned" suppressed the order and nothing fetched it
+        let (mith, silverlight, wolfbane) = (1329u16, 2402u16, 2952u16);
+        let mut w = World::default();
+        w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28]; w.bank_seen = true;
+        w.stats.insert(3, (1154, 40)); w.stats.insert(0, (273742, 50)); w.stats.insert(2, (273742, 50)); // attack/strength 50ish
+        w.bank.slots = vec![Some((silverlight, 1)), Some((wolfbane, 1)), Some((mith, 1)), Some((1325, 1))];
+        assert_eq!(bank_fetch(&w), Some(mith), "the best ladder weapon, not Silverlight (a quest weapon) or the dagger");
+        // it is in the pack now: equip_pick wields it, no more fetch
+        w.bank.slots[2] = None; w.inv.slots[0] = Some((mith, 1));
+        assert!(bank_fetch(&w).is_none());
+        // wielded: the banked steel scimitar is no better
+        w.inv.slots[0] = None; w.worn.slots[3] = Some((mith, 1));
+        assert!(bank_fetch(&w).is_none());
+        // quest junk in the bank doesn't count as owned: a Steel with only those still gets the order
+        w.worn.slots[3] = None; w.bank.slots = vec![Some((silverlight, 1)), Some((wolfbane, 1))];
+        let own = owned_score(&w, "righthand");
+        assert!(own.is_none(), "{own:?}");
+        let src = iron_only();
+        assert_eq!(order_for(&stats_of(&w), "righthand", own, &src).map(|x| x.0), Some(mith));
+    }
 
     #[test]
     fn armour_comes_from_the_smiths_the_weapon_from_the_better_source() {

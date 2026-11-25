@@ -49,6 +49,9 @@ pub struct Pen {
     pub bones: u16,
     /// who can fight here: base hitpoints and the better of attack/strength (0 = anyone)
     pub min_hp: u8, pub min_att: u8,
+    /// recruits only: a fighter whose better of attack/strength is above this works elsewhere (0 = no ceiling; chickens and
+    /// cows are level-3 food, and all 20 Steels (combat 48+) farmed them, 1,072 chickens and 563 cows an hour, 2026-11-25)
+    pub max_att: u8,
     /// food pieces a fighter must carry in (0 = none needed): it fetches them from the Draynor bank first, eats them in the fight
     pub food: u32,
     /// route names into the pen from: Lumbridge spawn, the tower ladder, the Falador west bank (the guard camp's bank)
@@ -64,19 +67,19 @@ impl Pen {
 }
 
 /// Lumbridge east cow field: cow (81) / cow2 (397) spawns x 3243-3261, z 3258-3295 (content maps, 10 cows)
-pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5, bones: BONES, min_hp: 0, min_att: 0, food: 0,
+pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5, bones: BONES, min_hp: 0, min_att: 0, max_att: RECRUIT_MAX, food: 0,
     from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows" };
 /// Lumbridge farm chickens (41): spawns x 3225-3235, z 3297-3300 (9 chickens)
-pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4, bones: BONES, min_hp: 0, min_att: 0, food: 0,
+pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: RECRUIT_MAX, food: 0,
     from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens" };
 /// Overflow sites (no named routes: `from_spawn` empty = `Action::Travel` there; loot 0 = no loot, bones only via bone_step).
 /// Spawns from content/maps NPC sections: goblin (100/101/102) x 3244-3260, z 3233-3252 (16); al_kharid_warrior (18)
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
 /// The zone starts at x 3247: the spawns at x 3244-3246 stand inside the fenced hut at the pen's west edge ("I can't reach that!",
 /// Ora/Fen Steel stood at 3244,3242 for 10 min, 2026-11-23); webwalk finds no route to the old camp 3252,3243 or to 3246,3245.
-pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, food: 0,
+pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "" };
-pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, food: 0,
+pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "" };
 /// Edgeville dungeon hill giants (npc 117 `giant`, level 28, max hit 4, drops big bones): content/maps m48_153 spawns
 /// x 3099-3122, z 9827-9850 (12). Reached through the Edgeville trapdoor (webwalk `pre` transport) and back by the ladder at
@@ -84,8 +87,10 @@ pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165
 /// 2026-11-23); the risk budget grows with the food carried (330 x (hp + heal) / hp), so a 40+ hp fighter goes in with 6
 /// lobsters and turns back at 2 (the way out then still fits the budget).
 pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 5, bones: BIG_BONES,
-    min_hp: 40, min_att: 25, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+    min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 pub const BIG_BONES: u16 = 532;
+/// the cows and chickens are for fighters up to this Attack/Strength; stronger ones take the goblins, warriors or giants
+pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
 /// chickens (they keep their half of the old split)
 pub const PENS: [&Pen; 5] = [&GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
@@ -124,11 +129,13 @@ pub fn refresh(s: &Shared) {
     *a = assign_by(&names, &PENS, &|n, p| {
         let Some((att, str_, _, hp)) = stats(n) else { return p.min_hp == 0 };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
-        hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att
+        hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att && recruit_ok(p, att.max(str_).saturating_sub(slack))
     });
 }
 /// Sorted names deal round-robin over the pens, skipping a full one (at most `cap` each); when every pen is full the
 /// rest still deal round-robin (never leave a fighter unassigned). Stable across hot reloads.
+/// a fighter of this Attack/Strength may work `p` (the recruit pens have a ceiling)
+pub fn recruit_ok(p: &Pen, lvl: u8) -> bool { p.max_att == 0 || lvl <= p.max_att }
 pub fn assign(names: &[&str], pens: &[&'static Pen]) -> HashMap<String, &'static Pen> { assign_by(names, pens, &|_, _| true) }
 /// `ok(name, pen)`: can this fighter take that pen. Gated pens (min_hp > 0) fill first, from the fighters who can take
 /// them, up to their cap; everyone else deals round-robin over the open pens.
@@ -142,7 +149,12 @@ pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) 
     let mut at = 0;
     let rest: Vec<&&str> = names.iter().filter(|nm| !out.contains_key(**nm)).collect();
     for name in rest {
-        let pick = (0..open.len()).map(|k| open[(at + k) % open.len()]).find(|&i| n[i] < pens[i].cap).unwrap_or(open[at % open.len()]);
+        // the open pens this fighter may take (a recruit pen turns a strong fighter away); none fit: every open pen
+        let fits: Vec<usize> = open.iter().copied().filter(|&i| ok(name, pens[i])).collect();
+        let fits = if fits.is_empty() { open.clone() } else { fits };
+        let rot = |k: usize| open[(at + k) % open.len()];
+        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < pens[i].cap)
+            .unwrap_or_else(|| (0..open.len()).map(rot).find(|i| fits.contains(i)).unwrap());
         n[pick] += 1; at = open.iter().position(|&i| i == pick).unwrap() + 1;
         out.insert(name.to_string(), pens[pick]);
     }
@@ -159,11 +171,11 @@ static IDLE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::
 pub const IDLE_REDEAL: Duration = Duration::from_secs(60);
 pub const REDEAL_FOR: Duration = Duration::from_secs(15 * 60);
 /// the open pen (not gated) other than `cur` with room and the fewest fighters
-pub fn redeal_pick(cur: &Pen, load: &dyn Fn(&Pen) -> usize) -> Option<&'static Pen> {
-    PENS.iter().copied().filter(|p| p.min_hp == 0 && p.name != cur.name && load(p) < p.cap).min_by_key(|p| load(p))
+pub fn redeal_pick(cur: &Pen, lvl: u8, load: &dyn Fn(&Pen) -> usize) -> Option<&'static Pen> {
+    PENS.iter().copied().filter(|p| p.min_hp == 0 && recruit_ok(p, lvl) && p.name != cur.name && load(p) < p.cap).min_by_key(|p| load(p))
 }
 /// after IDLE_REDEAL with no target, moves the fighter to another pen for REDEAL_FOR
-fn idle_note(name: &str, cur: &Pen, idle: bool) {
+fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
     let mut t = IDLE.lock().unwrap();
     if !idle { t.remove(name); return; }
     let since = *t.entry(name.to_string()).or_insert_with(Instant::now);
@@ -172,7 +184,7 @@ fn idle_note(name: &str, cur: &Pen, idle: bool) {
     drop(t);
     let load = |p: &Pen| { let a = ASSIGN.lock().unwrap(); let m = MOVED.lock().unwrap();
         a.iter().filter(|(n, home)| m.get(*n).filter(|(_, u)| Instant::now() < *u).map(|(q, _)| q.name == p.name).unwrap_or(home.name == p.name)).count() };
-    if let Some(p) = redeal_pick(cur, &load) {
+    if let Some(p) = redeal_pick(cur, lvl, &load) {
         eprintln!("[rcarmy] {name}: FARM idle {}s in {}, re-dealt to {} for {} min", IDLE_REDEAL.as_secs(), cur.name, p.name, REDEAL_FOR.as_secs() / 60);
         MOVED.lock().unwrap().insert(name.to_string(), (p, Instant::now() + REDEAL_FOR));
     }
@@ -334,9 +346,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
             .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z)));
         match pick {
-            Some((nid, at)) => { idle_note(name, pen, false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
+            Some((nid, at)) => { idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
-                idle_note(name, pen, true);
+                idle_note(name, pen, w.base_level(0).max(w.base_level(2)), true);
                 // instrument (Ora/Tam Steel stood in the chicken pen 30+ min, 2026-11-23): why no target, once per 2 min
                 { static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
                   let mut t = NOTE.lock().unwrap();
@@ -453,6 +465,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, DRAYNOR_BANK.0, DRAYNOR_BANK.1, 2))]; }
     if w.region() == Region::Surface && !in_dungeon(w) {
         if let Some(bank) = loot_bank_plan(w, pen, rt) { return bank; }
+        if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }
     }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
     if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
@@ -522,6 +535,27 @@ fn loot_bank_plan(w: &World, pen: &Pen, rt: &Routes) -> Option<Vec<Action>> {
     if junk.is_empty() { return None; }
     match crate::fleet::nearest_bank(rt, w)? {
         Ok(b) => Some(vec![Action::BankOps { booth: b, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }]),
+        Err(trip) => Some(trip),
+    }
+}
+
+/// A banked piece that beats what the fighter wears (supply::bank_fetch): to the nearest bank, withdraw one; the supply think
+/// wears it from the pack. Not for a Steel on a quest (it wields its own), and once per piece per 10 min (a bank that doesn't
+/// give it is not retried in a loop).
+fn gear_fetch_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    if crate::quest::role::active(name) || crate::quest::role::current(name).is_some() { return None; }
+    let obj = crate::supply::bank_fetch(w)?;
+    static LAST: LazyLock<Mutex<HashMap<(String, u16), Instant>>> = LazyLock::new(Default::default);
+    let held_at_bank = matches!(crate::fleet::nearest_bank(rt, w)?, Ok(_));
+    {
+        let mut t = LAST.lock().unwrap();
+        let key = (name.to_string(), obj);
+        // the trip's own re-plans (walking there) keep the first stamp; only a finished visit (at the bank) arms the wait
+        if t.get(&key).is_some_and(|i| i.elapsed() < Duration::from_secs(600)) { return None; }
+        if held_at_bank { t.insert(key, Instant::now()); }
+    }
+    match crate::fleet::nearest_bank(rt, w)? {
+        Ok(b) => Some(vec![Action::BankOps { booth: b, ops: vec![BankOp::WithdrawOne(obj)], timeout: 45 }]),
         Err(trip) => Some(trip),
     }
 }
@@ -763,6 +797,37 @@ mod tests {
         assert_eq!(weak.len(), 14);
         assert!(assign_by(&refs, &PENS, &stats_ok(55, 20)).values().all(|p| p.name != GIANTS.name));
     }
+    /// Steels (Attack/Strength above the recruit ceiling) never deal into the cows or chickens, even when the better pens
+    /// are full: they overflow onto goblins and warriors; recruits still take the low pens
+    #[test]
+    fn strong_fighters_leave_the_low_pens_to_recruits() {
+        let names: Vec<String> = (0..20).map(|i| format!("S{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let lvl = |l: u8| move |_: &str, p: &Pen| l >= p.min_att && recruit_ok(p, l);
+        let a = assign_by(&refs, &PENS, &|n, p| 55 >= p.min_hp && lvl(48)(n, p));
+        assert!(a.values().all(|p| p.name != "cows" && p.name != "chickens"), "{:?}", a.values().map(|p| p.name).collect::<Vec<_>>());
+        assert_eq!(a.len(), 20);
+        assert_eq!(a.values().filter(|p| p.name == "giants").count(), GIANTS.cap);
+        // recruits (level 10) deal over cows, chickens, goblins and warriors as before
+        let r = assign_by(&refs, &PENS, &|n, p| 15 >= p.min_hp && lvl(10)(n, p));
+        assert!(r.values().any(|p| p.name == "cows") && r.values().any(|p| p.name == "chickens"));
+        // idle redeal: a level-48 fighter never lands on a recruit pen, a level-10 one may
+        assert_eq!(redeal_pick(&GOBLINS, 10, &|p: &Pen| if p.name == "chickens" { 0 } else { p.cap }).unwrap().name, "chickens");
+        assert!(redeal_pick(&GOBLINS, 48, &|p: &Pen| if p.name == "chickens" { 0 } else { p.cap }).is_none());
+    }
+    #[test]
+    fn a_banked_better_weapon_sends_the_fighter_to_a_bank() {
+        let rt = Routes::default();
+        let mut w = pen_world((crate::fleet::BANKS[0].1, crate::fleet::BANKS[0].2), vec![], &[]);
+        w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28]; w.bank_seen = true;
+        w.stats.insert(3, (1154, 40)); w.stats.insert(0, (273742, 50)); w.stats.insert(2, (273742, 50));
+        w.bank.slots = vec![Some((1329, 1))];
+        ASSIGN.lock().unwrap().insert("Fetch Test".into(), &GOBLINS);
+        let p = gear_fetch_plan("Fetch Test", &w, &rt).expect("a withdraw plan");
+        assert!(matches!(p.as_slice(), [Action::BankOps { ops, .. }] if matches!(ops.as_slice(), [BankOp::WithdrawOne(1329)])), "{p:?}");
+        assert!(gear_fetch_plan("Fetch Test", &w, &rt).is_none(), "once per piece per 10 min");
+    }
+
     fn giant_fighter(name: &str, pos: (i32, i32), inv: Vec<(u16, u32)>, hp: (u8, u32)) -> World {
         ASSIGN.lock().unwrap().insert(name.to_string(), &GIANTS);
         let mut w = pen_world(pos, inv, &[]);
@@ -858,11 +923,11 @@ mod tests {
     #[test]
     fn idle_fighter_is_redealt_to_another_pen_with_room() {
         let load = |p: &Pen| if p.name == "cows" { COWS.cap } else if p.name == "chickens" { 1 } else { 2 };
-        assert_eq!(redeal_pick(&GOBLINS, &load).unwrap().name, "chickens");
-        assert!(redeal_pick(&GOBLINS, &|p: &Pen| p.cap).is_none());
+        assert_eq!(redeal_pick(&GOBLINS, 1, &load).unwrap().name, "chickens");
+        assert!(redeal_pick(&GOBLINS, 1, &|p: &Pen| p.cap).is_none());
         IDLE.lock().unwrap().insert("Idler Test".into(), Instant::now() - IDLE_REDEAL - Duration::from_secs(1));
         ASSIGN.lock().unwrap().insert("Idler Test".into(), &GOBLINS);
-        idle_note("Idler Test", &GOBLINS, true);
+        idle_note("Idler Test", &GOBLINS, 1, true);
         assert_ne!(pen_of("Idler Test").unwrap().name, "goblins");
         ASSIGN.lock().unwrap().remove("Idler Test"); MOVED.lock().unwrap().remove("Idler Test");
     }
