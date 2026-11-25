@@ -142,7 +142,10 @@ pub fn refresh(s: &Shared) {
     shift.sort();
     let names: Vec<&str> = shift.iter().map(|n| n.as_str()).collect();
     let lvl = |n: &str| stats(n).map(|v| v.0.max(v.1)).unwrap_or(1);
-    let dealt = assign_shift(&names, &PENS, &a, &|n| old.get(n).map(|p| p.name), &lvl);
+    // the load counts only Steels that farm now: a questing Steel, or one with no stats yet (16 of 20 right after a reload),
+    // is dealt a pen by round-robin but stands nowhere near it, and filled the recruit pens on paper (2026-11-25)
+    let farming: HashMap<String, &'static Pen> = a.iter().filter(|(n, _)| stats(n).is_some() && !crate::quest::role::active(n)).map(|(n, p)| (n.clone(), *p)).collect();
+    let dealt = assign_shift(&names, &PENS, &farming, &|n| old.get(n).map(|p| p.name), &lvl);
     a.extend(dealt);
 }
 /// Deal the shift fighters over the open pens (no hp gate): the recruit pens (cows, chickens) first while the fighter is a
