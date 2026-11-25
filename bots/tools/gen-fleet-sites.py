@@ -376,6 +376,10 @@ PINNED = {
     # at its south-west corner (3008,3352), where web walking and the engine disagree on the way in: 889 re-plans and
     # relogs, ~470 iron notes stuck in their packs, smiths idle (2026-11-17). Falador west is the Quartermaster's bank.
     'iron_rimmington': {'haul_bank': list(FAL_W_BOOTH)},
+    # the Mining Guild's nearest booth is that same Falador east one: bank at the Quartermaster's instead, every load goes
+    # straight to it (fleet.rs iron_bank_trip qm_bank; 75 tiles from the guild ladder, risk 0)
+    'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
+    'mithril_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
 }
 for s in sites:
     pin = PINNED.get(s['name'])

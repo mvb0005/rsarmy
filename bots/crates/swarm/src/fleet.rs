@@ -1425,6 +1425,13 @@ const GOOD_AXES: [u16; 3] = [1355, 1357, 1359];
 pub fn wants_axe(w: &World) -> bool {
     w.stats.contains_key(&STAT_WOODCUTTING) && w.level(STAT_WOODCUTTING) >= 21 && !GOOD_AXES.iter().any(|o| w.inv.count(*o) > 0 || w.worn.count(*o) > 0)
 }
+/// The Cutler holds what this Woodcutter lacks (a knife it has none of, a mithril axe it wants): it waits at the desk only then;
+/// otherwise its plan runs and knife_trip drops the claim (a Woodcutter holding a knife, come for an axe the Cutler didn't have,
+/// would stand at the desk with nothing to take until the next drop)
+fn cutler_has_for(s: &Shared, w: &World) -> bool {
+    let Some(c) = cutler(s) else { return false };
+    (!w.has(KNIFE) && knives_of(s, &c) > 0) || (wants_axe(w) && axes_of(s, &c) > 0)
+}
 /// `wants_axe` from Shared (a Woodcutter's live pack and worn, its stats)
 fn lacks_axe(s: &Shared, name: &str) -> bool {
     s.roster.iter().any(|m| m.name == name && m.job == Job::Woodcutter && !m.retired)
@@ -1441,6 +1448,8 @@ fn axe_demand(s: &Shared) -> u32 {
 fn wants_knife(m: &Member, w: &World, site: &Site) -> bool {
     m.job == Job::Woodcutter && !w.has(KNIFE) && w.stats.contains_key(&STAT_FLETCHING) && w.level(STAT_FLETCHING) >= FLETCH_AT[wc_tier(site)]
 }
+/// the Woodcutters whose knife-desk claim is for a mithril axe (knife_trip caps them by the Cutler's axes)
+static AXE_SEEK: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
 /// claims last this long (a trip from Rimmington and the wait in line)
 const KNIFE_CLAIM: Duration = Duration::from_secs(20 * 60);
 /// The way to the knife desk for a woodcutter that wants one, while the Cutler has stock for it: at most the Cutler's
@@ -1455,6 +1464,9 @@ fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Op
     let c = c?;
     if !s.fleet.knife_claims.contains_key(&m.name) {
         if s.fleet.knife_claims.len() as u32 >= knives_of(&s, &c) + axes_of(&s, &c) { return None; }
+        // (axe seekers: no more out at once than the Cutler holds axes; AXE_SEEK tracks them by name)
+        if axe && !wants_knife(m, w, site) && s.fleet.knife_claims.keys().filter(|n| AXE_SEEK.lock().unwrap().contains(*n)).count() as u32 >= axes_of(&s, &c) { return None; }
+        if axe { AXE_SEEK.lock().unwrap().insert(m.name.clone()); } else { AXE_SEEK.lock().unwrap().remove(&m.name); }
         s.fleet.knife_claims.insert(m.name.clone(), Instant::now());
         let (k, a) = (knives_of(&s, &c), axes_of(&s, &c)); s.event(format!("{}: fetching a {} from {c} ({k} knives, {a} mithril axes in stock)", m.name, if axe { "mithril axe" } else { "knife" }));
     }
@@ -2678,7 +2690,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let kdesk = knife_desk();
     let cutling = m.job == Job::Cutler && at_knife_spot(w) && (window_recent || crate::desk::has_work(sh, &kdesk));
     if cutling && !exec.busy() { at_desk = true; }
-    let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || ((!w.has(KNIFE) || wants_axe(w)) && sh.lock().unwrap().fleet.knife_claims.contains_key(name)));
+    // (one lock: two in one expression deadlock)
+    let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || { let s = sh.lock().unwrap(); cutler_has_for(&s, w) && s.fleet.knife_claims.contains_key(name) });
     if knife_partner && !exec.busy() { at_desk = true; }
     else if !window_recent && m.job == Job::Woodcutter && crate::desk::in_line(sh, &kdesk, name) { crate::desk::leave(sh, &kdesk, name); }
     // couriers (courier.rs shipments): the iron pickup at the Ardougne south bank, or the law desk beside a Steel
@@ -3239,6 +3252,12 @@ mod fletch_tests {
         w.stats.insert(STAT_WOODCUTTING, (0, 70));
         w.inv.slots = vec![Some((1353, 1))];
         assert!(wants_axe(&w));
+        // at the desk only while the Cutler holds what we lack
+        assert!(cutler_has_for(&s, &w), "no knife, the Cutler has knives (and an axe)");
+        w.inv.slots = vec![Some((1353, 1)), Some((KNIFE, 1))];
+        assert!(cutler_has_for(&s, &w), "a knife; wants the axe the Cutler holds");
+        s.live.insert("Ada Cutler".into(), on(vec![(KNIFE, 1)], vec![]));
+        assert!(!cutler_has_for(&s, &w), "a knife, and the Cutler has no axe: not at the desk");
         w.worn.slots = vec![None, None, None, Some((1357, 1))];
         assert!(!wants_axe(&w), "adamant worn");
     }
@@ -3317,9 +3336,8 @@ mod ore_tests {
         let coal = g.iter().find(|x| x.ore == Some(COAL)).expect("an underground coal site");
         assert_eq!(coal.min, 60, "the guild ladder");
         assert!(coal.cap >= 30, "cap {}", coal.cap);
-        let [_, bx, bz] = coal.haul_bank.unwrap();
-        assert!(bz < 4000 && (bx - coal.center[0]).abs() < 60, "banks on the surface above: {bx},{bz}");
-        assert!(coal.haul.unwrap() <= 2 * coal.flush.unwrap(), "the bank is near the Quartermaster: notes every 2 loads");
+        // (pinned to the Quartermaster's bank: Falador east's booth is the one the Diggers' trips stalled at, gen-fleet-sites PINNED)
+        assert_eq!(coal.haul_bank, Some(sites().fal_w_booth), "every load straight to the Quartermaster");
         for x in &g { for l in &x.locs { assert!(!((2960..=3080).contains(&l[1]) && (9780..=9900).contains(&l[2])), "{} rock in the Dwarven Mine box", x.name); } }
         let total: usize = sites().sites.iter().filter(|x| x.ore == Some(COAL)).map(|x| x.cap).sum();
         assert!(total >= 40, "coal slots {total} (13 before)");
