@@ -86,9 +86,15 @@ pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165
 /// 3096,9867. Below 50 base hp the danger layer counts every corridor spawn (exposed ~500 vs the 330 cap, measured
 /// 2026-11-23); the risk budget grows with the food carried (330 x (hp + heal) / hp), so a 40+ hp fighter goes in with 6
 /// lobsters and turns back at 2 (the way out then still fits the budget).
-pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 5, bones: BIG_BONES,
+pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 8, bones: BIG_BONES,
     min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 pub const BIG_BONES: u16 = 532;
+/// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user
+/// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
+/// attack rate 6 ticks) hits up to 4, about 3-4 hp lost per kill, so 18 shrimps (54 hp) last ~15 kills; a fighter goes for more
+/// below two thirds of that.
+pub const GIANT_SHRIMPS: u32 = 18;
+pub const GIANT_HEAL: u32 = GIANT_SHRIMPS * 3;
 /// the cows and chickens are for fighters up to this Attack/Strength; stronger ones take the goblins, warriors or giants
 pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
@@ -193,7 +199,7 @@ fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
 /// the bank (already looked: `bank_seen`) works the goblins until the bank has some
 pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     let p = pen_of(name)?;
-    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && (!can_fetch(name, w)) { return Some(&GOBLINS); }
+    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && !cooks_ok(name) { return Some(&GOBLINS); }
     Some(p)
 }
 /// the bank may still give this fighter food: not looked yet, or it holds some and our last trip there (more than 20 s
@@ -202,6 +208,57 @@ fn can_fetch(name: &str, w: &World) -> bool {
     let has = !w.bank_seen || crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
     let failed = FETCHED.lock().unwrap().get(name).is_some_and(|(t, f)| t.elapsed() > Duration::from_secs(20) && t.elapsed() < Duration::from_secs(600) && food_held(w) <= *f);
     has && !failed
+}
+/// food healing carried (hp), by survive::FOOD's heal values
+fn heal_held(w: &World) -> u32 { crate::quest::survive::FOOD.iter().map(|(o, h)| w.inv.count(*o) * *h as u32).sum() }
+/// a giants fighter off in the world and short of food (under two thirds of GIANT_HEAL): to the cooks' food desk
+fn cook_hungry(pen: &Pen, w: &World) -> bool { pen.food > 0 && !in_dungeon(w) && !pen.here(w) && heal_held(w) < GIANT_HEAL * 2 / 3 }
+/// per fighter at the cooks' desk: (since when it has stood there, the food pieces it held then)
+static COOK_AT: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
+/// fighter → (do not try the cooks until, after a service: not again until). The desk gave nothing in COOK_WAIT: 20 min off
+/// (goblins meanwhile); it gave food: 10 min before the next trip (a short stock must not loop the fighter back at once)
+static COOK_OFF: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+const COOK_WAIT: Duration = Duration::from_secs(150);
+const COOK_OFF_NONE: Duration = Duration::from_secs(20 * 60);
+const COOK_OFF_FED: Duration = Duration::from_secs(10 * 60);
+fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t) }
+/// Every think of a Steel that is hungry for a food pen and stands at the cooks' food desk: ask the owner cook for shrimps
+/// (swarm::desk, the same desk the gatherers use). Served or not in COOK_WAIT, it goes on (cooks_ok / COOK_OFF).
+pub fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) {
+    let Some(pen) = pen_of(name).filter(|p| p.food > 0) else { return };
+    let spec = crate::fleet::cook_food_desk();
+    let at = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
+    let trading = in_trade(w);
+    let held = food_held(w);
+    let since = COOK_AT.lock().unwrap().get(name).copied();
+    if !(at && (trading || cook_hungry(pen, w))) {
+        // done (or never here): a service that brought food ends the stay with the fed pause
+        if let Some((_, h0)) = since {
+            if trading { return }
+            COOK_AT.lock().unwrap().remove(name);
+            crate::desk::leave(sh, &spec, name);
+            if held > h0 { COOK_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + COOK_OFF_FED); sh.lock().unwrap().event(format!("{name}: FARM food from the cooks: {h0} -> {held}")); }
+        }
+        return;
+    }
+    let (t0, h0) = *COOK_AT.lock().unwrap().entry(name.to_string()).or_insert_with(|| (Instant::now(), held));
+    if !trading && held > h0 {
+        // some food landed: enough or not, go (a short stock re-asks after the pause)
+        COOK_AT.lock().unwrap().remove(name);
+        crate::desk::leave(sh, &spec, name);
+        COOK_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + COOK_OFF_FED);
+        sh.lock().unwrap().event(format!("{name}: FARM food from the cooks: {h0} -> {held}"));
+        return;
+    }
+    if !trading && t0.elapsed() > COOK_WAIT {
+        COOK_AT.lock().unwrap().remove(name);
+        crate::desk::leave(sh, &spec, name);
+        COOK_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + COOK_OFF_NONE);
+        sh.lock().unwrap().event(format!("{name}: FARM no food from the cooks in {} s: goblins for {} min", COOK_WAIT.as_secs(), COOK_OFF_NONE.as_secs() / 60));
+        return;
+    }
+    let owner = crate::fleet::cook_food_owner(&sh.lock().unwrap());
+    if let Some(o) = owner { if trading || !exec_busy { crate::desk::partner_tick(name, &o, &spec, &vec![], w, out, sh, ctl); } }
 }
 /// fighter → (when it last went to the bank for food, the food it held then)
 static FETCHED: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
@@ -475,6 +532,11 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         note_fetch(name, food_held(w));
         return vec![Action::WalkNear(DRAYNOR_BANK.0, DRAYNOR_BANK.1, 1),
             Action::BankOps { booth: DRAYNOR_BOOTH, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
+    }
+    // no bank food: the cooks' food desk (cook_tick runs the trade once we stand there)
+    if cook_hungry(pen, w) && cooks_ok(name) && !can_fetch(name, w) {
+        if crate::courier::by_cooks(w, 10) { return vec![]; }
+        if let Some(v) = crate::courier::to_cook_food(name, w, rt) { return v; }
     }
     if pen.from_spawn.is_empty() {
         // inside the Travel radius of the camp but outside the zone (Zed Steel stood at 3246,3243, 1 tile west of the goblin zone,
@@ -888,11 +950,39 @@ mod tests {
         let mut w = giant_fighter("Gi Dry", (3230, 3297), vec![], (55, 15000));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "bank not looked at yet: go fetch");
         w.bank_seen = true;
-        assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name);
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "no bank food: the cooks' desk");
+        COOK_OFF.lock().unwrap().insert("Gi Dry".into(), Instant::now() + Duration::from_secs(60));
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name, "the cooks gave nothing: goblins");
+        COOK_OFF.lock().unwrap().remove("Gi Dry");
         w.bank.slots.push(Some((379, 9)));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "the bank has lobsters");
         FETCHED.lock().unwrap().insert("Gi Dry".into(), (Instant::now() - Duration::from_secs(60), 0));
+        assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "a bank trip that brought nothing: the cooks");
+        COOK_OFF.lock().unwrap().insert("Gi Dry".into(), Instant::now() + Duration::from_secs(60));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name, "a trip that brought nothing");
+        COOK_OFF.lock().unwrap().remove("Gi Dry");
+    }
+    /// hungry for the giants with an empty bank: to the cooks' desk, and wait there (cook_tick trades)
+    #[test]
+    fn giant_fighter_goes_to_the_cooks_for_shrimps() {
+        crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        let rt = Routes::default();
+        let (cx, cz) = crate::fleet::cook_food_desk().at;
+        let mut w = giant_fighter("Gi Cook", (3230, 3297), vec![], (55, 15000));
+        w.bank_seen = true;
+        assert!(cook_hungry(&GIANTS, &w) && !can_fetch("Gi Cook", &w));
+        COOK_OFF.lock().unwrap().insert("Gi Cook".into(), Instant::now() + Duration::from_secs(60));
+        assert!(!cooks_ok("Gi Cook"));
+        COOK_OFF.lock().unwrap().remove("Gi Cook");
+        let at = giant_fighter("Gi Cook", (cx, cz), vec![], (55, 15000));
+        let mut at = at; at.bank_seen = true;
+        assert!(crate::courier::by_cooks(&at, 10), "the desk is by the cooks' wait tile");
+        assert!(fighter_plan("Gi Cook", &at, &rt).is_empty(), "at the desk: stand, cook_tick trades");
+        // 18 shrimps (54 hp) or 6 lobsters (72 hp): fed; 6 shrimps (18 hp) is hungry
+        assert!(!cook_hungry(&GIANTS, &giant_fighter("Gi Cook", (cx, cz), vec![(315, 18)], (55, 15000))));
+        assert!(!cook_hungry(&GIANTS, &giant_fighter("Gi Cook", (cx, cz), vec![(379, 6)], (55, 15000))));
+        assert!(cook_hungry(&GIANTS, &giant_fighter("Gi Cook", (cx, cz), vec![(315, 6)], (55, 15000))));
+        assert!(GIANTS.cap == 8 && GIANT_SHRIMPS * 3 == GIANT_HEAL);
     }
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
     #[test]

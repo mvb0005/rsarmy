@@ -188,6 +188,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut qcoin = swarm::desk::DeskCtl::default(); // a questing Steel collecting coins at the treasury (quest::role)
     let mut qbar = swarm::desk::DeskCtl::default(); // a questing Steel collecting iron bars at the bar desk (quest::role)
     let mut qsup = swarm::desk::DeskCtl::default(); // the supply desk (supply.rs): the Buyer's owner side, or a fighter taking its order
+    let mut qfood = swarm::desk::DeskCtl::default(); // a Steel taking shrimps at the cooks' food desk for the giants (farm.rs cook_tick)
     let mut qlaw = swarm::desk::DeskCtl::default(); // a Steel handing its laws to a courier (courier.rs law_giver_tick)
     let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
@@ -680,6 +681,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Buyer && !on_stage && rec.is_none() { swarm::supply::buyer_tick(name, &member, &w, &mut ss.out, &mut exec, sh, &mut qsup, &mut qcoin); }
                 // (never within 3 s of a trade window: one fight op in the frame between the two trade screens closed every
                 // hide trade, "I can't reach that!", 2026-11-17)
+                if job == Job::Duelist && !questing && !on_stage && rec.is_none() { swarm::farm::cook_tick(name, &w, &mut ss.out, sh, &mut qfood, exec.busy()); }
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !hide_job && !trade_recent && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }

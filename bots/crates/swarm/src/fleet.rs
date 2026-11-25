@@ -126,7 +126,7 @@ const FOOD_SKIP_FOR: Duration = Duration::from_secs(1800);
 const FOOD_NONE_FOR: Duration = Duration::from_secs(1200);
 const FOOD_WAIT: Duration = Duration::from_secs(150);
 /// the cook that owns the food desk keeps this many cooked shrimps (its pack also takes the fishers' raw catch) and drops the rest
-pub const COOK_FOOD_KEEP: u32 = 12;
+pub const COOK_FOOD_KEEP: u32 = 20;
 /// bot → when its food trip started; bot → until when it doesn't try
 static FOOD_TRIPS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// bot → when it first stood at the cooks' food desk short of food
@@ -173,7 +173,7 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     crate::courier::to_cook_food(name, w, rt)
 }
 /// the food a job carries: gatherers GATHER_FOOD against poison, couriers a quest's worth
-fn food_want(job: Job) -> u32 { match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, _ => 0 } }
+fn food_want(job: Job) -> u32 { match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_SHRIMPS, _ => 0 } }
 /// a cook mid-trade with a fisher at the legacy fish desk (the food desk waits for it)
 fn in_trade_legacy(sh: &Arc<Mutex<Shared>>, name: &str) -> bool { sh.lock().unwrap().fleet.cook_desks.get(name).is_some_and(|d| d.current.is_some()) }
 /// food trips under way (status)
@@ -1892,7 +1892,7 @@ pub fn cook_food_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { level: 0, name: "cook_food", flow: crate::desk::Flow::ToPartner, at, radius: 12, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Never }
 }
 /// the cook that owns the food desk: the first in name order (the others drop their cooked fish)
-fn cook_food_owner(s: &Shared) -> Option<String> { s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired).map(|m| m.name.clone()).min() }
+pub fn cook_food_owner(s: &Shared) -> Option<String> { s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired).map(|m| m.name.clone()).min() }
 /// shrimps the owner cook holds (its live inventory)
 fn cook_food_stock(s: &Shared) -> u32 { cook_food_owner(s).and_then(|o| s.live.get(&o).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::courier::SHRIMPS).map(|(_, n)| *n).sum())).unwrap_or(0) }
 /// what the owner cook gives a gatherer or courier short of food: shrimps up to its want (and its pack's room)
@@ -3062,6 +3062,12 @@ mod fletch_tests {
         assert_eq!(cook_food_load(&s, &food, "Car Rier").is_none(), true);
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12)]);
         assert_eq!(cook_food_load(&s, &food, "Car Rier"), Some(vec![(crate::courier::SHRIMPS, crate::courier::QUEST_FOOD)]), "a courier's want");
+        // a giants Steel is given GIANT_SHRIMPS (the owner keeps COOK_FOOD_KEEP of them)
+        s.roster.push(mem("Ada Steel", Job::Duelist));
+        live(&mut s, "Ada Steel", &[(crate::duel::BRONZE_SWORD, 1)]);
+        live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, COOK_FOOD_KEEP)]);
+        assert_eq!(cook_food_load(&s, &food, "Ada Steel"), Some(vec![(crate::courier::SHRIMPS, crate::farm::GIANT_SHRIMPS)]));
+        assert!(COOK_FOOD_KEEP >= crate::farm::GIANT_SHRIMPS);
     }
 
     /// the wood pod deals only woodcutting sites, the fleet pod everything else, one process all of them
