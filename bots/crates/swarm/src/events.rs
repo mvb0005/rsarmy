@@ -140,7 +140,6 @@ pub struct EventCtl {
     /// our plant, tried too early ("The fruit isn't ready to be picked yet..."): (nid, first told): stay beside it and retry until it is picked
     /// or turns hostile (~56 s after it springs)
     plant_wait: Option<(u16, Instant)>,
-    plant_clear_logged: Option<u16>,
     /// event npcs this bot found to be its own (called by name, fruit picked): reported to the fleet registry
     pub claims: Vec<(u16, &'static str)>,
     /// plants: "not here for you" answers, and plants we're trying now (one bot at a time, fleet-wide)
@@ -322,20 +321,6 @@ impl EventCtl {
             if since.elapsed() > Duration::from_secs(70) || p.is_none() { self.plant_wait = None; }
             else if let (Some((px, pz)), false) = (p, trading) {
                 return Some(vec![if w.dist(px, pz) > 1 { Action::WalkNear(px, pz, 1) } else { Action::Wait { until: Cond::Has(OBJ_TRIFFID_FRUIT), timeout: 1 } }]);
-            }
-        }
-        // someone else's plant (owner known): keep 5+ tiles clear so a bystander is not in the way when it turns angry
-        if !trading && !busy && self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) && self.plant_wait.is_none() {
-            let near = w.npcs.list.iter().find(|n| n.ntype == NPC_PLANT && others(n.nid) && w.dist(n.x, n.z) < 5).map(|n| (n.nid, n.x, n.z));
-            if let (Some((nid, px, pz)), Some((x, z, 0))) = (near, w.pos()) {
-                const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
-                let me = (x as i32, z as i32);
-                let to = crate::webwalk::graph().map(|g| &g.map).and_then(|m| flee_tile(m, 0, me, &RING, 7, (px, pz), |_| true));
-                if let Some(to) = to {
-                    self.fled = Some(Instant::now());
-                    if self.plant_clear_logged != Some(nid) { self.plant_clear_logged = Some(nid); self.log.push(format!("triffid event: strange plant #{nid} is {:?}'s; keeping clear, {me:?} to {to:?}", owners.get(&nid))); }
-                    return Some(vec![Action::WalkNear(to.0, to.1, 2)]);
-                }
             }
         }
         // something attacking us, or poisoned in the altar: leave, even mid-trade (a death drops everything we hold)
@@ -850,6 +835,27 @@ mod tests {
             assert!(cheb(t, (3100, 3340)) >= 10, "far from start: {t:?}");
             assert!(cheb(t, (3106, 3340)) > 6, "farther from the guardian than we were: {t:?}");
         }, o => panic!("{o:?}") }
+    }
+
+    /// Other bots' random events do not touch us: their plant, angry triffid and guardian near us (owned by someone else, facing
+    /// someone else) draw no keep-clear, no flee; ours (owner registry) or one facing our slot does.
+    #[test]
+    fn others_events_are_ignored_ours_are_not() {
+        let mut owners = std::collections::HashMap::new();
+        for nid in [40u16, 41, 42] { owners.insert(nid, "Other Bot".to_string()); }
+        let mk = |ntype: u16, nid: u16, x: i32, face: u16| rs_proto::npc::Npc { nid, ntype, x, z: 3340, anim: 0, anim_n: 0, face };
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        let mut w = attacked(false); w.hurt_at = None;
+        w.npcs.list = vec![mk(NPC_PLANT, 40, 3102, 0xffff), mk(NPC_ANGRY_TRIFFID, 41, 3104, 9 + 32768), mk(391, 42, 3105, 9 + 32768)];
+        assert!(ev.interrupt("Ivo Steel", &mut w, false, false, &owners, &[]).is_none(), "others' events: no reaction");
+        assert!(ev.interrupt("Ivo Steel", &mut w, false, false, &owners, &[]).is_none());
+        // ours by the registry
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        assert!(flees(&ev.interrupt("Other Bot", &mut w, false, false, &owners, &[])), "ours: flee");
+        // not in the registry but facing our slot (pid 7)
+        let mut ev = EventCtl { flee_attackers: true, ..Default::default() };
+        w.npcs.list = vec![mk(NPC_ANGRY_TRIFFID, 43, 3104, 7 + 32768)];
+        assert!(flees(&ev.interrupt("Ivo Steel", &mut w, false, false, &owners, &[])), "facing us: flee");
     }
 
     /// a flee that leaves us still hit is retried after 3 s, not 8 (tree spirit 438, Finn Fletch 2026-11-23)
