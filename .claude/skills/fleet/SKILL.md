@@ -222,5 +222,12 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
 - Watch: `state` → `fleet.pantry` (owner, stock, cooked, givers/cooks waiting, in/out desk stats); log lines `CHAT ask`,
   `PANTRY answer`, `PANTRY banked`, `RATE desk pantry_*`, and every 5 min `PANTRY <owner> stock …` (says "need more Cooks" when
   the raw stock rises by more than a load).
+- Pitfalls hit on day one (all fixed):
+  - After a hot reload, players already in view have no name (`pidN`: no appearance block). The owner ignored every
+    Cook it had walked in with, until `owner_listen` resolved `pidN` by the live player index.
+  - A 28-fish giver against 27 free slots, with the owner holding its coins, looped on an empty bank visit. The owner
+    now banks its whole pack.
+  - Cooks got partial loads when the handed-in cooked fish filled the pack. They now go into the bank on the
+    withdrawal visit.
 - Combat shifts: 2 deaths in one shift end it for that window (`farm::SHIFT_DEATHS`), and the pilot fishes again. Guild
   raw fish and the pot or harpoon count as the Fisher's (`raw_held`, `fisher_keeps`).
