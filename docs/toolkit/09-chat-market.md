@@ -83,6 +83,8 @@ treasury: `asker_tick` (by desk and direction, with the pure `ask_step`) and `ow
 - **Cook → owner:** `wtb raw lobster 200`. The owner answers `<cook> trade me` (ToPartner desk `pantry_out`, at least 100
   notes), or `<cook> no raw lobster`. `OnNo::Wait(60 s)`: the Cook waits and asks again, without the queue fallback.
 - **Cook → owner, cooked:** `wts lobster <n>` with its banked cooked fish as notes, once it has 200.
+- **Cook fishing:** while the pantry's raw stock is under one stack, the Cooks fish and say `wts raw lobster <n>` like
+  Fishers. They cook again at two stacks.
 - `taken` (first speaker wins) only counts answers said at or after the ask's frame.
 - Unnamed speakers: after a hot reload, a player who was already in view is heard as `pidN`. `owner_listen` maps the index
   to the online roster bot that holds it.
