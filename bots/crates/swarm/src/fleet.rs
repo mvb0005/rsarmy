@@ -42,6 +42,8 @@ pub const HARPOON: u16 = 311;
 pub const AXE: u16 = 1351;
 /// Gerrant's Fishing Supplies, Port Sarim (3013,3225): stock slot 0 = net (5 gp)
 pub const NPC_GERRANT: u16 = 558;
+/// Harry's Fishing Shop, Catherby (2834,3445): net 0, rod 1, harpoon 2, lobster pot 3
+pub const NPC_HARRY: u16 = 576;
 pub const TINDERBOX: u16 = 590;
 pub const STAT_WOODCUTTING: u8 = 8;
 pub const STAT_FISHING: u8 = 10;
@@ -1201,6 +1203,9 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
         (_, Job::Woodcutter) => (AXE, crate::ids::NPC_BOB, 1, 18, s.bob, "bob"),
         _ => (BRONZE_PICKAXE, crate::ids::NPC_BOB, 0, 1, s.bob, "bob"),
     };
+    // Gerrant sold out of the tier tool (2 in stock, one back per 400 ticks): Harry's in Catherby stocks the same two (a slot earlier),
+    // on the way west to the guild
+    let (npc, slot, at, place) = if fish_up.is_some() && npc == NPC_GERRANT && tool_out(npc, tool) && !tool_out(NPC_HARRY, tool) { (NPC_HARRY, slot.saturating_sub(1), [2834, 3445], "harry") } else { (npc, slot, at, place) };
     if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
     if tool == AXE && AXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
     if tool == BRONZE_PICKAXE && PICKAXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
