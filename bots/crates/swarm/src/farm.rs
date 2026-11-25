@@ -133,7 +133,9 @@ pub fn refresh(s: &Shared) {
     let old = a.clone();
     let stats = |n: &str| s.duel.stats.get(n).map(|v| (v.0, v.1, v.2, v.3));
     *a = assign_by(&names, &PENS, &|n, p| {
-        let Some((att, str_, _, hp)) = stats(n) else { return p.min_hp == 0 };
+        // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
+        // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
+        let Some((att, str_, _, hp)) = stats(n) else { return p.min_hp == 0 && p.max_att == 0 };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
         hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att && recruit_ok(p, att.max(str_).saturating_sub(slack))
     });
