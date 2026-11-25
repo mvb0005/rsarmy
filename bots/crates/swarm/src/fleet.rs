@@ -1011,6 +1011,12 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let (st, desk) = { let s = sh.lock().unwrap(); (cook_station(&s, &m.name), desk_site_of(&s, &m.name)) };
             let (Some(st), Some(desk)) = (st, desk) else { return vec![] };
             let [id, x, z] = st;
+            // a desk west of White Wolf Mountain (the guild) takes two boat fares: a Cook without them earns them first, like a
+            // Fisher dealt there (live 2026-11-25: 10 coinless Cooks stood at Lumbridge, "no route toward the fish desk")
+            if west_side(desk.center[0]) && w.pos().is_some_and(|p| !west_side(p.0) && p.1 < 6400 && p.2 == 0) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+                sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
+                return earn_fare(w, rt).unwrap_or_default();
+            }
             if let Some(raw) = desk.raw_ids().iter().copied().find(|o| w.has(*o)) {
                 let Some(v) = go(rt, w, (x, z), &[], 3) else { return lost("a range") };
                 if !v.is_empty() { return v; }
@@ -3778,6 +3784,19 @@ mod fish_tier_tests {
         w.stats.insert(STAT_COOKING, (13_034_431, 90));
         w.inv.slots = inv;
         w
+    }
+
+    /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"
+    #[test]
+    fn coinless_guild_cook_earns_the_fare() {
+        load();
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        let m = mem("Far Cook", Job::Cook, "fish_guild");
+        sh.lock().unwrap().roster.push(m.clone());
+        let w = cook_world(3229, 3219, vec![]);
+        let v = plan(&m, &w, &Routes::default(), &mut Rot::default(), &sh);
+        assert!(!v.iter().any(|a| matches!(a, Action::Travel(_) | Action::WalkTo(..))), "{v:?}");
+        assert_eq!(sh.lock().unwrap().live.get("Far Cook").map(|l| l.state.as_str()), Some("earning the boat fare"));
     }
 
     /// a guild Cook cooks the raw fish at the range, drops the burnt, banks the cooked at the guild booth; it never drops cooked
