@@ -75,18 +75,16 @@ const MULTI2_MAKEX_LONG: u16 = 8875;
 pub const KNIFE_SPOT: (u8, i32, i32) = (1, 3218, 3418);
 /// shafts a woodcutter carries before it banks them (they stack in one slot; a death drops them)
 const SHAFT_BANK: u32 = 3000;
-/// the knives the Cutler keeps in stock (one slot each)
-const KNIFE_STOCK: u32 = 24;
+/// the knives the Cutler keeps in stock (one slot each; 24 left it 2 free slots, and the Woodcutters' mithril axes come through
+/// its pack too: stock.rs axe_plan)
+const KNIFE_STOCK: u32 = 12;
 pub const HAMMER: u16 = 2347;
 pub const BRONZE_BAR: u16 = 2349;
 /// the furnace's bar menu (smelting.if, a chat interface) and its "Smelt 10" bronze button (smelting:com_13)
 const IF_SMELTING: u16 = 2400;
 const COM_SMELT_BRONZE_10: u16 = 2807;
-/// the anvil menu (smithing.if, main) and its item columns (smithing:column1..5; inv_button3 = Make 10)
+/// the anvil menu (smithing.if, main; inv_button1 = Make 1, inv_button3 = Make 10)
 const IF_SMITHING: u16 = 994;
-const COM_SMITH_COL1: u16 = 1119;
-const COM_SMITH_COL2: u16 = 1120;
-const COM_SMITH_COL3: u16 = 1121;
 /// every anvil menu column (smithing:column1..5, pack/interface.pack)
 const COM_SMITH_COLS: [u16; 5] = [1119, 1120, 1121, 1122, 1123];
 pub const IRON_BAR: u16 = 2351;
@@ -96,8 +94,6 @@ pub const MITHRIL_BAR: u16 = 2359;
 const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
 /// Varrock west bank booth and its anvils' bank side
 const VAR_W_BOOTH: (u16, i32, i32) = (2213, 3186, 3436);
-/// iron bars banked before a smelter takes them to the anvils
-const SMITH_AT: u32 = 100;
 /// never dropped or banked by the jobs
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
@@ -309,6 +305,8 @@ pub struct FleetState {
     pub bar_keeper: Option<String>,
     /// each smith's banked bars by type, as it last saw its bank (bar_counts)
     pub bar_bank: HashMap<String, HashMap<u16, u32>>,
+    /// the stock pieces in each Smith's, courier's and the Quartermaster's bank as it last saw it (stock.rs `have`)
+    pub stock_seen: HashMap<String, HashMap<u16, u32>>,
     pub bar_dry: HashMap<String, Instant>,
     cook_check: Option<(Instant, u64, u32)>,
     /// the fishers' one line for all cooks (user, 2026-11-17): the next idle cook takes the head
@@ -375,6 +373,12 @@ fn can_cross_to(s: &Shared, name: &str, site: &Site) -> bool {
 fn west_without_fares(w: &World) -> bool {
     w.pos().is_some_and(|p| p.0 < WOLF_X && p.2 == 0 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
 }
+/// Within 30 tiles of an underground site's centre (the Mining Guild, z >= 6400): a work place, not a cellar a random event
+/// dropped us in (recovery::lost reads every z >= 6400 as Elsewhere)
+pub fn at_underground_site(w: &World) -> bool {
+    let Some((x, z, l)) = w.pos() else { return false };
+    l == 0 && z >= 6400 && try_sites().is_some_and(|s| s.sites.iter().any(|st| st.center[1] >= 6400 && (st.center[0] - x).abs().max((st.center[1] - z).abs()) <= 30))
+}
 /// The hub (west of White Wolf Mountain, boats away): x < 2850. Falador (2945) and Rimmington (2969) are mainland.
 pub(crate) fn west_side(x: i32) -> bool { x < 2850 }
 /// True when a Travel to `goal` crosses White Wolf Mountain and the bot can't pay the boats (2*BOAT_FARE+10 coins): the walk
@@ -403,7 +407,8 @@ fn best_site(s: &Shared, name: &str) -> Option<Site> {
     let digger = s.roster.iter().find(|m| m.name == name).is_none_or(|m| m.job == Job::Digger);
     let gap = if digger { ore_gaps(s, name) } else { HashMap::new() };
     // (a hub site west of White Wolf Mountain takes two boat fares: a bot without them earns them first, earn_fare)
-    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && can_cross_to(s, name, x))
+    let freed = digger && hub_surplus(s, name, &gap);
+    sites().sites.iter().filter(|x| s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && (can_cross_to(s, name, x) || (freed && x.ore.is_some())))
         .min_by_key(|x| {
             let l = site_load(s, &x.name, name);
             // (the ore sites share iron's band for a Digger: the stock decides among them, by how short each ore is)
@@ -415,6 +420,13 @@ fn best_site(s: &Shared, name: &str) -> Option<Site> {
         .cloned()
 }
 
+/// A hub Digger (west of White Wolf Mountain) whose ore the stock holds plenty of (gap <= 0: iron, 142k notes, 2026-11-25):
+/// free to be dealt an eastern ore site, though it can't pay the boats yet. Its plan earns the fares at Yanille first
+/// (plan: "a western bot dealt an eastern site ... earn them at Yanille"), then it crosses. Slice 2: coal is the gate.
+fn hub_surplus(s: &Shared, name: &str, gap: &HashMap<u16, i64>) -> bool {
+    s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| sites().site(n))
+        .is_some_and(|x| x.hub.is_some() && x.ore.is_some_and(|o| gap.get(&o).is_some_and(|g| *g <= 0)))
+}
 /// What the Diggers' ores are worth: the ore of each mined stack the Quartermaster trades, by the bars the mix asks of
 /// the furnace recipes (steel 4 : mithril 1; `BAR_MIX`): ore needed per bar of the mix, read from the recipes.
 fn ore_need(rs: &[Recipe]) -> HashMap<u16, u32> {
@@ -618,9 +630,10 @@ fn rebalance(s: &mut Shared) {
         // (woodcutters move up a band by Fletching instead: fletch_swaps)
         let both_ore = c.ore.is_some() && b.ore.is_some();
         let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc" && !both_ore;
-        // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps). Hub Diggers stay: their iron goes to the couriers, and
-        // a trip east takes two boat fares they earn by pickpocketing at Yanille (Sol Cooper at 8 hp, 2026-11-22)
-        let shifted = both_ore && c.ore != b.ore && c.hub.is_none() && b.hub.is_none() && {
+        // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps). Hub Diggers moved too once their ore is in
+        // surplus (slice 2, 2026-11-25: the hub's 22 iron Diggers mined iron the Quartermaster held 52 h of while coal gated steel); the
+        // trip east takes two boat fares they earn by pickpocketing at Yanille first (Sol Cooper at 8 hp, 2026-11-22)
+        let shifted = both_ore && c.ore != b.ore && b.hub.is_none() && {
             let gap = ore_gaps(s, &name);
             gap.get(&c.ore.unwrap_or(0)).is_some_and(|g| *g <= 0) && gap.get(&b.ore.unwrap_or(0)).is_some_and(|g| *g >= 100)
         };
@@ -693,6 +706,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "qm_in": crate::desk::status(s, &qm_in_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()), "bar_note": crate::desk::status(s, &bar_note_desk()), "bar_anvil": crate::desk::status(s, &crate::supply::anvil_bar_desk()), "cook_food": crate::desk::status(s, &cook_food_desk()) },
         "carriers": carriers,
         "armour_flow": armour_flow,
+        "stock": crate::stock::status(s),
         "fletching": fletch_status(s),
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,
@@ -865,6 +879,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         let from_spawn = || {
             let Some(st) = m.site.as_deref().and_then(|n| sites().site(n)) else { return true };
             let mut probe = World::default(); probe.me.pos = Some((sites().spawn[0], sites().spawn[1], 0)); probe.inv.slots = vec![Some((COINS, 1000))];
+            // (with the site's level: the Mining Guild's ladder takes Mining 60, and a level-1 probe found no way in)
+            if st.skill == "mine" { probe.stats.insert(STAT_MINING, (0, st.min.max(1))); }
             match ww(&probe, &Goal::near(0, st.center[0], st.center[1], 10)) {
                 Some(l) => !matches!(l, Lookup::Failed(_)),
                 None => crate::nav::plan_trip(rt, &probe, (st.center[0], st.center[1]), 10).is_some(),
@@ -940,7 +956,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
         }
         Job::Smith => smith_plan(m, w, rt, rot, sh).unwrap_or_else(|| lost("the smithy")),
-        Job::Cutler => cutler_plan(w),
+        Job::Cutler => cutler_plan(w, sh),
         Job::Carrier => crate::courier::plan(m, w, rt, sh).unwrap_or_else(|| lost("its courier trip")),
         Job::Treasurer => {
             let Some(c) = treasury_spot() else { return vec![] };
@@ -1062,8 +1078,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
             if !site.spread {
                 let Some(v) = go(rt, w, c, &cands(&site.name, &["doric", "spawn", "tower", "gerrant"]), arrive) else { return lost(&site.name) };
-                // (a fisher following its spot stands up to ~25 tiles from the centre: don't walk it back)
-                if !v.is_empty() && w.dist(c.0, c.1) > if m.job == Job::Fisher { 25 } else { 12 } { return v; }
+                // (a fisher following its spot stands up to ~25 tiles from the centre: don't walk it back; a Digger beside any of the
+                // site's rocks is there: the Mining Guild's span 26 tiles, and its home rock 13 from the centre walked it back and forth)
+                let there = w.dist(c.0, c.1) <= if m.job == Job::Fisher { 25 } else { 12 } || (m.job == Job::Digger && site.locs.iter().any(|l| w.dist(l[1], l[2]) <= 3));
+                if !v.is_empty() && !there { return v; }
             }
             run_gather(&g, &m.name, w, rot, sh)
         }
@@ -1215,7 +1233,9 @@ fn wants_desk(m: &Member, w: &World) -> bool {
     let s = sites();
     if w.dist(s.qm_spot[0], s.qm_spot[1]) > 6 || w.region() != Region::Surface { return false; }
     match m.job {
-        Job::Digger | Job::Carrier => has_notes(w) || in_trade(w),
+        Job::Digger => has_notes(w) || in_trade(w),
+        // (and the stock notes a courier brings the Quartermaster's bank, stock.rs)
+        Job::Carrier => has_notes(w) || crate::stock::has_certs(w) || in_trade(w),
         _ => false,
     }
 }
@@ -1283,16 +1303,6 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
 }
 
 // ---------------------------------------------------------------- bronze smithing (Job::Smith)
-/// What to make at the anvil for the most xp per click: xp is per bar, time per item (5 ticks), so the most bars per
-/// item the level allows. (obj, menu column, slot in it, bars) from smithing.inv: dagger 1 bar (lvl 1), scimitar 2 (5),
-/// warhammer 3 (9).
-fn smith_product(lvl: u8) -> (u16, u16, usize, u32) {
-    if lvl >= 9 { (1337, COM_SMITH_COL2, 2, 3) } else if lvl >= 5 { (1321, COM_SMITH_COL1, 2, 2) } else { (1205, COM_SMITH_COL1, 0, 1) }
-}
-/// The same for iron (smithing.inv smithing_iron1-4): dagger 1 bar (15), scimitar 2 (20), warhammer 3 (24), platebody 5 (33)
-fn iron_product(lvl: u8) -> (u16, u16, usize, u32) {
-    if lvl >= 33 { (1115, COM_SMITH_COL3, 3, 5) } else if lvl >= 24 { (1335, COM_SMITH_COL2, 2, 3) } else if lvl >= 20 { (1323, COM_SMITH_COL1, 2, 2) } else { (1203, COM_SMITH_COL1, 0, 1) }
-}
 /// a smith's anvil: smiths in name order, dealt round the Varrock west anvils
 fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
     let mut v: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.as_str()).collect();
@@ -1349,7 +1359,8 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     Some(run_gather(&Gather { task: "smith", source: Source::Locs { locs: keys(&locs), per: 1, home: None }, full: Full::Caller }, &m.name, w, rot, sh))
 }
 
-/// The anvil menu ("Make 10" of our best item) and, if it ever opens, the furnace's ("Smelt 10" bronze); once per 1.2 s
+/// The anvil menu (the book's ware: "Make 1"; the stock's piece: "Make 10") and, if it ever opens, the furnace's ("Smelt 10"
+/// bronze); once per 1.2 s. Iron for xp is gone (slice 2, 2026-11-25: 45k iron platebodies sat unused).
 fn smith_ui(name: &str, w: &World, out: &mut Out, last: &mut Option<Instant>) {
     if last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return; }
     if w.chat == Some(IF_SMELTING) { out.if_button(COM_SMELT_BRONZE_10); *last = Some(Instant::now()); }
@@ -1358,9 +1369,8 @@ fn smith_ui(name: &str, w: &World, out: &mut Out, last: &mut Option<Instant>) {
         let g = crate::supply::making(name).unwrap(); let sm = g.smith.as_ref().unwrap();
         out.inv_button(1, g.obj, sm.slot, COM_SMITH_COLS[(sm.col as usize).clamp(1, 5) - 1]); *last = Some(Instant::now());
     }
-    else if w.main_if == Some(IF_SMITHING) {
-        let (o, col, slot, _) = if w.has(IRON_BAR) { iron_product(w.level(STAT_SMITHING)) } else { smith_product(w.level(STAT_SMITHING)) };
-        out.inv_button(3, o, slot, col); *last = Some(Instant::now());
+    else if let Some((g, sm)) = crate::stock::making(name).filter(|_| w.main_if == Some(IF_SMITHING)).and_then(|g| Some((g, g.smith.as_ref()?))).filter(|(_, sm)| sm.col > 0 && w.has(sm.bar.unwrap_or(0))) {
+        out.inv_button(3, g.obj, sm.slot, COM_SMITH_COLS[(sm.col as usize).clamp(1, 5) - 1]); *last = Some(Instant::now());
     }
 }
 
@@ -1402,7 +1412,30 @@ fn knives_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.ite
 fn at_knife_spot(w: &World) -> bool { w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 3 }
 /// one knife to a woodcutter holding none, while the Cutler holds one
 fn knife_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
-    (knives_of(s, partner) == 0 && knives_of(s, &cutler(s)?) > 0).then(|| vec![(KNIFE, 1)])
+    let c = cutler(s)?;
+    let mut v = vec![];
+    if knives_of(s, partner) == 0 && knives_of(s, &c) > 0 { v.push((KNIFE, 1)); }
+    if lacks_axe(s, partner) && axes_of(s, &c) > 0 { v.push((crate::stock::MITHRIL_AXE, 1)); }
+    (!v.is_empty()).then_some(v)
+}
+/// the axe tiers the stock hands out and better (mithril 1355, adamant 1357, rune 1359)
+const GOOD_AXES: [u16; 3] = [1355, 1357, 1359];
+/// Woodcutting 21 (the mithril axe's level in the tool ladder; woodcut.rs2 itself has no level gate) and none of GOOD_AXES carried
+/// or worn: the Cutler's axe is an upgrade (decision Q6, 2026-11-25: the 104 Woodcutters chopped with bronze and steel)
+pub fn wants_axe(w: &World) -> bool {
+    w.stats.contains_key(&STAT_WOODCUTTING) && w.level(STAT_WOODCUTTING) >= 21 && !GOOD_AXES.iter().any(|o| w.inv.count(*o) > 0 || w.worn.count(*o) > 0)
+}
+/// `wants_axe` from Shared (a Woodcutter's live pack and worn, its stats)
+fn lacks_axe(s: &Shared, name: &str) -> bool {
+    s.roster.iter().any(|m| m.name == name && m.job == Job::Woodcutter && !m.retired)
+        && s.fleet.stats.get(name).is_some_and(|x| x.0[0] >= 21)
+        && s.live.get(name).is_some_and(|l| !l.inv.iter().chain(l.worn.iter()).any(|(o, _)| GOOD_AXES.contains(o)))
+}
+fn axes_of(s: &Shared, name: &str) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::stock::MITHRIL_AXE).map(|(_, n)| *n).sum()).unwrap_or(0) }
+/// Woodcutters online that lack a mithril axe, less what the Cutler holds for them: what it takes off its tile
+fn axe_demand(s: &Shared) -> u32 {
+    let lacking = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && lacks_axe(s, &m.name)).count() as u32;
+    lacking.saturating_sub(cutler(s).map_or(0, |c| axes_of(s, &c)))
 }
 /// a woodcutter at a site whose logs its Fletching can use, without a knife (a death keeps only 3 items)
 fn wants_knife(m: &Member, w: &World, site: &Site) -> bool {
@@ -1415,26 +1448,39 @@ const KNIFE_CLAIM: Duration = Duration::from_secs(20 * 60);
 fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let mut s = sh.lock().unwrap();
     s.fleet.knife_claims.retain(|_, t| t.elapsed() < KNIFE_CLAIM);
-    if !wants_knife(m, w, site) { s.fleet.knife_claims.remove(&m.name); return None; }
-    let c = cutler(&s)?;
+    let c = cutler(&s);
+    // (a mithril axe from the stock while the Cutler holds one: stock.rs axe_plan brings them)
+    let axe = wants_axe(w) && c.as_ref().is_some_and(|c| axes_of(&s, c) > 0);
+    if !wants_knife(m, w, site) && !axe { s.fleet.knife_claims.remove(&m.name); return None; }
+    let c = c?;
     if !s.fleet.knife_claims.contains_key(&m.name) {
-        if s.fleet.knife_claims.len() as u32 >= knives_of(&s, &c) { return None; }
+        if s.fleet.knife_claims.len() as u32 >= knives_of(&s, &c) + axes_of(&s, &c) { return None; }
         s.fleet.knife_claims.insert(m.name.clone(), Instant::now());
-        let k = knives_of(&s, &c); s.event(format!("{}: fetching a knife from {c} ({k} in stock)", m.name));
+        let (k, a) = (knives_of(&s, &c), axes_of(&s, &c)); s.event(format!("{}: fetching a {} from {c} ({k} knives, {a} mithril axes in stock)", m.name, if axe { "mithril axe" } else { "knife" }));
     }
     drop(s);
-    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "fetching a knife".into();
+    sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = if axe { "fetching a mithril axe".into() } else { "fetching a knife".into() };
     if at_knife_spot(w) { return Some(vec![]); }
     Some(vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 2))])
 }
 /// The Cutler: anything but knives and coins out, then stand on the spawn and take each knife as it appears (up to
 /// KNIFE_STOCK). Between knives it stands (empty plan); think runs its desk when someone is in line.
-fn cutler_plan(w: &World) -> Vec<Action> {
+fn cutler_plan(w: &World, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     if w.inv.slots.iter().flatten().any(|(o, _)| !matches!(*o, KNIFE | COINS) && !AXES.contains(o)) { return vec![Action::Drop { keep: [&[KNIFE, COINS][..], &AXES].concat() }]; }
     if !(w.pos().is_some_and(|p| p.2 == KNIFE_SPOT.0) && w.dist(KNIFE_SPOT.1, KNIFE_SPOT.2) <= 1) {
         return vec![Action::Travel(Goal::near(KNIFE_SPOT.0, KNIFE_SPOT.1, KNIFE_SPOT.2, 0))];
     }
     let (x, z) = (KNIFE_SPOT.1, KNIFE_SPOT.2);
+    // the mithril axes a courier dropped here (stock.rs axe_plan; visible 60 s after the drop): as many as the Woodcutters lack
+    let demand = axe_demand(&sh.lock().unwrap());
+    if demand > 0 && w.free_slots() > 0 && w.objs.get(&(x, z)).is_some_and(|v| v.iter().any(|(o, _)| *o == crate::stock::MITHRIL_AXE)) {
+        return vec![Action::TakeObj { x, z, obj: crate::stock::MITHRIL_AXE, timeout: 10 }];
+    }
+    // more knives than KNIFE_STOCK (it kept 24) while Woodcutters lack axes: drop the knives (it takes KNIFE_STOCK back at once,
+    // its own drop shows to it first; the knife spawn refills) to make room for the axes
+    if demand > 0 && w.inv.count(KNIFE) > KNIFE_STOCK {
+        return vec![Action::Drop { keep: [&[COINS][..], &AXES].concat() }];
+    }
     if w.inv.count(KNIFE) < KNIFE_STOCK && w.free_slots() > 0 && w.objs.get(&(x, z)).is_some_and(|v| v.iter().any(|(o, _)| *o == KNIFE)) {
         return vec![Action::TakeObj { x, z, obj: KNIFE, timeout: 10 }];
     }
@@ -1545,13 +1591,14 @@ pub fn smith_capacity(s: &Shared) -> (Vec<(u16, u32)>, u8) {
 }
 
 /// The bar an anvil Smith lacks, if any: some online anvil Smith holds and banks fewer than the oldest order's piece costs
-/// (the bar of the oldest open order, else iron for xp); the courier ferries it from the furnace Smiths' bars. (bar, how many
+/// (the bar of the oldest open order, else the stock's: stock.rs bars_wanted); the courier ferries it from the furnace Smiths' bars. (bar, how many
 /// furnace-side bars exist). None: no anvil Smith is short.
 pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     let anvils: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online)).collect();
     let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
     let mut bars = crate::supply::book_bars(lvl);
-    if bars.is_empty() { bars.push((IRON_BAR, 5)); }
+    // no open order: the bars the stock wants (stock.rs; never iron for xp)
+    if bars.is_empty() { bars = crate::stock::bars_wanted(lvl, &|o| crate::stock::have(s, o)); }
     // (the first bar of the book some anvil Smith is short of; what the keeper holds and banks pays the courier at the bar desk)
     let short: Vec<(u16, u32)> = bars.into_iter().filter(|(bar, per)| anvils.iter().any(|m| bars_all_of(s, &m.name, *bar) < (*per).max(ANVIL_BUF)))
         .map(|(bar, _)| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar)))).collect();
@@ -1883,12 +1930,14 @@ pub fn qm_in_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { level: 0, name: "qm_in", flow: crate::desk::Flow::ToOwner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::IfHolding }
 }
 /// every note stack we hold (the partner's load at qm_in)
-fn qm_notes_held(w: &World) -> crate::desk::Load { qm_trades().into_iter().filter(|c| w.inv.count(*c) > 0).map(|c| (c, 0)).collect() }
+fn qm_notes_held(w: &World) -> crate::desk::Load {
+    qm_trades().into_iter().filter(|c| w.inv.count(*c) > 0).map(|c| (c, 0)).chain(crate::stock::certs_held(w)).collect()
+}
 /// the notes a Digger or carrier holds (the owner's load at qm_in, from its live inventory)
 fn qm_in_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
     if !s.roster.iter().any(|m| m.name == partner && matches!(m.job, Job::Digger | Job::Carrier)) { return None; }
     let l = s.live.get(partner)?;
-    let v: crate::desk::Load = qm_trades().into_iter().filter(|c| l.inv.iter().any(|(o, n)| *o == *c && *n > 0)).map(|c| (c, 0)).collect();
+    let v: crate::desk::Load = qm_trades().into_iter().filter(|c| l.inv.iter().any(|(o, n)| *o == *c && *n > 0)).map(|c| (c, 0)).chain(crate::stock::qm_load(s, partner)).collect();
     (!v.is_empty()).then_some(v)
 }
 fn qm_load(s: &Shared, spec: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
@@ -2010,7 +2059,16 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // of 1 "made" for good and never smithed, 2026-11-23)
     let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &bars_at) } else { None };
     let make = book.as_ref().filter(|mk| mk.left > 0);
-    let (bar, per) = match make.and_then(|mk| mk.gear.smith.as_ref()) { Some(sm) => (sm.bar.unwrap_or(IRON_BAR), sm.bars), None => (IRON_BAR, iron_product(w.level(STAT_SMITHING)).3) };
+    // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Never iron for xp
+    // (45,123 iron platebodies sat unused, 2026-11-25): with nothing under target the Smith waits for bars at the anvils
+    let stock = if anvil && make.is_none() { let s = sh.lock().unwrap(); crate::stock::pick(w.level(STAT_SMITHING), &bars_at, &|o| crate::stock::have(&s, o)) } else { None };
+    if anvil { crate::stock::set_making(&m.name, stock.map(|g| g.obj)); }
+    let target = make.map(|mk| mk.gear).or(stock);
+    let (bar, per) = match target.and_then(|g| g.smith.as_ref()) {
+        Some(sm) => (sm.bar.unwrap_or(STEEL_BAR), sm.bars),
+        // (the bar the stock waits for: what the courier's bar runs bring, fleet.rs anvil_short)
+        None => { let s = sh.lock().unwrap(); crate::stock::bars_wanted(w.level(STAT_SMITHING), &|o| crate::stock::have(&s, o)).first().copied().unwrap_or((STEEL_BAR, 2)) }
+    };
     let (bars, notes) = (w.inv.count(bar), sites().trades.iter().map(|t| w.inv.count(t.cert)).sum::<u32>());
     if w.bank_seen { sh.lock().unwrap().fleet.bar_bank.insert(m.name.clone(), BARS.iter().map(|b| (*b, w.bank.count(*b))).collect()); }
     let bank_bars = if w.bank_seen { w.bank.count(bar) } else { 0 };
@@ -2022,15 +2080,17 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // (book wares waiting for a courier stay in the pack at every bank step: a Smith deposited its finished pieces at the
     // smelter's bank, and they were never delivered)
     let wares = if !anvil { vec![] } else { crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>(), &|o| w.inv.count(o)) };
+    // (and the stock notes it just took out for the courier, stock.rs hand_ops)
+    let hand_certs = anvil && crate::stock::keep_certs(&m.name);
     let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
-        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o)).collect();
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o) && !(hand_certs && crate::stock::is_cert(*o))).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
     };
     // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
     // smelter to Varrock after its first bar with 20+ ore unsmelted), with SMITH_AT bars in all (or nothing left to
     // smelt); at Varrock keep at it until the bars run out
     let all_bars = bank_bars + bars + w.inv.count(bar_cert(bar));
-    let smithing = anvil && all_bars >= per;
+    let smithing = anvil && target.is_some() && all_bars >= per;
     // the Carrier's noted bars (supply.rs anvil_bar_desk): into the bank (a deposit un-notes them), the book's bar out unnoted
     if anvil && BARS.iter().any(|b| w.inv.count(bar_cert(*b)) > 0) {
         let (bid, bx, bz) = VAR_W_BOOTH;
@@ -2048,11 +2108,21 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         if !v.is_empty() { return Some(v); }
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops: vec![], timeout: 30 }]);
     }
+    // the stock pieces banked here go to the courier at the anvils as notes (stock.rs): out noted once HAND_MIN are in
+    if anvil && crate::stock::hand_due(&m.name, w, { let s = sh.lock().unwrap(); crate::supply::station_courier(&s).is_some() }) {
+        let (bid, bx, bz) = VAR_W_BOOTH;
+        let v = go(rt, w, (bx - 1, bz), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        let mut ops = junk_ops(&[HAMMER, bar]);
+        ops.extend(crate::stock::hand_ops(&m.name, w));
+        return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
+    }
     if anvil && !smithing {
         // no bars of this kind in the pack or the bank: wait beside the anvils for the courier's bars (the think joins the
         // bar desk; a Smith never goes to the furnace)
         let v = go(rt, w, crate::supply::STATION, &[], 5)?;
-        sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = format!("waiting for bars at the anvils (need {per} of {bar})");
+        let open = target.is_some() || { let s = sh.lock().unwrap(); !crate::stock::bars_wanted(w.level(STAT_SMITHING), &|o| crate::stock::have(&s, o)).is_empty() };
+        sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = if open { format!("waiting for bars at the anvils (need {per} of {bar})") } else { "no book order and the stock is full: idle at the anvils".into() };
         return Some(v);
     }
     if smithing {
@@ -2075,10 +2145,11 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
                     Action::Wait { until: Cond::Any(vec![Cond::AtLeast(mk.gear.obj, mk.held + 1), Cond::Msg("Congratulations")]), timeout: 30 },
                 ]);
             }
+            // a stock piece: "Make 10" (smith_ui), done when 10 are made, the bars run short, or a level-up box stops it
             let left = (bars as i64 - (per * 10) as i64 + 1).max(1) as u32;
             return Some(vec![
-                Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: IRON_BAR, until: Cond::CountBelow(IRON_BAR, bars), timeout: 20 },
-                Action::Wait { until: Cond::Any(vec![Cond::CountBelow(IRON_BAR, left), Cond::CountBelow(IRON_BAR, per), Cond::Msg("Congratulations")]), timeout: 60 },
+                Action::UseOnLoc { id: aid as u16, x: ax, z: az, obj: bar, until: Cond::CountBelow(bar, bars), timeout: 20 },
+                Action::Wait { until: Cond::Any(vec![Cond::CountBelow(bar, left), Cond::CountBelow(bar, per), Cond::Msg("Congratulations")]), timeout: 60 },
             ]);
         }
         // bank the products, take out bars (all of them that fit, or the rest)
@@ -2569,7 +2640,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     // a Smith with finished wares at the anvils, a courier stationed there: hand them over (supply.rs handover desk)
     let ware_spec = crate::supply::ware_desk();
-    let handing = if m.job == Job::Smith && !on_stage { crate::supply::handover(name, w, sh) } else { None };
+    let handing = if m.job == Job::Smith && !on_stage { crate::supply::handover(name, w, sh).or_else(|| if m.anvil == Some(true) { crate::stock::handover(w, sh) } else { None }) } else { None };
     if handing.is_some() && !exec.busy() { at_desk = true; }
     else if m.job == Job::Smith && !window_recent && crate::desk::in_line(sh, &ware_spec, name) { crate::desk::leave(sh, &ware_spec, name); }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
@@ -2607,7 +2678,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let kdesk = knife_desk();
     let cutling = m.job == Job::Cutler && at_knife_spot(w) && (window_recent || crate::desk::has_work(sh, &kdesk));
     if cutling && !exec.busy() { at_desk = true; }
-    let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || (!w.has(KNIFE) && sh.lock().unwrap().fleet.knife_claims.contains_key(name)));
+    let knife_partner = m.job == Job::Woodcutter && at_knife_spot(w) && (window_recent || ((!w.has(KNIFE) || wants_axe(w)) && sh.lock().unwrap().fleet.knife_claims.contains_key(name)));
     if knife_partner && !exec.busy() { at_desk = true; }
     else if !window_recent && m.job == Job::Woodcutter && crate::desk::in_line(sh, &kdesk, name) { crate::desk::leave(sh, &kdesk, name); }
     // couriers (courier.rs shipments): the iron pickup at the Ardougne south bank, or the law desk beside a Steel
@@ -2737,7 +2808,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // the Smiths' wares in, the bars out to the anvil Smiths: one owner at the anvils
             let bars = crate::supply::anvil_bar_desk();
             { let mut s = sh.lock().unwrap(); for k in ["ware_in", "bar_anvil"] { s.desks.entry(k).or_default().owner = Some(name.to_string()); } }
-            crate::desk::owner_tick(name, &[spec, &bars], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "ware_in" { crate::supply::ware_load(s, sp, p) } else { crate::supply::anvil_bar_load(s, sp, p) });
+            // (a Smith's stock notes come in at ware_in too: stock.rs)
+            crate::desk::owner_tick(name, &[spec, &bars], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "ware_in" { crate::supply::ware_load(s, sp, p).or_else(|| crate::stock::ware_load(s, p)) } else { crate::supply::anvil_bar_load(s, sp, p) });
         }
         else { crate::desk::owner_tick(name, &[spec], w, out, sh, &mut ss.dctl, &crate::courier::law_load); }
     }
@@ -2747,7 +2819,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     else if let (Some(c), true) = (&collector, at_desk) { crate::desk::partner_tick(name, c, &pickup, &vec![(CERT_IRON, 0)], w, out, sh, &mut ss.dctl); }
     else if knife_partner && at_desk {
         let c = cutler(&sh.lock().unwrap());
-        if let Some(c) = c { crate::desk::partner_tick(name, &c, &kdesk, &vec![(KNIFE, 0)], w, out, sh, &mut ss.dctl); }
+        // (the load the Cutler agreed at the pick: a knife, a mithril axe, or both)
+        if let Some(c) = c { crate::desk::partner_tick(name, &c, &kdesk, &vec![], w, out, sh, &mut ss.dctl); }
     }
     else if let (Some((spec, load)), true) = (&coin_role, at_desk) {
         // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
@@ -2782,6 +2855,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let lv = [w.level(STAT_WOODCUTTING), w.level(STAT_FISHING), w.level(STAT_MINING), w.level(STAT_COOKING), w.level(STAT_THIEVING), w.level(STAT_SMITHING)];
         let xp = [w.xp(STAT_WOODCUTTING), w.xp(STAT_FISHING), w.xp(STAT_MINING), w.xp(STAT_COOKING), w.xp(STAT_THIEVING), w.xp(STAT_SMITHING)];
         s.fleet.stats.insert(name.to_string(), (lv, xp));
+        if w.bank_seen && matches!(m.job, Job::Smith | Job::Carrier | Job::Quartermaster) { s.fleet.stock_seen.insert(name.to_string(), crate::stock::bank_counts(w)); }
         if w.stats.contains_key(&STAT_FLETCHING) { s.fleet.fletch.insert(name.to_string(), w.level(STAT_FLETCHING)); }
     }
     None
@@ -3135,6 +3209,39 @@ mod fletch_tests {
         s.live.insert("Bo Hewer".into(), Live { inv: vec![(KNIFE, 1)], ..Default::default() });
         assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "already has one");
     }
+
+    /// slice 2 (Q6): the Cutler hands a mithril axe to a Woodcutter (Woodcutting 21+) without mithril or better, with or
+    /// without a knife; it takes axes off its tile only while its Woodcutters lack them
+    #[test]
+    fn cutler_hands_mithril_axes() {
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Ada Cutler".into(), job: Job::Cutler, stage: 0, retired: false, site: None, anvil: None });
+        for n in ["Bo Hewer", "Cy Hewer", "Di Hewer"] {
+            s.roster.push(Member { name: n.into(), job: Job::Woodcutter, stage: 0, retired: false, site: None, anvil: None });
+            s.fleet.stats.insert(n.into(), ([70, 1, 1, 1, 1, 1], [0; 6]));
+        }
+        s.fleet.stats.insert("Di Hewer".into(), ([20, 1, 1, 1, 1, 1], [0; 6]));
+        let on = |inv: Vec<(u16, u32)>, worn: Vec<(u16, u32)>| Live { online: true, inv, worn, ..Default::default() };
+        s.live.insert("Bo Hewer".into(), on(vec![(KNIFE, 1), (1353, 1)], vec![(1351, 1)]));
+        s.live.insert("Cy Hewer".into(), on(vec![(KNIFE, 1), (1355, 1)], vec![(1351, 1)]));
+        s.live.insert("Di Hewer".into(), on(vec![(KNIFE, 1)], vec![(1351, 1)]));
+        s.live.insert("Ada Cutler".into(), on(vec![(KNIFE, 1)], vec![]));
+        let spec = knife_desk();
+        assert_eq!(axe_demand(&s), 1, "Bo lacks one; Cy has mithril; Di is under Woodcutting 21");
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), None, "the Cutler holds no axe yet");
+        s.live.insert("Ada Cutler".into(), on(vec![(KNIFE, 1), (1355, 1)], vec![]));
+        assert_eq!(axe_demand(&s), 0, "the one it holds covers Bo");
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), Some(vec![(1355, 1)]));
+        assert_eq!(knife_load(&s, &spec, "Cy Hewer"), None);
+        s.live.insert("Bo Hewer".into(), on(vec![(1353, 1)], vec![(1351, 1)]));
+        assert_eq!(knife_load(&s, &spec, "Bo Hewer"), Some(vec![(KNIFE, 1), (1355, 1)]), "both in one trade");
+        let mut w = World::default();
+        w.stats.insert(STAT_WOODCUTTING, (0, 70));
+        w.inv.slots = vec![Some((1353, 1))];
+        assert!(wants_axe(&w));
+        w.worn.slots = vec![None, None, None, Some((1357, 1))];
+        assert!(!wants_axe(&w), "adamant worn");
+    }
 }
 
 #[cfg(test)]
@@ -3151,11 +3258,12 @@ mod ore_tests {
         let (_, bx, bz) = VAR_W_BOOTH;
         w.me.pos = Some((bx - 1, bz, 0)); w.bank_seen = true;
         w.stats.insert(STAT_SMITHING, (13_034_431, 99));
-        w.inv.slots = vec![Some((HAMMER, 1)), Some((bar_cert(IRON_BAR), 60))];
+        // (steel: the stock's bar, stock.rs; iron is smithed for nothing any more)
+        w.inv.slots = vec![Some((HAMMER, 1)), Some((bar_cert(STEEL_BAR), 60))];
         let v = iron_plan(&m, &w, &Routes::default(), &sh).expect("a plan");
         let Some(Action::BankOps { ops, .. }) = v.first() else { panic!("{v:?}") };
-        assert!(ops.iter().any(|o| matches!(o, BankOp::DepositAll(2352))), "{ops:?}");
-        assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: IRON_BAR, noted: false, .. })), "{ops:?}");
+        assert!(ops.iter().any(|o| matches!(o, BankOp::DepositAll(2354))), "{ops:?}");
+        assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: STEEL_BAR, noted: false, .. })), "{ops:?}");
         assert!(!ops.iter().any(|o| matches!(o, BankOp::DepositAll(HAMMER))), "{ops:?}");
     }
     fn recipes() -> Vec<Recipe> {
@@ -3186,13 +3294,67 @@ mod ore_tests {
         for (ore, cert, min) in [(IRON, CERT_IRON, 15), (COAL, CERT_COAL, 30), (MITHRIL_ORE, CERT_MITHRIL, 55)] {
             let v: Vec<&Site> = sites().sites.iter().filter(|x| x.ore == Some(ore)).collect();
             assert!(!v.is_empty(), "no site for ore {ore}");
-            for x in v { assert_eq!((x.cert, x.min), (Some(cert), min), "{}", x.name); assert!(!x.locs.is_empty() && x.haul_bank.is_some(), "{}", x.name); }
+            for x in v {
+                // (an underground site's min is its way in: the Mining Guild's ladder, Mining 60)
+                assert_eq!(x.cert, Some(cert), "{}", x.name);
+                assert!(x.min == min || (x.center[1] >= 6400 && x.min > min), "{}: min {}", x.name, x.min);
+                assert!(!x.locs.is_empty() && x.haul_bank.is_some(), "{}", x.name);
+            }
         }
         // a slow ore banks early and hauls small batches (mine.dbrow respawn: iron 20, coal 100, mithril 400 ticks)
         let f = |o: u16| sites().sites.iter().find(|x| x.ore == Some(o)).map(|x| (x.flush.unwrap(), x.haul.unwrap())).unwrap();
         assert_eq!(f(IRON).0, 28);
         assert!(f(COAL).0 < 28 && f(MITHRIL_ORE).0 < f(COAL).0, "{:?} {:?}", f(COAL), f(MITHRIL_ORE));
         assert!(f(MITHRIL_ORE).1 < f(COAL).1 && f(COAL).1 < f(IRON).1);
+    }
+
+    /// slice 2: coal at the Mining Guild (gen-fleet-sites.py underground ore): Mining 60, banked on the surface, outside the
+    /// Dwarven Mine box, and its Diggers are at work there (recovery::lost), not in a cellar a random event dropped them in
+    #[test]
+    fn mining_guild_coal() {
+        load();
+        let g: Vec<&Site> = sites().sites.iter().filter(|x| x.center[1] >= 6400).collect();
+        let coal = g.iter().find(|x| x.ore == Some(COAL)).expect("an underground coal site");
+        assert_eq!(coal.min, 60, "the guild ladder");
+        assert!(coal.cap >= 30, "cap {}", coal.cap);
+        let [_, bx, bz] = coal.haul_bank.unwrap();
+        assert!(bz < 4000 && (bx - coal.center[0]).abs() < 60, "banks on the surface above: {bx},{bz}");
+        assert!(coal.haul.unwrap() <= 2 * coal.flush.unwrap(), "the bank is near the Quartermaster: notes every 2 loads");
+        for x in &g { for l in &x.locs { assert!(!((2960..=3080).contains(&l[1]) && (9780..=9900).contains(&l[2])), "{} rock in the Dwarven Mine box", x.name); } }
+        let total: usize = sites().sites.iter().filter(|x| x.ore == Some(COAL)).map(|x| x.cap).sum();
+        assert!(total >= 40, "coal slots {total} (13 before)");
+        let mut w = World::default();
+        w.me.pos = Some((coal.locs[0][1], coal.locs[0][2], 0));
+        assert!(at_underground_site(&w));
+        assert!(!crate::recovery::lost(Job::Digger, &w), "a Digger at the guild is at work");
+        assert!(crate::recovery::lost(Job::Fisher, &w), "anyone else there was put there");
+        w.me.pos = Some((3100, 9900, 0));
+        assert!(!at_underground_site(&w) && crate::recovery::lost(Job::Digger, &w), "another cellar");
+        w.me.pos = Some((2946, 3370, 0));
+        assert!(!at_underground_site(&w));
+    }
+
+    /// slice 2: a hub (Ardougne) iron Digger is dealt an eastern coal site once iron is in surplus, though it can't pay the
+    /// boats yet (its plan earns the fares at Yanille); while iron is short it stays west
+    #[test]
+    fn hub_iron_diggers_move_to_coal() {
+        load();
+        let hub = sites().sites.iter().find(|x| x.hub.is_some() && x.ore == Some(IRON)).expect("a hub iron site").name.clone();
+        let mk = |iron: u32| {
+            let mut s = Shared::default();
+            s.fleet.stock.insert(CERT_IRON, iron);
+            s.roster.push(Member { name: "Hub Dig".into(), job: Job::Digger, stage: 0, retired: false, site: Some(hub.clone()), anvil: None });
+            s.fleet.stats.insert("Hub Dig".into(), ([1, 1, 70, 1, 1, 1], [0; 6]));
+            s.live.insert("Hub Dig".into(), crate::army::Live { online: true, pos: Some((2600, 3230, 0)), ..Default::default() });
+            s
+        };
+        let s = mk(140_000);
+        let b = best_site(&s, "Hub Dig").expect("a site");
+        assert_eq!(b.ore, Some(COAL), "dealt {}", b.name);
+        assert!(b.center[0] >= WOLF_X, "east of the mountain: {}", b.name);
+        let s = mk(0);
+        let b = best_site(&s, "Hub Dig").expect("a site");
+        assert!(b.center[0] < WOLF_X, "iron short: stays west ({})", b.name);
     }
 
     /// the Diggers' shares: an ore at its goal gets none, the rest follow the mix's need (iron 4 : mithril 1 : coal 12)
@@ -3335,8 +3497,9 @@ mod ore_tests {
         let cap = |o: u16| sites().sites.iter().filter(|x| x.ore == Some(o)).map(|x| x.cap).sum::<usize>();
         let (c, m, i) = (by_ore(COAL), by_ore(MITHRIL_ORE), by_ore(IRON));
         eprintln!("coal {c}/{} mithril {m}/{} iron {i}/{}", cap(COAL), cap(MITHRIL_ORE), cap(IRON));
-        assert_eq!((c, m), (cap(COAL), cap(MITHRIL_ORE)), "the short ores fill to their rocks: coal {c} mithril {m} iron {i}");
-        assert_eq!(c + m + i, 41, "the rest go to iron");
+        // (slice 2: the Mining Guild's 35 coal rocks make room for every Digger on the short ores; iron, at 17x its goal, gets none)
+        assert_eq!(i, 0, "coal {c} mithril {m} iron {i}");
+        assert!(c >= 35 && m >= 1 && c + m == 41, "coal {c} mithril {m}");
     }
 
     /// what a smelter makes: steel from 9 iron + 18 coal in reach, mithril when mithril and coal allow and steel is ahead

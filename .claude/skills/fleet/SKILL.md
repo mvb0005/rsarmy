@@ -120,6 +120,22 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   and web-walks to it when it's over 14 tiles away. Measured right after: normal 7.0k, oak 11.3k, willow 14.1k xp/h per
   bot, none at 0 (the sites before: 0.5-3k normal, 4-12k oak/willow).
 
+## Coal and the stock bank (slice 2, 2026-11-25; docs/toolkit/11-fleet-progression.md)
+- **Coal at the Mining Guild:** `gen-fleet-sites.py` keeps underground rocks (z ≥ 6400) that webwalk reaches from the
+  Quartermaster with risk ≤ 120, and sets the site's `min` to the Mining level the way in needs (the guild ladder: 60).
+  It banks at Falador east, and hauls notes every 2 loads. `fleet::at_underground_site` stops recovery from treating
+  its Diggers as lost. Hub (Ardougne) iron Diggers are dealt east coal while iron is in surplus (`hub_surplus`), and
+  they earn the boat fares at Yanille first. Measure coal by `qm.ore_in.coal` or the `YIELD mine` lines, not the QM's
+  coal notes: the smelters draw those down at once.
+- **Stock (`stock.rs`):** an anvil Smith with no book order smiths the stock's next piece (`STOCK`: the targets, mithril
+  axes first) with "Make 10". There is no iron for xp any more. Pieces move as notes. The Smith banks them, and with 10
+  banked hands the notes to the stationed courier (the ware_in desk). The courier banks them at Varrock west, and with
+  25 banked runs them to Falador west and hands them in at qm_in. The Quartermaster banks them. Watch `state` →
+  `fleet.stock` (`bank` = the QM's bank, `have` = the bank plus what's on the way).
+- **Axes to swarm-wood:** desks don't cross pods, so a courier drops ≤ 10 mithril axes on the Cutler's tile (the knife
+  spot). The Cutler takes what its Woodcutters lack (60 s after the drop), and the courier takes the rest back at 150 s.
+  The Cutler hands them out at the knife desk. Look for `STOCK axe run` events and `fleet.stock.axes`.
+
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
 couriers) is in `reference.md` next to this file. Read the section for the job you're touching before changing it.

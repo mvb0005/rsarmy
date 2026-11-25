@@ -179,6 +179,8 @@ fn keep(w: &World) -> Vec<u16> {
     // bar went (Tia Turner "drop junk" at the bar spot with 5 of 14 steel bars left; ferried 0 for 4 h, 2026-11-22)
     k.extend(crate::fleet::BARS.iter().flat_map(|b| [*b, crate::fleet::bar_cert(*b)]));
     k.extend(survive::FOOD.iter().map(|(o, _)| *o));
+    // the stock's pieces and notes on their way to the Quartermaster's bank (stock.rs)
+    k.extend(crate::stock::objs());
     k
 }
 
@@ -684,6 +686,8 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if shipper(&sh.lock().unwrap()).as_deref() == Some(m.name.as_str()) { return None; }
     crate::supply::report_held(&m.name, w);
     let (held, dead) = crate::supply::ware_split(w);
+    // (the mithril axes out of the bank for the Cutler are no dead wares: stock.rs axe_plan)
+    let dead: Vec<u16> = dead.into_iter().filter(|o| !(*o == crate::stock::MITHRIL_AXE && crate::stock::axe_run(&m.name))).collect();
     let (sx, sz) = crate::supply::STATION;
     let at_station = w.pos().is_some_and(|p| p.2 == 0) && w.dist(sx, sz) <= 6;
     // a pack over COURIER_FULL gets no wares from the Smiths (station_courier skips it, courier_room is 0): two couriers carried 12
@@ -739,7 +743,10 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         return Some(vec![]);
     }
     if held == 0 || nothing_to_deliver {
+        // a stock run under way (or the Smiths' notes in the pack) comes first; a new one only when no bar run is due (stock.rs)
+        if crate::stock::on_run(&m.name) || crate::stock::has_certs(w) || crate::stock::axe_run(&m.name) { if let Some(v) = stock_errand(m, w, rt, sh, at_station) { return Some(v); } }
         if let Some(v) = carry_plan(m, w, sh) { return Some(v); }
+        if let Some(v) = stock_errand(m, w, rt, sh, at_station) { return Some(v); }
     }
     if !at_station {
         note(m, w, "back to the Varrock anvils", 0);
@@ -749,6 +756,16 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     Some(vec![])
 }
 
+/// The stock errands (stock.rs courier_plan): the Smiths' notes into the Varrock west bank, the run to the Quartermaster's bank
+fn stock_errand(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, at_station: bool) -> Option<Vec<Action>> {
+    let bank = |ops: Vec<crate::exec::BankOp>| match crate::fleet::nearest_bank(rt, w)? {
+        Ok(b) => Some(vec![Action::BankOps { booth: b, ops, timeout: 60 }]),
+        Err(go) => Some(go),
+    };
+    let say = |t: &str| note(m, w, t, 0);
+    // the Woodcutters' mithril axes first (tools beat armour for gatherers), then the run to the Quartermaster
+    crate::stock::axe_plan(m, w, sh, at_station, &bank, &say).or_else(|| crate::stock::courier_plan(m, w, at_station, &bank, &say))
+}
 /// A bar run: while an anvil Smith is short of a bar the furnace side holds BAR_MIN of, and no other courier is on a run,
 /// register for it (`fleet.bar_carry`) and wait at the Falador bar spot for the keeper's noted stack. None: no run.
 fn carry_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
