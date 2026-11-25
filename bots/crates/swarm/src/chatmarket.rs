@@ -206,6 +206,12 @@ pub fn owner_listen(owner: &str, level: u8, desks: &[&str], w: &World, out: &mut
         let Some(Msg::Ask { buy, item, n }) = parse(text) else { continue };
         let Some(obj) = item_id(&item) else { continue };
         let mut s = sh.lock().unwrap();
+        // a speaker whose name we never got ("pid17": in view since before a hot reload, so no appearance block named it) is
+        // still ours when an online roster bot has that player index (live 2026-11-25: the pantry owner never heard the guild
+        // Cooks it had walked in with, and every Cook's ask fell back to the queue)
+        let resolved = speaker.strip_prefix("pid").and_then(|p| p.parse::<u16>().ok())
+            .and_then(|pid| s.live.iter().find(|(_, l)| l.online && l.pid == Some(pid)).map(|(n, _)| norm_name(n)));
+        let speaker = resolved.as_ref().unwrap_or(speaker);
         let Some(m) = s.roster.iter().find(|m| norm_name(&m.name) == *speaker).cloned() else {
             // not ours: never goods; a human gets a polite word at most once per 5 min
             if !speaker.starts_with("pid") && o.bots_only.get(speaker).is_none_or(|t| t.elapsed() > BOTS_ONLY_EVERY) {
@@ -806,6 +812,24 @@ mod tests {
         assert_eq!(st.phase, Phase::Ask);
         let out = want_step("Fen Steel", &mut st, t0 + MEET_WAIT + Duration::from_secs(2), 2001, &holders, &[]);
         assert_eq!(pms(&out), vec![("Cy Steel".into(), "wtb feathers 300".into())]);
+    }
+
+    /// an ask from a speaker heard only by its player index ("pid17": no appearance block named it) is answered when an online
+    /// roster bot has that index; an unknown index gets nothing
+    #[test]
+    fn owner_resolves_unnamed_speakers_by_pid() {
+        let mut s = Shared::default();
+        s.roster.push(crate::army::Member { name: "Ora Sawyer".into(), job: crate::army::Job::Cook, stage: 0, retired: false, site: None, anvil: None });
+        s.live.insert("Ora Sawyer".into(), crate::army::Live { online: true, pid: Some(17), pos: Some((3201, 3200, 0)), ..Default::default() });
+        let sh = Arc::new(Mutex::new(s));
+        let mut w = World::default(); w.me.pos = Some((3200, 3200, 0));
+        w.heard.push_back(("pid17".into(), "Wts lobster 21".into(), 5));
+        w.heard.push_back(("pid99".into(), "Wts lobster 3".into(), 5));
+        w.heard_seq = 2;
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        let mut got = vec![];
+        owner_listen("Pid Owner", 0, &[], &w, &mut out, &sh, &mut |_: &mut Shared, h: &Heard| { got.push((h.who.to_string(), h.n)); Some((render_trade(h.who), String::new())) });
+        assert_eq!(got, vec![("Ora Sawyer".to_string(), 21)]);
     }
 
     #[test]
