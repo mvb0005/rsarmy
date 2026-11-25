@@ -496,6 +496,9 @@ impl EventCtl {
         let calls: Vec<(u16, u16)> = self.called.iter().map(|(n, t, _)| (*n, *t)).collect();
         for (nid, ntype) in &calls {
             if others(*nid) || self.talked.iter().any(|(n, _)| n == nid) { continue; }
+            // inside the maze the Old Man has said his piece: talking to him again broke Runelord's maze walk 29 s in
+            // ("npc 410 called us" → FAIL op1 npc → re-plan, 2026-11-25); the only way out is the centre
+            if region == Region::Maze { continue; }
             self.talked.push((*nid, Instant::now()));
             self.claims.push((*nid, "called us"));
             self.log.push(format!("random event: npc {ntype} called us; talking to it (trading {trading})"));
@@ -755,14 +758,28 @@ mod tests {
             w.me.pos = Some((x, z, 0));
             let p = EventCtl::default().interrupt("Tam Slater", &mut w, false, false, &Default::default(), &[]).expect("a maze plan");
             assert!(matches!(p.as_slice(), [Action::Dialog { .. }, Action::WalkTo(a, b), Action::Route(n), Action::OpLoc { id: 3634, .. }] if (*a, *b) == (rx, rz) && n == name), "{x},{z}: {p:?}");
-            // on the waypoint the exact route goes on from step i: nothing sent (a resume from step 0 walks at once)
+            // on the waypoint the exact route goes on from step i: its next door is opened at once (a resume from step 0
+            // walks back toward the start instead)
             let mut e = crate::exec::Exec::new(routes.clone(), Default::default());
             let mut o = crate::net::Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
             w.me.pos = Some((rx, rz, 0));
             e.set(vec![Action::Route(name.into())]);
-            assert!(matches!(e.tick(&w, &mut o), crate::exec::Status::Running) && o.buf.is_empty(), "{x},{z}: {name} must resume on its step {i}");
-            assert!(r.steps.get(i + 1).is_none_or(|s| matches!(s, Step::Door { .. })), "{name} step {}: a door next (or the end)", i + 1);
+            assert!(matches!(e.tick(&w, &mut o), crate::exec::Status::Running), "{x},{z}: {name}");
+            match r.steps.get(i + 1) {
+                Some(Step::Door { id, x: dx, z: dz }) => {
+                    let mut d = crate::net::Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])); d.op_loc(1, *id, *dx, *dz, false);
+                    assert_eq!(o.buf, d.buf, "{x},{z}: {name} must resume on its step {i} and open the door of step {}", i + 1);
+                }
+                None => {}
+                Some(s) => panic!("{name} step {}: a door next (or the end), got {s:?}", i + 1),
+            }
         }
+        // the Old Man calling our name inside the maze is not answered: the plan stays the maze (Runelord, 2026-11-25)
+        let mut w = World::default();
+        w.me.pos = Some((2895, 4580, 0));
+        w.npc_said.push((13647, NPC_OLD_MAN, "Tam Slater, you need to reach the centre".into()));
+        let p = EventCtl::default().interrupt("Tam Slater", &mut w, false, false, &Default::default(), &[]).expect("a maze plan");
+        assert!(matches!(p.first(), Some(Action::Dialog { .. })) && p.iter().any(|a| matches!(a, Action::Route(_))), "{p:?}");
         // the old plan from Tam Slater's tile: maze_0 (nearest start) from step 0, a walk sent at once, for 30+ min
         let (mut e, mut o, mut w) = (crate::exec::Exec::new(routes.clone(), Default::default()), crate::net::Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), World::default());
         w.me.pos = Some((2895, 4593, 0));
