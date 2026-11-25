@@ -15,6 +15,8 @@ pub const NPC_DWARF: u16 = 956;
 pub const NPC_SWARM: u16 = 411;
 /// Triffid (macro_triffidseed / _angry): springs up next to a player and attacks with poison (killed Runelord in the altar)
 pub const NPC_TRIFFIDS: [u16; 2] = [407, 408];
+/// macro_triffidseed_angry: hostile, poison 10; flees on sight, 20 tiles
+pub const NPC_ANGRY_TRIFFID: u16 = 408;
 /// macro_triffidseed ("Strange plant"): harmless; its target picks the fruit (op1) and the event ends. Ignored for
 /// ~54 s it turns into 408 (hostile, poison 10). content: macro_event_triffid.rs2
 pub const NPC_PLANT: u16 = 407;
@@ -135,6 +137,10 @@ pub struct EventCtl {
     /// left our npc list re-picked it the next time it showed: Ivo Steel "It's not here for you." over and over (2026-11-19)
     plant_not_ours: Vec<(u16, Instant)>,
     plant_try: Option<(u16, Instant)>,
+    /// our plant, tried too early ("The fruit isn't ready to be picked yet..."): (nid, first told): stay beside it and retry until it is picked
+    /// or turns hostile (~56 s after it springs)
+    plant_wait: Option<(u16, Instant)>,
+    plant_clear_logged: Option<u16>,
     /// event npcs this bot found to be its own (called by name, fruit picked): reported to the fleet registry
     pub claims: Vec<(u16, &'static str)>,
     /// plants: "not here for you" answers, and plants we're trying now (one bot at a time, fleet-wide)
@@ -284,6 +290,10 @@ impl EventCtl {
                     self.log.push(format!("triffid event: strange plant #{nid} is someone else's; leaving it"));
                 }
             }
+            if m.contains("isn't ready to be picked") {
+                if let Some((nid, _)) = self.plant_try { if self.plant_wait.is_none_or(|(n, _)| n != nid) { self.plant_wait = Some((nid, Instant::now())); self.log.push(format!("triffid event: strange plant #{nid} not ripe yet; staying beside it")); } }
+            }
+            if m.contains("not here for you") || m.contains("You pick the fruit") { self.plant_wait = None; }
             if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); if !self.plant_not_ours.iter().any(|(n, _)| *n == nid) { self.plant_not_ours.push((nid, Instant::now())); } } self.plant_try = None; } // a picked plant is done: never pick it again (Flint re-picked #10405 every 4 s for 8 min, 2026-11-23)
         }
         self.plant_not_ours.retain(|(_, t)| t.elapsed() < Duration::from_secs(300));
@@ -298,11 +308,33 @@ impl EventCtl {
         if !trading {
             let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
-                if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
+                if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(if self.plant_wait.is_some() { 2 } else { 4 })) {
                     if self.plant_try.is_none_or(|(n, _)| n != nid) { let pp = w.npcs.list.iter().find(|n| n.nid == nid).map(|n| (n.x, n.z, n.face)); self.log.push(format!("triffid event: strange plant #{nid} next to us; picking (me {:?}, plant {:?}, busy {busy}, hurt {})", w.pos(), pp, w.hurt_recently(10))); }
                     self.plant_try = Some((nid, Instant::now()));
                     self.trying.push(nid);
                     return Some(vec![Action::OpNpcId { op: 1, nid, until: Cond::Any(vec![Cond::Has(OBJ_TRIFFID_FRUIT), Cond::Msg("not here for you"), Cond::Msg("isn't ready"), Cond::Msg("You pick the fruit")]), timeout: 6 }]);
+                }
+            }
+        }
+        // our plant isn't ripe yet: wait beside it (a bot that wandered off let it turn angry and bite its owner, 213 of 217 poisonings in 3 days, 2026-11-25)
+        if let Some((nid, since)) = self.plant_wait {
+            let p = w.npcs.list.iter().find(|n| n.nid == nid && n.ntype == NPC_PLANT).map(|n| (n.x, n.z));
+            if since.elapsed() > Duration::from_secs(70) || p.is_none() { self.plant_wait = None; }
+            else if let (Some((px, pz)), false) = (p, trading) {
+                return Some(vec![if w.dist(px, pz) > 1 { Action::WalkNear(px, pz, 1) } else { Action::Wait { until: Cond::Has(OBJ_TRIFFID_FRUIT), timeout: 1 } }]);
+            }
+        }
+        // someone else's plant (owner known): keep 5+ tiles clear so a bystander is not in the way when it turns angry
+        if !trading && !busy && self.fled.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) && self.plant_wait.is_none() {
+            let near = w.npcs.list.iter().find(|n| n.ntype == NPC_PLANT && others(n.nid) && w.dist(n.x, n.z) < 5).map(|n| (n.nid, n.x, n.z));
+            if let (Some((nid, px, pz)), Some((x, z, 0))) = (near, w.pos()) {
+                const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+                let me = (x as i32, z as i32);
+                let to = crate::webwalk::graph().map(|g| &g.map).and_then(|m| flee_tile(m, 0, me, &RING, 7, (px, pz), |_| true));
+                if let Some(to) = to {
+                    self.fled = Some(Instant::now());
+                    if self.plant_clear_logged != Some(nid) { self.plant_clear_logged = Some(nid); self.log.push(format!("triffid event: strange plant #{nid} is {:?}'s; keeping clear, {me:?} to {to:?}", owners.get(&nid))); }
+                    return Some(vec![Action::WalkNear(to.0, to.1, 2)]);
                 }
             }
         }
@@ -313,7 +345,7 @@ impl EventCtl {
         let hostile = w.npcs.list.iter().find(|n| ((NPC_TRIFFIDS.contains(&n.ntype) && n.ntype != NPC_PLANT) || n.ntype == NPC_SWARM || NPC_GOLEMS.contains(&n.ntype) || is_guardian(n.ntype)
             // the angry drunken dwarf (opplayer2 mode, face ffff in our view) hit Fen Cooper 10 to 0 at fish_rimmington, "hurt, no flee", 2026-11-24: a hostile one only once it hurts us
             || (n.ntype == NPC_DWARF && w.hurt_recently(10)))
-            && w.dist(n.x, n.z) <= if is_guardian(n.ntype) { 8 } else { 3 } && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
+            && w.dist(n.x, n.z) <= if is_guardian(n.ntype) || n.ntype == NPC_ANGRY_TRIFFID { 8 } else { 3 } && !others(n.nid) && (Some(n.face) == mine || owners.get(&n.nid).is_some_and(|o| o == name) || (n.face == 0xffff && w.dist(n.x, n.z) <= 1 && w.hurt_recently(10)))).map(|n| (n.x, n.z, n.ntype));
         // any other npc hitting a gatherer (a nasty tree a site filter missed killed Max Miller at Draynor Manor still
         // chopping, "last flee none", 2026-11-21): hurt within ATTACK_SECS by an npc within 2 tiles that faces our slot,
         // not the npc we work ourselves (a pickpocket mark's stun)
@@ -394,7 +426,7 @@ impl EventCtl {
                             .find(|(rx, rz)| [5, 10].iter().all(|k| crate::nav::spawns_near((x as i32 + rx * k, z as i32 + rz * k), 4) == 0) && flee_away(*rx, *rz, (hx as i32 - x as i32, hz as i32 - z as i32)))
                             .unwrap_or(RING[(base + order[tries % 8]) % 8]);
                         // a skill guardian (river troll, tree spirit, zombie) chases past 10 tiles and killed a 10-hp fisher that fled 10 (Bram Thatch, 2026-11-24): 20
-                        let far = if is_guardian(hostile.map(|h| h.2).unwrap_or(0)) || hostile.is_some_and(|h| h.2 == NPC_DWARF || h.2 == NPC_MUGGER) { 20 } else { 10 };
+                        let far = if is_guardian(hostile.map(|h| h.2).unwrap_or(0)) || hostile.is_some_and(|h| h.2 == NPC_ANGRY_TRIFFID) || hostile.is_some_and(|h| h.2 == NPC_DWARF || h.2 == NPC_MUGGER) { 20 } else { 10 };
                         // the ring tile may be sea or a wall (Edda Thatch fled 4 times to 2977,3153 and never moved, 2026-11-24): walkable, reachable tiles only
                         let me = (x as i32, z as i32);
                         let walk = crate::webwalk::graph().map(|g| &g.map);
@@ -627,6 +659,44 @@ mod tests {
     }
 
     use super::*;
+
+    /// Our plant not ripe ("The fruit isn't ready to be picked yet..."): stay beside it, retry fast, walk back if pushed off; a plant
+    /// that is gone (picked / angry) ends the wait.
+    #[test]
+    fn unripe_plant_is_waited_beside() {
+        let mut w = World::default();
+        w.me.pos = Some((3200, 3200, 0));
+        let plant = rs_proto::npc::Npc { nid: 5, ntype: NPC_PLANT, x: 3201, z: 3200, anim: 0, anim_n: 0, face: 0xffff };
+        w.npcs.list = vec![plant];
+        let mut ev = EventCtl::default();
+        let none = std::collections::HashMap::new();
+        assert!(matches!(ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5]).as_deref(), Some([Action::OpNpcId { nid: 5, .. }])), "first try");
+        w.messages.push("The fruit isn't ready to be picked yet...".into());
+        let p = ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5]);
+        assert!(matches!(p.as_deref(), Some([Action::Wait { .. }])), "unripe: hold beside it, not the task: {p:?}");
+        assert!(ev.log.iter().any(|l| l.contains("not ripe yet")));
+        w.messages.clear();
+        w.me.pos = Some((3206, 3200, 0)); // the task walked us off
+        let p = ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5]);
+        assert!(matches!(p.as_deref(), Some([Action::WalkNear(3201, 3200, 1)])), "back beside it: {p:?}");
+        w.npcs.list.clear(); // picked / gone
+        assert!(ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5]).is_none());
+        assert!(ev.plant_wait.is_none());
+    }
+
+    /// An angry triffid (408) that is after us is fled from 8 tiles out, not at 3 (Otto Barite, Jasper, Tove Wright)
+    #[test]
+    fn angry_triffid_fled_from_afar() {
+        let mut w = World::default();
+        w.pid = Some(5);
+        w.me.pos = Some((3200, 3200, 0));
+        w.stats.insert(3, (1154, 10));
+        w.npcs.list = vec![rs_proto::npc::Npc { nid: 9, ntype: NPC_ANGRY_TRIFFID, x: 3206, z: 3200, anim: 0, anim_n: 0, face: 5 + 32768 }];
+        let mut ev = EventCtl::default();
+        let p = ev.interrupt("Ivo Steel", &mut w, false, false, &std::collections::HashMap::new(), &[]);
+        assert!(matches!(p.as_deref(), Some([Action::WalkNear(..)])), "{p:?}");
+        assert!(ev.log.iter().any(|l| l.contains("danger (npc 408")), "{:?}", ev.log);
+    }
 
     /// Someone else's strange plant: one try, "It's not here for you.", then left alone, even after it drops out of
     /// view and comes back (Ivo Steel picked one over and over, 2026-11-19).
