@@ -127,6 +127,8 @@ def load_db():
     except sqlite3.OperationalError: pass
     db.executescript(q.SCHEMA)
     db.execute("BEGIN IMMEDIATE"); q.ingest(db)
+    try: db.execute("PRAGMA wal_checkpoint(PASSIVE)")  # keep the WAL from growing unbounded; never waits on readers
+    except sqlite3.OperationalError: pass
     return db
 
 # every army start / hot reload (a keeper deploy prints both lines in the same second; "army up" carries the sha)

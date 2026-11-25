@@ -11,7 +11,7 @@ saved: no image deploy (the image's /app/bots/tools copy is never run).
 It never falls back to the host's `.tui` (stale since the army moved into pods; the watchdog read it once,
 2026-11-22): no matching pod is an error. `RSARMY_LOCAL=1` runs on the host's `.tui` on purpose (replays).
 """
-import io, os, subprocess, sys, tarfile
+import io, os, subprocess, sys, tarfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -100,9 +100,22 @@ def dispatch(file):
         sys.exit(f"no Running swarm pod matched (SWARM={os.environ.get('SWARM', '<all>')}); refusing to read the host's "
                  "stale .tui (RSARMY_LOCAL=1 forces it, for replays only)")
     data, rc = bundle(), 0
+    limit = int(os.environ.get("POD_TIMEOUT", "240"))
     for p in ps:
         print(f"===== {p}", flush=True)
-        r = subprocess.run(K + ["exec", "-i", p, "-c", "rcarmy", "--", "sh", "-c", SH, "sh", os.path.basename(file)] + sys.argv[1:],
-                           input=data)
-        rc = rc or r.returncode
+        t0 = time.time()
+        # one pod's hang (a metrics.db lock wait, a cold 2 GB scan) must not starve the pods after it
+        pr = subprocess.Popen(K + ["exec", "-i", p, "-c", "rcarmy", "--", "sh", "-c", SH, "sh", os.path.basename(file)] + sys.argv[1:],
+                              stdin=subprocess.PIPE, start_new_session=True)
+        try:
+            pr.communicate(data, timeout=limit)
+            r = pr.returncode
+        except subprocess.TimeoutExpired:
+            try: os.killpg(pr.pid, 9)
+            except OSError: pr.kill()
+            pr.wait()
+            print(f"===== {p}: TIMEOUT after {limit} s", flush=True)
+            r = 124
+        print(f"===== {p}: {time.time() - t0:.0f} s", flush=True)
+        rc = rc or r
     sys.exit(rc)
