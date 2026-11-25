@@ -69,3 +69,16 @@ they then DM back)". Built into `chatmarket.rs` (`meet_tick`, `want_step`), feat
 - Consumer: Steels training Fletching make headless arrows (15 xp per use, 1 per feather) from their shafts, using banked
   feathers when they have them, else a meet. The `meet_test: "<Steel>"` control key forces a 300-feather meet.
 - Logs: `PM <from> → <to>: …` on both sides, and `MEET <bank> …` at each step.
+
+## The pantry (2026-11-25)
+User: "Should we have a desk for banking the food and doling it out to the chefs?" … "Can we make it use chat as well".
+This is the second public-chat desk, in `pantry.rs`. It runs on the same `chatmarket` pieces as the treasury: `asker_tick`
+(by desk and direction, with the pure `ask_step`) and `owner_listen` (the owner's half, shared with `coin_out`).
+- Items: `raw lobster`, `raw tuna`, `raw swordfish`, `lobster`, `tuna`, `swordfish`.
+- **Fisher → owner:** `wts raw lobster <n>`. The owner answers `<fisher> trade me`. ToOwner desk `pantry_in`; the owner banks.
+- **Cook → owner:** `wts lobster <n>` (its cooked fish in, on `pantry_in`), then `wtb raw lobster 27`. The owner answers
+  `<cook> trade me` on ToPartner desk `pantry_out`, or `<cook> no raw lobster`. `OnNo::Wait(60 s)`: a Cook told no waits
+  and asks again, and doesn't fall back to the queue.
+- `taken` (first speaker wins) only counts answers said at or after the ask's frame. An old `<name> trade me` still in
+  the 50-line buffer no longer blocks that bot's next ask.
+- The fallback is unchanged: no answer in ASK_WAIT, and the asker joins the desk queue.

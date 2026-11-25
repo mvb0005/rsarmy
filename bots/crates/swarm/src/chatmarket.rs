@@ -28,7 +28,8 @@ use crate::world::World;
 
 /// item names the market speaks, → obj ids (extend as desks join)
 /// (the raw fish are the Fishing Guild pantry's: crate::pantry)
-const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS), ("feathers", FEATHER), ("raw lobster", 377), ("raw tuna", 359), ("raw swordfish", 371)];
+const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS), ("feathers", FEATHER), ("raw lobster", 377), ("raw tuna", 359), ("raw swordfish", 371),
+    ("lobster", 379), ("tuna", 361), ("swordfish", 373)];
 pub const FEATHER: u16 = crate::farm::FEATHER;
 pub fn item_id(name: &str) -> Option<u16> { ITEMS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, o)| *o) }
 pub fn item_name(obj: u16) -> Option<&'static str> { ITEMS.iter().find(|(_, o)| *o == obj).map(|(n, _)| *n) }
@@ -95,13 +96,15 @@ pub fn render_no_pm(item: &str) -> String { format!("no {item}") }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OnNo { Fall, Wait(Duration) }
 
-pub struct Ask { since: Instant, first: u64, last: Option<Instant>, answered: bool, fell: bool, walked: Option<Instant>, no_at: Option<Instant> }
-impl Ask { pub fn new(now: Instant, frame: u64) -> Self { Ask { since: now, first: frame, last: None, answered: false, fell: false, walked: None, no_at: None } } }
+pub struct Ask { since: Instant, first: u64, last: Option<Instant>, answered: bool, fell: bool, walked: Option<Instant>, no_at: Option<Instant>, buy: Option<bool> }
+impl Ask { pub fn new(now: Instant, frame: u64) -> Self { Ask { since: now, first: frame, last: None, answered: false, fell: false, walked: None, no_at: None, buy: None } } }
 static ASKS: LazyLock<Mutex<HashMap<String, Ask>>> = LazyLock::new(Default::default);
 /// the ask is over (paid, refused, given up, the load traded): the next one starts afresh
 pub fn clear(name: &str) { ASKS.lock().unwrap().remove(name); }
 /// an ask of ours is open (asking, answered or fallen back)
 pub fn asking(name: &str) -> bool { ASKS.lock().unwrap().contains_key(name) }
+/// the open ask's direction: Some(true) `wtb`, Some(false) `wts`
+pub fn ask_dir(name: &str) -> Option<bool> { ASKS.lock().unwrap().get(name).and_then(|a| a.buy) }
 
 /// what one think of an asker does
 #[derive(Debug, Clone, PartialEq)]
@@ -126,7 +129,7 @@ pub fn ask_step(name: &str, item: &str, buy: bool, n: u32, on_no: OnNo, st: &mut
     if let Some(t) = st.no_at {
         // told no: wait, then a fresh ask (its answer is read from that frame on)
         if now.duration_since(t) < match on_no { OnNo::Wait(d) => d, OnNo::Fall => Duration::ZERO } { return (AskDo::Wait, None); }
-        *st = Ask { walked: st.walked, ..Ask::new(now, frame) };
+        *st = Ask { walked: st.walked, buy: st.buy, ..Ask::new(now, frame) };
     }
     if no {
         return match on_no {
@@ -157,6 +160,7 @@ pub fn asker_tick(name: &str, owner: &str, desk: &str, spot: (i32, i32), buy: bo
     let queued = sh.lock().unwrap().desks.get(desk).is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == me) || d.queue.iter().any(|q| norm_name(q) == me));
     let mut a = ASKS.lock().unwrap();
     let st = a.entry(name.to_string()).or_insert_with(|| Ask::new(Instant::now(), w.frames));
+    st.buy = Some(buy);
     let heard: Vec<String> = w.heard_from(owner, st.first).map(|h| h.1.clone()).collect();
     let (todo, log) = ask_step(name, item, buy, n, on_no, st, Instant::now(), w.frames, &heard, queued, w.dist(spot.0, spot.1) > EARSHOT);
     match &todo {

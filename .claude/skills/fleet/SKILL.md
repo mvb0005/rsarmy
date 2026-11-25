@@ -185,3 +185,23 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
   Gerrant's for it (`fish_upgrade`: at most 4 at once, carries tool + 2 boat fares + 10; Gerrant stocks 2 of each, 1 per 400 ticks).
   The tier caps are the Rimmington reserve (75 Fishers - 55 = 20 stay).
 - Check: `state` -> `fleet.jobs`/`fleet.sites` (`fish_guild`), `kubectl logs ... | grep "fish_guild\|fisher → Cook"`.
+- **The pantry (pantry.rs, 2026-11-25; chat market, docs/toolkit/09-chat-market.md):** the guild's food bank. The owner is
+  the first online guild Cook by name, standing on (2585,3417) south of the booth. It never cooks or fishes, and it owns
+  two desk.rs desks:
+  - `pantry_in` (ToOwner): Fishers' raw catch, and Cooks' cooked fish.
+  - `pantry_out` (ToPartner): raw loads to the Cooks.
+- Chat at the booth (public):
+  - A full Fisher says `wts raw lobster <n>`. A Cook back from the range says `wts lobster <n>`. An empty Cook says
+    `wtb raw lobster 27`, asking for the kind the pantry holds most.
+  - The owner answers `<name> trade me` and queues the asker, or `<name> no raw lobster`. A Cook told no waits 60 s and asks again.
+  - No answer in ASK_WAIT (120 s): the asker joins the desk queue itself.
+  - The owner hands a raw load it holds straight to a waiting Cook, banks otherwise, and withdraws for Cooks.
+- What it replaced: Fishers never wait for a Cook and never drop or bank their own catch (RAW_BANK and the guild
+  `fish_line` hand-off are gone; Rimmington keeps its line). Cooks no longer bank cooked fish in their own banks.
+- The cooked stock is in the owner's bank: `pantry::cooked_stock(site)`, status `fleet.pantry.cooked`, for a courier leg
+  (Steels can't enter: the gate needs Fishing 68).
+- Watch: `state` → `fleet.pantry` (owner, stock, cooked, givers/cooks waiting, in/out desk stats); log lines `CHAT ask`,
+  `PANTRY answer`, `PANTRY banked`, `RATE desk pantry_*`, and every 5 min `PANTRY <owner> stock …` (says "need more Cooks" when
+  the raw stock rises by more than a load).
+- Combat shifts: 2 deaths in one shift end it for that window (`farm::SHIFT_DEATHS`), and the pilot fishes again. Guild
+  raw fish and the pot or harpoon count as the Fisher's (`raw_held`, `fisher_keeps`).

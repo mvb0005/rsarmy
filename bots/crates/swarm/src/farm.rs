@@ -247,11 +247,12 @@ fn heal_held(w: &World) -> u32 { crate::quest::survive::FOOD.iter().map(|(o, h)|
 fn cook_hungry(pen: &Pen, w: &World) -> bool { pen.food > 0 && !in_dungeon(w) && !pen.here(w) && heal_held(w) < GIANT_HEAL * 2 / 3 }
 /// per fighter at the cooks' desk: (since when it has stood there, the food pieces it held then)
 static COOK_AT: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
-/// fighter → (do not try the cooks until, after a service: not again until). The desk gave nothing in COOK_WAIT: 20 min off
+/// fighter → (do not try the cooks until, after a service: not again until). The desk gave nothing in COOK_WAIT: COOK_OFF_NONE off
 /// (goblins meanwhile); it gave food: 10 min before the next trip (a short stock must not loop the fighter back at once)
 static COOK_OFF: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 const COOK_WAIT: Duration = Duration::from_secs(150);
-const COOK_OFF_NONE: Duration = Duration::from_secs(20 * 60);
+/// (5 min since 2026-11-25: the starved giants Steels sat 20 min on the goblins between tries)
+const COOK_OFF_NONE: Duration = Duration::from_secs(5 * 60);
 const COOK_OFF_FED: Duration = Duration::from_secs(10 * 60);
 fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t) }
 /// Every think of a Steel that is hungry for a food pen and stands at the cooks' food desk: ask the owner cook for shrimps
