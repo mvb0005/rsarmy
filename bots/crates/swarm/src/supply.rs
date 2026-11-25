@@ -1380,9 +1380,9 @@ mod tool_tests {
     }
     #[test]
     fn a_woodcutter_orders_the_steel_axe_bobs_shop_stocks() {
-        let _g = BOOK.lock().unwrap_or_else(|e| e.into_inner()); drop(_g);
+        // a name no other test uses: fleet.rs and stock.rs drive "Wes Hewer" through tool_buy into the shared BOOK.tools, which flipped this one's order
         let w = gatherer(crate::fleet::STAT_WOODCUTTING, 60, 0, &[key("bronze_axe")], &[]);
-        let b = tool_buy("Wes Hewer", Job::Woodcutter, &w).unwrap();
+        let b = tool_buy("Axe Orderer", Job::Woodcutter, &w).unwrap();
         // mithril and better need a Smith (no shop sells them): the shop tier is steel
         assert_eq!((b.obj, b.npc, b.slot), (key("steel_axe"), crate::ids::NPC_BOB, 3));
         assert!(b.price > 200 && b.price < 300);
@@ -1391,8 +1391,8 @@ mod tool_tests {
         assert_eq!(tool_buy("Low Cutter", Job::Woodcutter, &low).unwrap().obj, key("iron_axe"));
         // holding it (or wearing it): nothing better to buy, and the order is filled
         let has = gatherer(crate::fleet::STAT_WOODCUTTING, 60, 0, &[], &[key("steel_axe")]);
-        assert!(tool_buy("Wes Hewer", Job::Woodcutter, &has).is_none());
-        assert!(events().iter().any(|l| l.contains("Wes Hewer: SUPPLY order filled: Steel axe (tool)")));
+        assert!(tool_buy("Axe Orderer", Job::Woodcutter, &has).is_none());
+        assert!(events().iter().any(|l| l.contains("Axe Orderer: SUPPLY order filled: Steel axe (tool)")));
     }
     #[test]
     fn a_digger_orders_the_best_pickaxe_nurmof_stocks() {
