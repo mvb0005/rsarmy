@@ -35,6 +35,9 @@ const SIGHT: i32 = 14;
 const VIEW: i32 = 14;
 /// how close to a spot's tile to walk (the tiles are in the water)
 const SPOT_ARRIVE: i32 = 4;
+/// A spot loop fails only when it ran this long without filling the pack. 600 s was too short for the guild's slow lobster/harpoon
+/// catches: pack never full at 600 s, so every honest loop ended as "FAIL op1 npc 312: timed out" (22 bots, 2026-11-25).
+const SPOT_TIMEOUT: u64 = 1800;
 /// at most this many nearest locs go to the claims table (a tier catalog holds thousands)
 const NEAREST: usize = 200;
 
@@ -106,7 +109,7 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             st.started = Some((*ntype, w.frames, w.free_slots()));
             // ends with a full pack, or as soon as the spot leaves our view (it teleported: walk after it, don't wait out
             // the timeout)
-            vec![Action::OpNpc { op: (*op).max(1), ntype: *ntype, until: Cond::Any(vec![Cond::FreeAtMost(0), Cond::NpcGone(*ntype, mx, mz, VIEW)]), timeout: 600 }]
+            vec![Action::OpNpc { op: (*op).max(1), ntype: *ntype, until: Cond::Any(vec![Cond::FreeAtMost(0), Cond::NpcGone(*ntype, mx, mz, VIEW)]), timeout: SPOT_TIMEOUT }]
         }
         Source::Locs { locs: all, per, home } => {
             if all.is_empty() { return vec![]; }
