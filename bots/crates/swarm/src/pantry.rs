@@ -135,6 +135,22 @@ pub fn decide(job: Job, ours: bool, buy: bool, obj: u16, raw: &[u16], cooked: &[
     }
 }
 
+/// The roster tag (Member.site) of the lobster courier (courier::lobster on its branch): the one bot the cooked stock goes out
+/// to, as note stacks (cooked fish never go to Cooks)
+pub const COOKED_TAKER_SITE: &str = "lobster";
+/// a cooked-stock taker: the lobster courier (courier::lobster::is_lobster_name's equivalent)
+pub fn is_cooked_taker(s: &Shared, name: &str) -> bool { s.roster.iter().any(|m| m.name == name && !m.retired && m.job == Job::Carrier && m.site.as_deref() == Some(COOKED_TAKER_SITE)) }
+/// The owner's answer to a cooked taker's ask, pure: `wtb <cooked> <n>` is served with a cooked note stack while the pantry holds
+/// one (CHEF_MIN), else `no`; anything else isn't its business (courier::lobster::pantry_reply's equivalent)
+pub fn courier_reply(buy: bool, obj: u16, cooked: &[u16], stock: u32) -> Option<Reply> {
+    (buy && cooked.contains(&obj)).then(|| if stock >= CHEF_MIN { Reply::Give } else { Reply::No })
+}
+
+/// The load for a cooked want, pure: `held` notes of cooked `k`, the ask `n`
+pub fn cooked_load(held: u32, k: u16, n: u32) -> Option<Load> {
+    (held >= CHEF_MIN).then(|| vec![(note(k), n.max(CHEF_MIN).min(held))])
+}
+
 /// What the owner does when no trade is up, pure: `loose` = it holds fish that aren't notes (a stray load), `banked` = its
 /// bank holds fish (as last seen). Either way one bank visit turns them into notes; otherwise it serves (Cooks first).
 #[derive(Debug, Clone, PartialEq)]
@@ -255,9 +271,12 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
     // the asks heard: answer and queue (Shared held; BOOK after it, never the other way)
     chatmarket::owner_listen(name, 0, &[IN, OUT], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
         let job = s.roster.iter().find(|m| m.name == h.who).map(|m| m.job)?;
-        let ours = h.who != name && crate::fleet::desk_site_of(s, h.who).is_some_and(|d| d.name == site.name);
         let st = stock(h.obj);
-        let r = decide(job, ours, h.buy, h.obj, &raw, &site.cooked, st, h.n)?;
+        // the lobster courier takes cooked note stacks out (to the Steels); everyone else trades by decide's rules
+        let r = if is_cooked_taker(s, h.who) { courier_reply(h.buy, h.obj, &site.cooked, st)? } else {
+            let ours = h.who != name && crate::fleet::desk_site_of(s, h.who).is_some_and(|d| d.name == site.name);
+            decide(job, ours, h.buy, h.obj, &raw, &site.cooked, st, h.n)?
+        };
         let ask = chatmarket::render_ask(h.buy, h.item, h.n);
         Some(match r {
             Reply::Take => { crate::desk::enqueue(s, &pin, h.who); (chatmarket::render_trade(h.who), format!("{name}: PANTRY answer {} {ask}: trade me", h.who)) }
@@ -281,8 +300,10 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
             if v.is_empty() || w.free_slots() < slots { return None; }
             Some(v.into_iter().map(|(o, _)| (o, 0)).collect())
         } else {
-            // raw notes: the asked kind first, then the others, up to the ask; never under a stack (CHEF_MIN, or all it asked)
             let (k, n) = wants.get(p).copied().unwrap_or((0, COOK_ASK));
+            // a cooked want (the lobster courier's): that cooked note stack, capped at the ask, never under CHEF_MIN
+            if site.cooked.contains(&k) { return cooked_load(w.inv.count(note(k)), k, n); }
+            // raw notes: the asked kind first, then the others, up to the ask; never under a stack (CHEF_MIN, or all it asked)
             let total: u32 = raw_held.iter().map(|(_, c)| *c).sum();
             if total < CHEF_MIN.min(n.max(1)) { return None; }
             let mut left = n.max(1);
@@ -447,6 +468,24 @@ mod tests {
         assert_eq!(decide(Job::Fisher, true, true, 377, &RAW, &COOKED, 1200, 200), None, "a Fisher doesn't buy raw fish here");
         assert_eq!(decide(Job::Cook, true, true, 995, &RAW, &COOKED, 1200, 200), None, "coins are the treasury's");
         assert_eq!((note(377), note(379), note(359), note(373)), (378, 380, 360, 374), "pack/obj.pack certs");
+    }
+
+    /// the lobster courier gets cooked note stacks (capped at its ask, never under CHEF_MIN); nobody else takes cooked fish out
+    #[test]
+    fn courier_takes_cooked_stacks() {
+        assert_eq!(courier_reply(true, 379, &COOKED, 2751), Some(Reply::Give));
+        assert_eq!(courier_reply(true, 379, &COOKED, 60), Some(Reply::No));
+        assert_eq!(courier_reply(true, 377, &COOKED, 2751), None, "raw fish aren't the courier's");
+        assert_eq!(courier_reply(false, 379, &COOKED, 2751), None);
+        assert_eq!(cooked_load(2751, 379, 500), Some(vec![(380, 500)]));
+        assert_eq!(cooked_load(150, 379, 500), Some(vec![(380, 150)]), "capped at what is held");
+        assert_eq!(cooked_load(2751, 379, 20), Some(vec![(380, CHEF_MIN)]), "never under a stack");
+        assert_eq!(cooked_load(60, 379, 500), None);
+        let mut s = Shared::default();
+        s.roster.push(crate::army::Member { name: "Lob Courier".into(), job: Job::Carrier, stage: 0, retired: false, site: Some(COOKED_TAKER_SITE.into()), anvil: None });
+        s.roster.push(crate::army::Member { name: "Plain Carrier".into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+        assert!(is_cooked_taker(&s, "Lob Courier") && !is_cooked_taker(&s, "Plain Carrier"));
+        assert_eq!(decide(Job::Cook, true, true, 379, &RAW, &COOKED, 2751, 200), None, "a Cook never gets cooked fish");
     }
 
     /// a Cook fishes while the pantry is under a stack (with nothing raw of its own) and cooks again only at two stacks
