@@ -132,7 +132,7 @@ pub fn ask(w: &World, goal: &Goal) -> Option<Lookup> {
     let svc = Service::get()?;
     let p = w.pos()?;
     let mut caps = Caps::of(w);
-    caps.fast = true;
+    caps.fast = !crate::army::mountain_fragile(w); // a fragile bot west of White Wolf Mountain keeps the danger layer (Bo Pebble died on bats and bears to Ardougne, 2026-11-25)
     Some(svc.lookup((p.2, p.0, p.1), goal, &caps, &avoid()))
 }
 
@@ -188,7 +188,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
     let Some(svc) = Service::get() else { return Status::Failed("webwalk: no map data (scripts/gen-webwalk.sh)".into()) };
     if st.tl.is_none() {
         let mut caps = Caps::of(w);
-        caps.fast = fast;
+        caps.fast = fast && !crate::army::mountain_fragile(w); // fragile west-side bots: danger layer on (Bo Pebble, 2026-11-25)
         match svc.lookup(here, goal, &caps, &avoid()) {
             Lookup::Pending => {
                 let t = *st.asked.get_or_insert_with(Instant::now);
