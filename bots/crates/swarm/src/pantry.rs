@@ -1,18 +1,21 @@
 //! The pantry at the Fishing Guild (user, 2026-11-25: "Should we have a desk for banking the food and doling it out to the
-//! chefs?" … "Can we make it use chat as well"). One system: the chat market (chatmarket.rs) in front of two desk.rs desks.
-//! - **Owner**: the guild Cook first by name among those online (stateless, like the Rimmington food desk's owner). It stands
-//!   on the bank tile south of the guild booth and never cooks or fishes: it takes Fishers' loads in, banks them, and hands
-//!   loads out to the Cooks, straight from its pack when it holds raw fish (no bank round trip), else withdrawn first.
-//! - **Fishers**: a full pack walks to the booth and says `wts raw lobster <n>` (or tuna/swordfish: the kind it holds most);
-//!   the owner says `<name> trade me` and queues it on `pantry_in` (ToOwner, every raw kind it holds). Fishers never wait for
-//!   a Cook, and never drop or bank their own catch.
-//! - **Cooks**: one back from the range says `wts lobster <n>` and hands the cooked fish in (the fleet's food stock, in the owner's
-//!   bank; scope addition 2026-11-25: one place for a courier to fetch from, `cooked_stock`). One with an empty pack says `wtb raw lobster 27` (the kind the pantry
-//!   holds most); the owner says `<name> trade me` and queues it on `pantry_out` (ToPartner), or `<name> no raw lobster`
-//!   when it holds none: the Cook waits NO_WAIT and asks again. A Cook's own bank is drawn first (a former owner's stock).
+//! chefs?" … "Can we make it use chat as well" … "make it only deal in notes which are then unnoted by the chefs" … "the
+//! fisher banks the fish and only trades them over when there are enough"). One system: the chat market (chatmarket.rs) in
+//! front of two desk.rs desks, and every trade in or out is one banknote stack.
+//! - **Owner**: the first guild Cook by name, pinned (PIN_FILE). It stands on the bank tile south of the guild booth and never
+//!   cooks or fishes. It holds the whole stock as notes in its pack (one slot per kind), so it serves any size without a bank
+//!   trip. A bank visit only turns loose fish or its banked stock into notes.
+//! - **Fishers**: a full pack is banked by the Fisher itself at the guild booth (with its junk: everything but the tools, coins,
+//!   food and the poison cure). Once its bank holds FISHER_HANDIN of a raw kind, that visit withdraws the kind as notes, and the
+//!   Fisher says `wts raw lobster <n>` at the booth; the owner says `<name> trade me` and takes the stack (`pantry_in`, ToOwner).
+//! - **Cooks**: one with nothing to cook and an empty bank says `wtb raw lobster COOK_ASK`; the owner says `<name> trade me` and
+//!   gives a note stack (`pantry_out`, ToPartner, at least CHEF_MIN), or `<name> no raw lobster` (the Cook waits NO_WAIT).
+//!   The Cook deposits the notes and withdraws a pack of raw fish per bank visit; its cooked fish go into its own bank, and at
+//!   COOK_HANDIN they come out as notes and go to the owner (`wts lobster <n>`): the fleet's cooked stock in one place
+//!   (`cooked_stock`, status `fleet.pantry.cooked`) for a courier leg.
 //! - **Fallback**: no answer in chatmarket::ASK_WAIT and the asker joins the desk's queue itself (desk::partner_tick).
-//! - **Logs**: `CHAT ask` / `PANTRY answer` per request and reply, `PANTRY banked` / `withdrew` per bank visit, RATE lines from
-//!   desk.rs per trade, and a `PANTRY <owner> stock …` line every STATUS_EVERY (a rising stock means more Cooks are needed).
+//! - **Logs**: `CHAT ask` / `PANTRY answer` per request and reply, RATE lines from desk.rs per trade (items = the stack),
+//!   `PANTRY notes` per owner bank visit, and a `PANTRY <owner> stock …` line every STATUS_EVERY.
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -31,12 +34,21 @@ pub const OUT: &str = "pantry_out";
 pub const NO_WAIT: Duration = Duration::from_secs(60);
 /// the PANTRY status line
 pub const STATUS_EVERY: Duration = Duration::from_secs(300);
-/// a change of the raw stock bigger than one load between two status lines is a trend
-const LOAD: i64 = 27;
-/// a window up within this long: no bank op, no pick (the gap between the trade screens)
-/// (desk.rs's own pick guard: 1.5 s; 2.5 s cost the owner a second per load at ~8 loads a minute)
+/// a Fisher trades a raw kind over once its bank holds this many (a note stack: ~9 packs)
+pub const FISHER_HANDIN: u32 = 200;
+/// a Cook asks for this many raw notes, and the owner gives no stack under CHEF_MIN (the user: "only trade over raw fish when we
+/// get enough"; a Cook asks the pantry only for a full stack)
+pub const COOK_ASK: u32 = 200;
+pub const CHEF_MIN: u32 = 100;
+/// a Cook hands its banked cooked fish in as notes at this many
+pub const COOK_HANDIN: u32 = 200;
+/// a change of the raw stock bigger than this between two status lines is a trend
+const TREND: i64 = 100;
+/// a window up within this long: no bank op, no pick (desk.rs's own pick guard)
 const WINDOW_GAP: Duration = Duration::from_millis(1500);
 
+/// a fish's banknote (pack/obj.pack: raw_lobster 377 → cert_raw_lobster 378, lobster 379 → cert_lobster 380; tuna and swordfish alike)
+pub fn note(o: u16) -> u16 { o + 1 }
 /// the site runs a pantry: a fishing site whose Cooks bank, with its own raw fish (the guild; Rimmington has no bank)
 pub fn is_pantry(site: &Site) -> bool { site.banks_fish() && !site.raw.is_empty() }
 /// the guild booth [loc, x, z]
@@ -45,214 +57,238 @@ pub fn booth(site: &Site) -> (u16, i32, i32) { let b = site.bank.unwrap_or_defau
 pub fn stand(site: &Site) -> (i32, i32) { let b = booth(site); (b.1, b.2 - 2) }
 pub fn in_desk(site: &Site) -> DeskSpec { DeskSpec { name: IN, flow: Flow::ToOwner, at: stand(site), level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::IfHolding } }
 pub fn out_desk(site: &Site) -> DeskSpec { DeskSpec { name: OUT, flow: Flow::ToPartner, at: stand(site), level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::Always } }
+fn raw_notes(site: &Site) -> Vec<u16> { site.raw_ids().iter().map(|o| note(*o)).collect() }
+fn cooked_notes(site: &Site) -> Vec<u16> { site.cooked.iter().map(|o| note(*o)).collect() }
+fn held(w: &World, ids: &[u16]) -> Vec<(u16, u32)> { ids.iter().map(|o| (*o, w.inv.count(*o))).filter(|(_, c)| *c > 0).collect() }
+fn banked(w: &World, o: u16) -> u32 { if w.bank_seen { w.bank.count(o) } else { 0 } }
 
-/// the owner: the first online Cook of this desk by name (a hot reload picks the same one; an owner that goes offline hands
-/// over, and its banked stock is cooked by it as a Cook later: Cooks draw their own bank first)
-pub fn owner(s: &Shared, site: &Site) -> Option<String> {
-    s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)
-        && crate::fleet::desk_site_of(s, &m.name).is_some_and(|d| d.name == site.name)).map(|m| m.name.clone()).min()
+// the pinned owner (loaded from PIN_FILE once; None inside = not loaded yet). Tests keep their own per thread.
+#[cfg(not(test))]
+static PINNED: LazyLock<Mutex<Option<Option<String>>>> = LazyLock::new(Default::default);
+#[cfg(test)]
+thread_local! { static PINNED_T: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) }; }
+fn with_pin<R>(f: impl FnOnce(&mut Option<Option<String>>) -> R) -> R {
+    #[cfg(not(test))] { f(&mut PINNED.lock().unwrap()) }
+    #[cfg(test)] { PINNED_T.with(|p| f(&mut p.borrow_mut())) }
 }
+/// the owner survives restarts and hot reloads: its pack and bank are the stock
+const PIN_FILE: &str = ".tui/pantry-owner";
+
+/// The owner, pinned: once picked (the first guild Cook by name) it stays the owner while it is a guild Cook, online or not,
+/// and the pick is saved to PIN_FILE. (User, 2026-11-25: "Ned Smith was the pantry but for some reason decided to cook". The
+/// owner was "the first online guild Cook", and after each hot reload Live reads offline until a bot's first think ends, so
+/// his first plan saw another owner and cooked the raw load he held. A Cook drafted with an earlier name would have taken it.)
+pub fn owner(s: &Shared, site: &Site) -> Option<String> {
+    let ours = |n: &str| s.roster.iter().any(|m| m.name == n && m.job == Job::Cook && !m.retired) && crate::fleet::desk_site_of(s, n).is_some_and(|d| d.name == site.name);
+    with_pin(|p| {
+        if p.is_none() { *p = Some(if cfg!(test) { None } else { std::fs::read_to_string(PIN_FILE).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) }); }
+        if let Some(Some(n)) = p.as_ref() { if ours(n) { return Some(n.clone()); } }
+        let pick = s.roster.iter().filter(|m| ours(&m.name)).map(|m| m.name.clone()).min();
+        if !cfg!(test) { if let Some(n) = &pick { let _ = std::fs::write(PIN_FILE, n); } }
+        *p = Some(pick.clone());
+        pick
+    })
+}
+#[cfg(test)]
+fn unpin() { with_pin(|p| *p = None); }
 
 #[derive(Default)]
 struct Book {
     owner: Option<String>,
-    /// the owner's raw fish by obj: in its bank (as last seen) and in its pack
-    bank: HashMap<u16, u32>,
+    /// the owner's fish by fish obj (raw and cooked): in its pack (notes counted as their fish) and in its bank (as last seen)
     pack: HashMap<u16, u32>,
-    /// the last think's (pack, bank) totals outside a trade: a deposit or a withdrawal is booked from their change
-    last: Option<(u32, u32)>,
+    bank: HashMap<u16, u32>,
     /// Cook → (raw obj, n) it asked for
     wants: HashMap<String, (u16, u32)>,
-    /// the last status line: (when, raw stock, cooked banked, in done, in moved, out done, out moved)
-    line: Option<(Instant, u32, u32, u64, u64, u64, u64)>,
+    /// owner bank visits (notes made)
+    visits: u64,
+    /// the last status line: (when, raw stock, cooked stock, in done, in moved, out done, out moved, visits)
+    line: Option<(Instant, u32, u32, u64, u64, u64, u64, u64)>,
 }
 static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
+fn stock_of(b: &Book, o: u16) -> u32 { b.pack.get(&o).copied().unwrap_or(0) + b.bank.get(&o).copied().unwrap_or(0) }
 
-/// the raw kind a Cook asks for: the one the pantry holds most of (bank + pack), else the site's first (lobster)
+/// the raw kind a Cook asks for: the one the pantry holds most of, else the site's first (lobster)
 pub fn ask_kind(site: &Site) -> u16 {
     let b = BOOK.lock().unwrap();
     let raw = site.raw_ids();
-    raw.iter().copied().max_by_key(|o| (b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0), std::cmp::Reverse(raw.iter().position(|x| x == o))))
-        .filter(|o| b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0) > 0).unwrap_or(raw[0])
+    raw.iter().copied().max_by_key(|o| (stock_of(&b, *o), std::cmp::Reverse(raw.iter().position(|x| x == o)))).filter(|o| stock_of(&b, *o) > 0).unwrap_or(raw[0])
 }
-/// The pantry's cooked fish (the Cooks' output, handed in): obj → the owner's bank (as last seen) + pack. The food stock a
-/// courier leg can fetch from (status: `fleet.pantry.cooked`).
+/// The pantry's cooked fish (the Cooks' output, handed in as notes): fish obj → the owner's pack (notes) + bank. The food stock
+/// a courier leg can fetch from, as one note stack per kind (status: `fleet.pantry.cooked`).
 pub fn cooked_stock(site: &Site) -> HashMap<u16, u32> {
     let b = BOOK.lock().unwrap();
-    site.cooked.iter().map(|o| (*o, b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0))).collect()
+    site.cooked.iter().map(|o| (*o, stock_of(&b, *o))).collect()
 }
 
-/// The owner's answer to a heard ask, pure: a Fisher's `wts <raw>` is always taken (the owner banks to make room); a Cook's
-/// `wtb <raw>` is served when the pantry holds any of it (pack + bank), else `no`. None: not the pantry's business.
+/// The owner's answer to a heard ask, pure: a Fisher's `wts <raw>` and a Cook's `wts <cooked>` (note stacks) are always taken; a
+/// Cook's `wtb <raw>` is served when the pantry holds a stack (CHEF_MIN, or all it asked), else `no`. None: not the pantry's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Reply { Take, Give, No }
-pub fn decide(job: Job, ours: bool, buy: bool, obj: u16, raw: &[u16], cooked: &[u16], stock: u32) -> Option<Reply> {
+pub fn decide(job: Job, ours: bool, buy: bool, obj: u16, raw: &[u16], cooked: &[u16], stock: u32, n: u32) -> Option<Reply> {
     if !ours { return None; }
     match (job, buy) {
         (Job::Fisher, false) if raw.contains(&obj) => Some(Reply::Take),
         (Job::Cook, false) if cooked.contains(&obj) => Some(Reply::Take),
-        (Job::Cook, true) if raw.contains(&obj) => Some(if stock > 0 { Reply::Give } else { Reply::No }),
+        (Job::Cook, true) if raw.contains(&obj) => Some(if stock >= CHEF_MIN.min(n.max(1)) { Reply::Give } else { Reply::No }),
         _ => None,
     }
 }
 
-/// What the owner does this think when no trade is up, pure: `cook` = the first Cook waiting (its want: obj, n), `fisher` = the
-/// first Fisher waiting (its raw count), `pack`/`bank` = the owner's raw fish by obj, `free` = its free slots.
+/// What the owner does when no trade is up, pure: `loose` = it holds fish that aren't notes (a stray load), `banked` = its
+/// bank holds fish (as last seen). Either way one bank visit turns them into notes; otherwise it serves (Cooks first).
 #[derive(Debug, Clone, PartialEq)]
-pub enum Step { /** look at the bank once (the stock) */ Look, /** deposit these */ Deposit(Vec<u16>), /** withdraw n of obj */ Withdraw(u16, u32), /** pick from the desks, in this order */ Serve(&'static str, &'static str), Idle }
-pub fn owner_step(bank_seen: bool, cook: Option<(u16, u32)>, fisher: Option<u32>, pack: &[(u16, u32)], bank: &[(u16, u32)], other: &[u16], free: u32) -> Step {
-    if !bank_seen { return Step::Look; }
-    let raw_held: Vec<u16> = pack.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect();
-    let held: Vec<u16> = raw_held.iter().chain(other).copied().collect();
-    // a Cook waiting and raw fish in the pack: straight over (a Fisher's load cross-docked, no bank round trip)
-    if cook.is_some() && !raw_held.is_empty() { return Step::Serve(OUT, IN); }
-    if let Some(n) = fisher { return if free < n { Step::Deposit(held) } else { Step::Serve(IN, OUT) }; }
-    if let Some((want, n)) = cook {
-        // the asked kind while it fills the load, else the kind banked most (any raw fish serves a Cook: live, a Cook asking
-        // lobster got the 4 banked while 24 tuna sat beside them)
-        let have = |o: u16| bank.iter().find(|(x, _)| *x == o).map_or(0, |(_, c)| *c);
-        let obj = if have(want) >= n.max(1) { Some(want) } else { bank.iter().filter(|(_, c)| *c > 0).max_by_key(|(_, c)| *c).map(|(o, _)| *o) };
-        // (the cooked fish handed in go into the bank in the same visit: room for the whole load; live, a Cook got 4 of its 28)
-        return match obj { Some(o) => Step::Withdraw(o, n.max(1)), None => Step::Idle };
-    }
-    if !held.is_empty() { return Step::Deposit(held); }
-    Step::Idle
+pub enum Step { /** look at the bank once (the stock) */ Look, /** deposit everything, withdraw every kind as notes */ Notes, /** pick from the desks, Cooks first */ Serve }
+pub fn owner_step(bank_seen: bool, loose: bool, banked: bool) -> Step {
+    if !bank_seen { Step::Look } else if loose || banked { Step::Notes } else { Step::Serve }
 }
 
-/// The PANTRY status line, pure. `stock` by name, `prev` = the raw total at the last line. A raw stock rising by more than a
-/// load says the Cooks can't keep up.
+/// A guild Fisher's bank visit, pure (None: no visit): when its pack is full (or a raw kind's notes are due), deposit the raw
+/// catch and the junk, and withdraw as notes every raw kind its bank then holds FISHER_HANDIN of. A Fisher with a few fish and
+/// free slots keeps fishing.
+pub fn fisher_visit(raw: &[u16], pack_raw: &[(u16, u32)], free: u32, junk: &[u16], bank: &dyn Fn(u16) -> u32) -> Option<Vec<BankOp>> {
+    let have = |o: u16| pack_raw.iter().find(|(x, _)| *x == o).map_or(0, |(_, c)| *c);
+    if free > 0 || (pack_raw.is_empty() && junk.is_empty()) { return None; }
+    let mut ops: Vec<BankOp> = pack_raw.iter().map(|(o, _)| BankOp::DepositAll(*o)).chain(junk.iter().map(|o| BankOp::DepositAll(*o))).collect();
+    for o in raw { if bank(*o) + have(*o) >= FISHER_HANDIN { ops.push(BankOp::Withdraw { obj: *o, got: note(*o), noted: true, min: 1 }); } }
+    Some(ops)
+}
+
+/// A pantry Cook's bank visit at the booth, pure (None: no visit). It holds raw notes (a stack from the owner), loose cooked
+/// fish, or nothing to cook with raw fish banked: deposit the notes and the cooked fish, withdraw a pack of raw fish (the kind
+/// banked most, the notes just deposited counted in), and the cooked fish as notes once COOK_HANDIN are banked.
+pub fn cook_visit(site: &Site, notes: &[(u16, u32)], cooked: &[(u16, u32)], raw_held: bool, cooked_notes_held: bool, bank: &dyn Fn(u16) -> u32) -> Option<Vec<BankOp>> {
+    if raw_held { return None; }
+    let raw_banked = |o: u16| bank(o) + notes.iter().find(|(x, _)| *x == note(o)).map_or(0, |(_, c)| *c);
+    let any_raw = site.raw_ids().iter().any(|o| raw_banked(*o) > 0);
+    if notes.is_empty() && cooked.is_empty() && !any_raw { return None; }
+    let mut ops: Vec<BankOp> = notes.iter().chain(cooked).map(|(o, _)| BankOp::DepositAll(*o)).collect();
+    if let Some(k) = site.raw_ids().iter().copied().filter(|o| raw_banked(*o) > 0).max_by_key(|o| raw_banked(*o)) {
+        ops.push(BankOp::Withdraw { obj: k, got: k, noted: false, min: 0 });
+    }
+    if !cooked_notes_held {
+        for o in &site.cooked {
+            if bank(*o) + cooked.iter().find(|(x, _)| x == o).map_or(0, |(_, c)| *c) >= COOK_HANDIN { ops.push(BankOp::Withdraw { obj: *o, got: note(*o), noted: true, min: 1 }); }
+        }
+    }
+    Some(ops)
+}
+
+/// The PANTRY status line, pure. `stock` by name, `prev` = the raw total at the last line.
 #[allow(clippy::too_many_arguments)]
-pub fn status_line(owner: &str, stock: &[(&str, u32)], prev: Option<u32>, fishers: usize, cooks_waiting: usize, cooks: usize,
-                   in_: (u64, u64), out_: (u64, u64), cooked: u32, cooked_prev: Option<u32>, mins: u64) -> String {
+pub fn status_line(owner: &str, stock: &[(&str, u32)], prev: Option<u32>, givers: usize, cooks_waiting: usize, cooks: usize,
+                   in_: (u64, u64), out_: (u64, u64), cooked: u32, cooked_prev: Option<u32>, visits: u64, mins: u64) -> String {
     let total: u32 = stock.iter().map(|(_, n)| *n).sum();
     let d = prev.map(|p| total as i64 - p as i64);
-    // (givers queueing at the booth: the owner, one trade and one bank visit per load, is the limit)
-    let busy = if fishers >= 5 { format!("; the owner is the limit ({fishers} givers waiting)") } else { String::new() };
+    let busy = if givers >= 5 { format!("; the owner is the limit ({givers} givers waiting)") } else { String::new() };
     let verdict = match d {
         // (Cooks waiting while it rises: the owner, not the Cooks, is the limit)
-        Some(d) if d > LOAD && cooks_waiting > 0 => "rising while Cooks wait: the owner is the limit",
-        Some(d) if d > LOAD => "rising: the Cooks can't keep up, need more Cooks",
-        Some(d) if d < -LOAD => "falling: the Cooks draw it down",
-        _ if total == 0 && cooks_waiting > 0 => "empty: the Cooks wait on the Fishers",
+        Some(d) if d > TREND && cooks_waiting > 0 => "rising while Cooks wait: the owner is the limit",
+        Some(d) if d > TREND => "rising: the Cooks can't keep up, need more Cooks",
+        Some(d) if d < -TREND => "falling: the Cooks draw it down",
+        _ if total < CHEF_MIN && cooks_waiting > 0 => "empty: the Cooks wait on the Fishers",
         Some(_) => "steady",
         None => "first look",
     };
     let kinds: Vec<String> = stock.iter().map(|(k, n)| format!("{k} {n}")).collect();
-    format!("PANTRY {owner} stock {total} raw ({}; {} in {mins} min) · waiting {fishers} givers, {cooks_waiting} Cooks · in {} loads {} fish, out {} loads {} fish · {cooks} Cooks, cooked stock {cooked} ({}) · {verdict}",
-        kinds.join(", "), d.map_or("?".into(), |d| format!("{d:+}")), in_.0, in_.1, out_.0, out_.1, cooked_prev.map_or("?".into(), |p| format!("{:+}", cooked as i64 - p as i64))) + &busy
+    let avg = |(n, f): (u64, u64)| if n > 0 { f / n } else { 0 };
+    format!("PANTRY {owner} stock {total} raw ({}; {} in {mins} min) · waiting {givers} givers, {cooks_waiting} Cooks · in {} stacks {} fish (avg {}), out {} stacks {} fish (avg {}) · {visits} bank visits · {cooks} Cooks, cooked stock {cooked} ({}) · {verdict}",
+        kinds.join(", "), d.map_or("?".into(), |d| format!("{d:+}")), in_.0, in_.1, avg(in_), out_.0, out_.1, avg(out_),
+        cooked_prev.map_or("?".into(), |p| format!("{:+}", cooked as i64 - p as i64))) + &busy
 }
 
 fn waiting(s: &Shared, spec: &DeskSpec, near: (i32, i32)) -> Vec<String> {
     s.desks.get(spec.name).map(|d| d.queue.iter().filter(|n| s.live.get(*n).and_then(|l| l.pos).is_some_and(|(x, z, lv)| lv == 0 && (x - near.0).abs().max((z - near.1).abs()) <= spec.radius)).cloned().collect()).unwrap_or_default()
 }
-fn raw_of(s: &Shared, name: &str, raw: &[u16]) -> Vec<(u16, u32)> {
+fn live_held(s: &Shared, name: &str, ids: &[u16]) -> Vec<(u16, u32)> {
     let mut v: Vec<(u16, u32)> = vec![];
-    for (o, c) in s.live.get(name).map(|l| l.inv.clone()).unwrap_or_default() { if raw.contains(&o) { match v.iter_mut().find(|(x, _)| *x == o) { Some(e) => e.1 += c, None => v.push((o, c)) } } }
+    for (o, c) in s.live.get(name).map(|l| l.inv.clone()).unwrap_or_default() { if ids.contains(&o) { match v.iter_mut().find(|(x, _)| *x == o) { Some(e) => e.1 += c, None => v.push((o, c)) } } }
     v
 }
 
-/// One think of the owner at its booth (fleet::think, at_desk): chat, bank, the two desks.
+/// One think of the owner at its booth (fleet::think, at_desk): chat, the notes bank visit, the two desks.
 #[allow(clippy::too_many_arguments)]
 pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
     let (pin, pout) = (in_desk(site), out_desk(site));
     let raw: Vec<u16> = site.raw_ids().to_vec();
-    // every kind the pantry takes in: the raw catch and the Cooks' cooked fish
-    let all: Vec<u16> = raw.iter().chain(&site.cooked).copied().collect();
-    let pack_all: Vec<(u16, u32)> = all.iter().map(|o| (*o, w.inv.count(*o))).collect();
-    let bank_all: Vec<(u16, u32)> = all.iter().map(|o| (*o, if w.bank_seen { w.bank.count(*o) } else { 0 })).collect();
-    let pack: Vec<(u16, u32)> = pack_all.iter().filter(|(o, _)| raw.contains(o)).copied().collect();
-    let bank: Vec<(u16, u32)> = bank_all.iter().filter(|(o, _)| raw.contains(o)).copied().collect();
-    let other: Vec<u16> = pack_all.iter().filter(|(o, n)| *n > 0 && !raw.contains(o)).map(|(o, _)| *o).collect();
+    let fish: Vec<u16> = raw.iter().chain(&site.cooked).copied().collect();
+    let notes_in: Vec<u16> = raw_notes(site).into_iter().chain(cooked_notes(site)).collect();
     let window = in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < WINDOW_GAP);
     let mut events: Vec<String> = vec![];
     {
         let mut b = BOOK.lock().unwrap();
         b.owner = Some(name.to_string());
-        b.pack = pack_all.iter().copied().collect();
-        if w.bank_seen { b.bank = bank_all.iter().copied().collect(); }
-        // a bank visit: the pack's fish went into the bank, or came out of it
-        let now = (pack_all.iter().map(|(_, n)| n).sum::<u32>(), bank_all.iter().map(|(_, n)| n).sum::<u32>());
-        if !window && w.bank_seen {
-            if let Some((p0, b0)) = b.last {
-                if now.0 < p0 && now.1 > b0 { events.push(format!("{name}: PANTRY banked {} fish (stock {b0} → {})", p0 - now.0, now.1)); }
-                if now.0 > p0 && now.1 < b0 { events.push(format!("{name}: PANTRY withdrew {} raw for a Cook (stock {b0} → {})", now.0 - p0, now.1)); }
-            }
-            b.last = Some(now);
+        if !window {
+            b.pack = fish.iter().map(|o| (*o, w.inv.count(*o) + w.inv.count(note(*o)))).collect();
+            if w.bank_seen { b.bank = fish.iter().map(|o| (*o, w.bank.count(*o))).collect(); }
         }
     }
-    let stock = |o: u16| pack_all.iter().chain(&bank_all).filter(|(x, _)| *x == o).map(|(_, n)| *n).sum::<u32>();
+    let stock = |o: u16| { let b = BOOK.lock().unwrap(); stock_of(&b, o) };
     // the asks heard: answer and queue (Shared held; BOOK after it, never the other way)
     chatmarket::owner_listen(name, 0, &[IN, OUT], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
         let job = s.roster.iter().find(|m| m.name == h.who).map(|m| m.job)?;
         let ours = h.who != name && crate::fleet::desk_site_of(s, h.who).is_some_and(|d| d.name == site.name);
-        let r = decide(job, ours, h.buy, h.obj, &raw, &site.cooked, stock(h.obj))?;
+        let st = stock(h.obj);
+        let r = decide(job, ours, h.buy, h.obj, &raw, &site.cooked, st, h.n)?;
         let ask = chatmarket::render_ask(h.buy, h.item, h.n);
         Some(match r {
             Reply::Take => { crate::desk::enqueue(s, &pin, h.who); (chatmarket::render_trade(h.who), format!("{name}: PANTRY answer {} {ask}: trade me", h.who)) }
             Reply::Give => {
                 crate::desk::enqueue(s, &pout, h.who);
                 BOOK.lock().unwrap().wants.insert(h.who.to_string(), (h.obj, h.n));
-                (chatmarket::render_trade(h.who), format!("{name}: PANTRY answer {} {ask}: trade me (stock {})", h.who, stock(h.obj)))
+                (chatmarket::render_trade(h.who), format!("{name}: PANTRY answer {} {ask}: trade me (stock {st})", h.who))
             }
-            Reply::No => (chatmarket::render_no(h.who, h.item), format!("{name}: PANTRY answer {} {ask}: no {} (stock 0)", h.who, h.item)),
+            Reply::No => (chatmarket::render_no(h.who, h.item), format!("{name}: PANTRY answer {} {ask}: no {} (stock {st}, a stack is {CHEF_MIN})", h.who, h.item)),
         })
     });
-    // the status line
     status_tick(name, site, sh, &mut events);
     if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events.drain(..) { s.event(e); } }
     let wants: HashMap<String, (u16, u32)> = BOOK.lock().unwrap().wants.clone();
-    let free = w.free_slots() as u32;
+    let raw_held: Vec<(u16, u32)> = raw.iter().map(|o| (note(*o), w.inv.count(note(*o)))).filter(|(_, c)| *c > 0).collect();
     let load_for = |s: &Shared, sp: &DeskSpec, p: &str| -> Option<Load> {
         if sp.name == IN {
-            // every raw kind the Fisher holds, all of each (a ToOwner count of 0 needs each listed obj to arrive); only with room
-            // (a Fisher's raw catch or a Cook's cooked fish)
-            let v = raw_of(s, p, &all);
-            let n: u32 = v.iter().map(|(_, c)| *c).sum();
-            if v.is_empty() || free < n { return None; }
+            // the giver's note stacks (a Fisher's raw, a Cook's cooked), all of each: a stack takes at most one slot each
+            let v = live_held(s, p, &notes_in);
+            let slots = v.iter().filter(|(o, _)| w.inv.count(*o) == 0).count() as usize;
+            if v.is_empty() || w.free_slots() < slots { return None; }
             Some(v.into_iter().map(|(o, _)| (o, 0)).collect())
         } else {
-            // the asked kind first, then every other raw kind held, up to the Cook's room and its ask (any raw fish serves a Cook;
-            // one kind a trade gave loads of 9-12 from a mixed pack, each a 30-tile round trip for the Cook)
-            let (k, n) = wants.get(p).copied().unwrap_or((0, 28));
-            let room = 28u32.saturating_sub(s.live.get(p).map_or(28, |l| l.inv.len() as u32));
-            let mut left = n.min(room);
-            let mut kinds: Vec<(u16, u32)> = pack.iter().filter(|(_, c)| *c > 0).copied().collect();
-            kinds.sort_by_key(|(o, c)| (*o != k, std::cmp::Reverse(*c)));
+            // raw notes: the asked kind first, then the others, up to the ask; never under a stack (CHEF_MIN, or all it asked)
+            let (k, n) = wants.get(p).copied().unwrap_or((0, COOK_ASK));
+            let total: u32 = raw_held.iter().map(|(_, c)| *c).sum();
+            if total < CHEF_MIN.min(n.max(1)) { return None; }
+            let mut left = n.max(1);
+            let mut kinds = raw_held.clone();
+            kinds.sort_by_key(|(o, c)| (*o != note(k), std::cmp::Reverse(*c)));
             let mut v: Load = vec![];
             for (o, c) in kinds { if left == 0 { break; } let g = c.min(left); v.push((o, g)); left -= g; }
-            (!v.is_empty()).then_some(v)
+            Some(v)
         }
     };
     let busy_desk = { let s = sh.lock().unwrap(); [IN, OUT].iter().any(|d| s.desks.get(d).is_some_and(|d| d.current.is_some())) };
     if window || busy_desk {
-        if !exec.busy() { crate::desk::owner_tick(name, &[&pin, &pout], w, out, sh, ctl, &load_for); }
+        if !exec.busy() { crate::desk::owner_tick(name, &[&pout, &pin], w, out, sh, ctl, &load_for); }
         return;
     }
     if exec.busy() { return; }
-    let (cook, fisher) = {
-        let s = sh.lock().unwrap();
-        let at = stand(site);
-        let cook = waiting(&s, &pout, at).first().map(|c| wants.get(c).copied().unwrap_or_else(|| (raw[0], 28u32.saturating_sub(s.live.get(c).map_or(28, |l| l.inv.len() as u32)))));
-        let fisher = waiting(&s, &pin, at).first().map(|f| raw_of(&s, f, &all).iter().map(|(_, c)| *c).sum::<u32>());
-        (cook, fisher)
-    };
-    match owner_step(w.bank_seen, cook, fisher, &pack, &bank, &other, free) {
+    let loose = fish.iter().any(|o| w.has(*o));
+    let banked = w.bank_seen && fish.iter().any(|o| w.bank.count(*o) > 0);
+    match owner_step(w.bank_seen, loose, banked) {
         Step::Look => exec.set(vec![Action::BankOps { booth: booth(site), ops: vec![], timeout: 30 }]),
-        // (everything it carries, coins too: a Cook's 28 cooked fish need all 28 slots, and a deposit of only the fish it didn't
-        // hold looped on an empty bank visit, live 2026-11-25)
-        Step::Deposit(objs) => {
-            let mut all: Vec<u16> = objs.into_iter().chain(w.inv.slots.iter().flatten().map(|(o, _)| *o)).collect();
-            all.sort(); all.dedup();
-            exec.set(vec![Action::BankOps { booth: booth(site), ops: all.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }])
+        Step::Notes => {
+            // everything it carries goes in (a held note stack must go in too: withdraw-as-notes stops at once while one is
+            // held), then every kind comes out as one note stack
+            let mut dep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).collect();
+            dep.sort(); dep.dedup();
+            let ops: Vec<BankOp> = dep.into_iter().map(BankOp::DepositAll).chain(fish.iter().map(|o| BankOp::Withdraw { obj: *o, got: note(*o), noted: true, min: 1 })).collect();
+            let n = { let mut b = BOOK.lock().unwrap(); b.visits += 1; b.visits };
+            sh.lock().unwrap().event(format!("{name}: PANTRY notes: bank visit {n} ({} loose fish, {} banked)", fish.iter().map(|o| w.inv.count(*o)).sum::<u32>(), fish.iter().map(|o| banked_of(w, *o)).sum::<u32>()));
+            exec.set(vec![Action::BankOps { booth: booth(site), ops, timeout: 60 }]);
         }
-        Step::Withdraw(obj, n) => exec.set(vec![Action::BankOps { booth: booth(site), ops: other.iter().map(|o| BankOp::DepositAll(*o)).chain([BankOp::WithdrawN { obj, n }]).collect(), timeout: 45 }]),
-        Step::Serve(a, _) => {
-            let order: [&DeskSpec; 2] = if a == OUT { [&pout, &pin] } else { [&pin, &pout] };
-            crate::desk::owner_tick(name, &order, w, out, sh, ctl, &load_for);
-        }
-        Step::Idle => {}
+        Step::Serve => { crate::desk::owner_tick(name, &[&pout, &pin], w, out, sh, ctl, &load_for); }
     }
 }
+fn banked_of(w: &World, o: u16) -> u32 { banked(w, o) }
 
 fn status_tick(name: &str, site: &Site, sh: &Arc<Mutex<Shared>>, events: &mut Vec<String>) {
     let due = BOOK.lock().unwrap().line.is_none_or(|l| l.0.elapsed() >= STATUS_EVERY);
@@ -265,30 +301,31 @@ fn status_tick(name: &str, site: &Site, sh: &Arc<Mutex<Shared>>, events: &mut Ve
          s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && m.site.as_deref() == Some(site.name.as_str())).count().saturating_sub(1), d(IN), d(OUT))
     };
     let mut b = BOOK.lock().unwrap();
-    let names: Vec<(&str, u32)> = site.raw_ids().iter().map(|o| (chatmarket::item_name(*o).unwrap_or("raw"), b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0))).collect();
+    let names: Vec<(&str, u32)> = site.raw_ids().iter().map(|o| (chatmarket::item_name(*o).unwrap_or("raw"), stock_of(&b, *o))).collect();
     let total: u32 = names.iter().map(|(_, n)| *n).sum();
-    let cooked: u32 = site.cooked.iter().map(|o| b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0)).sum();
+    let cooked: u32 = site.cooked.iter().map(|o| stock_of(&b, *o)).sum();
     let prev = b.line;
     let mins = prev.map_or(0, |p| p.0.elapsed().as_secs() / 60);
     let line = status_line(name, &names, prev.map(|p| p.1), fq, cq, cooks,
         (din.0.saturating_sub(prev.map_or(0, |p| p.3)), din.1.saturating_sub(prev.map_or(0, |p| p.4))),
-        (dout.0.saturating_sub(prev.map_or(0, |p| p.5)), dout.1.saturating_sub(prev.map_or(0, |p| p.6))), cooked, prev.map(|p| p.2), mins);
-    b.line = Some((Instant::now(), total, cooked, din.0, din.1, dout.0, dout.1));
+        (dout.0.saturating_sub(prev.map_or(0, |p| p.5)), dout.1.saturating_sub(prev.map_or(0, |p| p.6))), cooked, prev.map(|p| p.2),
+        b.visits.saturating_sub(prev.map_or(0, |p| p.7)), mins);
+    b.line = Some((Instant::now(), total, cooked, din.0, din.1, dout.0, dout.1, b.visits));
     events.push(line);
 }
 
-/// A Fisher with its catch (`buy` false) or a Cook ready for a load (`buy` true) near the booth: ask in chat, then the desk's
-/// partner side once answered (or after ASK_WAIT: the fallback).
+/// A giver holding note stacks (`buy` false: a Fisher's raw, a Cook's cooked) or a Cook asking for raw notes (`buy` true) near the
+/// booth: ask in chat, then the desk's partner side once answered (or after ASK_WAIT: the fallback).
 #[allow(clippy::too_many_arguments)]
 pub fn partner_tick(name: &str, site: &Site, owner: &str, buy: bool, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
-    let raw = site.raw_ids();
     let (spec, obj, n, load, on_no) = if buy {
-        (out_desk(site), ask_kind(site), w.free_slots() as u32, vec![], OnNo::Wait(NO_WAIT))
+        (out_desk(site), ask_kind(site), COOK_ASK, vec![], OnNo::Wait(NO_WAIT))
     } else {
-        // a Fisher's raw catch, or a Cook's cooked fish
-        let held: Vec<(u16, u32)> = raw.iter().chain(&site.cooked).map(|o| (*o, w.inv.count(*o))).filter(|(_, c)| *c > 0).collect();
-        let most = held.iter().max_by_key(|(_, c)| *c).map_or(raw[0], |(o, _)| *o);
-        (in_desk(site), most, held.iter().map(|(_, c)| c).sum(), held.iter().map(|(o, _)| (*o, 0)).collect::<Load>(), OnNo::Fall)
+        let notes: Vec<u16> = raw_notes(site).into_iter().chain(cooked_notes(site)).collect();
+        let h = held(w, &notes);
+        // (spoken as the fish: `wts raw lobster 200`, the note's obj less one)
+        let most = h.iter().max_by_key(|(_, c)| *c).map_or(site.raw_ids()[0], |(o, _)| *o - 1);
+        (in_desk(site), most, h.iter().map(|(_, c)| c).sum(), h.iter().map(|(o, _)| (*o, 0)).collect::<Load>(), OnNo::Fall)
     };
     let window = in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < WINDOW_GAP);
     if window || chatmarket::asker_tick(name, owner, spec.name, spec.at, buy, obj, n, on_no, w, out, sh) {
@@ -296,7 +333,24 @@ pub fn partner_tick(name: &str, site: &Site, owner: &str, buy: bool, w: &World, 
     }
 }
 
-/// The load traded (a Fisher's catch went, a Cook's raw fish came) or the role ended: the next ask starts afresh
+/// a pantry Fisher's or Cook's note stack to hand in: it holds one (fleet::think's role)
+pub fn has_stack(w: &World, site: &Site, cook: bool) -> bool {
+    let ids = if cook { cooked_notes(site) } else { raw_notes(site) };
+    ids.iter().any(|o| w.has(*o))
+}
+/// what a pantry Cook does at the booth (fleet::plan): its bank visit (pure: cook_visit) from its pack and bank
+pub fn cook_bank_ops(w: &World, site: &Site) -> Option<Vec<BankOp>> {
+    let notes = held(w, &raw_notes(site));
+    let cooked = held(w, &site.cooked);
+    let raw_held = site.raw_ids().iter().any(|o| w.has(*o));
+    cook_visit(site, &notes, &cooked, raw_held, has_stack(w, site, true), &|o| banked(w, o))
+}
+/// what a pantry Fisher does with a full pack (fleet::plan): its bank visit (pure: fisher_visit)
+pub fn fisher_bank_ops(w: &World, site: &Site, junk: &[u16]) -> Option<Vec<BankOp>> {
+    fisher_visit(site.raw_ids(), &held(w, site.raw_ids()), w.free_slots() as u32, junk, &|o| banked(w, o))
+}
+
+/// The stack traded or the role ended: the next ask starts afresh
 pub fn done(name: &str, site: &Site, sh: &Arc<Mutex<Shared>>) {
     if !chatmarket::asking(name) { return; }
     chatmarket::clear(name);
@@ -310,14 +364,17 @@ pub fn status(s: &Shared, site: &Site) -> serde_json::Value {
     let at = stand(site);
     let (fq, cq) = (waiting(s, &in_desk(site), at).len(), waiting(s, &out_desk(site), at).len());
     let b = BOOK.lock().unwrap();
-    let stock: HashMap<&str, u32> = site.raw_ids().iter().map(|o| (chatmarket::item_name(*o).unwrap_or("raw"), b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0))).collect();
-    let cooked: HashMap<&str, u32> = site.cooked.iter().map(|o| (chatmarket::item_name(*o).unwrap_or("cooked"), b.bank.get(o).copied().unwrap_or(0) + b.pack.get(o).copied().unwrap_or(0))).collect();
-    serde_json::json!({ "owner": b.owner, "stock": stock, "cooked": cooked, "givers_waiting": fq, "cooks_waiting": cq,
+    let stock: HashMap<&str, u32> = site.raw_ids().iter().map(|o| (chatmarket::item_name(*o).unwrap_or("raw"), stock_of(&b, *o))).collect();
+    let cooked: HashMap<&str, u32> = site.cooked.iter().map(|o| (chatmarket::item_name(*o).unwrap_or("cooked"), stock_of(&b, *o))).collect();
+    serde_json::json!({ "owner": b.owner, "stock": stock, "cooked": cooked, "givers_waiting": fq, "cooks_waiting": cq, "bank_visits": b.visits,
         "in": crate::desk::status(s, &in_desk(site)), "out": crate::desk::status(s, &out_desk(site)) })
 }
 
-/// freeze diagnostics (locks.rs): this module's static mutex
-pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) { crate::held!(v, BOOK); }
+/// freeze diagnostics (locks.rs): this module's static mutexes
+pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+    crate::held!(v, BOOK);
+    #[cfg(not(test))] crate::held!(v, PINNED);
+}
 
 #[cfg(test)]
 mod tests {
@@ -346,41 +403,69 @@ mod tests {
         assert_eq!(chatmarket::item_name(371), Some("raw swordfish"));
     }
 
-    /// the owner takes every Fisher's catch, gives Cooks raw fish while it holds any, says no when it holds none, and ignores
-    /// asks that aren't the pantry's
+    /// note stacks in are always taken; a Cook gets raw notes only as a stack (CHEF_MIN), else no
     #[test]
     fn owner_answers_trade_or_no() {
-        assert_eq!(decide(Job::Fisher, true, false, 377, &RAW, &COOKED, 0), Some(Reply::Take), "a Fisher's catch is always taken");
-        assert_eq!(decide(Job::Cook, true, false, 379, &RAW, &COOKED, 0), Some(Reply::Take), "a Cook's cooked fish is taken in");
-        assert_eq!(decide(Job::Cook, true, false, 377, &RAW, &COOKED, 0), None, "a Cook doesn't sell raw fish");
-        assert_eq!(decide(Job::Cook, true, true, 377, &RAW, &COOKED, 120), Some(Reply::Give));
-        assert_eq!(decide(Job::Cook, true, true, 371, &RAW, &COOKED, 0), Some(Reply::No));
-        assert_eq!(decide(Job::Cook, true, true, 379, &RAW, &COOKED, 50), None, "cooked fish don't go back out to Cooks");
-        assert_eq!(decide(Job::Cook, false, true, 377, &RAW, &COOKED, 120), None, "another desk's Cook");
-        assert_eq!(decide(Job::Fisher, true, true, 377, &RAW, &COOKED, 120), None, "a Fisher doesn't buy raw fish here");
-        assert_eq!(decide(Job::Cook, true, true, 995, &RAW, &COOKED, 120), None, "coins are the treasury's");
+        assert_eq!(decide(Job::Fisher, true, false, 377, &RAW, &COOKED, 0, 200), Some(Reply::Take), "a Fisher's stack is always taken");
+        assert_eq!(decide(Job::Cook, true, false, 379, &RAW, &COOKED, 0, 200), Some(Reply::Take), "a Cook's cooked stack is taken in");
+        assert_eq!(decide(Job::Cook, true, false, 377, &RAW, &COOKED, 0, 200), None, "a Cook doesn't sell raw fish");
+        assert_eq!(decide(Job::Cook, true, true, 377, &RAW, &COOKED, 1200, 200), Some(Reply::Give));
+        assert_eq!(decide(Job::Cook, true, true, 377, &RAW, &COOKED, 60, 200), Some(Reply::No), "under a stack: no");
+        assert_eq!(decide(Job::Cook, true, true, 371, &RAW, &COOKED, 0, 200), Some(Reply::No));
+        assert_eq!(decide(Job::Cook, true, true, 379, &RAW, &COOKED, 50, 200), None, "cooked fish don't go back out to Cooks");
+        assert_eq!(decide(Job::Cook, false, true, 377, &RAW, &COOKED, 1200, 200), None, "another desk's Cook");
+        assert_eq!(decide(Job::Fisher, true, true, 377, &RAW, &COOKED, 1200, 200), None, "a Fisher doesn't buy raw fish here");
+        assert_eq!(decide(Job::Cook, true, true, 995, &RAW, &COOKED, 1200, 200), None, "coins are the treasury's");
+        assert_eq!((note(377), note(379), note(359), note(373)), (378, 380, 360, 374), "pack/obj.pack certs");
     }
 
-    /// what the owner does between trades: cross-dock a held load to a waiting Cook, bank to make room for a Fisher, withdraw
-    /// for a Cook when the pack is empty, bank the pack when idle
+    /// the owner holds notes: a bank visit only when it has loose fish or banked fish, else it serves
     #[test]
     fn owner_steps() {
-        let none = [(377, 0), (359, 0), (371, 0)];
-        let bank = [(377, 100), (359, 0), (371, 5)];
-        let full = [(377, 24), (359, 0), (371, 0)];
-        assert_eq!(owner_step(false, None, None, &none, &bank, &[], 27), Step::Look);
-        assert_eq!(owner_step(true, Some((377, 27)), Some(20), &full, &bank, &[], 3), Step::Serve(OUT, IN), "held raw goes straight to the Cook");
-        assert_eq!(owner_step(true, None, Some(20), &full, &bank, &[], 3), Step::Deposit(vec![377]), "no room for the Fisher: bank first");
-        assert_eq!(owner_step(true, None, Some(20), &none, &bank, &[], 27), Step::Serve(IN, OUT));
-        assert_eq!(owner_step(true, Some((377, 27)), None, &none, &bank, &[], 27), Step::Withdraw(377, 27));
-        assert_eq!(owner_step(true, Some((359, 27)), None, &none, &bank, &[], 27), Step::Withdraw(377, 27), "out of tuna: the kind it has");
-        assert_eq!(owner_step(true, Some((371, 27)), None, &none, &bank, &[], 27), Step::Withdraw(377, 27), "5 swordfish don't fill the load: the kind banked most");
-        assert_eq!(owner_step(true, Some((377, 27)), None, &none, &none, &[], 27), Step::Idle, "nothing anywhere: the Cook waits");
-        assert_eq!(owner_step(true, None, None, &full, &bank, &[], 3), Step::Deposit(vec![377]), "idle: bank the pack");
-        assert_eq!(owner_step(true, None, None, &none, &bank, &[], 27), Step::Idle);
-        // cooked fish handed in: banked when idle, never cross-docked to a Cook that wants raw fish
-        assert_eq!(owner_step(true, None, None, &none, &bank, &[379], 3), Step::Deposit(vec![379]));
-        assert_eq!(owner_step(true, Some((377, 27)), None, &none, &bank, &[379], 3), Step::Withdraw(377, 27), "the cooked go in on the same visit");
+        assert_eq!(owner_step(false, false, false), Step::Look);
+        assert_eq!(owner_step(true, true, false), Step::Notes, "a stray load: into notes");
+        assert_eq!(owner_step(true, false, true), Step::Notes, "its bank's old stock: into notes");
+        assert_eq!(owner_step(true, false, false), Step::Serve);
+    }
+
+    /// a Fisher banks its own full packs and trades only a stack: 6 fish and free slots don't offer or bank; a full pack with 120
+    /// banked banks without notes; with 200 it withdraws the kind as notes (and those notes are what it offers)
+    #[test]
+    fn fisher_banks_packs_and_trades_stacks() {
+        let none = |_: u16| 0u32;
+        assert_eq!(fisher_visit(&RAW, &[(377, 6)], 15, &[], &none).map(|v| v.len()), None, "6 fish and room: keep fishing");
+        let at = |n: u32| move |o: u16| if o == 377 { n } else { 0 };
+        let ops = fisher_visit(&RAW, &[(377, 22)], 0, &[946], &at(100)).unwrap();
+        assert!(ops.iter().any(|o| matches!(o, BankOp::DepositAll(377))) && ops.iter().any(|o| matches!(o, BankOp::DepositAll(946))));
+        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { .. })), "120 in all: no stack yet");
+        let ops = fisher_visit(&RAW, &[(377, 22)], 0, &[], &at(178)).unwrap();
+        assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 377, got: 378, noted: true, .. })), "200: the stack comes out as notes");
+        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 359, .. })));
+        // what it offers is the note stack, never loose fish
+        let mut w = World::default();
+        w.inv.slots = vec![Some((377, 1)); 6];
+        let _ = crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json"));
+        let g = crate::fleet::sites().site("fish_guild").unwrap();
+        assert!(!has_stack(&w, g, false), "6 loose fish are no stack");
+        w.inv.slots.push(Some((378, 200)));
+        assert!(has_stack(&w, g, false));
+    }
+
+    /// a Cook deposits its raw notes and draws a pack in the same visit; its cooked fish go to its own bank and come out as notes at COOK_HANDIN
+    #[test]
+    fn cook_visits() {
+        let _ = crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json"));
+        let g = crate::fleet::sites().site("fish_guild").unwrap();
+        let none = |_: u16| 0u32;
+        let ops = cook_visit(g, &[(378, 200)], &[], false, false, &none).unwrap();
+        assert!(matches!(ops[0], BankOp::DepositAll(378)) && ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 377, got: 377, noted: false, .. })), "{ops:?}");
+        let ops = cook_visit(g, &[], &[(379, 26)], false, false, &|o| if o == 379 { 100 } else if o == 377 { 50 } else { 0 }).unwrap();
+        assert!(ops.iter().any(|o| matches!(o, BankOp::DepositAll(379))) && ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 377, .. })));
+        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 379, .. })), "126 cooked: not yet a stack");
+        let ops = cook_visit(g, &[], &[(379, 26)], false, false, &|o| if o == 379 { 180 } else { 0 }).unwrap();
+        assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 379, got: 380, noted: true, .. })), "206 cooked: the stack");
+        assert_eq!(cook_visit(g, &[], &[], false, false, &none).map(|v| v.len()), None, "nothing to bank or draw: ask the pantry");
+        assert_eq!(cook_visit(g, &[(378, 200)], &[], true, false, &none).map(|v| v.len()), None, "raw fish in hand: cook first");
     }
 
     /// a Fisher asks once in earshot, re-asks every ASK_EVERY, is served on `<me> trade me` (only its own name), and falls back to
@@ -432,18 +517,21 @@ mod tests {
     /// the status line says when the Cooks can't keep up
     #[test]
     fn status_line_flags_a_rising_stock() {
-        let l = status_line("Nia Thatch", &[("raw lobster", 140), ("raw tuna", 10), ("raw swordfish", 0)], Some(60), 2, 0, 9, (6, 150), (2, 54), 900, Some(850), 5);
-        assert!(l.starts_with("PANTRY Nia Thatch stock 150 raw (raw lobster 140, raw tuna 10, raw swordfish 0; +90 in 5 min)"), "{l}");
+        let l = status_line("Nia Thatch", &[("raw lobster", 340), ("raw tuna", 10), ("raw swordfish", 0)], Some(60), 2, 0, 9, (3, 600), (2, 400), 900, Some(850), 4, 5);
+        assert!(l.starts_with("PANTRY Nia Thatch stock 350 raw (raw lobster 340, raw tuna 10, raw swordfish 0; +290 in 5 min)"), "{l}");
+        assert!(l.contains("in 3 stacks 600 fish (avg 200), out 2 stacks 400 fish (avg 200) · 4 bank visits"), "{l}");
         assert!(l.contains("need more Cooks") && l.contains("cooked stock 900 (+50)"), "{l}");
-        assert!(status_line("N", &[("raw lobster", 0)], Some(0), 0, 3, 9, (0, 0), (0, 0), 0, None, 5).contains("Cooks wait on the Fishers"));
-        assert!(status_line("N", &[("raw lobster", 140)], Some(60), 0, 3, 9, (0, 0), (0, 0), 0, None, 5).contains("the owner is the limit"));
-        assert!(status_line("N", &[("raw lobster", 50)], Some(40), 0, 0, 9, (0, 0), (0, 0), 0, None, 5).ends_with("steady"));
-        assert!(status_line("N", &[("raw lobster", 50)], Some(40), 8, 0, 9, (0, 0), (0, 0), 0, None, 5).ends_with("the owner is the limit (8 givers waiting)"));
+        assert!(status_line("N", &[("raw lobster", 0)], Some(0), 0, 3, 9, (0, 0), (0, 0), 0, None, 0, 5).contains("Cooks wait on the Fishers"));
+        assert!(status_line("N", &[("raw lobster", 340)], Some(60), 0, 3, 9, (0, 0), (0, 0), 0, None, 0, 5).contains("the owner is the limit"));
+        assert!(status_line("N", &[("raw lobster", 150)], Some(140), 0, 0, 9, (0, 0), (0, 0), 0, None, 0, 5).ends_with("steady"));
+        assert!(status_line("N", &[("raw lobster", 150)], Some(140), 8, 0, 9, (0, 0), (0, 0), 0, None, 0, 5).ends_with("the owner is the limit (8 givers waiting)"));
     }
 
-    /// the owner is the first online guild Cook by name; Rimmington's Cooks and offline ones never own it
+    /// the owner is the first guild Cook by name, pinned: a hot reload's offline Live, or a Cook drafted with an earlier name,
+    /// doesn't move it; only its leaving the guild's Cooks does. Rimmington's Cooks never own it
     #[test]
-    fn owner_is_the_first_online_guild_cook() {
+    fn owner_is_pinned() {
+        unpin();
         let _ = crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json"));
         let g = crate::fleet::sites().site("fish_guild").unwrap();
         assert!(is_pantry(g) && !is_pantry(crate::fleet::sites().site("fish_rimmington").unwrap()));
@@ -452,8 +540,12 @@ mod tests {
         let mem = |n: &str, job: Job, site: &str| crate::army::Member { name: n.into(), job, stage: 0, retired: false, site: Some(site.into()), anvil: None };
         s.roster = vec![mem("Ada Cook", Job::Cook, "fish_rimmington"), mem("Bo Cook", Job::Cook, "fish_guild"), mem("Cy Cook", Job::Cook, "fish_guild"), mem("Al Fisher", Job::Fisher, "fish_guild")];
         for n in ["Ada Cook", "Cy Cook", "Al Fisher"] { s.live.insert(n.into(), crate::army::Live { online: true, ..Default::default() }); }
-        assert_eq!(owner(&s, g).as_deref(), Some("Cy Cook"), "Bo is offline");
-        s.live.insert("Bo Cook".into(), crate::army::Live { online: true, ..Default::default() });
-        assert_eq!(owner(&s, g).as_deref(), Some("Bo Cook"));
+        assert_eq!(owner(&s, g).as_deref(), Some("Bo Cook"), "offline (a reload's first think) still owns it");
+        s.roster.push(mem("Abe Cook", Job::Cook, "fish_guild"));
+        assert_eq!(owner(&s, g).as_deref(), Some("Bo Cook"), "a Cook drafted with an earlier name doesn't take it");
+        s.roster.iter_mut().find(|m| m.name == "Bo Cook").unwrap().job = Job::Fisher;
+        assert_eq!(owner(&s, g).as_deref(), Some("Abe Cook"), "the owner left the Cooks: the next pick");
+        assert_eq!(owner(&s, g).as_deref(), Some("Abe Cook"));
+        unpin();
     }
 }
