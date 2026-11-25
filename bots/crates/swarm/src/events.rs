@@ -395,8 +395,16 @@ impl EventCtl {
                         let me = (x as i32, z as i32);
                         let walk = crate::webwalk::graph().map(|g| &g.map);
                         let safe = |d: &(i32, i32)| [5, 10].iter().all(|k| crate::nav::spawns_near((me.0 + d.0 * k, me.1 + d.1 * k), 4) == 0) && flee_away(d.0, d.1, (hx as i32 - me.0, hz as i32 - me.1));
-                        let to = walk.and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, far, (hx as i32, hz as i32), safe))
-                            .unwrap_or((me.0 + pick.0 * far, me.1 + pick.1 * far));
+                        let found = walk.and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, far, (hx as i32, hz as i32), safe));
+                        // no tile the server's move click can reach is farther from the hostile (a fenced pen: Ned Steel stood at 3231,3295 against the
+                        // pen's south fence, 14 clicks toward 3231,3275 went nowhere, a zombie killed him, 2026-11-24): webwalk out, through the pen's door
+                        if found.is_none() && walk.is_some() && w.pos().is_some_and(|p| p.2 == 0) {
+                            let g = (me.0 + pick.0 * 20, me.1 + pick.1 * 20);
+                            self.flee_to = None;
+                            self.log.push(format!("flee: from {x},{z} boxed in, travel to near {},{} (origin {ox},{oz}, try {tries}, hp {:?})", g.0, g.1, w.stats.get(&3)));
+                            return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, g.0, g.1, 6))]);
+                        }
+                        let to = found.unwrap_or((me.0 + pick.0 * far, me.1 + pick.1 * far));
                         // upstairs (the Cutler's knife room, 3218,3418 level 1: a 5-tile room, the flags above ground are not the server's, Lux Carter died there
                         // fleeing 8 times to 3219,3413 and walking back between, 2026-11-24): leave by the stairs, to the street 20 tiles off, with webwalk
                         if w.pos().is_some_and(|p| p.2 >= 1) {
@@ -580,6 +588,13 @@ mod tests {
         let t = super::flee_tile(&m, 0, (2997, 3173), &ring, 20, (2997, 3172), |d| super::flee_away(d.0, d.1, (0, -1))).unwrap();
         eprintln!("real coast flee: {t:?}");
         assert!(m.standable(t.0, t.1, 0) && t != (2977, 3153));
+    }
+    #[test]
+    fn flee_in_the_chicken_pen_finds_no_walk_tile() {
+        // Ned Steel 2026-11-24: at 3231,3295 inside the fenced pen (door 3236,3295) every ring click ends where he stands
+        let Ok(m) = crate::webwalk::map::Map::load(&crate::webwalk::data_dir().join("collision.bin")) else { return };
+        let ring = [(1, 0), (-1, 0), (0, -1), (1, -1), (-1, -1)];
+        assert_eq!(super::flee_tile(&m, 0, (3231, 3295), &ring, 20, (3231, 3296), |_| true), None);
     }
     #[test]
     fn flee_never_heads_into_the_npc() {
