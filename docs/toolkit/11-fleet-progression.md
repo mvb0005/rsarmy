@@ -1,0 +1,116 @@
+# 11: Fleet progression: higher-tier items and combat for every bot
+
+User, 2026-11-25: "What I want you to focus on is driving progression of the whole fleet. We need to start accumulating
+higher and higher level items and progress to combat." And: "maybe it is worth training everyone's combat over time."
+Deaths are fine if recovery is clean, and weak bots carry no food (memory `deaths-ok-progression-first`).
+
+## (a) Where we are (measured 2026-11-25 ~17:40)
+Sources: `swarm.sh state` for swarm, swarm-rc and swarm-wood; `bis.py --accounts`; `inventory.py` on a copy of the
+login saves (1,531 accounts); `_main` snaps in swarm-0 `metrics/snap-2026112{4,5}.jsonl`; `combat-model.py`. The host
+`scripts/q` returned 0 rows because the host metrics stop at 11-20, so the per-site xp/h are **not measured** here.
+
+- **Online: 484 bots.** swarm has 20 Steels and the Buyer, plus fleet bots: Fisher 79, Thief 60, Digger 56, Cook 26,
+  Smith 12, Carrier 3, QM, Treasurer. swarm-wood: Woodcutter 104, Cutler 1. swarm-rc: Miner 84, BankFerry 32, Courier 2,
+  Crafter, Mule. Median job skill: Fishing 77, Thieving 72, Mining 70 (Diggers), Cooking 91, Smithing 67 (66-75; four at
+  73-75), Woodcutting 76.
+- **461 bots have never fought:** every job except the Steels and the Carriers. Their HP max is 10 (highest 18).
+  The Carriers are at combat 32-33. Deaths are rare: 51 non-thief DIED lines across all three pods from 11-23 to 11-25,
+  against 1,184 deliberate thief death-heals. Today's 112k flee / 119k hurt events in swarm-0 are mostly Thieves at the
+  Lumbridge men. The flee time of non-thieves is **not measured**.
+- **Steels** (20): Attack 44-63 (median 48), Strength 40-56 (44), Defence 1-46 (33), Prayer 15 (1-41). Armour:
+  mithril helm 15/20, body 16, legs 16, kite 16; the rest steel or iron. **Weapons: 14 of 20 wield nothing**, and none
+  carries one. Only 5 have a mithril scimitar and 1 a steel one. The supply book has `orders: []`; the cause was not
+  traced. Snapshot positions: all 20 were at the Lumbridge pens and 0 at the hill giants. The farm killed 1,072 chickens
+  and 563 cows in the last 60 min, which is level-3 food for combat-48 fighters.
+- **Bars and armour exist and sit unused** (Smiths' banks and packs): **8,126 steel bars, 2,087 mithril bars**, 340
+  iron bars, and **45,123 iron platebodies**, 1,184 iron warhammers and 477 iron scimitars (all xp output). Mithril
+  pieces fleet-wide: helm 22, platebody 22, kite 18, scimitar 20. `armour_flow`: smelted 20,519, made 1, delivered 1.
+- **Rates (net change in the QM figures over the last 1-3 h; ore_in resets on restart, so the 6-24 h windows are
+  unusable):** steel bars +171-180/h, mithril bars +59-78/h, coal mined 620-765/h, iron 1,230-1,340/h, mithril ore
+  67-75/h. QM iron stock: −2,450 to −3,060 ore/h, mostly into iron platebodies.
+- **QM (Ada Smith) holds** 142,174 iron-ore notes, **13 coal notes**, 600 mithril-ore notes, 4,021 clay and 2,685
+  copper (all in the pack; the bank holds only junk). The **Treasurer (Hal Forger) carries 12.2M coins**; 16.8M coins
+  fleet-wide. Also banked: 10.5M body runes, 3.9M air runes, 18.5M arrow shafts, 3.8M noted blank runes, 3.3k uncut gems.
+- **Coal is the gate.** The three coal sites cap at 13 Diggers (7+4+2), the rock timeouts are heavy (one Digger has
+  475 fails), and each steel bar takes 2 coal and each mithril bar 4. Meanwhile 28 Diggers mine iron that we already
+  hold 52 h of.
+- **Stale tool input:** `bis.py` still says "mined ores: bronze, iron" and Smiths at 72, so its iron-kiteshield picks
+  and doc 10's "no coal or mithril" blocker are out of date.
+
+## (b) Ladder
+Set = full helm 2 + platebody 5 + platelegs 3 + kiteshield 3 bars (13), + scimitar 2 = **15 bars**. Smithing levels
+are from `docs/guides/skills/smithing.md`.
+
+| tier | ore (Mining) + coal/bar | bar (Smithing) | helm · kite · legs · body · scim (Smithing) | wear Def / wield Att | have | per-set coal |
+|---|---|---|---|---|---|---|
+| iron | iron 15 | 15 | 22 · 27 · 31 · 33 · 20 | 1 / 1 | 142k ore notes, 45k plates | 0 |
+| steel | iron 15 + 2 coal (30) | 30 | 37 · 42 · 46 · 48 · 35 | 5 / 5 | **8,126 bars ≈ 540 sets** | 30 |
+| mithril | mithril 55 + 4 coal | 50 | 57 · 62 · 66 · 68 · 55 | 20 / 20 | **2,087 bars ≈ 139 sets** | 60 |
+| adamant | adamantite 70 + 6 coal | 70 | 77 · 82 · 86 · 88 · 75 | 30 / 30 | 0 ore; Smiths 73-75 reach med helm 73, sword 74, scimitar 75 | 90 |
+| rune | runite 85 + 8 coal | 85 | 92 · 97 · 99 · 99 · 90 | 40 / 40 (body: Dragon Slayer) | Diggers at 70, 5 rocks (Lava Maze, Druids' Circle, Wilderness) | 120 |
+
+**So the steel bars on hand outfit every one of the 461 recruits once they reach Defence 5.** Mithril (Defence 20)
+needs ~6,900 bars for the whole fleet: 2,087 on hand, plus about 60/h until coal is fixed. Adamant can be made now:
+Diggers mine adamantite at Mining 70, and three adamantite rocks lie at x 3008-3071, z 9728-9791 (the dwarven
+mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to verify). The adamant scimitar (Smithing
+75) is the first adamant ware. Rune is weeks out (Mining 85, Smithing 85-99).
+
+## (c) Combat for the whole fleet
+- **Trainer: the Duel Arena, bot vs bot** (the existing duel.rs). `combat-model.py` gives 1.3k xp/h at 1/1/1,
+  4.0k at 10, 8.9k at 20/20/20 (steel scimitar) and 11.6k at 30 (mithril), with no food, no deaths and no respawn
+  limit. Monster sites absorb only 2-7 bots each before respawns bind (cow 5.9, goblin 3-4.5, Al Kharid warrior multi),
+  so the farm pens (26 slots in all) can't take 461 bots. They are for the Steels and for drops.
+- **Shifts:** every eligible bot gets **one 2 h combat shift a day** (~8% of its hours, ~38 bots in the arena at once).
+  The bots fight in a block so the travel is paid once. Model estimate: ~3 shift-hours to 20/20/20 (HP ~20) and ~6 to
+  30/30/30 (HP ~29), so the fleet is at combat ~30 in 3-4 days. The travel time to the arena is **not measured**.
+- **Order of stats:** Defence 5 and Attack 5 first, so steel kits go on from the stock, then all three to 20 (mithril),
+  then to 30 (adamant scimitar).
+- **Who goes first:** jobs whose output is surplus: Fishers (125k fish already in the desk), Woodcutters (18.5M
+  shafts banked) and Thieves (coins far above need; HP 30 also means fewer death-heal trips). Then Cooks and Diggers.
+  Smiths, desks and the RC group (at its ceiling and supply-tight) go last or never.
+- **Steels:** off chickens and cows. A pen below combat 20 is for recruits only. Steels take the hill giants (cap 5;
+  the cap and the spawn count still need checking), more giant / moss giant sites from the danger data, and the arena.
+  Prayer 15 → 43 comes from big bones (doc 10, prayer flicking).
+- **Rules:** extend farm.rs/duel.rs in rcarmy; don't start a new system. Every shift step quotes the tick ms at its
+  arena N.
+
+## (d) Accumulation
+- **One stock bank** (account to be decided; the QM's own bank at Falador west is the default). Smiths stay at their
+  stations (single-station rule). Bars and finished pieces move by **bank-to-bank** errands (the Carriers), never on a
+  loaded walk.
+- **A Smith with no open order makes the next tier toward a stock target, never iron for xp:** steel kits up to
+  (recruits at Def ≥ 5 without steel) + 50, then mithril scimitars for every bot at Attack 20, then mithril kits,
+  then the adamant pieces it can make (73-75). Steel pieces pay more xp per bar than iron, so the Smiths' levelling
+  doesn't suffer.
+- **Coal first:** move the iron Diggers (fight arena 9, Rimmington 6, zoo 13) to the Mining Guild / dwarven mine underground, which has **42
+  coal and 5 mithril rocks within 30 tiles of (3040, 9740)** (Mining 60; Diggers 70) against today's 13 coal slots.
+  The danger and webwalk access still need checking. Mine adamantite when a Digger is free.
+- **Stop the iron sink.** Freeze iron platebody making. Leaving the 45k plates and 142k ore as they are is a question
+  for the user.
+- **Refresh bis.py's inputs** (the ore list and the Smiths' max level from live state), so that the BIS lists and
+  `--plan` count steel and mithril as smithable.
+
+## (e) First three slices (each fits one agent)
+1. **Arm the Steels, retire the pens for Steels.** Find out why the book's `orders` is empty while 14 Steels hold no
+   weapon. Fill those orders with mithril scimitars from the Smiths' bars (20 already exist in banks). Gate the pens
+   by combat level. **Exit (live):** 20/20 Steels wield a mithril scimitar or better within 1 h of the reload; 0 Steel
+   kills on chickens/cows in the next 60 min (today 1,072/563); Steel xp/h before vs after, from snaps.
+2. **Coal at the Mining Guild + Smiths stock the next tier.** Add the site in gen-fleet-sites (with the danger filter)
+   and move the iron Diggers there. When the book is empty, a Smith makes steel/mithril kit pieces into the stock bank
+   by bank-to-bank. Iron platebodies stop. **Exit:** coal mined ≥ 1,500/h (from ~700), steel+mithril bars net ≥
+   +300/h, iron platebodies made per hour = 0, and ≥ 300 steel/mithril pieces in the stock bank within 24 h.
+3. **Combat shift pilot: 40 Fishers (swarm pod, the same one as the duels).** One 2 h arena block a day, then a steel
+   kit from the stock at Defence 5. **Exit:** within 48 h the pilot's median HP max goes 10 → ≥ 20 and ≥ 35/40 wear a
+   steel kit; the Fishers' fish into the desk drops ≤ 10%; tick ms (mean/max) quoted at the arena N; non-thief
+   DIED/day for the pilot does not rise. Then roll out job by job.
+
+## (f) Open questions for the user
+1. Stock bank: the QM's bank, or a dedicated "Armoury" account?
+2. The combat budget: is 2 h per bot per day right, and should the RC group and the Diggers be exempt?
+3. Do gatherers wear their kit while working (fewer hits, but the plate weight speeds run drain) or bank it until a
+   shift?
+4. The 45k iron platebodies and 142k iron ore: sell them to shops for coins, or leave them?
+5. Adamant: mine the Wilderness and Crandor adamantite now (Wilderness is OK), or wait for the Smiths' 77-88 and the
+   shops' restock?
+6. Should Woodcutter axes (104 bronze axes, 0.35x a rune axe) count as progression, ahead of armour for the
+   gatherers?
