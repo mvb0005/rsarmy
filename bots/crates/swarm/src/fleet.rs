@@ -2746,7 +2746,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if bar_run.is_some() && !exec.busy() { at_desk = true; }
     // an anvil Smith out of bars at the anvils, the courier there holding some: its bar desk (supply.rs anvil_bar_desk)
     let abar_spec = crate::supply::anvil_bar_desk();
-    let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
+    // (our ware_in turn with the courier is under way: see it through before asking for bars. The bar desk took over mid-window, the
+    // Smith stopped accepting its own offer of stock notes, and the window sat 20 s to the watchdog: Zed Sawyer, 2026-11-25)
+    let ware_turn = m.job == Job::Smith && crate::desk::current(sh, &crate::supply::ware_desk()).as_deref() == Some(name);
+    let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && !ware_turn && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
         let s = sh.lock().unwrap();
         // (in a window with the courier, see it through: the notes are in our pack a frame before the window closes)
         crate::supply::station_courier(&s).filter(|c| s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
