@@ -107,8 +107,10 @@ pub fn owner_step(bank_seen: bool, cook: Option<(u16, u32)>, fisher: Option<u32>
     if cook.is_some() && !raw_held.is_empty() { return Step::Serve(OUT, IN); }
     if let Some(n) = fisher { return if free < n { Step::Deposit(held) } else { Step::Serve(IN, OUT) }; }
     if let Some((want, n)) = cook {
+        // the asked kind while it fills the load, else the kind banked most (any raw fish serves a Cook: live, a Cook asking
+        // lobster got the 4 banked while 24 tuna sat beside them)
         let have = |o: u16| bank.iter().find(|(x, _)| *x == o).map_or(0, |(_, c)| *c);
-        let obj = if have(want) > 0 { Some(want) } else { bank.iter().filter(|(_, c)| *c > 0).max_by_key(|(_, c)| *c).map(|(o, _)| *o) };
+        let obj = if have(want) >= n.min(free).max(1) { Some(want) } else { bank.iter().filter(|(_, c)| *c > 0).max_by_key(|(_, c)| *c).map(|(o, _)| *o) };
         return match obj { Some(o) => Step::Withdraw(o, n.min(free).max(1)), None => Step::Idle };
     }
     if !held.is_empty() { return Step::Deposit(held); }
@@ -356,6 +358,7 @@ mod tests {
         assert_eq!(owner_step(true, None, Some(20), &none, &bank, &[], 27), Step::Serve(IN, OUT));
         assert_eq!(owner_step(true, Some((377, 27)), None, &none, &bank, &[], 27), Step::Withdraw(377, 27));
         assert_eq!(owner_step(true, Some((359, 27)), None, &none, &bank, &[], 27), Step::Withdraw(377, 27), "out of tuna: the kind it has");
+        assert_eq!(owner_step(true, Some((371, 27)), None, &none, &bank, &[], 27), Step::Withdraw(377, 27), "5 swordfish don't fill the load: the kind banked most");
         assert_eq!(owner_step(true, Some((377, 27)), None, &none, &none, &[], 27), Step::Idle, "nothing anywhere: the Cook waits");
         assert_eq!(owner_step(true, None, None, &full, &bank, &[], 3), Step::Deposit(vec![377]), "idle: bank the pack");
         assert_eq!(owner_step(true, None, None, &none, &bank, &[], 27), Step::Idle);
