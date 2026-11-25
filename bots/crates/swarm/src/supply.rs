@@ -717,6 +717,9 @@ fn tripwire(name: &str, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>) {
     *t = Some((held, done));
 }
 
+/// A random event's pocket (Old Man's maze, mime stage): no job plan there, the event handler plans.
+pub(crate) fn in_event_region(w: &World) -> bool { matches!(w.region(), Region::Maze | Region::MimeStage) }
+
 pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, coin: &mut DeskCtl) {
     // travel within web walking's danger caps: the RC army's "fast" mode (session default for non-fleet jobs) ignores
     // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
@@ -741,6 +744,7 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     // a delivery (a shop buy for an orderer) under way, or its trade
     if deliver_serve(name, w, out, exec, sh, ctl) { return; }
     if exec.busy() || trading_now(name, w, ctl) { return; }
+    if in_event_region(w) { return; } // the maze / mime stage belongs to EventCtl: a hub trip from there has no path (Flint relog loop, 2026-11-24)
     if let Some(v) = buyer_plan(m, w, &exec.routes, sh) { if !v.is_empty() { exec.set(v); } }
 }
 
@@ -981,6 +985,15 @@ pub fn status(s: &Shared) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn buyer_plans_nothing_in_the_maze() {
+        let mut w = World::default();
+        w.me.pos = Some((2895, 4566, 0));
+        assert!(super::in_event_region(&w));
+        w.me.pos = Some((3270, 3167, 0));
+        assert!(!super::in_event_region(&w));
+    }
+
     use super::*;
     /// the book is a module static: tests that touch it run one at a time
     static SERIAL: Mutex<()> = Mutex::new(());
