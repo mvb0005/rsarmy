@@ -332,7 +332,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     let Some(pen) = pen_for(name, w) else { return false };
     let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
     if w.main_if.is_some() { if throttle(&c.g_close, 1200) { out.close_modal(); c.g_close = Some(Instant::now()); } return true; }
-    if !pen.here(w) || retreat(pen, w) { release(name); return false; }
+    // (a fighter with loot due at the bank hands back to the planner: loot_bank_plan walks it there and back)
+    if !pen.here(w) || retreat(pen, w) || !bankable_loot(w, pen).is_empty() { release(name); return false; }
 
     // bones we owe a bury: what the held count rose by just after our own bone pickup (never a quest's bones)
     let held_bones = w.inv.count(pen.bones);
@@ -578,13 +579,15 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
 /// bones (buried in the respawn gap) and the wooden shield. Gear is kept except the leather armour pieces cows drop (chaps
 /// and the like: loot, not what the supply desk equips).
 fn keeps_loot(o: u16, pen: &Pen) -> bool {
-    FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER
+    FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || o == COW_HIDE
         || o == crate::duel::WOODEN_SHIELD || o == pen.bones || (crate::gear::all().any(|g| g.obj == o) && !crate::quest::train::PRODUCTS.contains(&o))
 }
 
-/// The loot kinds a fighter banks: none while it has more than 2 free slots.
+/// feathers stack in one slot, so a Steel carried 20-89k of them (lost on death, 2026-11-25): bank them from this many
+const FEATHER_BANK_AT: u32 = 500;
+/// The loot kinds a fighter banks: none while it has more than 2 free slots, except a big stack of feathers.
 fn bankable_loot(w: &World, pen: &Pen) -> Vec<u16> {
-    if w.free_slots() > 2 { return vec![]; }
+    if w.free_slots() > 2 { return if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] }; }
     let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen)).collect();
     junk.sort(); junk.dedup();
     junk
@@ -835,6 +838,10 @@ mod tests {
         slots.extend((0..24).map(|i| Some(([1095u16, 1741, 317, 321][i % 4], 1))));
         w.inv.slots = slots;
         assert_eq!(bankable_loot(&w, &COWS), vec![317, 321, 1095, 1741], "loot only: food, coins, shield, hides stay");
+        let mut fw = pen_world((3253, 3280), vec![(FEATHER, 499)], &[]);
+        assert!(bankable_loot(&fw, &COWS).is_empty(), "a small feather stack stays");
+        fw.inv.slots[0] = Some((FEATHER, 600));
+        assert_eq!(bankable_loot(&fw, &COWS), vec![FEATHER], "a big stack goes to the bank");
         let b = crate::fleet::BANKS[0];
         w.me.pos = Some((b.1, b.2, 0));
         let Some(Ok(_)) = crate::fleet::nearest_bank(&rt, &w) else { panic!("at a bank") };
