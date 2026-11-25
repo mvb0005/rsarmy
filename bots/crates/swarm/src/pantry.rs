@@ -159,14 +159,16 @@ pub fn owner_step(bank_seen: bool, loose: bool, banked: bool) -> Step {
     if !bank_seen { Step::Look } else if loose || banked { Step::Notes } else { Step::Serve }
 }
 
-/// A guild Fisher's bank visit, pure (None: no visit): when its pack is full (or a raw kind's notes are due), deposit the raw
-/// catch and the junk, and withdraw as notes every raw kind its bank then holds FISHER_HANDIN of. A Fisher with a few fish and
+/// A guild Fisher's bank visit, pure (None: no visit): when its pack is full, deposit the raw catch and the junk, and once its
+/// bank then holds FISHER_HANDIN raw fish in all, withdraw every raw kind as notes (one stack each, traded in one trade). A Fisher with a few fish and
 /// free slots keeps fishing.
 pub fn fisher_visit(raw: &[u16], pack_raw: &[(u16, u32)], free: u32, junk: &[u16], bank: &dyn Fn(u16) -> u32) -> Option<Vec<BankOp>> {
     let have = |o: u16| pack_raw.iter().find(|(x, _)| *x == o).map_or(0, |(_, c)| *c);
     if free > 0 || (pack_raw.is_empty() && junk.is_empty()) { return None; }
     let mut ops: Vec<BankOp> = pack_raw.iter().map(|(o, _)| BankOp::DepositAll(*o)).chain(junk.iter().map(|o| BankOp::DepositAll(*o))).collect();
-    for o in raw { if bank(*o) + have(*o) >= FISHER_HANDIN { ops.push(BankOp::Withdraw { obj: *o, got: note(*o), noted: true, min: 1 }); } }
+    // (a total over the raw kinds: a harpoon Fisher splits its catch between tuna and swordfish, and 200 of one kind took it ~2 h)
+    let total: u32 = raw.iter().map(|o| bank(*o) + have(*o)).sum();
+    if total >= FISHER_HANDIN { for o in raw { if bank(*o) + have(*o) > 0 { ops.push(BankOp::Withdraw { obj: *o, got: note(*o), noted: true, min: 1 }); } } }
     Some(ops)
 }
 
@@ -523,7 +525,10 @@ mod tests {
         assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { .. })), "120 in all: no stack yet");
         let ops = fisher_visit(&RAW, &[(377, 22)], 0, &[], &at(178)).unwrap();
         assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 377, got: 378, noted: true, .. })), "200: the stack comes out as notes");
-        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 359, .. })));
+        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 359, .. })), "no tuna banked: no tuna stack");
+        // a harpoon Fisher: 90 tuna + 85 swordfish banked + 25 in the pack = 200 in all: both kinds come out
+        let ops = fisher_visit(&RAW, &[(359, 25)], 0, &[], &|o| if o == 359 { 90 } else if o == 371 { 85 } else { 0 }).unwrap();
+        assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 359, got: 360, .. })) && ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: 371, got: 372, .. })), "{ops:?}");
         // what it offers is the note stack, never loose fish
         let mut w = World::default();
         w.inv.slots = vec![Some((377, 1)); 6];
