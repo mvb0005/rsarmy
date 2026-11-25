@@ -121,20 +121,30 @@ pub fn hand_ops(smith: &str, w: &World) -> Vec<BankOp> {
 }
 /// A Smith holding stock notes at the anvils with a courier stationed there: (the courier, the load). The think runs the
 /// ware_in desk with it (`desk::partner_tick`), as for the book's wares.
-pub fn handover(w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(String, Vec<(u16, u32)>)> {
-    let load = certs_held(w);
+pub fn handover(smith: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(String, Vec<(u16, u32)>)> {
+    // (in the window the notes have left the pack for the offer: count them there, or the hand-over ends mid-trade and nobody
+    // accepts; every ware_in window sat 20 s to the watchdog, 2026-11-25)
+    let offered = |c: u16| if crate::army::in_trade(w) { w.trade_mine.count(c) } else { 0 };
+    let load: Vec<(u16, u32)> = STOCK.iter().filter(|s| w.inv.count(s.1) + offered(s.1) > 0).map(|s| (s.1, 0)).collect();
     if load.is_empty() { return None; }
     let spec = crate::supply::ware_desk();
     if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
     let owner = crate::supply::station_courier(&sh.lock().unwrap())?;
+    OFFER.lock().unwrap().insert(smith.to_string(), (Instant::now(), load.clone()));
     Some((owner, load))
 }
+/// each Smith's stock-note load as its last hand-over think saw it (pack + offer): the courier's side reads it while the notes sit
+/// in the window, where the Smith's live pack no longer shows them
+static OFFER: LazyLock<Mutex<HashMap<String, (Instant, Vec<(u16, u32)>)>>> = LazyLock::new(Default::default);
+
 /// The courier's side of the ware_in desk for a Smith handing stock notes (owner load: every stock note it holds)
 pub fn ware_load(s: &Shared, partner: &str) -> Option<Vec<(u16, u32)>> {
     if !s.roster.iter().any(|m| m.name == partner && m.job == Job::Smith) { return None; }
     let l = s.live.get(partner)?;
     let v: Vec<(u16, u32)> = STOCK.iter().filter(|st| l.inv.iter().any(|(o, n)| *o == st.1 && *n > 0)).map(|st| (st.1, 0)).collect();
-    (!v.is_empty()).then_some(v)
+    if !v.is_empty() { return Some(v); }
+    // (mid-window: the notes are in its offer; its hand-over think said so within the last 30 s)
+    OFFER.lock().unwrap().get(partner).filter(|(t, v)| t.elapsed() < Duration::from_secs(30) && !v.is_empty()).map(|(_, v)| v.clone())
 }
 /// The Quartermaster's side of qm_in for a courier's stock notes
 pub fn qm_load(s: &Shared, partner: &str) -> Vec<(u16, u32)> {
@@ -348,6 +358,32 @@ mod tests {
         assert!(matches!(&v[0], Action::Drop { keep } if keep == &vec![995]), "{v:?}");
         w.inv.slots = vec![Some((995, 100))];
         assert!(matches!(axe_plan(&m, &w, &sh, false, &bank, &|_| {}), Some(v) if v.is_empty()), "waits for the Cutler");
+    }
+
+    /// mid-window the Smith's notes sit in its offer, not its pack: the hand-over still holds (the courier's turn needs it)
+    #[test]
+    fn handover_counts_the_offer() {
+        let mut s = Shared::default();
+        s.fleet.stock.insert(crate::fleet::CERT_IRON, 1_000_000); // (no iron shipper: every Carrier is an armour courier)
+        s.roster.push(Member { name: "Zz Courier".into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+        let spec = crate::supply::ware_desk();
+        s.live.insert("Zz Courier".into(), crate::army::Live { online: true, pos: Some((spec.at.0, spec.at.1, 0)), inv: vec![(995, 10)], ..Default::default() });
+        let sh = Arc::new(Mutex::new(s));
+        let mut w = World::default();
+        w.me.pos = Some((spec.at.0, spec.at.1 - 4, 0));
+        w.inv.slots = vec![Some((1120, 5)), Some((2347, 1))];
+        assert_eq!(handover("Zz Smith1", &w, &sh), Some(("Zz Courier".to_string(), vec![(1120, 0)])));
+        w.inv.slots = vec![Some((2347, 1))];
+        w.trade_mine.slots = vec![Some((1120, 5))];
+        w.main_if = Some(crate::ids::IF_TRADEMAIN);
+        assert_eq!(handover("Zz Smith1", &w, &sh), Some(("Zz Courier".to_string(), vec![(1120, 0)])), "in the window");
+        w.main_if = None;
+        assert_eq!(handover("Zz Smith1", &w, &sh), None, "a stale offer outside a trade is nothing");
+        // the courier's side, while the notes sit in the window (the Smith's live pack shows none)
+        let mut s = sh.lock().unwrap();
+        s.roster.push(Member { name: "Zz Smith1".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
+        s.live.insert("Zz Smith1".into(), crate::army::Live { inv: vec![(2347, 1)], ..Default::default() });
+        assert_eq!(ware_load(&s, "Zz Smith1"), Some(vec![(1120, 0)]));
     }
 
     #[test]

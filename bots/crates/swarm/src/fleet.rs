@@ -2770,7 +2770,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let ware_spec = crate::supply::ware_desk();
     // (stock notes first, on both sides of ware_in: the courier's load_for does the same. Book wares first here while the courier
     // expected the notes left a window open 20 s to the watchdog, again and again: Zed Cooper / Wren Chandl, 2026-11-25)
-    let handing = if m.job == Job::Smith && !on_stage { (if m.anvil == Some(true) { crate::stock::handover(w, sh) } else { None }).or_else(|| crate::supply::handover(name, w, sh)) } else { None };
+    let handing = if m.job == Job::Smith && !on_stage { (if m.anvil == Some(true) { crate::stock::handover(name, w, sh) } else { None }).or_else(|| crate::supply::handover(name, w, sh)) } else { None };
     if handing.is_some() && !exec.busy() { at_desk = true; }
     else if m.job == Job::Smith && !window_recent && crate::desk::in_line(sh, &ware_spec, name) { crate::desk::leave(sh, &ware_spec, name); }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
