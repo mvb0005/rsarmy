@@ -138,7 +138,7 @@ pub fn plan(m: &Member, w: &World, rt: &std::collections::HashMap<String, crate:
     if let Some(h) = hop {
         CAME_DOWN.lock().unwrap().insert(name.to_string(), std::time::Instant::now());
         let mut v = vec![];
-        if let Some(r) = &h.route { v.push(Action::Route(r.clone())); }
+        if let Some(r) = h.route.as_ref().filter(|r| safe_route(w, rt, r)) { v.push(Action::Route(r.clone())); }
         v.push(Action::OpLoc { op: h.op, id: h.loc.0, x: h.loc.1, z: h.loc.2, until: Cond::LeftFloor(l, ug), timeout: 40, resend: 6 });
         return Some(Ok(v));
     }
@@ -195,7 +195,15 @@ pub fn exit_route(name: &str, w: &World, rt: &std::collections::HashMap<String, 
     if w.region() != Region::Surface { return None; }
     if !CAME_DOWN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120)) { return None; }
     spots().iter().filter(|s| !s.hops.is_empty()).filter_map(|s| s.ground.as_deref())
-        .find(|g| rt.get(*g).is_some_and(|r| w.dist(r.from.0, r.from.1) <= 4 && !on_work_route(rt, r.from)))
+        .find(|g| rt.get(*g).is_some_and(|r| w.dist(r.from.0, r.from.1) <= 4 && !on_work_route(rt, r.from)) && safe_route(w, rt, g))
+}
+
+/// THE choke point for recovery's rec_* routes (every planner that names one passes it: the hop approach, `exit_route`, the
+/// tower fallback in army::to_tower): false for a route over White Wolf Mountain when the bot is fragile (the same budget
+/// exec's walk guard refuses with). The planner then falls through to the job's own trip, which is gated by army::fare_gate
+/// (Tourmaline relogged forever on rec_29 from 2622,3293: refused by the guard, re-planned, "too many failures", 2026-11-24).
+pub fn safe_route(w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>, name: &str) -> bool {
+    !rt.get(name).is_some_and(|r| r.crosses_mountain() && crate::webwalk::graph::Caps::of(w).risk_budget() < 340)
 }
 
 /// a tile a ground-floor work route passes (≤ 2): landings there (castle stairs, the tower ladder room) are everyday ground, and

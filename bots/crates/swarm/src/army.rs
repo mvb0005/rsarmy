@@ -702,7 +702,7 @@ pub fn to_tower(w: &World, rt: &Routes) -> Vec<Action> {
     else if w.dist(3253, 3400) <= 30 { vec![Action::Route("aubury_to_tower_ladder".into())] }
     // far from every work route after a random-event teleport: the recovery route passing closest, it ends at the
     // tower. Only in recovery (or standing on a teleport spot): a bot that merely wandered off holds and calls for help.
-    else if let Some(r) = ((recovering() || crate::recovery::at_spot(w)) && !mountain_fragile(w)).then(|| crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25))
+    else if let Some(r) = ((recovering() || crate::recovery::at_spot(w))).then(|| crate::recovery::ground_routes().filter(|r| on_route(rt, r, w, 25) && crate::recovery::safe_route(w, rt, r))
         .min_by_key(|r| rt.get(*r).map(|r| r.steps.iter().filter_map(|s| if let Step::Walk(x, z) = s { Some(w.dist(*x, *z)) } else { None }).min().unwrap_or(9999)).unwrap_or(9999))).flatten() {
         vec![Action::Route(r.into())]
     }
@@ -2147,6 +2147,25 @@ mod plant_turn_tests {
         }
         w.me.pos = Some((3000, 3200, 0));
         assert!(!mountain_fragile(&w));
+    }
+
+    #[test]
+    fn fragile_kandarin_landings_get_no_mountain_rec_route() {
+        let mk = |pts: &[(i32, i32)]| crate::routes::Route { level: 0, steps: pts.iter().map(|p| crate::routes::Step::Walk(p.0, p.1)).collect(), target: *pts.last().unwrap(), from: pts[0], exact: false };
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for s in [0u8, 1, 2, 3] { w.stats.insert(s, (1154, 10)); }
+        let mut rt: Routes = HashMap::new();
+        rt.insert("rec_29".into(), mk(&[(2622, 3293), (2800, 3450), (2900, 3500)]));
+        rt.insert("rec_24".into(), mk(&[(2516, 3423), (2800, 3450), (2900, 3500)]));
+        rt.insert("rec_1".into(), mk(&[(3200, 3200), (3250, 3250)]));
+        for pos in [(2622, 3293, 0), (2516, 3423, 0)] {
+            w.me.pos = Some(pos);
+            assert!(!crate::recovery::safe_route(&w, &rt, "rec_29") && !crate::recovery::safe_route(&w, &rt, "rec_24"));
+            assert!(crate::recovery::safe_route(&w, &rt, "rec_1"));
+            let v = to_tower(&w, &rt);
+            assert!(!v.iter().any(|a| matches!(a, Action::Route(r) if r.starts_with("rec_"))), "{pos:?}: {v:?}");
+        }
     }
 
     #[test]
