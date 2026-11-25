@@ -78,6 +78,7 @@ pub struct DeskState {
     f_pick: u64, f_req: Option<u64>, f_open: Option<u64>, f_confirm: Option<u64>,
     /// every main_if change the owner saw during the trade: (frames since the pick, main_if), for the RATE line
     trace: Vec<(u64, Option<u16>)>,
+    peek: String,
     /// bumped at every pick: a partner re-picked before it saw the last turn end starts its turn afresh
     pub pick_id: u64,
     /// the owner's message seq at the pick: "Accepted trade." after it is the server's word that the trade completed
@@ -305,7 +306,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             d.closed_at = None; d.fails_row += 1;
             let pf = { let e = d.partner_fails.entry(partner.clone()).or_insert(0); *e += 1; *e };
             let desk_fails = d.fails_row;
-            let why = format!("owner held {:?} at the pick, {:?} now; trace [{}]", d.before, now_c,
+            let why = format!("owner held {:?} at the pick, {:?} now; last window {}; trace [{}]", d.before, now_c, d.peek,
                 d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect::<Vec<_>>().join(" "));
             d.current = None;
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
@@ -348,6 +349,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
     let load = d.load.clone();
     if open && d.f_open.is_none() { d.f_open = Some(w.frames); }
+    if open { d.peek = format!("mine {:?} other {:?} inv {:?} msgs {:?}", w.trade_mine.slots, w.trade_other.slots, w.inv.slots.iter().flatten().count(), w.recent.iter().rev().take(2).map(|(_, m)| m.clone()).collect::<Vec<_>>()); }
     if d.trace.last().is_none_or(|(_, m)| *m != w.main_if) && d.trace.len() < 12 { let f = w.frames.saturating_sub(d.f_pick); d.trace.push((f, w.main_if)); }
     if w.main_if == Some(IF_TRADECONFIRM) && d.f_confirm.is_none() { d.f_confirm = Some(w.frames); }
     drop(s);
