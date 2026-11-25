@@ -1030,6 +1030,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a desk west of White Wolf Mountain (the guild) takes two boat fares: a Cook without them earns them first, like a
             // Fisher dealt there (live 2026-11-25: 10 coinless Cooks stood at Lumbridge, "no route toward the fish desk")
             if west_side(desk.center[0]) && w.pos().is_some_and(|p| !west_side(p.0) && p.1 < 6400 && p.2 == 0) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+                // the treasury pays it (10 Cooks pickpocketing the same few marks took 15+ min); pickpocket only if it can't
+                if let Some(v) = want_coins(m, w, rt, sh, 2 * BOAT_FARE + 10) { return v; }
                 sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
                 return earn_fare(w, rt).unwrap_or_default();
             }
