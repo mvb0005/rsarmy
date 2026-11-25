@@ -904,3 +904,16 @@ Small calls made in the user's approved direction (memory `decide-small-design-c
   The axe rides in the pack: woodcut.rs2 takes the best axe carried, and Attack 1 can't wield mithril.
 - Known: with `bots/data/webwalk/` present in a checkout, `events::reflee_when_still_hit` and
   `fleet_fletch::tier_woodcutters_claim_their_own_trees` fail. Both pass without it, on main and on this branch.
+
+## 2026-11-25: Combat shifts train at the recruit pens, on a stateless daily schedule (slice 3 pilot)
+The plan named the Duel Arena, but dueling was deleted as dead code on 2026-11-21, so shifts use farm.rs's recruit pens
+(cows, chickens: 9 slots, free since the Steels' Attack-20 ceiling); goblins take any overflow. A pilot keeps `Job::Fisher`.
+Flipping it to Duelist would have pulled it into quest drafting, the supply book and the hide desk. Pilot i of N starts
+i x DAY/N into each UTC day, with no persisted state, so the schedule survives hot reloads. A shift lost to a reload resumes
+from what the bot carries or where it stands. Training order: Attack 5, Defence 5, then the lowest. Food: anchovies, which
+heal 3 and were added to survive::FOOD and the fleet KEEP. The owner cook keeps up to 6 anchovies inside its 20.
+**Surprises:**
+- `COM_STAB_DEFENSIVE` was 2284 (stab2, lunge: aggressive). The stab table's defensive style is stab3, 2283, so stab-sword
+  Steels never trained Defence.
+- Bare-handed fighters need the unarmed buttons (5860/5862/5861).
+- The pens' paper load counted questing and stat-less Steels.

@@ -103,6 +103,14 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    kit from the stock at Defence 5. **Exit:** within 48 h the pilot's median HP max goes 10 → ≥ 20 and ≥ 35/40 wear a
    steel kit; the Fishers' fish into the desk drops ≤ 10%; tick ms (mean/max) quoted at the arena N; non-thief
    DIED/day for the pilot does not rise. Then roll out job by job.
+   **Live 2026-11-25 (farm.rs "combat shifts", control `combat_shifts: 40`; fleet skill).** Not the arena (deleted
+   2026-11-21): the recruit pens, cows and chickens, which the Steels left at Attack 20. 3 on shift at a time (schedule
+   test: 3-4 all day), anchovies from the cooks' desk eaten, kit = each pilot's own banked bronze sword + wooden shield
+   (2 of 4; no stock yet, so no steel kit). Measured: 1/1/1/10 → 8/8/8/13 in ~1 h 47 min of shift (Gwen Glazer);
+   on-shift combat xp/h 1.6k in the first 15 min, 3.0-3.5k from level 5, pooled 2.8k (4 pilots, 50 min, absolute xp).
+   HP 20 needs ~13k combat xp, so ~4 shift-hours: 48 h (4 shift-hours) is borderline, day 3 likely. Fisher fishing xp/h per
+   bot 9.4k before, 9.2-9.7k during (fish_in unusable: 12 hot reloads in the hour, and `fish-tiers` drafted 20 Fishers to
+   Cooks). Tick 391 ms mean before, 135-286 during (other loads moved too; ~3 extra fighters is noise). 0 pilot deaths.
 
 ## (f) Open questions for the user
 1. Stock bank: the QM's bank, or a dedicated "Armoury" account?
