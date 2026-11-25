@@ -220,6 +220,12 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
     `<name> no raw lobster` (wait 60 s).
   - It deposits the notes and draws a pack per bank visit.
   - Cooked fish go into its own bank, and at `COOK_HANDIN` (200) they go to the owner as a stack (`wts lobster <n>`).
+- **Cooks fish while the pantry is short** (user: "can they fish instead?"):
+  - Under one stack (100 raw), a Cook with nothing raw of its own runs the Fisher arm: it banks its own packs and trades raw
+    stacks. It keeps `Job::Cook`.
+  - It cooks again at two stacks (hysteresis: `pantry::fish_switch`).
+  - Logs: `COOK→fish: pantry stock N` / `fish→COOK`. Status: `fleet.pantry.cooks_fishing`.
+  - A Cook with no pot buys one through `retool`. That's a long first trip: coins, then Gerrant's.
 - **Fallback:** no answer in ASK_WAIT (120 s), and the asker joins the desk queue itself.
 - What it replaced: RAW_BANK and the guild `fish_line` hand-off are gone; Rimmington keeps its line.
 - Cooked stock: `pantry::cooked_stock(site)`, status `fleet.pantry.cooked`, is the owner's notes plus bank: one stack per
