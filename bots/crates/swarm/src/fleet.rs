@@ -685,16 +685,20 @@ const TIER_COOK_MIN: u8 = 45;
 /// The tier desks' Cooks (`Site.cooks` each): a Cook under TIER_COOK_MIN goes back to site work; the vacancies are filled with
 /// the highest-cooking Cooks of another desk (never one mid-trade) or online Fishers, at TIER_COOK_MIN or more. (Live 2026-11-25:
 /// the first draft took the "best cooking" Fishers, all Cooking 1, and ten Cooks stood at the guild range unable to cook.)
+/// A bot that can work this tier desk: Cooking for the fish, and the Fishing level the site's door asks (the guild's 68; a Cook that
+/// can't enter has no path: live 2026-11-25, ten Cooks of Fishing 6-40 stood at the Lumbridge treasury)
+fn can_cook_at(s: &Shared, name: &str, site: &Site) -> bool {
+    s.fleet.stats.get(name).is_some_and(|x| x.0[3] >= TIER_COOK_MIN && x.0[1] >= site.min)
+}
 fn tier_cooks(s: &mut Shared, moves: &mut usize) {
     let lvl = |s: &Shared, n: &str| s.fleet.stats.get(n).map_or(1, |x| x.0[3]);
     for site in sites().sites.iter().filter(|x| x.kind == "fish" && x.cooks > 0 && !x.cook.is_empty()) {
-        let weak: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && m.site.as_deref() == Some(site.name.as_str()) && lvl(s, &m.name) < TIER_COOK_MIN
+        let weak: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && m.site.as_deref() == Some(site.name.as_str()) && !can_cook_at(s, &m.name, site)
             && s.live.get(&m.name).is_some_and(|l| l.online) && s.fleet.stats.contains_key(&m.name) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none())).map(|m| m.name.clone()).collect();
         for n in weak { if *moves >= 4 { return; } s.event(format!("{n}: Cooking {} is under the {} desk's {TIER_COOK_MIN}; → site work", lvl(s, &n), site.name)); assign_job(s, &n); *moves += 1; }
         while cooks_at(s, &site.name) < site.cooks && *moves < 4 {
-            let Some(n) = s.roster.iter().filter(|m| !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && lvl(s, &m.name) >= TIER_COOK_MIN
-                && match m.job { Job::Cook => m.site.as_deref() != Some(site.name.as_str()) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()),
-                                 Job::Fisher => skill_level(s, &m.name, "fish") >= site.min, _ => false })
+            let Some(n) = s.roster.iter().filter(|m| !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && can_cook_at(s, &m.name, site)
+                && match m.job { Job::Cook => m.site.as_deref() != Some(site.name.as_str()) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()), Job::Fisher => true, _ => false })
                 .max_by_key(|m| (lvl(s, &m.name), m.name.clone())).map(|m| m.name.clone()) else { break };
             if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
             s.event(format!("{n}: → Cook at the {} desk (Cooking {}; {} of {})", site.name, lvl(s, &n), cooks_at(s, &site.name), site.cooks)); s.save_roster(); *moves += 1;
@@ -3818,6 +3822,7 @@ mod fish_tier_tests {
         cook(&mut s, "Weak Cook", "fish_guild", 1);
         for i in 0..12 { cook(&mut s, &format!("R{i:02} Cook"), "fish_rimmington", 60 + i as u8); }
         cook(&mut s, "Low Cook", "fish_rimmington", 20);
+        cook(&mut s, "Weak Fisher Cook", "fish_rimmington", 99); s.fleet.stats.get_mut("Weak Fisher Cook").unwrap().0[1] = 30; // can't enter the guild
         fisher(&mut s, "Raw Fisher", 77, vec![]); // Cooking 90 in the helper: a Fisher qualifies too, but a Cook with more wins
         s.fleet.stats.get_mut("Raw Fisher").unwrap().0[3] = 1;
         let mut moves = 0;
@@ -3826,7 +3831,7 @@ mod fish_tier_tests {
         assert_ne!(s.roster.iter().find(|m| m.name == "Weak Cook").unwrap().site.as_deref(), Some("fish_guild"), "the Cooking-1 guild Cook went back to site work");
         let at: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Cook && m.site.as_deref() == Some("fish_guild")).map(|m| m.name.as_str()).collect();
         assert!(at.contains(&"R11 Cook") && at.contains(&"R10 Cook"), "highest cooking first: {at:?}");
-        assert!(!at.contains(&"Low Cook") && !at.contains(&"Raw Fisher"), "{at:?}");
+        assert!(!at.contains(&"Low Cook") && !at.contains(&"Raw Fisher") && !at.contains(&"Weak Fisher Cook"), "{at:?}");
     }
 
     /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"
