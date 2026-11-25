@@ -204,30 +204,35 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
   Gerrant's for it (`fish_upgrade`: at most 4 at once, carries tool + 2 boat fares + 10; Gerrant stocks 2 of each, 1 per 400 ticks).
   The tier caps are the Rimmington reserve (75 Fishers - 55 = 20 stay).
 - Check: `state` -> `fleet.jobs`/`fleet.sites` (`fish_guild`), `kubectl logs ... | grep "fish_guild\|fisher → Cook"`.
-- **The pantry (pantry.rs, 2026-11-25; chat market, docs/toolkit/09-chat-market.md):** the guild's food bank. The owner is
-  the first online guild Cook by name, standing on (2585,3417) south of the booth. It never cooks or fishes, and it owns
-  two desk.rs desks:
-  - `pantry_in` (ToOwner): Fishers' raw catch, and Cooks' cooked fish.
-  - `pantry_out` (ToPartner): raw loads to the Cooks.
-- Chat at the booth (public):
-  - A full Fisher says `wts raw lobster <n>`. A Cook back from the range says `wts lobster <n>`. An empty Cook says
-    `wtb raw lobster 27`, asking for the kind the pantry holds most.
-  - The owner answers `<name> trade me` and queues the asker, or `<name> no raw lobster`. A Cook told no waits 60 s and asks again.
-  - No answer in ASK_WAIT (120 s): the asker joins the desk queue itself.
-  - The owner hands a raw load it holds straight to a waiting Cook, banks otherwise, and withdraws for Cooks.
-- What it replaced: Fishers never wait for a Cook and never drop or bank their own catch (RAW_BANK and the guild
-  `fish_line` hand-off are gone; Rimmington keeps its line). Cooks no longer bank cooked fish in their own banks.
-- The cooked stock is in the owner's bank: `pantry::cooked_stock(site)`, status `fleet.pantry.cooked`, for a courier leg
-  (Steels can't enter: the gate needs Fishing 68).
-- Watch: `state` → `fleet.pantry` (owner, stock, cooked, givers/cooks waiting, in/out desk stats); log lines `CHAT ask`,
-  `PANTRY answer`, `PANTRY banked`, `RATE desk pantry_*`, and every 5 min `PANTRY <owner> stock …` (says "need more Cooks" when
-  the raw stock rises by more than a load).
+- **The pantry (pantry.rs, 2026-11-25; chat market, docs/toolkit/09-chat-market.md):** the guild's food bank. Every
+  trade in or out is one banknote stack (cert = obj + 1).
+- **Owner:** pinned in `.tui/pantry-owner`: the first guild Cook by name, kept while it is a guild Cook, online or not.
+  `tier_cooks` never moves it.
+  - It stands on (2585,3417) south of the booth and never cooks or fishes.
+  - It holds the stock as notes in its pack. A bank visit only turns loose or banked fish into notes.
+  - Desks: `pantry_in` (ToOwner: note stacks in), `pantry_out` (ToPartner: raw notes to Cooks).
+- **Fishers:**
+  - A Fisher banks each full pack itself at the guild booth, together with its junk (knives, axes, a Rimmington catch).
+  - Once its bank holds `FISHER_HANDIN` (200) of a raw kind, that visit withdraws the kind as notes.
+  - At the booth it says `wts raw lobster <n>`, and the owner answers `<name> trade me`. A Fisher with a few fish never offers.
+- **Cooks:**
+  - With nothing to cook or draw, a Cook says `wtb raw lobster 200`. It gets a stack of at least `CHEF_MIN` (100), or
+    `<name> no raw lobster` (wait 60 s).
+  - It deposits the notes and draws a pack per bank visit.
+  - Cooked fish go into its own bank, and at `COOK_HANDIN` (200) they go to the owner as a stack (`wts lobster <n>`).
+- **Fallback:** no answer in ASK_WAIT (120 s), and the asker joins the desk queue itself.
+- What it replaced: RAW_BANK and the guild `fish_line` hand-off are gone; Rimmington keeps its line.
+- Cooked stock: `pantry::cooked_stock(site)`, status `fleet.pantry.cooked`, is the owner's notes plus bank: one stack per
+  kind for a courier leg. Steels can't enter, because the gate needs Fishing 68.
+- Watch:
+  - `state` → `fleet.pantry` (owner, stock, cooked, givers/cooks waiting, bank_visits, in/out desk stats).
+  - Logs: `CHAT ask`, `PANTRY answer`, `PANTRY notes: bank visit N`, `RATE desk pantry_*` (items = the stack).
+  - Every 5 min, `PANTRY <owner> stock … in S stacks F fish (avg) … bank visits … verdict`.
 - Pitfalls hit on day one (all fixed):
-  - After a hot reload, players already in view have no name (`pidN`: no appearance block). The owner ignored every
-    Cook it had walked in with, until `owner_listen` resolved `pidN` by the live player index.
-  - A 28-fish giver against 27 free slots, with the owner holding its coins, looped on an empty bank visit. The owner
-    now banks its whole pack.
-  - Cooks got partial loads when the handed-in cooked fish filled the pack. They now go into the bank on the
-    withdrawal visit.
+  - After a hot reload, players already in view have no name (`pidN`: no appearance block), so the owner ignored the
+    Cooks it had walked in with. `owner_listen` now resolves them by the live player index.
+  - The owner was "first online Cook", so a reload's first think picked another owner, and Ned cooked his load. It is pinned now.
+  - Per-pack trades made the owner the bottleneck: 84 trades per 10 min, 7-10 givers waiting, a 75 s median wait.
+    Note stacks replaced them.
 - Combat shifts: 2 deaths in one shift end it for that window (`farm::SHIFT_DEATHS`), and the pilot fishes again. Guild
   raw fish and the pot or harpoon count as the Fisher's (`raw_held`, `fisher_keeps`).
