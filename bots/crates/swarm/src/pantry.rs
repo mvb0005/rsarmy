@@ -34,7 +34,8 @@ pub const STATUS_EVERY: Duration = Duration::from_secs(300);
 /// a change of the raw stock bigger than one load between two status lines is a trend
 const LOAD: i64 = 27;
 /// a window up within this long: no bank op, no pick (the gap between the trade screens)
-const WINDOW_GAP: Duration = Duration::from_millis(2500);
+/// (desk.rs's own pick guard: 1.5 s; 2.5 s cost the owner a second per load at ~8 loads a minute)
+const WINDOW_GAP: Duration = Duration::from_millis(1500);
 
 /// the site runs a pantry: a fishing site whose Cooks bank, with its own raw fish (the guild; Rimmington has no bank)
 pub fn is_pantry(site: &Site) -> bool { site.banks_fish() && !site.raw.is_empty() }
@@ -125,6 +126,8 @@ pub fn status_line(owner: &str, stock: &[(&str, u32)], prev: Option<u32>, fisher
                    in_: (u64, u64), out_: (u64, u64), cooked: u32, cooked_prev: Option<u32>, mins: u64) -> String {
     let total: u32 = stock.iter().map(|(_, n)| *n).sum();
     let d = prev.map(|p| total as i64 - p as i64);
+    // (givers queueing at the booth: the owner, one trade and one bank visit per load, is the limit)
+    let busy = if fishers >= 5 { format!("; the owner is the limit ({fishers} givers waiting)") } else { String::new() };
     let verdict = match d {
         // (Cooks waiting while it rises: the owner, not the Cooks, is the limit)
         Some(d) if d > LOAD && cooks_waiting > 0 => "rising while Cooks wait: the owner is the limit",
@@ -136,7 +139,7 @@ pub fn status_line(owner: &str, stock: &[(&str, u32)], prev: Option<u32>, fisher
     };
     let kinds: Vec<String> = stock.iter().map(|(k, n)| format!("{k} {n}")).collect();
     format!("PANTRY {owner} stock {total} raw ({}; {} in {mins} min) · waiting {fishers} givers, {cooks_waiting} Cooks · in {} loads {} fish, out {} loads {} fish · {cooks} Cooks, cooked stock {cooked} ({}) · {verdict}",
-        kinds.join(", "), d.map_or("?".into(), |d| format!("{d:+}")), in_.0, in_.1, out_.0, out_.1, cooked_prev.map_or("?".into(), |p| format!("{:+}", cooked as i64 - p as i64)))
+        kinds.join(", "), d.map_or("?".into(), |d| format!("{d:+}")), in_.0, in_.1, out_.0, out_.1, cooked_prev.map_or("?".into(), |p| format!("{:+}", cooked as i64 - p as i64))) + &busy
 }
 
 fn waiting(s: &Shared, spec: &DeskSpec, near: (i32, i32)) -> Vec<String> {
@@ -435,6 +438,7 @@ mod tests {
         assert!(status_line("N", &[("raw lobster", 0)], Some(0), 0, 3, 9, (0, 0), (0, 0), 0, None, 5).contains("Cooks wait on the Fishers"));
         assert!(status_line("N", &[("raw lobster", 140)], Some(60), 0, 3, 9, (0, 0), (0, 0), 0, None, 5).contains("the owner is the limit"));
         assert!(status_line("N", &[("raw lobster", 50)], Some(40), 0, 0, 9, (0, 0), (0, 0), 0, None, 5).ends_with("steady"));
+        assert!(status_line("N", &[("raw lobster", 50)], Some(40), 8, 0, 9, (0, 0), (0, 0), 0, None, 5).ends_with("the owner is the limit (8 givers waiting)"));
     }
 
     /// the owner is the first online guild Cook by name; Rimmington's Cooks and offline ones never own it
