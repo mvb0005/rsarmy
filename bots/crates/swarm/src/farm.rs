@@ -802,7 +802,10 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
     if let (Some(st), Some(c)) = (win, cur) { if st == c { return (Shift::Fight, false); } }
     let stats_in = w.stats.get(&3).is_some_and(|x| x.0 > 0);
     if let Some(st) = win {
-        if now - st + SHIFT_MIN_LEFT <= SHIFT_SECS && stats_in && raw_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
+        // (a shift already under way, its record lost to a hot reload: in a pen, or carrying the kit or the shift's food, resumes
+        // to the window's end; only a fresh start needs SHIFT_MIN_LEFT. Gus Fisher left his pen 18 min early after a reload)
+        let resuming = in_pen(w) || shift_leftovers(w);
+        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && stats_in && raw_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
             ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None });
             CTL.lock().unwrap().insert(name.to_string(), DuelCtl::default());

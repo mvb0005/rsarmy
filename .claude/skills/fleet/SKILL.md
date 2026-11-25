@@ -135,6 +135,19 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - **Axes to swarm-wood:** desks don't cross pods, so a courier drops ≤ 10 mithril axes on the Cutler's tile (the knife
   spot). The Cutler takes what its Woodcutters lack (60 s after the drop), and the courier takes the rest back at 150 s.
   The Cutler hands them out at the knife desk. Look for `STOCK axe run` events and `fleet.stock.axes`.
+## Combat shifts (slice 3 pilot, 2026-11-25; farm.rs "combat shifts")
+- Control `"combat_shifts": N` (swarm pod): the first N Fishers by sorted name are pilots. Pilot i's window starts at
+  i x 86400/N s into each UTC day and lasts 2 h (stateless: survives reloads), so 40 pilots means 3-4 on shift at once.
+- A shift starts inside the window (>= 20 min left) when the Fisher holds no raw fish (right after a fish-desk delivery).
+  It keeps `Job::Fisher`; `fleet::think` calls `farm::shift_note` (before the events) and `farm::shift_tick`, and the
+  Fisher arm of `fleet::plan` calls `farm::shift_plan`.
+- Way in: food (anchovies, then shrimps: own bank first, else the cooks' food desk, whose owner keeps up to 6 anchovies
+  inside its 20), the nearest bank (junk out, food and own banked kit in: `supply::bank_fetch`), then the recruit pens
+  (cows/chickens, after the farming Steels; goblins only when full). It fights with `duel::tick`: Attack 5, Defence 5,
+  then the lowest; the unarmed buttons when bare-handed. No flee in the pen, no loot, eats below half hp.
+- After the window: unwield the kit, bank it with the leftover food and loot at the nearest bank, then fish.
+- Live: `state` → `farm.shifts` (pilots, windows_open, on[]: mins, gained, lv0/lv, pen, kit). Log: `SHIFT start` /
+  `SHIFT end: +X combat xp in M min (X/h)`. A hot reload restarts the shift record (gained counts from the reload).
 
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
