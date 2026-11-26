@@ -159,7 +159,7 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   job by sorted name are its pilots (`farm::SHIFT_JOBS`; the RC group's jobs never). Pilot i of a job's N starts at
   i x 86400/N s into each UTC day and lasts 2 h (stateless: survives reloads), so N x 2/24 are on at once per job (40
   Fishers 3-4, 87 Diggers 7-8): the pilot count is the cap. Coal at 87 Digger pilots: see docs/BACKLOG.md Done (item 2).
-- **Diggers (2026-11-26):** a shift starts on the surface with no ore and no ore notes held (right after a bank or QM
+- **Diggers (2026-11-26):** a shift starts (a guild Digger: also at work underground, `farm::start_place`; food from the food desks first, 5-min postpone; bones buried on shift) on the surface with no ore and no ore notes held (right after a bank or QM
   hand-in; the Mining Guild's Diggers start when they surface at Falador east), never for a hub (Ardougne) site's Digger.
   Food: own bank, else the cooks' desk, else postponed (never the pantry: Fishing 68). Pickaxes are kept through the bank
   visits (`farm::shift_keeps`); no tool re-wield on shift; with its pickaxe worn it fights on the pickaxe tab (5576/5579/5577).
