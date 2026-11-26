@@ -1455,8 +1455,10 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3)?;
     if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
     let bad: Vec<u16> = { let b = BAD_NPCS.lock().unwrap(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
-    let mark = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid))
-        .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid));
+    // marks we can walk up to (a man behind a fence or a shut door answers "I can't reach that!"): the closest few by distance
+    let mut cand: Vec<&_> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid)).collect();
+    cand.sort_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid));
+    let mark = cand.into_iter().take(6).find(|n| w.dist(n.x, n.z) <= 1 || reachable(w, (n.x, n.z), 1));
     // no mark in sight: wait here for one (the rest of the plan would walk us off to where we can't pay or work)
     let Some(mark) = mark else { return Some(vec![Action::WalkNear(c.0, c.1, 3)]) };
     // a failed pick hits 1 and stuns: not a Thief (whose death is its heal), so rest first (Diggers died here at 10 hp, 2026-11-22)
