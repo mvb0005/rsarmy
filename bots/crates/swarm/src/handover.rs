@@ -115,6 +115,13 @@ fn pid_of(w: &World, who: &str) -> Option<u16> {
 }
 fn total(w: &World, obj: u16) -> Option<u32> { w.bank_seen.then(|| w.bank.count(obj) + w.inv.count(obj)) }
 
+/// the item kind filling the most pack slots, other than `keep`
+fn bulkiest(w: &World, keep: u16) -> Option<u16> {
+    let mut n: HashMap<u16, usize> = HashMap::new();
+    for (o, _) in w.inv.slots.iter().flatten() { if *o != keep { *n.entry(*o).or_default() += 1; } }
+    n.into_iter().max_by_key(|(o, k)| (*k, *o)).map(|(o, _)| o)
+}
+
 /// One step of either side, pure: `reqs` are the trade requests heard this think (names).
 pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: bool) -> Do {
     let (obj, n) = (h.e.obj, h.e.n);
@@ -162,6 +169,8 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
         if h.base.is_some() && w.inv.count(obj) < n { return Do::Wait; }
         if w.inv.count(obj) < n {
             if total(w, obj).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", total(w, obj).unwrap_or(0))); }
+            // a full pack takes nothing: the kind filling the most slots goes in first (Quartz came with 25 essence)
+            if w.free_slots() == 0 && !w.has(obj) { if let Some(o) = bulkiest(w, obj) { return Do::Bank(vec![BankOp::DepositAll(o)]); } }
             return Do::Bank(vec![BankOp::WithdrawN { obj, n: n - w.inv.count(obj) }]);
         }
         // exactly n in the pack: offer-all then gives the load (a stack over it goes back first)
@@ -173,9 +182,7 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
         return Do::Wait;
     }
     // receiver: a free slot for a non-stacking item, then answer the giver's request once
-    if w.free_slots() == 0 && !w.has(obj) {
-        if let Some(o) = w.inv.slots.iter().flatten().map(|(o, _)| *o).find(|o| *o != obj) { return Do::Bank(vec![BankOp::DepositAll(o)]); }
-    }
+    if w.free_slots() == 0 && !w.has(obj) { if let Some(o) = bulkiest(w, obj) { return Do::Bank(vec![BankOp::DepositAll(o)]); } }
     let np = norm_name(partner);
     if !gap && reqs.iter().any(|r| norm_name(r) == np) && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_millis(1200)) {
         if let Some(pid) = pid_of(w, partner) { h.requested = Some(now); return Do::Request(pid); }
@@ -337,6 +344,10 @@ mod tests {
         let mut e = entry(); e.obj = COINS; e.n = 1000;
         let mut h = Hand::new(e, true, t);
         let mut w = world(true); w.bank_seen = true; w.bank.slots = vec![Some((COINS, 16_000))];
+        for s in w.inv.slots.iter_mut() { *s = Some((ESSENCE, 1)); }
+        w.inv.slots[0] = Some((NATURE_TALISMAN, 1));
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::DepositAll(ESSENCE)]), "a full pack: room first");
+        w.inv.slots = vec![None; 28];
         w.inv.slots[0] = Some((COINS, 300));
         assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::WithdrawN { obj: COINS, n: 700 }]));
         w.inv.slots[0] = Some((COINS, 1300));
