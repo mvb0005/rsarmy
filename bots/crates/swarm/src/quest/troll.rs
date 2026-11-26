@@ -339,8 +339,12 @@ fn step(stage: usize, w: &World) -> Do {
             let worn = w.worn.count(BOOTS) > 0;
             if !worn && matches!(s, None | Some(Spot::Hut | Spot::Yard | Spot::SecretWay)) {
                 if w.has(BOOTS) { return Do::Wear { obj: BOOTS }; }
+                // a banked pair before a new one (Ned Steel bought ~20: see below), one at a time (they don't stack)
+                if w.bank_seen && w.bank.count(BOOTS) > 0 && s.is_none() { return Do::WithdrawN { obj: BOOTS, n: 1, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
                 if w.inv.count(COINS) < 12 { return Do::WithdrawN { obj: COINS, n: 100, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }; }
-                if in_hut(w) { return Do::Talk { npc: TENZING, at: AT_TENZING, choices: &["Can I buy some Climbing boots?", "OK, sounds good."] }; }
+                // one pair: the talk ends on the first. Tenzing's menu loops back after a sale (death_sherpa.rs2 `while($op ! null)`),
+                // and a plain Talk answered "Can I buy some Climbing boots?" again and again: Ned Steel bought ~20 (2026-11-26)
+                if in_hut(w) { return Do::TalkFor { npc: TENZING, at: AT_TENZING, choices: &["Can I buy some Climbing boots?", "OK, sounds good."], gets: BOOTS, msg: "Tenzing has given you some Climbing boots" }; }
                 return match s { Some(s) => homeward(s).unwrap(), None => INTO_HUT };
             }
             let Some(s) = s else { return INTO_HUT };
@@ -450,6 +454,12 @@ mod tests {
         w.inv.slots[0] = Some((COINS, 500));
         if db().is_some() {
             assert_eq!(step(1, &w), super::super::death::INTO_HUT);
+            // a banked pair first (one: they don't stack), and in the hut one bought pair ends the talk (Ned Steel bought ~20)
+            let mut b = at(2896, 3530, 0); b.texts = w.texts.clone(); b.inv.slots[0] = Some((COINS, 500));
+            b.bank_seen = true; b.bank.slots = vec![Some((BOOTS, 19))];
+            assert_eq!(step(1, &b), Do::WithdrawN { obj: BOOTS, n: 1, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
+            let mut hut = at(2821, 3555, 0); hut.texts = w.texts.clone(); hut.inv.slots[0] = Some((COINS, 500));
+            assert!(matches!(step(1, &hut), Do::TalkFor { npc: TENZING, gets: BOOTS, .. }), "{:?}", step(1, &hut));
             w.worn.slots[10] = Some((BOOTS, 1));
             let w2 = { let mut x = at(2905, 3615, 0); x.texts = w.texts.clone(); x.worn = w.worn.clone(); x };
             assert!(matches!(step(1, &w2), Do::Fight { npc: DAD, .. }));
