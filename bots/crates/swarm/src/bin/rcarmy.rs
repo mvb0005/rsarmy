@@ -313,6 +313,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // open on the old process's watch and nobody would ever close it (Runelord stuck "busy")
                     let desk_busy = { let s = sh.lock().unwrap(); (job == Job::Crafter && s.trade.current.is_some()) || s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
                     if (!army::in_trade(&w) && !desk_busy) || waited > Duration::from_secs(15) {
+                        // combat prayers off for the handover: nobody re-arms the drain timer for the 1-3 s gap, and a 3-prayer
+                        // set pays 3 points per fire (the new process turns them on again: free)
+                        if job == Job::Duelist { swarm::duel::prayers_off(&w, &mut ss.out); }
                         if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                         let (enc, dec) = (ss.out.enc_state(), ss.frames.state());
                         let fd = match ss.stream.into_std() { Ok(s) => { use std::os::fd::IntoRawFd; s.into_raw_fd() } Err(e) => return format!("reload: into_std: {e}") };
