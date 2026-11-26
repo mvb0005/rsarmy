@@ -10,10 +10,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-4. **doing 2026-11-26** **Why a shift Fisher never unnotes its lobsters** (farm.rs shift_plan bank visit). Eli Chandl took 184 × 5 notes
-   (920 lobsters) before 71c7964 stopped the repeat. The bank visit that should unnote them was never proven. The
-   "SHIFT postponed [bank food, desk tried, pantry]" instrument is live: read it, prove the cause, fix it.
-   Exit: a shift Fisher with cooked notes withdraws them unnoted on its next bank visit (log line).
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
@@ -41,6 +37,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
 
 ## Done
+- 2026-11-26 Shift Fisher never unnoted its lobsters (f4d7f37): the first supply visit found no food and set `banked`; the pantry trade then paid notes, the bank step was skipped and the Fisher walked to the pen with notes. Now notes in the pack reopen one bank visit (deposit unnotes, withdraw food; log "SHIFT food: unnoted N"), plus a legacy banked-note path. Unit-tested (supply_ops); verify live by that log line.
 - 2026-11-26 Runelord's trade closes after an event: measured, no code change. swarm-rc-0 window 6.3 h (since the 10:51Z reload): 4677 trades, idle 251 of 37667 ticks = 0.67% (exit ≤ 3% met); holes > 30 ticks: 4 (43-56 ticks, 0.44%), all triffid-plant episodes in the altar (npc 411; Runelord's own plant: he waits beside it ~27 s and re-picks every 2 s, which closes ferries' trades, "PANIC trade failed 3x, benching"; or a danger flee, 692381). The instrument is live under another wording ("event plan closes the trade", 8 lines on 11-26, 0 on 11-25; "we closed it" 11 in window); the old text "closes an open trade" never matched. Residual if wanted: pick Runelord's plant only in the gap after a craft, not every 2 s.
 
 3. **Steels at Prayer 43 go to the giants first** (farm.rs pen dealing). With Protect from Melee flicked they take 0 damage
