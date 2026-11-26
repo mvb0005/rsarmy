@@ -452,6 +452,20 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // bad loot tiles for 2 min; npcs barred: (-1, nid) someone else's fight, 10 s; (-2, nid) unreachable, 10 min
     c.g_bad_tiles.retain(|(b, t)| t.elapsed() < Duration::from_secs(bar_secs(b.0)));
 
+    // "I'm already under attack!" (single-way Wilderness pen): our target isn't the npc hitting us, and every re-attack (the flick's
+    // OPNPC2 too) on it is refused: retarget to the attacker (Gus, Ada, Fen Steel stood 6 min at the hobgoblins, 2026-11-26)
+    if c.last_op.is_some() && w.msg_since(c.g_op_seq, "already under attack") {
+        let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
+        let att = crate::exec::attacker_of(&w.npcs.list, me, w.pid).filter(|n| pen.npcs.contains(&n.ntype)).map(|n| n.nid);
+        c.g_op_seq = w.msg_seq;
+        if let Some(nid) = att.filter(|n| Some(*n) != c.g_target) {
+            let mut claims = CLAIMS.lock().unwrap();
+            if let Some(t) = c.g_target { claims.remove(&t); }
+            claims.insert(nid, (name.to_string(), Instant::now()));
+            eprintln!("[rcarmy] {name}: FIGHT retarget {:?} -> attacker #{nid} (already under attack)", c.g_target);
+            c.g_target = Some(nid); c.g_target_at = None; c.last_op = None;
+        }
+    }
     // our current target first (before looting: a cow's hide pickup outlasted the kill check, so no cow kill was counted)
     let visible = |nid: u16| w.npcs.list.iter().any(|n| n.nid == nid && pen.npcs.contains(&n.ntype));
     {
