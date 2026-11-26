@@ -808,7 +808,9 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
             Plan::Wait => return Some(vec![]),
             Plan::NeedCoins => {
                 if let Some(why) = refused(name) { give_up(name, b, id, &format!("no coins in the bank and none from the treasury ({why})")); continue; }
-                if coin_ask(name).is_none() { log(format!("{name}: QUEST {id} out of coins: to the treasury for {QUEST_COINS}")); }
+                // the whole count the step is short of (Harold's dice: up to 1100), never under the default
+                let want = super::NEED_COINS.with(|c| c.replace(0)).max(QUEST_COINS);
+                if coin_ask(name).is_none() { log(format!("{name}: QUEST {id} out of coins: to the treasury for {want}")); COIN_ASK.lock().unwrap().insert(name.to_string(), want); }
                 match coin_trip(name, w) {
                     Some(v) => return Some(v),
                     None => { give_up(name, b, id, "no coins in the bank and no treasury spot"); continue; }

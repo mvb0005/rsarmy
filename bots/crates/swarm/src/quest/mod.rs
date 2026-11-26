@@ -588,6 +588,11 @@ pub fn train(id: &str, w: &World, seed: usize) -> Option<(String, Do)> {
 /// it can itself (`train` has nothing). quest::role collects them at the fleet's desk.
 /// The items a quest's next steps take that another bot can make, as (obj, count still lacking): the quest-supply path
 /// (crate::questsupply) trades them to the Steel, and the spec gathers them itself only as the fallback. Empty: none now.
+thread_local! {
+    /// the coins the last Plan::NeedCoins was short of (a WithdrawN's count; 0: the treasury's default, quest::role::QUEST_COINS)
+    pub static NEED_COINS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 pub fn needs(id: &str, w: &World) -> Vec<(u16, u32)> {
     match id { "death" => death::needs(w), _ => vec![] }
 }
@@ -1295,6 +1300,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         }
         Do::WithdrawN { obj, n, booth } => {
             if w.inv.count(obj) >= n { return Plan::Wait; }
+            // coins the bank can't cover: the treasury, for the whole count (Mae Steel's dice money for Harold: the bank's
+            // last coins withdrawn over and over, "WithdrawN 995 planned 13 times", 2026-11-26)
+            if obj == crate::ids::COINS && w.bank_lacks(obj) { NEED_COINS.with(|c| c.set(n)); return Plan::NeedCoins; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
             // a full pack: the bank op ends at once with nothing withdrawn and the same plan comes back (Mae Steel,
             // 28/28 with 7 goblin mails: "WithdrawN 2142 planned 13 times in a row", 2026-11-19). Room first
