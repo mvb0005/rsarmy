@@ -143,6 +143,13 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
         // essence in the line's altar: the tick crafts it once the desk has booked the trade (the planner runs the moment
         // the window closes: crafting here read every trade as failed, 2026-11-26)
         if std::ptr::eq(here, LINE) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
+        // only the talisman, the rune stack and one food: anything else (a random event's gift) takes a slot a load needs
+        let food_id = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.has(*o));
+        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == LINE.talisman || site::RUNES.contains(o) || Some(*o) == food_id)) || food_count(w) > FOOD_HELD {
+            let mut keep = vec![ESSENCE, LINE.talisman]; keep.extend(site::RUNES);
+            if let Some(f) = food_id { if food_count(w) <= FOOD_HELD { keep.push(f); } }
+            return vec![Action::Drop { keep }];
+        }
         if !std::ptr::eq(here, LINE) || w.in_danger() || runes(w) >= RUNE_BANK_AT || (solo && stock) { return vec![site::exit_altar(w)]; }
         let s = LINE.crafter_spot;
         return if w.dist(s.0, s.1) > 0 { vec![Action::WalkTo(s.0, s.1)] } else { vec![] };
@@ -200,13 +207,13 @@ pub fn feeder_plan(w: &World, rt: &Routes) -> Vec<Action> {
     if army::in_trade(w) { return vec![]; }
     let ess = w.inv.count(ESSENCE);
     if let Some(here) = site::of_region(w.region()) {
-        // (more than a load doesn't fit crafter 2's pack: out, and the extra goes back at the bank)
-        return if std::ptr::eq(here, LINE) && ess > 0 && ess <= FEEDER_LOAD { vec![] } else { vec![site::exit_altar(w)] };
+        // (a load is exactly FEEDER_LOAD, offered by count: what's left over goes back at the bank)
+        return if std::ptr::eq(here, LINE) && ess >= FEEDER_LOAD { vec![] } else { vec![site::exit_altar(w)] };
     }
     if let Some(v) = army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
     let junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != ESSENCE && *o != LINE.talisman).collect();
-    if ess == FEEDER_LOAD && w.has(LINE.talisman) && junk.is_empty() { return to_altar(w, rt, 4); }
+    if ess >= FEEDER_LOAD && w.has(LINE.talisman) && junk.is_empty() { return to_altar(w, rt, 4); }
     if junk.is_empty() && ess == 0 && w.bank_lacks(ESSENCE) && w.has(LINE.talisman) { return for_notes(w, rt); }
     let (bank, booth) = bank_here(w);
     if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
@@ -218,8 +225,8 @@ pub fn feeder_bank_ops(w: &World) -> Vec<BankOp> {
     for (o, _) in w.inv.slots.iter().flatten() {
         if *o != ESSENCE && *o != LINE.talisman && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
     }
-    // a load over FEEDER_LOAD doesn't fit crafter 2's pack: the extra goes back
-    if w.inv.count(ESSENCE) > FEEDER_LOAD { ops.push(BankOp::DepositAll(ESSENCE)); }
+    // a leftover under a load (the 2 a 27-essence trip keeps) goes back, then a full load comes out
+    if (1..FEEDER_LOAD).contains(&w.inv.count(ESSENCE)) { ops.push(BankOp::DepositAll(ESSENCE)); }
     if !w.has(LINE.talisman) { ops.push(BankOp::WithdrawOne(LINE.talisman)); }
     ops.push(BankOp::WithdrawN { obj: ESSENCE, n: FEEDER_LOAD });
     ops
@@ -312,7 +319,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             return;
         }
         if exec.busy() && !army::in_trade(w) { return; }
-        crate::desk::owner_tick(name, &[&DESK], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, 0)]));
+        // exactly FEEDER_LOAD a trade (offered by count): our talisman, runes and food leave room for that many, never 27
+        crate::desk::owner_tick(name, &[&DESK], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, FEEDER_LOAD)]));
         return;
     }
     if FEEDERS_ONLINE.load(Ordering::Relaxed) == 0 { notes_desk_tick(name, w, out, exec, sh, tc); }
@@ -322,7 +330,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
 pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, dc: &mut DeskCtl) {
     if site::of_region(w.region()).is_some_and(|h| std::ptr::eq(h, LINE)) {
         let owner = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
-        if let Some(owner) = owner { if w.inv.count(ESSENCE) > 0 || army::in_trade(w) { crate::desk::partner_tick(name, &owner, &DESK, &vec![(ESSENCE, 0)], w, out, sh, dc); } }
+        if let Some(owner) = owner { if w.inv.count(ESSENCE) >= FEEDER_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, &DESK, &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); } }
         return;
     }
     notes_desk_tick(name, w, out, exec, sh, tc);
@@ -401,6 +409,9 @@ mod tests {
         assert!(matches!(plan(&w, &rt).as_slice(), [Action::WalkTo(2842, 4833)]), "fed: to the desk tile");
         w.me.pos = Some((2842, 4833, 0));
         assert!(plan(&w, &rt).is_empty());
+        w.inv.slots[1] = Some((1891, 1)); w.inv.slots[2] = Some((1891, 1)); // a gift: two cakes
+        assert!(matches!(plan(&w, &rt).as_slice(), [Action::Drop { .. }]), "a gift takes a load's slot: dropped");
+        w.inv.slots[1] = None; w.inv.slots[2] = None;
         w.inv.slots[0] = Some((AIR_RUNE, RUNE_BANK_AT));
         assert!(matches!(plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0), "runes to the bank");
         w.inv.slots[0] = Some((AIR_RUNE, 100));
@@ -474,8 +485,10 @@ mod tests {
         assert!(feeder_plan(&w, &rt).is_empty(), "loaded in the altar: the desk");
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((AIR_TALISMAN, 1));
         assert!(matches!(feeder_plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
-        // 27 (a Miner's trip from before the job change): out, and at the bank 2 go back
+        // 27 in the altar: it stays and trades 25 by count; the 2 left over send it out, and back into the bank
         fill(&mut w, ESSENCE, 27);
+        assert!(feeder_plan(&w, &rt).is_empty());
+        w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((AIR_TALISMAN, 1)); fill(&mut w, ESSENCE, 2);
         assert!(matches!(feeder_plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
         w.me.pos = Some((3013, 3356, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500))];
         assert!(matches!(feeder_plan(&w, &rt).first(), Some(Action::BankOps { ops, .. }) if ops.contains(&BankOp::DepositAll(ESSENCE))));
