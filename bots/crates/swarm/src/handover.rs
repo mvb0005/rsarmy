@@ -180,11 +180,9 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
     if !gap && reqs.iter().any(|r| norm_name(r) == np) && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_millis(1200)) {
         if let Some(pid) = pid_of(w, partner) { h.requested = Some(now); return Do::Request(pid); }
     }
-    // the giver in view but no request heard for 20 s: ask it ourselves (two requests open the trade)
-    if !gap && w.chat.is_none() && now.duration_since(h.since) > Duration::from_secs(20) && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_secs(6)) {
-        if let Some(pid) = pid_of(w, partner) { h.requested = Some(now); return Do::Request(pid); }
-        h.why = "the giver is not in view";
-    }
+    // (never ask the giver ourselves: one giver serves its receivers in turn, and a dozen receivers asking a crafter-2
+    // giver at once kept its bank visit from finishing, 2026-11-26)
+    if pid_of(w, partner).is_none() { h.why = "the giver is not in view"; }
     Do::Wait
 }
 
