@@ -89,12 +89,14 @@ pub struct Hand {
     pub offered: Option<Instant>,
     /// offer-X sent: (the count-dialog counter then, the count to answer)
     pub x: Option<(u64, u32)>,
+    /// whom the last trade window was with
+    pub last_partner: Option<String>,
     /// why the last think waited (logged every WHY_EVERY)
     pub why: &'static str,
     pub why_logged: Option<Instant>,
 }
 const WHY_EVERY: Duration = Duration::from_secs(60);
-impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, why: "", why_logged: None } } }
+impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", why_logged: None } } }
 
 /// what one think does
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +113,8 @@ pub enum Do {
     Accept(u16),
     Wait,
     Done(String),
+    /// the load left us, but not in a trade with the receiver
+    Lost(String),
     Abandon(String),
 }
 
@@ -135,11 +139,18 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
     let b = crate::chatmarket::bank_booth(h.e.bank);
     let trading = crate::army::in_trade(w);
     if trading { h.seen = Some(now); }
+    if trading { if let Some(p) = crate::desk::window_partner(w) { h.last_partner = Some(p); } }
     let partner = if h.giver { &h.e.to } else { &h.e.from };
     // finished?
     if !trading && h.seen.is_none_or(|t| now.duration_since(t) > Duration::from_millis(1200)) {
         if h.giver {
-            if let Some(base) = h.base { let t = total(w, obj).unwrap_or(w.inv.count(obj)); if t + n <= base { return Do::Done(format!("gave {n} to {partner} (pack + bank {base} → {t})")); } }
+            if let Some(base) = h.base { let t = total(w, obj).unwrap_or(w.inv.count(obj)); if t + n <= base {
+                // only a trade with the receiver counts (Gus Steel's second talisman ended with Fen Steel and read as given, 2026-11-26)
+                return match h.last_partner.as_deref() {
+                    Some(p) if norm_name(p) == norm_name(partner) => Do::Done(format!("gave {n} to {partner} (pack + bank {base} → {t})")),
+                    other => Do::Lost(format!("pack + bank {base} → {t}, last window with {}", other.unwrap_or("nobody"))),
+                };
+            } }
         } else if let Some(base) = h.base { if w.inv.count(obj) >= base + n { return Do::Done(format!("got {n} from {partner} (pack {base} → {})", w.inv.count(obj))); } }
     }
     if !trading && now.duration_since(h.since) > MAX_TIME { return Do::Abandon(format!("no trade with {partner} in {} min", MAX_TIME.as_secs() / 60)); }
@@ -266,6 +277,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             sh.lock().unwrap().event(format!("{name}: {tag}: done, {why}"));
             return false;
         }
+        Do::Lost(why) => {
+            let key = h.e.key();
+            active.remove(name); drop(active);
+            ABANDONED.lock().unwrap().insert(key, Instant::now());
+            sh.lock().unwrap().event(format!("{name}: {tag}: LOST, not given to the receiver ({why}); not marked done"));
+            return false;
+        }
         Do::Abandon(why) => {
             let key = h.e.key();
             active.remove(name); drop(active);
@@ -313,7 +331,7 @@ mod tests {
         w2.others.names.insert(7, "quartz".into());
         assert_eq!(step(&mut h, &w2, t, &[], false), Do::Request(7));
         assert_eq!(step(&mut h, &w2, t + Duration::from_secs(1), &[], false), Do::Wait, "one request per 4 s");
-        w2.main_if = Some(IF_TRADEMAIN);
+        w2.main_if = Some(IF_TRADEMAIN); w2.texts.insert(crate::desk::COM_TRADE_OTHERPLAYER, "Trading With: Quartz".into());
         assert_eq!(step(&mut h, &w2, t + Duration::from_secs(2), &[], false), Do::Offer(0));
         w2.inv.slots[0] = None; w2.trade_mine.slots = vec![Some((NATURE_TALISMAN, 1))];
         assert_eq!(step(&mut h, &w2, t + Duration::from_secs(3), &[], false), Do::Accept(COM_TRADEMAIN_ACCEPT));
@@ -322,6 +340,9 @@ mod tests {
         w2.main_if = None; w2.trade_mine.slots = vec![];
         assert_eq!(step(&mut h, &w2, t + Duration::from_secs(5), &[], false), Do::Wait, "right after the window: wait for the inventory");
         assert!(matches!(step(&mut h, &w2, t + Duration::from_secs(7), &[], false), Do::Done(_)));
+        // the same drop after a window with someone else: lost, not done
+        h.last_partner = Some("Fen Steel".into());
+        assert!(matches!(step(&mut h, &w2, t + Duration::from_secs(8), &[], false), Do::Lost(_)));
         // nothing to give: ends at once
         let mut h = Hand::new(entry(), true, t);
         w.me.pos = w2.me.pos; w.bank_seen = true;
