@@ -468,7 +468,9 @@ impl Flick {
                 if due(REFLICK_EVERY - 1) { FlickCmd::Prep { off: want & !a } } else { FlickCmd::None }
             } else if want.count_ones() <= 2 {
                 if due(REFLICK_EVERY) { FlickCmd::Rearm { mask: want } } else { FlickCmd::None }
-            } else if (i.swung_now && due(2)) || due(REFLICK_EVERY) || (due(REFLICK_EVERY - 1) && no_swing_at(i, i.frame + 1)) {
+            } else if due(REFLICK_EVERY - 1) || (due(2) && (i.swung_now || no_swing_at(i, i.frame + 1))) {
+                // Prep read at armed+3 or +4, so the Arm is read by +5 with a tick of slack (the timer fires at +6): measured
+                // live, a Prep forced at +4 left none and every late frame paid 1-3 points
                 // read at frame+1, which isn't one of our swing ticks: the boosts are off only there. First choice: the reply
                 // to the frame showing our swing (the weapon's 4+ ticks to the next); else the predictor; forced at 4
                 FlickCmd::Prep { off: want & !a }
@@ -733,7 +735,7 @@ mod flick_tests {
     /// OPNPC2 sets the target), then the npc's roll (every `npc_rate` ticks), then processPlayers (the drain timer fires 5
     /// ticks after it was set; with a target and %action_delay due, our swing rolls and sets the next one `rate` ticks on).
     /// The bot answers each frame; its packets arrive for the next tick. The splat of a swing at tick s shows at frame s+1.
-    struct Sim { rate: u64, npc_rate: u64, drop: Option<fn(u64, &Pkt) -> bool>, predict: bool }
+    struct Sim { rate: u64, npc_rate: u64, drop: Option<fn(u64, &Pkt) -> bool>, predict: bool, late_every: Option<u64> }
     #[derive(Debug, Default)]
     struct Res { swings: Vec<u64>, unboosted: u64, unprotected: u64, npc_rolls: u64, drained: u64, spilled: u64, cmds: Vec<(u64, FlickCmd)>, max_batch: usize }
     impl Sim {
@@ -742,9 +744,12 @@ mod flick_tests {
             // the fight's first swing after the first batch is read (tick 2)
             let (mut on, mut timer, mut target, mut delay) = (0u16, None::<u64>, true, 3u64);
             let mut queue: VecDeque<Pkt> = VecDeque::new();
+            let mut held: Vec<Pkt> = vec![]; // a late frame's batch: it reaches the server a tick later
             let mut last_swing: Option<u64> = None;
             for t in 1..ticks {
                 // processClientsIn
+                let late_now = std::mem::take(&mut held);
+                queue.extend(late_now);
                 for _ in 0..MAX_USER_EVENTS {
                     let Some(p) = queue.pop_front() else { break };
                     if self.drop.is_some_and(|d| d(t, &p)) { continue; }
@@ -774,7 +779,7 @@ mod flick_tests {
                 let b = batch(c, Some(1));
                 r.max_batch = r.max_batch.max(b.len());
                 if c != FlickCmd::None { r.cmds.push((t, c)); }
-                queue.extend(b);
+                if self.late_every.is_some_and(|n| t % n == 0) { held.extend(b); } else { queue.extend(b); }
             }
             r
         }
@@ -827,7 +832,7 @@ mod flick_tests {
         for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, true, true), prayer_choice(10, true, true)] {
             for rate in [4, 5, 6, 7] {
                 let mut fl = Flick::default();
-                let r = Sim { rate, npc_rate: 6, drop: None, predict: true }.run(&mut fl, want, 1200);
+                let r = Sim { rate, npc_rate: 6, drop: None, predict: true, late_every: None }.run(&mut fl, want, 1200);
                 let ctx = format!("{} rate {rate}", prayer_names(want));
                 assert_eq!(r.drained, 0, "{ctx}: the drain timer never fires");
                 assert_eq!(r.unprotected, 0, "{ctx}: Protect up at every npc roll ({})", r.npc_rolls);
@@ -839,21 +844,31 @@ mod flick_tests {
                 assert_eq!(fl.mode(&fin(1199, want, want)), "flick", "{ctx}");
                 // one re-arm per drain period: no more batches than frames / 4 (+ the Preps of a 3-set)
                 let arms = r.cmds.iter().filter(|(_, c)| matches!(c, FlickCmd::Rearm { .. } | FlickCmd::Arm { .. })).count() as u64;
-                // (a 3-set re-arms off each swing: at weapon speeds past 5 that is up to one every 3 frames, still 0 points)
-                let most = if want.count_ones() == 3 && rate > 5 { 1200 / 3 } else { 1200 / REFLICK_EVERY };
+                // (a 3-set re-arms every 3-4 frames to keep a tick of slack, still 0 points)
+                let most = if want.count_ones() == 3 { 1200 / 3 } else { 1200 / REFLICK_EVERY };
                 assert!(arms <= most && arms >= 1200 / (DRAIN_TICKS + 1), "{ctx}: {arms} re-arms");
             }
         }
     }
 
     #[test]
+    fn a_batch_a_tick_late_still_costs_nothing() {
+        // every 7th frame's batch reaches the server a tick late (a slow bot frame, a busy tick): the slack absorbs it
+        for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, true, true)] {
+            let mut fl = Flick::default();
+            let r = Sim { rate: 4, npc_rate: 6, drop: None, predict: true, late_every: Some(7) }.run(&mut fl, want, 1200);
+            assert_eq!((r.drained, r.unprotected), (0, 0), "{}", prayer_names(want));
+        }
+    }
+
+    #[test]
     fn our_swing_anim_alone_times_the_prep() {
         // no splat-based predictor (a new target's first swings): the attack anim in the swing's own frame is enough
-        // (every melee weapon a Steel uses is 4: scimitars and swords take combat.param's default; at 6+ only the predictor
-        // can dodge the forced Prep)
-        for rate in [4, 5] {
+        // (every melee weapon a Steel uses is 4: scimitars and swords take combat.param's default; slower weapons need the
+        // predictor to dodge the forced Prep)
+        for rate in [4] {
             let mut fl = Flick::default();
-            let r = Sim { rate, npc_rate: 6, drop: None, predict: false }.run(&mut fl, MELEE3, 1200);
+            let r = Sim { rate, npc_rate: 6, drop: None, predict: false, late_every: None }.run(&mut fl, MELEE3, 1200);
             assert_eq!((r.unboosted, r.drained, r.unprotected), (0, 0, 0), "rate {rate}");
             assert!(r.swings.windows(2).all(|w| w[1] - w[0] == rate));
         }
@@ -862,7 +877,7 @@ mod flick_tests {
     #[test]
     fn prep_lands_between_our_swings() {
         let mut fl = Flick::default();
-        let r = Sim { rate: 4, npc_rate: 6, drop: None, predict: true }.run(&mut fl, MELEE3, 400);
+        let r = Sim { rate: 4, npc_rate: 6, drop: None, predict: true, late_every: None }.run(&mut fl, MELEE3, 400);
         let preps: Vec<u64> = r.cmds.iter().filter(|(_, c)| matches!(c, FlickCmd::Prep { .. })).map(|(f, _)| f + 1).collect();
         assert!(preps.len() > 50);
         assert!(preps.iter().all(|t| !r.swings.contains(t)), "a Prep tick (boosts off) is never a swing tick");
@@ -873,7 +888,7 @@ mod flick_tests {
         // every re-arm dropped (busy): Protect stays on, so every npc roll is still protected, and it drains like held
         let mut fl = Flick::default();
         let drop: fn(u64, &Pkt) -> bool = |t, _| t > 2;
-        let r = Sim { rate: 4, npc_rate: 6, drop: Some(drop), predict: true }.run(&mut fl, PROTECT, 200);
+        let r = Sim { rate: 4, npc_rate: 6, drop: Some(drop), predict: true, late_every: None }.run(&mut fl, PROTECT, 200);
         assert_eq!(r.unprotected, 0, "the fallback keeps protection");
         assert!(r.drained >= 199 / 5 - 1, "and pays the held rate: 1 point / 5 ticks ({})", r.drained);
         assert_eq!(fl.mode(&fin(199, PROTECT, PROTECT)), "hold");
@@ -902,8 +917,8 @@ mod flick_tests {
         assert_eq!(fl.step(&fin(5, 0, MELEE3)), FlickCmd::None, "it took this frame's turn");
         assert_eq!(fl.pre_attack(&fin(6, 0, MELEE3)), FlickCmd::None, "in flight, and already what we want: nothing more");
         assert_eq!(fl.step(&fin(6, MELEE3, MELEE3)), FlickCmd::None, "landed; armed at 5");
-        assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::None, "no swing seen, no phase known: wait for the forced frame");
-        assert_eq!(fl.step(&fin(9, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule");
+        assert_eq!(fl.step(&fin(7, MELEE3, MELEE3)), FlickCmd::None, "no swing seen, no phase known: wait for the forced frame");
+        assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule (armed + 3)");
         let mut i = fin(9, 0, MELEE3); i.able = false;
         assert_eq!(Flick::default().pre_attack(&i), FlickCmd::None, "control off or no points");
         // a kill, the next target within the grace: the set stays up, the farm's attack goes alone
