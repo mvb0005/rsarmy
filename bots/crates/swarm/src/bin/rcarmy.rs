@@ -550,7 +550,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
                 // a cross-pod hand-over (handover.rs, control "handover"): starts at a safe moment, then owns the bot
                 let handing = !on_stage && {
-                    let safe = !army::in_trade(&w) && (job != Job::Duelist || (swarm::quest::role::current(name).is_none() && duel.g_target.is_none()));
+                    // (a Steel between fights; a quest it is on waits, the hand-over gates its plan)
+                    let safe = !army::in_trade(&w) && (job != Job::Duelist || duel.g_target.is_none());
                     swarm::handover::tick(name, &w, &mut ss.out, &mut exec, sh, safe)
                 };
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet

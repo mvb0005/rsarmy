@@ -41,6 +41,7 @@ static DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
     Mutex::new(std::fs::read_to_string(DONE_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
 });
 static ACTIVE: LazyLock<Mutex<HashMap<String, Hand>>> = LazyLock::new(Default::default);
+static NOT_SAFE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static ABANDONED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// parse the control key (bad rows are skipped); returns the entries
@@ -107,7 +108,11 @@ pub enum Do {
 }
 
 fn at_bank(w: &World, b: (u16, i32, i32)) -> bool { w.pos().is_some_and(|p| p.2 == 0) && w.dist(b.1, b.2) <= 4 }
-fn pid_of(w: &World, who: &str) -> Option<u16> { let n = norm_name(who); w.others.names.iter().find(|(_, v)| **v == n).map(|(p, _)| *p) }
+/// the pid of a player in view by name (names outlive the view and a relog changes the pid: only pids listed now)
+fn pid_of(w: &World, who: &str) -> Option<u16> {
+    let n = norm_name(who);
+    w.others.names.iter().find(|(p, v)| **v == n && (w.others.order.is_empty() || w.others.order.contains(p))).map(|(p, _)| *p)
+}
 fn total(w: &World, obj: u16) -> Option<u32> { w.bank_seen.then(|| w.bank.count(obj) + w.inv.count(obj)) }
 
 /// One step of either side, pure: `reqs` are the trade requests heard this think (names).
@@ -188,8 +193,15 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::sync::Arc<Mutex<crate::army::Shared>>, safe: bool) -> bool {
     let mut active = ACTIVE.lock().unwrap();
     if !active.contains_key(name) {
-        if !safe || w.region() != Region::Surface || crate::army::in_trade(w) { return false; }
         let Some((e, giver)) = next_for(name) else { return false };
+        if !safe || w.region() != Region::Surface || crate::army::in_trade(w) {
+            let mut n = NOT_SAFE.lock().unwrap();
+            if n.get(name).is_none_or(|t| t.elapsed() > WHY_EVERY) {
+                n.insert(name.to_string(), Instant::now()); drop(n); drop(active);
+                sh.lock().unwrap().event(format!("{name}: HANDOVER {} → {} pending: not now (safe {safe}, region {:?}, trading {})", e.from, e.to, w.region(), crate::army::in_trade(w)));
+            }
+            return false;
+        }
         let line = format!("HANDOVER {} → {} {} x{} at {}: {} starts", e.from, e.to, e.obj, e.n, crate::chatmarket::BANK_NAMES[e.bank], if giver { "giver" } else { "receiver" });
         active.insert(name.to_string(), Hand::new(e, giver, Instant::now()));
         drop(active);
