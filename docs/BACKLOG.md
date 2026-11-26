@@ -10,10 +10,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-2. **Combat shifts for Diggers** (farm.rs shift code, which is Fisher-only today). **doing 2026-11-26**. Diggers are 10 hp, so the adamantite
-   sites with guards stay closed: the hobgoblin mine (7 rocks, 24 hobgoblins) and the Dwarven Mine's 3 (king scorpions).
-   Extend the shift pilot to Diggers (same food rules: pantry or bank, no unfed shift).
-   Exit: median Digger HP ≥ 20 within 48 h; adamantite/h projected for when the hobgoblin mine opens.
 4. **Why a shift Fisher never unnotes its lobsters** (farm.rs shift_plan bank visit). Eli Chandl took 184 × 5 notes
    (920 lobsters) before 71c7964 stopped the repeat. The bank visit that should unnote them was never proven. The
    "SHIFT postponed [bank food, desk tried, pantry]" instrument is live: read it, prove the cause, fix it.
@@ -29,6 +25,10 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (65345eb): idle is 0.67% of ticks, but 4 holes of 43-56 ticks in 6.3 h are Runelord's own triffid plant in the altar.
    He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
    after a craft. Exit: no hole ≥ 30 ticks from his plant in a 4 h window.
+
+8. **Digger shift uptake** (farm.rs shift_note). Only ~40% of open Digger windows become shifts: Mining Guild Diggers start
+   only on surfacing (late in the window), and a no-food postpone ends a shift. Start on the guild ladder; bury bones on
+   shift for Prayer 4/7 boosts. Exit: >= 70% of open non-hub windows fighting; Digger shift xp/h >= 2.5k.
 
 ## Later
 
