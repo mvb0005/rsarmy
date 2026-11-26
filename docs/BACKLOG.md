@@ -21,7 +21,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
    after a craft. Exit: no hole ≥ 30 ticks from his plant in a 4 h window.
 
-8. **Digger shift uptake** (farm.rs shift_note). Only ~40% of open Digger windows become shifts: Mining Guild Diggers start
+8. **Digger shift uptake** (farm.rs shift_note). **doing 2026-11-26**. Only ~40% of open Digger windows become shifts: Mining Guild Diggers start
    only on surfacing (late in the window), and a no-food postpone ends a shift. Start on the guild ladder; bury bones on
    shift for Prayer 4/7 boosts. Exit: >= 70% of open non-hub windows fighting; Digger shift xp/h >= 2.5k.
 9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs line(), site.rs NATURE, handover.rs; doc 12). **doing
