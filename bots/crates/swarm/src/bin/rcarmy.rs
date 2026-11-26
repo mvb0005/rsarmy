@@ -216,7 +216,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 if w.logged_out { return "server sent LOGOUT".into(); }
                 // combat prayers (duel::flick_frame): frame-exact, outside the think gates so it also turns them off
-                if job == Job::Duelist && swarm::duel::flick_frame(name, &w, &mut ss.out, sh, &mut duel) {
+                // (and a Fisher or Digger on a combat shift: farm::shift_flick, on the shift's own fight state)
+                if (job == Job::Duelist && swarm::duel::flick_frame(name, &w, &mut ss.out, sh, &mut duel)) || (swarm::farm::shift_job(job) && swarm::farm::shift_flick(name, &w, &mut ss.out, sh)) {
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
                 let ess = w.inv.count(ESSENCE);
@@ -1015,9 +1016,10 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if swarm::duel::FLICK_OFFENSE.swap(fo, std::sync::atomic::Ordering::Relaxed) != fo { s.event(format!("control: flick offense → {}", if fo { "on" } else { "off" })); }
     let hr = v["hide_runners"].as_u64().unwrap_or(2) as usize;
     if swarm::farm::RUNNERS.swap(hr, std::sync::atomic::Ordering::Relaxed) != hr { s.event(format!("control: hide runners → {hr}")); }
-    // "combat_shifts": N → the first N Fishers each take a daily 2 h combat shift at the recruit pens (farm.rs; 0 / absent = off)
-    let cs = v["combat_shifts"].as_u64().unwrap_or(0) as usize;
-    if swarm::farm::SHIFT_PILOTS.swap(cs, std::sync::atomic::Ordering::Relaxed) != cs { s.event(format!("control: combat shift pilots → {cs}")); }
+    // "combat_shifts": {"Fisher": N, "Digger": M} (or N: the Fishers) → the first N of each job take a daily 2 h combat shift at the
+    // recruit pens (farm.rs; 0 / absent = off)
+    let cs = swarm::farm::parse_shifts(&v["combat_shifts"]);
+    if std::mem::replace(&mut *swarm::farm::SHIFT_PILOTS.lock().unwrap(), cs.clone()) != cs { s.event(format!("control: combat shift pilots → {cs:?}")); }
     swarm::farm::shift_refresh(&s);
     swarm::farm::refresh(&s);
     // "steel_quests": N → up to N of the combat family do quests (quest/role.rs); 0 / absent = off

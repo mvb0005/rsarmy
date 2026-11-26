@@ -137,10 +137,17 @@ const COM_STAB_DEFENSIVE: u16 = 2283;
 const COM_PUNCH: u16 = 5860;
 const COM_KICK: u16 = 5862;
 const COM_BLOCK: u16 = 5861;
-/// the button for a combat-shift fighter's style (farm::shift_train), by what it wields: unarmed (`bare`), a scimitar, or a stab sword
-fn shift_style(t: crate::farm::Train, weapon: Option<u16>, bare: bool) -> u16 {
+/// pickaxe styles (combat_pickaxe; pack/interface.pack 5576 = pickaxe0, 5577 = pickaxe3, 5579 = pickaxe1; combat.dbrow
+/// weapon_pickaxe_table: 0 accurate stab, 1 aggressive stab, 2 aggressive crush, 3 defensive stab)
+const COM_PICK_ACCURATE: u16 = 5576;
+const COM_PICK_AGGRESSIVE: u16 = 5579;
+const COM_PICK_DEFENSIVE: u16 = 5577;
+/// the button for a combat-shift fighter's style (farm::shift_train), by what it wields: unarmed (`bare`), a pickaxe (a Digger's
+/// worn tool, `pick`), a scimitar, or a stab sword
+fn shift_style(t: crate::farm::Train, weapon: Option<u16>, bare: bool, pick: bool) -> u16 {
     use crate::farm::Train::*;
     let slash = weapon.is_some_and(|o| SCIMITARS.contains(&o));
+    if pick && weapon.is_none() { return match t { Attack => COM_PICK_ACCURATE, Strength => COM_PICK_AGGRESSIVE, Defence => COM_PICK_DEFENSIVE }; }
     match (t, bare, slash) {
         (Attack, true, _) => COM_PUNCH, (Strength, true, _) => COM_KICK, (Defence, true, _) => COM_BLOCK,
         (Attack, _, true) => COM_HACK_ACCURATE, (Strength, _, true) => COM_HACK_AGGRESSIVE, (Defence, _, true) => COM_HACK_DEFENSIVE,
@@ -196,9 +203,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     }
     if xp != c.xp_seen.0 { c.xp_seen = (xp, Some(Instant::now())); }
     let weapon = wield(w, out, c);
-    // a combat-shift fighter (a Fisher, farm.rs shifts) trains Attack 5, Defence 5, then the lowest; bare-handed on the unarmed tab
-    let bare = crate::gear::worn_index("righthand").is_none_or(|i| w.worn.slots.get(i).copied().flatten().is_none());
-    let want = if crate::farm::on_shift(name) { shift_style(crate::farm::shift_train(att, str_, def), weapon, bare) } else { style_for(att, str_, def, weapon) };
+    // a combat-shift fighter (a Fisher or Digger, farm.rs shifts) trains Attack 5, Defence 5, then the lowest; bare-handed on the unarmed tab
+    let right = crate::gear::worn_index("righthand").and_then(|i| w.worn.slots.get(i).copied().flatten()).map(|(o, _)| o);
+    let (bare, pick) = (right.is_none(), right.is_some_and(|o| crate::fleet::PICKAXES.contains(&o)));
+    let want = if crate::farm::on_shift(name) { shift_style(crate::farm::shift_train(att, str_, def), weapon, bare, pick) } else { style_for(att, str_, def, weapon) };
     if c.style != Some(want) { out.if_button(want); c.style = Some(want); }
     let hp_now = w.stats.get(&HITPOINTS).map(|x| x.1).unwrap_or(hp);
     crate::farm::tick(name, w, out, c, hp_now, hp)
@@ -730,6 +738,16 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
 
 #[cfg(test)]
 mod flick_tests {
+    /// a combat-shift Digger wearing its pickaxe uses the pickaxe tab's buttons (the stab sword's aren't on it): accurate,
+    /// aggressive stab, defensive; a sword or bare hands keep theirs
+    #[test]
+    fn shift_style_by_weapon() {
+        use crate::farm::Train::*;
+        assert_eq!([Attack, Strength, Defence].map(|t| shift_style(t, None, false, true)), [5576, 5579, 5577]);
+        assert_eq!([Attack, Strength, Defence].map(|t| shift_style(t, None, true, false)), [COM_PUNCH, COM_KICK, COM_BLOCK]);
+        assert_eq!(shift_style(Defence, Some(BRONZE_SWORD), false, false), COM_STAB_DEFENSIVE);
+        assert_eq!(shift_style(Attack, Some(BRONZE_SWORD), false, false), COM_STAB_ACCURATE);
+    }
     use super::*;
     const MELEE3: u16 = PROTECT | bit(10) | bit(11); // Prayer 43: protect + ultimate + incredible
     fn fin(frame: u64, on: u16, want: u16) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on, want, swing: None, swung_now: false, last_any: None, busy: false } }

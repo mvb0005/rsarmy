@@ -182,9 +182,9 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     crate::courier::to_cook_food(name, w, rt)
 }
 /// the food a job carries: gatherers GATHER_FOOD against poison, couriers a quest's worth
-/// (a Fisher on a combat shift: the shift's food, farm::SHIFT_FOOD)
+/// (a Fisher or Digger on a combat shift: the shift's food, farm::SHIFT_FOOD)
 fn food_want(job: Job, name: &str) -> u32 {
-    if job == Job::Fisher && crate::farm::on_shift(name) { return crate::farm::SHIFT_FOOD; }
+    if crate::farm::shift_job(job) && crate::farm::on_shift(name) { return crate::farm::SHIFT_FOOD; }
     match job { Job::Woodcutter | Job::Digger | Job::Fisher => if GATHER_FETCH { GATHER_FOOD } else { 0 }, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_FOOD, _ => 0 }
 }
 /// a cook mid-trade with a fisher at the legacy fish desk (the food desk waits for it)
@@ -1116,9 +1116,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             v
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
-            // a pilot's daily combat shift (farm.rs): food, kit, the pen; after it, the kit and leftovers to the bank
-            if m.job == Job::Fisher {
-                let pantry = m.site.as_deref().and_then(|n| s.site(n)).and_then(|x| x.desk.as_deref().and_then(|n| s.site(n)).or(Some(x))).filter(|x| crate::pantry::is_pantry(x));
+            // a pilot's daily combat shift (farm.rs; Fishers and Diggers): food, kit, the pen; after it, the kit and leftovers to the bank
+            // (a Digger's food: its own bank, else the cooks' desk; never the guild pantry, whose door wants Fishing 68)
+            if crate::farm::shift_job(m.job) {
+                let pantry = m.site.as_deref().and_then(|n| s.site(n)).and_then(|x| x.desk.as_deref().and_then(|n| s.site(n)).or(Some(x))).filter(|x| m.job == Job::Fisher && crate::pantry::is_pantry(x));
                 if let Some(v) = crate::farm::shift_plan(&m.name, w, rt, pantry) { return v; }
             }
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
@@ -2189,7 +2190,7 @@ fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Optio
     let room = 28u32.saturating_sub(l.inv.len() as u32);
     // a combat-shift fighter takes the owner's anchovies first (the shifts' training food), everyone else shrimps first
     let want = need.min(room);
-    let order = if job == Job::Fisher && crate::farm::on_shift(partner) { [(crate::farm::ANCHOVIES, cook_food_anchovies(s)), (crate::courier::SHRIMPS, cook_food_stock(s))] }
+    let order = if crate::farm::shift_job(job) && crate::farm::on_shift(partner) { [(crate::farm::ANCHOVIES, cook_food_anchovies(s)), (crate::courier::SHRIMPS, cook_food_stock(s))] }
         else { [(crate::courier::SHRIMPS, cook_food_stock(s)), (crate::farm::ANCHOVIES, cook_food_anchovies(s))] };
     let mut left = want;
     let load: crate::desk::Load = order.into_iter().map(|(o, have)| { let k = have.min(left); left -= k; (o, k) }).filter(|(_, k)| *k > 0).collect();
@@ -2664,8 +2665,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // the 15-tile work radius) blocked every route out of it, and the fishers couldn't reach the fish desk.
             let travelling = { let l = exec.label(); l.starts_with("walk ") && !l.starts_with("walk near") };
             if let (Some(p), false, true) = (w.pos(), at_work, travelling) { crate::nav::death_at(p.0, p.1); }
-            crate::farm::shift_died(name);
-            s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?}; doing {}; last flee {}; hp {:?})", w.pos(), m.job, m.site, exec.label(), ev.flee_note(), w.stats.get(&3)));
+            let shift = crate::farm::shift_died(name).map(|f| format!("; on shift, food {f}")).unwrap_or_default();
+            s.event(format!("{name}: DIED near {:?} ({:?} at {:?}; nearest npc {killer:?}; doing {}; last flee {}; hp {:?}{shift})", w.pos(), m.job, m.site, exec.label(), ev.flee_note(), w.stats.get(&3)));
         }
         if msg.contains("can't reach") {
             // a resource behind a fence: skip it fleet-wide (rocks/trees of the work sites only)
@@ -2749,7 +2750,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     if in_trade(w) && exec.busy() { exec.set(vec![]); }
     // wield the tool (frees a slot; woodcutting/mining work with it worn)
-    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface {
+    // (not on a combat shift: a Digger fights with the banked sword it wields there, and the tool back in hand every 3 s made a
+    // wield loop; the shift's return_plan unwields the sword, and this wields the pickaxe again)
+    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface && !crate::farm::on_shift(name) {
         let tool = match m.job { Job::Digger | Job::Woodcutter => crate::supply::tool_wield(m.job, w), Job::Smith => Some(BRONZE_PICKAXE), _ => None };
         if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
     }
@@ -2759,12 +2762,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if w.region() == Region::MimeStage && exec.busy() { exec.set(vec![]); }
     // a pilot's combat shift starts or ends (farm.rs): a start drops the running gather step so the shift plan takes over.
     // (before the events: after a hot reload the shift restarts here, and a first think without it fled the cow it fought)
-    if m.job == Job::Fisher && { let started = crate::farm::shift_note(name, w, sh).1; let ended = crate::farm::take_ended(name); started || ended } && !in_trade(w) { exec.set(vec![]); }
+    if crate::farm::shift_job(m.job) && { let started = crate::farm::shift_note(name, w, sh).1; let ended = crate::farm::take_ended(name); started || ended } && !in_trade(w) { exec.set(vec![]); }
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
-        // (a Fisher on a combat shift in its pen fights back: farm.rs shifts)
-        ev.flee_attackers = m.job.flees_attackers() && !(m.job == Job::Fisher && crate::farm::shift_fighting(name, w)) && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
+        // (a Fisher or Digger on a combat shift in its pen fights back: farm.rs shifts)
+        ev.flee_attackers = m.job.flees_attackers() && !(crate::farm::shift_job(m.job) && crate::farm::shift_fighting(name, w)) && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
         ev.poison_care = ev.flee_attackers && m.job != Job::Thief;
         ev.note_target(exec.npc_target());
         if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) {
@@ -3045,8 +3048,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if !p.is_empty() { exec.set(p); }
         else { hold_safe(name, &m, w, exec, sh); }
     } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { hold_safe(name, &m, w, exec, sh); }
-    // a Fisher on a combat shift in its pen: fight (farm::shift_tick runs duel::tick, which runs farm::tick)
-    if m.job == Job::Fisher && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
+    // a Fisher or Digger on a combat shift in its pen: fight (farm::shift_tick runs duel::tick, which runs farm::tick)
+    if crate::farm::shift_job(m.job) && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count

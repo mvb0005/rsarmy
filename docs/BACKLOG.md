@@ -10,7 +10,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-2. **Combat shifts for Diggers** (farm.rs shift code, which is Fisher-only today). Diggers are 10 hp, so the adamantite
+2. **Combat shifts for Diggers** (farm.rs shift code, which is Fisher-only today). **doing 2026-11-26**. Diggers are 10 hp, so the adamantite
    sites with guards stay closed: the hobgoblin mine (7 rocks, 24 hobgoblins) and the Dwarven Mine's 3 (king scorpions).
    Extend the shift pilot to Diggers (same food rules: pantry or bank, no unfed shift).
    Exit: median Digger HP ≥ 20 within 48 h; adamantite/h projected for when the hobgoblin mine opens.
