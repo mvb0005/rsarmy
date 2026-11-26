@@ -106,6 +106,28 @@ screen, rules → confirm, confirm → teleport, the countdown, and lobby → ne
 - **Think on frame arrival** (`think.reset_immediately()` in `bin/rcarmy.rs`), not on a timer: a 300 ms think
   loop alone adds up to half a tick per link.
 
+## 4b. Prayer flicking (Protect from Melee; docs/PRAYER.md has the source lines)
+- **Drain = a 5-tick player timer**, set when the first prayer goes on and cleared when the last goes off
+  (`skill_prayer/scripts/prayer.rs2`). Two consequences:
+  - On for < 5 ticks costs 0.
+  - **Off + on in one batch re-arms it with no tick unprotected.** Both buttons run in `processClientsIn`, before the
+    npcs check `%prayer14`.
+- `duel::flick_frame` therefore keeps it up for the whole fight and re-arms every **4 frames**:
+  - sent on f, the timer is due at f+6;
+  - the re-arm is read at f+5, and still in time a tick late.
+  - Result: 0 points with full protection. It's better than a predicted 1-tick flick, since there's no phase to lose.
+- **Every toggle runs `p_clearpendingaction`**, which drops our attack. Batch button(s) then OPNPC2. Our swing is
+  `%action_delay`, so the re-op costs no tick.
+- The button is dropped while busy (`p_finduid` needs canAccess). **Trust varp 97**: it arrives before that tick's
+  PLAYER_INFO, so the varp held at frame T is what the npc saw in tick T.
+  - Retry a toggle only 2 frames later; a toggle that lands late would flip it back.
+  - A dropped re-arm is invisible in the varp. Only the point drain shows it (mode `hold`).
+- **The npc hit has no delay**: the attack anim (priority 6, beats the block anim's 5), the protection check and the
+  hitsplat all land in one tick. After a flinch (`attackrate/2`), hits come exactly every `attackrate` ticks.
+- **Packet limit:** 5 USER_EVENT packets per tick (`ClientGameProtCategory.ts`). The re-arm batch is 3; anything past 5
+  spills to the next tick.
+- Measure with the `FLICK` line (blocked / unprotected / drained per h) and the first 30 `FLICK probe` lines of a process.
+
 ## 5. Pitfalls
 - **The window gap.** Between two screens of one interaction (trade main → confirm, duel rules → confirm), the client
   shows no window for a frame. Code that sends an op when no window is up (re-request, re-challenge) fires in that
