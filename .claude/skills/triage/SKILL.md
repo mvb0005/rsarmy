@@ -72,7 +72,12 @@ triage clusters them; **debug the headline class, not the tail.**
    anything else.
    Start it with one command in the orchestrating session:
    `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; give handoffs to a quester (quests) or a general agent; reply with one line per brief.` (Agents deploy their own fixes: deploys log no one out.)
-4. Never fork for this: a fork starts with the parent's whole context (50 forks re-read 2.1 G tokens, 2026-11-18/19).
+4. **Each cycle is a sprint** (user, 2026-11-26: keep the 30-min cadence; don't slow down when quiet). After the briefs
+   have their agents, fill any free slot (at most 3 agents running in total) with the **top `ready` item of
+   `docs/BACKLOG.md`**. Brief that agent with the item text plus the usual rules, and have it move the item to Done with
+   its sha and live numbers. Add new follow-ups from agent reports, and parked items that keep recurring, to the backlog
+   as they come up.
+5. Never fork for this: a fork starts with the parent's whole context (50 forks re-read 2.1 G tokens, 2026-11-18/19).
 
 ## Where the army runs
 The army runs in two pods: `swarm-rc` (the RC group) and `swarm` (fleet, steels, supply); `scripts/swarm.sh`,
