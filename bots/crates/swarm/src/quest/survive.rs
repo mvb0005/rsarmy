@@ -32,11 +32,22 @@ use super::{Do, Done};
 use crate::net::Out;
 use crate::world::World;
 
-/// food, best heal first (pack/obj.pack); heals from the obj configs' consume effects
-pub const FOOD: &[(u16, u8)] = &[(379, 12) /* lobster */, (373, 14) /* swordfish */, (361, 10) /* tuna */, (329, 9) /* salmon */,
-    (333, 7) /* trout */, (1891, 4) /* cake */, (2309, 5) /* bread */, (2142, 3) /* cooked meat */, (2140, 3) /* cooked chicken */, (315, 3) /* shrimps */,
-    (319, 3) /* anchovies: the combat shifts' training food (farm.rs; consume_normal.dbrow heal 3, as shrimps) */,
-    (1963, 2) /* banana: crafter 2's one food (Wydin's, crafter2.rs) */];
+/// food, best heal first (the heals are checked against bots/data/edible.json, generated from content by
+/// bots/tools/gen-edible.py: `edible_food_table` below). Never add an obj that has no opheld1 trigger: the banana has
+/// `iop1=Eat` and a heal row but is not edible ("No trigger for [opheld1,banana]", 2026-11-26).
+pub const FOOD: &[(u16, u8)] = &[(373, 14) /* swordfish */, (379, 12) /* lobster */, (361, 10) /* tuna */, (329, 9) /* salmon */,
+    (333, 7) /* trout */, (2309, 4) /* bread */, (1891, 4) /* cake */, (2142, 3) /* cooked meat */, (2140, 3) /* cooked chicken */, (315, 3) /* shrimps */,
+    (319, 3) /* anchovies: the combat shifts' training food (farm.rs) */];
+/// the food a bot asks for or draws with no bank seen: the pantry's lobsters (FOOD[0], swordfish, is the preferred when held or banked)
+pub const STAPLE: u16 = 379;
+/// hitpoints a content-edible obj heals (bots/data/edible.json); None = no opheld1 eat trigger (a banana)
+pub fn edible_heal(obj: u16) -> Option<u8> {
+    static T: std::sync::OnceLock<std::collections::HashMap<u16, u8>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let m: std::collections::HashMap<String, u8> = serde_json::from_str(include_str!("../../../../data/edible.json")).expect("edible.json");
+        m.into_iter().map(|(k, v)| (k.parse().expect("obj id"), v)).collect()
+    }).get(&obj).copied()
+}
 /// raw meat we can cook on a range → its cooked obj
 pub const RAW: &[(u16, u16)] = &[(2132, 2142) /* raw beef */, (2138, 2140) /* raw chicken */];
 const RAW_BEEF: u16 = 2132;
@@ -168,7 +179,7 @@ pub fn supply_with(w: &World, n: &Need, no_bank: bool) -> Option<Do> {
     }
     // exact counts (Do::WithdrawN): a withdraw-all overfilled the pack and the bank rule banked it again, for 2 h
     let short = n.food.saturating_sub(food_count(w));
-    if !w.bank_seen && !no_bank { return Some(Do::WithdrawN { obj: FOOD[0].0, n: w.inv.count(FOOD[0].0) + short, booth: BOOTH }); }
+    if !w.bank_seen && !no_bank { return Some(Do::WithdrawN { obj: STAPLE, n: w.inv.count(STAPLE) + short, booth: BOOTH }); }
     if no_bank {} else if let Some((o, _)) = FOOD.iter().find(|(o, _)| w.bank.count(*o) > 0) { return Some(Do::WithdrawN { obj: *o, n: w.inv.count(*o) + short, booth: BOOTH }); }
     if !no_bank { if let Some((r, _)) = RAW.iter().find(|(r, _)| w.bank.count(*r) > 0) { return Some(Do::WithdrawN { obj: *r, n: w.inv.count(*r) + short, booth: BOOTH }); } }
     // nothing in the bank: beef from the cows (cooked once there's enough)
@@ -239,7 +250,7 @@ pub fn gate(w: &World, d: &Do, surv: Option<&Need>, reserved: &[u16]) -> Option<
             return Some(Do::UseOnLocAll { loc: RANGE, at: range, stand, obj: *r });
         }
     } else {
-        return Some(Do::WithdrawN { obj: FOOD[0].0, n: w.inv.count(FOOD[0].0) + 3, booth: BOOTH });
+        return Some(Do::WithdrawN { obj: STAPLE, n: w.inv.count(STAPLE) + 3, booth: BOOTH });
     }
     // 3. a small deficit: rest
     if target - hp <= REST_MAX { return Some(rest(target)); }
@@ -510,6 +521,15 @@ mod supply_fit_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edible_food_table() {
+        assert_eq!(edible_heal(1963), None, "a banana has no eat trigger");
+        for (o, n) in [(379, "lobster"), (315, "shrimps"), (319, "anchovies"), (333, "trout"), (373, "swordfish")] { assert!(edible_heal(o).is_some(), "{n}"); }
+        for (o, h) in FOOD { assert_eq!(edible_heal(*o), Some(*h), "FOOD {o} heals as content says"); }
+        assert!(FOOD.windows(2).all(|p| p[0].1 >= p[1].1), "best heal first");
+        assert!(edible_heal(STAPLE).is_some());
+    }
+
     use super::*;
 
     #[test]

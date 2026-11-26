@@ -747,7 +747,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if food_need(pen, w) > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
         // short of food for a hard pen: its food bank first (Draynor: the way to Edgeville passes it; Edgeville for the Wilderness pen)
         if w.dist(fbank.0, fbank.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
-        let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::FOOD[0].0);
+        let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::STAPLE);
         note_fetch(name, food_held(w));
         return vec![Action::WalkNear(fbank.0, fbank.1, 1),
             Action::BankOps { booth: fbooth, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];

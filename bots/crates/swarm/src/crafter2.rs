@@ -49,10 +49,9 @@ pub const FEEDER_SITE: &str = "feeder";
 /// xp per essence ×10 (runecraft.dbrow `experience`)
 const AIR_XP10: u32 = 50;
 const BODY_XP10: u32 = 75;
-/// food: one piece; Wydin's (Port Sarim food store, op3 Trade): bananas are [wydinstore] stock5 (slot 4; port_sarim.inv)
+/// food: one piece, from the bank (survive::FOOD: what content lets you eat; the banana it carried until 2026-11-26 is not
+/// edible: no opheld1 trigger). No shop sells cooked food, so with none banked it runs on the waiver (FOOD_WAIVER).
 pub const FOOD_HELD: u32 = 1;
-const WYDIN_AT: (i32, i32) = (3014, 3204);
-const WYDIN_BANANA_SLOT: usize = 4;
 const FOOD_WAIVER: Duration = Duration::from_secs(1800);
 /// CRAFTER2 status line period
 const STATUS_EVERY: Duration = Duration::from_secs(300);
@@ -163,16 +162,8 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     if w.has(LINE.talisman) && food_ok && !junk && (!solo || loaded) { return to_altar(w, rt, 0); }
     // solo, nothing banked: notes from the courier
     if solo && !junk && w.inv.count(ESSENCE) == 0 && w.bank_lacks(ESSENCE) && w.has(LINE.talisman) && food_ok { return for_notes(w, rt); }
-    // no food carried or banked: buy one (coins come out of the bank on the visit before; a free slot for it)
-    if !food_ok && w.bank_seen && bank_food(w).is_none() && !w.has(ESSENCE_NOTE) {
-        if w.inv.count(COINS) >= 5 && w.free_slots() >= 1 {
-            *FOOD_TRY.lock().unwrap() = Some(Instant::now());
-            let mut v = go(w, rt, WYDIN_AT, 2, "Wydin's food store");
-            v.push(Action::Shop { npc: NPC_WYDIN, sell: vec![], buy: Some((BANANA, WYDIN_BANANA_SLOT)), until: Cond::Has(BANANA), timeout: 60 });
-            return v;
-        }
-        if w.bank.count(COINS) < 5 { *FOOD_TRY.lock().unwrap() = Some(Instant::now()); return vec![]; } // no coins: the waiver
-    }
+    // no food carried or banked: nothing to buy (Wydin's stocks only raw food); the waiver lets it work without
+    if !food_ok && w.bank_seen && bank_food(w).is_none() && !w.has(ESSENCE_NOTE) { *FOOD_TRY.lock().unwrap() = Some(Instant::now()); return vec![]; }
     let (bank, booth) = bank_here(w);
     if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
     vec![Action::BankOps { booth, ops: bank_ops(w, food_ok, solo), timeout: 45 }]
@@ -190,13 +181,6 @@ pub fn bank_ops(w: &World, food_ok: bool, solo: bool) -> Vec<BankOp> {
     if !w.has(LINE.talisman) { ops.push(BankOp::WithdrawOne(LINE.talisman)); }
     if food_id.is_none() {
         if let Some(f) = bank_food(w) { ops.push(BankOp::WithdrawOne(f)); }
-        // no food anywhere: the coins for Wydin's, and no essence yet (a full pack can't take the banana: the shop sat
-        // open for 30 s, 2026-11-26)
-        else if !food_ok {
-            if w.inv.count(COINS) < 5 { ops.push(BankOp::WithdrawN { obj: COINS, n: 20 }); }
-            if w.free_slots() == 0 { ops.push(BankOp::DepositAll(ESSENCE)); }
-            return ops;
-        }
     }
     if solo { ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }); }
     ops
@@ -431,39 +415,34 @@ mod tests {
         let rt = Routes::new();
         FEEDERS_ONLINE.store(0, Ordering::Relaxed);
         let mut w = world(0);
-        w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((AIR_TALISMAN, 1)), Some((BANANA, 1))];
+        w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((AIR_TALISMAN, 1)), Some((SHRIMPS, 1))];
         w.inv.slots[0] = Some((AIR_RUNE, 26)); w.inv.slots[1] = Some((ESSENCE_NOTE, 5)); w.inv.slots[2] = Some((BRONZE_PICKAXE, 1));
         let v = plan(&w, &rt);
         let Some(Action::BankOps { ops, .. }) = v.first() else { panic!("{v:?}") };
         assert_eq!(ops, &vec![BankOp::DepositAll(AIR_RUNE), BankOp::DepositAll(ESSENCE_NOTE), BankOp::DepositAll(BRONZE_PICKAXE),
-            BankOp::WithdrawOne(AIR_TALISMAN), BankOp::WithdrawOne(BANANA), BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }]);
+            BankOp::WithdrawOne(AIR_TALISMAN), BankOp::WithdrawOne(SHRIMPS), BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }]);
         let mut w = world(0);
-        w.inv.slots[0] = Some((AIR_TALISMAN, 1)); w.inv.slots[1] = Some((BANANA, 1)); fill(&mut w, ESSENCE, 26);
+        w.inv.slots[0] = Some((AIR_TALISMAN, 1)); w.inv.slots[1] = Some((SHRIMPS, 1)); fill(&mut w, ESSENCE, 26);
         assert!(to_altar_plan(&plan(&w, &rt)));
         // fed: in with nothing but talisman + food
         FEEDERS_ONLINE.store(2, Ordering::Relaxed);
         let mut w = world(0);
-        w.inv.slots[0] = Some((AIR_TALISMAN, 1)); w.inv.slots[1] = Some((BANANA, 1));
+        w.inv.slots[0] = Some((AIR_TALISMAN, 1)); w.inv.slots[1] = Some((SHRIMPS, 1));
         assert!(to_altar_plan(&plan(&w, &rt)));
         FEEDERS_ONLINE.store(0, Ordering::Relaxed);
     }
 
-    /// no food carried or banked: coins come out (no essence: room for the banana), then Wydin's; the try starts the waiver
+    /// no food carried or banked (and nothing sells cooked food): the plan stands one frame and starts the waiver
     #[test]
-    fn crafter2_buys_food_first() {
+    fn crafter2_no_food_starts_the_waiver() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let rt = Routes::new();
         *FOOD_TRY.lock().unwrap() = None;
         let mut w = world(0);
         w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((COINS, 300))];
         w.inv.slots[0] = Some((AIR_TALISMAN, 1));
-        let v = plan(&w, &rt);
-        let Some(Action::BankOps { ops, .. }) = v.first() else { panic!("{v:?}") };
-        assert!(ops.contains(&BankOp::WithdrawN { obj: COINS, n: 20 }), "{ops:?}");
-        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: ESSENCE, .. })), "room for the banana: {ops:?}");
-        w.inv.slots[1] = Some((COINS, 20));
-        let v = plan(&w, &rt);
-        assert!(matches!(v.last(), Some(Action::Shop { npc, buy: Some((BANANA, 4)), .. }) if *npc == NPC_WYDIN), "{v:?}");
+        assert!(plan(&w, &rt).is_empty());
+        assert!(FOOD_TRY.lock().unwrap().is_some());
         *FOOD_TRY.lock().unwrap() = None;
     }
 

@@ -61,5 +61,4 @@ pub const MULTI: [(u16, &[u16]); 4] = [(2459, &[2461, 2462]), (2469, &[2471, 247
 // stats
 pub const STAT_MINING: u8 = 14;
 pub const STAT_RUNECRAFT: u8 = 20;
-pub const BANANA: u16 = 1963; // Wydin's food store, Port Sarim (crafter2.rs food)
-pub const NPC_WYDIN: u16 = 557;
+pub const SHRIMPS: u16 = 315; // cooked shrimps (survive::FOOD; crafter2 tests)
