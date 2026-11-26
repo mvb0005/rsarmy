@@ -311,8 +311,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         }
     }
     if let Some(here) = site::of_region(w.region()).filter(|h| std::ptr::eq(*h, LINE)) {
-        // craft the moment a load lands (the planner waits 3 s after a trade window)
-        if !army::in_trade(w) && w.inv.count(ESSENCE) > 0 && !exec.busy() && !w.in_danger() {
+        // craft the moment a load lands (the planner waits 3 s after a trade window), once the desk has booked the trade:
+        // it judges success by our essence count, and crafting first read every trade as failed ("closed without the
+        // load", desk resets, 2026-11-26)
+        let booked = crate::desk::current(sh, &DESK).is_none();
+        if !army::in_trade(w) && w.inv.count(ESSENCE) > 0 && !exec.busy() && !w.in_danger() && booked {
             exec.set(vec![Action::OpLoc { op: 1, id: here.altar.0, x: here.altar.1, z: here.altar.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
             return;
         }
