@@ -8,6 +8,7 @@ pub mod kube_bots;
 pub mod keeper;
 pub mod armour_flow;
 pub mod courier;
+pub mod crafter2;
 pub mod known;
 pub mod duel;
 pub mod recovery;

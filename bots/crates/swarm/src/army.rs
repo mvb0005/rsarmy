@@ -34,7 +34,8 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
     /** one account (mule.rs, user 2026-11-17): stands at the BankFerries' bank and takes their runes and coins */ Mule,
     /** the generic courier (courier.rs, docs/COURIER.md): farms law runes by default, delivers items in bulk */ Carrier,
     /** supplies (supply.rs, docs/COMBAT.md): buys what the demand book wants at shops and hands it out at its desk */ Buyer,
-    /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler }
+    /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler,
+    /** the second runecrafter (crafter2.rs, user 2026-11-26): levels alone on its own bank, toward nature runes */ Crafter2 }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -42,7 +43,7 @@ impl Job {
     /// fighters (Duelist, Buyer), the Crafter (its altar exit is its own), a new Runner, or the desks
     pub fn flees_attackers(self) -> bool {
         matches!(self, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Smith | Job::Cook | Job::Thief | Job::Miner | Job::BankFerry
-            | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler)
+            | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler | Job::Crafter2)
     }
     pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
@@ -405,10 +406,10 @@ impl Shared {
     pub fn save_roster(&self) {
         // (no roster file: a test's Shared::default; writing ".tmp" here left a junk file in the crate)
         if self.roster_path.is_empty() { return; }
-        // Job::Buyer is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
+        // Job::Buyer (and Job::Crafter2: control "crafter2") is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
         // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
         // Job::Cutler likewise, as a Woodcutter at site "cutler" (no such site): fleet.rs think turns it back into the Cutler.
-        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer { m.job = Job::Miner; } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
+        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer || m.job == Job::Crafter2 { m.job = Job::Miner; } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
         if let Ok(j) = serde_json::to_string_pretty(&disk) {
             let tmp = format!("{}.tmp", self.roster_path);
             if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); }
@@ -677,7 +678,7 @@ fn hold(why: &str) -> Vec<Action> {
 /// Web walking for the army (user 2026-11-17: minimum travel): Some([]) when there, Some([Travel]) when a way exists
 /// or is being rendered, Some(hold) when there is none (hold and call for help, never a blind walk). None: no map
 /// data (the named routes below).
-fn travel_to(w: &World, rt: &Routes, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Action>> {
+pub(crate) fn travel_to(w: &World, rt: &Routes, dest: (i32, i32), r: i32, what: &str) -> Option<Vec<Action>> {
     let p = w.pos()?;
     let goal = crate::webwalk::render::Goal::near(0, dest.0, dest.1, r);
     // THE gate for every army trip (Pyrite, a fragile Miner at Catherby with 0 coins, relogged forever, 2026-11-24): the army's
@@ -784,6 +785,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     }
     if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
     if m.job == Job::Mule { return crate::mule::plan(w, rt); }
+    // ahead of the wrong-altar exit: crafter 2 crafts air while the army's site is body
+    if m.job == Job::Crafter2 { return crate::crafter2::plan(w, rt); }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
         if !from_upstairs {
@@ -868,7 +871,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN)
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Miner | Job::BankFerry | Job::Courier => {
@@ -1331,18 +1334,20 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     if w.region() == Region::Surface && !in_trade(w) {
         let tal = site().talisman;
         let mut s = sh.lock().unwrap();
-        let short = s.talisman_debt.is_none() && s.job_count(Job::BankFerry) < s.ferry_target().min(SPARE_FERRY_CAP);
+        // (or crafter 2 at Runecraft 20 without a body talisman: then the spare goes to it alone, crafter2::wants_body)
+        let ferries_short = s.job_count(Job::BankFerry) < s.ferry_target().min(SPARE_FERRY_CAP);
+        let short = s.talisman_debt.is_none() && (ferries_short || crate::crafter2::wants_body());
         let mut g = SPARE_GIVER.lock().unwrap();
         if g.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(SPARE_GIVER_SECS)) { *g = None; }
         if short && w.inv.count(tal) >= 2 {
-            if let Some(m) = spare_talisman_taker(&s) {
+            if let Some(m) = spare_talisman_taker(&s, ferries_short) {
                 s.event(format!("{name}: spare talisman; {m} takes it at the ruins and ferries"));
                 s.talisman_debt = Some((m, Instant::now()));
                 if g.as_ref().is_some_and(|(n, _)| n == name) { *g = None; }
             }
         // (picked on the way back, empty-handed: at the bank the plan already runs the notes → essence swap before this tick)
         } else if short && g.is_none() && w.inv.count(tal) == 1 && w.bank_seen && w.bank.count(tal) > 0 && w.inv.count(ESSENCE) == 0
-            && spare_talisman_taker(&s).is_some() {
+            && spare_talisman_taker(&s, ferries_short).is_some() {
             *g = Some((name.into(), Instant::now()));
             let (n, cap) = (s.job_count(Job::BankFerry), s.ferry_target().min(SPARE_FERRY_CAP));
             s.event(format!("{name}: ferries short ({n} of {cap}); taking a spare talisman out of the bank ({} there)", w.bank.count(tal)));
@@ -1402,13 +1407,15 @@ pub fn donor_near(s: &Shared) -> bool {
 }
 const DONOR_NEAR: i32 = 40;
 
-/// Who takes a spare talisman: an online, empty-handed, talisman-less Miner (quest done) on the surface, nearest the ruins.
-pub fn spare_talisman_taker(s: &Shared) -> Option<String> {
+/// Who takes a spare talisman: crafter 2 first while it wants a body talisman (crafter2::wants_body); then, only when the
+/// ferries are short (`miners`), an online, empty-handed, talisman-less Miner (quest done) on the surface, nearest the ruins.
+pub fn spare_talisman_taker(s: &Shared, miners: bool) -> Option<String> {
     let (ox, oz) = site().outside;
-    s.roster.iter().filter(|m| m.job == Job::Miner && m.stage == stage::DONE && !m.retired)
+    let c2 = crate::crafter2::wants_body();
+    s.roster.iter().filter(|m| ((m.job == Job::Miner && miners) || (m.job == Job::Crafter2 && c2)) && m.stage == stage::DONE && !m.retired)
         .filter_map(|m| s.live.get(&m.name).map(|l| (m, l)))
         .filter(|(_, l)| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == site().talisman || *o == ESSENCE))
-        .filter_map(|(m, l)| l.pos.map(|(x, z, _)| ((x - ox).abs().max((z - oz).abs()), m.name.clone())))
+        .filter_map(|(m, l)| l.pos.map(|(x, z, _)| ((m.job != Job::Crafter2, (x - ox).abs().max((z - oz).abs())), m.name.clone())))
         .min().map(|(_, n)| n)
 }
 
@@ -1472,6 +1479,8 @@ pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confi
     requested: Option<Instant>,
     /// offer-X pressed: the count-dialog seq at that moment (answer the next dialog)
     x_seq: Option<u64>,
+    /// ...and the count it answers (the courier's chunk: COURIER_CHUNK for a ferry, crafter2::CHUNK for crafter 2)
+    x_n: u32,
     /// desk: accepted with the partner's offer visible (vs a blind accept at window open)
     offer_acc: bool,
     /// mule desk: the partner's offer (stack total) we last accepted
@@ -1511,6 +1520,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let Some(main_pid) = s.live.get(&owner).and_then(|l| l.pid) else { return };
     // the crafter's free slots: 28 minus its talisman and rune stack (offer-all, then take back the surplus in the same tick)
     let chunk = desk == Desk::Bank && s.roster.iter().any(|m| m.name == name && m.job == Job::Courier);
+    let chunk_n = if s.roster.iter().any(|m| m.name == owner && m.job == Job::Crafter2) { crate::crafter2::CHUNK } else { COURIER_CHUNK };
     let fits = if desk == Desk::Crafter { s.live.get(&owner).map(|l| 28u32.saturating_sub(l.inv.len() as u32)).unwrap_or(27) } else { u32::MAX };
     drop(s);
     let dbg = |s: &str| sh.lock().unwrap().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
@@ -1533,7 +1543,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
             else if w.trade_mine.count(item) == 0 {
                 if tc.offered.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { if let Some(slot) = w.inv.first_slot(item) {
                     if desk == Desk::Return { out.inv_button(1, item, slot, COM_TRADESIDE_INV); } // one each
-                    else if chunk && w.inv.count(item) > COURIER_CHUNK { out.inv_button(5, item, slot, COM_TRADESIDE_INV); tc.x_seq = Some(w.count_dialog_seq); } // offer-X: answered below
+                    else if chunk && w.inv.count(item) > chunk_n { out.inv_button(5, item, slot, COM_TRADESIDE_INV); tc.x_seq = Some(w.count_dialog_seq); tc.x_n = chunk_n; } // offer-X: answered below
                     else { out.trade_offer_all(item, slot); if desk == Desk::Crafter { tt(sh, "g.offer"); } }
                     // trademain:inv inv_button1 = remove 1 (trade.rs2 @removefromtrade); same tick as the offer
                     for k in 0..w.inv.count(item).saturating_sub(fits).min(27) { out.inv_button(1, item, k as usize, COM_TRADEMAIN_INV); } /* essence does not stack: one per trade slot */ tc.offered = Some(Instant::now()); tc.last = tc.offered; dbg(&format!("offer-all slot {slot}"));
@@ -1557,7 +1567,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 out.if_button(COM_TRADECONFIRM_ACCEPT); tc.blind_conf = true; tt(sh, "g.blindconf");
             }
             // offer-X: the server asked "Enter amount" (P_COUNTDIALOG) since we pressed it
-            if let Some(seq) = tc.x_seq { if w.count_dialog_seq > seq { out.resume_count(COURIER_CHUNK as i32); tc.x_seq = None; dbg(&format!("offer-X {COURIER_CHUNK}")); } }
+            if let Some(seq) = tc.x_seq { if w.count_dialog_seq > seq { out.resume_count(tc.x_n as i32); tc.x_seq = None; dbg(&format!("offer-X {}", tc.x_n)); } }
         }
         Some(IF_TRADECONFIRM) => { tc.seen = Some(Instant::now()); if !tc.accepted_confirm || tc.due(3000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); dbg("confirm"); if desk == Desk::Crafter { tt(sh, "g.confirm"); } } }
         other => {
@@ -2331,11 +2341,12 @@ mod spare_talisman_tests {
             ("Far", Job::Miner, live("Surface", (ox + 90, oz), vec![(1265, 1)])),
             ("Near", Job::Miner, live("Surface", (ox + 20, oz - 5), vec![])),
         ] { s.roster.push(member(n, j)); s.live.insert(n.into(), l); }
-        assert_eq!(spare_talisman_taker(&s).as_deref(), Some("Near"));
+        assert_eq!(spare_talisman_taker(&s, true).as_deref(), Some("Near"));
         s.live.get_mut("Near").unwrap().online = false;
-        assert_eq!(spare_talisman_taker(&s).as_deref(), Some("Far"));
+        assert_eq!(spare_talisman_taker(&s, true).as_deref(), Some("Far"));
         s.roster.retain(|m| m.name != "Far");
-        assert_eq!(spare_talisman_taker(&s), None);
+        assert_eq!(spare_talisman_taker(&s, true), None);
+        assert_eq!(spare_talisman_taker(&s, false), None, "ferries not short: no miner");
         // givers wait for the taker only once it is near the ruins
         s.talisman_debt = Some(("Far".into(), Instant::now()));
         s.live.get_mut("Far").unwrap().pos = Some((ox + 90, oz, 0));

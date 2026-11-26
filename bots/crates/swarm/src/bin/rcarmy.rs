@@ -258,7 +258,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
                 ess_prev = ess;
                 let notes = w.inv.count(swarm::ids::ESSENCE_NOTE);
-                if job == Job::BankFerry && notes > notes_prev {
+                if (job == Job::BankFerry || job == Job::Crafter2) && notes > notes_prev {
                     let owner = { let s = sh.lock().unwrap(); s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
                     if owner { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Bank); }
                 }
@@ -482,7 +482,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
-                        if job == Job::BankFerry { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::BankFerry || job == Job::Crafter2 { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
                             if s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) { s.return_q.req = Some((who.to_string(), Instant::now())); } }
                     }
                 }
@@ -727,6 +727,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if (job == Job::BankFerry || (job == Job::Miner && sh.lock().unwrap().help_since.is_some())) && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Mule { swarm::mule::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
+                // (ahead of the in-altar fallback below: crafter 2 in the body altar with essence never queues for Runelord)
+                else if job == Job::Crafter2 { swarm::crafter2::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Courier { army::courier_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 4
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) && sh.lock().unwrap().var_owner.is_some() {
@@ -941,7 +943,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             s.event(format!("kube: {n} job {from:?} → {to:?} (Bot spec)"));
         }
     }
-    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
+    for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && m.job != Job::Crafter2 && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     // "unretire": [names]: bring retired members back (e.g. ferries wrongly retired as stranded with a body talisman in
     // their bank, 2026-11-17). They return as miners; a miner with a talisman in its bank is promoted to ferry.
     if let Some(list) = v["unretire"].as_array() {
@@ -966,6 +968,21 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             if back { s.spawn_q.push(n.clone()); }
             s.save_roster();
             s.event(format!("control: mule → {n}{}", if back { " (unretired)" } else { "" }));
+        }
+    }
+    // "crafter2": name → that RC account becomes crafter 2 (crafter2.rs), like the mule; a previous one goes back to mining.
+    // (On disk it is a Miner, save_roster: this key re-applies it within a poll of every start.)
+    if let Some(n) = v["crafter2"].as_str() {
+        if n != "Runelord" && s.roster.iter().any(|m| m.name == n && !m.job.is_fleet() && m.job != Job::Crafter && (m.job != Job::Crafter2 || m.retired)) {
+            let n = n.to_string();
+            let mut back = false;
+            for m in s.roster.iter_mut() {
+                if m.name == n { back = m.retired; m.retired = false; m.job = Job::Crafter2; }
+                else if m.job == Job::Crafter2 { m.job = Job::Miner; }
+            }
+            if back { s.spawn_q.push(n.clone()); }
+            s.save_roster();
+            s.event(format!("control: crafter2 → {n}{}", if back { " (unretired)" } else { "" }));
         }
     }
     // "buyer": name → that account becomes the Buyer (supply.rs), like the mule; the previous Buyer goes back to mining
@@ -1035,7 +1052,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         if let Some(n) = s.enlist_duelist() { s.event(format!("control: duelists → {duelists}; enlisting {n}")); }
     }
     // growing the army: enlist fresh accounts, one per poll (2 s) so first-login bcrypt doesn't pile up on the login server
-    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && !m.job.is_fleet() && !m.retired).count() < runners {
+    if s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && m.job != Job::Crafter2 && !m.job.is_fleet() && !m.retired).count() < runners {
         let n = s.enlist();
         s.event(format!("control: runners → {runners}; enlisting {n}"));
     }

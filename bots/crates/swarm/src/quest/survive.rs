@@ -35,7 +35,8 @@ use crate::world::World;
 /// food, best heal first (pack/obj.pack); heals from the obj configs' consume effects
 pub const FOOD: &[(u16, u8)] = &[(379, 12) /* lobster */, (373, 14) /* swordfish */, (361, 10) /* tuna */, (329, 9) /* salmon */,
     (333, 7) /* trout */, (1891, 4) /* cake */, (2309, 5) /* bread */, (2142, 3) /* cooked meat */, (2140, 3) /* cooked chicken */, (315, 3) /* shrimps */,
-    (319, 3) /* anchovies: the combat shifts' training food (farm.rs; consume_normal.dbrow heal 3, as shrimps) */];
+    (319, 3) /* anchovies: the combat shifts' training food (farm.rs; consume_normal.dbrow heal 3, as shrimps) */,
+    (1963, 2) /* banana: crafter 2's one food (Wydin's, crafter2.rs) */];
 /// raw meat we can cook on a range → its cooked obj
 pub const RAW: &[(u16, u16)] = &[(2132, 2142) /* raw beef */, (2138, 2140) /* raw chicken */];
 const RAW_BEEF: u16 = 2132;

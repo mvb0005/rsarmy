@@ -145,7 +145,7 @@ pub enum Action {
     Dice { bet: u32, after: u64, timeout: u64 },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BankOp {
     /// deposit every `obj` we carry (bank_side:inv INV_BUTTON4; certs are un-noted on deposit)
     DepositAll(u16),

@@ -112,8 +112,8 @@ pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 fn qm_trades() -> Vec<u16> { sites().trades.iter().map(|t| t.cert).collect() }
 /// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
 /// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
-pub const KEEP: [u16; 31] = [LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
-    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315, crate::farm::ANCHOVIES];
+pub const KEEP: [u16; 32] = [LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
+    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315, crate::farm::ANCHOVIES, crate::ids::BANANA];
 
 /// Food a gatherer carries against poison (survive::poison_cure eats it; d89c4ee): a triffid's poison deals 15 over
 /// 180 s and a 10-hp gatherer regenerates ~3 of it, so two shrimps (3 each) carry it through (world.rs

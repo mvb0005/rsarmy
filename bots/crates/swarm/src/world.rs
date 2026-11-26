@@ -464,6 +464,12 @@ pub fn level_for_xp(xp: u32) -> u8 {
     }
     99
 }
+/// the xp level `level` starts at (level_for_xp's inverse: 20 → 4,470, 44 → 55,649, 54 → 150,872)
+pub fn xp_for_level(level: u8) -> u32 {
+    let mut pts = 0f64;
+    for lvl in 1..level.max(1) as u32 { pts += (lvl as f64 + 300.0 * 2f64.powf(lvl as f64 / 7.0)).floor(); }
+    (pts / 4.0).floor() as u32
+}
 
 #[cfg(test)]
 mod level_tests {
@@ -473,6 +479,8 @@ mod level_tests {
         assert_eq!(level_for_xp(0), 1);
         assert_eq!(level_for_xp(1154), 10); // a new account's hitpoints
         assert_eq!(level_for_xp(83), 2);
+        assert_eq!((xp_for_level(1), xp_for_level(2), xp_for_level(20), xp_for_level(44), xp_for_level(54)), (0, 83, 4470, 55649, 150872));
+        assert_eq!(level_for_xp(xp_for_level(44)), 44);
         assert_eq!(level_for_xp(82), 1);
         assert_eq!(level_for_xp(13_034_431), 99);
         let mut w = World::default();
