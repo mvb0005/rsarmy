@@ -32,12 +32,13 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 8. **Digger shift uptake** (farm.rs shift_note). Only ~40% of open Digger windows become shifts: Mining Guild Diggers start
    only on surfacing (late in the window), and a no-food postpone ends a shift. Start on the guild ladder; bury bones on
    shift for Prayer 4/7 boosts. Exit: >= 70% of open non-hub windows fighting; Digger shift xp/h >= 2.5k.
-9. **Crafter 2 to nature at Runecraft 44, with its own ferries** (crafter2.rs, site.rs NATURE; doc 12). Add the nature
-   site (Karamja ruins, bank, boat legs in webwalk), crafter 2 crafts there at 44, and a ferry line for it drawn from
-   miners and new talismans only (Runelord keeps his 35). Exit: crafter 2 ≥ 30k xp/h on nature; Runelord's xph60 ≥ 145k.
+9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs LINE, site.rs NATURE; doc 12). Its Feeder line (new
+   accounts, half the surplus essence) runs on air now. Add the nature site (Karamja ruins, bank, boat legs in webwalk)
+   and move crafter 2 and the Feeders over at 44. Every Feeder needs a nature talisman (item 10). Runelord keeps his 35.
+   Exit: crafter 2 ≥ 40k xp/h on nature; Runelord's xph60 ≥ 145k; status `split` near the share.
 10. **Collect the Steels' nature talismans to crafter 2** (body-runes-plan pattern; swarm pod → swarm-rc). One collector
    takes them as notes from the Steels' banks (5 banked today: Cy, Eli, Fen, Gus x2), then hands them to crafter 2's
-   ferries. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
+   Feeders. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
 11. **Law runes at Runecraft 54 via Entrana** (after Troll Stronghold gives law talismans). Entrana bans every weapon and
    armour (pickaxes too): crafter and ferries travel bare, bank-to-bank via Port Sarim. Exit: crafter 2 crafts laws.
 12. **A food source for the RC group** (crafter2.rs). The swarm-rc pod holds no food; crafter 2 buys one banana at

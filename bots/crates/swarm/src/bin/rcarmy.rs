@@ -191,6 +191,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut qfood = swarm::desk::DeskCtl::default(); // a Steel taking shrimps at the cooks' food desk for the giants (farm.rs cook_tick)
     let mut qlaw = swarm::desk::DeskCtl::default(); // a Steel handing its laws to a courier (courier.rs law_giver_tick)
     let mut qmeet = swarm::desk::DeskCtl::default(); // a Steel's private-message meet, either side (chatmarket.rs meet_tick)
+    let mut qc2 = swarm::desk::DeskCtl::default(); // crafter 2's desk in the Air Altar, either side (crafter2.rs)
     let mut qloot = swarm::desk::DeskCtl::default(); // a Steel handing its loot to its pen's loot runner (farm.rs loot_giver_tick)
     let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
@@ -258,7 +259,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
                 ess_prev = ess;
                 let notes = w.inv.count(swarm::ids::ESSENCE_NOTE);
-                if (job == Job::BankFerry || job == Job::Crafter2) && notes > notes_prev {
+                if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder) && notes > notes_prev {
                     let owner = { let s = sh.lock().unwrap(); s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
                     if owner { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Bank); }
                 }
@@ -441,6 +442,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         Job::Miner if s.job_count(Job::HideRunner) < hide_target && w.region() == swarm::world::Region::Surface
                             && w.inv.count(ESSENCE) == 0 && !tal => Some(Job::HideRunner),
                         Job::HideRunner if s.job_count(Job::HideRunner) > hide_target && !army::in_trade(&w) => Some(Job::Miner),
+                        // a new account done with Rune Mysteries feeds crafter 2 while its line is short (crafter2.rs); Runelord's
+                        // line is body, so its air talisman would only have made it a Miner
+                        Job::Runner if !tal && w.has(swarm::ids::AIR_TALISMAN) && w.inv.count(ESSENCE) == 0 && s.job_count(Job::Crafter2) > 0
+                            && s.job_count(Job::Feeder) < swarm::crafter2::feeder_target() => Some(Job::Feeder),
                         Job::Runner if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),
                         // too many ferries for the supply: one waiting at an empty bank goes mining (pickaxe stays wielded)
                         Job::BankFerry if s.job_count(Job::BankFerry) > s.ferry_target() && w.inv.count(ESSENCE) == 0 && army::runes_held(&w) == 0 && tal
@@ -483,7 +488,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
-                        if job == Job::BankFerry || job == Job::Crafter2 { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::Crafter2 { swarm::desk::heard_request(sh, &[&swarm::crafter2::DESK], who, w.frames); }
+                        if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder) { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
                             if s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) { s.return_q.req = Some((who.to_string(), Instant::now())); } }
                     }
                 }
@@ -729,7 +735,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Mule { swarm::mule::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 // (ahead of the in-altar fallback below: crafter 2 in the body altar with essence never queues for Runelord)
-                else if job == Job::Crafter2 { swarm::crafter2::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
+                else if job == Job::Crafter2 { swarm::crafter2::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
+                else if job == Job::Feeder { swarm::crafter2::feeder_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Courier { army::courier_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 4
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) && sh.lock().unwrap().var_owner.is_some() {
@@ -1024,6 +1031,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     swarm::fleet::enlist(&mut s);
     swarm::fleet::draft(&mut s);
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
+    // crafter 2's share of the surplus essence and its line's cap (crafter2.rs, status `split`)
+    swarm::crafter2::set_control(v["crafter2_share"].as_f64().unwrap_or(0.5), v["crafter2_feeders_max"].as_u64().unwrap_or(15) as usize);
     let duelists = v["duelists"].as_u64().unwrap_or(0) as usize;
     // the combat family farms (farm.rs; dueling and the guard pack were deleted 2026-11-21); "hide_runners" bank the hides
     // "flick": "off" → no fighter uses a combat prayer (the A/B baseline; duel::flick_frame); absent / anything else = on
