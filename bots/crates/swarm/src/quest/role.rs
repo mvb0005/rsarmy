@@ -557,9 +557,11 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     let on_jungle = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
     // and Death Plateau's (Saba's cave, Tenzing's hut and yard, the secret way, Harold's room: quest::death::leave)
-    if cur != Some("death") { if let Some(v) = super::death::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
+    // (the two quests share Tenzing's hut, yard and the secret way, and each walks them itself: neither escape on either)
+    let law = matches!(cur, Some("death" | "troll"));
+    if !law { if let Some(v) = super::death::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
     // and Troll Stronghold's way (troll country, the stronghold, the prison: quest::troll::leave walks it home)
-    if cur != Some("troll") { if let Some(v) = super::troll::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
+    if !law { if let Some(v) = super::troll::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
     // on the Gnome course's upper platforms or inside the pipes' tube, whatever the bot is doing: the next obstacle
     if let Some(v) = super::train::pocket_actions(w) { return Some(v); }
     None
@@ -976,6 +978,20 @@ pub fn label(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Death Plateau and Troll Stronghold share Tenzing's hut, yard and the secret way: on either quest neither one's escape
+    /// pulls the Steel out (each walks them itself); on any other quest one does
+    #[test]
+    fn law_quests_keep_their_shared_pockets() {
+        for (x, z) in [(2821, 3556), (2818, 3560), (2817, 3570), (2850, 3620)] {
+            let mut w = crate::world::World::default();
+            w.inv.slots = vec![None; 28];
+            w.me.pos = Some((x, z, 0));
+            assert!(super::escape_plan("Ned Steel", &w, Some("death")).is_none(), "death at {x},{z}");
+            assert!(super::escape_plan("Ned Steel", &w, Some("troll")).is_none(), "troll at {x},{z}");
+            assert!(super::escape_plan("Ned Steel", &w, Some("cook")).is_some(), "cook at {x},{z}");
+        }
+    }
+
     /// ball's shapeshifter fight (4 forms, flee to eat, bank trips) outlasts 45 min: Eli Steel, stage 3, 2026-11-22
     #[test]
     fn ball_fight_gets_a_long_stage_budget() {

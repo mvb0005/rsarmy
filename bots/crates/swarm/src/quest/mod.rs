@@ -1123,7 +1123,7 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
         Do::Fight { npc, at, choices } => {
             let Some(mut v) = go(run, w, rt, at, 4) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
             v.extend([
-                Action::OpNpc { op: 2, ntype: npc, until: Cond::ChatOpen, timeout: 120 },
+                Action::OpNpc { op: 2, ntype: npc, until: Cond::ChatOpen, timeout: troll::fight_secs(npc).unwrap_or(120) },
                 Action::Dialog { choices: choices.to_vec(), until: Cond::Lacks(u16::MAX), timeout: 60 },
             ]);
             Plan::Act(v)
@@ -1329,7 +1329,8 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if v.is_empty() && w.hurt_recently(6) {
                 return Plan::Act(vec![Action::Wait { until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 8 }]);
             }
-            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: 30 });
+            // (a long fight gets its own: troll::fight_secs, the generals' 140 hp)
+            v.push(Action::OpNpc { op: 2, ntype: npc, until: Cond::ObjNear(drop, KILL_LOOT_R), timeout: troll::fight_secs(npc).unwrap_or(30) });
             Plan::Act(v)
         }
         // added for imp

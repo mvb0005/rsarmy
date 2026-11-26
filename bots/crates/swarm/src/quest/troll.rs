@@ -178,10 +178,13 @@ pub fn spot(w: &World) -> Option<Spot> {
 }
 pub fn in_pocket(w: &World) -> bool { spot(w).is_some() }
 
-/// one loc op from a stand tile, done within a tile of the landing
+/// one loc op from a stand tile, done within `r` of the landing (Near ignores the level). A climb lands by forcemove and
+/// may end a tile off (r 1); a door's landing is the tile beside its stand, so r 0, or the op would be done before it's
+/// sent (failures.md class 4; `no_hop_is_done_on_its_stand` checks every hop)
 macro_rules! hop {
-    ($loc:expr, $x:expr, $z:expr, $at:expr, $land:expr) => {
-        Do::Locs { at: $at, r: 0, steps: &[LocOp { loc: $loc, x: $x, z: $z, op: 1, done: Done::Near($land.0, $land.1, 1) }] }
+    ($loc:expr, $x:expr, $z:expr, $at:expr, $land:expr) => { hop!($loc, $x, $z, $at, $land, 1) };
+    ($loc:expr, $x:expr, $z:expr, $at:expr, $land:expr, $r:expr) => {
+        Do::Locs { at: $at, r: 0, steps: &[LocOp { loc: $loc, x: $x, z: $z, op: 1, done: Done::Near($land.0, $land.1, $r) }] }
     };
 }
 
@@ -199,10 +202,10 @@ pub const LEDGE2_UP: Do = hop!(3791, 2878, 3622, (0, 2877, 3622), (2880, 3622));
 pub const LEDGE2_DOWN: Do = hop!(3790, 2879, 3622, (0, 2880, 3622), (2877, 3622));
 /// troll_stronghold_arena_entrance_left (angle west: its tile is the arena side); the first time Dad shouts a chat
 pub const ARENA_IN: Do = Do::OpLocChoose { loc: 3782, op: 1, x: 2897, z: 3618, at: (0, 2896, 3618), choices: &[], land: (2897, 3618) };
-pub const ARENA_OUT_W: Do = hop!(3782, 2897, 3618, (0, 2897, 3618), (2896, 3618));
+pub const ARENA_OUT_W: Do = hop!(3782, 2897, 3618, (0, 2897, 3618), (2896, 3618), 0);
 /// troll_stronghold_arena_exit_left (angle south: its tile is the north side), open once Dad is beaten
-pub const ARENA_OUT_N: Do = hop!(3785, 2916, 3629, (0, 2916, 3628), (2916, 3629));
-pub const ARENA_IN_N: Do = hop!(3785, 2916, 3629, (0, 2916, 3629), (2916, 3628));
+pub const ARENA_OUT_N: Do = hop!(3785, 2916, 3629, (0, 2916, 3628), (2916, 3629), 0);
+pub const ARENA_IN_N: Do = hop!(3785, 2916, 3629, (0, 2916, 3629), (2916, 3628), 0);
 /// troll_pass_entrance 2903,3644 (angle west → 2907,10019); its exit 2906,10036 (west → 2908,3654)
 pub const PASS_IN: Do = hop!(3757, 2903, 3644, (0, 2904, 3643), (2907, 10019));
 pub const PASS_OUT_N: Do = hop!(3758, 2906, 10036, (0, 2906, 10035), (2908, 3654));
@@ -213,11 +216,11 @@ pub const PASS_OUT_S: Do = hop!(3758, 2906, 10017, (0, 2907, 10019), (2904, 3643
 pub const STRONGHOLD_IN: Do = hop!(3771, 2839, 3689, (0, 2840, 3690), (2837, 10090));
 pub const STRONGHOLD_OUT: Do = hop!(3774, 2838, 10090, (2, 2837, 10090), (2840, 3690));
 /// troll_stronghold_stairstop 2,2843,10108 (angle north: −2, −1 level) and up again by the stairs 1,2842,10108 (+3, +1)
-pub const DOWN_TO_1: Do = hop!(3789, 2843, 10108, (2, 2841, 10107), (2841, 10108));
+pub const DOWN_TO_1: Do = hop!(3789, 2843, 10108, (2, 2841, 10107), (2841, 10108), 0);
 pub const UP_TO_2: Do = hop!(3788, 2842, 10108, (1, 2841, 10108), (2845, 10108));
 /// the prison door 1,2848,10107 (angle west: its tile is the east side); the key on the first opening
-pub const PRISON_DOOR_IN: Do = hop!(3780, 2848, 10107, (1, 2847, 10107), (2848, 10107));
-pub const PRISON_DOOR_OUT: Do = hop!(3780, 2848, 10107, (1, 2848, 10107), (2847, 10107));
+pub const PRISON_DOOR_IN: Do = hop!(3780, 2848, 10107, (1, 2847, 10107), (2848, 10107), 0);
+pub const PRISON_DOOR_OUT: Do = hop!(3780, 2848, 10107, (1, 2848, 10107), (2847, 10107), 0);
 /// troll_stronghold_stairstop 1,2852,10107 (angle west: 0, −2, −1 level) and up by the stairs 0,2852,10106 (0, +3, +1)
 pub const DOWN_TO_0: Do = hop!(3789, 2852, 10107, (1, 2851, 10107), (2852, 10105));
 pub const UP_TO_1: Do = hop!(3788, 2852, 10106, (0, 2852, 10105), (2852, 10109));
@@ -342,6 +345,12 @@ fn step(stage: usize, w: &World) -> Do {
     }
 }
 
+/// How long one fight may take (exec's OpNpc timeout; quest::Do::Kill and Fight): Dad's 100 hp with his knockbacks, a
+/// general's 140 under Protect from Melee, Twig's 71 levels. Everything else keeps the default.
+pub fn fight_secs(npc: u16) -> Option<u64> {
+    match npc { DAD => Some(300), GENERAL | 1116 | 1117 => Some(240), TWIG | 1126 => Some(150), _ => None }
+}
+
 /// What this Steel lacks for the quest (quest::missing): Death Plateau first, then Agility 15 (quest::train REQS "troll")
 pub fn missing(w: &World) -> Option<String> {
     let done = db().and_then(|d| d.quests.get("death")).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
@@ -379,6 +388,22 @@ mod tests {
             if !matches!(s, Spot::Prison | Spot::Back) { assert!(outward(s, true).is_some(), "{s:?} on"); }
         }
         assert_eq!(outward(Spot::Arena, false), None, "Dad first");
+    }
+
+    #[test]
+    fn no_hop_is_done_on_its_stand() {
+        for s in [Spot::Hut, Spot::Yard, Spot::SecretWay, Spot::RocksN, Spot::Mid, Spot::West, Spot::Arena, Spot::ArenaN, Spot::Pass,
+            Spot::Trollheim, Spot::Top, Spot::Middle, Spot::CellStairs, Spot::Prison, Spot::Back] {
+            for d in [outward(s, true), homeward(s)].into_iter().flatten() {
+                let (at, done) = match &d {
+                    Do::Locs { at, steps, .. } => (*at, steps[0].done.clone()),
+                    Do::OpLocLand { at, land, .. } | Do::OpLocChoose { at, land, .. } => (*at, Done::Near(land.0, land.1, 0)),
+                    _ => unreachable!("{d:?}"),
+                };
+                let Done::Near(x, z, r) = done else { unreachable!() };
+                assert!((at.1 - x).abs().max((at.2 - z).abs()) > r, "{s:?}: {d:?} is done on its stand tile");
+            }
+        }
     }
 
     #[test]
