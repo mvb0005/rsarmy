@@ -191,6 +191,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut qfood = swarm::desk::DeskCtl::default(); // a Steel taking shrimps at the cooks' food desk for the giants (farm.rs cook_tick)
     let mut qlaw = swarm::desk::DeskCtl::default(); // a Steel handing its laws to a courier (courier.rs law_giver_tick)
     let mut qmeet = swarm::desk::DeskCtl::default(); // a Steel's private-message meet, either side (chatmarket.rs meet_tick)
+    let mut qloot = swarm::desk::DeskCtl::default(); // a Steel handing its loot to its pen's loot runner (farm.rs loot_giver_tick)
     let mut fleet_sess = swarm::fleet::Sess::default();
     // no pickaxe, no coins, nothing to sell, empty bank: nothing a player could do alone → park (log out)
     let mut broke = 0u32;
@@ -529,7 +530,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
                 let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w)
-                    || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                    || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || qloot.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
                 let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
                     || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || (w.inv.count(swarm::site::site().talisman) >= 2 && army::donor_near(&s)))) };
                 // (a Steel handing its laws to a courier beside it holds still: courier.rs law_giver_tick)
@@ -611,6 +612,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // (a Steel on a PM meet errand, either side, holds its fights and hand-ins: chatmarket.rs meet_tick)
                 let meeting = job == Job::Duelist && swarm::chatmarket::meeting(name);
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && !meeting { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
+                // farm mode: a giants / hobgoblins Steel with a load hands it to its pen's loot runner at the meet (courier.rs loot)
+                let loot_job = job == Job::Duelist && !questing && !on_stage && !meeting && !hide_job && swarm::farm::loot_giver_tick(name, &w, &mut ss.out, sh, &mut qloot, exec.busy());
                 // a questing Steel out of coins (quest::role::coin_ask): the fleet's treasury pays it like any worker. Its need goes
                 // on the Treasurer's book (fleet.coin_need, what the coin_out desk pays), and at the spot we are the desk's partner.
                 // (a farming Steel's Champions' Guild buy collects the same way: supply::guild_coins)
@@ -688,11 +691,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 // supplies (supply.rs): a Steel (and a courier: it fights for quests too) keeps its weapon order on the book and takes the Buyer's delivery wherever it is;
                 // the Buyer buys and delivers
-                if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::lobster::is_lobster(&member))) && !on_stage { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }
+                if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }
                 if job == Job::Duelist && !on_stage { swarm::courier::law_giver_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qlaw); }
                 // the PM meet (chatmarket.rs): a holder answers between fights, never on a quest step or near a trade
                 if job == Job::Duelist && !on_stage {
-                    let safe = swarm::quest::role::current(name).is_none() && duel.g_target.is_none() && !trade_recent && !hide_job;
+                    let safe = swarm::quest::role::current(name).is_none() && duel.g_target.is_none() && !trade_recent && !hide_job && !loot_job;
                     swarm::chatmarket::meet_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qmeet, safe);
                 }
                 if job == Job::Buyer && !on_stage && rec.is_none() { swarm::supply::buyer_tick(name, &member, &w, &mut ss.out, &mut exec, sh, &mut qsup, &mut qcoin); }
@@ -700,7 +703,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // hide trade, "I can't reach that!", 2026-11-17)
                 if job == Job::Duelist && !questing && !on_stage && rec.is_none() && !meeting { swarm::farm::cook_tick(name, &w, &mut ss.out, sh, &mut qfood, exec.busy()); }
                 if job == Job::Duelist { swarm::duel::publish_levels(name, &w, sh); }
-                if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !hide_job && !trade_recent && !meeting && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !hide_job && !loot_job && !trade_recent && !meeting && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }

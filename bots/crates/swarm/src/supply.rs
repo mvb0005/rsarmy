@@ -375,7 +375,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         let s = sh.lock().unwrap();
         let b = buyer(&s);
         // (the deliverers: the Buyer and the armour couriers; the Smiths hand their wares to a courier at the anvils)
-        let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && (m.job == Job::Carrier || Some(&m.name) == b.as_ref()))
+        let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && ((m.job == Job::Carrier && !crate::courier::loot::is_runner(m)) || Some(&m.name) == b.as_ref()))
             .filter_map(|m| s.live.get(&m.name).filter(|l| l.online).map(|l| (m.name.clone(), l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect(), l.pos))).collect();
         (dels, Sources { qp: qp_of(w), ..book_sources(&s) })
     };
@@ -691,7 +691,7 @@ pub fn report_held(name: &str, w: &World) -> u32 {
 /// the armour couriers: the online Carriers but the iron shipper (courier.rs)
 pub fn couriers(s: &Shared) -> Vec<String> {
     let ship = crate::courier::shipper(s);
-    let mut v: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && !crate::courier::lobster::is_lobster(m) && ship.as_deref() != Some(m.name.as_str()) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect();
+    let mut v: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && !crate::courier::special(m) && ship.as_deref() != Some(m.name.as_str()) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect();
     v.sort(); v
 }
 /// the courier that takes wares at the anvils now: stationed there (on the ground floor, in the desk's reach) with room;

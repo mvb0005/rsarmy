@@ -172,8 +172,8 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - Nature talismans only (no npc drops law in rev 274). The Wilderness hobgoblin mine, zone 3064-3116, 3734-3782, camp
   3088,3758; cap 6, gate hp 40 / att-str 25, first in `PENS` (the giants take the next 8). Food 6 like the giants; food bank
   and retreat at Edgeville (`food_bank`).
-- Any pen takes talismans from its own kill tiles; law/nature are banked at once (`bankable_loot`), the rest with the next
-  loot trip (they are not in `keeps_loot`).
+- Any pen takes talismans; law/nature are banked at once (`bankable_loot`) unless a runner load is due anyway (then they go
+  with it), the rest with the next runner load.
 - Check: `state` → `farm.kills_60m.hobgoblins`, `farm.talismans` (dropped, picked, banked, lost by kind). Logs:
   `TALISMAN <kind> dropped by npc N at X,Z`, `TALISMAN picked up|banked|lost`. Count the Steels in the zone, not the deal.
 - After any swarm reload the Steels are stat-less for a while and walk to the open pens first; they're back ~10 min later.
@@ -192,6 +192,28 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   `RUNE buying`, `RUNE buy <item> <price> for <Steel>`, `RUNE miss <item>: sold out`, `RUNE coins from the treasury`.
 - After a map change: regenerate webwalk in the shared checkout and `scripts/swarm.sh webwalk-deploy` (the live bots
   render on the webwalk pod).
+
+## Steels' loot, Prayer 43, the loot runners (2026-11-25, farm.rs "loot and Prayer", courier.rs `loot`)
+- **Pickup** (`farm::is_loot`, every pen): coins, runes, arrows, herbs, uncut gems, limpwurt, key halves, rune javelins,
+  adamant/rune drops, talismans, bones, and the pen's own item. The junk (iron/steel gear, beer, goblin mail) stays down.
+  Before this the pickup wanted only `pen.loot`, and the giants (`loot: 0`) took nothing but talismans (Ivo Steel).
+- **Bones by Prayer** (`PROTECT_PRAYER` = 43): below 43 a Steel takes its own kills' bones before the next target and buries
+  every bone held at once (never kept or banked). At 43+ bones are loot and go with the runner's load.
+- **Hides** are kept only in the cows pen. 15 of 20 Steels had carried 13 hides each into the giants and the Wilderness.
+- **Runners:** one guild Fisher per pen (`loot::draft`: most hp, not on a shift) becomes a `Job::Carrier` tagged `loot_giants`
+  or `loot_hobgoblins`. `courier::special` keeps it, like the lobster courier, out of the carriers target, the shipper, the
+  deliverers and the weapon orders. It banks everything at the Edgeville booth, then stands at its meet spot with an empty pack:
+  - giants: 3110,9907 with hp ≥ 16 (through the dungeon's north door; a 10-hp bot has no path past it), else 3098,9880;
+  - hobgoblins: 3088,3722.
+- **The trade:** with ≤ `WTS_AT` (6) free slots and a load of ≥ `LOAD_MIN` (4) slots, a Steel walks to the spot while the runner
+  is open (`open_to`). The load (`runner_load`) is everything not kept, plus coins over `COIN_FLOAT` (500). It says
+  `wts loot <slots>`, the runner answers `<name> trade me` or `<name> no loot`, and one ToOwner trade moves the published offer
+  (`loot::offer`: both sides read the same load). The Steel then walks back to camp. It gives up after 5 min and uses the bank
+  rule for 10 min. A runner closed or missing: the old bank rule at ≤ 2 free slots, now from the dungeon too.
+- **Check:** `state` → `fleet.loot_runners.<pen>` (runner, open, loads_60m, loads_banked, items_taken, banked by obj) and
+  `farm.fighter_kills_60m`. Logs: `LOOT due`, `LOOT gave`, `LOOT RUNNER answer|took|bank|banked load #n`, and the status line
+  `LOOT RUNNER <pen> · … loads in the last hour …` every 3 min. Burying shows on `FARM buried bones` (every 10th) and in
+  `duel.bots[].pray`.
 
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
