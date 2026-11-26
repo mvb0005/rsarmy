@@ -233,8 +233,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
         if w.dist(x, z) > 3 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
         return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 400 }]);
     }
-    // the lobster courier (lobster below) does nothing else
+    // the lobster courier (lobster below) does nothing else; nor do the loot runners (loot below)
     if let Some(v) = lobster::plan(m, w, rt, sh) { return Some(v); }
+    if let Some(v) = loot::plan(m, w, rt, sh) { return Some(v); }
     // the iron shipment first (user, 2026-11-20), but never from inside Plague City's pockets (web walking can't leave them)
     if w.level(STAT_MAGIC) >= 37 && !crate::quest::elena::in_pocket(w) {
         if let Some(v) = ship_plan(m, w, rt, sh) { crate::quest::role::unguest(&m.name); return Some(v); }
@@ -478,6 +479,7 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, ROWS);
     crate::held!(v, VISIT);
     lobster::lock_probe(v);
+    loot::lock_probe(v);
 }
 
 // ---------------------------------------------------------------- shipments (docs/COURIER.md build order 2-3)
@@ -528,7 +530,7 @@ pub fn shipper(s: &Shared) -> Option<String> {
     // none while the Quartermaster holds all the iron it wants: the shipper idled at the Falador bank ("waiting for the law-farm phase")
     // while two couriers served every ware, and was the one that started a bar run when it flickered offline (2026-11-22)
     if s.fleet.stock_of(crate::fleet::CERT_IRON) >= IRON_WANT { return None; }
-    s.roster.iter().filter(|m| m.job == crate::army::Job::Carrier && !m.retired && !lobster::is_lobster(m) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min()
+    s.roster.iter().filter(|m| m.job == crate::army::Job::Carrier && !m.retired && !special(m) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).min()
 }
 /// is a courier collecting at the pickup right now (standing there)? For the hub Diggers' side (fleet.rs)
 pub fn collecting(s: &Shared) -> Option<String> {
@@ -1398,6 +1400,330 @@ pub mod lobster {
             let l = status_line("Bo Mason", 20, 0, 460, true, Some(500), (3, 21), 1, 3);
             assert!(l.starts_with("LOBSTER DESK stock 480 (20 in the pack, 0 noted, 460 banked; -20 in 3 min) · Bo Mason at the desk · served 3 Steels 21 lobsters"), "{l}");
             assert!(status_line("B", 0, 0, 10, false, None, (0, 0), 0, 0).contains("off to the pantry"));
+        }
+    }
+}
+
+/// A Carrier with a fixed duty outside the generic couriers' target (the lobster courier, the loot runners): no law farm,
+/// no deliveries, no weapon orders
+pub fn special(m: &Member) -> bool { lobster::is_lobster(m) || loot::is_runner(m) }
+
+// ---------------------------------------------------------------- the loot runners (user, 2026-11-25: "We should have some runners to bank the loot")
+/// One runner per Edgeville-side farm pen (the hill giants in the Edgeville dungeon, the Wilderness hobgoblin mine) takes
+/// the Steels' loot near the pen and banks it at Edgeville, so a Steel never leaves its pen to bank (only for food).
+/// One system: the chat market (chatmarket.rs) in front of a desk.rs desk, bank to bank, like the lobster courier.
+/// - **The runner:** a guild Fisher (the biggest surplus; hp 15-16, the most of any fleet job) becomes a `Job::Carrier` tagged
+///   with its pen's site tag (the roster keeps it). It carries nothing but the load: everything else is banked first.
+/// - **The meet:** the runner stands at its pen's MEET spot with an empty pack and owns a ToOwner desk there. The spots were
+///   rendered for the draftees' levels (webwalk route --hp 16 --combat 3): giants 3110,9907 (just through the dungeon's north
+///   door: risk 161 from Edgeville, a Steel's walk 70 ticks vs 113 to the bank; nothing deeper is safe for a 16-hp bot, and a
+///   10-hp one has no path past that door, so it takes the trapdoor-side tile 3098,9880 instead); hobgoblins 3088,3722 (south
+///   of the mine, risk 15; 18 ticks from the camp vs 133 to the bank). Deaths there are acceptable: it holds only a load.
+/// - **The Steel:** with WTS_AT free slots or fewer and a load of LOAD_MIN slots (farm::runner_load: everything it doesn't
+///   keep, coins over farm::COIN_FLOAT; never a law or nature talisman, those it banks itself at once), it walks to the spot,
+///   says `wts loot <slots>`, the runner answers `<name> trade me` (or `<name> no loot` without the room), and the Steel offers
+///   the load (its published `offer`) in one trade, then walks back to its camp.
+/// - **Bank to bank:** a runner holding anything walks to the Edgeville booth, deposits it all, and goes back.
+/// - **Logs:** `LOOT RUNNER answer`, `LOOT RUNNER took`, `LOOT RUNNER banked` per load, the Steel's `LOOT due` / `LOOT gave`,
+///   desk.rs's RATE line, and `LOOT RUNNER <pen> …` (loads per hour, items banked) every STATUS_EVERY.
+pub mod loot {
+    use super::*;
+    use crate::army::{in_trade, Job};
+    use crate::chatmarket::{self, Heard};
+    use crate::desk::{DeskCtl, DeskSpec, Flow, Load, Requeue};
+    use crate::exec::BankOp;
+    use crate::world::Region;
+
+    /// (roster site tag, pen name, desk name, meet spot for a runner of base hp ≥ STRONG_HP, else)
+    pub const PENS: [(&str, &str, &str, (i32, i32), (i32, i32)); 2] = [
+        ("loot_giants", "giants", "loot_giants", (3110, 9907), (3098, 9880)),
+        ("loot_hobgoblins", "hobgoblins", "loot_hobgoblins", (3088, 3722), (3088, 3722)),
+    ];
+    /// a 16-hp bot renders to the giants' near spot; a weaker one has no path past the dungeon's north door
+    pub const STRONG_HP: u8 = 16;
+    /// the Edgeville bank booth (fleet::BANKS "edgeville")
+    pub const BOOTH: (u16, i32, i32) = crate::fleet::BANKS[3];
+    pub const STATUS_EVERY: Duration = Duration::from_secs(180);
+    /// the desk counts as open to the Steels while the runner stood at it, empty, this recently
+    const OPEN_FRESH: Duration = Duration::from_secs(30);
+    /// a runner this close to its spot is at it
+    const AT: i32 = 3;
+    const TWO_FARES: u32 = 2 * crate::fleet::BOAT_FARE + 10;
+
+    fn entry(tag: &str) -> Option<&'static (&'static str, &'static str, &'static str, (i32, i32), (i32, i32))> { PENS.iter().find(|p| p.0 == tag) }
+    fn entry_of_pen(pen: &str) -> Option<&'static (&'static str, &'static str, &'static str, (i32, i32), (i32, i32))> { PENS.iter().find(|p| p.1 == pen) }
+    pub fn is_runner(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref().is_some_and(|s| entry(s).is_some()) }
+    /// the meet spot for a runner of this base hp
+    pub fn spot_for(pen: &str, hp: u8) -> Option<(i32, i32)> { entry_of_pen(pen).map(|e| if hp >= STRONG_HP { e.3 } else { e.4 }) }
+
+    #[derive(Default, Clone)]
+    struct Book {
+        runner: Option<String>,
+        spot: Option<(i32, i32)>,
+        open: bool,
+        seen: Option<Instant>,
+        /// Steel → the slots it asked to hand in
+        wants: HashMap<String, u32>,
+        /// desk trades booked (the desk's `done` as last seen), and when each was
+        done: u64, takes: Vec<Instant>, took_items: u64,
+        /// what the runner held on its last look (a drop to empty at the booth is a banked load)
+        held: Vec<(u16, u32)>,
+        banked: HashMap<u16, u64>, loads: u64, answers: u64, nos: u64,
+        line: Option<Instant>,
+        started: Option<Instant>,
+    }
+    /// pen → its runner's book
+    static BOOK: LazyLock<Mutex<HashMap<&'static str, Book>>> = LazyLock::new(Default::default);
+    /// Steel → the load it offers (farm::runner_load, published as it asks: the runner's load_for reads it, so both sides
+    /// agree on the kinds; the desk books a trade only when every kind rose)
+    static OFFERS: LazyLock<Mutex<HashMap<String, Load>>> = LazyLock::new(Default::default);
+
+    // ------------------------------------------------ pure decisions (unit tested)
+    /// The runner's answer to a heard ask: None = not ours (only `wts loot <n>` from a Steel of our pen), Some(true) = `trade
+    /// me` (room for it), Some(false) = `no loot`.
+    pub fn answer(steel_of_pen: bool, buy: bool, obj: u16, n: u32, free: usize) -> Option<bool> {
+        if !steel_of_pen || buy || obj != chatmarket::LOOT || n == 0 { return None; }
+        Some(free as u32 >= n)
+    }
+    /// what the runner banks: everything it holds (it carries nothing but the load), except the boat fares while west
+    pub fn bank_kinds(inv: &[(u16, u32)], west: bool) -> Vec<u16> {
+        let mut v: Vec<u16> = inv.iter().map(|(o, _)| *o).filter(|o| !(west && *o == COINS)).collect();
+        v.sort(); v.dedup(); v
+    }
+    /// The LOOT RUNNER status line.
+    pub fn status_line(pen: &str, who: &str, open: bool, loads_hour: usize, loads: u64, items: u64, banked: &HashMap<u16, u64>, mins: u64) -> String {
+        let mut b: Vec<(u16, u64)> = banked.iter().map(|(o, n)| (*o, *n)).collect();
+        b.sort_by_key(|(o, n)| (std::cmp::Reverse(*n), *o));
+        let top: Vec<String> = b.iter().take(8).map(|(o, n)| format!("{o}x{n}")).collect();
+        format!("LOOT RUNNER {pen} · {who} {} · {loads_hour} loads in the last hour · {loads} banked, {items} items taken in {mins} min · banked [{}]",
+            if open { "at the meet" } else { "away" }, top.join(" "))
+    }
+
+    // ------------------------------------------------ the Steel's side (farm.rs)
+    /// the runner of this pen stands at its spot, empty, and was seen lately
+    pub fn open_to(_name: &str, pen: &str) -> bool {
+        BOOK.lock().unwrap().get(pen).is_some_and(|b| b.open && b.seen.is_some_and(|t| t.elapsed() < OPEN_FRESH))
+    }
+    pub fn spot_of(pen: &str) -> Option<(i32, i32)> { BOOK.lock().unwrap().get(pen).and_then(|b| b.spot) }
+    pub fn runner_of(pen: &str) -> Option<String> { BOOK.lock().unwrap().get(pen).and_then(|b| b.runner.clone()) }
+    pub fn desk(pen: &str) -> Option<DeskSpec> {
+        let e = entry_of_pen(pen)?;
+        let at = spot_of(pen).unwrap_or(e.3);
+        Some(DeskSpec { name: e.2, flow: Flow::ToOwner, at, level: 0, radius: 8, timeout: Duration::from_secs(30), requeue: Requeue::IfHolding })
+    }
+    pub fn offer(name: &str, load: &Load) { OFFERS.lock().unwrap().insert(name.to_string(), load.clone()); }
+    pub fn forget(name: &str) { OFFERS.lock().unwrap().remove(name); }
+
+    // ------------------------------------------------ the runner
+    /// One guild Fisher per pen becomes its loot runner, once: the online one with the most hitpoints (the meet spots'
+    /// danger), not on a combat shift.
+    pub fn draft(s: &mut Shared, moves: &mut usize) {
+        for (tag, pen, ..) in PENS {
+            if *moves >= 4 { return; }
+            if s.roster.iter().any(|m| !m.retired && m.job == Job::Carrier && m.site.as_deref() == Some(tag)) { continue; }
+            let hp = |n: &str| s.live.get(n).map_or(0, |l| l.hp.1);
+            let pick = s.roster.iter()
+                .filter(|m| m.job == Job::Fisher && !m.retired && m.site.as_deref().is_some_and(|x| x.starts_with("fish_guild")) && s.live.get(&m.name).is_some_and(|l| l.online)
+                    && !crate::farm::on_shift(&m.name))
+                .max_by_key(|m| (hp(&m.name), std::cmp::Reverse(m.name.clone()))).map(|m| (m.name.clone(), hp(&m.name)));
+            let Some((n, h)) = pick else { return };
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = Job::Carrier; m.site = Some(tag.into()); }
+            s.event(format!("{n}: guild Fisher → loot runner for the {pen} (hp {h}, meet {:?}): the Steels' loot to the Edgeville bank", spot_for(pen, h)));
+            s.save_roster();
+            *moves += 1;
+        }
+    }
+    fn pen_of_member(m: &Member) -> Option<&'static str> { m.site.as_deref().and_then(entry).map(|e| e.1) }
+    fn my_spot(m: &Member, w: &World) -> Option<(i32, i32)> { spot_for(pen_of_member(m)?, w.base_level(super::STAT_HP)) }
+    fn at_spot(m: &Member, w: &World) -> bool { my_spot(m, w).is_some_and(|s| w.pos().is_some_and(|p| p.2 == 0) && w.dist(s.0, s.1) <= AT) }
+    fn by_booth(w: &World) -> bool { w.region() == Region::Surface && w.pos().is_some_and(|p| p.2 == 0) && w.dist(BOOTH.1, BOOTH.2) <= 4 }
+
+    /// Every think of a runner: publish its book (spot, open), log a banked load and the status line. Returns whether it
+    /// works its desk now (at the spot with an empty pack, or a Steel in line / a trade window).
+    pub fn think(name: &str, m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: bool) -> bool {
+        let Some(pen) = pen_of_member(m) else { return false };
+        let Some(spec) = desk(pen) else { return false };
+        let serving = crate::desk::has_work(sh, &spec);
+        let held: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
+        let here = at_spot(m, w);
+        let mut events = vec![];
+        {
+            let mut all = BOOK.lock().unwrap();
+            let b = all.entry(pen).or_default();
+            b.runner = Some(name.to_string());
+            b.spot = my_spot(m, w);
+            b.open = here && held.is_empty() && !in_trade(w);
+            b.seen = Some(Instant::now());
+            b.started.get_or_insert_with(Instant::now);
+            // banked: the pack went empty at the Edgeville booth
+            if held.is_empty() && !b.held.is_empty() && by_booth(w) {
+                let n: u32 = b.held.iter().map(|(_, c)| *c).sum();
+                for (o, c) in &b.held { *b.banked.entry(*o).or_default() += *c as u64; }
+                b.loads += 1;
+                let mut kinds: HashMap<u16, u32> = HashMap::new();
+                for (o, c) in &b.held { *kinds.entry(*o).or_default() += *c; }
+                let mut k: Vec<(u16, u32)> = kinds.into_iter().collect(); k.sort();
+                events.push(format!("{name}: LOOT RUNNER banked load #{} at Edgeville: {n} items {:?}", b.loads, k));
+            }
+            if !window_recent { b.held = held.clone(); }
+            if b.line.is_none_or(|t| t.elapsed() >= STATUS_EVERY) {
+                b.takes.retain(|t| t.elapsed() < Duration::from_secs(3600));
+                let mins = b.started.map_or(0, |t| t.elapsed().as_secs() / 60);
+                events.push(format!("{name}: {}", status_line(pen, name, b.open, b.takes.len(), b.loads, b.took_items, &b.banked, mins)));
+                b.line = Some(Instant::now());
+            }
+        }
+        if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(e); } }
+        here && (held.is_empty() || window_recent || serving)
+    }
+
+    /// The runner's desk work this frame (fleet::think, at_desk): answer `wts loot <n>`, take the trades, log them.
+    pub fn tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+        let Some(pen) = pen_of_member(m) else { return };
+        let Some(spec) = desk(pen) else { return };
+        let free = w.free_slots();
+        let window = in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        chatmarket::owner_listen(name, 0, &[spec.name], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
+            let ours = s.roster.iter().any(|x| x.name == h.who && x.job == Job::Duelist && !x.retired) && crate::farm::pen_of(h.who).is_some_and(|p| p.name == pen);
+            let yes = answer(ours, h.buy, h.obj, h.n, free)?;
+            let ask = chatmarket::render_ask(h.buy, h.item, h.n);
+            let mut all = BOOK.lock().unwrap();
+            let b = all.entry(pen).or_default();
+            if yes {
+                crate::desk::enqueue(s, &spec, h.who);
+                b.wants.insert(h.who.to_string(), h.n);
+                b.answers += 1;
+                Some((chatmarket::render_trade(h.who), format!("{name}: LOOT RUNNER answer {} {ask}: trade me ({free} free)", h.who)))
+            } else {
+                b.nos += 1;
+                Some((chatmarket::render_no(h.who, "loot"), format!("{name}: LOOT RUNNER answer {} {ask}: no loot ({free} free)", h.who)))
+            }
+        });
+        // every trade booked since the last look: one line per Steel
+        let (done, rates) = { let s = sh.lock().unwrap(); s.desks.get(spec.name).map(|d| (d.done, d.rates.iter().cloned().collect::<Vec<_>>())).unwrap_or_default() };
+        let took: Vec<(String, String)> = {
+            let mut all = BOOK.lock().unwrap();
+            let b = all.entry(pen).or_default();
+            let fresh = (done.saturating_sub(b.done) as usize).min(rates.len());
+            b.done = b.done.max(done);
+            rates[rates.len() - fresh..].iter().map(|(p, items, ticks)| {
+                b.takes.push(Instant::now()); b.took_items += *items as u64; b.wants.remove(p);
+                (p.clone(), format!("{name}: LOOT RUNNER took {p}'s load: {items} items in {ticks} ticks ({} free now); to the Edgeville bank", w.free_slots()))
+            }).collect()
+        };
+        for (p, _) in &took { forget(p); }
+        if !took.is_empty() { let mut s = sh.lock().unwrap(); for (_, e) in took { s.event(e); } }
+        if exec.busy() && !window { return; }
+        crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &|_: &Shared, _: &DeskSpec, p: &str| OFFERS.lock().unwrap().get(p).cloned().filter(|l| !l.is_empty()));
+    }
+
+    /// The runner's plan (courier::plan, after the escape): east if drafted west (boat fares), bank anything held at
+    /// Edgeville, else to the meet spot and stand there (think/tick run the desk).
+    pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+        if !is_runner(m) { return None; }
+        let pen = pen_of_member(m)?;
+        let spot = my_spot(m, w)?;
+        let Some((x, _, _)) = w.pos() else { return Some(vec![]) };
+        let west = crate::fleet::west_side(x);
+        let state = |s: &str| sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = s.into();
+        if west && w.inv.count(COINS) < TWO_FARES {
+            if let Some(v) = crate::fleet::want_coins(m, w, rt, sh, TWO_FARES) { state("loot runner: fares from the Treasurer"); return Some(v); }
+            state("loot runner: earning the boat fare"); return Some(crate::fleet::earn_fare(w, rt).unwrap_or_default());
+        }
+        let serving = desk(pen).is_some_and(|d| crate::desk::has_work(sh, &d));
+        let held: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
+        let kinds = bank_kinds(&held, west);
+        if !kinds.is_empty() && !serving && !in_trade(w) {
+            if !by_booth(w) { return Some(vec![Action::Travel(Goal::near(0, BOOTH.1, BOOTH.2, 3))]); }
+            sh.lock().unwrap().event(format!("{}: LOOT RUNNER bank: depositing {} kinds ({} items) at Edgeville", m.name, kinds.len(), held.iter().map(|(_, c)| *c).sum::<u32>()));
+            return Some(vec![Action::BankOps { booth: BOOTH, ops: kinds.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }]);
+        }
+        if !at_spot(m, w) { return Some(vec![Action::Travel(Goal::near(0, spot.0, spot.1, 1))]); }
+        Some(vec![])
+    }
+
+    /// fleet status → "loot_runners"
+    pub fn status() -> serde_json::Value {
+        let mut all = BOOK.lock().unwrap();
+        let v: serde_json::Map<String, serde_json::Value> = all.iter_mut().map(|(pen, b)| {
+            b.takes.retain(|t| t.elapsed() < Duration::from_secs(3600));
+            (pen.to_string(), serde_json::json!({ "runner": b.runner, "open": b.open, "spot": b.spot, "loads_60m": b.takes.len(), "loads_banked": b.loads,
+                "items_taken": b.took_items, "answers": b.answers, "nos": b.nos, "banked": b.banked.iter().map(|(o, n)| (o.to_string(), *n)).collect::<HashMap<_, _>>() }))
+        }).collect();
+        serde_json::Value::Object(v)
+    }
+
+    /// tests: a pen's runner open (or closed) at its spot
+    #[cfg(test)]
+    pub(crate) fn test_open(pen: &'static str, open: bool) {
+        let spot = spot_for(pen, STRONG_HP);
+        BOOK.lock().unwrap().insert(pen, Book { runner: Some("Lo Runner".into()), spot, open, seen: Some(Instant::now()), ..Default::default() });
+    }
+
+    pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
+        crate::held!(v, BOOK);
+        crate::held!(v, OFFERS);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// `wts loot 18` from a Steel of the pen is answered `trade me` with the room, `no loot` without; nothing else is ours
+        #[test]
+        fn answers_wts_loot() {
+            use rs_proto::chat::{pack, unpack};
+            let heard = unpack(&pack(&chatmarket::render_ask(false, "loot", 18)));
+            let Some(chatmarket::Msg::Ask { buy, item, n }) = chatmarket::parse(&heard) else { panic!("{heard}") };
+            assert_eq!((buy, item.as_str(), n), (false, "loot", 18));
+            let obj = chatmarket::item_id(&item).unwrap();
+            assert_eq!(obj, chatmarket::LOOT);
+            assert_eq!(chatmarket::item_name(chatmarket::LOOT), Some("loot"), "the asker names it (asker_tick skips an unnamed obj)");
+            assert_eq!(answer(true, buy, obj, n, 28), Some(true));
+            assert_eq!(answer(true, buy, obj, n, 10), Some(false), "no room: no loot");
+            assert_eq!(answer(false, buy, obj, n, 28), None, "another pen's Steel (or not a Steel)");
+            assert_eq!(answer(true, true, obj, n, 28), None, "a wtb is not ours");
+            assert_eq!(answer(true, false, crate::ids::COINS, n, 28), None, "coins are the treasury's");
+            assert_eq!(chatmarket::parse(&unpack(&pack(&chatmarket::render_no("Ivo Steel", "loot")))), Some(chatmarket::Msg::No { who: "ivo steel".into(), item: "loot".into() }));
+            assert_eq!(chatmarket::parse(&unpack(&pack(&chatmarket::render_trade("Ivo Steel")))), Some(chatmarket::Msg::Trade { who: "ivo steel".into() }));
+        }
+
+        /// the runner banks everything (coins too) once east; west it keeps the boat fares
+        #[test]
+        fn banks_everything() {
+            let inv = vec![(532, 1), (532, 1), (995, 4000), (207, 1)];
+            assert_eq!(bank_kinds(&inv, false), vec![207, 532, 995]);
+            assert_eq!(bank_kinds(&inv, true), vec![207, 532]);
+            assert!(bank_kinds(&[], false).is_empty());
+        }
+
+        /// the meet: giants by hp (a 10-hp bot has no path past the north door), hobgoblins one spot
+        #[test]
+        fn meet_spots() {
+            assert_eq!(spot_for("giants", 16), Some((3110, 9907)));
+            assert_eq!(spot_for("giants", 10), Some((3098, 9880)));
+            assert_eq!(spot_for("hobgoblins", 10), Some((3088, 3722)));
+            assert_eq!(spot_for("cows", 16), None);
+        }
+
+        /// the desk is a ToOwner desk at the meet; the Steel's offer is what load_for gives (open_to: farm.rs steel_wts_loot_trigger)
+        #[test]
+        fn open_and_offer() {
+            assert!(!open_to("Ada Steel", "warriors"), "no runner there");
+            assert!(desk("warriors").is_none());
+            assert_eq!(desk("hobgoblins").unwrap().at, (3088, 3722));
+            assert_eq!(desk("hobgoblins").unwrap().flow, Flow::ToOwner);
+            offer("Ada Steel", &vec![(225, 0), (995, 2000)]);
+            assert_eq!(OFFERS.lock().unwrap().get("Ada Steel").cloned(), Some(vec![(225, 0), (995, 2000)]));
+            forget("Ada Steel");
+            assert!(!OFFERS.lock().unwrap().contains_key("Ada Steel"));
+        }
+
+        #[test]
+        fn status_line_reads() {
+            let mut b = HashMap::new(); b.insert(532u16, 40u64); b.insert(995, 3000);
+            let l = status_line("giants", "Hugo Fletch", true, 3, 5, 120, &b, 60);
+            assert!(l.starts_with("LOOT RUNNER giants · Hugo Fletch at the meet · 3 loads in the last hour · 5 banked, 120 items taken in 60 min · banked [995x3000 532x40]"), "{l}");
         }
     }
 }

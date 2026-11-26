@@ -366,7 +366,7 @@ pub fn names() -> Vec<String> {
 }
 
 // (the lobster courier is a Carrier outside the carriers target: courier.rs lobster)
-fn count(s: &Shared, j: Job) -> usize { s.roster.iter().filter(|m| m.job == j && !m.retired && !crate::courier::lobster::is_lobster(m)).count() }
+fn count(s: &Shared, j: Job) -> usize { s.roster.iter().filter(|m| m.job == j && !m.retired && !crate::courier::special(m)).count() }
 fn fleet_size(s: &Shared) -> usize { s.roster.iter().filter(|m| m.job.is_fleet() && !m.retired).count() }
 fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.roster.iter_mut().find(|m| m.name == name) }
 
@@ -628,11 +628,13 @@ fn rebalance(s: &mut Shared) {
             s.event(format!("{n}: thief → Carrier (generic courier: Magic {} first, docs/COURIER.md)", crate::courier::MAGIC_GOAL)); s.save_roster(); moves += 1;
         }
         while count(s, Job::Carrier) > s.fleet.carriers && moves < 4 {
-            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && !crate::courier::lobster::is_lobster(m)).map(|m| m.name.clone()).min() else { break };
+            let Some(n) = s.roster.iter().filter(|m| m.job == Job::Carrier && !m.retired && !crate::courier::special(m)).map(|m| m.name.clone()).min() else { break };
             s.event(format!("{n}: carrier over target ({}) → site work", s.fleet.carriers)); assign_job(s, &n); moves += 1;
         }
         // the lobster courier: one guild Fisher carries the pantry's cooked lobsters to the Steels (courier.rs lobster)
         crate::courier::lobster::draft(s, &mut moves);
+        // the loot runners: one guild Fisher per Edgeville-side pen banks the Steels' loot (courier.rs loot)
+        crate::courier::loot::draft(s, &mut moves);
         // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
         if let Some(site) = cook_site() {
             scale_cooks(s, site);
@@ -789,6 +791,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_carry": f.bar_carry.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "pantry": sites().sites.iter().find(|x| crate::pantry::is_pantry(x)).map(|d| crate::pantry::status(s, d)),
         "lobster": crate::courier::lobster::status(),
+        "loot_runners": crate::courier::loot::status(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
 }
@@ -2997,7 +3000,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let is_lobster = crate::courier::lobster::is_lobster(&m);
     let lobster = if is_lobster && !on_stage && !delivery_window { crate::courier::lobster::think(name, w, sh, window_recent) } else { None };
     if lobster.is_some() && !exec.busy() { at_desk = true; }
-    let courier_desk = if m.job == Job::Carrier && !delivery_window && !is_lobster { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
+    // the loot runners (courier.rs loot): a desk at the meet spot by the pen
+    let is_loot_runner = crate::courier::loot::is_runner(&m);
+    let looting = is_loot_runner && !on_stage && !delivery_window && crate::courier::loot::think(name, &m, w, sh, window_recent);
+    if looting && !exec.busy() { at_desk = true; }
+    let courier_desk = if m.job == Job::Carrier && !delivery_window && !is_lobster && !is_loot_runner { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
     // (a Carrier's window open 6 s: which branch of the desk chain owns it; the deliverer's own note never fired for Mira Tanner
     // while Fen/Eli/Bo Steel logged an empty window from her, 2026-11-24)
     if m.job == Job::Carrier { crate::supply::stuck_note(name, w, sh, || format!("carrier chain: book_give {book_give} delivery_window {delivery_window} courier_desk {:?} at_desk {at_desk} on_stage {on_stage} partner {:?} delivering_to {:?} exec {}", courier_desk.as_ref().map(|d| d.name), crate::desk::window_partner(w), crate::supply::delivering_to(name), exec.describe())); }
@@ -3111,6 +3118,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // (the open window is the book delivery to the Steel we deliver to: it owns the window ahead of every desk role; Wren Chandl's Fen Steel window timed out 8x)
     else if delivery_window { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
     else if let (Some(mode), true) = (&lobster, at_desk) { crate::courier::lobster::tick(name, mode, w, out, exec, sh, &mut ss.dctl); }
+    else if looting && at_desk { crate::courier::loot::tick(name, &m, w, out, exec, sh, &mut ss.dctl); }
     else if m.job == Job::Treasurer && at_desk { crate::chatmarket::owner_tick(name, &cout, w, out, sh); crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk {
         crate::desk::owner_tick(name, &[&bar_out_desk(), &note_spec], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "bar_note" { note_load(s, sp, p) } else { bar_load(s, sp, p) }); }

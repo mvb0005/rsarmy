@@ -377,16 +377,20 @@ static HIDES_SEEN: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default
 /// counters for the status file
 #[derive(Default)]
 pub struct FarmStats { pub kills: HashMap<&'static str, u64>, pub kill_times: Vec<(Instant, &'static str)>, pub hides_banked: u64, pub trips: u64,
+    /// fighter → its kills' times (the last hour: kills per hour per Steel)
+    pub by_fighter: HashMap<String, Vec<Instant>>,
     /// talismans by kind: seen dropped on our kill tiles, picked up, banked, lost (gone from the pack away from a bank: a death)
     pub tal_dropped: HashMap<&'static str, u64>, pub tal_picked: HashMap<&'static str, u64>, pub tal_banked: HashMap<&'static str, u64>, pub tal_lost: HashMap<&'static str, u64> }
 pub static STATS: LazyLock<Mutex<FarmStats>> = LazyLock::new(Default::default);
 pub fn json(s: &Shared) -> serde_json::Value {
     let mut st = STATS.lock().unwrap();
     st.kill_times.retain(|(t, _)| t.elapsed() < Duration::from_secs(3600));
+    for v in st.by_fighter.values_mut() { v.retain(|t| t.elapsed() < Duration::from_secs(3600)); }
     let per = |p: &str, secs: u64| st.kill_times.iter().filter(|(t, n)| *n == p && t.elapsed().as_secs() < secs).count();
     serde_json::json!({ "on": true, "kills": st.kills, "cows_10m": per("cows", 600), "chickens_10m": per("chickens", 600),
         "cows_60m": per("cows", 3600), "chickens_60m": per("chickens", 3600), "hides_banked": st.hides_banked, "runner_trips": st.trips,
         "kills_60m": PENS.iter().map(|p| (p.name, per(p.name, 3600))).collect::<HashMap<_, _>>(),
+        "fighter_kills_60m": st.by_fighter.iter().map(|(n, v)| (n.clone(), v.iter().filter(|t| t.elapsed() < Duration::from_secs(3600)).count())).collect::<HashMap<_, _>>(),
         "talismans": { "dropped": st.tal_dropped, "picked": st.tal_picked, "banked": st.tal_banked, "lost": st.tal_lost },
         "desk": hide_owner(s), "hide_desk": crate::desk::status(s, &HIDE_DESK), "shifts": shifts_json(s) })
 }
@@ -398,7 +402,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     if w.main_if.is_some() { if throttle(&c.g_close, 1200) { out.close_modal(); c.g_close = Some(Instant::now()); } return true; }
     // (a fighter with loot due at the bank hands back to the planner: loot_bank_plan walks it there and back)
     note_talismans(name, w);
-    if !pen.here(w) || retreat(pen, w) || !bankable_loot(w, pen).is_empty() { release(name); return false; }
+    // (and one handing its loot to the pen's runner: loot_due; fighter_plan walks it to the meet, loot_giver_tick trades)
+    if !pen.here(w) || retreat(pen, w) || !bankable_loot(name, w, pen).is_empty() || loot_due(name, w).is_some() { release(name); return false; }
 
     // bones we owe a bury: what the held count rose by just after our own bone pickup (never a quest's bones)
     let held_bones = w.inv.count(pen.bones);
@@ -439,6 +444,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             } else if gone {
                 if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
                     let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name));
+                    st.by_fighter.entry(name.to_string()).or_default().push(Instant::now());
                     if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
                 }
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
@@ -449,20 +455,38 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         }
     }
 
-    // loot only our pen's item (hides capped so a load always fits a runner; feathers stack)
+    // loot: what is_loot names (hides capped so a load always fits a runner; stackables need no free slot once held)
     // (a combat-shift fighter takes no loot: it banks nothing a gatherer needs, and the hide desk serves the Steels only)
-    let room = if pen.loot == 0 || on_shift(name) { false } else if pen.loot == COW_HIDE { w.inv.count(COW_HIDE) < HIDE_CAP && w.free_slots() > 0 } else { w.free_slots() > 0 || w.has(FEATHER) };
+    let shift = on_shift(name);
+    let room = |o: u16| !shift && if o == COW_HIDE { w.inv.count(COW_HIDE) < HIDE_CAP && w.free_slots() > 0 } else { w.free_slots() > 0 || (stacks(o) && w.has(o)) };
     // talismans: any pen, with a free slot (they don't stack); the drop is logged once (TALISMAN line)
-    let tal_room = !on_shift(name) && w.free_slots() > 0;
-    if tal_room { talisman_seen(name, w, pen); }
-    if (room || tal_room) && c.g_target.is_none() {
+    if !shift && w.free_slots() > 0 { talisman_seen(name, w, pen); }
+    // bones: below PROTECT_PRAYER we take them only to bury them (bone_step's own-kill rule), so not here
+    let bury = buries(w);
+    if !shift && c.g_target.is_none() {
         let bad = c.g_bad_tiles.clone();
-        let want = |o: u16| (room && o == pen.loot) || (tal_room && talisman(o).is_some());
+        let want = |o: u16| is_loot(o, pen) && !(bury && is_bones(o)) && room(o);
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
             .filter_map(|(t, v)| v.iter().find(|(o, _)| want(*o)).map(|(o, _)| (*t, *o))).min_by_key(|((x, z), o)| (talisman(*o).is_none(), w.dist(*x, *z)));
         if let Some(((x, z), obj)) = loot {
             if stale_pile(name, obj, (x, z), w.inv.count(obj)) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
             if throttle(&c.g_loot, 1200) { out.take_obj_walk(x, z, obj, true); c.g_loot = Some(Instant::now()); c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq; }
+            return true;
+        }
+    }
+    // Prayer below PROTECT_PRAYER (user, 2026-11-25: "they should bury their bones"): every bone held is buried at once, and
+    // our own kills' bones are taken before the next target (bone_step: the kill tile, the stale-pile skip). Never a quest's.
+    if bury && !shift && c.g_target.is_none() {
+        let qk = crate::quest::role::keeps(name);
+        if let Some((o, slot)) = [BONES, BIG_BONES].iter().filter(|o| !qk.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
+            if throttle(&c.g_bury, 1200) { out.op_held1(o, slot); c.g_bury = Some(Instant::now()); }
+            return true;
+        }
+        if let Some(BoneStep::Take(x, z)) = bone_step(w, pen, c, true) {
+            if stale_pile(name, pen.bones, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
+            if throttle(&c.g_loot, 1200) {
+                out.take_obj_walk(x, z, pen.bones, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
+            }
             return true;
         }
     }
@@ -489,19 +513,6 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                         pen.name, claims.len(), w.pos(), c.last_op.is_some());
                   } }
                 drop(claims);
-                // the respawn gap: Prayer from our own kills' bones (the same loot rules: 10 s stale-pile skip, barred tiles)
-                let keep = c.g_bones_owed > 0 && crate::quest::role::keeps(name).contains(&pen.bones);
-                match bone_step(w, pen, c, keep) {
-                    Some(BoneStep::Bury(slot)) => { if throttle(&c.g_bury, 1200) { out.op_held1(pen.bones, slot); c.g_bury = Some(Instant::now()); } return true; }
-                    Some(BoneStep::Take(x, z)) => {
-                        if stale_pile(name, pen.bones, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
-                        if throttle(&c.g_loot, 1200) {
-                            out.take_obj_walk(x, z, pen.bones, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
-                        }
-                        return true;
-                    }
-                    None => {}
-                }
                 if w.dist(pen.camp.0, pen.camp.1) > 4 && throttle(&c.g_walk, 3000) { out.move_click(pen.camp.0, pen.camp.1, true); c.g_walk = Some(Instant::now()); }
                 return true;
             }
@@ -639,10 +650,19 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     note_talismans(name, w);
     let (fbank, fbooth) = food_bank(pen);
     if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
+    // a load for the pen's loot runner: to its meet spot (loot_giver_tick asks and trades there), then back to the camp
+    if let Some(spot) = loot_due(name, w).and(crate::courier::loot::spot_of(pen.name)) {
+        if w.dist(spot.0, spot.1) > 3 || w.pos().is_some_and(|p| p.2 != 0) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
+        return vec![];
+    }
+    // (loot banking from the dungeon too: a giants Steel with a full pack and no runner stood in the pen with the planner
+    // returning nothing, the bank trip being surface-only)
+    if w.region() == Region::Surface || in_dungeon(w) {
+        if let Some(bank) = loot_bank_plan(name, w, pen, rt) { return bank; }
+    }
     // its own buys at the Champions' Guild (supply.rs): before the region checks (the shops are upstairs; the giants are underground)
     if let Some(v) = crate::supply::guild_plan(name, w, rt) { return v; }
     if w.region() == Region::Surface && !in_dungeon(w) {
-        if let Some(bank) = loot_bank_plan(w, pen, rt) { return bank; }
         if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }
     }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
@@ -702,15 +722,133 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     v.push(Action::Route(pen.from_tower.into()));
     v
 }
-/// What a farm fighter keeps when its pack fills: food, coins, its gear, the hides the hide desk takes, feathers, the pen's
-/// bones (buried in the respawn gap) and the wooden shield. Gear is kept except the leather armour pieces cows drop (chaps
-/// and the like: loot, not what the supply desk equips).
+/// What a farm fighter keeps when its pack fills: food, coins, its gear, the hides (only in the cows pen: the hide desk takes
+/// them there; 15 of 20 Steels carried 13 hides each into the giants and the Wilderness, 2026-11-25), and the wooden shield.
+/// Bones are kept only by a Steel that buries them (below PROTECT_PRAYER: buried at once); at PROTECT_PRAYER and above they
+/// are loot. Gear is kept except the leather armour pieces cows drop (chaps and the like: loot, not what the supply desk equips).
 fn keeps_loot(o: u16, pen: &Pen, w: &World) -> bool {
-    FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || o == COW_HIDE
-        || o == crate::duel::WOODEN_SHIELD || (o == pen.bones && w.inv.count(o) <= BONE_BATCH) || keeps_gear(o, w)
+    FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || (o == COW_HIDE && pen.name == COWS.name)
+        || o == crate::duel::WOODEN_SHIELD || (is_bones(o) && buries(w)) || keeps_gear(o, w)
 }
-/// bones a fighter carries for its respawn-gap burying; more go to the bank
-const BONE_BATCH: u32 = 5;
+
+// ---------------------------------------------------------------- loot and Prayer (user, 2026-11-25)
+// "ivo steel isn't picking up bones or other loot. We should have some runners to bank the loot and I think they should bury
+// their bones." / "ivo has 43 prayer, it should also loot the bones for banking."
+/// Protect from Melee: a Steel below this Prayer buries every bone at the pen as it drops; at it and above, bones are loot
+/// for the runner (the bank keeps them for later)
+pub const PROTECT_PRAYER: u8 = 43;
+pub fn buries(w: &World) -> bool { w.base_level(crate::duel::PRAYER) < PROTECT_PRAYER }
+pub fn is_bones(o: u16) -> bool { o == BONES || o == BIG_BONES }
+/// unidentified herbs (content obj.pack: randomherb's table and the rest)
+const HERBS: [u16; 14] = [199, 201, 203, 205, 207, 209, 211, 213, 215, 217, 219, 2485, 3049, 3051];
+/// uncut sapphire, emerald, ruby, diamond, dragonstone (randomjewel)
+const GEMS: [u16; 5] = [1623, 1621, 1619, 1617, 1631];
+const LIMPWURT: u16 = 225;
+/// the key halves (randomjewel), rune javelins (randomjewel)
+const KEYS: [u16; 2] = [985, 987];
+const RUNE_JAVELIN: u16 = 830;
+fn rune(o: u16) -> bool { (554..=566).contains(&o) }
+fn arrow(o: u16) -> bool { matches!(o, 884 | 886 | 888 | 890 | 892) }
+/// one slot however many: coins, runes, arrows, javelins
+pub fn stacks(o: u16) -> bool { o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN || o == FEATHER }
+/// adamant and rune drops (gear.json keys): worth a slot
+fn high_gear(o: u16) -> bool { crate::gear::get(o).is_some_and(|g| g.key.starts_with("adamant") || g.key.starts_with("rune")) }
+/// What a farm fighter picks up from its kills, in any pen (the hill giants' pen had `loot: 0`, so its Steels took only
+/// talismans: coins, runes, herbs, gems, limpwurt roots and big bones stayed on the floor, Ivo Steel 2026-11-25). The junk
+/// (iron and steel weapons and armour, beer, goblin mail) stays there. Bones: always (buried, or loot at PROTECT_PRAYER).
+pub fn is_loot(o: u16, pen: &Pen) -> bool {
+    (pen.loot != 0 && o == pen.loot) || talisman(o).is_some() || is_bones(o) || o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN
+        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o)
+}
+/// a Steel keeps this many coins (quest fares, the shops); the rest goes with a loot load
+pub const COIN_FLOAT: u32 = 500;
+/// What a Steel hands its pen's loot runner (courier.rs loot): every kind in the pack it doesn't keep (keeps_loot; a quest's
+/// own items stay), plus the coins over COIN_FLOAT. A law or nature talisman goes with a load that is due anyway; alone it
+/// sends the Steel to the bank at once (bankable_loot). Count 0 = all of that kind (desk.rs Load). Empty: nothing to give.
+pub fn runner_load(name: &str, w: &World, pen: &Pen) -> Vec<(u16, u32)> {
+    let keep = crate::quest::role::keeps(name);
+    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o)
+        .filter(|o| *o != crate::ids::COINS && !keep.contains(o) && !keeps_loot(*o, pen, w)).collect();
+    kinds.sort(); kinds.dedup();
+    let mut load: Vec<(u16, u32)> = kinds.into_iter().map(|o| (o, 0)).collect();
+    let coins = w.inv.count(crate::ids::COINS);
+    if coins > COIN_FLOAT && !load.is_empty() { load.push((crate::ids::COINS, coins - COIN_FLOAT)); }
+    load
+}
+/// the pack slots a load fills (what `wts loot <n>` says; the runner needs that much room)
+pub fn load_slots(w: &World, load: &[(u16, u32)]) -> u32 {
+    load.iter().map(|(o, _)| if stacks(*o) { 1 } else { w.inv.slots.iter().flatten().filter(|(x, _)| x == o).count() as u32 }).sum()
+}
+/// a Steel asks its runner once its pack has this few free slots (and the load is worth a trip: LOAD_MIN slots)
+pub const WTS_AT: usize = 6;
+pub const LOAD_MIN: u32 = 4;
+/// the pens with a loot runner, and where it meets their Steels (courier.rs loot): both near Edgeville, the nearest bank
+pub fn has_runner(pen: &Pen) -> bool { pen.name == GIANTS.name || pen.name == HOBGOBLINS.name }
+/// a Steel's give: since, its load and slots at the ask, the last think a trade window was up
+struct Giving { since: Instant, load: Vec<(u16, u32)>, slots: u32, window: Option<Instant>, runner: String }
+static GIVING: LazyLock<Mutex<HashMap<String, Giving>>> = LazyLock::new(Default::default);
+/// Steel → no runner until (its give ran out: the bank rule meanwhile)
+static GIVE_OFF: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// a Steel's whole try to hand a load over (walk there, ask, trade); then GIVE_OFF_FOR on the bank rule
+const GIVE_WAIT: Duration = Duration::from_secs(300);
+const GIVE_OFF_FOR: Duration = Duration::from_secs(600);
+/// The give decision, pure: due when the runner is open, the Steel is in its pen, its pack has WTS_AT free slots or fewer,
+/// and the load fills LOAD_MIN slots or more.
+pub fn wants_runner(runner_open: bool, in_pen: bool, free: usize, load_slots: u32) -> bool { runner_open && in_pen && free <= WTS_AT && load_slots >= LOAD_MIN }
+/// A Steel with a load for its pen's loot runner (sticky from the first due look until the load is gone or GIVE_WAIT runs
+/// out): the load. None: fight on (or bank it the old way while the runner is closed).
+pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
+    let pen = pen_for(name, w)?;
+    if !has_runner(pen) || on_shift(name) || crate::quest::role::current(name).is_some() { return None; }
+    let load = runner_load(name, w, pen);
+    let mut g = GIVING.lock().unwrap();
+    if let Some(cur) = g.get_mut(name) {
+        if crate::army::in_trade(w) { cur.window = Some(Instant::now()); return Some(cur.load.clone()); }
+        // (the frame between the trade screens, and the inventory update after the confirm: still giving)
+        if cur.window.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { return Some(cur.load.clone()); }
+        if load.is_empty() {
+            let cur = g.remove(name).unwrap();
+            drop(g);
+            crate::chatmarket::clear(name); crate::courier::loot::forget(name);
+            eprintln!("[rcarmy] {name}: LOOT gave {} {} slots ({} kinds) in {} s; back to the {} camp", cur.runner, cur.slots, cur.load.len(), cur.since.elapsed().as_secs(), pen.name);
+            return None;
+        }
+        if cur.since.elapsed() > GIVE_WAIT {
+            let cur = g.remove(name).unwrap();
+            drop(g);
+            crate::chatmarket::clear(name); crate::courier::loot::forget(name);
+            GIVE_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + GIVE_OFF_FOR);
+            eprintln!("[rcarmy] {name}: LOOT no trade with {} in {} s: the bank rule for {} min", cur.runner, GIVE_WAIT.as_secs(), GIVE_OFF_FOR.as_secs() / 60);
+            return None;
+        }
+        cur.load = load.clone();
+        return Some(load);
+    }
+    drop(g);
+    if GIVE_OFF.lock().unwrap().get(name).is_some_and(|t| Instant::now() < *t) || load.is_empty() { return None; }
+    let slots = load_slots(w, &load);
+    if !wants_runner(crate::courier::loot::open_to(name, pen.name), pen.here(w), w.free_slots(), slots) { return None; }
+    let runner = crate::courier::loot::runner_of(pen.name).unwrap_or_default();
+    eprintln!("[rcarmy] {name}: LOOT due: {slots} slots of loot ({} free) for {runner} at {:?}: {:?}", w.free_slots(), crate::courier::loot::spot_of(pen.name), load);
+    GIVING.lock().unwrap().insert(name.to_string(), Giving { since: Instant::now(), load: load.clone(), slots, window: None, runner });
+    Some(load)
+}
+/// The Steel's side of the loot desk (rcarmy, a Duelist's think): at the meet spot, `wts loot <slots>` to the runner, and on
+/// its answer (or chat's fallback to the queue) desk::partner_tick offers the load. true = giving (no fight this think).
+pub fn loot_giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) -> bool {
+    let Some(load) = loot_due(name, w) else { return false };
+    let Some(pen) = pen_for(name, w) else { return true };
+    let (Some(runner), Some(spec)) = (crate::courier::loot::runner_of(pen.name), crate::courier::loot::desk(pen.name)) else { return true };
+    let trading = in_trade(w);
+    if !trading && (w.pos().is_some_and(|p| p.2 != 0) || w.dist(spec.at.0, spec.at.1) > crate::chatmarket::EARSHOT) { return true; }
+    crate::courier::loot::offer(name, &load);
+    let n = load_slots(w, &load);
+    if trading || !exec_busy {
+        let go = trading || crate::chatmarket::asker_tick(name, &runner, spec.name, spec.at, false, crate::chatmarket::LOOT, n.max(1), crate::chatmarket::OnNo::Wait(Duration::from_secs(60)), w, out, sh);
+        if go { crate::desk::partner_tick(name, &runner, &spec, &load, w, out, sh, ctl); }
+    }
+    true
+}
 /// A gear item is kept only if it is a tool or beats what the fighter wears in its combat slot (and it can wear it): 18 of 20
 /// Steels carried 1-7 unworn iron/steel/mithril pieces and priest gowns while wearing mithril (2026-11-25). The rest is banked.
 fn keeps_gear(o: u16, w: &World) -> bool {
@@ -726,8 +864,10 @@ fn keeps_gear(o: u16, w: &World) -> bool {
 const FEATHER_BANK_AT: u32 = 500;
 /// The loot kinds a fighter banks: none while it has more than 2 free slots, except a big stack of feathers.
 /// A law or nature talisman is banked at once (rare: ~1 per 3 bot-hours, and lost on a Wilderness death).
-fn bankable_loot(w: &World, pen: &Pen) -> Vec<u16> {
-    let mut junk: Vec<u16> = if w.free_slots() > 2 { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
+/// A pen whose loot runner is open to this Steel hands it the load instead (loot_due): only the law and nature talismans.
+fn bankable_loot(name: &str, w: &World, pen: &Pen) -> Vec<u16> {
+    let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.name);
+    let mut junk: Vec<u16> = if w.free_slots() > 2 || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
         else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
     junk.extend([LAW_TALISMAN, NATURE_TALISMAN].into_iter().filter(|t| w.has(*t)));
     junk.sort(); junk.dedup();
@@ -736,8 +876,8 @@ fn bankable_loot(w: &World, pen: &Pen) -> Vec<u16> {
 
 /// A fighter with <= 2 free slots banks its loot (the user's rule: bank what the task doesn't need, never drop it; a full
 /// pack kept every courier's ware out of reach, 2026-11-24). At a bank it deposits; elsewhere it travels to the nearest one.
-fn loot_bank_plan(w: &World, pen: &Pen, rt: &Routes) -> Option<Vec<Action>> {
-    let junk = bankable_loot(w, pen);
+fn loot_bank_plan(name: &str, w: &World, pen: &Pen, rt: &Routes) -> Option<Vec<Action>> {
+    let junk = bankable_loot(name, w, pen);
     if junk.is_empty() { return None; }
     match crate::fleet::nearest_bank(rt, w)? {
         Ok(b) => Some(vec![Action::BankOps { booth: b, ops: junk.into_iter().map(BankOp::DepositAll).collect(), timeout: 45 }]),
@@ -1283,7 +1423,7 @@ mod tests {
         let mut slots: Vec<Option<(u16, u32)>> = vec![Some((crate::ids::COINS, 50)), Some((FOOD[0], 2)), Some((crate::duel::WOODEN_SHIELD, 1)), Some((COW_HIDE, 3))];
         slots.extend((0..24).map(|i| Some(([1095u16, 1741, 317, 321][i % 4], 1))));
         w.inv.slots = slots;
-        assert_eq!(bankable_loot(&w, &COWS), vec![317, 321, 1095, 1741], "loot only: food, coins, shield, hides stay");
+        assert_eq!(bankable_loot("T", &w, &COWS), vec![317, 321, 1095, 1741], "loot only: food, coins, shield, hides stay");
         // gear: a piece that does not beat the worn one is banked
         let (iron, mith) = (crate::duel::WEAPONS[0], *crate::duel::WEAPONS.last().unwrap());
         let mut gw = pen_world((3253, 3280), vec![], &[]);
@@ -1292,18 +1432,18 @@ mod tests {
         gw.worn.slots[3] = Some((iron, 1));
         assert!(!keeps_gear(iron, &gw), "equal gear is banked");
         let mut fw = pen_world((3253, 3280), vec![(FEATHER, 499)], &[]);
-        assert!(bankable_loot(&fw, &COWS).is_empty(), "a small feather stack stays");
+        assert!(bankable_loot("T", &fw, &COWS).is_empty(), "a small feather stack stays");
         fw.inv.slots[0] = Some((FEATHER, 600));
-        assert_eq!(bankable_loot(&fw, &COWS), vec![FEATHER], "a big stack goes to the bank");
+        assert_eq!(bankable_loot("T", &fw, &COWS), vec![FEATHER], "a big stack goes to the bank");
         let b = crate::fleet::BANKS[0];
         w.me.pos = Some((b.1, b.2, 0));
         let Some(Ok(_)) = crate::fleet::nearest_bank(&rt, &w) else { panic!("at a bank") };
-        let Some(p) = loot_bank_plan(&w, &COWS, &rt) else { panic!("deposit plan") };
+        let Some(p) = loot_bank_plan("T", &w, &COWS, &rt) else { panic!("deposit plan") };
         let [Action::BankOps { ops, .. }] = p.as_slice() else { panic!("{p:?}") };
         for o in [crate::ids::COINS, FOOD[0], crate::duel::WOODEN_SHIELD, COW_HIDE] { assert!(!ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if *x == o)), "kept {o}"); }
         assert!(ops.iter().any(|op| matches!(op, BankOp::DepositAll(1095))));
         w.inv.slots.truncate(10);
-        assert!(loot_bank_plan(&w, &COWS, &rt).is_none(), "room: no trip");
+        assert!(loot_bank_plan("T", &w, &COWS, &rt).is_none(), "room: no trip");
     }
     fn stats_ok(hp: u8, att: u8) -> impl Fn(&str, &Pen) -> bool { move |_, p| hp >= p.min_hp && att >= p.min_att }
     /// giants first and only for fighters who can take them (hp 40+, attack/strength 25+); the rest deal over the open pens
@@ -1389,15 +1529,15 @@ mod tests {
         assert_eq!(o.buf, want.buf);
         // held: a nature talisman is bankable at once (plenty of room); a body talisman only with a full pack, never kept
         let mut h = pen_world((cx, cz), vec![(379, 1), (NATURE_TALISMAN, 1), (1446, 1)], &[]);
-        assert_eq!(bankable_loot(&h, &HOBGOBLINS), vec![NATURE_TALISMAN]);
+        assert_eq!(bankable_loot("T", &h, &HOBGOBLINS), vec![NATURE_TALISMAN]);
         assert!(!tick("Tal Test", &h, &mut out(), &mut DuelCtl::default(), 45, 45), "back to the planner: the bank");
         for t in [LAW_TALISMAN, NATURE_TALISMAN, 1446] { assert!(!keeps_loot(t, &HOBGOBLINS, &h), "{t} is not kept in the pack"); }
         h.inv.slots.resize(26, Some((1095, 1)));
-        assert_eq!(bankable_loot(&h, &HOBGOBLINS), vec![1095, 1446, NATURE_TALISMAN]);
+        assert_eq!(bankable_loot("T", &h, &HOBGOBLINS), vec![1095, 1446, NATURE_TALISMAN]);
         let rt = Routes::default();
         let b = crate::fleet::BANKS[3];
         let mut at = pen_world((b.1, b.2), vec![(379, 1), (LAW_TALISMAN, 1)], &[]);
-        let Some(p) = loot_bank_plan(&at, &HOBGOBLINS, &rt) else { panic!("deposit plan") };
+        let Some(p) = loot_bank_plan("T", &at, &HOBGOBLINS, &rt) else { panic!("deposit plan") };
         let [Action::BankOps { ops, .. }] = p.as_slice() else { panic!("{p:?}") };
         assert!(matches!(ops.as_slice(), [BankOp::DepositAll(LAW_TALISMAN)]), "{ops:?}");
         // the counts: held at the bank, then gone there = banked; gone away from a bank = lost
@@ -1541,6 +1681,118 @@ mod tests {
         assert_eq!(bone_step(&w, &GIANTS, &c, false), Some(BoneStep::Bury(1)));
     }
 
+    // ---- loot, Prayer 43, the loot runners (user, 2026-11-25) ----
+    /// prayer xp for a level (Ivo Steel had 54,844: level 43)
+    fn with_prayer(mut w: World, xp: u32) -> World { w.stats.insert(crate::duel::PRAYER, (xp, 1)); w }
+    /// Ivo Steel's root cause: the giants' pen had `loot: 0`, and the pickup wanted only the pen's loot and talismans, so a
+    /// giants Steel left coins, runes, herbs and big bones on the floor. Now it takes them (and leaves the junk).
+    #[test]
+    fn ivo_root_cause_giants_steel_picks_up_loot() {
+        assert_eq!(GIANTS.loot, 0, "the giants have no pen item: the pickup must not depend on it");
+        for o in [crate::ids::COINS, 561, 563, 207, 1623, 225, 985, 1446, 532, 526, 1161 /* adamant full helm */] { assert!(is_loot(o, &GIANTS), "{o} is loot"); }
+        for o in [1203 /* iron dagger */, 1153 /* iron full helm */, 1917 /* beer */, 1191 /* iron kiteshield */] { assert!(!is_loot(o, &GIANTS), "{o} is junk"); }
+        let (gx, gz) = GIANTS.camp;
+        for (pile, want) in [(crate::ids::COINS, crate::ids::COINS), (207, 207), (561, 561)] {
+            let mut g = with_prayer(giant_fighter("Ivo Test", (gx, gz), vec![(379, 4)], (52, 50000)), 54_844);
+            g.objs.insert((gx + 1, gz), vec![(1917, 1), (pile, 38)]);
+            let mut o = out();
+            assert!(tick("Ivo Test", &g, &mut o, &mut DuelCtl::default(), 45, 52));
+            let mut take = out(); take.take_obj_walk(gx + 1, gz, want, true);
+            assert_eq!(o.buf, take.buf, "takes {want}, not the beer");
+        }
+        // at Prayer 43 big bones are loot (any pile); below it they are the bury rule's, not the loot pickup's
+        let mut g = with_prayer(giant_fighter("Ivo Test", (gx, gz), vec![(379, 4)], (52, 50000)), 54_844);
+        assert_eq!(g.base_level(crate::duel::PRAYER), PROTECT_PRAYER);
+        assert!(!buries(&g));
+        g.objs.insert((gx + 1, gz), vec![(BIG_BONES, 1)]);
+        let mut o = out();
+        assert!(tick("Ivo Test", &g, &mut o, &mut DuelCtl::default(), 45, 52));
+        let mut take = out(); take.take_obj_walk(gx + 1, gz, BIG_BONES, true);
+        assert_eq!(o.buf, take.buf, "Prayer 43: big bones are picked up as loot");
+        let g = with_prayer(g, 13_000);
+        assert!(buries(&g));
+        let mut o = out();
+        assert!(tick("Ivo Test", &g, &mut o, &mut DuelCtl::default(), 45, 52));
+        assert!(o.buf.is_empty(), "below 43: not someone else's bones (only our own kills', to bury)");
+    }
+
+    /// below Prayer 43 every bone held is buried at once (not in the respawn gap: a live giant waits), never kept or banked;
+    /// at 43 the bones are loot and go with the runner's load
+    #[test]
+    fn bones_are_buried_below_43_and_loot_at_43() {
+        let (gx, gz) = GIANTS.camp;
+        let mut w = with_prayer(giant_fighter("Bury Test", (gx, gz), vec![(379, 4), (BIG_BONES, 1)], (52, 50000)), 13_000);
+        w.npcs.list.push(npc(9, 117, gx + 2, gz));
+        let mut o = out();
+        assert!(tick("Bury Test", &w, &mut o, &mut DuelCtl::default(), 45, 52));
+        let mut bury = out(); bury.op_held1(BIG_BONES, 1);
+        assert_eq!(o.buf, bury.buf, "buried before the next fight");
+        assert!(keeps_loot(BIG_BONES, &GIANTS, &w), "held only to be buried: never a load, never banked");
+        assert!(runner_load("Bury Test", &w, &GIANTS).is_empty());
+        let w = with_prayer(w, 54_844);
+        assert!(!keeps_loot(BIG_BONES, &GIANTS, &w));
+        assert_eq!(runner_load("Bury Test", &w, &GIANTS), vec![(BIG_BONES, 0)], "Prayer 43: the bones go to the runner");
+        // the old rule (79d7796: bones above 5 banked) is gone: a burying Steel's bones are never bankable
+        let mut full = with_prayer(giant_fighter("Bury Test", (gx, gz), vec![(379, 4)], (52, 50000)), 13_000);
+        full.inv.slots.extend((0..24).map(|_| Some((BIG_BONES, 1))));
+        assert!(!bankable_loot("Bury Test", &full, &GIANTS).contains(&BIG_BONES));
+    }
+
+    /// The Steel's `wts loot` trigger: the load is everything not kept (hides outside the cows pen, junk gear, gems, herbs,
+    /// coins over the float), never the law/nature talismans (banked at once) or the food; due only with the runner open, in
+    /// the pen, at WTS_AT free slots and a LOAD_MIN-slot load.
+    #[test]
+    fn steel_wts_loot_trigger() {
+        let (cx, cz) = HOBGOBLINS.camp;
+        let mut w = with_prayer(pen_world((cx, cz), vec![(379, 4), (crate::ids::COINS, 3200), (NATURE_TALISMAN, 1), (225, 1), (225, 1), (1623, 1), (561, 12)], &[]), 13_000);
+        w.inv.slots.extend((0..13).map(|_| Some((COW_HIDE, 1))));
+        let load = runner_load("Wts Test", &w, &HOBGOBLINS);
+        assert_eq!(load, vec![(225, 0), (561, 0), (NATURE_TALISMAN, 0), (1623, 0), (COW_HIDE, 0), (crate::ids::COINS, 3200 - COIN_FLOAT)], "{load:?}");
+        assert_eq!(load_slots(&w, &load), 2 + 1 + 1 + 13 + 1 + 1, "herbs and hides a slot each; runes and coins stack");
+        assert!(keeps_loot(COW_HIDE, &COWS, &w), "the cows pen keeps its hides for the hide desk");
+        assert!(wants_runner(true, true, WTS_AT, LOAD_MIN));
+        assert!(!wants_runner(false, true, 2, 20), "runner closed: the bank rule");
+        assert!(!wants_runner(true, false, 2, 20), "only from the pen");
+        assert!(!wants_runner(true, true, WTS_AT + 1, 20), "room left: fight on");
+        assert!(!wants_runner(true, true, 0, LOAD_MIN - 1), "a pack of food and gear: nothing worth the trip");
+        // the runner open: a full pack hands back to the planner (loot_due), which walks to the meet spot; banking waits
+        w.inv.slots.extend((0..4).map(|_| Some((1163, 1)))); // rune full helms: 27 used, 1 free
+        ASSIGN.lock().unwrap().insert("Wts Test".into(), &HOBGOBLINS);
+        crate::courier::loot::test_open("hobgoblins", true);
+        assert_eq!(bankable_loot("Wts Test", &w, &HOBGOBLINS), vec![NATURE_TALISMAN], "only the nature talisman would go to the bank itself");
+        let due = loot_due("Wts Test", &w).expect("due");
+        assert!(due.contains(&(1163, 0)) && due.contains(&(NATURE_TALISMAN, 0)), "a due load takes the talisman along");
+        let rt = Routes::default();
+        let p = fighter_plan("Wts Test", &w, &rt);
+        assert!(matches!(p.as_slice(), [Action::Travel(_)]), "to the meet: {p:?}");
+        assert!(!tick("Wts Test", &w, &mut out(), &mut DuelCtl::default(), 45, 45), "no fight while giving");
+        // the load gone (traded): due ends, the Steel fights on
+        w.inv.slots.retain(|x| x.is_some_and(|(o, _)| o == 379));
+        w.inv.slots.push(Some((crate::ids::COINS, COIN_FLOAT)));
+        assert!(loot_due("Wts Test", &w).is_none());
+        assert!(!GIVING.lock().unwrap().contains_key("Wts Test"), "the give is over");
+        // a full pack with the runner closed: not due (the bank rule)
+        w.inv.slots.extend((0..24).map(|_| Some((1163, 1))));
+        crate::courier::loot::test_open("hobgoblins", false);
+        assert!(loot_due("Wts Test", &w).is_none(), "runner closed: not due");
+    }
+
+    /// a giants Steel with a full pack and no runner banks from inside the dungeon (it stood in the pen before: the bank
+    /// trip was surface-only)
+    #[test]
+    fn full_pack_in_the_dungeon_banks_without_a_runner() {
+        let (gx, gz) = GIANTS.camp;
+        let mut w = with_prayer(giant_fighter("Dung Test", (gx, gz), vec![(379, 4)], (52, 50000)), 13_000);
+        w.inv.slots.extend((0..26).map(|_| Some((207, 1))));
+        crate::courier::loot::test_open("giants", false);
+        assert_eq!(bankable_loot("Dung Test", &w, &GIANTS), vec![207]);
+        assert!(!tick("Dung Test", &w, &mut out(), &mut DuelCtl::default(), 45, 52), "to the planner");
+        let rt = Routes::default();
+        if crate::fleet::nearest_bank(&rt, &w).is_some() {
+            assert!(!fighter_plan("Dung Test", &w, &rt).is_empty(), "the planner walks it to a bank from the dungeon");
+        }
+    }
+
     #[test]
     fn idle_fighter_is_redealt_to_another_pen_with_room() {
         let load = |p: &Pen| if p.name == "cows" { COWS.cap } else if p.name == "chickens" { 1 } else { 2 };
@@ -1574,8 +1826,9 @@ mod tests {
         assert_eq!(three.values().filter(|q| q.name == GOBLINS.name).count(), 8);
     }
 
+    /// below Prayer 43 our kill's bones come before the next fight (user, 2026-11-25: buried at once, not in the respawn gap)
     #[test]
-    fn prayer_only_in_the_respawn_gap() {
+    fn prayer_bones_before_the_next_fight() {
         let me = "Prayer Gap Test";
         ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
         let mut w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1)], &[KILL]);
@@ -1584,11 +1837,10 @@ mod tests {
         let mut c = ctl_killed(KILL, 2);
         let mut o = out();
         assert!(tick(me, &w, &mut o, &mut c, 10, 10));
-        let mut fight = out(); fight.op_npc(2, 4001);
-        assert_eq!(o.buf, fight.buf, "a free chicken comes first");
-        assert_eq!(c.g_target, Some(4001));
-        assert_eq!(c.g_target_at, Some((3233, 3299)), "the target's tile is tracked for its bones");
-        // the chicken is someone else's: nothing to fight, so take our bones
+        let mut take = out(); take.take_obj_walk(KILL.0, KILL.1, BONES, true);
+        assert_eq!(o.buf, take.buf, "our kill's bones before the free chicken");
+        assert_eq!(c.g_target, None);
+        // the chicken is someone else's too: the same
         release(me); c = ctl_killed(KILL, 2);
         CLAIMS.lock().unwrap().insert(4001, ("someone else".into(), Instant::now()));
         let mut o = out();
