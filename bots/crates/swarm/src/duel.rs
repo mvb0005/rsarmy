@@ -406,6 +406,7 @@ impl Flick {
         if i.on == 0 { "off" } else if paying { "hold" } else { "flick" }
     }
     /// a point drained while `on` was up: with a boost among them, fall back to Protect only for a while
+    pub fn armed_at(&self) -> Option<u64> { self.armed }
     pub fn note_drain(&mut self, frame: u64, on: u16) {
         self.drained_at = Some(frame);
         if on & !PROTECT != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
@@ -578,6 +579,12 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
 /// a target this close (tiles) counts as our fight, the walk to it included
 const FIGHT_RANGE: i32 = 10;
 
+/// every prayer that's on, off (a hot reload's handover: no process re-arms during the gap). Max 5 buttons in a tick; the
+/// set is at most 3
+pub fn prayers_off(w: &World, out: &mut Out) {
+    for b in (FlickCmd::Set { off: prayer_mask(w), on: 0 }).buttons().into_iter().take(MAX_USER_EVENTS) { out.if_button(b); }
+}
+
 /// farm.rs, right before it sends OPNPC2 on `nid`: the prayers for that fight go on in the same batch, ahead of the attack
 pub fn prayers_before_attack(w: &World, out: &mut Out, c: &mut DuelCtl, nid: u16) {
     use std::sync::atomic::Ordering;
@@ -634,7 +641,14 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         if pen { io.in_pen += w.frames - io.frame; }
         io.frame = w.frames;
         io.ring.push_back((w.frames, on, if fighting { want } else { 0 })); if io.ring.len() > 16 { io.ring.pop_front(); }
-        if let Some(p) = io.prev_pts { if pts < p && on != 0 { io.drained += (p - pts) as u64; c.flick.note_drain(w.frames, on); } }
+        if let Some(p) = io.prev_pts { if pts < p && on != 0 {
+            io.drained += (p - pts) as u64; c.flick.note_drain(w.frames, on);
+            if io.miss_logs < 40 {
+                io.miss_logs += 1;
+                let cmds: Vec<String> = io.cmd_log.iter().map(|(f, c)| format!("f{f} {c}")).collect();
+                io.misses.push(format!("DRAIN {} pts at f{} on {} · armed {:?} · batches {}", p - pts, w.frames, prayer_names(on), c.flick.armed_at(), cmds.join(", ")));
+            }
+        } }
         io.prev_pts = Some(pts);
         let hp = w.stats.get(&HITPOINTS).map(|s| s.1).unwrap_or(0);
         if let Some(p) = io.prev_hp { if hp < p && pen { io.dmg += (p - hp) as u64; } }
