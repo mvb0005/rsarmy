@@ -74,9 +74,10 @@ fn unix_now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UN
 /// an Instant `then` (unix secs) ago from `now`
 fn ago(then: u64, now: Instant) -> Instant { now.checked_sub(Duration::from_secs(unix_now().saturating_sub(then))).unwrap_or(now) }
 fn unix_of(t: Instant) -> u64 { unix_now().saturating_sub(t.elapsed().as_secs()) }
+const MARK_KEEP: u64 = 1800;
 const MARKS_FILE: &str = ".tui/supply-orders.json";
-fn load_marks() -> HashMap<String, (u64, u64)> { std::fs::read_to_string(MARKS_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
-fn save_marks(m: &HashMap<String, (u64, u64)>) { if cfg!(test) { return; } if let Ok(t) = serde_json::to_string(m) { let _ = std::fs::write(MARKS_FILE, t); } }
+fn load_marks() -> HashMap<String, (u64, u64, u64)> { std::fs::read_to_string(MARKS_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
+fn save_marks(m: &HashMap<String, (u64, u64, u64)>) { if cfg!(test) { return; } if let Ok(t) = serde_json::to_string(m) { let _ = std::fs::write(MARKS_FILE, t); } }
 fn score_of(o: u16) -> i32 { gear::get(o).map(gear::score).unwrap_or(0) }
 fn name_of(o: u16) -> &'static str { gear::get(o).map(|g| g.name.as_str()).unwrap_or("?") }
 /// The ware (of those `has`) that satisfies an order, best first: wearable now, in the slot, better than what the orderer
@@ -124,8 +125,8 @@ const NEAR: i32 = 12;
 struct Book {
     /// when an order's ware last came nearer (a Smith made one, the Buyer held more): obj → when
     progress: HashMap<u16, Instant>,
-    /// order marks that outlive a hot reload (this book is rebuilt empty by the re-exec): "orderer|slot|obj" → (placed, progress) unix secs
-    marks: HashMap<String, (u64, u64)>,
+    /// order marks that outlive a hot reload (this book is rebuilt empty by the re-exec): "orderer|slot|obj" → (placed, progress, last on the book) unix secs; a withdrawn order's mark waits MARK_KEEP (a reload's first poll has no bars: every order is withdrawn, then placed again)
+    marks: HashMap<String, (u64, u64, u64)>,
     marks_loaded: bool,
     orders: HashMap<String, Vec<Order>>,
     /// Smiths' claims on Smith-route orders
@@ -388,7 +389,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         for o in want.iter_mut() {
             match had.iter().find(|h| h.slot == o.slot && h.obj == o.obj) {
                 Some(h) => { o.placed = h.placed; o.prog = h.prog; }
-                None if b.marks.contains_key(&mark_key(name, o)) => { let (p, g) = b.marks[&mark_key(name, o)]; o.placed = ago(p, now); o.prog = ago(g, now); }
+                None if b.marks.contains_key(&mark_key(name, o)) => { let (p, g, _) = b.marks[&mark_key(name, o)]; o.placed = ago(p, now); o.prog = ago(g, now); }
                 None => log.push(format!("{name}: SUPPLY order: {} ({}, Attack {} Defence {}; {})", name_of(o.obj), o.slot, stats.attack, stats.defence, if o.route == Route::Smith { "a Smith makes it" } else { "the Buyer buys it" })),
             }
         }
@@ -404,10 +405,14 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         if want.is_empty() { b.ready.remove(name); }
         // the marks follow the book: this orderer's, rewritten (a withdrawn or filled order loses its mark)
         let pre = format!("{name}|");
-        let before = b.marks.clone();
-        b.marks.retain(|k, _| !k.starts_with(&pre));
-        for o in &want { b.marks.insert(mark_key(name, o), (unix_of(o.placed), unix_of(o.prog))); }
-        if b.marks != before { save_marks(&b.marks); }
+        let strip = |m: &HashMap<String, (u64, u64, u64)>| m.iter().map(|(k, v)| (k.clone(), (v.0, v.1))).collect::<HashMap<_, _>>();
+        let before = strip(&b.marks);
+        let u = unix_now();
+        // a filled order loses its mark; a withdrawn one keeps it for MARK_KEEP
+        let filled: Vec<String> = had.iter().filter(|h| !want.iter().any(|o| o.slot == h.slot) && owned_score(w, h.slot).is_some_and(|x| x >= score_of(h.obj))).map(|h| mark_key(name, h)).collect();
+        b.marks.retain(|k, m| !(k.starts_with(&pre) && (u.saturating_sub(m.2) > MARK_KEEP || filled.contains(k))));
+        for o in &want { b.marks.insert(mark_key(name, o), (unix_of(o.placed), unix_of(o.prog), u)); }
+        if strip(&b.marks) != before { save_marks(&b.marks); }
         if !want.is_empty() { b.orders.insert(name.to_string(), want); }
         b.log.extend(log);
     }
