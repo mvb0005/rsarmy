@@ -636,7 +636,7 @@ fn rebalance(s: &mut Shared) {
             s.event(format!("{n}: carrier over target ({}) → site work", s.fleet.carriers)); assign_job(s, &n); moves += 1;
         }
         // the lobster courier: one guild Fisher carries the pantry's cooked lobsters to the Steels (courier.rs lobster)
-        crate::courier::lobster::draft(s, &mut moves);
+        crate::courier::food::draft(s, &mut moves);
         // the loot runners: one guild Fisher per Edgeville-side pen banks the Steels' loot (courier.rs loot)
         crate::courier::loot::draft(s, &mut moves);
         // the quest-supply producers: a Rimmington Fisher and Cook make the Steels' quest trout (questsupply.rs)
@@ -824,7 +824,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_carry": f.bar_carry.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "pantry": sites().sites.iter().find(|x| crate::pantry::is_pantry(x)).map(|d| crate::pantry::status(s, d)),
-        "lobster": crate::courier::lobster::status(),
+        "food": crate::courier::food::status(),
         "quest_supply": crate::questsupply::status(),
         "loot_runners": crate::courier::loot::status(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
@@ -3049,9 +3049,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // (not while its open window is the book delivery to its Steel: the ware/law desk read that window as its own and nobody offered the
     // ware, every supply_out trade of Tia Turner / Mira Tanner sat 20 s until the watchdog closed it, 2026-11-23)
     let delivery_window = book_give && in_trade(w) && delivery_window_of(crate::desk::window_partner(w).as_deref(), crate::supply::delivering_to(name).as_deref());
-    // the lobster courier (courier.rs lobster): the pantry pickup at the guild booth, its food desk at the Edgeville bank
-    let is_lobster = crate::courier::lobster::is_lobster(&m);
-    let lobster = if is_lobster && !on_stage && !delivery_window { crate::courier::lobster::think(name, w, sh, window_recent) } else { None };
+    // the food couriers (courier.rs food): the pantry pickup at the guild booth, their food desks at the Edgeville and Falador
+    // west banks; the central one also meets a far Steel at its nearest bank (chatmarket.rs meet_tick, holder side)
+    let food_desk = crate::courier::food::desk_of(&m);
+    let is_lobster = food_desk.is_some();
+    if food_desk == Some(crate::courier::food::CENTRAL) && !on_stage {
+        let safe = crate::courier::food::meet_safe(name, w, sh, exec.busy());
+        crate::chatmarket::meet_tick(name, w, out, exec, sh, &mut ss.meet, safe);
+    }
+    let lobster = match food_desk { Some(i) if !on_stage && !delivery_window => crate::courier::food::think(name, i, w, sh, window_recent), _ => None };
     if lobster.is_some() && !exec.busy() { at_desk = true; }
     // the loot runners (courier.rs loot): a desk at the meet spot by the pen
     let is_loot_runner = crate::courier::loot::is_runner(&m);
@@ -3183,7 +3189,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     // (the open window is the book delivery to the Steel we deliver to: it owns the window ahead of every desk role; Wren Chandl's Fen Steel window timed out 8x)
     else if delivery_window { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
-    else if let (Some(mode), true) = (&lobster, at_desk) { crate::courier::lobster::tick(name, mode, w, out, exec, sh, &mut ss.dctl); }
+    else if let (Some(mode), true) = (&lobster, at_desk) { crate::courier::food::tick(name, mode, w, out, exec, sh, &mut ss.dctl); }
     else if looting && at_desk { crate::courier::loot::tick(name, &m, w, out, exec, sh, &mut ss.dctl); }
     else if let (Some(mode), true) = (&qsupply, at_desk) { crate::questsupply::tick(name, mode, w, out, exec, sh, &mut ss.dctl); }
     else if m.job == Job::Treasurer && at_desk { crate::chatmarket::owner_tick(name, &cout, w, out, sh); crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }

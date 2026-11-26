@@ -625,12 +625,34 @@ pub struct Run { pub quest: &'static Quest, read_req: Option<u64>, pub stage: Op
     /// when the food fetch (survive::supply) began, and whether it was given up (`food_cap`)
     food_since: Option<std::time::Instant>,
     food_waived: bool,
+    /// the last step came from the low-hp gate (survive::gate): its food withdraw is the gate's, not the supply's
+    pub gated: bool,
     /// the bank gave no food for a fight stage (`food_stall`): fetch it from the cows instead
     food_nobank: bool,
     /// the food withdraw last planned: (obj, held then, times planned with no gain); see `food_stall`
     food_try: Option<(u16, u32, u32)>,
     /// one-off lines for the army log (role.rs prints them with the bot's name)
     pub notes: Vec<String> }
+/// The survival need (survive::need) of a quest stage, as this bot stands.
+pub fn stage_need(id: &str, stage: usize, w: &World) -> Option<survive::Need> {
+    survive::need(id, stage)
+        // The Knight's Sword's food is for the ice dungeon: once the blurite (or the sword) is in hand it's done with
+        // (qks1 walked back to the cows holding the finished sword for want of a 10th piece, 2026-11-18)
+        .filter(|_| !(id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))))
+}
+/// The food a stage's ration (or `at_least` pieces: the trip's risk budget, role.rs PATH_FOOD) still lacks, for the food
+/// desks (questsupply FOOD): only where survive::supply would fetch it from the bank or the cows (not in a pocket, not with
+/// raw meat to cook, and only what fits).
+pub fn food_short(id: &str, stage: Option<usize>, at_least: u32, w: &World) -> u32 {
+    let need = stage.and_then(|st| stage_need(id, st, w));
+    let want = need.as_ref().map_or(0, |n| n.food).max(at_least);
+    if want == 0 { return 0; }
+    let n = survive::Need { food: want, safe: need.as_ref().map_or((0, 0, 0), |n| n.safe), pocket: need.as_ref().map_or(|_| false, |n| n.pocket) };
+    match survive::supply(w, &n) {
+        Some(Do::WithdrawN { .. }) | Some(Do::Kill { .. }) => want.saturating_sub(survive::food_count(w)).min(w.free_slots() as u32),
+        _ => 0,
+    }
+}
 /// How long one quest may spend fetching food before it goes on with what it carries (the low-hp gate still eats,
 /// rests and banks): the cows can be unreachable, and the stage timer (45 min) is too long to lose to that.
 pub const FOOD_CAP: std::time::Duration = std::time::Duration::from_secs(12 * 60);
@@ -664,7 +686,7 @@ impl Run {
         self.talk_waits = Some((key, k + 1)); k
     }
 }
-impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, food_try: None, food_since: None, food_waived: false, food_nobank: false, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
+impl Run { pub fn new(quest: &'static Quest) -> Self { Run { quest, food_try: None, food_since: None, food_waived: false, gated: false, food_nobank: false, read_req: None, stage: None, last: None, teleport: false, broke: None, read_at: 0, herd: None, pushed: None, herd_block: vec![], any_at: None, talk_waits: None, notes: vec![] } } }
 
 /// What one `obj` costs at a quest shop, at most: the obj config's `cost` (content scripts/**/*.obj) times the shop's
 /// buy multiplier (calc_shop_value: shopbuy - haggle*stock, per mille; 1.3 covers the general stores and a short
@@ -757,10 +779,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     };
     run.stage = Some(stage);
     // survival (quest::survive): a stage that tanks monsters gets its food first
-    let surv = survive::need(run.quest.id, stage)
-        // The Knight's Sword's food is for the ice dungeon: once the blurite (or the sword) is in hand it's done with
-        // (qks1 walked back to the cows holding the finished sword for want of a 10th piece, 2026-11-18)
-        .filter(|_| !(run.quest.id == "squire" && (w.has(squire::BLURITE) || w.has(squire::SWORD))));
+    let surv = stage_need(run.quest.id, stage, w);
     auto::set_current(run.quest.id);
     // the food fetch is capped (`food_cap`): Ada Steel spent 45 min at the cows ("I can't reach that!"), ball 3, 2026-11-22
     let fight = survive::fight_stage(run.quest.id, stage);
@@ -793,6 +812,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     } else { base };
     let gated = survive::gate(w, &d, surv.as_ref(), base);
     let healing = gated.is_some();
+    run.gated = healing;
     let d = gated.unwrap_or(d);
     run.last = Some(d.clone());
     // food is kept on every quest: the low-hp gate (survive::gate) eats it or banks for it before any fight

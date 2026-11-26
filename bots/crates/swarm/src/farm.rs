@@ -279,7 +279,7 @@ fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
 /// the bank (already looked: `bank_seen`) works the goblins until the bank has some
 pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     let p = pen_of(name)?;
-    if food_need(p, w) > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && crate::courier::lobster::steel_food(crate::courier::lobster::lobster_ok(name), cooks_ok(name)).is_none() { return Some(&GOBLINS); }
+    if food_need(p, w) > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && !crate::questsupply::food_desk_ok(name) && !cooks_ok(name) { return Some(&GOBLINS); }
     Some(p)
 }
 /// A trip to a pen's camp that is no longer this fighter's pen (the deal moved, or its food came back): the pen it was
@@ -315,7 +315,6 @@ fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().unwrap().get(name).is_none_or(
 /// (swarm::desk, the same desk the gatherers use). Served or not in COOK_WAIT, it goes on (cooks_ok / COOK_OFF).
 pub fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) {
     let Some(pen) = pen_of(name).filter(|p| p.food > 0) else { return };
-    if crate::courier::lobster::steel_tick(name, cook_hungry(pen, w), heal_held(w), w, out, sh, ctl, exec_busy) { return; }
     let spec = crate::fleet::cook_food_desk();
     let at = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     let trading = in_trade(w);
@@ -744,25 +743,30 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     }
     if let Some(v) = altar_plan(name, w, pen) { return v; }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
+    // short of food for a hard pen: the food desks first (courier.rs food: the pantry's fish by trade, best heal first; user,
+    // 2026-11-26), the own bank only once that falls back (no desk known for a minute, nothing served in 10 min)
+    // (called with 0 too: a want ends with its need, or a goblins detour would keep a stale meet want)
+    {
+        let short = if food_need(pen, w) > 0 && !in_dungeon(w) && food_held(w) < pen.food { (pen.food + 2).saturating_sub(food_held(w)).min(w.free_slots() as u32) } else { 0 };
+        let mut lines = vec![];
+        let t = crate::questsupply::trip(name, "farm", &[(crate::questsupply::FOOD, short)], w, &mut lines);
+        for l in lines { eprintln!("[rcarmy] {l}"); }
+        if let Some(crate::questsupply::Trip::Go(v)) = t { return v; }
+    }
     if food_need(pen, w) > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
-        // short of food for a hard pen: its food bank first (Draynor: the way to Edgeville passes it; Edgeville for the Wilderness pen)
+        // the fallback: its food bank (Draynor: the way to Edgeville passes it; Edgeville for the Wilderness pen)
         if w.dist(fbank.0, fbank.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
         let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::STAPLE);
         note_fetch(name, food_held(w));
+        let n = w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w));
+        crate::questsupply::log_bank_food(name, "FARM", false, best, n, &mut |l| eprintln!("[rcarmy] {l}"));
         return vec![Action::WalkNear(fbank.0, fbank.1, 1),
-            Action::BankOps { booth: fbooth, ops: vec![BankOp::WithdrawN { obj: best, n: w.inv.count(best) + (pen.food + 2).saturating_sub(food_held(w)) }], timeout: 45 }];
+            Action::BankOps { booth: fbooth, ops: vec![BankOp::WithdrawN { obj: best, n }], timeout: 45 }];
     }
-    // no bank food: the Edgeville lobster desk (courier.rs lobster), else the cooks' food desk (cook_tick runs the trade once we stand there)
-    if cook_hungry(pen, w) && !can_fetch(name, w) {
-        use crate::courier::lobster::{self as lob, Food};
-        match lob::steel_food(lob::lobster_ok(name), cooks_ok(name)) {
-            Some(Food::Lobster) => return if lob::by_desk(w) { vec![] } else { lob::to_desk() },
-            Some(Food::Shrimp) => {
-                if crate::courier::by_cooks(w, 10) { return vec![]; }
-                if let Some(v) = crate::courier::to_cook_food(name, w, rt) { return v; }
-            }
-            None => {}
-        }
+    // no bank food either: the cooks' food desk (cook_tick runs the trade once we stand there)
+    if cook_hungry(pen, w) && !can_fetch(name, w) && cooks_ok(name) {
+        if crate::courier::by_cooks(w, 10) { return vec![]; }
+        if let Some(v) = crate::courier::to_cook_food(name, w, rt) { return v; }
     }
     if pen.from_spawn.is_empty() {
         // inside the Travel radius of the camp but outside the zone (Zed Steel stood at 3246,3243, 1 tile west of the goblin zone,
@@ -1877,7 +1881,13 @@ mod tests {
         let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let rt = Routes::default();
         let w = giant_fighter("Gi Plan", (3230, 3297), vec![(crate::duel::BRONZE_SWORD, 1)], (55, 15000));
-        assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]), "no food: to the Draynor bank");
+        // no food: the food desks first (none known yet: it waits for a courier's first think), the bank once that falls back
+        if !crate::courier::food::known() {
+            assert!(fighter_plan("Gi Plan", &w, &rt).is_empty(), "waiting for the food desks");
+            assert_eq!(crate::questsupply::asking("Gi Plan"), Some((crate::questsupply::FOOD, 8)));
+        }
+        crate::questsupply::test_fell("Gi Plan");
+        assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]), "fallen back: to the Draynor bank");
         let w = giant_fighter("Gi Plan", (DRAYNOR_BANK.0, DRAYNOR_BANK.1), vec![], (55, 15000));
         assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::WalkNear(..), Action::BankOps { .. }]));
         let w = giant_fighter("Gi Plan", (3230, 3297), vec![(379, 1); 6], (55, 15000));

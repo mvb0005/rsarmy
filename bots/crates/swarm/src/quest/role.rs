@@ -709,7 +709,14 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
         // the spec gathers it itself only once that falls back (user, 2026-11-26: "why is ivo steel cooking?")
         {
             let mut lines = vec![];
-            let t = crate::questsupply::trip(name, id, &super::needs(id, w), w, &mut lines);
+            // (and the stage's food ration from the food desks, courier.rs food: user, 2026-11-26, "he should be getting
+            // better food than bananas (and not obtaining it himself)"; the own bank only once that falls back)
+            let mut needs = super::needs(id, w);
+            if !run.food_waived {
+                let k = super::food_short(id, run.stage, if b.path_food == 1 { PATH_FOOD } else { 0 }, w);
+                if k > 0 { needs.push((crate::questsupply::FOOD, k)); }
+            }
+            let t = crate::questsupply::trip(name, id, &needs, w, &mut lines);
             for l in lines { log(l); }
             match t {
                 Some(crate::questsupply::Trip::Room(n)) => {
@@ -717,7 +724,7 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
                     // (never on to the spec's step from here: that is the fallback's fishing; the supply wait still runs out)
                     return Some(match super::act(run, w, rt, "room for the quest supplies", super::Do::MakeRoom { slots: n, also: super::spare(id) }) { Plan::Act(v) => v, _ => vec![] });
                 }
-                Some(crate::questsupply::Trip::Go(v)) => { b.seen = format!("quest supplies at the trout desk: {:?}", w.pos()); return Some(v); }
+                Some(crate::questsupply::Trip::Go(v)) => { b.seen = format!("quest supplies at a producer's desk: {:?}", w.pos()); return Some(v); }
                 None => {}
             }
         }
@@ -774,6 +781,11 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
         }
         let p = super::plan(run, w, rt);
         for n in std::mem::take(&mut run.notes) { log(format!("{name}: QUEST {id} {n}")); }
+        // every food withdraw from its own bank is logged with the desks' state (the fallback, the low-hp gate): "no Steel
+        // withdraws food while a desk has stock" is then a grep
+        if let (Some(super::Do::WithdrawN { obj, n, .. }), Plan::Act(_)) = (&run.last, &p) {
+            if super::survive::FOOD.iter().any(|(o, _)| o == obj) { crate::questsupply::log_bank_food(name, &format!("QUEST {id}"), run.gated, *obj, *n, &mut |l| log(l)); }
+        }
         b.seen = observe(b.run.as_ref().unwrap(), w);
         let run = b.run.as_ref().unwrap();
         match p {

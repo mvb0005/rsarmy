@@ -1040,3 +1040,26 @@ against a melee npc) or else the best defence prayer. That is at most 3 prayers,
 - A Prep forced at armed+4 left zero slack.
 - The first swing of a fight rolled unboosted until the prayer Set rode in the farm's first-attack batch and a 3-frame
   grace kept the set up between kills.
+
+## 2026-11-26: the Steels' food comes by trade from two food desks fed from the guild pantry (courier.rs `food`, questsupply.rs `FOOD`)
+**Decision:** the lobster courier became one food-desk module with two desks. `edgeville` (`lobster_out`, target 20k) serves the
+farm pens. `falador west` (`food_out`, target 10k) is the bank nearest Burthorpe and serves the questing Steels. Each desk has
+its own guild-Fisher courier, who carries pantry note stacks bank to bank. Every Steel food fetch goes through
+`questsupply::trip` as a `FOOD` need: the quest ration (`quest::food_short`) and the farm's food pens. The altar trip and the
+low-hp gate are excluded. The route is the desk at the Steel's nearest bank, else a PM meet with the central courier at the
+Steel's own nearest bank, else the nearest open desk. The own bank is the fallback, after 10 min unserved or 60 s with no desk
+known.
+
+**Why:**
+- The user saw Steels fetch bananas and cook for themselves: "better food than bananas (and not obtaining it himself)", and
+  "move the food from the fishing guild".
+- The quest-supply agent's handoff: the same path as `steel_tick`, and a central desk.
+
+**Small calls:**
+- A desk serves one kind at a time: the best heal its stock has (`best_kind`, edible.json). The Steel asks for that kind, so
+  the two can't disagree.
+- A courier refills under 3/4 of its target only while the other desk is up, so both are never away at once.
+- The pantry keeps 5000 lobsters (the shifts' food) and 1000 of each other kind.
+- Only the central courier does meets, and only while both desks are open.
+- `STEEL_MAX` is 15, the largest quest ration in one trade.
+- fleet::WOLF_X (2970) counts Falador west as the guild side, so the food module uses its own 2860.

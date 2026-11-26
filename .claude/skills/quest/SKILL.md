@@ -51,6 +51,8 @@ cooking? we should be trading him food"). The pattern:
    … gathering … itself`). A Steel whose raw catch already cooks to the count finishes on the old path.
 5. Room: items the spec fetches itself again (death::SPARE: rod, feathers, the boots' iron) go in `fetched_by_spec`, so
    MakeRoom can bank them without the bank-first rule pulling them back.
+6. **Food** is the same path: a stage's ration (survive::need) becomes a `questsupply::FOOD` need (`quest::food_short`), served
+   by the food desks (courier.rs `food`, fleet skill "The food desks"); the spec's bank/cows fetch is the 10-min fallback.
 Watch: `state` → `fleet.quest_supply`; logs `QSUPPLY` (answers, served, hand-ins, a status line every 5 min).
 To add an item: a `needs` entry, `produces(obj)` and a producer (or reuse a desk that already stocks it), an ITEMS name in
 chatmarket.rs (with the WordPack round-trip test).
