@@ -58,7 +58,7 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
   and each fresh Runner that finishes Rune Mysteries with an air talisman becomes a Feeder while `feeders < feeders_target`.
   On disk both are Miners (a Feeder with site "feeder"); the key and `crafter2::restore` re-apply them.
 - The line runs on **air** (Falador east bank, the Air Altar) up to 44. Crafter 2 owns `swarm::desk` "crafter2" on the
-  altar's approach tile (order-agnostic: login order doesn't matter). Feeders bring 25 a trip: crafter 2 keeps its
+  altar's approach tile (order-agnostic: login order doesn't matter). A load is exactly 25 by count: crafter 2 keeps its
   talisman, a banana and its runes, and banks the runes every 5,000.
 - **Split**: `feeders_target` = `crafter2_share` (0.5) × (mined − Runelord's use)/h ÷ 680, capped at `crafter2_feeders_max`
   (15). Status `split` (and the CRAFTER2 line every 5 min) shows mined_h, runelord_ess_h, crafter2_ess_h, feeders and

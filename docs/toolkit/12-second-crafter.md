@@ -31,7 +31,7 @@ nature takes 10.6k essence.
 **Crafter 2** stands on the Air Altar's approach tile and owns the desk. It crafts each load the frame it lands, and
 banks its runes every 5,000 at Falador east. Safety: it portals out when hurt or poisoned, flees attackers, and carries
 one banana (Wydin's; a failed buy waives it 30 min). With no Feeder online it crafts solo from its own bank (it holds
-~56k essence from the first desk trades). A load is 25, not 27: crafter 2 keeps its talisman, food and runes.
+~56k essence from the first desk trades). A load is exactly 25, offered by count. Crafter 2 keeps only its talisman, one food and its runes, and drops anything else in the altar. A Feeder carrying 27 trades 25 and banks the 2 left over.
 
 **Projection.** Air with the full line: 55,649 xp at ~45-50k xp/h ≈ **1.2 h** once 15 Feeders run. The Feeders' own Rune
 Mysteries and first notes trip come first (~20-30 min each, staggered by the login gate). Solo it was ~1.8k xp/h.
