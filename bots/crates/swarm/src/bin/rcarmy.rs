@@ -416,6 +416,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         || swarm::farm::in_pen(&w); // the Lumbridge pens (the Draynor bank is in the list above)
                     // the body ferry route (Edgeville bank ↔ ruins via Barbarian Village) is work too
                     let work = work || [(3086, 3459), (3071, 3423)].iter().any(|p| w.dist(p.0, p.1) <= 20);
+                    // crafter 2's nature line: the Ferries' landing, the Ardougne bank and the whole island crossing (4 haulers
+                    // waiting for a Ferry at the landing were retired as stranded, 2026-11-26)
+                    let work = work || (matches!(job, Job::Feeder | Job::Crafter2) && swarm::crafter2::nature()
+                        && (swarm::crafter2::on_karamja(&w) || [swarm::site::NATURE.outside, swarm::site::NATURE.bank].iter().any(|p| w.dist(p.0, p.1) <= 20)));
                     // the Buyer (supply.rs) waits at its desk for orders: never stranded (Flint was recycled at 3272,3166, 2026-11-18)
                     if job != Job::Crafter && job != Job::Buyer && !questing && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         // a ferry carries a body talisman the duelists fought for: retiring it threw 12 of 39 away
