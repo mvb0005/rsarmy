@@ -1034,6 +1034,8 @@ const RAW_ANCHOVIES: u16 = 321;
 /// kit withdrawals per shift (one piece per bank op; bank_fetch can't loop past this)
 const KIT_PIECES: u32 = 6;
 /// how long a bot waits at the cooks' food desk before it goes on without (the desk's own FOOD_WAIT is 150 s)
+/// bot -> (bank looked stocked, desk timer set, a pantry) when its walk to the pen was refused for no food (the postponed line says it)
+static POSTPONE_WHY: LazyLock<Mutex<HashMap<String, (bool, bool, bool)>>> = LazyLock::new(Default::default);
 const DESK_TRY: Duration = Duration::from_secs(200);
 
 static PILOTS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
@@ -1161,7 +1163,10 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
             _ => (false, false),
         }
     };
-    if say { sh.lock().unwrap().event(format!("{name}: SHIFT postponed: no food (bank and cooks' desk empty), again in {} min", POSTPONE.as_secs() / 60)); }
+    if say {
+        let why = POSTPONE_WHY.lock().unwrap().remove(name).map(|(b, d, p)| format!(" [bank food {b}, desk tried {d}, pantry {p}]")).unwrap_or_default();
+        sh.lock().unwrap().event(format!("{name}: SHIFT postponed: no food (bank and cooks' desk empty){why}, again in {} min", POSTPONE.as_secs() / 60));
+    }
     if let (Some(st), Decide::MayStart, false) = (win, decide, postponed) {
         // (a shift already under way, its record lost to a hot reload: in a pen, or carrying the kit or the shift's food, resumes
         // to the window's end; only a fresh start needs SHIFT_MIN_LEFT. Gus Fisher left his pen 18 min early after a reload)
@@ -1294,7 +1299,9 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     }
     // (never walk to the pen unfed: the supply round found nothing, whatever the desk timer says. A Travel set earlier is dropped by
     // fleet::think through take_ended)
-    if food == 0 && banked && !bank_any && !notes && !pen.here(w) { postpone(); return vec![]; }
+    // (also with a bank that looks stocked: a withdrawal that brought nothing sent Edda Miller, a guild Fisher, to the cow pen with no
+    // food, 2026-11-26. Food or notes in the pack, or no walk)
+    if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().unwrap().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
     if pen.here(w) { return vec![]; }
     if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; } // (radius 2, see tick)
     vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]
@@ -2141,6 +2148,30 @@ mod tests {
 
     /// on shift: fed in its pen it holds (shift_tick fights); with raw fish it drops them first; after the shift the worn
     /// kit comes off before the bank
+    /// Edda Miller (2026-11-26): a guild Fisher that banked and still held no food walked to the cow pen and died; no pen Travel without food
+    #[test]
+    fn guild_fisher_without_food_never_travels_to_the_pen() {
+        let me = "Edda Fisher-test";
+        crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        let rt = Routes::default();
+        let pantry = crate::fleet::sites().site("fish_guild");
+        assert!(pantry.is_some_and(|p| crate::pantry::is_pantry(p)));
+        test_on_shift(me, true);
+        ASSIGN.lock().unwrap().insert(me.into(), &COWS);
+        let mut w = shift_world((2586, 3419));
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((379, 12))]; // the bank looks stocked, the withdrawal brought nothing
+        w.inv.slots = vec![Some((crate::fleet::NET, 1))];
+        {
+            let mut on = ON.lock().unwrap(); let o = on.get_mut(me).unwrap();
+            o.banked = true; o.desk_at = Some(Instant::now() - DESK_TRY - Duration::from_secs(1)); o.kit = KIT_PIECES;
+        }
+        let plan = fight_plan(me, &w, &rt, pantry);
+        assert!(!plan.iter().any(|a| matches!(a, Action::Travel(_) | Action::WalkNear(..))), "no walk to the pen unfed: {plan:?}");
+        assert!(!on_shift(me), "postponed");
+        test_on_shift(me, false);
+    }
+
     #[test]
     fn shift_plan_steps() {
         let me = "Pilot Fisher-test";
