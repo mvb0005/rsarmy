@@ -741,7 +741,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
             static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
             let mut t = NOTE.lock().unwrap();
             if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) { t.insert(name.to_string(), Instant::now()); eprintln!("[rcarmy] {name}: FARM at {:?} is outside {} zone: walking to camp {:?}", w.pos(), pen.name, pen.camp); }
-            return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 1)];
+            return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; // (radius 2: goblins crowd the camp tile, a walk to radius 1 timed out 3 tiles short, Ula/Sol/Wyn 2026-11-26; 3249-2 stays in the zone)
         }
         // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
         return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
@@ -1296,7 +1296,7 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     // fleet::think through take_ended)
     if food == 0 && banked && !bank_any && !notes && !pen.here(w) { postpone(); return vec![]; }
     if pen.here(w) { return vec![]; }
-    if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 1)]; }
+    if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; } // (radius 2, see tick)
     vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]
 }
 
@@ -1763,7 +1763,7 @@ mod tests {
         ASSIGN.lock().unwrap().insert("Edge Test".into(), &GOBLINS);
         let v = fighter_plan("Edge Test", &w, &Routes::default());
         ASSIGN.lock().unwrap().remove("Edge Test");
-        assert!(matches!(v.as_slice(), [Action::WalkNear(3249, 3243, 1)]), "{v:?}");
+        assert!(matches!(v.as_slice(), [Action::WalkNear(3249, 3243, 2)]), "{v:?}");
     }
 
     #[test]
