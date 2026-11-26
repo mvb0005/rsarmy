@@ -871,7 +871,7 @@ static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// npcs a thief timed out on (walked into a building with a shut door, out of reach): every thief skips them for
 /// BAD_NPC_FOR, then tries again (they wander back out)
 static BAD_NPCS: Mutex<Vec<(u16, Instant)>> = Mutex::new(Vec::new());
-const BAD_NPC_FOR: Duration = Duration::from_secs(90);
+const BAD_NPC_FOR: Duration = Duration::from_secs(600); // 90 s retried an unreachable mark every 30 s till the 12th failure relogged (Fen Beryl, 2026-11-26)
 /// goal keys ("0,2596,3105~3") a Travel failed on with "no safe path": earn_fare skips them for 10 min instead of
 /// retrying until the 12th failure relogs (Wyn Dyer at Yanille, 2026-11-22)
 static BAD_GOALS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
@@ -3063,9 +3063,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             }
             // "op3 npc #N: gone or timed out": a mark out of reach (indoors behind a door); the fare-earners (earn_fare:
             // Yanille woodcutters, Otto Baker 2026-11-21) pick the same marks, so every job skips it for a while
+            let mut barred_mark = false;
             {
                 if let Some(nid) = why.strip_prefix("op3 npc #").and_then(|r| r.split_once(':')).and_then(|(n, _)| n.parse::<u16>().ok()) {
                     let mut b = BAD_NPCS.lock().unwrap(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now()));
+                    barred_mark = true;
                 }
             }
             if why.contains(&format!("shop at npc {}", NURMOF.0)) {
@@ -3087,7 +3089,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
             // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
-            if !redealt && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
+            if !redealt && !barred_mark && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
             { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
