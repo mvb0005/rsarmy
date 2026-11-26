@@ -309,11 +309,12 @@ pub fn nature_feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         return if w.dist(landing.0, landing.1) > 3 { go(w, rt, landing, 2, "the ferry landing") } else { vec![] };
     }
     if !ferry && !junk && ess == 0 && w.bank_lacks(ESSENCE) { return for_notes(w, rt); }
-    // no fare anywhere: wait at the bank (crafter 2's coins come by hand-over, handover.rs)
-    if w.bank_seen && w.inv.count(COINS) + w.bank.count(COINS) < FARE && w.dist(line().bank.0, line().bank.1) <= 3 && !junk && (ferry || ess >= FEEDER_LOAD) {
+    let (bank, booth) = bank_here(w);
+    // no fare anywhere (the coins died with us in the jungle): wait at whichever bank we stand at, never re-open it every
+    // think (7 haulers looped empty bank visits, 2026-11-26); crafter 2's coins come by hand-over (handover.rs)
+    if w.bank_seen && !on_karamja(w) && w.inv.count(COINS) + w.bank.count(COINS) < FARE && w.dist(bank.0, bank.1) <= 3 && !junk && (ferry || ess >= FEEDER_LOAD) {
         return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }];
     }
-    let (bank, booth) = bank_here(w);
     if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
     vec![Action::BankOps { booth, ops: feeder_bank_ops(w, ferry), timeout: 45 }]
 }
@@ -451,6 +452,8 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
         let landing = site::NATURE.outside;
         let at_landing = w.region() == Region::Surface && w.dist(landing.0, landing.1) <= 4;
         if let Some(i) = ferry_index(name) {
+            // made a Ferry on the island while a hauler's trip to the bank runs: drop it, the planner takes it in
+            if on_karamja(w) && w.has(NATURE_TALISMAN) && exec.traveling() && !army::in_trade(w) && exec.label().contains(&format!("{},{}", line().bank.0, line().bank.1)) { exec.set(vec![]); }
             if w.region() == Region::NatureAltar {
                 let owner = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
                 if let Some(owner) = owner { if ess >= FEEDER_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, &DESK_NATURE, &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); } }
