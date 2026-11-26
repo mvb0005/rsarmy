@@ -103,7 +103,7 @@ function parseLanding(text: string, loc: { level: number; x: number; z: number; 
     if (!cases.size && uncondAbs.length === 1) return { abs: uncondAbs[0] };
     return null;
 }
-type Req = { stat?: [string, number][]; varp?: [string, number, number, boolean][] /* name, id, min, transmitted */; items?: [number, number][] };
+type Req = { stat?: [string, number][]; varp?: [string, number, number, boolean][] /* name, id, min, transmitted */; items?: [number, number][]; worn?: number[] };
 /** the block's failure conditions as requirements; null = a condition we can't read (skip the transport) */
 function parseReqs(text: string): { req: Req; unread: string[] } {
     const req: Req = {};
@@ -584,6 +584,100 @@ for (const t of [{ id: 'shed-out', name: "Witch's shed door (shed key, out)", lo
     transports.push({ id: `ball:${t.id}`, kind: 'loc', name: t.name, level: 0, edges: [[t.stand[0], t.stand[1], t.land[0], t.land[1], t.land[2]]],
         ticks: 3, radius: 0, loc: t.loc, useobj: WITCH_SHEDKEY, req: { items: [[WITCH_SHEDKEY, 1]] }, src: 'quest_ball.rs2 [oplocu,witchsheddoor] (curated)' } as Transport);
 }
+// Troll country (quest_death.rs2, quest_troll.rs2; quest/death.rs and quest/troll.rs hop the same edges themselves). The
+// landing parser drops all of these without a skipped entry: if/else on loc_angle (the pass), movecoord(loc_coord, …)
+// (the stronghold stairs), labels (the rockslide), calc() chains (the stile) and forcemove climbs. Curated, so the
+// rest of the bots can walk out of every pocket (Ned Steel: "no path from (1, 2906, 3541)", Harold's room, 2026-11-26)
+// and a Steel's Travel crosses troll country. Gates: %death_map (315: its stage bits only) and %troll_quest (317) are perm
+// varps the server never transmits; quest::troll::learn feeds them from the journal (swarm::known). The climbs can fail
+// (stat_random at Agility 15 ≈ 1 in 3): radius 1, and travel.rs bans a transport after 3 fails.
+{
+    const id = (n: string) => LocType.getId(n);
+    const vp = (name: string, min: number): Req => { const vt = VarPlayerType.getByName(name); return { varp: [[name, VarPlayerType.getId(name), min, !!vt?.transmit]] }; };
+    const ag15: [string, number][] = [['agility', 15]];
+    const BOOTS = ObjType.getId('death_climbingboots');
+    const near = (l: { level: number; x: number; z: number; id: number; angle: number; shape: number }): [number, number][] => {
+        const t = LocType.get(l.id), out: [number, number][] = [];
+        for (let dx = -2; dx <= t.width + 1; dx++) for (let dz = -2; dz <= t.length + 1; dz++) {
+            const [ax, az] = [l.x + dx, l.z + dz];
+            if (walkable(ax, az, l.level) && rsmod.reached(l.level, ax, az, l.x, l.z, t.width, t.length, 1, l.angle, l.shape, t.forceapproach)) out.push([ax, az]);
+        }
+        return out;
+    };
+    type T = { tid: string; name: string; l: typeof locs[number]; edges: [number, number, L3][]; req: Req; ticks: number; radius: number; src: string };
+    const out: T[] = [];
+    const at = (n: string, level: number, x: number, z: number) => locs.find(l => l.id === id(n) && l.level === level && l.x === x && l.z === z);
+    const fixed = (tid: string, n: string, lc: L3, stand: [number, number], land: L3, req: Req, ticks: number, src: string) => {
+        const l = at(n, lc[0], lc[1], lc[2]);
+        if (!l) { skipped.push({ id: `troll:${tid}`, why: `loc ${n} missing at ${lc}` }); return; }
+        out.push({ tid, name: `${n} (${tid})`, l, edges: [[stand[0], stand[1], land]], req, ticks, radius: 0, src });
+    };
+    const D = 'quest_death.rs2', TR = 'quest_troll.rs2';
+    // Death Plateau: Tenzing's hut (door tile inside), his back door (door tile inside), the stile, Harold's room
+    fixed('hut-out', 'death_sherpa_door', [0, 2822, 3555], [2822, 3555], [0, 2823, 3555], {}, 3, D);
+    fixed('hut-in', 'death_sherpa_door', [0, 2822, 3555], [2823, 3555], [0, 2822, 3555], vp('death_map', constants.get('death_spoken_tenzing') ?? 2), 3, D);
+    fixed('backdoor-in', 'death_sherpa_backdoor', [0, 2820, 3557], [2820, 3558], [0, 2820, 3557], {}, 3, D);
+    fixed('backdoor-out', 'death_sherpa_backdoor', [0, 2820, 3557], [2820, 3557], [0, 2820, 3558], vp('death_map', constants.get('death_got_map') ?? 7), 3, D);
+    fixed('stile-n', 'death_fullstyle', [0, 2817, 3562], [2817, 3561], [0, 2817, 3564], {}, 5, D);
+    fixed('stile-s', 'death_fullstyle', [0, 2817, 3562], [2817, 3564], [0, 2817, 3561], {}, 5, D);
+    fixed('harold-out', 'death_harold_door', [1, 2906, 3543], [2906, 3542], [1, 2906, 3543], {}, 3, D);
+    // the arena: in and out west always (Dad shouts once), the north exit once Dad is beaten
+    fixed('arena-in', 'troll_stronghold_arena_entrance_left', [0, 2897, 3618], [2896, 3618], [0, 2897, 3618], {}, 3, TR);
+    fixed('arena-out-w', 'troll_stronghold_arena_entrance_left', [0, 2897, 3618], [2897, 3618], [0, 2896, 3618], {}, 3, TR);
+    fixed('arena-out-n', 'troll_stronghold_arena_exit_left', [0, 2916, 3629], [2916, 3628], [0, 2916, 3629], vp('troll_quest', constants.get('troll_defeated_dad') ?? 20), 3, TR);
+    fixed('arena-in-n', 'troll_stronghold_arena_exit_left', [0, 2916, 3629], [2916, 3629], [0, 2916, 3628], vp('troll_quest', constants.get('troll_defeated_dad') ?? 20), 3, TR);
+    // the prison door (door tile east): opened once with the key (it unlocks %troll_quest = entered_prison), freely after
+    const entered = constants.get('troll_entered_prison') ?? 30;
+    fixed('prison-in', 'troll_stronghold_prison_door_closed', [1, 2848, 10107], [2847, 10107], [1, 2848, 10107], vp('troll_quest', entered), 3, TR);
+    fixed('prison-in-key', 'troll_stronghold_prison_door_closed', [1, 2848, 10107], [2847, 10107], [1, 2848, 10107], { items: [[ObjType.getId('troll_key_prison'), 1]] }, 3, TR);
+    fixed('prison-out', 'troll_stronghold_prison_door_closed', [1, 2848, 10107], [2848, 10107], [1, 2847, 10107], vp('troll_quest', entered), 3, TR);
+    // the secret door into the prison from outside: once Godric is free (or the back exit was used: a varp we don't track)
+    fixed('secret-in', 'troll_stronghold_entrance', [0, 2827, 3647], [2827, 3646], coordOf('0_44_157_7_2'), vp('troll_quest', constants.get('troll_freed_godric') ?? 40), 2, TR);
+    for (const l of locs) {
+        const n = LocType.get(l.id).debugname ?? '';
+        const e: [number, number, L3][] = [];
+        let req: Req = {}, ticks = 2, radius = 0;
+        if (n === 'troll_climbingrocks') {
+            // @rockslide_obstacle: to loc ± 1 on the far side; %troll_quest >= started, Agility 15, boots from z 3611
+            for (const [ax, az] of near(l)) {
+                const land: L3 = az > l.z ? [0, l.x, l.z - 1] : az < l.z ? [0, l.x, l.z + 1] : ax > l.x ? [0, l.x - 1, l.z] : [0, l.x + 1, l.z];
+                if (Math.abs(ax - l.x) + Math.abs(az - l.z) !== 1) continue;
+                const r: Req = { ...vp('troll_quest', constants.get('troll_started') ?? 10), stat: ag15, ...(az === 3611 ? { worn: [BOOTS] } : {}) } as Req;
+                out.push({ tid: `rocks@${l.x},${l.z}:${ax},${az}`, name: `troll_climbingrocks Climb (${ax},${az})`, l, edges: [[ax, az, land]], req: r, ticks: 4, radius: 1, src: TR });
+            }
+            continue;
+        } else if (n === 'troll_climbingrocks_top' || n === 'troll_climbingrocks_bottom') {
+            // exactmove 3 across (top), forcemove 2 + 1 (bottom): from the tile beside it in x, to 3 tiles on
+            for (const ax of [l.x - 1, l.x + 1]) if (walkable(ax, l.z, 0)) e.push([ax, l.z, [0, ax < l.x ? ax + 3 : ax - 3, l.z]]);
+            req = { stat: ag15 }; ticks = 3; radius = 1;
+        } else if (n === 'death_climbingrocks_bottom') {
+            e.push([l.x, l.z - 1, [0, l.x, l.z + 2]]); req = { worn: [BOOTS] } as Req; ticks = 4; radius = 1;
+        } else if (n === 'death_climbingrocks_top') {
+            e.push([l.x, l.z + 1, [0, l.x, l.z - 2]]); req = { worn: [BOOTS] } as Req; ticks = 4; radius = 1;
+        } else if (n === 'troll_pass_entrance' || n === 'troll_pass_exit') {
+            const to = coordOf(n === 'troll_pass_entrance' ? (l.angle === 0 ? '0_45_156_27_35' : '0_45_156_27_51') : (l.angle === 0 ? '0_45_57_28_6' : '0_45_56_24_59'));
+            for (const [ax, az] of near(l)) e.push([ax, az, to]);
+            ticks = 1;
+        } else if (n === 'troll_stronghold_stairs' || n === 'troll_stronghold_stairstop') {
+            // switch_int(loc_angle): movecoord(loc_coord, dx, dlevel, dz)
+            const up = n === 'troll_stronghold_stairs';
+            const off: Record<number, [number, number, number]> = up ? { 0: [0, 1, 3], 1: [3, 1, 0], 2: [0, 1, -1] } : { 0: [0, -1, -2], 1: [-2, -1, 0], 2: [0, -1, 3] };
+            const o = off[l.angle];
+            if (!o) continue;
+            for (const [ax, az] of near(l)) e.push([ax, az, [l.level + o[1], l.x + o[0], l.z + o[2]]]);
+            ticks = 2;
+        } else continue;
+        if (e.length) out.push({ tid: `${n}@${l.x},${l.z},${l.level}`, name: n, l, edges: e, req, ticks, radius, src: n.startsWith('death') ? D : TR });
+    }
+    let nt = 0;
+    for (const t of out) {
+        const edges: Edge[] = t.edges.filter(([x, z, to]) => walkable(x, z, t.l.level) && walkable(to[1], to[2], to[0])).map(([x, z, to]) => [x, z, to[0], to[1], to[2]]);
+        if (!edges.length) { skipped.push({ id: `troll:${t.tid}`, why: 'stand or landing not walkable', edges: t.edges }); continue; }
+        transports.push({ id: `troll:${t.tid}`, kind: 'loc', name: t.name, level: t.l.level, edges, ticks: t.ticks, radius: t.radius, loc: [t.l.id, t.l.x, t.l.z, 1], req: t.req, src: `${t.src} (curated)` });
+        nt++;
+    }
+    console.log(`troll country: ${nt} transports (curated)`);
+}
 // teleport spells (skill_magic/configs/magic_spells.dbrow; teleport.rs2: the button runs in the read step, p_delay(2),
 // then the jump: the first click at the landing counts 4 ticks after the button). Landing: map_findsquare radius 2.
 const ifIds = new Map<string, number>();
@@ -621,7 +715,7 @@ const games = [3853, 3855, 3857, 3859, 3861, 3863, 3865, 3867];
 }
 const byKind: Record<string, number> = {};
 for (const t of transports) byKind[t.kind] = (byKind[t.kind] ?? 0) + 1;
-const gated = transports.filter(t => t.req.stat?.length || t.req.varp?.length || t.req.items?.length).length;
+const gated = transports.filter(t => t.req.stat?.length || t.req.varp?.length || t.req.items?.length || t.req.worn?.length).length;
 console.log(`transports: ${transports.length} ${JSON.stringify(byKind)} (${gated} loc transports with requirements); ${skipped.length} skipped (transports-skipped.json)`);
 // obj store values: the renderer prices what a transport consumes (coins, runes, charges)
 const prices: Record<number, number> = {};
@@ -633,7 +727,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 13; // 13: closed trapdoors (transport `pre`: op the closed loc, then the climb op); // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
+const GEN_VERSION = 14; // 14: troll country (curated: Tenzing's doors, the stile, Harold's door out, the rocks and climbs, the arena, the pass, the stronghold stairs, the prison doors; Req.worn); // 13: closed trapdoors (transport `pre`: op the closed loc, then the climb op); // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
 // was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)

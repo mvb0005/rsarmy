@@ -1,5 +1,5 @@
 //! Render a trip and print it (the same renderer the bots use).
-//!   webwalk route <level,x,z> <level,x,z[,r]> [--coins N] [--sturdy | --hp N [--combat N] [--food HEAL]] [--item OBJ:N] [--level STAT:N] [--varp ID:V]
+//!   webwalk route <level,x,z> <level,x,z[,r]> [--coins N] [--sturdy | --hp N [--combat N] [--food HEAL]] [--item OBJ:N] [--worn OBJ] [--level STAT:N] [--varp ID:V]
 use std::collections::HashMap;
 use swarm::webwalk::{eta, graph::{Caps, STATS}, render::{Avoid, Goal, Search}};
 
@@ -27,6 +27,7 @@ fn main() -> anyhow::Result<()> {
             // hitpoints its food heals in all (a sturdy bot's risk budget grows with it)
             "--food" => { caps.food = a[i + 1].parse()?; i += 2; }
             "--item" => { let (k, v) = kv(&a[i + 1]); caps.items.insert(k.parse()?, v as u32); i += 2; }
+            "--worn" => { caps.worn.push(a[i + 1].parse()?); i += 2; }
             "--level" => { let (k, v) = kv(&a[i + 1]); let s = STATS.iter().position(|x| *x == k).ok_or_else(|| anyhow::anyhow!("stat {k}"))? as u8; caps.levels.insert(s, v as u8); i += 2; }
             "--varp" => { let (k, v) = kv(&a[i + 1]); caps.varps.insert(k.parse()?, v as i32); i += 2; }
             x => anyhow::bail!("unknown arg {x}"),

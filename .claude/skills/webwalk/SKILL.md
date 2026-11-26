@@ -98,3 +98,10 @@ For walking, doors and stairs, d = 0 is the baseline (2026-11-17); boats run abo
   `findPath` first. Witch's House: Nora T. Hagg (witch.rs2) teleports anyone she sees in the garden to 2929,3456; the
   still-pending click on 2901,3465 then ends at 2899,3465 (the nearest tile from outside). The garden's exits are
   DOOR_RULES (gen 10): back door garden → porch, front door inside → out.
+- (2026-11-26) The landing parser drops some handlers **silently** (no transports-skipped.json entry): an if/else on
+  `loc_angle`, `movecoord(loc_coord, …)`, a `@label` jump, calc() chains, forcemove climbs. Before saying "the graph has it",
+  list the transports in the area (`transports.json` by `loc` x/z) against the content's oploc handlers. Troll country
+  (gen 14) is curated in the `troll country` block; worn items gate with `req.worn` (Caps.worn, never `items`), and
+  untransmitted quest varps are fed by the quester (`quest::troll::learn` → swarm::known): test with `--worn OBJ` and
+  `--varp ID:V`, which the CLI takes on trust. A whole trip Burthorpe → stronghold is over a Steel's risk cap (trolls);
+  the legs aren't.

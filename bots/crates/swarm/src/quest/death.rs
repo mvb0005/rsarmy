@@ -15,7 +15,7 @@
 //! when we win a bet bigger than what he has left, so each bet is his purse + 1 (max 1000), the purse followed from the
 //! messages "You give Harold his winnings." (+bet) and "Harold has given you your winnings!" (−bet).
 //!
-//! Pockets (none in web walking): Saba's cave (its entrance 2857,3578 and exit are quest teleports), Tenzing's hut (a
+//! Pockets (in web walking since gen 14, the ways in gated by `troll::learn`'s %death_map): Saba's cave (its entrance 2857,3578 and exit are quest teleports), Tenzing's hut (a
 //! knock door, a back door that opens outward only once he gave us the map), the yard behind it and the stile, and
 //! Harold's room upstairs in the Toad and Chicken (a knock door). The spec walks each transition itself.
 use std::collections::HashMap;
