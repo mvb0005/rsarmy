@@ -93,6 +93,7 @@ For walking, doors and stairs, d = 0 is the baseline (2026-11-17); boats run abo
 - (2026-11-21) A door whose open variant walls off the only way on (Mourner HQ door 1530 at 2546,3325 → a one-tile
   vestibule): renders now close it behind them (`door 1531 at 2547,3325`, doors.json [10] = the open variant, gen 9).
   A leg the certification refuses is banned and re-searched (up to 3) before "the server can't take that step".
+- (2026-11-26) Random chance fails (agility climbs, logs, stones: "You fall and hurt yourself", "You lose your footing", "You slip"; `CHANCE_MSGS` in travel.rs) never count toward the 3-fail/10-min transport ban or the re-plan cap: the line `TRAVEL <bot>: chance fail on <transport>; retry` and a fresh render from where the fall left us. Under 30% hp it eats carried food, else fails the action so the job's survive rules run (12 tries max). The ban is for deterministic stalls only.
 - (2026-11-22) "The server walked the bot somewhere else" is usually a script teleport plus moveNear, not a collision bug:
   the export *is* the engine's collision (`changeLocCollision` after `gameMap.init()`), so check the engine's own
   `findPath` first. Witch's House: Nora T. Hagg (witch.rs2) teleports anyone she sees in the garden to 2929,3456; the

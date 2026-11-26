@@ -34,6 +34,10 @@ pub struct State {
     predicted: u32,
     from: Option<(u8, i32, i32)>,
     key: String,
+    /// msg_seq when the current timeline was compiled / last retried: chance-fail messages count only after it
+    mark: u64,
+    /// chance-fail retries this trip (capped, so a bad streak can't loop forever)
+    chances: u32,
     pub last_line: Option<String>,
 }
 
@@ -103,6 +107,21 @@ pub mod paint {
             }
         });
     }
+}
+
+/// chance-fail retries per trip before the action fails, and the hp percent below which we eat or hand back to the job
+const MAX_CHANCE: u32 = 12;
+const LOW_HP_PCT: u32 = 30;
+
+/// Messages the content prints when a roll against Agility (or similar) fails: shortcuts.rs2, quest_troll.rs2,
+/// agility_dungeon.rs2, upass_obstacles.rs2 ... The fail also costs hp (a few %) and may move us to a fail tile.
+const CHANCE_MSGS: &[&str] = &["You fall and hurt yourself", "You slip and fall", "You slip off", "You slip a little", "You slip and tumble", "You lose your footing",
+    "You miss the hand hold", "You missed a hand hold", "You wrench your arm", "You take a nasty fall", "You fall!", "You stumbled", "You fall onto the spikes",
+    "You try to swing but fall", "You nearly drown", "You are washed downstream", "You're being washed down the river", "You feel like you're drowning"];
+
+/// the chance-fail message that arrived after `mark`, if any (deterministic failures print none of these)
+pub fn chance_fail(w: &World, mark: u64) -> Option<String> {
+    w.recent.iter().rev().take_while(|(s, _)| *s > mark).find(|(_, m)| CHANCE_MSGS.iter().any(|c| m.contains(c))).map(|(_, m)| m.clone())
 }
 
 /// a transport stuck this many times within `FAIL_WINDOW` (any bots) is avoided by everyone until the failures age off
@@ -206,6 +225,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
                     st.from = Some(here);
                     st.key = format!("{},{},{}>{}", here.0, here.1, here.2, goal.key());
                 }
+                st.mark = w.msg_seq;
                 st.render = Some(r);
                 st.tl = Some(tl);
                 st.asked = None;
@@ -223,6 +243,31 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
             replan(st, name, w, "ended short of the goal")
         }
         TStatus::Stuck(why) => {
+            // a chance fail (agility slip, a fall, "You fall and hurt yourself") is not evidence the transport is broken:
+            // no ban mark, no re-plan count; eat or give up (the job's survive rules take over) when hp runs low
+            if let Some(m) = chance_fail(w, st.mark) {
+                st.chances += 1;
+                let hp = w.level(3) as u32;
+                let max = (w.base_level(3) as u32).max(1);
+                if st.chances > MAX_CHANCE || hp * 100 < max * LOW_HP_PCT {
+                    if let Some(slot) = crate::quest::survive::FOOD.iter().find_map(|(o, _)| w.inv.slots.iter().position(|s| s.is_some_and(|(x, _)| x == *o)).map(|sl| (*o, sl))).filter(|_| st.chances <= MAX_CHANCE) {
+                        out.op_held1(slot.0, slot.1);
+                        return Status::Running;
+                    }
+                    paint::clear(name);
+                    let line = format!("TRAVEL {name}: FAILED {} → chance fails ({m}), hp {hp}/{max}, {} tries", st.key, st.chances);
+                    st.last_line = Some(line.clone());
+                    return Status::Failed(line.into());
+                }
+                let on = st.render.as_ref().and_then(|r| step_of(r, tl.k)).and_then(|s| Service::get().and_then(|svc| transport_id(svc.graph(), s))).unwrap_or_else(|| "?".into());
+                let line = format!("TRAVEL {name}: chance fail on {on}; retry ({m})");
+                eprintln!("[rcarmy] {line}");
+                st.last_line = Some(line);
+                st.mark = w.msg_seq;
+                st.tl = None;
+                st.render = None;
+                return Status::Running;
+            }
             // a transport that failed repeatedly is avoided for 10 minutes by every bot
             if let (Some(step), Some(svc)) = (st.render.as_ref().and_then(|r| step_of(r, tl.k)), Service::get()) {
                 if let Some(id) = transport_id(svc.graph(), step) { FAILED.lock().unwrap().push((id, Instant::now())); }
@@ -291,5 +336,21 @@ impl Goal {
             Some(svc) => self.reached(svc.graph(), p.0, p.1, p.2),
             None => { let c = self.center(); c.0 == p.0 && (c.1 - p.1).abs().max((c.2 - p.2).abs()) <= 1 }
         }
+    }
+}
+
+#[cfg(test)]
+mod chance_tests {
+    use super::*;
+    #[test]
+    fn chance_messages_classify_and_deterministic_ones_do_not() {
+        let mut w = World::default();
+        for (i, m) in ["You need an Agility level of 5 to climb this.", "I can't reach that!", "The door is locked."].iter().enumerate() { w.recent.push_back((i as u64 + 1, m.to_string())); }
+        assert!(chance_fail(&w, 0).is_none());
+        w.recent.push_back((4, "You fall and hurt yourself.".into()));
+        assert_eq!(chance_fail(&w, 0).as_deref(), Some("You fall and hurt yourself."));
+        assert!(chance_fail(&w, 4).is_none(), "a message from before the retry mark is old news");
+        w.recent.push_back((5, "You lose your footing and fall into the water.".into()));
+        assert!(chance_fail(&w, 4).is_some());
     }
 }
