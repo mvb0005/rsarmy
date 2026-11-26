@@ -130,6 +130,11 @@ screen, rules → confirm, confirm → teleport, the countdown, and lobby → ne
   - **Anything that stops the re-arm drains.** Turn every prayer off before a gap with no sender (the hot-reload handover).
     Never send a delaying op (bury, eat: `p_delay`) where the next tick holds a due batch: delayed players drop buttons.
   - Design any new batch with this count first: what spills is read a tick later.
+  - **A held anchor is not a leak.** The status line can show `(on steelskin)` (a frame between Prep and Arm), but the
+    Arm's anchor-off still leaves every prayer off at that moment and clears the timer. Measured 0 drain over 18+ min
+    (2026-11-26). Judge drain by stat 5's points over time (`points a→b` on the FLICK line), never by which prayers a
+    snapshot shows.
+  - **Lost points only come back at an altar** (`farm::altar_plan`, under half, from any pen or the dungeon) or on death.
 - **Every button runs `p_clearpendingaction`**, which drops our attack. Batch the buttons first, then OPNPC2 last. The swing
   is `%action_delay`, so the re-op costs no tick.
   - Measured 2026-11-26: every swing interval was the weapon's 4 ticks while flicking. The only longer ones were eats (7)

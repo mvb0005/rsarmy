@@ -699,11 +699,12 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
 pub const ALTARS: [(i32, i32); 2] = [(3243, 3205), (3253, 3486)];
 pub const ALTAR_LOC: u16 = 409;
 /// Prayer below half (docs/PRAYER.md: the combat prayers need 1+ point, and only an altar or a potion refills): the nearest
-/// altar, from the surface outside the pen (a food pen's fighter on its food trip; a no-food pen's from the pen itself).
-/// At most one try per 10 min per fighter, so a blocked altar can't loop.
+/// altar, from anywhere on the surface or in the Edgeville dungeon, the pen itself included. (Until 2026-11-26 a food pen's
+/// fighter went only on its food trip and a dungeon fighter never: flicking, they eat ~0 food, so Kit Steel sat at the
+/// giants on 1/37 points.) At most one try per 10 min per fighter, so a blocked altar can't loop.
 fn altar_plan(name: &str, w: &World, pen: &Pen) -> Option<Vec<Action>> {
     let (pts, base) = (w.stats.get(&crate::duel::PRAYER).map(|s| s.1)?, w.base_level(crate::duel::PRAYER));
-    if base < 4 || pts as u32 * 2 >= base as u32 || w.region() != Region::Surface || in_dungeon(w) || (pen.here(w) && pen.food > 0) { return None; }
+    if base < 4 || pts as u32 * 2 >= base as u32 || !(w.region() == Region::Surface || in_dungeon(w)) { return None; }
     static TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
     let &(x, z) = ALTARS.iter().min_by_key(|a| w.dist(a.0, a.1))?;
     let mut t = TRIED.lock().unwrap();
@@ -1505,8 +1506,18 @@ mod tests {
         w.stats.insert(crate::duel::PRAYER, (13363, 15));
         assert!(altar_plan("T2", &w, &GOBLINS).is_none(), "half or more: keep fighting");
         w.stats.insert(crate::duel::PRAYER, (13363, 3));
-        w.me.pos = Some((3112, 3760, 0)); // inside the hobgoblin pen (a food pen): only on its food trip
-        assert!(altar_plan("T3", &w, &HOBGOBLINS).is_none());
+        w.me.pos = Some((3112, 3760, 0)); // inside the hobgoblin pen (a food pen): flicking, it never takes a food trip
+        assert!(matches!(altar_plan("T3", &w, &HOBGOBLINS).as_deref(), Some([Action::Travel(_)])), "a food pen's fighter leaves from the pen");
+        // Kit Steel, 2026-11-26: Prayer 37 on 1 point at the hill giants (Edgeville dungeon, a food pen)
+        w.stats.insert(crate::duel::PRAYER, (crate::world::xp_for_level(37), 1));
+        w.me.pos = Some((3120, 9847, 0));
+        let v = altar_plan("Kit", &w, &GIANTS).expect("from the dungeon pen");
+        assert!(matches!(&v[..], [Action::Travel(_)]) && format!("{v:?}").contains("3486"), "Varrock church, the nearer: {v:?}");
+        w.stats.insert(crate::duel::PRAYER, (crate::world::xp_for_level(37), 19));
+        assert!(altar_plan("Kit2", &w, &GIANTS).is_none(), "19/37 is half: keep fighting");
+        w.me.pos = Some((3200, 9900, 0)); // some other cellar: not ours to walk out of
+        w.stats.insert(crate::duel::PRAYER, (crate::world::xp_for_level(37), 1));
+        assert!(altar_plan("Kit3", &w, &GIANTS).is_none());
     }
 
     use super::*;
