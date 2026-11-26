@@ -69,6 +69,23 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
   **Every hot reload costs Runelord a hole.** Five deploys in 40 min read as xph10 125k / xph60 139k. 12 quiet minutes
     later it was 150.7k at cycle 8.18, with 35 ferries and the courier stock intact. Batch RC deploys.
 
+- **Nature line (2026-11-26, `crafter2::line()`):** at Runecraft 44 with a nature talisman held or banked, crafter 2 moves
+  to the Karamja temple (stand (2400,4839), desk `crafter2_nature`). Ardougne south is the bank (boat 30 each way).
+  - The first 2 Feeders holding a nature talisman are **Ferries**. Each owns desk `c2ferry0/1` on the portal landing
+    (2865,3022), takes a hauler's 25, goes in, and gives them to crafter 2.
+  - Every other Feeder **hauls**: 25 essence + the fare (topped up to 300 under 60) from Ardougne to the landing. A
+    hauler without a fare waits at the bank (`Wait never`).
+  - Crafter 2 banks nature runes at 2,000.
+  - Status: `split.line`, `split.ferries`, and the CRAFTER2 line's `line … ferries …`.
+- **Cross-pod hand-overs** (`swarm/src/handover.rs`): the same `handover` list goes into BOTH pods' ctl files, e.g.
+  `SWARM=swarm-rc scripts/swarm.sh ctl '{"handover":[{"from":"Gus Steel","to":"Quartz","obj":1462,"n":1,"bank":"edgeville"}]}'`
+  plus the same call without SWARM. The bank names are chatmarket's `BANK_NAMES`.
+  - Log: `HANDOVER <from> → <to> <obj> xN at <bank>: giver|receiver starts`, then `…: done, gave/got …` or `abandoned`
+    (20 min; retried after 10).
+  - Finished keys persist in `.tui/handover.json`, so leaving the list in place is harmless.
+  - The giver starts only at a safe moment: no quest step and no fight target for a Steel.
+  - Use it for talismans and coins between any two accounts, same pod or not.
+
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
 - Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.

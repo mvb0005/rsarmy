@@ -16,8 +16,8 @@
 //! - **Safety** (rune-training-safety): crafter 2 banks its runes every RUNE_BANK_AT, portals out when hurt or
 //!   poisoned, flees attackers, and carries one food (a banana from Wydin's, Port Sarim; a failed buy waives it 30 min).
 //!   With no Feeder online it crafts from its own bank, one load at a time.
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -30,8 +30,26 @@ use crate::net::Out;
 use crate::site::{self, Site};
 use crate::world::{Region, World};
 
-/// crafter 2's line runs at the Air Altar (until the nature stage, BACKLOG)
-pub static LINE: &Site = &site::AIR;
+/// crafter 2's line: the Air Altar to Runecraft 44, then nature (crafter 2's tick flips it once it holds or banks a
+/// nature talisman at 44; kept in LINE_PATH across deploys)
+static NATURE_ON: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(std::fs::read_to_string(LINE_PATH).is_ok_and(|t| t.trim() == "nature")));
+const LINE_PATH: &str = ".tui/crafter2-line";
+pub fn nature() -> bool { NATURE_ON.load(Ordering::Relaxed) }
+pub fn line() -> &'static Site { if nature() { &site::NATURE } else { &site::AIR } }
+/// set the line (true: nature); returns whether it changed
+pub fn set_nature(on: bool) -> bool {
+    let was = NATURE_ON.swap(on, Ordering::Relaxed);
+    if was != on { let _ = std::fs::write(LINE_PATH, if on { "nature" } else { "air" }); }
+    was != on
+}
+/// the nature line's level (runecraft.dbrow runecraft_nature level)
+pub const NATURE_LEVEL: u8 = 44;
+/// the boat fare each way (Ardougne ⇄ Brimhaven): a nature trip leaves the bank with at least two
+pub const FARE: u32 = 60;
+/// coins a nature-line bank visit tops the pack up to
+pub const FARE_KEEP: u32 = 300;
+/// at most this many Feeders holding a nature talisman ferry (the rest haul)
+pub const MAX_FERRIES: usize = 2;
 /// notes one desk trade deals a Feeder (or a solo crafter 2): ~11 h of a Feeder's trips
 pub const CHUNK: u32 = 8100;
 /// the courier's notes: a Feeder takes the desk only while the courier holds more than this (Runelord's ferries' chunks first)
@@ -42,13 +60,19 @@ pub const STOCK_FLOOR: u32 = 1_700_000;
 pub const FEEDER_LOAD: u32 = 25;
 /// essence per hour one Feeder delivers (a BankFerry's measured air round trip, ~2.2 min)
 pub const FEEDER_ESS_H: f64 = 680.0;
-/// crafter 2 banks its runes at this many (a death drops them)
+/// a nature hauler: Ardougne south ⇄ the ruins by boat, ~210 s each way at full energy, ~5 min with the walking (est.)
+pub const FEEDER_ESS_H_NATURE: f64 = 300.0;
+fn feeder_ess_h() -> f64 { if nature() { FEEDER_ESS_H_NATURE } else { FEEDER_ESS_H } }
+/// crafter 2 banks its runes at this many (a death drops them); nature runes walk through the Karamja jungle
 pub const RUNE_BANK_AT: u32 = 5000;
+pub const RUNE_BANK_AT_NATURE: u32 = 2000;
+fn rune_bank_at() -> u32 { if nature() { RUNE_BANK_AT_NATURE } else { RUNE_BANK_AT } }
 /// the Feeders' marker on disk (save_roster writes a Feeder as a Miner with this site)
 pub const FEEDER_SITE: &str = "feeder";
 /// xp per essence ×10 (runecraft.dbrow `experience`)
 const AIR_XP10: u32 = 50;
 const BODY_XP10: u32 = 75;
+const NATURE_XP10: u32 = 90;
 /// food: one piece, from the bank (survive::FOOD: what content lets you eat; the banana it carried until 2026-11-26 is not
 /// edible: no opheld1 trigger). No shop sells cooked food, so with none banked it runs on the waiver (FOOD_WAIVER).
 pub const FOOD_HELD: u32 = 1;
@@ -59,6 +83,34 @@ const STATUS_EVERY: Duration = Duration::from_secs(300);
 /// the trade desk in the Air Altar: Feeders give, crafter 2 takes
 pub static DESK: DeskSpec = DeskSpec { name: "crafter2", flow: Flow::ToOwner, at: (2842, 4833), level: 0, radius: 8,
     timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
+/// the same in the nature temple: the Ferries give
+pub static DESK_NATURE: DeskSpec = DeskSpec { name: "crafter2_nature", flow: Flow::ToOwner, at: (2400, 4839), level: 0, radius: 8,
+    timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
+pub fn desk() -> &'static DeskSpec { if nature() { &DESK_NATURE } else { &DESK } }
+/// the Ferries' desks at the exit portal's landing by the nature ruins: a hauler (a Feeder without a talisman) gives its
+/// 25, the Ferry takes them in (the army's 2026-11-14 Ferry pattern, on swarm::desk)
+pub static FERRY_DESKS: [DeskSpec; MAX_FERRIES] = [
+    DeskSpec { name: "c2ferry0", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: 6, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
+    DeskSpec { name: "c2ferry1", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: 6, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
+];
+/// Feeders holding (or banking) a nature talisman, by name: the first MAX_FERRIES (sorted) ferry
+static HOLDERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+pub fn note_holder(name: &str, holds: bool) {
+    let mut h = HOLDERS.lock().unwrap();
+    let i = h.iter().position(|n| n == name);
+    match (holds, i) { (true, None) => { h.push(name.to_string()); h.sort(); } (false, Some(i)) => { h.remove(i); } _ => {} }
+}
+pub fn ferries() -> Vec<String> { HOLDERS.lock().unwrap().iter().take(MAX_FERRIES).cloned().collect() }
+/// this Feeder's ferry desk index when it ferries
+pub fn ferry_index(name: &str) -> Option<usize> { ferries().iter().position(|n| n == name) }
+/// a hauler's ferry: its name hashed over the ferries (stable while the ferries are)
+pub fn ferry_for(name: &str) -> Option<(usize, String)> {
+    let f = ferries();
+    if f.is_empty() { return None; }
+    let i = name.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % f.len();
+    Some((i, f[i].clone()))
+}
+fn holds_nature(w: &World) -> bool { w.has(NATURE_TALISMAN) || (w.bank_seen && w.bank.count(NATURE_TALISMAN) > 0) }
 
 // ---- the split (control keys, set by rcarmy's control poll; read by the role switch and the status)
 static SHARE_PCT: AtomicU32 = AtomicU32::new(50);
@@ -73,7 +125,7 @@ pub fn feeder_target() -> usize { FEEDER_TARGET.load(Ordering::Relaxed) }
 
 /// Feeders for a split: share × surplus per hour (mined − Runelord's use), FEEDER_ESS_H each, at most `max`
 pub fn target_for(mined_h: f64, used_h: f64, share: f64, max: usize) -> usize {
-    (((mined_h - used_h).max(0.0) * share / FEEDER_ESS_H).round() as usize).min(max)
+    (((mined_h - used_h).max(0.0) * share / feeder_ess_h()).round() as usize).min(max)
 }
 
 /// (mined, Runelord's use) per hour, from the last 60 minutes of `ess_flow` (scaled up when it holds less)
@@ -99,6 +151,7 @@ pub fn split_json(s: &Shared) -> serde_json::Value {
         "surplus_h": (mined - used).round(), "crafter2_ess_h": C2_ESS_H.load(Ordering::Relaxed),
         "feeders": feeders, "feeders_online": FEEDERS_ONLINE.load(Ordering::Relaxed), "feeders_target": feeder_target(),
         "courier_notes": couriers_notes(s), "stock_floor": STOCK_FLOOR,
+        "line": line().name, "ferries": ferries(),
     })
 }
 
@@ -117,9 +170,9 @@ fn go(w: &World, rt: &Routes, dest: (i32, i32), r: i32, what: &str) -> Vec<Actio
 fn to_bank(w: &World, rt: &Routes, bank: (i32, i32)) -> Vec<Action> { let mut v = go(w, rt, bank, 1, "the bank"); v.push(Action::WalkNear(bank.0, bank.1, 1)); v }
 /// into the line's altar: one web walk with the talisman on the ruins, or the route + the ruins
 fn to_altar(w: &World, rt: &Routes, r: i32) -> Vec<Action> {
-    if let Some(v) = army::travel_to(w, rt, LINE.crafter_spot, r, "the altar") { return v; }
-    let mut v = go(w, rt, LINE.outside, 2, "the ruins");
-    v.push(Action::UseOnLoc { id: LINE.ruins.0, x: LINE.ruins.1, z: LINE.ruins.2, obj: LINE.talisman, until: Cond::Region(LINE.region), timeout: 40 });
+    if let Some(v) = army::travel_to(w, rt, line().crafter_spot, r, "the altar") { return v; }
+    let mut v = go(w, rt, line().outside, 2, "the ruins");
+    v.push(Action::UseOnLoc { id: line().ruins.0, x: line().ruins.1, z: line().ruins.2, obj: line().talisman, until: Cond::Region(line().region), timeout: 40 });
     v
 }
 /// out of essence: to the ferries' bank (Edgeville), where the tick holds the miners' desk
@@ -130,7 +183,17 @@ fn for_notes(w: &World, rt: &Routes) -> Vec<Action> {
 /// where to bank: the ferries' bank when standing at it with notes (after the desk trade), else the line's
 fn bank_here(w: &World) -> ((i32, i32), (u16, i32, i32)) {
     let fb = site::site().bank;
-    if w.has(ESSENCE_NOTE) && w.dist(fb.0, fb.1) <= 6 { (fb, site::site().booth) } else { (LINE.bank, LINE.booth) }
+    if w.has(ESSENCE_NOTE) && w.dist(fb.0, fb.1) <= 6 { (fb, site::site().booth) } else { (line().bank, line().booth) }
+}
+
+/// on Karamja (Brimhaven, Musa Point, the jungle up to the nature ruins): the boat back needs no bank visit first
+pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (2740..2960).contains(&x) && (2880..3240).contains(&z)) }
+/// a nature trip may leave: the fare there and back in the pack (or already on the island)
+fn fare_ok(w: &World) -> bool { !nature() || w.inv.count(COINS) >= FARE || on_karamja(w) }
+/// a nature bank visit: coins up to FARE_KEEP when under a round trip's fare (what the bank holds)
+fn fare_ops(w: &World, ops: &mut Vec<BankOp>) {
+    let have = w.inv.count(COINS);
+    if nature() && have < FARE && w.bank_seen && w.bank.count(COINS) > 0 { ops.push(BankOp::WithdrawN { obj: COINS, n: (FARE_KEEP - have).min(w.bank.count(COINS)) }); }
 }
 
 /// Crafter 2's planner. Empty = stand (the tick runs the desk and crafts what lands).
@@ -141,27 +204,28 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     if let Some(here) = site::of_region(w.region()) {
         // essence in the line's altar: the tick crafts it once the desk has booked the trade (the planner runs the moment
         // the window closes: crafting here read every trade as failed, 2026-11-26)
-        if std::ptr::eq(here, LINE) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
+        if std::ptr::eq(here, line()) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
         // only the talisman, the rune stack and one food: anything else (a random event's gift) takes a slot a load needs
         let food_id = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.has(*o));
-        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == LINE.talisman || site::RUNES.contains(o) || Some(*o) == food_id)) || food_count(w) > FOOD_HELD {
-            let mut keep = vec![ESSENCE, LINE.talisman]; keep.extend(site::RUNES);
+        let fare = |o: u16| nature() && o == COINS;
+        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || site::RUNES.contains(o) || Some(*o) == food_id || fare(*o))) || food_count(w) > FOOD_HELD {
+            let mut keep = vec![ESSENCE, line().talisman, COINS]; keep.extend(site::RUNES);
             if let Some(f) = food_id { if food_count(w) <= FOOD_HELD { keep.push(f); } }
             return vec![Action::Drop { keep }];
         }
-        if !std::ptr::eq(here, LINE) || w.in_danger() || runes(w) >= RUNE_BANK_AT || (solo && stock) { return vec![site::exit_altar(w)]; }
-        let s = LINE.crafter_spot;
+        if !std::ptr::eq(here, line()) || w.in_danger() || runes(w) >= rune_bank_at() || (solo && stock) { return vec![site::exit_altar(w)]; }
+        let s = line().crafter_spot;
         return if w.dist(s.0, s.1) > 0 { vec![Action::WalkTo(s.0, s.1)] } else { vec![] };
     }
     if let Some(v) = army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
     let food_ok = food_count(w) >= FOOD_HELD || FOOD_TRY.lock().unwrap().is_some_and(|t| t.elapsed() < FOOD_WAIVER);
-    let junk = w.inv.slots.iter().flatten().any(|(o, n)| !(*o == ESSENCE || *o == LINE.talisman || (food_count(w) > 0 && crate::quest::survive::FOOD.iter().any(|(f, _)| f == o) && *n <= FOOD_HELD)));
+    let junk = w.inv.slots.iter().flatten().any(|(o, n)| !(*o == ESSENCE || *o == line().talisman || (nature() && *o == COINS) || (food_count(w) > 0 && crate::quest::survive::FOOD.iter().any(|(f, _)| f == o) && *n <= FOOD_HELD)));
     let loaded = w.inv.count(ESSENCE) > 0 && w.free_slots() == 0;
     // the desk (fed) or a full load (solo): in, with the talisman and food
-    if w.has(LINE.talisman) && food_ok && !junk && (!solo || loaded) { return to_altar(w, rt, 0); }
+    if w.has(line().talisman) && food_ok && !junk && fare_ok(w) && (!solo || loaded) { return to_altar(w, rt, 0); }
     // solo, nothing banked: notes from the courier
-    if solo && !junk && w.inv.count(ESSENCE) == 0 && w.bank_lacks(ESSENCE) && w.has(LINE.talisman) && food_ok { return for_notes(w, rt); }
+    if solo && !junk && w.inv.count(ESSENCE) == 0 && w.bank_lacks(ESSENCE) && w.has(line().talisman) && food_ok { return for_notes(w, rt); }
     // no food carried or banked: nothing to buy (Wydin's stocks only raw food); the waiver lets it work without
     if !food_ok && w.bank_seen && bank_food(w).is_none() && !w.has(ESSENCE_NOTE) { *FOOD_TRY.lock().unwrap() = Some(Instant::now()); return vec![]; }
     let (bank, booth) = bank_here(w);
@@ -175,10 +239,11 @@ pub fn bank_ops(w: &World, food_ok: bool, solo: bool) -> Vec<BankOp> {
     let food_id = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.has(*o));
     let mut ops: Vec<BankOp> = vec![];
     for (o, n) in w.inv.slots.iter().flatten() {
-        let keep = *o == ESSENCE || *o == LINE.talisman || (Some(*o) == food_id && *n <= FOOD_HELD);
+        let keep = *o == ESSENCE || *o == line().talisman || (Some(*o) == food_id && *n <= FOOD_HELD) || (nature() && *o == COINS);
         if !keep && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
     }
-    if !w.has(LINE.talisman) { ops.push(BankOp::WithdrawOne(LINE.talisman)); }
+    if !w.has(line().talisman) { ops.push(BankOp::WithdrawOne(line().talisman)); }
+    fare_ops(w, &mut ops);
     if food_id.is_none() {
         if let Some(f) = bank_food(w) { ops.push(BankOp::WithdrawOne(f)); }
     }
@@ -187,31 +252,78 @@ pub fn bank_ops(w: &World, food_ok: bool, solo: bool) -> Vec<BankOp> {
 }
 
 /// A Feeder's planner: its bank (Falador east) → FEEDER_LOAD essence → the crafter-2 desk in the Air Altar → out.
-pub fn feeder_plan(w: &World, rt: &Routes) -> Vec<Action> {
+/// On the nature line: a Ferry or a hauler (nature_feeder_plan).
+pub fn feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if army::in_trade(w) { return vec![]; }
+    if nature() { return nature_feeder_plan(name, w, rt); }
     let ess = w.inv.count(ESSENCE);
     if let Some(here) = site::of_region(w.region()) {
         // (a load is exactly FEEDER_LOAD, offered by count: what's left over goes back at the bank)
-        return if std::ptr::eq(here, LINE) && ess >= FEEDER_LOAD { vec![] } else { vec![site::exit_altar(w)] };
+        return if std::ptr::eq(here, line()) && ess >= FEEDER_LOAD { vec![] } else { vec![site::exit_altar(w)] };
     }
     if let Some(v) = army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
-    let junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != ESSENCE && *o != LINE.talisman).collect();
-    if ess >= FEEDER_LOAD && w.has(LINE.talisman) && junk.is_empty() { return to_altar(w, rt, 4); }
-    if junk.is_empty() && ess == 0 && w.bank_lacks(ESSENCE) && w.has(LINE.talisman) { return for_notes(w, rt); }
+    let junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != ESSENCE && *o != line().talisman).collect();
+    if ess >= FEEDER_LOAD && w.has(line().talisman) && junk.is_empty() { return to_altar(w, rt, 4); }
+    if junk.is_empty() && ess == 0 && w.bank_lacks(ESSENCE) && w.has(line().talisman) { return for_notes(w, rt); }
     let (bank, booth) = bank_here(w);
     if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
-    vec![Action::BankOps { booth, ops: feeder_bank_ops(w), timeout: 45 }]
+    vec![Action::BankOps { booth, ops: feeder_bank_ops(w, false), timeout: 45 }]
 }
 
-pub fn feeder_bank_ops(w: &World) -> Vec<BankOp> {
+/// The nature line (no talisman for every Feeder, BACKLOG 9): a **Ferry** (one of the first MAX_FERRIES Feeders holding a
+/// nature talisman) waits at the exit portal's landing by the ruins, takes a hauler's 25 there, goes in and gives them to
+/// crafter 2, and comes out by the portal onto the same tile. A **hauler** banks at Ardougne south: 25 essence and the boat
+/// fare, the boat to Brimhaven, the jungle path to the landing, its 25 to its Ferry, and back.
+pub fn nature_feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
+    let ess = w.inv.count(ESSENCE);
+    let ferry = ferry_index(name).is_some();
+    if let Some(here) = site::of_region(w.region()) {
+        return if ferry && std::ptr::eq(here, &site::NATURE) && ess >= FEEDER_LOAD { vec![] } else { vec![site::exit_altar(w)] };
+    }
+    if let Some(v) = army::leave_underground(w) { return v; }
+    if w.region() != Region::Surface { return vec![]; }
+    let keep = |o: u16| o == ESSENCE || o == COINS || (ferry && o == NATURE_TALISMAN);
+    let junk = w.inv.slots.iter().flatten().any(|(o, _)| !keep(*o));
+    let landing = site::NATURE.outside;
+    if ferry && w.has(NATURE_TALISMAN) {
+        // a gift or a short load (a failed trade) on the island: dropped, the bank is 3.5 min away
+        if (junk || (1..FEEDER_LOAD).contains(&ess)) && on_karamja(w) { return vec![Action::Drop { keep: vec![COINS, NATURE_TALISMAN] }]; }
+        if !junk && ess >= FEEDER_LOAD { return to_altar(w, rt, 4); }
+        if !junk && ess == 0 && fare_ok(w) { return if w.dist(landing.0, landing.1) > 0 { let mut v = go(w, rt, landing, 0, "the ferry landing"); v.push(Action::WalkTo(landing.0, landing.1)); v } else { vec![] }; }
+    } else if !ferry && !junk && ess >= FEEDER_LOAD && fare_ok(w) {
+        return if w.dist(landing.0, landing.1) > 3 { go(w, rt, landing, 2, "the ferry landing") } else { vec![] };
+    }
+    if !ferry && !junk && ess == 0 && w.bank_lacks(ESSENCE) { return for_notes(w, rt); }
+    // no fare anywhere: wait at the bank (crafter 2's coins come by hand-over, handover.rs)
+    if w.bank_seen && w.inv.count(COINS) + w.bank.count(COINS) < FARE && w.dist(line().bank.0, line().bank.1) <= 3 && !junk && (ferry || ess >= FEEDER_LOAD) {
+        return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }];
+    }
+    let (bank, booth) = bank_here(w);
+    if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
+    vec![Action::BankOps { booth, ops: feeder_bank_ops(w, ferry), timeout: 45 }]
+}
+
+pub fn feeder_bank_ops(w: &World, ferry: bool) -> Vec<BankOp> {
+    if nature() {
+        let mut ops: Vec<BankOp> = vec![];
+        for (o, _) in w.inv.slots.iter().flatten() {
+            let keep = *o == ESSENCE || *o == COINS || (ferry && *o == NATURE_TALISMAN);
+            if !keep && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
+        }
+        if (1..FEEDER_LOAD).contains(&w.inv.count(ESSENCE)) || (ferry && w.has(ESSENCE)) { ops.push(BankOp::DepositAll(ESSENCE)); }
+        if ferry && !w.has(NATURE_TALISMAN) { ops.push(BankOp::WithdrawOne(NATURE_TALISMAN)); }
+        fare_ops(w, &mut ops);
+        if !ferry && w.inv.count(ESSENCE) < FEEDER_LOAD { ops.push(BankOp::WithdrawN { obj: ESSENCE, n: FEEDER_LOAD }); }
+        return ops;
+    }
     let mut ops: Vec<BankOp> = vec![];
     for (o, _) in w.inv.slots.iter().flatten() {
-        if *o != ESSENCE && *o != LINE.talisman && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
+        if *o != ESSENCE && *o != line().talisman && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
     }
     // a leftover under a load (the 2 a 27-essence trip keeps) goes back, then a full load comes out
     if (1..FEEDER_LOAD).contains(&w.inv.count(ESSENCE)) { ops.push(BankOp::DepositAll(ESSENCE)); }
-    if !w.has(LINE.talisman) { ops.push(BankOp::WithdrawOne(LINE.talisman)); }
+    if !w.has(line().talisman) { ops.push(BankOp::WithdrawOne(line().talisman)); }
     ops.push(BankOp::WithdrawN { obj: ESSENCE, n: FEEDER_LOAD });
     ops
 }
@@ -229,7 +341,7 @@ impl Stats {
         if self.start_epoch == 0 { self.start_xp = xp; self.start_epoch = now; self.xp = xp; }
         let mut n = 0;
         if xp > self.xp {
-            let per = match site::of_region(region) { Some(s) if std::ptr::eq(s, &site::BODY) => BODY_XP10, _ => AIR_XP10 };
+            let per = match site::of_region(region) { Some(s) if std::ptr::eq(s, &site::BODY) => BODY_XP10, Some(s) if std::ptr::eq(s, &site::NATURE) => NATURE_XP10, _ => AIR_XP10 };
             n = ((xp - self.xp) * 10 + per / 2) / per;
             self.ess += n as u64;
         }
@@ -259,7 +371,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     let xp = w.xp(STAT_RUNECRAFT);
     let level = w.base_level(STAT_RUNECRAFT);
     let now = army::epoch();
-    let line = if xp > 0 {
+    // the line: nature from 44 once we hold or bank a nature talisman; back to air if it's gone (a death)
+    let holds = holds_nature(w);
+    if !nature() && level >= NATURE_LEVEL && holds && set_nature(true) { sh.lock().unwrap().event(format!("CRAFTER2 {name}: Runecraft {level} with a nature talisman: the line moves to nature (Karamja, bank Ardougne south)")); }
+    if nature() && w.bank_seen && !holds && set_nature(false) { sh.lock().unwrap().event(format!("CRAFTER2 {name}: no nature talisman held or banked: the line goes back to air")); }
+    // a hand-over waiting for us (handover.rs starts on the surface): out of the altar
+    if crate::handover::pending(name) && site::in_altar(w) && !army::in_trade(w) && !exec.busy() { exec.set(vec![site::exit_altar(w)]); return; }
+    let report = if xp > 0 {
         let mut g = STATS.lock().unwrap();
         let st = g.get_or_insert_with(|| {
             let s: Stats = std::fs::read_to_string(STATS_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -283,28 +401,28 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         let t = target_for(mined, used, share, FEEDERS_MAX.load(Ordering::Relaxed));
         // (an empty flow window right after a restart is no reason to drop the line: keep the last target)
         if mined > 0.0 && t != feeder_target() { FEEDER_TARGET.store(t, Ordering::Relaxed); s.event(format!("CRAFTER2 feeders target → {t} (mined {mined:.0}/h, Runelord {used:.0}/h, share {share:.2})")); }
-        if let Some((t0, x0, ess, rate, total, ess_h)) = line {
+        if let Some((t0, x0, ess, rate, total, ess_h)) = report {
             let stock = if w.bank_seen { w.bank.count(ESSENCE).to_string() } else { "?".into() };
             let feeders = s.roster.iter().filter(|m| m.job == Job::Feeder && !m.retired).count();
             let notes = couriers_notes(&s);
-            s.event(format!("CRAFTER2 {name}: Runecraft {level} ({xp} xp, +{} in {}m), {rate:.0} xp/h ({total:.0} over the run), essence used {ess} ({ess_h:.0}/h), \
+            s.event(format!("CRAFTER2 {name}: line {}, ferries {:?}, Runecraft {level} ({xp} xp, +{} in {}m), {rate:.0} xp/h ({total:.0} over the run), essence used {ess} ({ess_h:.0}/h), \
                 feeders {online}/{feeders} (target {}), split: mined {mined:.0}/h, Runelord {used:.0}/h, crafter 2 {ess_h:.0}/h (share {share:.2}), couriers {} notes, \
                 bank essence {stock}, {:.1} h to 20, {:.1} h to 44",
-                xp - x0, now.saturating_sub(t0) / 60, feeder_target(), notes, hours_to(xp, 20, rate), hours_to(xp, 44, rate)));
+                line().name, ferries(), xp - x0, now.saturating_sub(t0) / 60, feeder_target(), notes, hours_to(xp, 20, rate), hours_to(xp, 44, rate)));
         }
     }
-    if let Some(here) = site::of_region(w.region()).filter(|h| std::ptr::eq(*h, LINE)) {
+    if let Some(here) = site::of_region(w.region()).filter(|h| std::ptr::eq(*h, line())) {
         // craft the moment a load lands (the planner waits 3 s after a trade window), once the desk has booked the trade:
         // it judges success by our essence count, and crafting first read every trade as failed ("closed without the
         // load", desk resets, 2026-11-26)
-        let booked = crate::desk::current(sh, &DESK).is_none();
+        let booked = crate::desk::current(sh, desk()).is_none();
         if !army::in_trade(w) && w.inv.count(ESSENCE) > 0 && !exec.busy() && !w.in_danger() && booked {
             exec.set(vec![Action::OpLoc { op: 1, id: here.altar.0, x: here.altar.1, z: here.altar.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
             return;
         }
         if exec.busy() && !army::in_trade(w) { return; }
         // exactly FEEDER_LOAD a trade (offered by count): our talisman, runes and food leave room for that many, never 27
-        crate::desk::owner_tick(name, &[&DESK], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, FEEDER_LOAD)]));
+        crate::desk::owner_tick(name, &[desk()], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, FEEDER_LOAD)]));
         return;
     }
     if FEEDERS_ONLINE.load(Ordering::Relaxed) == 0 { notes_desk_tick(name, w, out, exec, sh, tc); }
@@ -312,9 +430,34 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
 
 /// A Feeder's role loop: give its load at the crafter-2 desk; hold the miners' desk at Edgeville while its bank is empty.
 pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, dc: &mut DeskCtl) {
-    if site::of_region(w.region()).is_some_and(|h| std::ptr::eq(h, LINE)) {
+    if w.has(NATURE_TALISMAN) || w.bank_seen { note_holder(name, holds_nature(w)); }
+    if crate::handover::pending(name) && site::in_altar(w) && !army::in_trade(w) && !exec.busy() { exec.set(vec![site::exit_altar(w)]); return; }
+    if nature() {
+        let ess = w.inv.count(ESSENCE);
+        let landing = site::NATURE.outside;
+        let at_landing = w.region() == Region::Surface && w.dist(landing.0, landing.1) <= 4;
+        if let Some(i) = ferry_index(name) {
+            if w.region() == Region::NatureAltar {
+                let owner = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
+                if let Some(owner) = owner { if ess >= FEEDER_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, &DESK_NATURE, &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); } }
+                return;
+            }
+            let spec = &FERRY_DESKS[i];
+            if at_landing && (ess == 0 || army::in_trade(w) || crate::desk::current(sh, spec).is_some()) && (!exec.busy() || army::in_trade(w)) {
+                crate::desk::owner_tick(name, &[spec], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, FEEDER_LOAD)]));
+            }
+            return;
+        }
+        if at_landing && (ess >= FEEDER_LOAD || army::in_trade(w)) && (!exec.busy() || army::in_trade(w)) {
+            if let Some((i, f)) = ferry_for(name) { crate::desk::partner_tick(name, &f, &FERRY_DESKS[i], &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); }
+            return;
+        }
+        notes_desk_tick(name, w, out, exec, sh, tc);
+        return;
+    }
+    if site::of_region(w.region()).is_some_and(|h| std::ptr::eq(h, line())) {
         let owner = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
-        if let Some(owner) = owner { if w.inv.count(ESSENCE) >= FEEDER_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, &DESK, &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); } }
+        if let Some(owner) = owner { if w.inv.count(ESSENCE) >= FEEDER_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, desk(), &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); } }
         return;
     }
     notes_desk_tick(name, w, out, exec, sh, tc);
@@ -455,32 +598,32 @@ mod tests {
         let mut w = world(0);
         w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500))];
         w.inv.slots[0] = Some((AIR_TALISMAN, 1)); w.inv.slots[1] = Some((BRONZE_PICKAXE, 1)); w.inv.slots[2] = Some((COINS, 25));
-        let v = feeder_plan(&w, &rt);
+        let v = feeder_plan("Fee", &w, &rt);
         assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if *ops == vec![BankOp::DepositAll(BRONZE_PICKAXE), BankOp::DepositAll(COINS), BankOp::WithdrawN { obj: ESSENCE, n: FEEDER_LOAD }]), "{v:?}");
         let mut w = world(0);
         w.inv.slots[0] = Some((AIR_TALISMAN, 1)); fill(&mut w, ESSENCE, FEEDER_LOAD as usize);
-        assert!(to_altar_plan(&feeder_plan(&w, &rt)));
+        assert!(to_altar_plan(&feeder_plan("Fee", &w, &rt)));
         w.me.pos = Some((2841, 4831, 0));
-        assert!(feeder_plan(&w, &rt).is_empty(), "loaded in the altar: the desk");
+        assert!(feeder_plan("Fee", &w, &rt).is_empty(), "loaded in the altar: the desk");
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((AIR_TALISMAN, 1));
-        assert!(matches!(feeder_plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
+        assert!(matches!(feeder_plan("Fee", &w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
         // 27 in the altar: it stays and trades 25 by count; the 2 left over send it out, and back into the bank
         fill(&mut w, ESSENCE, 27);
-        assert!(feeder_plan(&w, &rt).is_empty());
+        assert!(feeder_plan("Fee", &w, &rt).is_empty());
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((AIR_TALISMAN, 1)); fill(&mut w, ESSENCE, 2);
-        assert!(matches!(feeder_plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
+        assert!(matches!(feeder_plan("Fee", &w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
         w.me.pos = Some((3013, 3356, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500))];
-        assert!(matches!(feeder_plan(&w, &rt).first(), Some(Action::BankOps { ops, .. }) if ops.contains(&BankOp::DepositAll(ESSENCE))));
+        assert!(matches!(feeder_plan("Fee", &w, &rt).first(), Some(Action::BankOps { ops, .. }) if ops.contains(&BankOp::DepositAll(ESSENCE))));
         // empty bank → the ferries' bank; the notes banked there
         let mut w = world(0);
         w.me.pos = Some((3253, 3420, 0));
         w.bank_seen = true; w.inv.slots[0] = Some((AIR_TALISMAN, 1));
-        assert!(feeder_plan(&w, &rt).iter().any(|a| matches!(a, Action::WalkNear(x, z, _) if (*x, *z) == site::site().bank)));
+        assert!(feeder_plan("Fee", &w, &rt).iter().any(|a| matches!(a, Action::WalkNear(x, z, _) if (*x, *z) == site::site().bank)));
         let b = site::site().bank;
         w.me.pos = Some((b.0, b.1, 0));
-        assert!(feeder_plan(&w, &rt).is_empty());
+        assert!(feeder_plan("Fee", &w, &rt).is_empty());
         w.inv.slots[1] = Some((ESSENCE_NOTE, CHUNK));
-        assert!(matches!(feeder_plan(&w, &rt).first(), Some(Action::BankOps { booth, ops, .. }) if *booth == site::site().booth && ops.contains(&BankOp::DepositAll(ESSENCE_NOTE))));
+        assert!(matches!(feeder_plan("Fee", &w, &rt).first(), Some(Action::BankOps { booth, ops, .. }) if *booth == site::site().booth && ops.contains(&BankOp::DepositAll(ESSENCE_NOTE))));
     }
 
     /// one trade, then the desk goes: notes in the pack with no window open release it at once, even right after a window
@@ -496,6 +639,67 @@ mod tests {
         assert!(release_desk(&w, false, false), "off the bank");
     }
 
+    /// the nature line: crafter 2 keeps its fare coins in the temple, banks runes at 2,000, and leaves the mainland only
+    /// with a round trip's fare; a Ferry stands at the landing, goes in with 25, and comes out empty; a hauler brings 25
+    /// to the landing and waits at the bank without a fare
+    #[test]
+    fn the_nature_line() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = Routes::new();
+        set_nature(true);
+        assert!(std::ptr::eq(line(), &site::NATURE) && std::ptr::eq(desk(), &DESK_NATURE));
+        FEEDERS_ONLINE.store(3, Ordering::Relaxed);
+        // crafter 2 in the temple
+        let mut w = world(0);
+        w.me.pos = Some((2400, 4835, 0));
+        w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((COINS, 240)); w.inv.slots[2] = Some((NATURE_RUNE, 50));
+        assert!(matches!(plan(&w, &rt).as_slice(), [Action::WalkTo(2400, 4839)]), "coins are no junk: {:?}", plan(&w, &rt));
+        w.inv.slots[2] = Some((NATURE_RUNE, RUNE_BANK_AT_NATURE));
+        assert!(matches!(plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::NATURE.portal.0), "runes to the bank at 2,000");
+        // on the mainland under a round trip's fare: the bank tops it up
+        let mut w = world(0);
+        w.me.pos = Some((2655, 3283, 0)); w.bank_seen = true; w.bank.slots = vec![Some((COINS, 10_000)), Some((ESSENCE, 500))];
+        w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((SHRIMPS, 1)); w.inv.slots[2] = Some((COINS, 25));
+        let v = plan(&w, &rt);
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.contains(&BankOp::WithdrawN { obj: COINS, n: FARE_KEEP - 25 }) && !ops.contains(&BankOp::DepositAll(COINS))), "{v:?}");
+        w.inv.slots[2] = Some((COINS, 300));
+        assert!(to_altar_plan(&plan(&w, &rt)));
+        // a Ferry
+        note_holder("Fer", true);
+        assert_eq!(ferry_index("Fer"), Some(0));
+        assert_eq!(ferry_for("Hal"), Some((0, "Fer".into())));
+        let landing = site::NATURE.outside;
+        let mut w = world(0);
+        w.me.pos = Some((landing.0, landing.1, 0)); w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((COINS, 100));
+        assert!(feeder_plan("Fer", &w, &rt).is_empty(), "at the landing: the desk");
+        fill(&mut w, ESSENCE, 25);
+        assert!(to_altar_plan(&feeder_plan("Fer", &w, &rt)));
+        w.me.pos = Some((2400, 4836, 0));
+        assert!(feeder_plan("Fer", &w, &rt).is_empty(), "in the temple with 25: crafter 2's desk");
+        w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((NATURE_TALISMAN, 1));
+        assert!(matches!(feeder_plan("Fer", &w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::NATURE.portal.0));
+        // a gift on the island: dropped
+        w.me.pos = Some((landing.0, landing.1, 0)); w.inv.slots[1] = Some((1891, 1));
+        assert!(matches!(feeder_plan("Fer", &w, &rt).as_slice(), [Action::Drop { .. }]));
+        // a hauler: the fare and 25 out of the bank, then to the landing; without a fare it waits at the bank
+        let mut w = world(0);
+        w.me.pos = Some((2655, 3283, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((COINS, 900))];
+        w.inv.slots[0] = Some((AIR_TALISMAN, 1));
+        let v = feeder_plan("Hal", &w, &rt);
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if *ops == vec![BankOp::DepositAll(AIR_TALISMAN), BankOp::WithdrawN { obj: COINS, n: FARE_KEEP }, BankOp::WithdrawN { obj: ESSENCE, n: FEEDER_LOAD }]), "{v:?}");
+        w.inv.slots[0] = Some((COINS, 300)); fill(&mut w, ESSENCE, 25);
+        let v = feeder_plan("Hal", &w, &rt);
+        assert!(!v.is_empty() && !matches!(v.first(), Some(Action::BankOps { .. })), "to the landing: {v:?}");
+        w.me.pos = Some((landing.0 + 1, landing.1, 0));
+        assert!(feeder_plan("Hal", &w, &rt).is_empty(), "at the landing: its Ferry's desk");
+        w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 25)); w.bank.slots = vec![Some((ESSENCE, 500))];
+        assert!(matches!(feeder_plan("Hal", &w, &rt).as_slice(), [Action::Wait { .. }]), "no fare: wait at the bank");
+        note_holder("Fer", false);
+        assert_eq!(ferry_for("Hal"), None);
+        set_nature(false);
+        FEEDERS_ONLINE.store(0, Ordering::Relaxed);
+    }
+
     #[test]
     fn stats_count_essence_by_altar() {
         let mut s = Stats::default();
@@ -503,8 +707,10 @@ mod tests {
         assert_eq!(s.observe(1125, Region::AirAltar, 110), 25, "25 air: 125 xp");
         assert_eq!(s.observe(1320, Region::BodyAltar, 120), 26, "26 body: 195 xp");
         assert_eq!(s.ess, 51);
+        assert_eq!(s.observe(1545, Region::NatureAltar, 130), 25, "25 nature: 225 xp");
+        s.ess = 51;
         let (total, _, _) = s.rates(100 + 3600);
-        assert!((total - 320.0).abs() < 1.0, "{total}");
+        assert!((total - 545.0).abs() < 1.0, "{total}");
         assert!(hours_to(0, 20, 4470.0) > 0.99 && hours_to(0, 20, 4470.0) < 1.01);
     }
 }

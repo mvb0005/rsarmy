@@ -414,6 +414,8 @@ impl World {
                 else if (2820..2870).contains(&x) && (4810..4850).contains(&z) { Region::AirAltar }
                 // body temple: arrival (2523,4838), altar (2524,4831), exit portal (2523,4825); level 0, so without this it reads as Surface
                 else if (2500..2550).contains(&x) && (4810..4860).contains(&z) { Region::BodyAltar }
+                // nature temple: arrival (2400,4835), altar (2399,4840) 3x3, exit portal (2400,4834) (runecraft.dbrow)
+                else if (2370..2430).contains(&x) && (4810..4870).contains(&z) { Region::NatureAltar }
                 else if (3080..3140).contains(&x) && (9540..9600).contains(&z) { Region::Basement }
                 else if l == 1 && (3195..3225).contains(&x) && (3200..3230).contains(&z) { Region::CastleUpstairs }
                 else if (3050..3160).contains(&x) && (3050..3125).contains(&z) { Region::TutorialIsland }
@@ -452,7 +454,7 @@ impl World {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, /** random events */ Maze, MimeStage,
+pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, NatureAltar, /** random events */ Maze, MimeStage,
     /** off the map we work on: upstairs (not the Duke's floor) or an unknown cellar; recovery.rs gets us down */ Elsewhere }
 
 /// the level an amount of xp gives (the standard table: level L needs ⌊Σ_{l<L} ⌊l + 300·2^(l/7)⌋ / 4⌋ xp)
