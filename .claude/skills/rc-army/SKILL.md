@@ -53,18 +53,24 @@ drift).
 cycle needs Runelord read after his givers (tick-perfect skill). Deploys keep the order, since no one relogs; a full
 relog (recreate) rebuilds it, because the crafter waits for the others. A giver that relogs alone lands after him.
 
-## Crafter 2 (2026-11-26; `swarm/src/crafter2.rs`, docs/toolkit/12-second-crafter.md)
-- Control `"crafter2": "<name>"` makes an RC account `Job::Crafter2` (Quartz). On disk it is a Miner, and the key re-applies it
-  each start. It never trades Runelord and takes no ferry. It runs on its own bank: air at Falador east until 20, then body.
-- Essence: with its bank empty, it holds the miners' desk at Edgeville for **one** trade (courier > 20k notes, no ferry on the
-  desk). Ike deals `crafter2::CHUNK` = 8,100 by offer-X, and the desk is released the moment the notes land. Before f53bc9c
-  it waited out 3 s, and Ike re-queued and dealt 8,100 six times in a row (48.6k, harmless surplus).
-- At 20 without a body talisman it is the first spare-talisman taker (`spare_talisman_taker(s, ferries_short)`; miners
-  only when ferries are short).
-- Food: one banana from Wydin's (`[wydinstore]` stock5 = shop slot 4; buy it with a free slot). A failed buy waives food for 30 min.
-- Watch: `SWARM=swarm-rc scripts/swarm.sh logs 5000 | grep -a CRAFTER2`, which prints level, xp/h, essence used, tier,
-  bank stock and hours to 20/44 every 5 min (state survives reloads in `.tui/crafter2.json`).
-- Webwalk takes the air ruins as a shortcut on Falador → Port Sarim (in and straight out by the portal). That is harmless.
+## Crafter 2 and its Feeders (2026-11-26; `swarm/src/crafter2.rs`, docs/toolkit/12-second-crafter.md)
+- Control `"crafter2": "<name>"` (Quartz) makes the crafter. Feeders (`Job::Feeder`) are **new accounts**: raise `runners`,
+  and each fresh Runner that finishes Rune Mysteries with an air talisman becomes a Feeder while `feeders < feeders_target`.
+  On disk both are Miners (a Feeder with site "feeder"); the key and `crafter2::restore` re-apply them.
+- The line runs on **air** (Falador east bank, the Air Altar) up to 44. Crafter 2 owns `swarm::desk` "crafter2" on the
+  altar's approach tile (order-agnostic: login order doesn't matter). Feeders bring 25 a trip: crafter 2 keeps its
+  talisman, a banana and its runes, and banks the runes every 5,000.
+- **Split**: `feeders_target` = `crafter2_share` (0.5) × (mined − Runelord's use)/h ÷ 680, capped at `crafter2_feeders_max`
+  (15). Status `split` (and the CRAFTER2 line every 5 min) shows mined_h, runelord_ess_h, crafter2_ess_h, feeders and
+  courier_notes. A Feeder with an empty bank takes one 8,100-note chunk from Ike at the Edgeville miners' desk. It is
+  released the moment the notes land. Nobody draws below 1.7M courier notes.
+- Pitfalls hit live:
+  - The courier re-queued within 3 s and dealt 8,100 six times (fixed f53bc9c).
+  - Crafting the load before the desk booked the trade read every trade as "closed without the load" (fixed: craft once
+    `desk::current` is None).
+  - Wydin's banana is shop slot 4.
+  - **Every hot reload costs Runelord a hole.** Five deploys in 40 min read as xph10 125k / xph60 139k. 12 quiet minutes
+    later it was 150.7k at cycle 8.18, with 35 ferries and the courier stock intact. Batch RC deploys.
 
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
