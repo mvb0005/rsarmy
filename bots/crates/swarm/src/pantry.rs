@@ -200,10 +200,9 @@ pub fn fishing(name: &str) -> bool { FISHING.lock().unwrap().contains(name) }
 /// A pantry Cook's activity, pure, with hysteresis: it starts fishing when the pantry's raw stock is under one stack (CHEF_MIN)
 /// and it has nothing raw of its own to cook (no raw fish or raw notes held, none in its bank); it goes back to cooking once the
 /// stock reaches two stacks (it may then cook its own banked catch first). In between it keeps what it does.
-/// Only a Cook with a fishing tool (held or banked) fishes: a toolless one went to buy a pot through retool, which pickpocketed for
-/// the price at Yanille, and six Cooks stood there hurt with no safe road back (live 2026-11-25).
-pub fn fish_switch(was: bool, stock: u32, raw_work: bool, tool: bool) -> bool {
-    if !tool { return false; }
+/// A toolless Cook wants to fish too: retool buys it a pot, the coins from the Treasurer, never by pickpocketing (six Cooks pickpocketed
+/// at Yanille for the price and stood there hurt, live 2026-11-25; see `no_pickpocket`).
+pub fn fish_switch(was: bool, stock: u32, raw_work: bool) -> bool {
     if was { stock < 2 * CHEF_MIN } else { stock < CHEF_MIN && !raw_work }
 }
 /// Every think of a pantry Cook (not the owner): switch its activity; Some(log line) on a switch
@@ -213,8 +212,7 @@ pub fn note_mode(name: &str, site: &Site, w: &World) -> Option<String> {
     let raw_work = site.raw_ids().iter().any(|o| w.has(*o) || w.has(note(*o)) || banked(w, *o) > 0) || site.cooked.iter().any(|o| w.has(*o)) || !w.bank_seen;
     let mut f = FISHING.lock().unwrap();
     let was = f.contains(name);
-    let tool = [crate::fleet::LOBSTER_POT, crate::fleet::HARPOON].iter().any(|o| w.has(*o) || banked(w, *o) > 0);
-    let now = fish_switch(was, stock, raw_work, tool);
+    let now = fish_switch(was, stock, raw_work);
     if now == was { return None; }
     if now { f.insert(name.to_string()); Some(format!("{name}: COOK→fish: pantry stock {stock} (under a stack, {CHEF_MIN})")) }
     else { f.remove(name); Some(format!("{name}: fish→COOK: pantry stock {stock}")) }
@@ -493,15 +491,13 @@ mod tests {
     /// a Cook fishes while the pantry is under a stack (with nothing raw of its own) and cooks again only at two stacks
     #[test]
     fn cooks_fish_with_hysteresis() {
-        assert!(fish_switch(false, 0, false, true), "empty pantry, nothing to cook: fish");
-        assert!(!fish_switch(false, 0, false, false), "no pot or harpoon: no fishing (no retool trip)");
-        assert!(!fish_switch(true, 0, false, false), "lost its tool: back to cooking");
-        assert!(!fish_switch(false, 0, true, true), "its own raw fish first");
-        assert!(!fish_switch(false, CHEF_MIN, false, true), "a stack to serve: cook");
-        assert!(fish_switch(true, CHEF_MIN, false, true), "fishing, one stack: keeps fishing (no flapping)");
-        assert!(fish_switch(true, 2 * CHEF_MIN - 1, true, true), "its own catch doesn't end the fishing");
-        assert!(!fish_switch(true, 2 * CHEF_MIN, false, true), "two stacks: back to cooking");
-        assert!(!fish_switch(false, 150, false, true), "cooking between the thresholds: keeps cooking");
+        assert!(fish_switch(false, 0, false), "empty pantry, nothing to cook: fish");
+        assert!(!fish_switch(false, 0, true), "its own raw fish first");
+        assert!(!fish_switch(false, CHEF_MIN, false), "a stack to serve: cook");
+        assert!(fish_switch(true, CHEF_MIN, false), "fishing, one stack: keeps fishing (no flapping)");
+        assert!(fish_switch(true, 2 * CHEF_MIN - 1, true), "its own catch doesn't end the fishing");
+        assert!(!fish_switch(true, 2 * CHEF_MIN, false), "two stacks: back to cooking");
+        assert!(!fish_switch(false, 150, false), "cooking between the thresholds: keeps cooking");
     }
 
     /// the owner holds notes: a bank visit only when it has loose fish or banked fish, else it serves

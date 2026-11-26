@@ -929,7 +929,9 @@ mod tests {
         w.npcs.list[0].ntype = 438;
         assert!(flees(&ev.interrupt("Finn Fletch", &mut w, false, true, &none, &[])));
         assert!(!flees(&ev.interrupt("Finn Fletch", &mut w, false, true, &none, &[])), "right after: no");
+        // (the stamps are set together, right before the call: "hurt within 2 s" must not depend on how long the test thread was descheduled)
         ev.fled = Some(Instant::now() - Duration::from_secs(4));
+        w.hurt_at = Some(Instant::now());
         assert!(flees(&ev.interrupt("Finn Fletch", &mut w, false, true, &none, &[])), "hit again 4 s on: flee again");
     }
 

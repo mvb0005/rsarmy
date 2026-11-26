@@ -1116,6 +1116,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // the mainland, earn them first by pickpocketing at Lumbridge (~25 picks)
             if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 // (earn_fare None = no mark we can reach: hold, never fall through to the gather trip over the mountain)
+                if crate::pantry::fishing(&m.name) { if let Some(v) = want_coins(m, w, rt, sh, 2 * BOAT_FARE + 10) { return v; } return vec![]; } // a Cook waits for the treasury
                 sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
                 return earn_fare(w, rt).unwrap_or_default();
             }
@@ -1274,7 +1275,10 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     // a Rimmington Fisher whose level allows a tier tool (the guild's lobster pot / harpoon) goes to buy it, a few at a time: best_site
     // deals the tier only to a bot holding the tool (Gerrant stocks 2 of each and restocks one per 400 ticks)
     let fish_up = if m.job == Job::Fisher { fish_upgrade(m, w, sh) } else { None };
-    let up = upgrade.is_some() || fish_up.is_some();
+    // a pantry Cook fishing (the Fisher clone of plan()) buys the guild's pot like an upgrade: the coins from the treasury, the price
+    // plus the boat fares, Gerrant's or Harry's, and never a pickpocket (live 2026-11-25: six toolless Cooks stuck hurt at Yanille)
+    let cook = m.job == Job::Fisher && crate::pantry::fishing(&m.name);
+    let up = upgrade.is_some() || fish_up.is_some() || cook;
     let (tool, npc, slot, price, at, place) = match (&upgrade, m.job) {
         (Some(b), _) => (b.obj, b.npc, b.slot, b.price, [b.at.0, b.at.1], "bob"),
         (_, Job::Fisher) if fish_up.is_some() => { let (t, sl, pr) = fish_up.unwrap(); (t, NPC_GERRANT, sl, pr, s.gerrant, "gerrant") }
@@ -1285,7 +1289,7 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     };
     // Gerrant sold out of the tier tool (2 in stock, one back per 400 ticks): Harry's in Catherby stocks the same two (a slot earlier),
     // on the way west to the guild
-    let (npc, slot, at, place) = if fish_up.is_some() && npc == NPC_GERRANT && tool_out(npc, tool) && !tool_out(NPC_HARRY, tool) { (NPC_HARRY, slot.saturating_sub(1), [2834, 3445], "harry") } else { (npc, slot, at, place) };
+    let (npc, slot, at, place) = if (fish_up.is_some() || cook) && npc == NPC_GERRANT && tool_out(npc, tool) && !tool_out(NPC_HARRY, tool) { (NPC_HARRY, slot.saturating_sub(1), [2834, 3445], "harry") } else { (npc, slot, at, place) };
     if w.inv.count(tool) > 0 || w.worn.count(tool) > 0 { return None; }
     if tool == AXE && AXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
     if tool == BRONZE_PICKAXE && PICKAXES.iter().any(|p| w.inv.count(*p) > 0 || w.worn.count(*p) > 0) { return None; } // any tier will do
@@ -1298,6 +1302,7 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     if w.free_slots() == 0 && !junk.is_empty() {
         return match nearest_bank(rt, w)? { Ok(booth) => Some(vec![Action::BankOps { booth, ops: junk, timeout: 60 }]), Err(trip) => Some(trip) };
     }
+    let price = cook_pot_price(price, cook);
     if w.inv.count(COINS) < price {
         // known (one bank per account, any booth): it can't make up the price
         let bank_short = w.bank_seen && w.inv.count(COINS) + w.bank.count(COINS) < price;
@@ -1318,7 +1323,7 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
             return if v.is_empty() { withdraw(crate::ids::LOC_BANK_BOOTH_DRAYNOR) } else { Some(v) };
         }
         // nothing there either: pickpocket it at Lumbridge (3 coins a pick). None = work on; the treasury is asked again
-        return if up { None } else { earn_fare(w, rt) }; // an upgrade is no reason to pickpocket: work on, ask again
+        return if up { None } else { earn_fare(w, rt) }; // (a Cook is `up`: it waits for the treasury) an upgrade is no reason to pickpocket: work on, ask again
     }
     // the price in hand (paid, withdrawn or picked): off the treasury's book
     sh.lock().unwrap().fleet.coin_need.remove(&m.name);
@@ -1334,6 +1339,9 @@ fn retool(m: &Member, rt: &Routes, w: &World, sh: &Arc<Mutex<Shared>>, here: &Si
     if !v.is_empty() { return Some(v); }
     Some(vec![Action::Shop { npc, sell: vec![], buy: Some((tool, slot)), until: Cond::Has(tool), timeout: 60 }])
 }
+
+/// What a Cook carries to buy its pot: the price plus the two boat fares the trip east and back takes (a Fisher's fish_upgrade does the same)
+fn cook_pot_price(price: u32, cook: bool) -> u32 { if cook { price + 2 * BOAT_FARE + 10 } else { price } }
 
 /// Fishers on their way to buy a tier tool: (name, tool, since). At most FISH_UPGRADERS at once, each for 20 min
 static FISH_UP: Mutex<Vec<(String, u16, Instant)>> = Mutex::new(Vec::new());
@@ -4138,6 +4146,13 @@ mod fish_tier_tests {
         let mut want = vec![317, 321, 560, KNIFE, AXE, HARPOON, NET, COINS, 315, crate::events::OBJ_TRIFFID_FRUIT]; want.sort(); want.dedup();
         assert_eq!(pantry_junk(&w, g, g.tool), want);
         assert!(pantry_junk(&w, g, Some(HARPOON)).contains(&LOBSTER_POT), "a harpoon Fisher banks the pot");
+    }
+
+    /// a toolless guild Cook buys its pot with the price plus the two boat fares, from the treasury (never pickpocketed); a Fisher's price is unchanged
+    #[test]
+    fn cook_pot_price_carries_fares() {
+        assert_eq!(cook_pot_price(20, false), 20);
+        assert_eq!(cook_pot_price(20, true), 20 + 2 * BOAT_FARE + 10);
     }
 
     #[test]
