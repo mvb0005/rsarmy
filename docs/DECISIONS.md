@@ -974,3 +974,23 @@ Attack 40-60 (4-tick against 5-tick attacks), and the sword is cheaper and resto
 items on any unskulled death, so 3 pieces survive the Wilderness pen.
 **Surprise:** the brief's shop "prices" were the .inv restock rates (ticks). The guild's npcs are upstairs, so gen-gear
 dropped their shops: it skips spawns off the ground floor. The Buyer is held to ground-floor, ungated shops (`Shop::open`).
+
+## 2026-11-25: Steels loot every pen, bury below Prayer 43, and hand loads to loot runners (farm.rs, courier.rs `loot`)
+**Decision:** the farm pickup (`farm::is_loot`) takes coins, runes, arrows, herbs, gems, limpwurt, key halves, adamant/rune
+drops, talismans and bones in every pen; iron/steel junk and beer stay down. Below Prayer 43 (`PROTECT_PRAYER`) a Steel takes
+its own kill's bones before the next target and buries every bone at once; at 43+ bones are loot. Hides are kept only in the
+cows pen. One guild Fisher per Edgeville-side pen becomes a `Job::Carrier` loot runner (site tag `loot_giants` /
+`loot_hobgoblins`): it stands empty at a meet spot (giants 3097,9872 by the trapdoor; hobgoblins 3088,3722), answers
+`wts loot <slots>`, takes the load in one ToOwner trade and banks it at Edgeville. A Steel asks with ≤ 6 free slots and a load of
+≥ 4 slots; coins stay with it (they fund its rune gear). A runner closed or missing: the old bank rule, now from the dungeon too.
+**Why:** Ivo Steel (Prayer 43) took nothing at the giants: the pickup wanted only `pen.loot`, and the giants have `loot: 0`.
+A full-pack giants Steel never banked either (the loot trip was surface-only), and 15 of 20 Steels carried 13 dead hides.
+**Surprise:** the north-door meet tile (3110,9907, risk 161) took a 16-hp runner to 7 hp on its first walk; the trapdoor tile is
+risk 6 and still saves the Steel ~20 of 113 ticks one way plus the bank visit. The hobgoblin meet saves ~115 of 133. Every
+swarm reload sent about half the Steels on 400-tick walks to the wrong pen (a partial first deal, then Travel runs to its end):
+the deal now waits for every online Steel's levels, and a camp trip to a pen no longer dealt is dropped (15 dropped on the first
+deploy). Runners also had to hear trade requests on their desk (courier::heard_request), or every turn timed out, and a load may
+hold only tradeable kinds (Mae Steel's witches' diary is `tradeable=no`). **Live (35 min, 2 runners):** 10 loads traded in
+6-21 ticks each, 0 failed after the tradeable fix; Ivo Steel's load held 7 big bones; 0 pen-to-bank loot trips; below-43
+Prayer xp ~8.8k/h fleet-wide vs ~7.7k/h before. Kills/h per Steel could not be compared cleanly: 6 reloads in the window (3 of
+them other sessions'), plus rune-gear trips to the Champions' Guild, kept most Steels out of their pens.
