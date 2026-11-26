@@ -269,6 +269,14 @@ pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && crate::courier::lobster::steel_food(crate::courier::lobster::lobster_ok(name), cooks_ok(name)).is_none() { return Some(&GOBLINS); }
     Some(p)
 }
+/// A trip to a pen's camp that is no longer this fighter's pen (the deal moved, or its food came back): the pen it was
+/// headed to. A Travel runs to its end, so after every reload half the Steels finished 400-tick walks to pens they had
+/// been dealt for a second (Cy Steel left the hobgoblins' loot meet for the goblins, 2026-11-25).
+pub fn stale_trip(name: &str, w: &World, label: &str) -> Option<&'static str> {
+    if !label.starts_with("travel to 0,") { return None; }
+    let to = PENS.iter().find(|p| label == format!("travel to 0,{},{}~3", p.camp.0, p.camp.1))?;
+    (pen_for(name, w)?.name != to.name).then_some(to.name)
+}
 /// the bank may still give this fighter food: not looked yet, or it holds some and our last trip there (more than 20 s
 /// ago, so it has finished) did bring food
 fn can_fetch(name: &str, w: &World) -> bool {
@@ -1812,6 +1820,17 @@ mod tests {
         assert!(!deal_waits(&s, &names, true), "mid-run: deal (a stat-less Steel keeps its old pen)");
         s.duel.stats.insert("Aa Steel".into(), (60, 60, 40, 50, 0));
         assert!(!deal_waits(&s, &names, false), "an offline Steel doesn't hold the deal");
+    }
+
+    /// a camp trip for a pen the fighter is no longer dealt is dropped; its own pen's trip and other trips are kept
+    #[test]
+    fn stale_camp_trip_is_dropped() {
+        ASSIGN.lock().unwrap().insert("Stale Test".into(), &HOBGOBLINS);
+        let w = with_prayer(pen_world((3200, 3400), vec![(379, 6)], &[]), 13_000);
+        assert_eq!(stale_trip("Stale Test", &w, "travel to 0,3249,3243~3"), Some(GOBLINS.name));
+        assert_eq!(stale_trip("Stale Test", &w, "travel to 0,3088,3758~3"), None, "its own pen");
+        assert_eq!(stale_trip("Stale Test", &w, "travel to 0,3088,3722~2"), None, "the loot meet");
+        assert_eq!(stale_trip("Stale Test", &w, "walk near 3249,3243 (≤1)"), None);
     }
 
     #[test]
