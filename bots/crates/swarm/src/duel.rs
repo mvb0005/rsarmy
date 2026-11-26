@@ -390,6 +390,19 @@ impl Flick {
         self.drained_at = Some(frame);
         if on & !PROTECT != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
     }
+    /// farm.rs is about to send OPNPC2 on a new target: the prayers go on in the same batch, before it (the first swing can
+    /// roll in the tick that attack is read). Only from a settled state (nothing in flight, no pause); takes this frame's turn
+    pub fn pre_attack(&mut self, i: &FlickIn) -> FlickCmd {
+        let want = if i.able && i.frame >= self.boost_off_until { i.want } else { i.want & PROTECT };
+        if !i.able || self.pending.is_some() || !i.can_toggle || i.frame < self.paused_until || i.on == want || self.last_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
+        let (off, on) = (i.on & !want, want & !i.on);
+        if (off.count_ones() + on.count_ones()) as usize + 1 > MAX_USER_EVENTS { return FlickCmd::None; }
+        let cmd = FlickCmd::Set { off, on };
+        self.last_frame = Some(i.frame);
+        if i.on == 0 && on != 0 { self.armed = Some(i.frame); }
+        self.toggles += 1; self.pending = Some((i.frame, cmd.after(i.on)));
+        cmd
+    }
     pub fn step(&mut self, i: &FlickIn) -> FlickCmd {
         if self.last_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
         if self.last_frame.is_some_and(|l| i.frame > l + 1) { self.lag += 1; }
@@ -449,6 +462,8 @@ pub struct FlickIo {
     /// intervals (above the window's shortest) with a flick batch read in between
     pub swings: u64, pub swing_dmg: u64, pub max_hit: u8, pub intervals: std::collections::BTreeMap<u64, u64>,
     pub boost_swings: u64, pub boosted: u64, pub slow_after_batch: u64,
+    /// unboosted swings that were the first on their npc; batches sent with the farm's first attack (prayers_before_attack)
+    pub unboosted_first: u64, pub pre_attacks: u64,
     hit_frame: u64, last_swing: Option<(u64, u16)>, rate: Option<u64>, recent_iv: VecDeque<u64>,
     /// the last frames' (frame, prayers on, prayers wanted): the swing tick's state (its varps arrive before its PLAYER_INFO)
     ring: VecDeque<(u64, u16, u16)>,
@@ -488,7 +503,10 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
         io.swings += 1; io.swing_dmg += d as u64; io.max_hit = io.max_hit.max(d);
         if let Some(&(_, on, want)) = io.ring.iter().find(|r| r.0 == s) {
             let boosts = want & !PROTECT;
-            if boosts != 0 { io.boost_swings += 1; if on & boosts == boosts { io.boosted += 1; } }
+            if boosts != 0 {
+                io.boost_swings += 1;
+                if on & boosts == boosts { io.boosted += 1; } else if io.last_swing.is_none_or(|(_, pn)| pn != nid) { io.unboosted_first += 1; }
+            }
         }
         if let Some((p, pn)) = io.last_swing {
             let iv = s - p;
@@ -503,6 +521,22 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
         io.last_swing = Some((s, nid));
     }
     n
+}
+
+/// a target this close (tiles) counts as our fight, the walk to it included
+const FIGHT_RANGE: i32 = 10;
+
+/// farm.rs, right before it sends OPNPC2 on `nid`: the prayers for that fight go on in the same batch, ahead of the attack
+pub fn prayers_before_attack(w: &World, out: &mut Out, c: &mut DuelCtl, nid: u16) {
+    use std::sync::atomic::Ordering;
+    let Some(pts) = w.stats.get(&PRAYER).map(|s| s.1) else { return };
+    let ctl_on = FLICK_ON.load(Ordering::Relaxed);
+    let Some(n) = w.npcs.list.iter().find(|n| n.nid == nid) else { return };
+    let want = if ctl_on { prayer_choice(w.base_level(PRAYER), melee_npc(n.ntype).is_some(), FLICK_OFFENSE.load(Ordering::Relaxed)) } else { 0 };
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None };
+    let cmd = c.flick.pre_attack(&i);
+    for b in cmd.buttons() { out.if_button(b); }
+    if cmd != FlickCmd::None { c.flick_io.reads.push_back(w.frames + 1); c.flick_io.pre_attacks += 1; }
 }
 
 /// Combat prayers for one fighter, on every read batch (rcarmy's frame branch: outside the think gates, so a fighter whose
@@ -523,7 +557,8 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
     }
     let io = &mut c.flick_io;
     let pen = crate::farm::in_pen(w);
-    let fight_npc = c.g_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t)).filter(|n| pen && w.dist(n.x, n.z) <= 3);
+    // our target from the farm's first op on, walk included (prayers_before_attack turned them on with that op)
+    let fight_npc = c.g_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t)).filter(|n| pen && w.dist(n.x, n.z) <= FIGHT_RANGE && c.last_op.is_some());
     let me = w.pid.map(|p| p + 32768);
     let attacker = pen && w.npcs.list.iter().any(|n| melee_npc(n.ntype).is_some() && Some(n.face) == me && w.dist(n.x, n.z) <= 2);
     let melee = attacker || fight_npc.is_some_and(|n| melee_npc(n.ntype).is_some());
@@ -550,7 +585,7 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         io.prev_food = Some(food);
         io.kills += c.g_kill_n.saturating_sub(io.prev_kills); io.prev_kills = c.g_kill_n;
     }
-    if want != 0 { io.want = want; }
+    if want != 0 && fighting { io.want = want; }
     let swung = swings_seen(w, io);
     let swing = io.last_swing.map(|(s, _)| (s, io.rate.unwrap_or(4)));
     let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing };
@@ -584,14 +619,14 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         let per_swing = if io.swings > 0 { io.swing_dmg as f64 / io.swings as f64 } else { 0.0 };
         let ivs = io.intervals.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
         let pr = prayer_names(if ctl_on { io.want } else { 0 });
-        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · blocked {} · unprotected {} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
+        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · blocked {} · unprotected {} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
             prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.blocked, io.unprotected, io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
-            io.swings, io.max_hit, io.boosted, io.boost_swings, io.slow_after_batch, f.toggles, f.drops, f.lag);
+            io.swings, io.max_hit, io.boosted, io.boost_swings, io.unboosted_first, io.pre_attacks, io.slow_after_batch, f.toggles, f.drops, f.lag);
         let js = serde_json::json!({"mode": mode, "prayers": pr, "on": prayer_names(on), "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(),
             "blocked": io.blocked, "unprotected": io.unprotected, "drained": io.drained, "drained_h": ph(io.drained), "dmg_h": ph(io.dmg),
             "kills_h": ph(io.kills), "food_h": ph(io.food), "swings": io.swings, "swing_dmg": io.swing_dmg, "max_hit": io.max_hit,
             "intervals": io.intervals.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(), "slow_after_batch": io.slow_after_batch,
-            "boost_swings": io.boost_swings, "boosted": io.boosted, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "level": level});
+            "boost_swings": io.boost_swings, "boosted": io.boosted, "unboosted_first": io.unboosted_first, "pre_attacks": io.pre_attacks, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "level": level});
         let mut s = sh.lock().unwrap();
         s.duel.flick.insert(name.to_string(), js);
         s.event(line);
@@ -753,6 +788,20 @@ mod flick_tests {
         assert_eq!(fl.step(&fin(6, PROTECT, MELEE3)), FlickCmd::None);
         assert_eq!(fl.step(&fin(9, PROTECT, MELEE3)), FlickCmd::Rearm { mask: PROTECT });
         assert_eq!(fl.step(&fin(3 + BOOST_COOLDOWN, PROTECT, MELEE3)), FlickCmd::Arm { anchor: PROTECT, on: MELEE3 }, "boosts back after the cooldown (an Arm: it re-arms too)");
+    }
+
+    #[test]
+    fn prayers_go_on_ahead_of_the_farms_first_attack() {
+        let mut fl = Flick::default();
+        assert_eq!(fl.pre_attack(&fin(5, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        assert_eq!(fl.step(&fin(5, 0, MELEE3)), FlickCmd::None, "it took this frame's turn");
+        assert_eq!(fl.pre_attack(&fin(6, 0, MELEE3)), FlickCmd::None, "in flight: nothing more");
+        assert_eq!(fl.step(&fin(6, MELEE3, MELEE3)), FlickCmd::None, "landed; armed at 5");
+        assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule");
+        let mut i = fin(9, 0, MELEE3); i.able = false;
+        assert_eq!(Flick::default().pre_attack(&i), FlickCmd::None, "control off or no points");
+        // the farm's OPNPC2 follows the buttons: [buttons…, attack] like every other batch
+        assert!(FlickCmd::Set { off: 0, on: MELEE3 }.buttons().len() + 1 <= MAX_USER_EVENTS);
     }
 
     #[test]

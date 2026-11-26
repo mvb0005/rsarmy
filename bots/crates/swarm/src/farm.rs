@@ -540,6 +540,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // first op at once; re-attack only when nothing has happened for a while
     let quiet = c.xp_seen.1.is_none_or(|t| t.elapsed().as_millis() > 3600) && w.hurt_at.is_none_or(|t| t.elapsed().as_millis() > 3600);
     if c.last_op.is_none() || (quiet && throttle(&c.last_op, 2400)) {
+        if c.last_op.is_none() { crate::duel::prayers_before_attack(w, out, c, nid); }
         out.op_npc(2, nid); c.last_op = Some(Instant::now()); c.g_op_seq = w.msg_seq; c.g_loot_tile = None;
     }
     true
