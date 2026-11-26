@@ -62,9 +62,10 @@ const STALE: Duration = Duration::from_secs(30 * 60);
 /// drains, up to 5.1x cost with default shop params); doubled for a ware after a "not enough coins" refusal
 const COIN_FACTOR: u32 = 2;
 
-/// how an order is filled: a Smith makes it from bars, or the Buyer buys it
+/// how an order is filled: a Smith makes it from bars, the Buyer buys it, or the orderer buys it itself behind the Champions'
+/// Guild's quest-point door (`guild_plan`; the Buyer has no quests)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Route { Smith, Shop }
+enum Route { Smith, Shop, Guild }
 /// an order: the ware wanted in a slot (the best the orderer can wear that we can source), the score of the best piece
 /// it owns there, when it was first placed and last refreshed, and the stats it was computed from
 #[derive(Clone)]
@@ -95,12 +96,12 @@ fn gives(orders: &[Order], has: &dyn Fn(u16) -> bool) -> Vec<u16> {
 /// the wares a shop sells that would fill a Shop-route order, best first (the Buyer's shopping list for it)
 fn shop_options(o: &Order) -> Vec<&'static Gear> {
     let top = score_of(o.obj);
-    gear::ranked(&o.stats, o.slot, &|g| !g.shops.is_empty() && weapon_ok(g) && gear::score(g) > o.owned && gear::score(g) <= top)
+    gear::ranked(&o.stats, o.slot, &|g| g.shops.iter().any(gear::Shop::open) && weapon_ok(g) && gear::score(g) > o.owned && gear::score(g) <= top)
 }
 /// a right-hand weapon the combat style code knows how to fight with (duel::WEAPONS); every other slot is free
 fn weapon_ok(g: &Gear) -> bool { g.slot != "righthand" || crate::duel::WEAPONS.contains(&g.obj) }
-/// the shop to buy `g` at: the one nearest the hub
-fn shop_of(g: &'static Gear) -> Option<&'static gear::Shop> { g.shops.iter().min_by_key(|s| (s.at[0] - HUB.0).abs().max((s.at[1] - HUB.1).abs())) }
+/// the shop to buy `g` at: the one nearest the hub (ground floor, ungated: never the Champions' Guild)
+fn shop_of(g: &'static Gear) -> Option<&'static gear::Shop> { g.shops.iter().filter(|s| s.open()).min_by_key(|s| (s.at[0] - HUB.0).abs().max((s.at[1] - HUB.1).abs())) }
 /// a Smith's claim on the book: `n` of `obj` to make (and deliver), from `since`
 #[derive(Clone, Debug)]
 struct Claim { obj: u16, n: u32, made: u32, since: Instant }
@@ -157,6 +158,8 @@ struct Book {
     unsafe_seen: HashMap<String, u64>,
     /// the tool each gatherer has on order (the best its skill level allows, faster than what it holds): name → obj
     tools: HashMap<String, u16>,
+    /// the Steels' own buys at the Champions' Guild (`guild_plan`)
+    guild: Guild,
     log: Vec<String>,
 }
 /// Lock order: `Shared` before `BOOK` (the desk's load_for and the status writer run under `Shared`). Never lock `Shared`
@@ -272,7 +275,7 @@ fn worn_at(w: &World, slot: &str) -> Option<u16> { gear::worn_index(slot).and_th
 /// what the Smiths can make bars of now, as the book's sources (fleet::smith_capacity); the shops the Buyer visits
 fn book_sources(s: &Shared) -> Sources {
     let (stock, smithing) = crate::fleet::smith_capacity(s);
-    Sources { bars: stock.iter().map(|(b, _)| *b).collect(), stock, smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec() }
+    Sources { bars: stock.iter().map(|(b, _)| *b).collect(), stock, smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec(), qp: 0, guild_left: guild_left() }
 }
 /// The order for one slot: the best wearable we can source that beats what is owned, and how it is filled. Armour comes from
 /// the Smiths whenever any smithable piece exists (they make it from bars we hold; the shops stock a few per hour); a weapon
@@ -281,9 +284,17 @@ fn order_for(stats: &Stats, slot: &'static str, owned: Option<i32>, src: &Source
     let smith = gear::best_for(stats, slot, &Sources { shops: false, ..src.clone() });
     let shop = gear::best_for(stats, slot, &Sources { bars: vec![], shops: true, ..src.clone() });
     let pick = match (smith, shop) {
-        (Some(a), Some(b)) if slot == "righthand" && gear::score(b) > gear::score(a) => (b, Route::Shop),
-        (Some(a), _) => (a, Route::Smith),
-        (None, Some(b)) => (b, Route::Shop),
+        (Some(a), Some(b)) if slot == "righthand" && gear::score(b) > gear::score(a) => Some((b, Route::Shop)),
+        (Some(a), _) => Some((a, Route::Smith)),
+        (None, Some(b)) => Some((b, Route::Shop)),
+        (None, None) => None,
+    };
+    // the Champions' Guild (the orderer's own buy, guild_plan): only when it beats both (a tie goes to the Smiths: no coins)
+    let guild = gear::ranked(stats, slot, &|g| src.guild_shop(g).is_some() && (g.slot != "righthand" || src.weapons.is_empty() || src.weapons.contains(&g.obj))).into_iter().next();
+    let pick = match (pick, guild) {
+        (Some(p), Some(g)) if gear::score(g) > gear::score(p.0) => (g, Route::Guild),
+        (None, Some(g)) => (g, Route::Guild),
+        (Some(p), _) => p,
         (None, None) => return None,
     };
     (gear::score(pick.0) > owned.unwrap_or(0)).then_some((pick.0.obj, pick.1))
@@ -366,7 +377,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         // (the deliverers: the Buyer and the armour couriers; the Smiths hand their wares to a courier at the anvils)
         let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && (m.job == Job::Carrier || Some(&m.name) == b.as_ref()))
             .filter_map(|m| s.live.get(&m.name).filter(|l| l.online).map(|l| (m.name.clone(), l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect(), l.pos))).collect();
-        (dels, book_sources(&s))
+        (dels, Sources { qp: qp_of(w), ..book_sources(&s) })
     };
     // the orders: recomputed every few seconds (what we own and what the Smiths can make change by the minute)
     let now = Instant::now();
@@ -390,7 +401,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             match had.iter().find(|h| h.slot == o.slot && h.obj == o.obj) {
                 Some(h) => { o.placed = h.placed; o.prog = h.prog; }
                 None if b.marks.contains_key(&mark_key(name, o)) => { let (p, g, _) = b.marks[&mark_key(name, o)]; o.placed = ago(p, now); o.prog = ago(g, now); }
-                None => log.push(format!("{name}: SUPPLY order: {} ({}, Attack {} Defence {}; {})", name_of(o.obj), o.slot, stats.attack, stats.defence, if o.route == Route::Smith { "a Smith makes it" } else { "the Buyer buys it" })),
+                None => log.push(format!("{name}: SUPPLY order: {} ({}, Attack {} Defence {}; {})", name_of(o.obj), o.slot, stats.attack, stats.defence, match o.route { Route::Smith => "a Smith makes it", Route::Shop => "the Buyer buys it", Route::Guild => "it buys it at the Champions' Guild" })),
             }
         }
         for h in had.iter().filter(|h| !want.iter().any(|o| o.slot == h.slot)) {
@@ -1023,6 +1034,172 @@ pub fn ware_split(w: &World) -> (u32, Vec<u16>) {
     let mut dead: Vec<u16> = held.keys().filter(|o| !want.contains_key(o)).copied().collect(); dead.sort();
     (want.values().sum(), dead)
 }
+// ---------------------------------------------------------------- the Champions' Guild: a Steel's own rune buys
+// (user 2026-11-25, "yes build it": rune gear for the 20 Steels from the Treasurer's coins.) Scavvo's rune store and Valaine's
+// shop are upstairs in the guild, behind a door that wants 32 quest points both ways (champions_guild.rs2); the Buyer has none,
+// so a Steel with the points buys its own Guild-route order (`order_for`): coins from the Treasurer (rcarmy's coin_out partner
+// block, `guild_coins`), up the guild stairs, buy one, wear it (`equip_pick`), bank the piece it replaced. Prices at full stock
+// (shop.rs2 calc_shop_value): Scavvo sells at cost (rune sword 20,800, chainbody 50,000, platelegs/plateskirt 64,000), Valaine at
+// 1.3x (adamant platebody 16,640). Stock 1 each, one back at every `tick % restock == 0` (10,000-15,000 ticks: 1.7-2.5 h), so
+// one Steel claims a ware at a time, and a visit that buys it or finds it gone leaves it alone for GUILD_RETRY.
+// Deaths: the engine keeps the 3 priciest items by cost (death.rs2, never skulled), and the guild sells a Steel at most 3 pieces
+// (weapon, body, legs; never both legs pieces: the second doesn't beat the first): a death anywhere, the Wilderness pen too,
+// keeps them. So rune is worn everywhere.
+/// most coins the guild buys may spend in all (this pass; the ledger survives restarts)
+pub const GUILD_CAP: u32 = 1_500_000;
+/// the quest points varp (%qp, transmitted)
+const QP_VARP: u16 = 101;
+/// a ware bought or found sold out is left for this long (the restock phase is the server's tick count, unknown to us)
+const GUILD_RETRY: Duration = Duration::from_secs(20 * 60);
+/// a Steel's claim on a ware (one buyer at a time: stock 1) lapses after this
+const GUILD_CLAIM: Duration = Duration::from_secs(20 * 60);
+/// the treasury refused us: no guild buy for this long
+const GUILD_REFUSED: Duration = Duration::from_secs(10 * 60);
+/// coins carried over the price (the rest rides along to the pen)
+const GUILD_MARGIN: u32 = 100;
+/// outside the guild's door (3191,3363, north wall)
+pub const GUILD_OUT: (i32, i32) = (3191, 3366);
+const LEDGER: &str = ".tui/rune-buys.json";
+#[derive(Default)]
+struct Guild {
+    /// ware → (the Steel buying it, since)
+    claims: HashMap<u16, (String, Instant)>,
+    /// ware → not before (bought or found sold out)
+    next: HashMap<u16, Instant>,
+    /// Steel → its shop step: (ware, msg seq, price, the piece it replaces)
+    trip: HashMap<String, (u16, u64, u32, Option<u16>)>,
+    /// Steel → coins it collects at the treasury
+    coins: HashMap<String, u32>,
+    refused: HashMap<String, Instant>,
+    /// Steel → (the replaced piece, since): banked after the buy
+    bank_old: HashMap<String, (u16, Instant)>,
+    visits: u64, misses: u64,
+}
+/// a guild buy (the ledger, `.tui/rune-buys.json`): who, the ware, the price, epoch s
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct GuildBuy { who: String, item: String, obj: u16, price: u32, at: u64 }
+static GUILD_LEDGER: LazyLock<Mutex<Vec<GuildBuy>>> = LazyLock::new(|| {
+    Mutex::new(if cfg!(test) { vec![] } else { std::fs::read_to_string(LEDGER).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() })
+});
+fn guild_spent() -> u32 { GUILD_LEDGER.lock().unwrap().iter().map(|b| b.price).sum() }
+/// coins left under GUILD_CAP (the book's Sources: a dearer guild ware is not ordered)
+fn guild_left() -> u32 { GUILD_CAP.saturating_sub(guild_spent()) }
+fn guild_record(b: GuildBuy) {
+    let mut l = GUILD_LEDGER.lock().unwrap();
+    l.push(b);
+    if !cfg!(test) { if let Ok(j) = serde_json::to_string(&*l) { let tmp = format!("{LEDGER}.tmp"); if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, LEDGER); } } }
+}
+/// a fighter's quest points (%qp)
+pub(crate) fn qp_of(w: &World) -> u32 { w.varps.get(&QP_VARP).copied().unwrap_or(0).max(0) as u32 }
+/// upstairs in the Champions' Guild (Scavvo 3191,3351, Valaine 3193,3361; the stairs land at 3188,3354): recovery leaves a
+/// Steel here to its guild plan
+pub fn in_guild(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 1 && (3184..=3200).contains(&x) && (3346..=3363).contains(&z)) }
+/// coins this Steel collects at the treasury for its guild buy (rcarmy's coin_out partner block)
+pub fn guild_coins(name: &str) -> Option<u32> { BOOK.lock().unwrap().guild.coins.get(name).copied() }
+pub fn guild_coins_done(name: &str) { BOOK.lock().unwrap().guild.coins.remove(name); }
+/// the treasury can't pay: drop the claim, no guild buy for GUILD_REFUSED
+pub fn guild_coins_refused(name: &str, why: &str) {
+    let mut b = BOOK.lock().unwrap();
+    b.guild.coins.remove(name);
+    b.guild.refused.insert(name.to_string(), Instant::now());
+    b.guild.claims.retain(|_, (n, _)| n != name);
+    b.log.push(format!("{name}: RUNE no coins from the treasury ({why}); no guild buy for {} min", GUILD_REFUSED.as_secs() / 60));
+}
+fn holds(w: &World, o: u16) -> bool { w.inv.count(o) > 0 || w.worn.slots.iter().flatten().any(|(x, _)| *x == o) }
+
+/// A Steel's guild step (farm::fighter_plan, before its pen): None = nothing to do here. In order: settle the last shop
+/// step (bought: "RUNE buy" and the ledger; empty-handed: the ware sold out, left for GUILD_RETRY), bank the piece a buy
+/// replaced, then its next Guild-route order: coins from the treasury, up to the shop, buy. Nothing left and upstairs: out.
+pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    if w.stats.get(&3).is_none_or(|x| x.0 == 0) { return None; }
+    if crate::quest::role::active(name) || crate::quest::role::current(name).is_some() { return None; }
+    let now = Instant::now();
+    let mut b = BOOK.lock().unwrap();
+    let g = &mut b.guild;
+    g.claims.retain(|_, (_, t)| now.duration_since(*t) < GUILD_CLAIM);
+    let mut log: Vec<String> = vec![];
+    // the shop step ended (the plan runs on an idle exec)
+    if let Some((obj, seq, price, old)) = g.trip.remove(name) {
+        g.claims.remove(&obj);
+        g.next.insert(obj, now + GUILD_RETRY);
+        if holds(w, obj) {
+            log.push(format!("{name}: RUNE buy {} {price} for {name} (spent {} of {GUILD_CAP})", name_of(obj), guild_spent() + price));
+            guild_record(GuildBuy { who: name.to_string(), item: name_of(obj).to_string(), obj, price, at: crate::army::epoch() });
+            if let Some(o) = old { g.bank_old.insert(name.to_string(), (o, now)); }
+        } else {
+            g.misses += 1;
+            let why = if w.msg_since(seq, "run out of stock") { "sold out" } else if w.msg_since(seq, "enough coins") { "not enough coins" } else { "not bought" };
+            log.push(format!("{name}: RUNE miss {}: {why}; next try in {} min", name_of(obj), GUILD_RETRY.as_secs() / 60));
+        }
+    }
+    // the piece the buy replaced: to the bank once it is off (equip_pick swaps it into the pack)
+    if let Some((o, since)) = g.bank_old.get(name).copied() {
+        let in_pack = w.inv.count(o) > 0;
+        // (still worn: equip_pick hasn't swapped it yet; gone from pack and body: banked)
+        if now.duration_since(since) > Duration::from_secs(15 * 60) || (!in_pack && !worn_has(w, o)) { g.bank_old.remove(name); }
+        else if in_pack && !in_guild(w) {
+            b.log.extend(log);
+            drop(b);
+            return match crate::fleet::nearest_bank(rt, w)? { Ok(booth) => Some(vec![Action::BankOps { booth, ops: vec![crate::exec::BankOp::DepositAll(o)], timeout: 45 }]), Err(trip) => Some(trip) };
+        }
+    }
+    let g = &mut b.guild;
+    let refused = g.refused.get(name).is_some_and(|t| now.duration_since(*t) < GUILD_REFUSED);
+    let committed: u32 = g.claims.iter().filter(|(_, (n, _))| n != name).filter_map(|(o, _)| gear::get(*o)).filter_map(|x| x.shops.iter().find(|s| s.qp > 0)).map(|s| s.price).sum();
+    let qp = qp_of(w);
+    let left = GUILD_CAP.saturating_sub(guild_spent() + committed);
+    let open = |o: u16, g: &Guild| g.next.get(&o).is_none_or(|t| now >= *t) && g.claims.get(&o).is_none_or(|(n, _)| n == name);
+    // the next ware: this Steel's Guild-route orders (weapon first), the target or a lower guild ware that is still an upgrade
+    let pick = if refused { None } else {
+        b.orders.get(name).into_iter().flatten().filter(|o| o.route == Route::Guild).find_map(|o| {
+            let top = score_of(o.obj);
+            gear::ranked(&o.stats, o.slot, &|x| weapon_ok(x) && gear::score(x) > o.owned && gear::score(x) <= top && x.shops.iter().any(|s| s.qp > 0 && s.qp <= qp && s.price <= left))
+                .into_iter().find(|x| open(x.obj, &b.guild)).and_then(|x| Some((x, x.shops.iter().find(|s| s.qp > 0)?, o.slot)))
+        })
+    };
+    let g = &mut b.guild;
+    let Some((ware, shop, slot)) = pick else {
+        g.coins.remove(name);
+        b.log.extend(log);
+        drop(b);
+        return in_guild(w).then(|| vec![Action::Travel(Goal::near(0, GUILD_OUT.0, GUILD_OUT.1, 2))]);
+    };
+    if g.claims.insert(ware.obj, (name.to_string(), g.claims.get(&ware.obj).map_or(now, |c| c.1))).is_none() {
+        log.push(format!("{name}: RUNE claims {} ({} coins at npc {}; QP {qp}, spent {} of {GUILD_CAP})", ware.name, shop.price, shop.npc, guild_spent()));
+    }
+    let need = shop.price + GUILD_MARGIN;
+    let plan = if w.inv.count(COINS) < need {
+        // coins: on the Treasurer's book (rcarmy pays us at the coin_out desk), at its spot
+        g.coins.insert(name.to_string(), need);
+        let spot = crate::fleet::treasury_spot().unwrap_or(HUB);
+        let cout = crate::fleet::coin_out_desk();
+        if w.region() == Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius.min(6) { vec![] } else { vec![Action::Travel(Goal::near(0, spot.0, spot.1, 3))] }
+    } else {
+        g.coins.remove(name);
+        let here = w.pos().is_some_and(|(x, z, l)| l == shop.level && (x - shop.at[0]).abs().max((z - shop.at[1]).abs()) <= 4);
+        if !here { vec![Action::Travel(Goal::near(shop.level, shop.at[0], shop.at[1], 2))] } else {
+            g.visits += 1;
+            g.trip.insert(name.to_string(), (ware.obj, w.msg_seq, shop.price, worn_at(w, slot)));
+            log.push(format!("{name}: RUNE buying {} at npc {} ({} coins held)", ware.name, shop.npc, w.inv.count(COINS)));
+            vec![Action::Shop { npc: shop.npc, sell: vec![], buy: Some((ware.obj, shop.slot)), until: Cond::Has(ware.obj), timeout: 30 }]
+        }
+    };
+    b.log.extend(log);
+    Some(plan)
+}
+fn worn_has(w: &World, o: u16) -> bool { w.worn.slots.iter().flatten().any(|(x, _)| *x == o) }
+fn guild_status(b: &Book) -> serde_json::Value {
+    let l = GUILD_LEDGER.lock().unwrap();
+    let mut by: std::collections::BTreeMap<String, u32> = Default::default();
+    for x in l.iter() { *by.entry(x.item.clone()).or_default() += 1; }
+    let now = Instant::now();
+    serde_json::json!({ "spent": l.iter().map(|x| x.price).sum::<u32>(), "cap": GUILD_CAP, "bought": by, "buys": l.iter().rev().take(30).map(|x| serde_json::json!({"who": x.who, "item": x.item, "price": x.price, "at": x.at})).collect::<Vec<_>>(),
+        "visits": b.guild.visits, "misses": b.guild.misses,
+        "claims": b.guild.claims.iter().map(|(o, (n, t))| serde_json::json!({ "item": name_of(*o), "by": n, "for_s": t.elapsed().as_secs() })).collect::<Vec<_>>(),
+        "next": b.guild.next.iter().filter(|(_, t)| now < **t).map(|(o, t)| (name_of(*o).to_string(), serde_json::json!(t.duration_since(now).as_secs()))).collect::<serde_json::Map<_, _>>(),
+        "coins": b.guild.coins.iter().map(|(n, c)| serde_json::json!({ "by": n, "coins": c })).collect::<Vec<_>>() })
+}
+
 /// orders filled so far (the armour_flow `equipped` link)
 pub fn given_total() -> u64 { BOOK.lock().unwrap().given as u64 }
 /// status JSON (army status → `supply`)
@@ -1034,7 +1211,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
     let deliver: Vec<_> = b.delivers.iter().map(|(f, d)| serde_json::json!({ "by": f, "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() })).collect();
     let claims: Vec<_> = b.claims.iter().map(|(n, c)| serde_json::json!({ "smith": n, "item": name_of(c.obj), "n": c.n, "made": c.made, "for_s": c.since.elapsed().as_secs() })).collect();
     let tools: Vec<_> = b.tools.iter().map(|(n, o)| serde_json::json!({ "by": n, "item": name_of(*o) })).collect();
-    serde_json::json!({ "buyer": buyer(s), "orders": orders, "tools": tools, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
+    serde_json::json!({ "buyer": buyer(s), "guild": guild_status(&b), "orders": orders, "tools": tools, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
         "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": name_of(*o), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
         "desks": s.desks.keys().filter(|k| k.starts_with("supply_out:")).map(|k| (k.to_string(), crate::desk::status(s, &DeskSpec { name: *k, ..give_desk("", HUB) }))).collect::<serde_json::Map<_, _>>() })
 }
@@ -1082,7 +1259,7 @@ mod tests {
     }
 
     const IRON_BAR: u16 = 2351;
-    fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], stock: vec![], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec() } }
+    fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], stock: vec![], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec(), ..Default::default() } }
     fn stats(att: u8, def: u8) -> Stats { Stats { attack: att, strength: att, defence: def, ranged: 1, magic: 1, quests: vec![] } }
     fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), prog: Instant::now(), at: Instant::now() } }
 
@@ -1134,7 +1311,7 @@ mod tests {
     fn the_adamant_scimitar_is_ordered_from_the_smiths() {
         let (st, addy) = (stats(48, 33), crate::fleet::ADAMANT_BAR);
         let mith = Some(gear::score(gear::get(1329).unwrap()));
-        let src = |smithing, n| Sources { bars: vec![IRON_BAR, addy], stock: vec![(IRON_BAR, 50), (addy, n)], smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec() };
+        let src = |smithing, n| Sources { bars: vec![IRON_BAR, addy], stock: vec![(IRON_BAR, 50), (addy, n)], smithing, shops: true, weapons: crate::duel::WEAPONS.to_vec(), ..Default::default() };
         assert_eq!(order_for(&st, "righthand", mith, &src(75, 2)), Some((1331, Route::Smith)));
         assert_eq!(order_for(&st, "righthand", mith, &src(75, 1)), None, "1 bar: not makeable");
         assert_eq!(order_for(&st, "righthand", mith, &src(74, 9)), None);
@@ -1310,7 +1487,7 @@ mod tests {
         let key = |k: &str| gear::all().find(|g| g.key == k).unwrap().obj;
         let st = Stats { attack: 40, strength: 40, defence: 40, ranged: 1, magic: 1, quests: vec![] };
         // five mithril bars on hand: a mithril body is makeable now; with two nothing mithril is, and steel is ordered instead
-        let src = |n: u32| Sources { bars: vec![2351, 2353, 2359], stock: vec![(2351, 50), (2353, 50), (2359, n)], smithing: 70, shops: false, weapons: vec![] };
+        let src = |n: u32| Sources { bars: vec![2351, 2353, 2359], stock: vec![(2351, 50), (2353, 50), (2359, n)], smithing: 70, shops: false, weapons: vec![], ..Default::default() };
         assert_eq!(order_for(&st, "torso", None, &src(5)).map(|x| x.0), Some(key("mithril_platebody")));
         assert_eq!(order_for(&st, "torso", None, &src(2)).map(|x| x.0), Some(key("steel_platebody")));
         // the Smith used the last bars: the order recomputes to steel, and the finished mithril body still fills it
@@ -1406,12 +1583,112 @@ mod tests {
         assert_eq!(station_courier(&s), None);
         BOOK.lock().unwrap().orders.clear();
     }
+    // ---- the Champions' Guild (guild_plan)
+    const RUNE_SWORD: u16 = 1289; const MITH_SCIM: u16 = 1329;
+    fn guild_src(qp: u32, left: u32) -> Sources { Sources { qp, guild_left: left, ..iron_only() } }
+    #[test]
+    fn guild_weapon_at_attack_39_vs_40_and_armour_by_defence() {
+        let mith = Some(score_of(MITH_SCIM));
+        // Attack 39: the mithril scimitar it holds is the best it can wield; Attack 40: the rune sword, bought at the guild
+        assert!(order_for(&stats(39, 39), "righthand", mith, &guild_src(61, GUILD_CAP)).is_none());
+        assert_eq!(order_for(&stats(40, 39), "righthand", mith, &guild_src(61, GUILD_CAP)), Some((RUNE_SWORD, Route::Guild)));
+        // under 32 quest points the door stays shut: no guild order
+        assert!(order_for(&stats(40, 39), "righthand", mith, &guild_src(31, GUILD_CAP)).is_none());
+        // body: Defence 40 rune chainbody, 30-39 Valaine's adamant platebody, under 30 nothing from the guild (iron from a Smith)
+        let mbody = Some(gear::score(gear::all().find(|g| g.key == "mithril_platebody").unwrap()));
+        assert_eq!(order_for(&stats(40, 40), "torso", mbody, &guild_src(61, GUILD_CAP)).map(|x| name_of(x.0)), Some("Rune chainbody"));
+        assert_eq!(order_for(&stats(40, 39), "torso", mbody, &guild_src(61, GUILD_CAP)).map(|x| (name_of(x.0), x.1)), Some(("Adamant platebody", Route::Guild)));
+        assert!(order_for(&stats(40, 29), "torso", mbody, &guild_src(61, GUILD_CAP)).is_none());
+        // legs at Defence 40: a rune pair; owning one, the other is no upgrade (a 4th pricey item would be lost on a death)
+        let legs = order_for(&stats(40, 40), "legs", None, &guild_src(61, GUILD_CAP)).unwrap();
+        assert_eq!(legs.1, Route::Guild);
+        assert!(order_for(&stats(40, 40), "legs", Some(score_of(legs.0)), &guild_src(61, GUILD_CAP)).is_none());
+        // nothing the guild sells beats mithril on the head or in the left hand
+        let mhelm = Some(gear::score(gear::all().find(|g| g.key == "mithril_full_helm").unwrap()));
+        assert!(order_for(&stats(40, 40), "hat", mhelm, &guild_src(61, GUILD_CAP)).is_none_or(|x| x.1 != Route::Guild));
+        assert!(order_for(&stats(40, 40), "lefthand", None, &guild_src(61, GUILD_CAP)).is_none_or(|x| x.1 != Route::Guild));
+        // the Buyer never shops upstairs in the guild
+        assert!(gear::get(RUNE_SWORD).unwrap().shops.iter().all(|s| !s.open()) && shop_of(gear::get(RUNE_SWORD).unwrap()).is_none());
+    }
+    fn guild_world(coins: u32) -> World {
+        let mut w = World::default();
+        w.me.pos = Some((3191, 3351, 1));
+        w.inv.slots = vec![None; 28]; w.worn.slots = vec![None; 14];
+        if coins > 0 { w.inv.slots[0] = Some((COINS, coins)); }
+        w.worn.slots[3] = Some((MITH_SCIM, 1));
+        w.stats.insert(3, (1154, 10)); w.stats.insert(0, (40_000, 40)); w.stats.insert(2, (40_000, 40));
+        w.varps.insert(QP_VARP, 61);
+        w
+    }
+    fn guild_order(name: &str) {
+        let st = stats(40, 1);
+        BOOK.lock().unwrap().orders.insert(name.to_string(), vec![order(RUNE_SWORD, Route::Guild, score_of(MITH_SCIM), &st)]);
+    }
+    fn guild_reset() { let mut b = BOOK.lock().unwrap(); b.guild = Guild::default(); b.orders.clear(); drop(b); GUILD_LEDGER.lock().unwrap().clear(); }
+    #[test]
+    fn a_guild_buyer_that_finds_0_stock_leaves_and_retries_later() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        guild_reset();
+        let rt = Routes::default();
+        guild_order("Ira Steel"); guild_order("Jo Steel");
+        let mut w = guild_world(30_000);
+        let p = guild_plan("Ira Steel", &w, &rt).unwrap();
+        assert!(matches!(p.as_slice(), [Action::Shop { npc: 537, buy: Some((RUNE_SWORD, 5)), .. }]), "{p:?}");
+        // one buyer per ware: Jo waits while Ira holds the claim
+        let jo = guild_world(30_000);
+        assert!(guild_plan("Jo Steel", &jo, &rt).unwrap().iter().all(|a| !matches!(a, Action::Shop { .. })), "Jo doesn't buy Ira's ware");
+        // the shop was empty: Ira walks out, the ware is left alone for GUILD_RETRY
+        w.msg_seq += 1; w.recent.push_back((w.msg_seq, "The shop has run out of stock.".into()));
+        let p = guild_plan("Ira Steel", &w, &rt).unwrap();
+        assert!(matches!(p.as_slice(), [Action::Travel(_)]), "out of the guild, not camping: {p:?}");
+        assert_eq!(BOOK.lock().unwrap().guild.misses, 1);
+        assert!(guild_plan("Jo Steel", &jo, &rt).is_some_and(|v| v.iter().all(|a| !matches!(a, Action::Shop { .. }))), "nobody buys it before the retry");
+        assert!(events().iter().any(|l| l.contains("RUNE miss Rune sword: sold out")));
+        // retry time: Jo buys it, and the ledger books the price
+        BOOK.lock().unwrap().guild.next.insert(RUNE_SWORD, Instant::now());
+        let mut jo = jo;
+        assert!(matches!(guild_plan("Jo Steel", &jo, &rt).unwrap().as_slice(), [Action::Shop { .. }]));
+        jo.inv.slots[1] = Some((RUNE_SWORD, 1));
+        guild_plan("Jo Steel", &jo, &rt);
+        assert_eq!(guild_spent(), 20_800);
+        assert!(events().iter().any(|l| l.contains("RUNE buy Rune sword 20800 for Jo Steel")));
+        // worn now, the scimitar in the pack: banked (outside the guild, at the nearest bank)
+        jo.worn.slots[3] = Some((RUNE_SWORD, 1)); jo.inv.slots[1] = Some((MITH_SCIM, 1));
+        assert!(BOOK.lock().unwrap().guild.bank_old.contains_key("Jo Steel"));
+        guild_reset();
+    }
+    #[test]
+    fn the_guild_spend_cap() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        guild_reset();
+        let rt = Routes::default();
+        GUILD_LEDGER.lock().unwrap().push(GuildBuy { who: "X".into(), item: "Rune chainbody".into(), obj: 1113, price: GUILD_CAP - 30_000, at: 0 });
+        assert_eq!(guild_left(), 30_000);
+        let mith = Some(score_of(MITH_SCIM));
+        // the book still orders a 20,800 sword under the 30,000 left, not once the cap is closer
+        assert_eq!(order_for(&stats(40, 1), "righthand", mith, &guild_src(61, guild_left())).map(|x| x.0), Some(RUNE_SWORD));
+        assert!(order_for(&stats(40, 1), "righthand", mith, &guild_src(61, 20_000)).is_none());
+        // another Steel's claim counts against the cap: with a 16,640 adamant platebody claimed, a 20,800 sword no longer fits
+        BOOK.lock().unwrap().guild.claims.insert(1123, ("Kay Steel".into(), Instant::now()));
+        guild_order("Lee Steel");
+        assert!(guild_plan("Lee Steel", &guild_world(30_000), &rt).is_some_and(|v| v.iter().all(|a| !matches!(a, Action::Shop { .. }))));
+        BOOK.lock().unwrap().guild.claims.clear();
+        assert!(matches!(guild_plan("Lee Steel", &guild_world(30_000), &rt).unwrap().as_slice(), [Action::Shop { .. }]));
+        // short of coins: on the treasurer's book, off to the treasury
+        guild_reset();
+        guild_order("Lee Steel");
+        let p = guild_plan("Lee Steel", &guild_world(500), &rt).unwrap();
+        assert!(matches!(p.as_slice(), [Action::Travel(_)]), "{p:?}");
+        assert_eq!(guild_coins("Lee Steel"), Some(20_800 + GUILD_MARGIN));
+        guild_reset();
+    }
 }
 
 /// freeze diagnostics (locks.rs): which of this module's static mutexes are held right now
 pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, BOOK);
     crate::held!(v, HOLDING);
+    crate::held!(v, GUILD_LEDGER);
 }
 
 #[cfg(test)]

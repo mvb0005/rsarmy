@@ -639,6 +639,8 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     note_talismans(name, w);
     let (fbank, fbooth) = food_bank(pen);
     if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
+    // its own buys at the Champions' Guild (supply.rs): before the region checks (the shops are upstairs; the giants are underground)
+    if let Some(v) = crate::supply::guild_plan(name, w, rt) { return v; }
     if w.region() == Region::Surface && !in_dungeon(w) {
         if let Some(bank) = loot_bank_plan(w, pen, rt) { return bank; }
         if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }

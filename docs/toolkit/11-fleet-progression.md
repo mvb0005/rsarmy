@@ -146,6 +146,20 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    naked and bank-to-bank via Port Sarim. Karamja needs the 30 gp boat (or the Brimhaven route). Law talismans need
    Troll Stronghold (Death Plateau first), then Dunstan re-gifts one each time the account holds none.
 
+6. **Rune gear from the Champions' Guild (2026-11-25; supply.rs `guild_plan`, fleet skill).** User: "yes build it": buy rune
+   for the 20 Steels with the Treasurer's coins (~12.2M), cap 1.5M this pass. **Gate:** the guild door wants 32 quest points
+   both ways (`championdoor`, varp 101); all 20 Steels have ~61 (28 quests each), so 20/20 qualify and no quester work is
+   needed. The Buyer (Flint) has none, so each Steel buys its own Guild-route order. **Shops** (the .inv third field is the
+   restock rate, not a price; prices are shop.rs2 calc_shop_value at full stock): Scavvo sells at cost: rune sword 20,800,
+   longsword 32,000, chainbody 50,000, platelegs/plateskirt 64,000. Valaine sells at 1.3x: adamant platebody 16,640. Stock 1
+   each, restock 7,000-15,000 ticks (1.2-2.5 h), at `tick % rate == 0`. Oziach's rune platebody needs Dragon Slayer to wear
+   (none of the Steels has it). **Gear:** the weapon is the rune sword, not the longsword. combat-model.py puts the sword ahead at
+   every level from 40 to 60 (1.35 vs 1.21 dps at 50 vs hill giants, 1.25 vs 1.13 vs armed hobgoblins; the mithril scimitar
+   is 1.03 / 0.94). It is a stab weapon on the existing stab buttons, cheaper, and restocks faster. Body: rune chainbody at
+   Defence 40 (8 Steels), adamant platebody at 30-39 (12). Legs: rune platelegs or plateskirt at Defence 40. **Deaths:** at
+   most 3 guild pieces per Steel (weapon, body, legs). They are the 3 priciest items it holds, and death.rs2 keeps the 3 priciest
+   on any unskulled death, so rune is worn at the Wilderness pen too. **Live:** see the fleet skill; numbers below.
+
 ## (f) Open questions for the user
 1. Stock bank: the QM's bank, or a dedicated "Armoury" account?
 2. The combat budget: is 2 h per bot per day right, and should the RC group and the Diggers be exempt?

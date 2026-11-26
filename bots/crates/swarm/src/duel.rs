@@ -22,11 +22,13 @@ pub const BRONZE_SWORD: u16 = 1277;
 pub const WOODEN_SHIELD: u16 = 1171;
 const SCIMITARS: [u16; 5] = [1321, 1323, 1325, 1329, 1331];
 /// one-handed weapons best first by strength bonus (max hit is what speeds kills; skill_combat/configs/melee/*.obj):
-/// adamant scimitar 28 (Attack 30, smithed from the stock's adamant: slice 4), mithril scimitar/sword, steel scimitar 14, steel sword 12,
+/// rune sword 39 (Attack 40, stab: the stab buttons; bought by the Steel itself at Scavvo's in the Champions' Guild, supply.rs
+/// guild_plan. Not the rune longsword: bots/tools/combat-model.py puts the sword ahead at every level 40-60 (1.35 vs 1.21 dps at
+/// 50 vs hill giants: attackrate 4 against 5), it costs 20,800 to 32,000 and restocks every 10,000 ticks to 14,000), adamant scimitar 28 (Attack 30, smithed from the stock's adamant: slice 4), mithril scimitar/sword, steel scimitar 14, steel sword 12,
 /// iron scimitar 9, iron sword 7, bronze scimitar 6, bronze sword 5, iron dagger 4 (stab +5: a wash with the bronze sword, so only a
 /// fallback), bronze dagger 3. Longswords hit slower. (Not the adamant sword: slash+strength 42 against the mithril scimitar's 41, for
 /// a Buyer trip to a shop that stocks 2.)
-pub const WEAPONS: [u16; 12] = [1331, 1329, 1285, 1325, 1281, 1323, 1279, 1321, BRONZE_SWORD, 1207, 1203, 1205];
+pub const WEAPONS: [u16; 13] = [1289, 1331, 1329, 1285, 1325, 1281, 1323, 1279, 1321, BRONZE_SWORD, 1207, 1203, 1205];
 fn rank(o: u16) -> Option<usize> { WEAPONS.iter().position(|&x| x == o) }
 const ATTACK: u8 = 0;
 const DEFENCE: u8 = 1;

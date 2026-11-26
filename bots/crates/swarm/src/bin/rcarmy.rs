@@ -613,16 +613,19 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && !meeting { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
                 // a questing Steel out of coins (quest::role::coin_ask): the fleet's treasury pays it like any worker. Its need goes
                 // on the Treasurer's book (fleet.coin_need, what the coin_out desk pays), and at the spot we are the desk's partner.
-                if questing && !on_stage {
-                    if let Some(target) = swarm::quest::role::coin_ask(name) {
+                // (a farming Steel's Champions' Guild buy collects the same way: supply::guild_coins)
+                let guild_ask = if job == Job::Duelist && !questing { swarm::supply::guild_coins(name) } else { None };
+                if (questing || guild_ask.is_some()) && !on_stage {
+                    if let Some(target) = if questing { swarm::quest::role::coin_ask(name) } else { guild_ask } {
                         let cout = swarm::fleet::coin_out_desk();
                         let have = w.inv.count(swarm::ids::COINS);
                         let trading = army::in_trade(&w);
                         if have >= target && !trading {
-                            swarm::quest::role::coins_done(name); swarm::chatmarket::clear(name);
+                            if questing { swarm::quest::role::coins_done(name); } else { swarm::supply::guild_coins_done(name); }
+                            swarm::chatmarket::clear(name);
                             let mut s = sh.lock().unwrap();
                             s.fleet.coin_need.remove(name);
-                            s.event(format!("{name}: QUEST coins from the treasury: holding {have}"));
+                            s.event(format!("{name}: {} coins from the treasury: holding {have}", if questing { "QUEST" } else { "RUNE" }));
                             drop(s);
                             swarm::desk::leave_paid(sh, &cout, name);
                         } else {
@@ -630,10 +633,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             let (why, owner) = { let s = sh.lock().unwrap(); (swarm::fleet::coins_unpayable(&s, &w, target), swarm::fleet::treasurer(&s)) };
                             match (why, owner) {
                                 (Some(why), _) if !trading => {
-                                    swarm::quest::role::coins_refused(name, &why); swarm::chatmarket::clear(name);
+                                    if questing { swarm::quest::role::coins_refused(name, &why); } else { swarm::supply::guild_coins_refused(name, &why); }
+                                    swarm::chatmarket::clear(name);
                                     let mut s = sh.lock().unwrap();
                                     s.fleet.coin_need.remove(name);
-                                    s.event(format!("{name}: QUEST no coins from the treasury ({why})"));
+                                    s.event(format!("{name}: {} no coins from the treasury ({why})", if questing { "QUEST" } else { "RUNE" }));
                                     drop(s);
                                     swarm::desk::leave(sh, &cout, name);
                                 }
