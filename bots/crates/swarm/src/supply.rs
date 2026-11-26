@@ -1053,8 +1053,8 @@ const QP_VARP: u16 = 101;
 const GUILD_RETRY: Duration = Duration::from_secs(20 * 60);
 /// a Steel's claim on a ware (one buyer at a time: stock 1) lapses after this
 const GUILD_CLAIM: Duration = Duration::from_secs(20 * 60);
-/// the treasury refused us: no guild buy for this long
-const GUILD_REFUSED: Duration = Duration::from_secs(10 * 60);
+/// the treasury refused us: no guild buy for this long (3 min: every reload's first thinks read the Treasurer "offline")
+const GUILD_REFUSED: Duration = Duration::from_secs(3 * 60);
 /// coins carried over the price (the rest rides along to the pen)
 const GUILD_MARGIN: u32 = 100;
 /// outside the guild's door (3191,3363, north wall)
@@ -1173,7 +1173,9 @@ pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         g.coins.insert(name.to_string(), need);
         let spot = crate::fleet::treasury_spot().unwrap_or(HUB);
         let cout = crate::fleet::coin_out_desk();
-        if w.region() == Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius.min(6) { vec![] } else { vec![Action::Travel(Goal::near(0, spot.0, spot.1, 3))] }
+        // (anywhere in the desk's reach stands: its turn walks us to the Treasurer, and a Travel back to the spot from there kept
+        // the exec busy through every 12 s turn, "coin_out: Tam Steel timed out" ×N, 2026-11-25)
+        if w.region() == Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius { vec![] } else { vec![Action::Travel(Goal::near(0, spot.0, spot.1, 3))] }
     } else {
         g.coins.remove(name);
         let here = w.pos().is_some_and(|(x, z, l)| l == shop.level && (x - shop.at[0]).abs().max((z - shop.at[1]).abs()) <= 4);
@@ -1680,6 +1682,11 @@ mod tests {
         let p = guild_plan("Lee Steel", &guild_world(500), &rt).unwrap();
         assert!(matches!(p.as_slice(), [Action::Travel(_)]), "{p:?}");
         assert_eq!(guild_coins("Lee Steel"), Some(20_800 + GUILD_MARGIN));
+        // in the coin desk's reach (its turn walks us beside the Treasurer, off the spot): stand, never a Travel back
+        let mut at = guild_world(500);
+        let c = crate::fleet::coin_out_desk().at;
+        at.me.pos = Some((c.0 + 9, c.1 - 9, 0));
+        assert!(guild_plan("Lee Steel", &at, &rt).unwrap().is_empty());
         guild_reset();
     }
 }
