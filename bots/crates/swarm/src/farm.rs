@@ -154,6 +154,10 @@ pub fn refresh(s: &Shared) {
     if s.duel.stats.is_empty() && ASSIGN.lock().unwrap().is_empty() { return; }
     let mut names: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Duelist && !m.retired).map(|m| m.name.as_str()).collect();
     names.sort();
+    // ...and until every online Steel has: the first poll after one Steel published dealt the rest open pens (gated pens fill in
+    // name order), and their long trips there outlived the corrected deal 2 s later (Mae, Rex and Ned Steel left the giants
+    // pen for the goblins/warriors after each reload, 2026-11-25)
+    if deal_waits(s, &names, !ASSIGN.lock().unwrap().is_empty()) { return; }
     let mut a = ASSIGN.lock().unwrap();
     // a fighter already at a gated pen keeps it 5 hp / 5 levels below the gate (no flip-flop on a level-up's rounding)
     let old = a.clone();
@@ -161,7 +165,8 @@ pub fn refresh(s: &Shared) {
     *a = assign_by(&names, &PENS, &|n, p| {
         // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
         // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
-        let Some((att, str_, _, hp)) = stats(n) else { return p.min_hp == 0 && p.max_att == 0 };
+        // (one that lost its levels mid-run keeps its pen: dropping it from a gated pen shifts every later name)
+        let Some((att, str_, _, hp)) = stats(n) else { return old.get(n).map_or(p.min_hp == 0 && p.max_att == 0, |o| o.name == p.name) };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
         hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att && recruit_ok(p, att.max(str_).saturating_sub(slack))
     });
@@ -175,6 +180,10 @@ pub fn refresh(s: &Shared) {
     let farming: HashMap<String, &'static Pen> = a.iter().filter(|(n, _)| stats(n).is_some() && !crate::quest::role::active(n)).map(|(n, p)| (n.clone(), *p)).collect();
     let dealt = assign_shift(&names, &PENS, &farming, &|n| old.get(n).map(|p| p.name), &lvl);
     a.extend(dealt);
+}
+/// the first deal after a reload (nothing assigned yet) waits while an online Steel has no levels published
+pub fn deal_waits(s: &Shared, names: &[&str], assigned: bool) -> bool {
+    !assigned && names.iter().any(|n| s.live.get(*n).is_some_and(|l| l.online) && !s.duel.stats.contains_key(*n))
 }
 /// Deal the shift fighters over the open pens (no hp gate): the recruit pens (cows, chickens) first while the fighter is a
 /// recruit, the least loaded relative to its cap (the Steels already in `base` count), never one over its cap while another
@@ -760,20 +769,16 @@ pub fn is_loot(o: u16, pen: &Pen) -> bool {
     (pen.loot != 0 && o == pen.loot) || talisman(o).is_some() || is_bones(o) || o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN
         || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o)
 }
-/// a Steel keeps this many coins (quest fares, the shops); the rest goes with a loot load
-pub const COIN_FLOAT: u32 = 500;
 /// What a Steel hands its pen's loot runner (courier.rs loot): every kind in the pack it doesn't keep (keeps_loot; a quest's
-/// own items stay), plus the coins over COIN_FLOAT. A law or nature talisman goes with a load that is due anyway; alone it
+/// own items stay). Coins stay with the Steel: one slot, and they fund its own rune gear (supply.rs guild_plan: Ada Steel
+/// held 64,100 for a platelegs buy when her first load was due, 2026-11-25). A law or nature talisman goes with a load that is due anyway; alone it
 /// sends the Steel to the bank at once (bankable_loot). Count 0 = all of that kind (desk.rs Load). Empty: nothing to give.
 pub fn runner_load(name: &str, w: &World, pen: &Pen) -> Vec<(u16, u32)> {
     let keep = crate::quest::role::keeps(name);
     let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o)
         .filter(|o| *o != crate::ids::COINS && !keep.contains(o) && !keeps_loot(*o, pen, w)).collect();
     kinds.sort(); kinds.dedup();
-    let mut load: Vec<(u16, u32)> = kinds.into_iter().map(|o| (o, 0)).collect();
-    let coins = w.inv.count(crate::ids::COINS);
-    if coins > COIN_FLOAT && !load.is_empty() { load.push((crate::ids::COINS, coins - COIN_FLOAT)); }
-    load
+    kinds.into_iter().map(|o| (o, 0)).collect()
 }
 /// the pack slots a load fills (what `wts loot <n>` says; the runner needs that much room)
 pub fn load_slots(w: &World, load: &[(u16, u32)]) -> u32 {
@@ -1747,8 +1752,8 @@ mod tests {
         let mut w = with_prayer(pen_world((cx, cz), vec![(379, 4), (crate::ids::COINS, 3200), (NATURE_TALISMAN, 1), (225, 1), (225, 1), (1623, 1), (561, 12)], &[]), 13_000);
         w.inv.slots.extend((0..13).map(|_| Some((COW_HIDE, 1))));
         let load = runner_load("Wts Test", &w, &HOBGOBLINS);
-        assert_eq!(load, vec![(225, 0), (561, 0), (NATURE_TALISMAN, 0), (1623, 0), (COW_HIDE, 0), (crate::ids::COINS, 3200 - COIN_FLOAT)], "{load:?}");
-        assert_eq!(load_slots(&w, &load), 2 + 1 + 1 + 13 + 1 + 1, "herbs and hides a slot each; runes and coins stack");
+        assert_eq!(load, vec![(225, 0), (561, 0), (NATURE_TALISMAN, 0), (1623, 0), (COW_HIDE, 0)], "{load:?}: coins stay (rune gear)");
+        assert_eq!(load_slots(&w, &load), 2 + 1 + 1 + 1 + 13, "herbs and hides a slot each; runes stack");
         assert!(keeps_loot(COW_HIDE, &COWS, &w), "the cows pen keeps its hides for the hide desk");
         assert!(wants_runner(true, true, WTS_AT, LOAD_MIN));
         assert!(!wants_runner(false, true, 2, 20), "runner closed: the bank rule");
@@ -1768,7 +1773,7 @@ mod tests {
         assert!(!tick("Wts Test", &w, &mut out(), &mut DuelCtl::default(), 45, 45), "no fight while giving");
         // the load gone (traded): due ends, the Steel fights on
         w.inv.slots.retain(|x| x.is_some_and(|(o, _)| o == 379));
-        w.inv.slots.push(Some((crate::ids::COINS, COIN_FLOAT)));
+        w.inv.slots.push(Some((crate::ids::COINS, 3200)));
         assert!(loot_due("Wts Test", &w).is_none());
         assert!(!GIVING.lock().unwrap().contains_key("Wts Test"), "the give is over");
         // a full pack with the runner closed: not due (the bank rule)
@@ -1791,6 +1796,22 @@ mod tests {
         if crate::fleet::nearest_bank(&rt, &w).is_some() {
             assert!(!fighter_plan("Dung Test", &w, &rt).is_empty(), "the planner walks it to a bank from the dungeon");
         }
+    }
+
+    /// after a reload the deal waits for every online Steel's levels (a partial deal sent the stat-less ones on long trips
+    /// to the open pens and shifted the gated pens' name order)
+    #[test]
+    fn reload_deal_waits_for_every_online_steels_levels() {
+        let mut s = Shared::default();
+        s.live.insert("Aa Steel".into(), Live { online: true, ..Default::default() });
+        s.live.insert("Ab Steel".into(), Live { online: true, ..Default::default() });
+        s.live.insert("Zz Steel".into(), Live { online: false, ..Default::default() });
+        let names = ["Aa Steel", "Ab Steel", "Zz Steel"];
+        s.duel.stats.insert("Ab Steel".into(), (60, 60, 40, 50, 0));
+        assert!(deal_waits(&s, &names, false), "Aa Steel is online without levels");
+        assert!(!deal_waits(&s, &names, true), "mid-run: deal (a stat-less Steel keeps its old pen)");
+        s.duel.stats.insert("Aa Steel".into(), (60, 60, 40, 50, 0));
+        assert!(!deal_waits(&s, &names, false), "an offline Steel doesn't hold the deal");
     }
 
     #[test]

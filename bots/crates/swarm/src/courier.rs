@@ -1420,7 +1420,7 @@ pub fn special(m: &Member) -> bool { lobster::is_lobster(m) || loot::is_runner(m
 ///   161, nearly killed Bo Chandl (16 hp, down to 7) on his first walk there, 2026-11-25); hobgoblins 3088,3722 (south
 ///   of the mine, risk 15; 18 ticks from the camp vs 133 to the bank). Deaths there are acceptable: it holds only a load.
 /// - **The Steel:** with WTS_AT free slots or fewer and a load of LOAD_MIN slots (farm::runner_load: everything it doesn't
-///   keep, coins over farm::COIN_FLOAT; never a law or nature talisman, those it banks itself at once), it walks to the spot,
+///   keep; coins stay, they fund its rune gear; a lone law/nature talisman it banks itself at once), it walks to the spot,
 ///   says `wts loot <slots>`, the runner answers `<name> trade me` (or `<name> no loot` without the room), and the Steel offers
 ///   the load (its published `offer`) in one trade, then walks back to its camp.
 /// - **Bank to bank:** a runner holding anything walks to the Edgeville booth, deposits it all, and goes back.
@@ -1466,8 +1466,9 @@ pub mod loot {
         wants: HashMap<String, u32>,
         /// desk trades booked (the desk's `done` as last seen), and when each was
         done: u64, takes: Vec<Instant>, took_items: u64,
-        /// what the runner held on its last look (a drop to empty at the booth is a banked load)
-        held: Vec<(u16, u32)>,
+        /// what the runner held when its deposit began (plan), and the Steels' loads taken since the last deposit: the pack
+        /// empty at the booth after that is a banked load (the first deposit of a drafted Fisher's leftovers is not one)
+        carry: Vec<(u16, u32)>, pending: u32,
         banked: HashMap<u16, u64>, loads: u64, answers: u64, nos: u64,
         line: Option<Instant>,
         started: Option<Instant>,
@@ -1557,17 +1558,22 @@ pub mod loot {
             b.open = here && held.is_empty() && !in_trade(w);
             b.seen = Some(Instant::now());
             b.started.get_or_insert_with(Instant::now);
-            // banked: the pack went empty at the Edgeville booth
-            if held.is_empty() && !b.held.is_empty() && by_booth(w) {
-                let n: u32 = b.held.iter().map(|(_, c)| *c).sum();
-                for (o, c) in &b.held { *b.banked.entry(*o).or_default() += *c as u64; }
-                b.loads += 1;
+            // banked: the pack went empty at the Edgeville booth after a deposit of Steels' loads
+            if held.is_empty() && !b.carry.is_empty() && by_booth(w) {
+                let carry = std::mem::take(&mut b.carry);
+                let n: u32 = carry.iter().map(|(_, c)| *c).sum();
                 let mut kinds: HashMap<u16, u32> = HashMap::new();
-                for (o, c) in &b.held { *kinds.entry(*o).or_default() += *c; }
+                for (o, c) in &carry { *kinds.entry(*o).or_default() += *c; }
                 let mut k: Vec<(u16, u32)> = kinds.into_iter().collect(); k.sort();
-                events.push(format!("{name}: LOOT RUNNER banked load #{} at Edgeville: {n} items {:?}", b.loads, k));
+                if b.pending > 0 {
+                    for (o, c) in &k { *b.banked.entry(*o).or_default() += *c as u64; }
+                    b.loads += 1;
+                    events.push(format!("{name}: LOOT RUNNER banked load #{} at Edgeville ({} Steels' loads): {n} items {:?}", b.loads, b.pending, k));
+                } else {
+                    events.push(format!("{name}: LOOT RUNNER banked its own leftovers at Edgeville: {n} items {:?}", k));
+                }
+                b.pending = 0;
             }
-            if !window_recent { b.held = held.clone(); }
             if b.line.is_none_or(|t| t.elapsed() >= STATUS_EVERY) {
                 b.takes.retain(|t| t.elapsed() < Duration::from_secs(3600));
                 let mins = b.started.map_or(0, |t| t.elapsed().as_secs() / 60);
@@ -1609,7 +1615,7 @@ pub mod loot {
             let fresh = (done.saturating_sub(b.done) as usize).min(rates.len());
             b.done = b.done.max(done);
             rates[rates.len() - fresh..].iter().map(|(p, items, ticks)| {
-                b.takes.push(Instant::now()); b.took_items += *items as u64; b.wants.remove(p);
+                b.takes.push(Instant::now()); b.took_items += *items as u64; b.wants.remove(p); b.pending += 1;
                 (p.clone(), format!("{name}: LOOT RUNNER took {p}'s load: {items} items in {ticks} ticks ({} free now); to the Edgeville bank", w.free_slots()))
             }).collect()
         };
@@ -1637,6 +1643,7 @@ pub mod loot {
         let kinds = bank_kinds(&held, west);
         if !kinds.is_empty() && !serving && !in_trade(w) {
             if !by_booth(w) { return Some(vec![Action::Travel(Goal::near(0, BOOTH.1, BOOTH.2, 3))]); }
+            { let mut all = BOOK.lock().unwrap(); let b = all.entry(pen).or_default(); if b.carry.is_empty() { b.carry = held.clone(); } }
             sh.lock().unwrap().event(format!("{}: LOOT RUNNER bank: depositing {} kinds ({} items) at Edgeville", m.name, kinds.len(), held.iter().map(|(_, c)| *c).sum::<u32>()));
             return Some(vec![Action::BankOps { booth: BOOTH, ops: kinds.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }]);
         }

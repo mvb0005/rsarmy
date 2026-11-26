@@ -206,7 +206,7 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   - giants: 3097,9872 by the trapdoor (risk 6). 3110,9907, past the north door, took Bo Chandl (16 hp) to 7 hp on the way;
   - hobgoblins: 3088,3722.
 - **The trade:** with ≤ `WTS_AT` (6) free slots and a load of ≥ `LOAD_MIN` (4) slots, a Steel walks to the spot while the runner
-  is open (`open_to`). The load (`runner_load`) is everything not kept, plus coins over `COIN_FLOAT` (500). It says
+  is open (`open_to`). The load (`runner_load`) is everything not kept; coins stay (they fund the rune gear buys). It says
   `wts loot <slots>`, the runner answers `<name> trade me` or `<name> no loot`, and one ToOwner trade moves the published offer
   (`loot::offer`: both sides read the same load). The Steel then walks back to camp. It gives up after 5 min and uses the bank
   rule for 10 min. A runner closed or missing: the old bank rule at ≤ 2 free slots, now from the dungeon too.
