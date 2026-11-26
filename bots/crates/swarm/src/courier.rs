@@ -1651,7 +1651,10 @@ pub mod loot {
             if let Some(v) = crate::fleet::want_coins(m, w, rt, sh, TWO_FARES) { state("loot runner: fares from the Treasurer"); return Some(v); }
             state("loot runner: earning the boat fare"); return Some(crate::fleet::earn_fare(w, rt).unwrap_or_default());
         }
-        let serving = desk(pen).is_some_and(|d| crate::desk::has_work(sh, &d));
+        // a queued Steel whose load doesn't fit the free slots is not served: bank first (Gwen kept 15 free after Fen's load
+        // and sat serving Ada's 20-slot load, "doesn't have enough inventory space", for 2 h, 2026-11-25)
+        let need = BOOK.lock().unwrap().get(pen).and_then(|b| b.wants.values().max().copied()).unwrap_or(0) as usize;
+        let serving = desk(pen).is_some_and(|d| crate::desk::has_work(sh, &d)) && w.free_slots() >= need;
         let held: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
         let kinds = bank_kinds(&held, west);
         if !kinds.is_empty() && !serving && !in_trade(w) {
