@@ -561,6 +561,16 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
     {
         let ws = crate::supply::ware_desk();
         let here = w.pos().is_some_and(|(x, z, l)| l == 0 && (x - ws.at.0).abs().max((z - ws.at.1).abs()) <= ws.radius);
+        // a called Steel standing in the law line wins over the anvil desks (Tia stood at the anvils waiting for laws, and the ware
+        // desk closed every law window as a stranger's: "no line of ours holds", Bo/Cy/Gus Steel, 2026-11-25)
+        let law_first = here && {
+            let me = w.pos();
+            let spec = me.map(|p| law_desk((p.0, p.1)));
+            let called: Vec<String> = LAW_FROM.lock().unwrap().iter().filter(|(_, (c, _))| c == name).map(|(s, _)| s.clone()).collect();
+            let near = me.is_some_and(|me| { let s = sh.lock().unwrap(); called.iter().any(|st| s.live.get(st).and_then(|l| l.pos).is_some_and(|sp| sp.2 == me.2 && (sp.0 - me.0).abs().max((sp.1 - me.1).abs()) <= 8)) });
+            near && spec.as_ref().is_some_and(|sp| crate::desk::has_work(sh, sp))
+        };
+        if law_first { return Some(law_desk((w.pos()?.0, w.pos()?.1))); }
         if here && (window_recent || crate::desk::has_work(sh, &ws) || crate::desk::has_work(sh, &crate::supply::anvil_bar_desk())) && crate::supply::station_courier(&sh.lock().unwrap()).as_deref() == Some(name) { return Some(ws); }
     }
     let at_pk = at_pickup(w) && (window_recent || crate::desk::has_work(sh, &pickup_desk()));
