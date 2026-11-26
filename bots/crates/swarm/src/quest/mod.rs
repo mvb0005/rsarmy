@@ -1312,7 +1312,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             let Some(mut v) = to_booth(run, w, rt, booth) else { return Plan::Stuck(format!("{}: no way to the bank", title)) };
             // never more than fits, leaving one slot (a drop, a quest item)
             let room = (w.free_slots() as u32).saturating_sub(1).max(1);
-            let target = w.inv.count(obj) + (n - w.inv.count(obj)).min(room);
+            // (coins stack into one slot: the room cap made Mae Steel's dice money come out 26 coins a think, to the
+            // 13-repeat STUCK, 2026-11-26)
+            let target = if obj == crate::ids::COINS { n } else { w.inv.count(obj) + (n - w.inv.count(obj)).min(room) };
             v.push(Action::BankOps { booth, ops: vec![BankOp::WithdrawN { obj, n: target }], timeout: 60 });
             Plan::Act(v)
         }
@@ -2031,6 +2033,26 @@ mod tests {
         w.bank.slots = vec![None; 8];
         let mut run = Run::new(&Q);
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins));
+    }
+
+    #[test]
+    fn coin_withdraw_n_takes_the_whole_stack_or_asks_the_treasury_for_it() {
+        // Mae Steel's dice money (Death Plateau, 1100): withdrawn 26 coins a think by the room cap, to a 13-repeat STUCK
+        static Q: Quest = Quest { id: "cook", step: |_, _| Do::WithdrawN { obj: crate::ids::COINS, n: 1100, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR } };
+        let mut w = World::default();
+        w.if_colours.insert(db().unwrap().quests["cook"].com, RED);
+        w.bank_seen = true;
+        w.inv.slots = vec![None; 28];
+        w.bank.slots = vec![Some((crate::ids::COINS, 5000))];
+        w.me.pos = Some((3092, 3243, 0));
+        let mut run = Run::new(&Q);
+        run.teleport = true;
+        let p = plan(&mut run, &w, &HashMap::new());
+        assert!(matches!(&p, Plan::Act(v) if v.iter().any(|a| matches!(a, Action::BankOps { ops, .. } if ops == &vec![BankOp::WithdrawN { obj: crate::ids::COINS, n: 1100 }]))), "all 1100 in one go: {p:?}");
+        // bank + pack short of it: the treasury for the whole count
+        w.bank.slots = vec![Some((crate::ids::COINS, 264))];
+        assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::NeedCoins));
+        assert_eq!(NEED_COINS.with(|c| c.get()), 1100);
     }
 
     #[test]
