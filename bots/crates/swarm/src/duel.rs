@@ -262,6 +262,8 @@ pub fn prayer_mask(w: &World) -> u16 {
 /// f+1, the timer is due at f+6 (processPlayers); the re-arm sent on f+4 is read at f+5, and a tick late (f+6, in
 /// processClientsIn) is still in time. 4 is one re-arm per 5-tick drain period with that one tick of slack.
 pub const REFLICK_EVERY: u64 = 4;
+/// frames a finished fight's set stays up untouched, waiting for the farm's next target (no buttons meanwhile)
+const GRACE: u64 = 3;
 /// the drain timer's interval: prayers up longer than this past their last arm may have paid a point (mode "hold")
 const DRAIN_TICKS: u64 = 5;
 /// the server's per-tick cap on USER_EVENT packets (ClientGameProtCategory.ts; IF_BUTTON, OPNPC, OPHELD…). The rest wait a tick
@@ -377,6 +379,8 @@ pub struct Flick {
     drops_run: u32, paused_until: u64, boost_off_until: u64,
     /// the frame of the last batch sent (one per frame: pre_attack runs after step in the same frame)
     sent_frame: Option<u64>,
+    /// the last fighting frame and its set (the grace after a kill)
+    fight: Option<(u64, u16)>,
     /// the last frame a point drained (a dropped re-arm is invisible in the varps: the drain shows it)
     drained_at: Option<u64>,
     pub toggles: u64, pub drops: u64, pub lag: u64,
@@ -425,12 +429,19 @@ impl Flick {
             }
         }
         if !i.can_toggle || i.frame < self.paused_until { return FlickCmd::None; }
-        let mut want = if i.able && i.fighting { i.want } else { 0 };
+        if i.able && i.fighting { self.fight = Some((i.frame, i.want)); }
+        // the fight just ended (a kill): hold the set GRACE frames untouched, no buttons (a loot walk is safe). The farm's
+        // next target usually comes in that time, and then nothing needs to flip for its first swing
+        let grace = self.fight.filter(|(f, _)| i.able && !i.fighting && i.frame <= f + GRACE).map(|(_, w)| w);
+        let mut want = if i.able && i.fighting { i.want } else { grace.unwrap_or(0) };
         if i.frame < self.boost_off_until { want &= PROTECT; }
         let a = anchor(want);
         let cmd = if want != 0 && i.on == want {
             let due = |n: u64| self.armed.is_none_or(|a| i.frame >= a + n);
-            if want.count_ones() <= 2 {
+            if grace.is_some() {
+                // no re-arm without a fight: off when one is due (free), else leave it
+                if due(REFLICK_EVERY) { FlickCmd::Set { off: i.on, on: 0 } } else { FlickCmd::None }
+            } else if want.count_ones() <= 2 {
                 if due(REFLICK_EVERY) { FlickCmd::Rearm { mask: want } } else { FlickCmd::None }
             } else if (i.swung_now && due(2)) || due(REFLICK_EVERY) || (due(REFLICK_EVERY - 1) && i.swing.is_some() && !swing_at(i.swing, i.frame + 1)) {
                 // read at frame+1, which isn't one of our swing ticks: the boosts are off only there. First choice: the reply
@@ -834,17 +845,26 @@ mod flick_tests {
         assert_eq!(fl.step(&fin(9, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule");
         let mut i = fin(9, 0, MELEE3); i.able = false;
         assert_eq!(Flick::default().pre_attack(&i), FlickCmd::None, "control off or no points");
-        // the last fight's Off went out last frame, the next target's attack goes out now: On on top of the Off in flight
+        // a kill, the next target within the grace: the set stays up, the farm's attack goes alone
         let mut fl = Flick::default();
         assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
-        let mut i = fin(1, MELEE3, MELEE3); i.fighting = false;
-        assert_eq!(fl.step(&i), FlickCmd::Set { off: MELEE3, on: 0 });
-        assert_eq!(fl.step(&i), FlickCmd::None);
+        assert_eq!(fl.step(&fin(1, MELEE3, MELEE3)), FlickCmd::None);
         let mut i = fin(2, MELEE3, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::None, "grace: no Off");
+        assert_eq!(fl.pre_attack(&fin(2, MELEE3, MELEE3)), FlickCmd::None, "already up: nothing to flip for the first swing");
+        assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "the new fight re-arms on schedule");
+        // the last fight's Off went out last frame (a re-arm fell due in the grace), the next attack now: On on top of it
+        let mut fl = Flick::default();
+        assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        assert_eq!(fl.step(&fin(1, MELEE3, MELEE3)), FlickCmd::None);
+        for f in 2..=3 { let mut i = fin(f, MELEE3, MELEE3); i.fighting = false; assert_eq!(fl.step(&i), FlickCmd::None); }
+        let mut i = fin(4, MELEE3, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::Set { off: MELEE3, on: 0 }, "a re-arm due in the grace: off instead (free)");
+        let mut i = fin(5, MELEE3, MELEE3); i.fighting = false;
         assert_eq!(fl.step(&i), FlickCmd::None, "the Off is in flight");
-        assert_eq!(fl.pre_attack(&fin(2, MELEE3, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "built on the Off's result, not the stale varps");
-        assert_eq!(fl.step(&fin(3, 0, MELEE3)), FlickCmd::None, "waits for the On");
-        assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::None, "landed: no extra flips");
+        assert_eq!(fl.pre_attack(&fin(5, MELEE3, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "built on the Off's result, not the stale varps");
+        assert_eq!(fl.step(&fin(6, 0, MELEE3)), FlickCmd::None, "waits for the On");
+        assert_eq!(fl.step(&fin(7, MELEE3, MELEE3)), FlickCmd::None, "landed: no extra flips");
         // the farm's OPNPC2 follows the buttons: [buttons…, attack] like every other batch
         assert!(FlickCmd::Set { off: 0, on: MELEE3 }.buttons().len() + 1 <= MAX_USER_EVENTS);
     }
@@ -864,15 +884,18 @@ mod flick_tests {
         let mut fl = Flick::default();
         assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
         assert_eq!(fl.step(&fin(1, MELEE3, MELEE3)), FlickCmd::None);
-        let mut i = fin(2, MELEE3, MELEE3); i.fighting = false;
-        assert_eq!(fl.step(&i), FlickCmd::Set { off: MELEE3, on: 0 });
-        let mut i = fin(3, 0, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) });
+        assert_eq!(fl.step(&fin(5, PROTECT, MELEE3)), FlickCmd::Arm { anchor: PROTECT, on: MELEE3 });
+        for f in 6..=8 { let mut i = fin(f, MELEE3, MELEE3); i.fighting = false; assert_eq!(fl.step(&i), FlickCmd::None, "grace {f}: no buttons"); }
+        let mut i = fin(9, MELEE3, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::Set { off: MELEE3, on: 0 }, "off once the grace is over");
+        let mut i = fin(10, 0, MELEE3); i.fighting = false;
         assert_eq!(fl.step(&i), FlickCmd::None);
-        let mut i = fin(4, 0, MELEE3); i.can_toggle = false;
+        let mut i = fin(11, 0, MELEE3); i.can_toggle = false;
         assert_eq!(fl.step(&i), FlickCmd::None, "a trade or bank window: the buttons' if_close would shut it");
-        let mut i = fin(5, 0, MELEE3); i.able = false;
+        let mut i = fin(12, 0, MELEE3); i.able = false;
         assert_eq!(fl.step(&i), FlickCmd::None, "no points or control off: never on");
-        let mut i = fin(6, PROTECT | bit(4), MELEE3); i.able = false;
+        let mut i = fin(13, PROTECT | bit(4), MELEE3); i.able = false;
         assert_eq!(fl.step(&i), FlickCmd::Set { off: PROTECT | bit(4), on: 0 }, "control off turns every prayer off, ones we didn't set too");
         // a lower tier left on (by hand): swapped for the best one
         let mut fl = Flick::default();
