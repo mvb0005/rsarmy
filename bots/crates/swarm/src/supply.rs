@@ -1067,8 +1067,6 @@ const LEDGER: &str = ".tui/rune-buys.json";
 struct Guild {
     /// ware → (the Steel buying it, since)
     claims: HashMap<u16, (String, Instant)>,
-    /// ware → not before (bought or found sold out)
-    next: HashMap<u16, Instant>,
     /// Steel → its shop step: (ware, msg seq, price, the piece it replaces)
     trip: HashMap<String, (u16, u64, u32, Option<u16>)>,
     /// Steel → coins it collects at the treasury
@@ -1085,9 +1083,18 @@ static GUILD_LEDGER: LazyLock<Mutex<Vec<GuildBuy>>> = LazyLock::new(|| {
     Mutex::new(if cfg!(test) { vec![] } else { std::fs::read_to_string(LEDGER).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() })
 });
 fn guild_spent() -> u32 { GUILD_LEDGER.lock().unwrap().iter().map(|b| b.price).sum() }
-/// bought within GUILD_RETRY by the ledger (the in-memory `next` is lost on every hot reload: Ada walked up for the platelegs
-/// Pip had just bought, 2026-11-25)
-fn guild_bought_lately(obj: u16) -> bool { let now = crate::army::epoch(); GUILD_LEDGER.lock().unwrap().iter().any(|b| b.obj == obj && now < b.at + GUILD_RETRY.as_secs()) }
+/// ware → not before (epoch s): bought or found sold out. In `.tui/rune-next.json`: kept in memory, every hot reload (other agents
+/// deploy every ~10 min) sent a Steel up for a piece bought or found gone minutes before (Ada, Lux, Pip, 2026-11-25)
+const NEXT_FILE: &str = ".tui/rune-next.json";
+static GUILD_NEXT: LazyLock<Mutex<HashMap<u16, u64>>> = LazyLock::new(|| {
+    Mutex::new(if cfg!(test) { HashMap::new() } else { std::fs::read_to_string(NEXT_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() })
+});
+fn guild_next_set(obj: u16, at: u64) {
+    let mut n = GUILD_NEXT.lock().unwrap();
+    n.insert(obj, at);
+    if !cfg!(test) { if let Ok(j) = serde_json::to_string(&*n) { let tmp = format!("{NEXT_FILE}.tmp"); if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, NEXT_FILE); } } }
+}
+fn guild_open(obj: u16) -> bool { GUILD_NEXT.lock().unwrap().get(&obj).is_none_or(|t| crate::army::epoch() >= *t) }
 /// coins left under GUILD_CAP (the book's Sources: a dearer guild ware is not ordered)
 fn guild_left() -> u32 { GUILD_CAP.saturating_sub(guild_spent()) }
 fn guild_record(b: GuildBuy) {
@@ -1127,7 +1134,7 @@ pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     // the shop step ended (the plan runs on an idle exec)
     if let Some((obj, seq, price, old)) = g.trip.remove(name) {
         g.claims.remove(&obj);
-        g.next.insert(obj, now + GUILD_RETRY);
+        guild_next_set(obj, crate::army::epoch() + GUILD_RETRY.as_secs());
         if holds(w, obj) {
             log.push(format!("{name}: RUNE buy {} {price} for {name} (spent {} of {GUILD_CAP})", name_of(obj), guild_spent() + price));
             guild_record(GuildBuy { who: name.to_string(), item: name_of(obj).to_string(), obj, price, at: crate::army::epoch() });
@@ -1154,7 +1161,7 @@ pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let committed: u32 = g.claims.iter().filter(|(_, (n, _))| n != name).filter_map(|(o, _)| gear::get(*o)).filter_map(|x| x.shops.iter().find(|s| s.qp > 0)).map(|s| s.price).sum();
     let qp = qp_of(w);
     let left = GUILD_CAP.saturating_sub(guild_spent() + committed);
-    let open = |o: u16, g: &Guild| g.next.get(&o).is_none_or(|t| now >= *t) && g.claims.get(&o).is_none_or(|(n, _)| n == name) && !guild_bought_lately(o);
+    let open = |o: u16, g: &Guild| guild_open(o) && g.claims.get(&o).is_none_or(|(n, _)| n == name);
     // the next ware: this Steel's Guild-route orders (weapon first), the target or a lower guild ware that is still an upgrade
     let pick = if refused { None } else {
         b.orders.get(name).into_iter().flatten().filter(|o| o.route == Route::Guild).find_map(|o| {
@@ -1214,11 +1221,10 @@ fn guild_status(b: &Book) -> serde_json::Value {
     let l = GUILD_LEDGER.lock().unwrap();
     let mut by: std::collections::BTreeMap<String, u32> = Default::default();
     for x in l.iter() { *by.entry(x.item.clone()).or_default() += 1; }
-    let now = Instant::now();
     serde_json::json!({ "spent": l.iter().map(|x| x.price).sum::<u32>(), "cap": GUILD_CAP, "bought": by, "buys": l.iter().rev().take(30).map(|x| serde_json::json!({"who": x.who, "item": x.item, "price": x.price, "at": x.at})).collect::<Vec<_>>(),
         "visits": b.guild.visits, "misses": b.guild.misses,
         "claims": b.guild.claims.iter().map(|(o, (n, t))| serde_json::json!({ "item": name_of(*o), "by": n, "for_s": t.elapsed().as_secs() })).collect::<Vec<_>>(),
-        "next": b.guild.next.iter().filter(|(_, t)| now < **t).map(|(o, t)| (name_of(*o).to_string(), serde_json::json!(t.duration_since(now).as_secs()))).collect::<serde_json::Map<_, _>>(),
+        "next": GUILD_NEXT.lock().unwrap().iter().filter(|(_, t)| crate::army::epoch() < **t).map(|(o, t)| (name_of(*o).to_string(), serde_json::json!(t - crate::army::epoch()))).collect::<serde_json::Map<_, _>>(),
         "coins": b.guild.coins.iter().map(|(n, c)| serde_json::json!({ "by": n, "coins": c })).collect::<Vec<_>>() })
 }
 
@@ -1646,7 +1652,7 @@ mod tests {
         let st = stats(40, 1);
         BOOK.lock().unwrap().orders.insert(name.to_string(), vec![order(RUNE_SWORD, Route::Guild, score_of(MITH_SCIM), &st)]);
     }
-    fn guild_reset() { let mut b = BOOK.lock().unwrap(); b.guild = Guild::default(); b.orders.clear(); drop(b); GUILD_LEDGER.lock().unwrap().clear(); }
+    fn guild_reset() { let mut b = BOOK.lock().unwrap(); b.guild = Guild::default(); b.orders.clear(); drop(b); GUILD_LEDGER.lock().unwrap().clear(); GUILD_NEXT.lock().unwrap().clear(); }
     #[test]
     fn a_guild_buyer_that_finds_0_stock_leaves_and_retries_later() {
         let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1667,7 +1673,7 @@ mod tests {
         assert!(guild_plan("Jo Steel", &jo, &rt).is_some_and(|v| v.iter().all(|a| !matches!(a, Action::Shop { .. }))), "nobody buys it before the retry");
         assert!(events().iter().any(|l| l.contains("RUNE miss Rune sword: sold out")));
         // retry time: Jo buys it, and the ledger books the price
-        BOOK.lock().unwrap().guild.next.insert(RUNE_SWORD, Instant::now());
+        GUILD_NEXT.lock().unwrap().insert(RUNE_SWORD, 0);
         let mut jo = jo;
         assert!(matches!(guild_plan("Jo Steel", &jo, &rt).unwrap().as_slice(), [Action::Shop { .. }]));
         jo.inv.slots[1] = Some((RUNE_SWORD, 1));
@@ -1677,7 +1683,7 @@ mod tests {
         // worn now, the scimitar in the pack: banked (outside the guild, at the nearest bank)
         jo.worn.slots[3] = Some((RUNE_SWORD, 1)); jo.inv.slots[1] = Some((MITH_SCIM, 1));
         assert!(BOOK.lock().unwrap().guild.bank_old.contains_key("Jo Steel"));
-        // a hot reload forgets `next`; the ledger still says it was just bought, so nobody walks up for it
+        // a hot reload forgets the book; the retry mark is on disk, so nobody walks up for it
         BOOK.lock().unwrap().guild = Guild::default();
         assert!(guild_plan("Ira Steel", &guild_world(30_000), &rt).is_some_and(|v| v.iter().all(|a| !matches!(a, Action::Shop { .. }))));
         guild_reset();
@@ -1733,6 +1739,7 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
     crate::held!(v, BOOK);
     crate::held!(v, HOLDING);
     crate::held!(v, GUILD_LEDGER);
+    crate::held!(v, GUILD_NEXT);
 }
 
 #[cfg(test)]
