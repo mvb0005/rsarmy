@@ -232,7 +232,7 @@ fn iron_bar(w: &World) -> Do {
     Do::OpLocAny { loc: super::squire::IRON_ROCK, op: 1, at: super::squire::IRON_ROCKS, gives: super::squire::IRON_ORE }
 }
 
-/// What Tenzing's step still lacks (quest::needs, for the quest-supply path: crate::questsupply trades the trout): ten
+/// What Tenzing's step still lacks (quest::needs, for the quest-supply path: crate::questsupply trades the trout and the bread): ten
 /// cooked trout and ten loaves, each less what we hold and bank. Only from the spiked boots on (map 5 with them, or 6) and
 /// never in a pocket, where `map_step` runs `supplies`. A Steel that fished before the switch and whose raw catch cooks to
 /// the rest lacks no trout: `supplies` finishes it on the range.
@@ -251,9 +251,9 @@ fn needs_at(m: u32, w: &World) -> Vec<(u16, u32)> {
     v
 }
 
-/// Ten loaves and ten cooked trout (and the spiked boots) for Tenzing: None once all are held. The trout come by trade
+/// Ten loaves and ten cooked trout (and the spiked boots) for Tenzing: None once all are held. Both come by trade
 /// (quest::needs → crate::questsupply) ahead of this step; the fishing and cooking below are the fallback, when no producer
-/// serves them in time.
+/// serves them in time (the bread: the bread Baker).
 fn supplies(w: &World) -> Option<Do> {
     let (bread, trout, raw) = (w.inv.count(BREAD), w.inv.count(TROUT), w.inv.count(RAW_TROUT));
     // leftovers of the fishing: burnt fish and salmon (Fishing 30 lures them too) go overboard
