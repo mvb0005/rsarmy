@@ -109,6 +109,11 @@ const BET_COINS: u32 = 1100;
 pub const KEEP: &[u16] = &[ALE, BREAD, TROUT, RAW_TROUT, FLY_ROD, FEATHER, IRON_BAR, super::squire::IRON_ORE, CLIMBING_BOOTS,
     SPIKED_BOOTS, COMBINATION, IOU, SECRET_MAP, CERT, BALL_RED, BALL_BLUE, BALL_YELLOW, BALL_PURPLE, BALL_GREEN, COINS];
 
+/// this quest's own items that may go to the bank to make room once the spiked boots are made (Tenzing's supplies): the
+/// fishing kit and the boots' iron. The spec withdraws each itself when it needs it again (quest::fetched_by_spec), so the
+/// bank-first rule never fetches them back into a full pack.
+pub const SPARE: &[u16] = &[FLY_ROD, FEATHER, RAW_TROUT, IRON_BAR, super::squire::IRON_ORE];
+
 // ---------- the pockets ----------
 
 /// this quest's boxes (quest::boxes checks them against the map)
@@ -227,7 +232,28 @@ fn iron_bar(w: &World) -> Do {
     Do::OpLocAny { loc: super::squire::IRON_ROCK, op: 1, at: super::squire::IRON_ROCKS, gives: super::squire::IRON_ORE }
 }
 
-/// Ten loaves and ten cooked trout (and the spiked boots) for Tenzing: None once all are held.
+/// What Tenzing's step still lacks (quest::needs, for the quest-supply path: crate::questsupply trades the trout): ten
+/// cooked trout and ten loaves, each less what we hold and bank. Only from the spiked boots on (map 5 with them, or 6) and
+/// never in a pocket, where `map_step` runs `supplies`. A Steel that fished before the switch and whose raw catch cooks to
+/// the rest lacks no trout: `supplies` finishes it on the range.
+pub fn needs(w: &World) -> Vec<(u16, u32)> {
+    if in_pocket(w) { return vec![]; }
+    let j = db().map(|d| journal_text(w, d)).unwrap_or_default();
+    needs_at(map(&j), w)
+}
+fn needs_at(m: u32, w: &World) -> Vec<(u16, u32)> {
+    if !(m == 6 || (m == 5 && w.has(SPIKED_BOOTS))) { return vec![]; }
+    let (trout, raw) = (w.inv.count(TROUT) + banked(w, TROUT), w.inv.count(RAW_TROUT));
+    let bread = w.inv.count(BREAD) + banked(w, BREAD);
+    let mut v = vec![];
+    if trout < 10 && w.inv.count(TROUT) + raw < 10 { v.push((TROUT, 10 - trout)); }
+    if bread < 10 { v.push((BREAD, 10 - bread)); }
+    v
+}
+
+/// Ten loaves and ten cooked trout (and the spiked boots) for Tenzing: None once all are held. The trout come by trade
+/// (quest::needs → crate::questsupply) ahead of this step; the fishing and cooking below are the fallback, when no producer
+/// serves them in time.
 fn supplies(w: &World) -> Option<Do> {
     let (bread, trout, raw) = (w.inv.count(BREAD), w.inv.count(TROUT), w.inv.count(RAW_TROUT));
     // leftovers of the fishing: burnt fish and salmon (Fishing 30 lures them too) go overboard
@@ -253,6 +279,11 @@ fn supplies(w: &World) -> Option<Do> {
         return Some(Do::FishSpot { ntype: LURE_SPOT, at: LURE_TILES });
     }
     if bread < 10 {
+        // ten loaves need ten slots: the fishing kit and the boots' leftovers go to the bank first (SPARE; Ivo Steel held 14
+        // trout, the rod, feathers, a bar and 3 ore, and the baker said "no inventory space": STUCK, 2026-11-26)
+        if w.free_slots() < (10 - bread) as usize && SPARE.iter().any(|o| w.has(*o)) {
+            return Some(Do::MakeRoom { slots: (10 - bread) as usize, also: SPARE });
+        }
         if banked(w, BREAD) > 0 { return Some(Do::WithdrawN { obj: BREAD, n: 10, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR }); }
         return Some(Do::BuyN { npc: BAKER, at: AT_BAKER, obj: BREAD, slot: BAKER_BREAD_SLOT, n: 10 });
     }
@@ -502,5 +533,50 @@ mod tests {
         assert!(matches!(equip_step(50, &w), Some(Do::Dice { npc: HAROLD, bet: 101, .. })));
         let w = world(&[(IOU, 1)]);
         assert_eq!(equip_step(55, &w), Some(Do::OpHeldTalk { obj: IOU, gives: COMBINATION }));
+    }
+
+    #[test]
+    fn needs_declare_tenzings_trout_and_bread_from_the_spiked_boots_on() {
+        // before the boots: nothing yet
+        assert_eq!(needs_at(4, &world(&[])), vec![]);
+        assert_eq!(needs_at(5, &world(&[(CLIMBING_BOOTS, 1)])), vec![], "boots not made yet");
+        // a fresh Steel with the boots: both, all ten
+        assert_eq!(needs_at(5, &world(&[(SPIKED_BOOTS, 1)])), vec![(TROUT, 10), (BREAD, 10)]);
+        assert_eq!(needs_at(6, &world(&[])), vec![(TROUT, 10), (BREAD, 10)]);
+        // Ivo Steel, live 2026-11-26: 14 cooked trout, the rod and feathers, on his way to the baker: only the bread
+        let ivo: Vec<(u16, u32)> = [(FEATHER, 54_667), (SPIKED_BOOTS, 1), (COINS, 8205), (IRON_BAR, 1), (COMBINATION, 1), (FLY_ROD, 1)].into_iter()
+            .chain(std::iter::repeat_n((TROUT, 1), 14)).collect();
+        assert_eq!(needs_at(5, &world(&ivo)), vec![(BREAD, 10)]);
+        // part cooked: the rest by trade; banked trout count (the spec withdraws them)
+        let mut w = world(&[(SPIKED_BOOTS, 1), (TROUT, 1), (TROUT, 1), (TROUT, 1), (TROUT, 1), (BREAD, 1)]);
+        assert_eq!(needs_at(5, &w), vec![(TROUT, 6), (BREAD, 9)]);
+        w.bank_seen = true; w.bank.slots = vec![Some((TROUT, 6)), Some((BREAD, 9))];
+        assert_eq!(needs_at(5, &w), vec![]);
+        // mid-fishing before the switch: a raw catch that cooks to ten is finished on the old path
+        let mid: Vec<(u16, u32)> = [(SPIKED_BOOTS, 1)].into_iter().chain(std::iter::repeat_n((TROUT, 1), 4)).chain(std::iter::repeat_n((RAW_TROUT, 1), 6)).collect();
+        assert_eq!(needs_at(5, &world(&mid)), vec![(BREAD, 10)]);
+        let few: Vec<(u16, u32)> = [(SPIKED_BOOTS, 1)].into_iter().chain(std::iter::repeat_n((TROUT, 1), 4)).chain(std::iter::repeat_n((RAW_TROUT, 1), 3)).collect();
+        assert_eq!(needs_at(5, &world(&few)), vec![(TROUT, 6), (BREAD, 10)], "too few raw: the rest by trade");
+        // in a pocket (Tenzing's hut): nothing from here
+        let mut w = world(&[(SPIKED_BOOTS, 1)]);
+        w.me.pos = Some((2820, 3555, 0));
+        assert_eq!(needs(&w), vec![]);
+    }
+
+    #[test]
+    fn bread_makes_room_from_the_fishing_kit_first() {
+        // Ivo Steel's pack at the baker (live, 2026-11-26): 23 slots, 5 free, 10 loaves to buy
+        let ivo: Vec<(u16, u32)> = [(FEATHER, 54_667), (SPIKED_BOOTS, 1), (COINS, 8205), (IRON_BAR, 1), (super::super::squire::IRON_ORE, 1),
+            (super::super::squire::IRON_ORE, 1), (super::super::squire::IRON_ORE, 1), (COMBINATION, 1), (FLY_ROD, 1)].into_iter()
+            .chain(std::iter::repeat_n((TROUT, 1), 14)).collect();
+        let mut w = world(&ivo);
+        w.me.pos = Some((2669, 3312, 0));
+        assert_eq!(supplies(&w), Some(Do::MakeRoom { slots: 10, also: SPARE }));
+        // room made (the kit banked): the baker
+        let mut w = world(&[(SPIKED_BOOTS, 1), (COINS, 8205), (COMBINATION, 1)].into_iter().chain(std::iter::repeat_n((TROUT, 1), 14)).collect::<Vec<_>>());
+        w.me.pos = Some((2669, 3312, 0));
+        assert!(matches!(supplies(&w), Some(Do::BuyN { obj: BREAD, .. })), "{:?}", supplies(&w));
+        // the bank-first rule leaves the spare kit in the bank (the spec fetches it itself)
+        assert!(SPARE.iter().all(|o| super::super::fetched_by_spec("death").contains(o)));
     }
 }

@@ -27,9 +27,9 @@ use crate::net::Out;
 use crate::world::World;
 
 /// item names the market speaks, → obj ids (extend as desks join)
-/// (the raw fish are the Fishing Guild pantry's: crate::pantry)
+/// (the raw fish are the Fishing Guild pantry's: crate::pantry; trout and bread are quest supplies: crate::questsupply)
 const ITEMS: &[(&str, u16)] = &[("coins", crate::ids::COINS), ("feathers", FEATHER), ("raw lobster", 377), ("raw tuna", 359), ("raw swordfish", 371),
-    ("lobster", 379), ("tuna", 361), ("swordfish", 373), ("loot", LOOT)];
+    ("lobster", 379), ("tuna", 361), ("swordfish", 373), ("loot", LOOT), ("trout", 333), ("bread", 2309)];
 /// `wts loot <slots>`: a farm Steel's mixed load for its pen's loot runner (courier.rs loot). No obj has this id: the load
 /// itself is the Steel's published offer (courier::loot::offer), and `<slots>` is the pack slots it fills.
 pub const LOOT: u16 = u16::MAX;

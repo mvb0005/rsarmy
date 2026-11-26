@@ -191,6 +191,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     let mut qfood = swarm::desk::DeskCtl::default(); // a Steel taking shrimps at the cooks' food desk for the giants (farm.rs cook_tick)
     let mut qlaw = swarm::desk::DeskCtl::default(); // a Steel handing its laws to a courier (courier.rs law_giver_tick)
     let mut qmeet = swarm::desk::DeskCtl::default(); // a Steel's private-message meet, either side (chatmarket.rs meet_tick)
+    let mut qqs = swarm::desk::DeskCtl::default(); // a questing Steel taking its quest supplies at a producer's desk (questsupply.rs)
     let mut qc2 = swarm::desk::DeskCtl::default(); // crafter 2's desk in the Air Altar, either side (crafter2.rs)
     let mut qloot = swarm::desk::DeskCtl::default(); // a Steel handing its loot to its pen's loot runner (farm.rs loot_giver_tick)
     let mut fleet_sess = swarm::fleet::Sess::default();
@@ -712,6 +713,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         swarm::desk::leave(sh, &swarm::fleet::bar_out_desk(), name);
                     }
                 }
+                // quest supplies (questsupply.rs): a questing Steel at a producer's desk asks for what its quest declares (`wtb trout 10`)
+                if questing && !on_stage { swarm::questsupply::steel_tick(name, &w, &mut ss.out, sh, &mut qqs, exec.busy()); }
                 // supplies (supply.rs): a Steel (and a courier: it fights for quests too) keeps its weapon order on the book and takes the Buyer's delivery wherever it is;
                 // the Buyer buys and delivers
                 if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }

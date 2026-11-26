@@ -1,0 +1,509 @@
+//! Quest supplies (user, 2026-11-26, seeing Ivo Steel fly-fish and cook trout for Death Plateau: "why is ivo steel cooking?
+//! we should be trading him food if that's what he needs"). One path for any item a quest spec declares (`quest::needs`):
+//! - **The Steel** (quest::role, ahead of the spec's step): walks to the producer's desk and asks in public chat
+//!   (`wtb trout 10`, chatmarket.rs). The producer answers `<name> trade me` or `<name> no trout` (asked again every
+//!   NO_WAIT), and a desk.rs trade moves the items. With no producer online, or nothing served within SUPPLY_WAIT, the
+//!   Steel falls back to the spec's own gathering (death.rs `supplies`) until it holds the items.
+//! - **Producers** are pinned by a roster tag on `Job::Carrier`, the way the lobster courier is. No fleet site has the tag,
+//!   so nothing else deals them work (`courier::special`). Each works one station (single-station roles):
+//!   - the **trout Fisher** (`trout_fish`): a Rimmington Fisher with Fishing ≥ FISH_MIN. It lures trout at Barbarian
+//!     Village (npc 328 0_48_53_freshfish op1; spots from fishing_movement_barbarian_village_enum). Its fly rod comes from
+//!     Gerrant's (its own coins, else the Treasurer). Its feathers come from the Steels' bank stock by the PM meet
+//!     (chatmarket::want), with Gerrant's as the meet's own fallback; the meet banks them and the Fisher draws them at
+//!     Edgeville. Salmon (Fishing 30) goes overboard. It takes a full pack (or HANDIN_LOW while the Cook runs low) to the
+//!     Cook (`trout_in`, ToOwner).
+//!   - the **trout Cook** (`trout_cook`): a Rimmington Cook (Cooking ~90, so no burns) at the long hall's fire beside the
+//!     spots (loc 2732, 3078,3445). It cooks on the fire, drops burnt fish, and holds the cooked stock in its pack. Its desk
+//!     `trout_out` (ToPartner) serves the Steels from that stock. The pack caps the stock: while the Cook is full, the Fisher
+//!     waits beside it.
+//! - **Bread** (Death Plateau's other 10) has no producer: buying it at the Ardougne baker is a shop errand, and the Steel
+//!   runs it itself.
+//! - Logs: `QSUPPLY` lines (drafts, answers, serves, hand-ins, a status line every STATUS_EVERY) and the Steel's `QUEST <id>
+//!   supply` lines. Status: fleet → `quest_supply`.
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::army::{in_trade, Job, Member, Routes, Shared};
+use crate::chatmarket::{self, Heard, OnNo};
+use crate::desk::{DeskCtl, DeskSpec, Flow, Load, Requeue};
+use crate::exec::{Action, BankOp, Cond, Exec};
+use crate::net::Out;
+use crate::webwalk::render::Goal;
+use crate::world::{Region, World};
+
+/// the roster tags (Member.site) of the two producers
+pub const FISH_TAG: &str = "trout_fish";
+pub const COOK_TAG: &str = "trout_cook";
+
+// objs (obj.pack)
+pub const TROUT: u16 = 333;
+pub const RAW_TROUT: u16 = 335;
+pub const RAW_SALMON: u16 = 331;
+pub const BURNT_FISH: u16 = 343;
+pub const FLY_ROD: u16 = 309;
+pub const FEATHER: u16 = chatmarket::FEATHER;
+const COINS: u16 = crate::ids::COINS;
+
+/// Barbarian Village's lure/bait spot (npc.pack 328=0_48_53_freshfish) and the tiles it moves between
+pub const SPOT_NPC: u16 = 328;
+pub const SPOTS: &[(i32, i32)] = &[(3110, 3434), (3110, 3433), (3110, 3432), (3104, 3425), (3104, 3424)];
+/// the long hall's fire (m48_53 LOC 2732 at 6,53; its twin at 3079,3445) and the Cook's tile beside it (the desk spot)
+pub const FIRE: (u16, i32, i32) = (2732, 3078, 3445);
+pub const STAND: (i32, i32) = (3079, 3444);
+/// both producers bank at Edgeville (fleet::BANKS "edgeville")
+pub const BOOTH: (u16, i32, i32) = crate::fleet::BANKS[3];
+/// Gerrant's fishingshop stock3 = fly fishing rod
+const GERRANT_ROD_SLOT: usize = 2;
+
+pub const IN: &str = "trout_in";
+pub const OUT: &str = "trout_out";
+pub fn in_desk() -> DeskSpec { DeskSpec { name: IN, flow: Flow::ToOwner, at: STAND, level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::IfHolding } }
+pub fn out_desk() -> DeskSpec { DeskSpec { name: OUT, flow: Flow::ToPartner, at: STAND, level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::Always } }
+
+/// Fishing to lure trout, Cooking to cook it
+pub const FISH_MIN: u8 = 20;
+pub const COOK_MIN: u8 = 15;
+/// one PM meet's feathers (the Steels hold ~220k between them)
+pub const FEATHER_WANT: u32 = 300;
+/// a Steel waits this long at the desk (from its first ask) before it gathers the items itself
+pub const SUPPLY_WAIT: Duration = Duration::from_secs(10 * 60);
+/// a want not looked at for this long is a new one (the Steel rested or fought meanwhile): its wait starts over
+const WANT_GAP: Duration = Duration::from_secs(120);
+/// the Fisher's feather meet: at most one per this long (a meet that ended without feathers is not re-sent at once)
+const FEATHER_EVERY: Duration = Duration::from_secs(10 * 60);
+static FEATHER_ASKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// fallen back: no desk for this item for this long (or until the need is gone)
+const FELL_FOR: Duration = Duration::from_secs(2 * 3600);
+/// the Cook said no: ask again this much later
+const NO_WAIT: Duration = Duration::from_secs(60);
+/// the Fisher hands in before a full pack once it holds this many and the Cook holds less than this
+pub const HANDIN_LOW: u32 = 10;
+pub const STATUS_EVERY: Duration = Duration::from_secs(300);
+/// the Cook counts as online while its think ran this recently
+const FRESH: Duration = Duration::from_secs(60);
+
+pub fn is_fisher(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(FISH_TAG) }
+pub fn is_cook(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(COOK_TAG) }
+pub fn is_producer(m: &Member) -> bool { is_fisher(m) || is_cook(m) }
+/// an item some producer here makes
+pub fn produces(obj: u16) -> bool { obj == TROUT }
+
+fn on_ground(w: &World) -> bool { w.region() == Region::Surface && w.pos().is_some_and(|p| p.2 == 0) }
+/// standing at the desk (the Cook's tile, within the desk's radius)
+pub fn at_desk(w: &World) -> bool { on_ground(w) && w.dist(STAND.0, STAND.1) <= 6 }
+fn at_booth(w: &World) -> bool { on_ground(w) && w.dist(BOOTH.1, BOOTH.2) <= 4 }
+fn banked(w: &World, o: u16) -> u32 { if w.bank_seen { w.bank.count(o) } else { 0 } }
+fn kinds(w: &World) -> Vec<u16> { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).collect(); v.sort(); v.dedup(); v }
+/// what a producer banks (everything but `keep`)
+fn junk(w: &World, keep: &[u16]) -> Vec<u16> { kinds(w).into_iter().filter(|o| !keep.contains(o)).collect() }
+/// drop every `obj` (keep the rest)
+fn drop_all(w: &World, obj: u16) -> Action { Action::Drop { keep: kinds(w).into_iter().filter(|o| *o != obj).collect() } }
+
+// ---------------------------------------------------------------- shared state
+#[derive(Default)]
+struct Book {
+    cook: Option<String>, fisher: Option<String>,
+    /// the Cook's pack as last seen: cooked, raw, free slots, and when
+    cooked: u32, raw: u32, free: u32, seen: Option<Instant>,
+    /// Steel → the count it asked for
+    wants: HashMap<String, u32>,
+    /// desk trades booked (each desk's `done` as last seen); served Steels and trout, hand-ins and raw trout in
+    done_out: u64, done_in: u64, served: u64, trout: u64, handins: u64, raw_in: u64,
+    answers: u64, nos: u64, fell: u64,
+    line: Option<(Instant, u32, u64)>,
+}
+static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
+
+/// a Steel's open want: the item, the count it must hold, since when, and when last looked at
+#[derive(Clone, Copy, Debug)]
+struct Want { obj: u16, target: u32, since: Instant, seen: Instant }
+static WANTS: LazyLock<Mutex<HashMap<String, Want>>> = LazyLock::new(Default::default);
+/// Steel → (item, when it fell back to gathering it)
+static FELL: LazyLock<Mutex<HashMap<String, (u16, Instant)>>> = LazyLock::new(Default::default);
+
+/// the trout Cook, if its think ran lately
+pub fn cook_online() -> Option<String> { let b = BOOK.lock().unwrap(); b.cook.clone().filter(|_| b.seen.is_some_and(|t| t.elapsed() < FRESH)) }
+/// the item and the count this Steel is collecting at a producer's desk now
+pub fn asking(name: &str) -> Option<(u16, u32)> { WANTS.lock().unwrap().get(name).map(|w| (w.obj, w.target)) }
+
+// ---------------------------------------------------------------- pure decisions (unit tested)
+/// Why a Steel stops waiting for a desk and gathers the items itself: no producer online, or SUPPLY_WAIT gone by.
+pub fn fallback(online: bool, waited: Duration) -> Option<&'static str> {
+    if !online { Some("no producer online") } else if waited > SUPPLY_WAIT { Some("nothing served in 10 min") } else { None }
+}
+/// The Cook's answer to a heard ask: None = not its business (a Steel's `wtb trout <n>` only); Some(true) = `trade me`,
+/// Some(false) = `no trout` (it holds less than asked).
+pub fn answer(steel: bool, buy: bool, obj: u16, n: u32, stock: u32) -> Option<bool> {
+    if !steel || !buy || obj != TROUT || n == 0 { return None; }
+    Some(stock >= n)
+}
+/// What a trade with a Steel moves: its ask of the cooked trout in the Cook's pack. None until the pack holds it.
+pub fn serve_load(cooked: u32, want: u32) -> Option<Load> { let n = want.max(1); (cooked >= n).then(|| vec![(TROUT, n)]) }
+/// The Fisher's hand-in: how many raw trout to give the Cook now. Some(n) when the pack is full, or it holds HANDIN_LOW while
+/// the Cook holds less than that (cooked + raw); never more than the Cook has room for, None when it has none.
+pub fn hand_in(raw: u32, free: usize, cook_free: u32, cook_stock: u32) -> Option<u32> {
+    if raw == 0 || cook_free == 0 { return None; }
+    (free == 0 || (raw >= HANDIN_LOW && cook_stock < HANDIN_LOW)).then(|| raw.min(cook_free))
+}
+
+// ---------------------------------------------------------------- the Steel's side
+/// what the quest role does for a declared need
+#[derive(Debug)]
+pub enum Trip { /** free this many slots first (quest::Do::MakeRoom) */ Room(usize), /** these actions (empty: stand, the session asks and trades) */ Go(Vec<Action>) }
+
+/// The quest role's supply step for quest `id` with `needs` (quest::needs: obj, count still lacking). None: nothing a producer
+/// makes is lacking, or we fell back (the spec gathers). `log` gets the lines worth logging.
+pub fn trip(name: &str, id: &str, needs: &[(u16, u32)], w: &World, log: &mut Vec<String>) -> Option<Trip> {
+    let Some(&(obj, n)) = needs.iter().find(|(o, n)| *n > 0 && produces(*o)) else {
+        WANTS.lock().unwrap().remove(name);
+        FELL.lock().unwrap().remove(name);
+        return None;
+    };
+    if FELL.lock().unwrap().get(name).is_some_and(|(o, t)| *o == obj && t.elapsed() < FELL_FOR) { return None; }
+    let item = chatmarket::item_name(obj).unwrap_or("?");
+    let now = Instant::now();
+    let held = w.inv.count(obj);
+    let cook = cook_online();
+    let want = {
+        let mut m = WANTS.lock().unwrap();
+        let new = !m.contains_key(name);
+        let e = m.entry(name.to_string()).or_insert(Want { obj, target: held + n, since: now, seen: now });
+        let fresh = new || e.obj != obj || now.duration_since(e.seen) > WANT_GAP;
+        if fresh { *e = Want { obj, target: held + n, since: now, seen: now }; }
+        e.seen = now; e.target = held + n;
+        if fresh { log.push(format!("{name}: QUEST {id} supply: {n} {item} from the trout desk at Barbarian Village ({})", cook.as_deref().unwrap_or("no Cook online"))); }
+        *e
+    };
+    if let Some(why) = fallback(cook.is_some(), now.duration_since(want.since)) {
+        WANTS.lock().unwrap().remove(name);
+        FELL.lock().unwrap().insert(name.to_string(), (obj, now));
+        BOOK.lock().unwrap().fell += 1;
+        log.push(format!("{name}: QUEST {id} supply: {why}; gathering the {n} {item} itself"));
+        return None;
+    }
+    if w.free_slots() < n as usize { return Some(Trip::Room(n as usize)); }
+    if at_desk(w) {
+        // an open main interface (the quest journal) blocks the trade, as at the treasury
+        if w.main_if == Some(crate::quest::role::QUEST_JOURNAL_IF) && !in_trade(w) { return Some(Trip::Go(vec![Action::Dialog { choices: vec![], until: Cond::Lacks(u16::MAX), timeout: 5 }])); }
+        return Some(Trip::Go(vec![]));
+    }
+    Some(Trip::Go(vec![Action::Travel(Goal::near(0, STAND.0, STAND.1, 3))]))
+}
+
+/// Every think of a questing Steel (rcarmy): at the desk with an open want, ask the Cook (`wtb trout <n>`) and take the trade.
+pub fn steel_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) {
+    let Some((obj, target)) = asking(name) else { return };
+    let spec = out_desk();
+    let trading = in_trade(w);
+    let held = w.inv.count(obj);
+    if held >= target && !trading {
+        WANTS.lock().unwrap().remove(name);
+        chatmarket::clear(name);
+        crate::desk::leave_paid(sh, &spec, name);
+        sh.lock().unwrap().event(format!("{name}: QUEST supply: holding {held} {} from the trout desk", chatmarket::item_name(obj).unwrap_or("?")));
+        return;
+    }
+    if !at_desk(w) && !trading { return; }
+    let Some(owner) = cook_online() else { return };
+    if trading || !exec_busy {
+        let go = chatmarket::asker_tick(name, &owner, OUT, STAND, true, obj, target.saturating_sub(held), OnNo::Wait(NO_WAIT), w, out, sh);
+        if trading || go { crate::desk::partner_tick(name, &owner, &spec, &vec![], w, out, sh, ctl); }
+    }
+}
+
+// ---------------------------------------------------------------- the producers
+/// One Rimmington Cook and one Rimmington Fisher become the trout producers, once each (fleet::think's draft).
+pub fn draft(s: &mut Shared, moves: &mut usize) {
+    let online = |s: &Shared, n: &str| s.live.get(n).is_some_and(|l| l.online);
+    let lvl = |s: &Shared, n: &str, i: usize| s.fleet.stats.get(n).map_or(1, |x| x.0[i]);
+    let coins = |s: &Shared, n: &str| s.live.get(n).map_or(0, |l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, c)| *c).sum::<u32>());
+    let rimmington = |m: &Member| m.site.as_deref() == Some("fish_rimmington");
+    if *moves < 4 && !s.roster.iter().any(|m| !m.retired && is_cook(m)) {
+        // (never the Rimmington food desk's owner: the fleet's shrimps)
+        let food = crate::fleet::cook_food_owner(s);
+        let pick = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && rimmington(m) && online(s, &m.name) && lvl(s, &m.name, 3) >= COOK_MIN && food.as_deref() != Some(m.name.as_str()))
+            .max_by_key(|m| (lvl(s, &m.name, 3), std::cmp::Reverse(m.name.clone()))).map(|m| (m.name.clone(), lvl(s, &m.name, 3)));
+        if let Some((n, c)) = pick {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = Job::Carrier; m.site = Some(COOK_TAG.into()); }
+            s.event(format!("{n}: QSUPPLY Rimmington Cook → trout Cook (Cooking {c}): cooks at the Barbarian Village fire, serves the questing Steels"));
+            s.save_roster();
+            *moves += 1;
+        }
+    }
+    if *moves < 4 && !s.roster.iter().any(|m| !m.retired && is_fisher(m)) {
+        let pick = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && rimmington(m) && online(s, &m.name) && lvl(s, &m.name, 1) >= FISH_MIN && !crate::farm::on_shift(&m.name))
+            .max_by_key(|m| (coins(s, &m.name), std::cmp::Reverse(m.name.clone()))).map(|m| (m.name.clone(), lvl(s, &m.name, 1), coins(s, &m.name)));
+        if let Some((n, f, c)) = pick {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = Job::Carrier; m.site = Some(FISH_TAG.into()); }
+            s.event(format!("{n}: QSUPPLY Rimmington Fisher → trout Fisher (Fishing {f}, {c} coins): lures trout at Barbarian Village for the trout Cook"));
+            s.save_roster();
+            *moves += 1;
+        }
+    }
+}
+
+/// What a producer's think does at its station (fleet::think): None = its plan runs
+#[derive(Debug)]
+pub enum Mode { /** the Cook's desks */ Desk, /** the Fisher gives the Cook `n` raw trout */ HandIn(u32), /** the Fisher's feather meet owns the exec */ Meet }
+
+/// Every think of a producer: publish the Cook's stock, the status line, and say which desk work it does now.
+pub fn think(name: &str, m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: bool) -> Option<Mode> {
+    if is_cook(m) {
+        let (cooked, raw) = (w.inv.count(TROUT), w.inv.count(RAW_TROUT));
+        let work = crate::desk::has_work(sh, &out_desk()) || crate::desk::has_work(sh, &in_desk());
+        let mut line = None;
+        {
+            let mut b = BOOK.lock().unwrap();
+            b.cook = Some(name.to_string());
+            if !window_recent { b.cooked = cooked; b.raw = raw; b.free = w.free_slots() as u32; }
+            b.seen = Some(Instant::now());
+            if b.line.is_none_or(|l| l.0.elapsed() >= STATUS_EVERY) {
+                let prev = b.line;
+                line = Some(format!("{name}: QSUPPLY trout desk: {cooked} cooked, {raw} raw, {} free ({}) · served {} Steels {} trout · {} hand-ins {} raw · {} answers {} no · {} fallbacks · Fisher {}",
+                    w.free_slots(), prev.map_or("?".into(), |p| format!("{:+}", cooked as i64 - p.1 as i64)), b.served, b.trout, b.handins, b.raw_in, b.answers, b.nos, b.fell, b.fisher.as_deref().unwrap_or("none")));
+                b.line = Some((Instant::now(), cooked, b.served));
+            }
+        }
+        if let Some(l) = line { sh.lock().unwrap().event(l); }
+        // the desks while idle at the fire (nothing raw to cook), or with someone waiting; cooking otherwise (the plan)
+        return (at_desk(w) && w.dist(STAND.0, STAND.1) <= 2 && (window_recent || work || raw == 0)).then_some(Mode::Desk);
+    }
+    if !is_fisher(m) { return None; }
+    BOOK.lock().unwrap().fisher = Some(name.to_string());
+    if chatmarket::meeting(name) { return Some(Mode::Meet); }
+    let raw = w.inv.count(RAW_TROUT);
+    let cook_ok = cook_online().is_some();
+    let (cf, cs) = { let b = BOOK.lock().unwrap(); (b.free, b.cooked + b.raw) };
+    if !at_desk(w) || !cook_ok || raw == 0 { return None; }
+    if window_recent || crate::desk::in_line(sh, &in_desk(), name) { return Some(Mode::HandIn(raw.min(cf.max(1)))); }
+    hand_in(raw, w.free_slots(), cf, cs).map(Mode::HandIn)
+}
+
+/// A producer's desk work this frame (fleet::think, at_desk).
+pub fn tick(name: &str, mode: &Mode, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+    match mode {
+        Mode::Meet => {}
+        Mode::HandIn(n) => {
+            let Some(cook) = cook_online() else { return };
+            crate::desk::partner_tick(name, &cook, &in_desk(), &vec![(RAW_TROUT, *n)], w, out, sh, ctl);
+        }
+        Mode::Desk => cook_desk(name, w, out, exec, sh, ctl),
+    }
+}
+
+fn cook_desk(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+    let (spec_out, spec_in) = (out_desk(), in_desk());
+    let cooked = w.inv.count(TROUT);
+    chatmarket::owner_listen(name, 0, &[OUT], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
+        let steel = s.roster.iter().any(|m| m.name == h.who && m.job == Job::Duelist && !m.retired);
+        let yes = answer(steel, h.buy, h.obj, h.n, cooked)?;
+        let ask = chatmarket::render_ask(h.buy, h.item, h.n);
+        let mut b = BOOK.lock().unwrap();
+        if yes {
+            crate::desk::enqueue(s, &out_desk(), h.who);
+            b.wants.insert(h.who.to_string(), h.n);
+            b.answers += 1;
+            Some((chatmarket::render_trade(h.who), format!("{name}: QSUPPLY answer {} {ask}: trade me (stock {cooked})", h.who)))
+        } else {
+            b.nos += 1;
+            Some((chatmarket::render_no(h.who, "trout"), format!("{name}: QSUPPLY answer {} {ask}: no trout (stock {cooked})", h.who)))
+        }
+    });
+    // the trades booked since the last look, one line each (desk.rs's RATE line has the ticks)
+    let booked = |desk: &str| { let s = sh.lock().unwrap(); s.desks.get(desk).map(|d| (d.done, d.rates.iter().cloned().collect::<Vec<_>>())).unwrap_or_default() };
+    let ((done_o, rates_o), (done_i, rates_i)) = (booked(OUT), booked(IN));
+    let lines: Vec<String> = {
+        let mut b = BOOK.lock().unwrap();
+        let mut v = vec![];
+        let fresh = (done_o.saturating_sub(b.done_out) as usize).min(rates_o.len());
+        b.done_out = b.done_out.max(done_o);
+        for (p, items, ticks) in &rates_o[rates_o.len() - fresh..] { b.served += 1; b.trout += *items as u64; b.wants.remove(p); v.push(format!("{name}: QSUPPLY served {p} {items} trout in {ticks} ticks (stock {cooked})")); }
+        let fresh = (done_i.saturating_sub(b.done_in) as usize).min(rates_i.len());
+        b.done_in = b.done_in.max(done_i);
+        for (p, items, ticks) in &rates_i[rates_i.len() - fresh..] { b.handins += 1; b.raw_in += *items as u64; v.push(format!("{name}: QSUPPLY hand-in from {p}: {items} raw trout in {ticks} ticks")); }
+        v
+    };
+    if !lines.is_empty() { let mut s = sh.lock().unwrap(); for l in lines { s.event(l); } }
+    let wants = BOOK.lock().unwrap().wants.clone();
+    let load_for = move |_: &Shared, sp: &DeskSpec, p: &str| -> Option<Load> {
+        if sp.name == IN { return Some(vec![(RAW_TROUT, 0)]); }
+        serve_load(cooked, wants.get(p).copied().unwrap_or(10))
+    };
+    if exec.busy() && !in_trade(w) { return; }
+    crate::desk::owner_tick(name, &[&spec_out, &spec_in], w, out, sh, ctl, &load_for);
+}
+
+/// A producer's plan (courier::plan, ahead of the generic courier). None: not a producer.
+pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    if is_cook(m) { return Some(cook_plan(m, w, sh)); }
+    if is_fisher(m) { return Some(fisher_plan(m, w, rt, sh)); }
+    None
+}
+
+fn state(sh: &Arc<Mutex<Shared>>, name: &str, s: &str) { sh.lock().unwrap().live.entry(name.to_string()).or_default().state = s.into(); }
+
+/// to the Edgeville booth and run `ops` there
+fn bank(w: &World, ops: Vec<BankOp>) -> Vec<Action> {
+    let mut v = vec![];
+    if !at_booth(w) { v.push(Action::Travel(Goal::near(0, BOOTH.1, BOOTH.2, 3))); }
+    v.push(Action::BankOps { booth: BOOTH, ops, timeout: 45 });
+    v
+}
+
+fn cook_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let junk = junk(w, &[TROUT, RAW_TROUT, BURNT_FISH]);
+    if !junk.is_empty() { state(sh, &m.name, "trout Cook: banking non-essentials at Edgeville"); return bank(w, junk.into_iter().map(BankOp::DepositAll).collect()); }
+    if w.has(BURNT_FISH) { return vec![drop_all(w, BURNT_FISH)]; }
+    if !on_ground(w) || w.dist(STAND.0, STAND.1) > 2 { state(sh, &m.name, "trout Cook: to the Barbarian Village fire"); return vec![Action::Travel(Goal::near(0, STAND.0, STAND.1, 1))]; }
+    let raw = w.inv.count(RAW_TROUT);
+    if raw > 0 {
+        state(sh, &m.name, "trout Cook: cooking");
+        return vec![Action::UseOnLoc { id: FIRE.0, x: FIRE.1, z: FIRE.2, obj: RAW_TROUT, until: Cond::Lacks(RAW_TROUT), timeout: 30 + 5 * raw as u64 }];
+    }
+    vec![]
+}
+
+fn fisher_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let name = m.name.as_str();
+    if chatmarket::meeting(name) { return vec![]; }
+    if w.has(RAW_SALMON) { return vec![drop_all(w, RAW_SALMON)]; }
+    // bank non-essentials, and draw the rod and feathers the bank holds (the meet banks its feathers wherever it met)
+    let mut ops: Vec<BankOp> = junk(w, &[FLY_ROD, FEATHER, COINS, RAW_TROUT]).into_iter().map(BankOp::DepositAll).collect();
+    if !w.has(FLY_ROD) && banked(w, FLY_ROD) > 0 { ops.push(BankOp::WithdrawOne(FLY_ROD)); }
+    if !w.has(FEATHER) && banked(w, FEATHER) > 0 { ops.push(BankOp::Withdraw { obj: FEATHER, got: FEATHER, noted: false, min: 0 }); }
+    if !ops.is_empty() || !w.bank_seen { state(sh, name, "trout Fisher: Edgeville bank"); return bank(w, ops); }
+    if !w.has(FLY_ROD) {
+        let coins = w.inv.count(COINS);
+        if coins < 20 {
+            state(sh, name, "trout Fisher: rod money from the Treasurer");
+            return crate::fleet::want_coins(m, w, rt, sh, 50).unwrap_or_default();
+        }
+        state(sh, name, "trout Fisher: a fly rod at Gerrant's");
+        let g = crate::fleet::sites().gerrant;
+        return vec![Action::Travel(Goal::near(0, g[0], g[1], 3)),
+            Action::Shop { npc: crate::fleet::NPC_GERRANT, sell: vec![], buy: Some((FLY_ROD, GERRANT_ROD_SLOT)), until: Cond::Has(FLY_ROD), timeout: 60 }];
+    }
+    if !w.has(FEATHER) {
+        let due = FEATHER_ASKED.lock().unwrap().get(name).is_none_or(|t| t.elapsed() >= FEATHER_EVERY);
+        if !chatmarket::wanting(name) && due {
+            FEATHER_ASKED.lock().unwrap().insert(name.to_string(), Instant::now());
+            chatmarket::want(name, FEATHER, FEATHER_WANT);
+            sh.lock().unwrap().event(format!("{name}: QSUPPLY trout Fisher: no feathers held or banked; asking the Steels for {FEATHER_WANT} by PM"));
+        }
+        state(sh, name, "trout Fisher: waiting for feathers (PM meet)");
+        return vec![];
+    }
+    let (cf, cs) = { let b = BOOK.lock().unwrap(); (b.free, b.cooked + b.raw) };
+    let raw = w.inv.count(RAW_TROUT);
+    if w.free_slots() == 0 || hand_in(raw, w.free_slots(), cf, cs).is_some() {
+        // (a full Cook: wait beside it; a Steel's trade frees its room)
+        if at_desk(w) { state(sh, name, "trout Fisher: at the Cook"); return vec![]; }
+        state(sh, name, "trout Fisher: to the Cook");
+        return vec![Action::Travel(Goal::near(0, STAND.0, STAND.1, 2))];
+    }
+    state(sh, name, "trout Fisher: luring trout");
+    let g = crate::task::gather::Gather { task: "fish", source: crate::task::gather::Source::Spot { ntype: SPOT_NPC, at: SPOTS.to_vec(), op: 1 }, full: crate::task::gather::Full::Caller };
+    crate::task::gather::step(&g, name, w, &mut crate::task::gather::State::default(), &mut crate::claims::Claims::default())
+}
+
+/// fleet status → "quest_supply"
+pub fn status() -> serde_json::Value {
+    let b = BOOK.lock().unwrap();
+    serde_json::json!({ "cook": b.cook, "fisher": b.fisher, "online": b.seen.is_some_and(|t| t.elapsed() < FRESH), "cooked": b.cooked, "raw": b.raw, "free": b.free,
+        "served": b.served, "trout": b.trout, "handins": b.handins, "raw_in": b.raw_in, "answers": b.answers, "nos": b.nos, "fallbacks": b.fell,
+        "steels_waiting": WANTS.lock().unwrap().keys().cloned().collect::<Vec<_>>() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rs_proto::chat::{pack, unpack};
+
+    fn world(inv: &[(u16, u32)]) -> World {
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        for (i, (o, n)) in inv.iter().enumerate() { w.inv.slots[i] = Some((*o, *n)); }
+        w
+    }
+
+    #[test]
+    fn the_market_speaks_trout_and_bread() {
+        for (text, want) in [
+            (chatmarket::render_ask(true, "trout", 10), chatmarket::Msg::Ask { buy: true, item: "trout".into(), n: 10 }),
+            (chatmarket::render_no("Ned Steel", "trout"), chatmarket::Msg::No { who: "ned steel".into(), item: "trout".into() }),
+            (chatmarket::render_ask(true, "bread", 10), chatmarket::Msg::Ask { buy: true, item: "bread".into(), n: 10 }),
+        ] {
+            let heard = unpack(&pack(&text));
+            assert_eq!(chatmarket::parse(&heard), Some(want), "{text} -> {heard}");
+        }
+        assert_eq!(chatmarket::item_id("Trout"), Some(TROUT));
+        assert_eq!(chatmarket::item_name(TROUT), Some("trout"));
+        assert_eq!(chatmarket::item_id("bread"), Some(crate::quest::death::BREAD));
+    }
+
+    #[test]
+    fn the_cook_answers_steels_for_trout_only() {
+        assert_eq!(answer(true, true, TROUT, 10, 14), Some(true));
+        assert_eq!(answer(true, true, TROUT, 10, 9), Some(false), "short: no trout");
+        assert_eq!(answer(false, true, TROUT, 10, 14), None, "not a Steel");
+        assert_eq!(answer(true, false, TROUT, 10, 14), None, "a wts isn't ours");
+        assert_eq!(answer(true, true, 379, 10, 14), None, "lobsters are the lobster desk's");
+        assert_eq!(serve_load(14, 10), Some(vec![(TROUT, 10)]));
+        assert_eq!(serve_load(9, 10), None);
+    }
+
+    #[test]
+    fn the_fisher_hands_in_a_full_pack_or_early_when_the_cook_runs_low() {
+        assert_eq!(hand_in(27, 0, 28, 0), Some(27), "a full pack");
+        assert_eq!(hand_in(27, 0, 8, 20), Some(8), "only what the Cook has room for");
+        assert_eq!(hand_in(27, 0, 0, 28), None, "a full Cook: wait");
+        assert_eq!(hand_in(12, 14, 28, 4), Some(12), "the Cook is low: 10+ go early");
+        assert_eq!(hand_in(12, 14, 20, 12), None, "the Cook has a Steel's worth: fish on");
+        assert_eq!(hand_in(6, 20, 28, 0), None, "too few to walk over");
+        assert_eq!(hand_in(0, 0, 28, 0), None);
+    }
+
+    #[test]
+    fn a_steel_falls_back_without_a_producer_or_after_ten_minutes() {
+        assert_eq!(fallback(false, Duration::ZERO), Some("no producer online"));
+        assert_eq!(fallback(true, Duration::from_secs(60)), None);
+        assert_eq!(fallback(true, SUPPLY_WAIT + Duration::from_secs(1)), Some("nothing served in 10 min"));
+    }
+
+    #[test]
+    fn trip_ignores_what_no_producer_makes_and_falls_back_with_no_cook() {
+        let mut log = vec![];
+        let w = world(&[(crate::ids::COINS, 500)]);
+        // bread alone: a shop errand, the spec's own
+        assert!(trip("Qs Bread", "death", &[(crate::quest::death::BREAD, 10)], &w, &mut log).is_none());
+        assert!(asking("Qs Bread").is_none());
+        // trout with no Cook online (none has thought in this test process): the spec gathers, and stays on it
+        if cook_online().is_none() {
+            assert!(trip("Qs Trout", "death", &[(TROUT, 10), (crate::quest::death::BREAD, 10)], &w, &mut log).is_none());
+            assert!(log.iter().any(|l| l.contains("no producer online; gathering the 10 trout itself")), "{log:?}");
+            assert!(trip("Qs Trout", "death", &[(TROUT, 10)], &w, &mut log).is_none(), "fallen back: no new want");
+            // held them (the need is gone): the fallback ends with it
+            assert!(trip("Qs Trout", "death", &[], &w, &mut log).is_none());
+            assert!(!FELL.lock().unwrap().contains_key("Qs Trout"));
+        }
+    }
+
+    #[test]
+    fn trip_makes_room_then_walks_to_the_desk() {
+        { let mut b = BOOK.lock().unwrap(); b.cook = Some("Qs Cook".into()); b.seen = Some(Instant::now()); }
+        let mut log = vec![];
+        // 20 slots taken: 8 free < 10 trout
+        let full: Vec<(u16, u32)> = (0..20).map(|i| (1000 + i as u16, 1)).collect();
+        assert!(matches!(trip("Qs Room", "death", &[(TROUT, 10)], &world(&full), &mut log), Some(Trip::Room(10))));
+        assert_eq!(asking("Qs Room"), Some((TROUT, 10)));
+        let mut w = world(&[(TROUT, 3)]);
+        w.me.pos = Some((3200, 3200, 0));
+        let t = trip("Qs Walk", "death", &[(TROUT, 7)], &w, &mut log);
+        assert!(matches!(t, Some(Trip::Go(ref v)) if matches!(v.as_slice(), [Action::Travel(_)])), "{t:?}");
+        assert_eq!(asking("Qs Walk"), Some((TROUT, 10)), "the target counts what it holds");
+        w.me.pos = Some((STAND.0, STAND.1 + 1, 0));
+        assert!(matches!(trip("Qs Walk", "death", &[(TROUT, 7)], &w, &mut log), Some(Trip::Go(ref v)) if v.is_empty()), "at the desk: the session trades");
+        assert!(log.iter().any(|l| l.contains("QUEST death supply: 7 trout from the trout desk")), "{log:?}");
+    }
+}
