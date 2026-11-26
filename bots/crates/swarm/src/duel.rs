@@ -94,6 +94,8 @@ pub struct DuelCtl {
     pub g_bones_owed: u32, pub g_bones_held: u32, pub g_bone_take: Option<Instant>, pub g_bury: Option<Instant>, pub g_buried: u32,
     /// kills confirmed by farm.rs (its kill check), for the FLICK line's kills per hour
     pub g_kill_n: u64,
+    /// the frame farm.rs last sent a delaying op (bury, eat): flick_frame skips the next frame
+    pub g_busy_frame: Option<u64>,
     /// combat prayers at zero drain (flick_frame, docs/PRAYER.md)
     pub flick: Flick, pub flick_io: FlickIo,
 }
@@ -362,6 +364,8 @@ pub struct FlickIn {
     pub swung_now: bool,
     /// our last swing on any npc and the interval: the swing timer runs across targets, so no swing before s + r
     pub last_any: Option<(u64, u64)>,
+    /// a bury / eat op went out last frame: its p_delay makes the server drop buttons read in the next tick
+    pub busy: bool,
 }
 fn swing_at(swing: Option<(u64, u64)>, t: u64) -> bool {
     swing.is_some_and(|(s, r)| r > 0 && t > s && t <= s + 3 * r && (t - s) % r == 0)
@@ -407,6 +411,11 @@ impl Flick {
     }
     /// a point drained while `on` was up: with a boost among them, fall back to Protect only for a while
     pub fn armed_at(&self) -> Option<u64> { self.armed }
+    /// may the farm send a delaying op (bury, eat: p_delay drops our buttons in the tick after) on `frame`? Only when
+    /// nothing is in flight and the next re-arm can't fall in the skipped frame: right after an arm, or with nothing on
+    pub fn may_delay(&self, frame: u64, on: u16) -> bool {
+        on == 0 || (self.pending.is_none() && self.armed.is_some_and(|a| frame + 1 < a + REFLICK_EVERY - 1))
+    }
     pub fn note_drain(&mut self, frame: u64, on: u16) {
         self.drained_at = Some(frame);
         if on & !PROTECT != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
@@ -418,7 +427,9 @@ impl Flick {
         // flick_frame has already stepped this frame (it runs before the think): only a frame where it sent nothing. A batch
         // sent last frame (the last fight's Off) is still in flight: build on the state it leaves, since the server reads
         // ours after it (one TCP stream). Anything older is a drop for step's slow retry to sort out.
-        let base = match self.pending { None => i.on, Some((f, after)) if i.frame <= f + 1 => after, Some(_) => return FlickCmd::None };
+        // never on top of a batch in flight: buttons flip, and one the server dropped (busy) would invert the next
+        if self.pending.is_some() { return FlickCmd::None; }
+        let base = i.on;
         if !i.able || !i.can_toggle || i.frame < self.paused_until || base == want || self.sent_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
         let (off, on) = (base & !want, want & !base);
         if (off.count_ones() + on.count_ones()) as usize + 1 > MAX_USER_EVENTS { return FlickCmd::None; }
@@ -440,7 +451,7 @@ impl Flick {
                 if self.drops_run >= MAX_DROPS { self.drops_run = 0; self.paused_until = i.frame + DROP_PAUSE; self.boost_off_until = i.frame + BOOST_COOLDOWN; }
             }
         }
-        if !i.can_toggle || i.frame < self.paused_until { return FlickCmd::None; }
+        if !i.can_toggle || i.frame < self.paused_until || i.busy { return FlickCmd::None; }
         if i.able && i.fighting { self.fight = Some((i.frame, i.want)); }
         // the fight just ended (a kill): hold the set GRACE frames untouched, no buttons (a loot walk is safe). The farm's
         // next target usually comes in that time, and then nothing needs to flip for its first swing
@@ -592,7 +603,7 @@ pub fn prayers_before_attack(w: &World, out: &mut Out, c: &mut DuelCtl, nid: u16
     let ctl_on = FLICK_ON.load(Ordering::Relaxed);
     let Some(n) = w.npcs.list.iter().find(|n| n.nid == nid) else { return };
     let want = if ctl_on { prayer_choice(w.base_level(PRAYER), melee_npc(n.ntype).is_some(), FLICK_OFFENSE.load(Ordering::Relaxed)) } else { 0 };
-    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None, swung_now: false, last_any: None };
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None, swung_now: false, last_any: None, busy: false };
     let cmd = c.flick.pre_attack(&i);
     for b in cmd.buttons() { out.if_button(b); }
     if cmd != FlickCmd::None {
@@ -663,7 +674,7 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
     let swing = io.last_swing.filter(|(_, n)| Some(*n) == c.g_target).map(|(s, _)| (s, io.rate.unwrap_or(4)));
     let last_any = io.last_swing.map(|(s, _)| (s, io.rate.unwrap_or(4)));
     let swung_now = io.swing_seq.is_some() && w.my_anims.back().is_some_and(|a| a.0 == w.frames && Some(a.1) == io.swing_seq);
-    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing, swung_now, last_any };
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing, swung_now, last_any, busy: c.g_busy_frame.is_some_and(|f| w.frames == f + 1) };
     let cmd = c.flick.step(&i);
     let attack = fight_npc.filter(|_| c.last_op.is_some()).map(|n| n.nid);
     let pkts = batch(cmd, attack);
@@ -715,7 +726,7 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
 mod flick_tests {
     use super::*;
     const MELEE3: u16 = PROTECT | bit(10) | bit(11); // Prayer 43: protect + ultimate + incredible
-    fn fin(frame: u64, on: u16, want: u16) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on, want, swing: None, swung_now: false, last_any: None } }
+    fn fin(frame: u64, on: u16, want: u16) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on, want, swing: None, swung_now: false, last_any: None, busy: false } }
 
     /// The server, tick by tick (World.ts order): processClientsIn reads at most MAX_USER_EVENTS of our packets (a button flips
     /// its prayer and clears our target; the activate sets the drain timer when none runs, the last deactivate clears it;
@@ -903,7 +914,7 @@ mod flick_tests {
         assert_eq!(fl.step(&i), FlickCmd::None, "grace: no Off");
         assert_eq!(fl.pre_attack(&fin(2, MELEE3, MELEE3)), FlickCmd::None, "already up: nothing to flip for the first swing");
         assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "the new fight re-arms on schedule");
-        // the grace keeps re-arming; once it's over the Off goes out, and the next attack the frame after builds on it
+        // the grace keeps re-arming; once it's over the Off goes out, and an attack while it's in flight waits a frame
         let mut fl = Flick::default();
         assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
         assert_eq!(fl.step(&fin(1, MELEE3, MELEE3)), FlickCmd::None);
@@ -912,12 +923,24 @@ mod flick_tests {
         assert_eq!(fl.step(&g(3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "a re-arm due in the grace (no target: no OPNPC2)");
         assert_eq!(fl.step(&g(4, PROTECT)), FlickCmd::Arm { anchor: PROTECT, on: MELEE3 });
         assert_eq!(fl.step(&g(5, MELEE3)), FlickCmd::Set { off: MELEE3, on: 0 }, "the grace is over: off");
-        assert_eq!(fl.step(&g(6, MELEE3)), FlickCmd::None, "the Off is in flight");
-        assert_eq!(fl.pre_attack(&fin(6, MELEE3, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "built on the Off's result, not the stale varps");
-        assert_eq!(fl.step(&fin(7, 0, MELEE3)), FlickCmd::None, "waits for the On");
-        assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::None, "landed: no extra flips");
+        assert_eq!(fl.pre_attack(&fin(5, MELEE3, MELEE3)), FlickCmd::None, "never on top of a batch in flight (a dropped Off would invert it)");
+        assert_eq!(fl.step(&fin(6, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "the next frame: on");
         // the farm's OPNPC2 follows the buttons: [buttons…, attack] like every other batch
         assert!(FlickCmd::Set { off: 0, on: MELEE3 }.buttons().len() + 1 <= MAX_USER_EVENTS);
+    }
+
+    #[test]
+    fn bury_and_eat_wait_for_a_safe_frame() {
+        let mut fl = Flick::default();
+        assert!(fl.may_delay(0, 0), "nothing on: any time");
+        assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        assert!(!fl.may_delay(0, MELEE3), "in flight");
+        assert_eq!(fl.step(&fin(1, MELEE3, MELEE3)), FlickCmd::None);
+        assert!(fl.may_delay(1, MELEE3), "right after the arm");
+        assert!(!fl.may_delay(2, MELEE3), "the skipped frame 3 could hold the Prep");
+        let mut i = fin(2, MELEE3, MELEE3); i.busy = true;
+        assert_eq!(fl.step(&i), FlickCmd::None, "the tick after a bury: buttons would be dropped");
+        assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "still on schedule");
     }
 
     #[test]

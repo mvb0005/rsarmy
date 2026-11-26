@@ -434,7 +434,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         // (every food the supply round can hand over: a shift's bank/pantry food is lobster and the like, which the farm FOOD list lacked: Cy Smith held 2 and died uneaten, 2026-11-26)
         let foods: Vec<u16> = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).collect();
         if let Some((o, slot)) = foods.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
-            if throttle(&c.g_eat, 1800) { out.op_held1(o, slot); c.g_eat = Some(Instant::now()); return true; }
+            // (p_delay: the server drops prayer buttons read in the next tick, so only on a frame the flick can skip;
+            // below a third of hp, at once)
+            if throttle(&c.g_eat, 1800) && (c.flick.may_delay(w.frames, crate::duel::prayer_mask(w)) || hp_now * 3 < hp_max) {
+                out.op_held1(o, slot); c.g_eat = Some(Instant::now()); c.g_busy_frame = Some(w.frames); return true;
+            }
         }
     }
 
@@ -497,7 +501,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     if bury && !shift && c.g_target.is_none() {
         let qk = crate::quest::role::keeps(name);
         if let Some((o, slot)) = [BONES, BIG_BONES].iter().filter(|o| !qk.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
-            if throttle(&c.g_bury, 1200) { out.op_held1(o, slot); c.g_bury = Some(Instant::now()); }
+            if throttle(&c.g_bury, 1200) && c.flick.may_delay(w.frames, crate::duel::prayer_mask(w)) { out.op_held1(o, slot); c.g_bury = Some(Instant::now()); c.g_busy_frame = Some(w.frames); }
             return true;
         }
         if let Some(BoneStep::Take(x, z)) = bone_step(w, pen, c, true) {
