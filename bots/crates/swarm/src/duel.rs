@@ -502,7 +502,7 @@ impl Flick {
 pub struct FlickIo {
     window: Option<(bool, bool)>, f0: u64, frame: u64, in_pen: u64,
     prev_pts: Option<u8>, prev_hp: Option<u8>, prev_food: Option<u32>, prev_kills: u64,
-    pub blocked: u64, pub unprotected: u64, pub drained: u64, pub dmg: u64, pub food: u64, pub kills: u64,
+    pub blocked: u64, pub unprotected: u64, pub hits: u64, pub drained: u64, pub dmg: u64, pub food: u64, pub kills: u64,
     /// npc nid → the anim_n we last saw (an attack is a new anim with the attack seq)
     anim_n: HashMap<u16, u32>,
     /// our swings, from our target's hitsplats (one per swing, a miss splats 0): count, damage, max, the intervals between two
@@ -650,7 +650,8 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
     if c.g_target != io.targets.0 { io.targets = (c.g_target, io.targets.0); }
     // the hits checked against our prayer: %prayer14 of this frame is what the npc saw (buttons run before npcs)
     let att = attacks_on_me(w, c.g_target, &mut io.anim_n);
-    if on & PROTECT != 0 { io.blocked += att as u64 } else { io.unprotected += att as u64 }
+    // "unprotected" only where Protect was meant to be up (43+ against a melee npc); below 43 they're plain hits
+    if on & PROTECT != 0 { io.blocked += att as u64 } else if want & PROTECT != 0 { io.unprotected += att as u64 } else { io.hits += att as u64 }
     let new_frame = w.frames > io.frame;
     if new_frame {
         if pen { io.in_pen += w.frames - io.frame; }
@@ -711,11 +712,12 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         let per_swing = if io.swings > 0 { io.swing_dmg as f64 / io.swings as f64 } else { 0.0 };
         let ivs = io.intervals.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
         let pr = prayer_names(if ctl_on { io.want } else { 0 });
-        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · blocked {} · unprotected {} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
-            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.blocked, io.unprotected, io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
+        let guard = if level >= PROTECT_MELEE_LEVEL { format!("blocked {} · unprotected {} · hits {}", io.blocked, io.unprotected, io.hits) } else { format!("hits {}", io.hits) };
+        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · {guard} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
+            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
             io.swings, io.max_hit, io.boosted, io.boost_swings, io.unboosted_first, io.pre_attacks, io.slow_after_batch, f.toggles, f.drops, f.lag);
         let js = serde_json::json!({"mode": mode, "prayers": pr, "on": prayer_names(on), "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(),
-            "blocked": io.blocked, "unprotected": io.unprotected, "drained": io.drained, "drained_h": ph(io.drained), "dmg_h": ph(io.dmg),
+            "blocked": io.blocked, "unprotected": io.unprotected, "hits": io.hits, "drained": io.drained, "drained_h": ph(io.drained), "dmg_h": ph(io.dmg),
             "kills_h": ph(io.kills), "food_h": ph(io.food), "swings": io.swings, "swing_dmg": io.swing_dmg, "max_hit": io.max_hit,
             "intervals": io.intervals.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(), "slow_after_batch": io.slow_after_batch,
             "boost_swings": io.boost_swings, "boosted": io.boosted, "unboosted_first": io.unboosted_first, "pre_attacks": io.pre_attacks, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "level": level});
