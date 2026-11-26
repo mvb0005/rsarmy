@@ -10,16 +10,12 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-0. **Troll country in the webwalk graph** (webwalk skill, gen-webwalk.mts). **doing 2026-11-26**. Death Plateau / Troll
-   Stronghold (death.rs, troll.rs) need the Burthorpe → Death Plateau path, Tenzing's hut doors, the stile, the rock climbs,
-   Saba's cave, the stronghold entrance, stairs and prison. Exit: `webwalk route` from Burthorpe bank resolves to each quest
-   spot with a Steel's caps; Ivo/Ned/Wyn log no "no path" there.
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
    Progress: Death Plateau (b745980, quest/death.rs) and Troll Stronghold (quest/troll.rs) shipped for death::PICKED (Ivo, Ned,
    Wyn Steel; the rest treat both as done). Not run live yet: the watchdog checks the ledger entries quest:death / quest:troll.
-   Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is off web walking: the spec hops it itself.
+   Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is in web walking since gen 14 (a42dc02); the spec still hops it.
 7. **More Cooks for the guild** (fleet.rs tier Cooks). Only 7 Cooks qualify (Cooking 45 plus Fishing 68 for the door).
    Train Cooks' Fishing while the pantry is short (they fish already, 82b0ef1), or let guild Fishers with Cooking 45+
    cook. Exit: 10+ guild Cooks, and the pantry's raw stock no longer piles up.
@@ -55,6 +51,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
 
 ## Done
+- 2026-11-26 Troll country in the webwalk graph (a42dc02, gen 14): 53 curated transports (Tenzing's doors, the stile, Harold's door out, troll rocks, ledges, arena, pass, stronghold stairs, prison doors) gated by Agility 15, worn boots (Req.worn) and %death_map/%troll_quest learned from the journal (quest::troll::learn). Routes from Burthorpe resolve to Dunstan 23t, Tenzing 59t, Saba 27t, Dad 148t; the stronghold/prison resolve per leg (a whole trip at t=20-30 is over a Steel's risk cap, 584 > 542). Live: Ned walked out of Harold's room (16 fails before), Ivo learned death_map 5; ledger quest:troll.
 - 2026-11-26 Shift Fisher never unnoted its lobsters (f4d7f37): the first supply visit found no food and set `banked`; the pantry trade then paid notes, the bank step was skipped and the Fisher walked to the pen with notes. Now notes in the pack reopen one bank visit (deposit unnotes, withdraw food; log "SHIFT food: unnoted N"), plus a legacy banked-note path. Unit-tested (supply_ops); verify live by that log line.
 - 2026-11-26 Runelord's trade closes after an event: measured, no code change. swarm-rc-0 window 6.3 h (since the 10:51Z reload): 4677 trades, idle 251 of 37667 ticks = 0.67% (exit ≤ 3% met); holes > 30 ticks: 4 (43-56 ticks, 0.44%), all triffid-plant episodes in the altar (npc 411; Runelord's own plant: he waits beside it ~27 s and re-picks every 2 s, which closes ferries' trades, "PANIC trade failed 3x, benching"; or a danger flee, 692381). The instrument is live under another wording ("event plan closes the trade", 8 lines on 11-26, 0 on 11-25; "we closed it" 11 in window); the old text "closes an open trade" never matched. Residual if wanted: pick Runelord's plant only in the gap after a craft, not every 2 s.
 
