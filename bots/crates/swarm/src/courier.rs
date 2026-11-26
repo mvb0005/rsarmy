@@ -1415,9 +1415,9 @@ pub fn special(m: &Member) -> bool { lobster::is_lobster(m) || loot::is_runner(m
 /// - **The runner:** a guild Fisher (the biggest surplus; hp 15-16, the most of any fleet job) becomes a `Job::Carrier` tagged
 ///   with its pen's site tag (the roster keeps it). It carries nothing but the load: everything else is banked first.
 /// - **The meet:** the runner stands at its pen's MEET spot with an empty pack and owns a ToOwner desk there. The spots were
-///   rendered for the draftees' levels (webwalk route --hp 16 --combat 3): giants 3110,9907 (just through the dungeon's north
-///   door: risk 161 from Edgeville, a Steel's walk 70 ticks vs 113 to the bank; nothing deeper is safe for a 16-hp bot, and a
-///   10-hp one has no path past that door, so it takes the trapdoor-side tile 3098,9880 instead); hobgoblins 3088,3722 (south
+///   rendered for the draftees' levels (webwalk route --hp 16 --combat 3): giants 3097,9872 by the trapdoor (risk 6 from
+///   Edgeville; a Steel's walk 94 ticks vs 113 to the bank, and no bank visit. 3110,9907, just through the north door at risk
+///   161, nearly killed Bo Chandl (16 hp, down to 7) on his first walk there, 2026-11-25); hobgoblins 3088,3722 (south
 ///   of the mine, risk 15; 18 ticks from the camp vs 133 to the bank). Deaths there are acceptable: it holds only a load.
 /// - **The Steel:** with WTS_AT free slots or fewer and a load of LOAD_MIN slots (farm::runner_load: everything it doesn't
 ///   keep, coins over farm::COIN_FLOAT; never a law or nature talisman, those it banks itself at once), it walks to the spot,
@@ -1436,7 +1436,7 @@ pub mod loot {
 
     /// (roster site tag, pen name, desk name, meet spot for a runner of base hp ≥ STRONG_HP, else)
     pub const PENS: [(&str, &str, &str, (i32, i32), (i32, i32)); 2] = [
-        ("loot_giants", "giants", "loot_giants", (3110, 9907), (3098, 9880)),
+        ("loot_giants", "giants", "loot_giants", (3097, 9872), (3097, 9872)),
         ("loot_hobgoblins", "hobgoblins", "loot_hobgoblins", (3088, 3722), (3088, 3722)),
     ];
     /// a 16-hp bot renders to the giants' near spot; a weaker one has no path past the dungeon's north door
@@ -1702,8 +1702,8 @@ pub mod loot {
         /// the meet: giants by hp (a 10-hp bot has no path past the north door), hobgoblins one spot
         #[test]
         fn meet_spots() {
-            assert_eq!(spot_for("giants", 16), Some((3110, 9907)));
-            assert_eq!(spot_for("giants", 10), Some((3098, 9880)));
+            assert_eq!(spot_for("giants", 16), Some((3097, 9872)));
+            assert_eq!(spot_for("giants", 10), Some((3097, 9872)));
             assert_eq!(spot_for("hobgoblins", 10), Some((3088, 3722)));
             assert_eq!(spot_for("cows", 16), None);
         }
