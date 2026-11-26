@@ -308,9 +308,6 @@ pub enum Do {
     /// op1 a held item whose script talks (the IOU: three chatplayer lines, then the combination), clicked through until
     /// `gives` is held
     OpHeldTalk { obj: u16, gives: u16 },
-    // added for troll
-    /// Protect from Melee on or off (duel::PROTECT_MELEE_BTN), done when its varp says so
-    Prayer { on: bool },
     Done,
 }
 
@@ -1469,9 +1466,6 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             v.push(Action::Dice { bet, after: w.count_dialog_seq, timeout: 60 });
             Plan::Act(v)
         }
-        // added for troll
-        Do::Prayer { on } => Plan::Act(vec![Action::Button { com: crate::duel::PROTECT_MELEE_BTN,
-            until: Cond::Varp(crate::duel::VARP_PROTECT_MELEE, on as i32), timeout: 10 }]),
         // added for death
         Do::OpHeldTalk { obj, gives } => Plan::Act(vec![
             Action::OpHeld { obj, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 20 },

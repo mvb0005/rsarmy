@@ -218,7 +218,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 if w.logged_out { return "server sent LOGOUT".into(); }
                 // combat prayers (duel::flick_frame): frame-exact, outside the think gates so it also turns them off
-                // (and a Fisher or Digger on a combat shift: farm::shift_flick, on the shift's own fight state)
+                // (and a Fisher or Digger on a combat shift: farm::shift_flick, on the shift's own fight state). A questing Steel
+                // runs the same controller on its quest step's fight (duel::quest_target, from the executor)
+                if job == Job::Duelist { duel.q_target = if duel.questing { swarm::duel::quest_target(&w, &exec) } else { None }; }
                 if (job == Job::Duelist && swarm::duel::flick_frame(name, &w, &mut ss.out, sh, &mut duel)) || (swarm::farm::shift_job(job) && swarm::farm::shift_flick(name, &w, &mut ss.out, sh)) {
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
@@ -374,6 +376,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
                 // a Steel doing quests, or a guest quester (quest/role.rs guest: a courier): no combat ticks, recovery or stranded check while it does
                 let questing = swarm::quest::role::active(name);
+                duel.questing = questing; // the frame branch's flick_frame fights the quest's npc (duel::quest_target)
                 // varps the bot learned itself (the server never sends them): web walking reads them from the World
                 swarm::quest::troll::learn(name, &w);
                 swarm::known::apply(name, &mut w);
@@ -570,7 +573,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // tick eating on quest stages that tank monsters (quest::survive)
                 // + a drafted Steel resting between quests ("combat meanwhile"): Gus walked from Seers' back to the
                 // combat site over White Wolf Mountain with no eater and died at 2850,3495 (2026-11-19)
-                if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage { swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec); }
+                if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage && swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec) {
+                    duel.g_busy_frame = Some(w.frames); // its p_delay drops the next tick's prayer buttons (flick_frame skips that frame)
+                }
                 match if on_stage { exec.pause(); Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     // a questing Steel waiting at a spawn for its respawn (quest::plan Take/TakeAt: a 5 s Wait, re-planned):
                     // not a failure. Pip Steel gave up Sheep Shearer after 6 such waits while 3 other Steels took the one

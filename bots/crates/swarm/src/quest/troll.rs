@@ -17,7 +17,9 @@
 //! Every area between two hops is an `Area` (quest::boxes); each hop is a stand tile, an op and a landing (Near 1:
 //! forcemove landings can end a tile off).
 //!
-//! Protect from Melee (Prayer 43) on for the generals (max hit 38 every 4 ticks), off again after.
+//! Prayer: every fight here (Dad, the generals' 38 max hit every 4 ticks, Twig) runs the flick controller (duel::flick_frame
+//! on the quest's target: Protect from Melee at 43+ at zero drain, plus the boosts), which also turns them off after. The
+//! spec never toggles a prayer itself.
 use super::boxes::{Area, Rect};
 use super::{db, journal_text, Do, Done, LocOp, Quest};
 use crate::world::World;
@@ -306,13 +308,6 @@ pub fn learn(name: &str, w: &World) {
     }
 }
 
-// ---------- Protect from Melee ----------
-
-fn protect_on(w: &World) -> bool { w.varps.get(&crate::duel::VARP_PROTECT_MELEE).copied().unwrap_or(0) == 1 }
-fn can_protect(w: &World) -> bool {
-    w.base_level(crate::duel::PRAYER) >= crate::duel::PROTECT_MELEE_LEVEL && w.stats.get(&crate::duel::PRAYER).is_some_and(|s| s.1 > 0)
-}
-
 // ---------- the steps ----------
 
 fn step(stage: usize, w: &World) -> Do {
@@ -320,10 +315,6 @@ fn step(stage: usize, w: &World) -> Do {
     let j = db().map(|d| journal_text(w, d)).unwrap_or_default();
     let t = if stage == 0 || j.contains("i can start this quest by speaking to denulth in his tent") { 0 } else { progress(&j) };
     let s = spot(w);
-    // the generals hit 38: Protect from Melee while we fight them, off again anywhere else
-    let fighting_generals = t == 20 && s == Some(Spot::Top) && !w.has(PRISON_KEY);
-    if fighting_generals && can_protect(w) && !protect_on(w) { return Do::Prayer { on: true }; }
-    if !fighting_generals && protect_on(w) { return Do::Prayer { on: false }; }
     match t {
         0 => match s {
             Some(s) => homeward(s).unwrap_or(Do::Wait { done: Done::Chat, timeout: 5 }),
@@ -465,14 +456,14 @@ mod tests {
             assert!(matches!(step(1, &w2), Do::Fight { npc: DAD, .. }));
             let mut top = at(2837, 10090, 2); top.worn = w.worn.clone();
             j(&mut top, "I have defeated the Troll Champion.");
+            // the prayers are the flick controller's (duel::flick_frame): the spec never toggles one, on or off
             top.stats.insert(crate::duel::PRAYER, (60000, 44));
-            assert_eq!(step(3, &top), Do::Prayer { on: true });
-            top.varps.insert(crate::duel::VARP_PROTECT_MELEE, 1);
-            assert!(matches!(step(3, &top), Do::Kill { npc: GENERAL, drop: PRISON_KEY, .. }));
+            for on in [0, 1] {
+                top.varps.insert(crate::duel::VARP_PROTECT_MELEE, on);
+                assert!(matches!(step(3, &top), Do::Kill { npc: GENERAL, drop: PRISON_KEY, .. }), "Protect {on}");
+            }
             top.inv.slots[1] = Some((PRISON_KEY, 1));
-            assert_eq!(step(3, &top), Do::Prayer { on: false }, "key in hand: prayer off");
-            top.varps.insert(crate::duel::VARP_PROTECT_MELEE, 0);
-            assert_eq!(step(3, &top), DOWN_TO_1);
+            assert_eq!(step(3, &top), DOWN_TO_1, "key in hand, Protect still on: on down");
             let mut pr = at(2835, 10080, 0); pr.worn = w.worn.clone();
             j(&mut pr, "I have found my way into the prison.");
             assert!(matches!(step(6, &pr), Do::Kill { npc: TWIG, .. }));

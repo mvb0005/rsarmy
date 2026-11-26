@@ -49,8 +49,6 @@ pub enum Cond {
     NpcIdGone(u16),
     /// our tile is outside this box (x0..=x1, z0..=z1) on any level: a door walked us out of a room
     OutsideBox(i32, i32, i32, i32),
-    /// this varp holds this value (a prayer on: duel::VARP_PROTECT_MELEE = 1; added for troll)
-    Varp(u16, i32),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -81,7 +79,6 @@ impl Cond {
             Cond::NpcGone(t, x, z, r) => !w.npcs.list.iter().any(|n| n.ntype == *t && (n.x - x).abs().max((n.z - z).abs()) <= *r),
             Cond::NpcIdGone(nid) => !w.npcs.list.iter().any(|n| n.nid == *nid),
             Cond::OutsideBox(x0, x1, z0, z1) => w.pos().is_some_and(|(x, z, _)| x < *x0 || x > *x1 || z < *z0 || z > *z1),
-            Cond::Varp(id, v) => w.varps.get(id).copied().unwrap_or(0) == *v,
             Cond::Any(cs) => cs.iter().any(|c| c.eval(w, since_msg)),
             Cond::All(cs) => cs.iter().all(|c| c.eval(w, since_msg)),
         }
@@ -401,6 +398,11 @@ impl Exec {
         match &self.current { Some(Action::OpNpcId { nid, .. }) => Some(*nid), Some(Action::OpNpc { .. }) => self.st.clicked.map(|(n, _, _)| n), _ => None }
     }
     pub fn in_dialog(&self) -> bool { matches!(self.current, Some(Action::Dialog { .. })) }
+    /// the npc the running action attacks: an op2 OpNpcId's nid, or the one an op2 OpNpc last clicked (duel::quest_target)
+    pub fn attack_nid(&self) -> Option<u16> {
+        match &self.current { Some(Action::OpNpcId { op: 2, nid, .. }) => Some(*nid), Some(Action::OpNpc { op: 2, .. }) => self.st.clicked.map(|(n, _, _)| n), _ => None }
+    }
+    pub fn waiting(&self) -> bool { matches!(self.current, Some(Action::Wait { .. })) }
     /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
     pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }

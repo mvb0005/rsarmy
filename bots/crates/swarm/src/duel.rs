@@ -98,6 +98,9 @@ pub struct DuelCtl {
     pub g_busy_frame: Option<u64>,
     /// combat prayers at zero drain (flick_frame, docs/PRAYER.md)
     pub flick: Flick, pub flick_io: FlickIo,
+    /// a questing Steel (rcarmy, every frame): the npc its quest step fights (quest::fight_target), which flick_frame runs
+    /// the same controller on, anywhere
+    pub questing: bool, pub q_target: Option<u16>,
 }
 
 fn combat_xp(w: &World) -> u64 { [ATTACK, STRENGTH, DEFENCE, HITPOINTS].iter().map(|s| w.stats.get(s).map(|x| x.0 as u64).unwrap_or(0)).sum() }
@@ -233,31 +236,68 @@ pub const STRENGTH_PRAYERS: [(u8, u8, &str); 3] = [(10, 31, "ultimate"), (4, 13,
 pub const DEFENCE_PRAYERS: [(u8, u8, &str); 3] = [(9, 28, "steelskin"), (3, 10, "rockskin"), (0, 1, "thickskin")];
 pub const fn bit(i: u8) -> u16 { 1 << i }
 const PROTECT: u16 = bit(P_PROTECT_MELEE);
+/// Protect from Magic (i 12, level 37) and from Missiles (i 13, level 40), prayers.dbrow. The engine checks an npc's hit
+/// against the one for its style: melee %prayer14, ranged %prayer13, magic %prayer12 (player_combat_stat.rs2
+/// check_protect_prayer). Each deactivates the other two, so a set holds at most one
+const PROTECT_MAGIC: u16 = bit(12);
+const PROTECT_MISSILES: u16 = bit(13);
+const PROTECTS: u16 = PROTECT | PROTECT_MAGIC | PROTECT_MISSILES;
+
+/// how an npc attacks (bots/data/npc_attack.json, from its ai scripts: bots/tools/gen-npc-combat.py)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style { Melee, Ranged, Magic, Mixed }
+/// an attackable npc: its style, attack rate (ticks) and attack seqs (the anim played in the tick its hit is checked)
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct NpcAttack { pub style: Style, pub rate: u64, pub seqs: Vec<u16> }
+/// npc type → how it attacks, every npc with an Attack op (bots/data/npc_attack.json)
+pub fn npc_attack(ntype: u16) -> Option<&'static NpcAttack> {
+    static T: std::sync::OnceLock<HashMap<u16, NpcAttack>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let here = std::path::PathBuf::from("bots/data/npc_attack.json");
+        let p = if here.exists() { here } else { std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/npc_attack.json")) };
+        let raw: HashMap<String, NpcAttack> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        raw.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect()
+    }).get(&ntype)
+}
+/// the protect prayer against `style` at base Prayer `level`; 0 below its level, or for an npc with two styles (no one
+/// protect covers it: the offensive prayers only)
+pub fn protect_for(style: Style, level: u8) -> u16 {
+    match style {
+        Style::Melee if level >= PROTECT_MELEE_LEVEL => PROTECT,
+        Style::Ranged if level >= 40 => PROTECT_MISSILES,
+        Style::Magic if level >= 37 => PROTECT_MAGIC,
+        _ => 0,
+    }
+}
 fn best(level: u8, table: &[(u8, u8, &str)]) -> u16 { table.iter().find(|p| level >= p.1).map_or(0, |p| bit(p.0)) }
 fn defence_bits() -> u16 { DEFENCE_PRAYERS.iter().fold(0, |m, p| m | bit(p.0)) }
 
-/// The prayers a fighter keeps up at base Prayer `level`: Protect from Melee (43+, against a melee npc: `protect`) and, with
-/// `boost`, the best attack and strength prayers. Without Protect, the best defence prayer too (with it every melee hit is
-/// already 0). At most 3, so a re-arm fits the server's 5 USER_EVENTs per tick (FlickCmd).
-pub fn prayer_choice(level: u8, protect: bool, boost: bool) -> u16 {
-    let prot = protect && level >= PROTECT_MELEE_LEVEL;
-    let mut m = if prot { PROTECT } else { 0 };
+/// The prayers a fighter keeps up at base Prayer `level` against an npc of `style` (None: no npc): the protect prayer for
+/// that style when the level allows it (protect_for: Melee 43, Missiles 40, Magic 37) and, with `boost`, the best attack and
+/// strength prayers. Without a protect, the best defence prayer too (with one every hit of that style is already 0). At
+/// most 3, so a re-arm fits the server's 5 USER_EVENTs per tick (FlickCmd).
+pub fn prayer_choice(level: u8, style: Option<Style>, boost: bool) -> u16 {
+    let prot = style.map_or(0, |s| protect_for(s, level));
+    let mut m = prot;
     if boost {
         m |= best(level, &ATTACK_PRAYERS) | best(level, &STRENGTH_PRAYERS);
-        if !prot { m |= best(level, &DEFENCE_PRAYERS); }
+        if prot == 0 { m |= best(level, &DEFENCE_PRAYERS); }
     }
     m
 }
-/// the prayer that stays up through a two-tick re-arm (FlickCmd::Prep): Protect, else the defence prayer. Both guard the npc's
-/// roll; the attack and strength prayers only matter on our swing tick, which the Prep tick avoids
+/// the prayer that stays up through a two-tick re-arm (FlickCmd::Prep): the protect prayer, else the defence prayer. Both
+/// guard the npc's roll; the attack and strength prayers only matter on our swing tick, which the Prep tick avoids
 pub fn anchor(mask: u16) -> u16 {
     let d = mask & defence_bits();
-    if mask & PROTECT != 0 { PROTECT } else { d & d.wrapping_neg() }
+    let p = mask & PROTECTS;
+    if p != 0 { p & p.wrapping_neg() } else { d & d.wrapping_neg() }
 }
-/// "protect+ultimate+incredible", "-" for none
+/// "protect+ultimate+incredible", "-" for none ("protect" is Protect from Melee)
 pub fn prayer_names(mask: u16) -> String {
     let all = ATTACK_PRAYERS.iter().chain(STRENGTH_PRAYERS.iter()).chain(DEFENCE_PRAYERS.iter());
-    let mut v: Vec<&str> = if mask & PROTECT != 0 { vec!["protect"] } else { vec![] };
+    let mut v: Vec<&str> = [(PROTECT, "protect"), (PROTECT_MISSILES, "protect_missiles"), (PROTECT_MAGIC, "protect_magic")]
+        .iter().filter(|p| mask & p.0 != 0).map(|p| p.1).collect();
     v.extend(all.filter(|p| mask & bit(p.0) != 0).map(|p| p.2));
     if v.is_empty() { "-".into() } else { v.join("+") }
 }
@@ -289,12 +329,6 @@ pub const PRAYER_POTIONS: [u16; 4] = [143, 141, 139, 2434];
 /// drink one below this many points, if carried (a re-arm costs 0 but needs 1 point: prayer_checks)
 pub const PRAYER_LOW: u8 = 8;
 
-/// a melee npc we protect against: its attack seq (npc_default_attack plays it in the tick the hit is checked) and attack rate
-pub struct MeleeNpc { pub ntype: u16, pub attack_seq: u16, pub rate: u64 }
-/// giant (npc.pack 117; all.npc attackrate 6, giant_attack = seq.pack 128), hobgoblin_unarmed (122; no attackrate param, so
-/// combat.param's default 4; hobgoblin_attackunarmed = seq 164)
-pub const MELEE_NPCS: [MeleeNpc; 2] = [MeleeNpc { ntype: 117, attack_seq: 128, rate: 6 }, MeleeNpc { ntype: 122, attack_seq: 164, rate: 4 }];
-pub fn melee_npc(ntype: u16) -> Option<&'static MeleeNpc> { MELEE_NPCS.iter().find(|m| m.ntype == ntype) }
 
 /// `"flick": "off"` in the control file turns every combat prayer off for every fighter (the A/B baseline); anything else = on
 pub static FLICK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -429,12 +463,12 @@ impl Flick {
     fn skip(&mut self, frame: u64, why: &'static str) { self.skips.push_back((frame, why)); if self.skips.len() > 6 { self.skips.pop_front(); } }
     pub fn note_drain(&mut self, frame: u64, on: u16) {
         self.drained_at = Some(frame);
-        if on & !PROTECT != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
+        if on & !PROTECTS != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
     }
     /// farm.rs is about to send OPNPC2 on a new target: the prayers go on in the same batch, before it (the first swing can
     /// roll in the tick that attack is read). Only from a settled state (nothing in flight, no pause); takes this frame's turn
     pub fn pre_attack(&mut self, i: &FlickIn) -> FlickCmd {
-        let want = if i.able && i.frame >= self.boost_off_until { i.want } else { i.want & PROTECT };
+        let want = if i.able && i.frame >= self.boost_off_until { i.want } else { i.want & PROTECTS };
         // flick_frame has already stepped this frame (it runs before the think): only a frame where it sent nothing. A batch
         // sent last frame (the last fight's Off) is still in flight: build on the state it leaves, since the server reads
         // ours after it (one TCP stream). Anything older is a drop for step's slow retry to sort out.
@@ -475,7 +509,7 @@ impl Flick {
         // next target usually comes in that time, and then nothing needs to flip for its first swing
         let grace = self.fight.filter(|(f, _)| i.able && !i.fighting && i.frame <= f + GRACE).map(|(_, w)| w);
         let mut want = if i.able && i.fighting { i.want } else { grace.unwrap_or(0) };
-        if i.frame < self.boost_off_until { want &= PROTECT; }
+        if i.frame < self.boost_off_until { want &= PROTECTS; }
         let a = anchor(want);
         let cmd = if want != 0 && i.on == want {
             let due = |n: u64| self.armed.is_none_or(|a| i.frame >= a + n);
@@ -548,20 +582,29 @@ pub struct FlickIo {
     /// the last non-empty set wanted (the FLICK line's "prayers")
     want: u16,
     logged: Option<Instant>, probes: u32, potion: Option<Instant>,
+    /// frames fighting outside a pen (quest fights), the quest fight in progress and its last frame (its FLICK quest line)
+    pub in_fight: u64, qfight: Option<QFight>, q_last: u64,
 }
+/// a quest fight's start: its npc, first frame and points, the set it wanted, and the window's counters then
+#[derive(Debug, Clone, Copy)]
+struct QFight { ntype: u16, f0: u64, pts0: u8, want: u16, blocked: u64, unprotected: u64, hits: u64, dmg: u64, food: u64 }
 
-/// npc attacks aimed at us that this World shows and we haven't counted: a melee npc's attack anim (new anim_n), facing us
-/// or our target, within 2 tiles (a giant is size 2)
-fn attacks_on_me(w: &World, target: Option<u16>, seen: &mut HashMap<u16, u32>) -> u32 {
+/// how far from us an npc of this style attacks (tiles to its south-west tile): melee 3 (Dad is size 3), ranged / magic 10
+fn reach(s: Style) -> i32 { if s == Style::Melee { 3 } else { 10 } }
+/// npc attacks aimed at us that this World shows and we haven't counted, each as the protect prayer its style needs (0: a
+/// mixed npc): an attackable npc's attack anim (a new anim_n with one of its attack seqs), facing us or our target, in reach
+fn attacks_on_me(w: &World, target: Option<u16>, seen: &mut HashMap<u16, u32>) -> Vec<u16> {
     let me = w.pid.map(|p| p + 32768);
-    let mut n_att = 0;
+    let mut v = vec![];
     for n in &w.npcs.list {
-        let Some(m) = melee_npc(n.ntype) else { continue };
+        let Some(a) = npc_attack(n.ntype) else { continue };
         let prev = seen.insert(n.nid, n.anim_n);
-        if prev.is_some_and(|p| p != n.anim_n) && n.anim == m.attack_seq && (Some(n.face) == me || Some(n.nid) == target) && w.dist(n.x, n.z) <= 2 { n_att += 1; }
+        if prev.is_some_and(|p| p != n.anim_n) && a.seqs.contains(&n.anim) && (Some(n.face) == me || Some(n.nid) == target) && w.dist(n.x, n.z) <= reach(a.style) {
+            v.push(protect_for(a.style, u8::MAX));
+        }
     }
     seen.retain(|nid, _| w.npcs.list.iter().any(|n| n.nid == *nid));
-    n_att
+    v
 }
 
 /// our swings since the last call: splats on our target (or the one before: the kill's splat can come after farm.rs moved on)
@@ -580,7 +623,7 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
         io.swings += 1; io.swing_dmg += d as u64; io.max_hit = io.max_hit.max(d);
         if let Some(&(_, a)) = w.my_anims.iter().find(|a| a.0 == s) { io.swing_seq = Some(a); }
         if let Some(&(_, on, want)) = io.ring.iter().find(|r| r.0 == s) {
-            let boosts = want & !PROTECT;
+            let boosts = want & !PROTECTS;
             if boosts != 0 {
                 io.boost_swings += 1;
                 if on & boosts == boosts { io.boosted += 1; } else {
@@ -612,6 +655,17 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
     n
 }
 
+/// A questing Steel's fight, for flick_frame (rcarmy, every frame): the npc its quest step attacks (Do::Kill, KillAny, Fight,
+/// Clear: the executor's op2), or, while the step waits (Do::Kill's "something is hitting us": auto-retaliate fights it), an
+/// attackable npc on us in reach. Nothing else counts: a hop's loc op or a walk would be cut by the buttons.
+pub fn quest_target(w: &World, exec: &crate::exec::Exec) -> Option<u16> {
+    if let Some(n) = exec.attack_nid() { return Some(n); }
+    if !exec.waiting() { return None; }
+    let me = w.pid.map(|p| p + 32768);
+    w.npcs.list.iter().filter(|n| Some(n.face) == me && npc_attack(n.ntype).is_some_and(|a| w.dist(n.x, n.z) <= reach(a.style)))
+        .min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid)
+}
+
 /// a target this close (tiles) counts as our fight, the walk to it included
 const FIGHT_RANGE: i32 = 10;
 
@@ -629,7 +683,7 @@ pub fn prayers_before_attack(w: &World, out: &mut Out, c: &mut DuelCtl, nid: u16
     let Some(pts) = w.stats.get(&PRAYER).map(|s| s.1) else { return };
     let ctl_on = FLICK_ON.load(Ordering::Relaxed);
     let Some(n) = w.npcs.list.iter().find(|n| n.nid == nid) else { return };
-    let want = if ctl_on { prayer_choice(w.base_level(PRAYER), melee_npc(n.ntype).is_some(), FLICK_OFFENSE.load(Ordering::Relaxed)) } else { 0 };
+    let want = if ctl_on { prayer_choice(w.base_level(PRAYER), npc_attack(n.ntype).map(|a| a.style), FLICK_OFFENSE.load(Ordering::Relaxed)) } else { 0 };
     let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None, swung_now: false, last_any: None, busy: false };
     let cmd = c.flick.pre_attack(&i);
     for b in cmd.buttons() { out.if_button(b); }
@@ -661,23 +715,31 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
     }
     let io = &mut c.flick_io;
     let pen = crate::farm::in_pen(w);
-    // our target from the farm's first op on, walk included (prayers_before_attack turned them on with that op)
-    let fight_npc = c.g_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t)).filter(|n| pen && w.dist(n.x, n.z) <= FIGHT_RANGE && c.last_op.is_some());
+    // a quest step's fight, anywhere (rcarmy sets q_target from the quest's executor: its attack's npc, or the npc on us
+    // while it waits for a drop); else the farm's target from its first op on, walk included (prayers_before_attack turned
+    // them on with that op)
+    let quest_npc = c.q_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t));
+    let fight_npc = quest_npc.or_else(|| c.g_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t)).filter(|n| pen && w.dist(n.x, n.z) <= FIGHT_RANGE && c.last_op.is_some()));
+    let target = quest_npc.map(|n| n.nid).or(c.g_target);
     let me = w.pid.map(|p| p + 32768);
-    let attacker = pen && w.npcs.list.iter().any(|n| melee_npc(n.ntype).is_some() && Some(n.face) == me && w.dist(n.x, n.z) <= 2);
-    let melee = attacker || fight_npc.is_some_and(|n| melee_npc(n.ntype).is_some());
-    let want = if ctl_on { prayer_choice(level, melee, boost_on) } else { 0 };
-    // a melee npc on us with no target of ours (looting, burying) counts only for Protect: a boosts-only set would just
+    let attacker = w.npcs.list.iter().filter(|_| pen).find_map(|n| npc_attack(n.ntype).filter(|a| Some(n.face) == me && w.dist(n.x, n.z) <= reach(a.style)));
+    // the protect prayer for our target's style (npc_attack.json; melee, missiles or magic), else for the npc on us
+    let style = fight_npc.and_then(|n| npc_attack(n.ntype)).or(attacker).map(|a| a.style);
+    let want = if ctl_on { prayer_choice(level, style, boost_on) } else { 0 };
+    // an npc on us with no target of ours (looting, burying) counts only for a protect prayer: a boosts-only set would just
     // cancel the loot walk (every button runs p_clearpendingaction) for no gain
-    let fighting = fight_npc.is_some() || (attacker && want & PROTECT != 0);
-    if c.g_target != io.targets.0 { io.targets = (c.g_target, io.targets.0); }
-    // the hits checked against our prayer: %prayer14 of this frame is what the npc saw (buttons run before npcs)
-    let att = attacks_on_me(w, c.g_target, &mut io.anim_n);
-    // "unprotected" only where Protect was meant to be up (43+ against a melee npc); below 43 they're plain hits
-    if on & PROTECT != 0 { io.blocked += att as u64 } else if want & PROTECT != 0 { io.unprotected += att as u64 } else { io.hits += att as u64 }
+    let fighting = fight_npc.is_some() || (attacker.is_some() && want & PROTECTS != 0);
+    if target != io.targets.0 { io.targets = (target, io.targets.0); }
+    // the hits checked against our prayer: the varps of this frame are what the npc saw (buttons run before npcs).
+    // "unprotected" only where that npc's protect was meant to be up; below its level they're plain hits
+    let atts = attacks_on_me(w, target, &mut io.anim_n);
+    let att = atts.len();
+    for p in atts {
+        if p != 0 && on & p != 0 { io.blocked += 1 } else if p != 0 && want & p != 0 { io.unprotected += 1 } else { io.hits += 1 }
+    }
     let new_frame = w.frames > io.frame;
     if new_frame {
-        if pen { io.in_pen += w.frames - io.frame; }
+        if pen { io.in_pen += w.frames - io.frame; } else if fighting { io.in_fight += w.frames - io.frame; }
         io.frame = w.frames;
         io.ring.push_back((w.frames, on, if fighting { want } else { 0 })); if io.ring.len() > 16 { io.ring.pop_front(); }
         io.pts0.get_or_insert(pts);
@@ -694,21 +756,25 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         } }
         io.prev_pts = Some(pts); io.prev_on = on;
         let hp = w.stats.get(&HITPOINTS).map(|s| s.1).unwrap_or(0);
-        if let Some(p) = io.prev_hp { if hp < p && pen { io.dmg += (p - hp) as u64; } }
+        if let Some(p) = io.prev_hp { if hp < p && (pen || fighting) { io.dmg += (p - hp) as u64; } }
         io.prev_hp = Some(hp);
         let food = crate::quest::survive::food_count(w);
-        if let Some(p) = io.prev_food { if food < p && pen && w.main_if.is_none() { io.food += (p - food) as u64; } }
+        if let Some(p) = io.prev_food { if food < p && (pen || fighting) && w.main_if.is_none() { io.food += (p - food) as u64; } }
         io.prev_food = Some(food);
         io.kills += c.g_kill_n.saturating_sub(io.prev_kills); io.prev_kills = c.g_kill_n;
     }
     if want != 0 && fighting { io.want = want; }
     let swung = swings_seen(w, io);
-    let swing = io.last_swing.filter(|(_, n)| Some(*n) == c.g_target).map(|(s, _)| (s, io.rate.unwrap_or(4)));
     let last_any = io.last_swing.map(|(s, _)| (s, io.rate.unwrap_or(4)));
     let swung_now = io.swing_seq.is_some() && w.my_anims.back().is_some_and(|a| a.0 == w.frames && Some(a.1) == io.swing_seq);
-    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing, swung_now, last_any, busy: c.g_busy_frame.is_some_and(|f| w.frames == f + 1) };
+    let swing = io.last_swing.filter(|(_, n)| Some(*n) == target).map(|(s, _)| (s, io.rate.unwrap_or(4)));
+    // a questing Steel's open chat outside a fight is the quest's dialog (Dad's "I'll be going now."): the buttons' if_close
+    // would shut it, so nothing toggles until it closes. In a fight it's a level-up box, harmless to close (as on the farm)
+    let quest_chat = c.questing && quest_npc.is_none() && w.chat.is_some();
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none() && !quest_chat, on, want, swing, swung_now, last_any, busy: c.g_busy_frame.is_some_and(|f| w.frames == f + 1) };
     let cmd = c.flick.step(&i);
-    let attack = fight_npc.filter(|_| c.last_op.is_some()).map(|n| n.nid);
+    // OPNPC2 after the buttons on the quest's npc (the buttons also clear an auto-retaliate), else the farm's once it attacked
+    let attack = quest_npc.or(fight_npc.filter(|_| c.last_op.is_some())).map(|n| n.nid);
     let pkts = batch(cmd, attack);
     for p in &pkts {
         match *p { Pkt::Button(b) => out.if_button(b), Pkt::OpNpc2(n) => out.op_npc(2, n) }
@@ -723,15 +789,26 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         if let Some((o, slot)) = PRAYER_POTIONS.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.op_held1(o, slot); io.potion = Some(Instant::now()); sent = true; }
     }
     let mode = if ctl_on { c.flick.mode(&i) } else { "disabled" };
+    // each quest fight's own line, once its prayers are off again (or 30 frames on: a dialog kept them up): the npc, how long,
+    // the prayers, points before → after, the hits checked against us and the damage taken
+    if let Some(n) = quest_npc {
+        let q = io.qfight.get_or_insert(QFight { ntype: n.ntype, f0: w.frames, pts0: pts, want: 0, blocked: io.blocked, unprotected: io.unprotected, hits: io.hits, dmg: io.dmg, food: io.food });
+        if want != 0 { q.want = want; }
+        io.q_last = w.frames;
+    } else if let Some(q) = io.qfight.filter(|_| w.frames > io.q_last + GRACE && (on == 0 || w.frames > io.q_last + 30)) {
+        io.qfight = None;
+        sh.lock().unwrap().event(format!("{name}: FLICK quest fight npc {} · {:.0} s · prayers {} (on {}) · points {}→{pts}/{level} · blocked {} · unprotected {} · hits {} · dmg {} · food {}",
+            q.ntype, (io.q_last - q.f0 + 1) as f64 * 0.6, prayer_names(q.want), prayer_names(on), q.pts0, io.blocked - q.blocked, io.unprotected - q.unprotected, io.hits - q.hits, io.dmg - q.dmg, io.food - q.food));
+    }
     // probe: the first 30 batches of a process, frame-exact (send frame, prayers, points, attacks, our swing and own anim)
     if (cmd != FlickCmd::None || swung > 0) && io.probes < 30 {
         io.probes += 1;
         let my = w.my_anims.back().filter(|a| a.0 == w.frames).map(|a| a.1);
         sh.lock().unwrap().event(format!("{name}: FLICK probe f{} {cmd:?} on {} want {} pts {pts} att {att} swing {:?} my_anim {my:?} target {:?}",
-            w.frames, prayer_names(on), prayer_names(want), io.last_swing, c.g_target));
+            w.frames, prayer_names(on), prayer_names(want), io.last_swing, target));
     }
     // the status: every 5 minutes with pen time in the window, into the log and the status json
-    if new_frame && io.in_pen > 0 && io.logged.is_none_or(|t| t.elapsed().as_secs() >= 300) {
+    if new_frame && (io.in_pen > 0 || io.in_fight > 0) && io.logged.is_none_or(|t| t.elapsed().as_secs() >= 300) {
         io.logged = Some(Instant::now());
         let h = (w.frames - io.f0).max(1) as f64 * 0.6 / 3600.0;
         let ph = |n: u64| (n as f64 / h).round();
@@ -740,10 +817,10 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         let ivs = io.intervals.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
         let pr = prayer_names(if ctl_on { io.want } else { 0 });
         let guard = if level >= PROTECT_MELEE_LEVEL { format!("blocked {} · unprotected {} · hits {}", io.blocked, io.unprotected, io.hits) } else { format!("hits {}", io.hits) };
-        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · {guard} · points {}→{pts}/{level} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
-            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.pts0.unwrap_or(pts), io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
+        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen, {:.1} min in quest fights) · {guard} · points {}→{pts}/{level} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
+            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.in_fight as f64 * 0.6 / 60.0, io.pts0.unwrap_or(pts), io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
             io.swings, io.max_hit, io.boosted, io.boost_swings, io.unboosted_first, io.pre_attacks, io.slow_after_batch, f.toggles, f.drops, f.lag);
-        let js = serde_json::json!({"mode": mode, "prayers": pr, "on": prayer_names(on), "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(),
+        let js = serde_json::json!({"mode": mode, "prayers": pr, "on": prayer_names(on), "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(), "quest_fight_min": (io.in_fight as f64 * 0.6 / 6.0).round() / 10.0,
             "blocked": io.blocked, "unprotected": io.unprotected, "hits": io.hits, "drained": io.drained, "drained_h": ph(io.drained), "dmg_h": ph(io.dmg),
             "kills_h": ph(io.kills), "food_h": ph(io.food), "swings": io.swings, "swing_dmg": io.swing_dmg, "max_hit": io.max_hit,
             "intervals": io.intervals.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(), "slow_after_batch": io.slow_after_batch,
@@ -828,7 +905,7 @@ mod flick_tests {
 
     #[test]
     fn prayer_choice_per_level() {
-        let n = |l: u8, p: bool, b: bool| prayer_names(prayer_choice(l, p, b));
+        let n = |l: u8, p: bool, b: bool| prayer_names(prayer_choice(l, p.then_some(Style::Melee), b));
         assert_eq!(n(1, true, true), "thickskin");
         assert_eq!(n(4, true, true), "burst+thickskin");
         assert_eq!(n(7, true, true), "clarity+burst+thickskin");
@@ -838,13 +915,18 @@ mod flick_tests {
         assert_eq!(n(31, true, true), "improved+ultimate+steelskin");
         assert_eq!(n(34, true, true), "incredible+ultimate+steelskin");
         assert_eq!(n(42, true, true), "incredible+ultimate+steelskin", "Protect needs 43");
-        assert_eq!(prayer_choice(43, true, true), MELEE3, "Protect replaces the defence prayer");
+        assert_eq!(prayer_choice(43, Some(Style::Melee), true), MELEE3, "Protect replaces the defence prayer");
         assert_eq!(n(43, false, true), "incredible+ultimate+steelskin", "no melee npc: no Protect");
         assert_eq!(n(43, true, false), "protect", "flick_offense off: Protect only");
-        assert_eq!(prayer_choice(37, true, false), 0);
-        for l in 1..=99 { for p in [false, true] { for b in [false, true] { assert!(prayer_choice(l, p, b).count_ones() <= 3); } } }
+        assert_eq!(prayer_choice(37, Some(Style::Melee), false), 0);
+        let styles = [None, Some(Style::Melee), Some(Style::Ranged), Some(Style::Magic), Some(Style::Mixed)];
+        for l in 1..=99 { for p in styles { for b in [false, true] {
+            let m = prayer_choice(l, p, b);
+            assert!(m.count_ones() <= 3);
+            assert!((m & PROTECTS).count_ones() <= 1, "one protect at most (each deactivates the others)");
+        } } }
         assert_eq!(anchor(MELEE3), PROTECT);
-        assert_eq!(anchor(prayer_choice(31, true, true)), bit(9));
+        assert_eq!(anchor(prayer_choice(31, Some(Style::Melee), true)), bit(9));
         assert_eq!(anchor(bit(10) | bit(11)), 0);
         // the ids: varp 83 + i, button 5609 + i (Protect from Melee = 97 / 5623, the ones PRAYER.md verified)
         assert_eq!((VARP_PROTECT_MELEE, PROTECT_MELEE_BTN), (97, 5623));
@@ -870,7 +952,7 @@ mod flick_tests {
     #[test]
     fn zero_drain_full_protection_and_every_swing_boosted_and_on_time() {
         // every set size, weapon speeds 4-6 (scimitar / sword 4, longsword 5, 2h 7 is past the drain period: still fine)
-        for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, true, true), prayer_choice(10, true, true)] {
+        for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, Some(Style::Melee), true), prayer_choice(10, Some(Style::Melee), true)] {
             for rate in [4, 5, 6, 7] {
                 let mut fl = Flick::default();
                 let r = Sim { rate, npc_rate: 6, drop: None, predict: true, late_every: None }.run(&mut fl, want, 1200);
@@ -895,7 +977,7 @@ mod flick_tests {
     #[test]
     fn a_batch_a_tick_late_still_costs_nothing() {
         // every 7th frame's batch reaches the server a tick late (a slow bot frame, a busy tick): the slack absorbs it
-        for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, true, true)] {
+        for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, Some(Style::Melee), true)] {
             let mut fl = Flick::default();
             let r = Sim { rate: 4, npc_rate: 6, drop: None, predict: true, late_every: Some(7) }.run(&mut fl, want, 1200);
             assert_eq!((r.drained, r.unprotected), (0, 0), "{}", prayer_names(want));
@@ -1075,14 +1157,139 @@ mod flick_tests {
         let giant = |nid, x, anim, anim_n, face| rs_proto::npc::Npc { nid, ntype: 117, x, z: 9836, anim, anim_n, face };
         let mut seen = HashMap::new();
         w.npcs.list = vec![giant(1, 3113, 128, 4, 7 + 32768), giant(2, 3114, 128, 9, 0xffff)];
-        assert_eq!(attacks_on_me(&w, Some(1), &mut seen), 0, "first sight: no baseline");
+        assert_eq!(attacks_on_me(&w, Some(1), &mut seen), Vec::<u16>::new(), "first sight: no baseline");
         w.npcs.list = vec![giant(1, 3113, 128, 5, 7 + 32768), giant(2, 3114, 128, 10, 0xffff)];
-        assert_eq!(attacks_on_me(&w, Some(1), &mut seen), 1, "ours attacked; the other giant faces someone else");
+        assert_eq!(attacks_on_me(&w, Some(1), &mut seen), vec![PROTECT], "ours attacked; the other giant faces someone else");
         w.npcs.list = vec![giant(1, 3113, 129, 6, 7 + 32768)];
-        assert_eq!(attacks_on_me(&w, Some(1), &mut seen), 0, "a block anim (our hit) is not an attack");
+        assert_eq!(attacks_on_me(&w, Some(1), &mut seen), Vec::<u16>::new(), "a block anim (our hit) is not an attack");
         assert!(!seen.contains_key(&2), "npcs out of view are forgotten");
-        assert_eq!(melee_npc(117).map(|m| m.rate), Some(6));
-        assert_eq!(melee_npc(122).map(|m| m.rate), Some(4));
+    }
+
+    /// bots/data/npc_attack.json (gen-npc-combat.py, from the npcs' ai scripts): the pens' and Troll Stronghold's npcs
+    #[test]
+    fn npc_styles_from_content() {
+        let a = |t: u16| npc_attack(t).map(|a| (a.style, a.rate, a.seqs.clone()));
+        assert_eq!(a(117), Some((Style::Melee, 6, vec![128])), "hill giant: giant_attack");
+        assert_eq!(a(122), Some((Style::Melee, 4, vec![164])), "hobgoblin: combat.param's default rate");
+        assert_eq!(a(1125), Some((Style::Melee, 8, vec![284, 1158])), "Dad: troll_attack and his troll_treetrunk_attack knockback");
+        for g in [1115, 1116, 1117] { assert_eq!(a(g).map(|x| (x.0, x.1)), Some((Style::Melee, 4)), "troll general {g}"); }
+        for t in [1128, 1126] { assert_eq!(a(t).map(|x| x.0), Some(Style::Melee), "Twig asleep and awake ({t})"); }
+        assert_eq!(a(1130).map(|x| x.0), Some(Style::Ranged), "Death Plateau's rock throwers (death_troll_thrower.rs2)");
+        assert_eq!(a(174).map(|x| x.0), Some(Style::Magic), "young dark wizard (water strike)");
+        assert_eq!(npc_attack(0xfffe).map(|a| a.style), None);
+        // the protect for each style, by level
+        assert_eq!(prayer_names(prayer_choice(40, Some(Style::Ranged), true)), "protect_missiles+incredible+ultimate");
+        assert_eq!(prayer_names(prayer_choice(39, Some(Style::Ranged), true)), "incredible+ultimate+steelskin", "Missiles needs 40");
+        assert_eq!(prayer_names(prayer_choice(37, Some(Style::Magic), true)), "protect_magic+incredible+ultimate");
+        assert_eq!(prayer_names(prayer_choice(99, Some(Style::Mixed), true)), "incredible+ultimate+steelskin", "two styles: no protect, the offensive set");
+        assert_eq!(anchor(prayer_choice(40, Some(Style::Ranged), true)), PROTECT_MISSILES, "the protect anchors the 3-prayer re-arm");
+        assert_eq!(FlickCmd::Rearm { mask: PROTECT_MAGIC }.buttons(), vec![5621, 5621]);
+    }
+
+    /// What one frame of flick_frame sent: IF_BUTTON and OPNPC2 are both 2-byte bodies (opcode + nid / com), decoded with
+    /// the same ISAAC stream the Out encodes with
+    fn sent(isaac: &mut rs_proto::isaac::Isaac, out: &mut Out) -> Vec<Pkt> {
+        let b = std::mem::take(&mut out.buf);
+        b.chunks(3).map(|c| {
+            let op = c[0].wrapping_sub(isaac.next_int() as u8);
+            let v = u16::from_be_bytes([c[1], c[2]]);
+            if op == rs_proto::prot::client::IF_BUTTON { Pkt::Button(v) } else { assert_eq!(op, rs_proto::prot::client::OPNPC2, "only buttons and attacks"); Pkt::OpNpc2(v) }
+        }).collect()
+    }
+
+    /// The user, 2026-11-26: "the quest combat isn't flicking". A quest Fight (Dad, Troll Stronghold) runs the same controller:
+    /// the executor's attack is the target, the batches are the farm's (buttons, then OPNPC2 on Dad), the drain timer never
+    /// fires, the spec sends no buttons of its own, nothing toggles while the quest's dialog is open, and the fight's end
+    /// turns every prayer off.
+    #[test]
+    fn a_quest_fight_drives_the_flick_controller() {
+        use crate::exec::{Action, Cond, Exec};
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        let seed = [0i32, 0, 0, 0];
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&seed));
+        let mut dec = rs_proto::isaac::Isaac::new(&seed);
+        let mut c = DuelCtl { questing: true, ..Default::default() };
+        let mut w = World::default();
+        w.pid = Some(7); w.me.pos = Some((2911, 3611, 0));
+        assert!(!crate::farm::in_pen(&w), "the troll arena is no farm pen");
+        w.stats.insert(PRAYER, (crate::world::xp_for_level(43), 43));
+        let dad = rs_proto::npc::Npc { nid: 30, ntype: crate::quest::troll::DAD, x: 2911, z: 3612, anim: 0, anim_n: 0, face: 7 + 32768 };
+        w.npcs.list = vec![dad.clone()];
+        // the quest's executor: its attack on Dad (Do::Fight's OpNpc resolves to a nid; OpNpcId is the same op)
+        let mut exec = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
+        exec.set(vec![Action::OpNpcId { op: 2, nid: 30, until: Cond::ChatOpen, timeout: 300 }]);
+        let mut xo = Out::new(rs_proto::isaac::Isaac::new(&seed));
+        exec.tick(&w, &mut xo);
+        assert_eq!(quest_target(&w, &exec), Some(30));
+        // the server: buttons flip their varp (read in the next tick); the drain timer starts on the first prayer on, clears
+        // on the last off, and fires 5 ticks after it was set
+        let (mut on, mut timer, mut drained, mut batches) = (0u16, None::<u64>, 0, 0);
+        let mut frame = |w: &mut World, c: &mut DuelCtl, exec: &Exec, on: &mut u16| -> Vec<Pkt> {
+            w.frames += 1;
+            for i in 0..N_PRAYERS { w.varps.insert(PRAYER_VARP0 + i as u16, ((*on >> i) & 1) as i32); }
+            c.q_target = if c.questing { quest_target(w, exec) } else { None };
+            flick_frame("Ned Steel", w, &mut out, &sh, c);
+            sent(&mut dec, &mut out)
+        };
+        let mut serve = |t: u64, pkts: &[Pkt], on: &mut u16, timer: &mut Option<u64>, drained: &mut u32| {
+            for p in pkts { if let Pkt::Button(b) = *p {
+                let i = (b - PRAYER_BTN0) as u8;
+                *on ^= bit(i);
+                if *on & bit(i) != 0 { if timer.is_none() { *timer = Some(t); } } else if *on == 0 { *timer = None; }
+            } }
+            if let Some(c0) = *timer { if t >= c0 + 5 { *drained += 1; *timer = Some(t); } }
+        };
+        for f in 1..=60u64 {
+            let p = frame(&mut w, &mut c, &exec, &mut on);
+            if f == 1 { assert_eq!(p, vec![Pkt::Button(5619), Pkt::Button(5620), Pkt::Button(5623), Pkt::OpNpc2(30)], "protect + ultimate + incredible, then the attack"); }
+            if !p.is_empty() {
+                batches += 1;
+                assert_eq!(p.last(), Some(&Pkt::OpNpc2(30)), "frame {f}: every batch re-attacks Dad last: {p:?}");
+                assert!(p.len() <= MAX_USER_EVENTS);
+            }
+            serve(f + 1, &p, &mut on, &mut timer, &mut drained);
+            if f > 1 { assert!(on & PROTECT != 0, "frame {f}: Protect from Melee up at every tick of the fight"); }
+        }
+        assert_eq!(drained, 0, "zero drain");
+        assert!((26..=32).contains(&batches), "a 3-prayer re-arm (Prep + Arm) every 4 frames ({batches})");
+        assert_eq!(c.flick.drops, 0);
+        // Dad gives up: the quest's dialog opens ("I'll be going now."), the executor moves on. No button while it's open
+        exec.set(vec![]);
+        w.chat = Some(4882);
+        w.npcs.list[0].face = 0xffff;
+        for f in 61..=66 { let p = frame(&mut w, &mut c, &exec, &mut on); assert_eq!(p, vec![], "frame {f}: the buttons' if_close would shut the dialog"); serve(f + 1, &p, &mut on, &mut timer, &mut drained); }
+        // the dialog closes: every prayer off, no attack
+        w.chat = None;
+        let p = frame(&mut w, &mut c, &exec, &mut on);
+        assert!(!p.is_empty() && p.iter().all(|x| matches!(x, Pkt::Button(_))), "off, without OPNPC2: {p:?}");
+        serve(68, &p, &mut on, &mut timer, &mut drained);
+        assert_eq!(on, 0, "leaving the fight turns everything off");
+        for f in 68..=75 { let p = frame(&mut w, &mut c, &exec, &mut on); assert_eq!(p, vec![], "frame {f}: nothing more"); }
+        let ev: Vec<String> = sh.lock().unwrap().events.iter().cloned().collect();
+        let line = ev.iter().find(|l| l.contains("FLICK quest fight npc 1125")).unwrap_or_else(|| panic!("the fight's line: {ev:?}"));
+        assert!(line.contains("points 43→43/43") && line.contains("prayers protect+incredible+ultimate"), "{line}");
+    }
+
+    /// A quest step that isn't a fight (a hop's loc op, a walk) is never a target, even with an npc on us (the buttons'
+    /// p_clearpendingaction would cut the op); a Wait with an npc on us is (Do::Kill's auto-retaliate)
+    #[test]
+    fn quest_target_only_for_attacks_and_waits() {
+        use crate::exec::{Action, Cond, Exec};
+        let mut w = World::default();
+        w.pid = Some(7); w.me.pos = Some((2831, 10086, 2));
+        w.npcs.list = vec![rs_proto::npc::Npc { nid: 9, ntype: crate::quest::troll::GENERAL, x: 2832, z: 10086, anim: 0, anim_n: 0, face: 7 + 32768 }];
+        let mut e = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
+        let mut o = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        assert_eq!(quest_target(&w, &e), None, "idle");
+        e.set(vec![Action::OpLoc { op: 1, id: 1, x: 2840, z: 10090, until: Cond::Msg("never"), timeout: 30, resend: 3 }]);
+        e.tick(&w, &mut o);
+        assert_eq!(quest_target(&w, &e), None, "a loc op with a general on us: not a fight");
+        e.set(vec![Action::Wait { until: Cond::Msg("never"), timeout: 8 }]);
+        e.tick(&w, &mut o);
+        assert_eq!(quest_target(&w, &e), Some(9), "waiting with a general on us: auto-retaliate fights it");
+        e.set(vec![Action::OpNpcId { op: 1, nid: 9, until: Cond::ChatOpen, timeout: 30 }]);
+        e.tick(&w, &mut o);
+        assert_eq!(quest_target(&w, &e), None, "talking is no attack");
     }
 
     /// the FLICK counter reads the real points (stat 5's current level) every frame: a drop counts whatever the frame's mask,
