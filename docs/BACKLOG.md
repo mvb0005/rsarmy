@@ -14,10 +14,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    sites with guards stay closed: the hobgoblin mine (7 rocks, 24 hobgoblins) and the Dwarven Mine's 3 (king scorpions).
    Extend the shift pilot to Diggers (same food rules: pantry or bank, no unfed shift).
    Exit: median Digger HP ≥ 20 within 48 h; adamantite/h projected for when the hobgoblin mine opens.
-3. **Steels at Prayer 43 go to the giants first** (doing 2026-11-26) (farm.rs pen dealing). With Protect from Melee flicked they take 0 damage
-   there (Ivo: 531 blocked, 0 drain), so they need no lobsters. Deal 43+ Steels to the giants ahead of lower ones, and
-   free hobgoblin and goblins slots for the others.
-   Exit: every Prayer-43 Steel at the giants; giants food demand falls.
 4. **Why a shift Fisher never unnotes its lobsters** (farm.rs shift_plan bank visit). Eli Chandl took 184 × 5 notes
    (920 lobsters) before 71c7964 stopped the repeat. The bank visit that should unnote them was never proven. The
    "SHIFT postponed [bank food, desk tried, pantry]" instrument is live: read it, prove the cause, fix it.
@@ -45,6 +41,12 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
 
 ## Done
+
+3. **Steels at Prayer 43 go to the giants first** (farm.rs pen dealing). With Protect from Melee flicked they take 0 damage
+   there (Ivo: 531 blocked, 0 drain), so they need no lobsters. Deal 43+ Steels to the giants ahead of lower ones, and
+   free hobgoblin and goblins slots for the others.
+   Exit: every Prayer-43 Steel at the giants; giants food demand falls.
+   DONE 2026-11-26 (5e179c6): 3 of 3 Steels at Prayer 43+ (Wyn, Ned, Ivo) at the giants ~5 min after deploy; they skip the food fetch.
 
 - 2026-11-26 a046084 loot runner reserves the asked slots at answer time (promised to answered Steels until trade or ASK_WAIT). 60-min exit (0 "enough inventory space" refusals) pending the watchdog.
 - 2026-11-26 d5bab57 guild spend cap 1.5M → 3M (user).
