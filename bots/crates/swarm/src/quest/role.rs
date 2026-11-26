@@ -694,6 +694,22 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
                 return Some(v);
             }
         }
+        // quest supplies (crate::questsupply): what the spec declares (quest::needs) comes from a producer's desk by trade;
+        // the spec gathers it itself only once that falls back (user, 2026-11-26: "why is ivo steel cooking?")
+        {
+            let mut lines = vec![];
+            let t = crate::questsupply::trip(name, id, &super::needs(id, w), w, &mut lines);
+            for l in lines { log(l); }
+            match t {
+                Some(crate::questsupply::Trip::Room(n)) => {
+                    b.seen = format!("room for {n} quest supplies at {:?}", w.pos());
+                    // (never on to the spec's step from here: that is the fallback's fishing; the supply wait still runs out)
+                    return Some(match super::act(run, w, rt, "room for the quest supplies", super::Do::MakeRoom { slots: n, also: super::spare(id) }) { Plan::Act(v) => v, _ => vec![] });
+                }
+                Some(crate::questsupply::Trip::Go(v)) => { b.seen = format!("quest supplies at the trout desk: {:?}", w.pos()); return Some(v); }
+                None => {}
+            }
+        }
         // food for a trip the risk budget refused (path_food 1): then the trip again
         if b.path_food == 1 {
             let n = super::survive::Need { food: PATH_FOOD, safe: (0, 0, 0), pocket: |_| false };

@@ -233,7 +233,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opti
         if w.dist(x, z) > 3 { return Some(vec![Action::Travel(Goal::near(l, x, z, 3))]); }
         return Some(vec![Action::Wait { until: Cond::HpAtLeast(FLEE_HP + 3), timeout: 400 }]);
     }
-    // the lobster courier (lobster below) does nothing else; nor do the loot runners (loot below)
+    // the lobster courier (lobster below) does nothing else; nor do the loot runners (loot below) or the quest-supply producers
+    if let Some(v) = crate::questsupply::plan(m, w, rt, sh) { return Some(v); }
     if let Some(v) = lobster::plan(m, w, rt, sh) { return Some(v); }
     if let Some(v) = loot::plan(m, w, rt, sh) { return Some(v); }
     // the iron shipment first (user, 2026-11-20), but never from inside Plague City's pockets (web walking can't leave them)
@@ -591,7 +592,7 @@ pub fn desk_now(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: b
 fn law_wins(at_pickup_desk: bool, law_line: bool) -> bool { !at_pickup_desk || law_line }
 pub fn heard_request(sh: &Arc<Mutex<Shared>>, name: &str, w: &World, who: &str) {
     // (bar_anvil too: without it the stationed courier never answered an anvil Smith's request, every turn timed out at 12 s)
-    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::anvil_bar_desk(), &crate::supply::give_desk(name, crate::supply::HUB), &lobster::desk()], who, w.frames);
+    crate::desk::heard_request(sh, &[&pickup_desk(), &crate::supply::ware_desk(), &crate::supply::anvil_bar_desk(), &crate::supply::give_desk(name, crate::supply::HUB), &lobster::desk(), &crate::questsupply::in_desk(), &crate::questsupply::out_desk()], who, w.frames);
     if let Some(p) = w.pos() { crate::desk::heard_request(sh, &[&law_desk((p.0, p.1))], who, w.frames); }
     // (the loot desks: without them a runner never answered a Steel's trade request; Cy Steel's first turn sat to the 30 s timeout)
     let loot: Vec<crate::desk::DeskSpec> = loot::PENS.iter().filter_map(|e| loot::desk(e.1)).collect();
@@ -1419,7 +1420,7 @@ pub mod lobster {
 
 /// A Carrier with a fixed duty outside the generic couriers' target (the lobster courier, the loot runners): no law farm,
 /// no deliveries, no weapon orders
-pub fn special(m: &Member) -> bool { lobster::is_lobster(m) || loot::is_runner(m) }
+pub fn special(m: &Member) -> bool { lobster::is_lobster(m) || loot::is_runner(m) || crate::questsupply::is_producer(m) }
 
 // ---------------------------------------------------------------- the loot runners (user, 2026-11-25: "We should have some runners to bank the loot")
 /// One runner per Edgeville-side farm pen (the hill giants in the Edgeville dungeon, the Wilderness hobgoblin mine) takes

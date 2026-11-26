@@ -639,6 +639,8 @@ fn rebalance(s: &mut Shared) {
         crate::courier::lobster::draft(s, &mut moves);
         // the loot runners: one guild Fisher per Edgeville-side pen banks the Steels' loot (courier.rs loot)
         crate::courier::loot::draft(s, &mut moves);
+        // the quest-supply producers: a Rimmington Fisher and Cook make the Steels' quest trout (questsupply.rs)
+        crate::questsupply::draft(s, &mut moves);
         // the fish desk: the online fishers with the best cooking become cooks, up to the target (user, 2026-11-17)
         if let Some(site) = cook_site() {
             scale_cooks(s, site);
@@ -795,6 +797,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_carry": f.bar_carry.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
         "pantry": sites().sites.iter().find(|x| crate::pantry::is_pantry(x)).map(|d| crate::pantry::status(s, d)),
         "lobster": crate::courier::lobster::status(),
+        "quest_supply": crate::questsupply::status(),
         "loot_runners": crate::courier::loot::status(),
         "fish_desk": { "cooks": f.cook_target, "cooks_min": f.cooks, "cooks_max": f.cooks_max, "fish_in": f.fish_in, "fish_dropped": f.fish_dropped, "loads_turned_away": f.loads_turned_away,
             "line": f.fish_line.len(), "serving": f.cook_desks.iter().filter_map(|(k, d)| Some((k.clone(), d.current.clone()?))).collect::<HashMap<_, _>>() } })
@@ -2617,10 +2620,12 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     /// the shared trade engine's per-session control (swarm::desk)
     dctl: crate::desk::DeskCtl,
     /// a Smith's trade control as a book deliverer (supply::deliver_serve)
-    give: crate::desk::DeskCtl }
+    give: crate::desk::DeskCtl,
+    /// the trout Fisher's feather meet (chatmarket::meet_tick, questsupply.rs)
+    meet: crate::desk::DeskCtl }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None, qm_stock: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default(), give: Default::default() } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default(), give: Default::default(), meet: Default::default() } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -3029,7 +3034,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         sh.lock().unwrap().event(format!("{name}: LOOT RUNNER drops its fishing ({}): to work", exec.label()));
         exec.set(vec![]);
     }
-    let courier_desk = if m.job == Job::Carrier && !delivery_window && !is_lobster && !is_loot_runner { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
+    // the quest-supply producers (questsupply.rs): the trout Cook's desks at the Barbarian Village fire, the Fisher's hand-in,
+    // and the Fisher's feather meet (chatmarket.rs meet_tick; never a holder: safe = false)
+    let is_qsupply = crate::questsupply::is_producer(&m);
+    if crate::questsupply::is_fisher(&m) && !on_stage { crate::chatmarket::meet_tick(name, w, out, exec, sh, &mut ss.meet, false); }
+    let qsupply = if is_qsupply && !on_stage && !delivery_window { crate::questsupply::think(name, &m, w, sh, window_recent) } else { None };
+    if qsupply.is_some() && !exec.busy() { at_desk = true; }
+    let courier_desk = if m.job == Job::Carrier && !delivery_window && !is_lobster && !is_loot_runner && !is_qsupply { crate::courier::desk_now(name, w, sh, window_recent) } else { None };
     // (a Carrier's window open 6 s: which branch of the desk chain owns it; the deliverer's own note never fired for Mira Tanner
     // while Fen/Eli/Bo Steel logged an empty window from her, 2026-11-24)
     if m.job == Job::Carrier { crate::supply::stuck_note(name, w, sh, || format!("carrier chain: book_give {book_give} delivery_window {delivery_window} courier_desk {:?} at_desk {at_desk} on_stage {on_stage} partner {:?} delivering_to {:?} exec {}", courier_desk.as_ref().map(|d| d.name), crate::desk::window_partner(w), crate::supply::delivering_to(name), exec.describe())); }
@@ -3146,6 +3157,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     else if delivery_window { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
     else if let (Some(mode), true) = (&lobster, at_desk) { crate::courier::lobster::tick(name, mode, w, out, exec, sh, &mut ss.dctl); }
     else if looting && at_desk { crate::courier::loot::tick(name, &m, w, out, exec, sh, &mut ss.dctl); }
+    else if let (Some(mode), true) = (&qsupply, at_desk) { crate::questsupply::tick(name, mode, w, out, exec, sh, &mut ss.dctl); }
     else if m.job == Job::Treasurer && at_desk { crate::chatmarket::owner_tick(name, &cout, w, out, sh); crate::desk::owner_tick(name, &[&cout, &cin], w, out, sh, &mut ss.dctl, &coin_load); }
     else if keeping && at_desk {
         crate::desk::owner_tick(name, &[&bar_out_desk(), &note_spec], w, out, sh, &mut ss.dctl, &|s: &Shared, sp: &crate::desk::DeskSpec, p: &str| if sp.name == "bar_note" { note_load(s, sp, p) } else { bar_load(s, sp, p) }); }

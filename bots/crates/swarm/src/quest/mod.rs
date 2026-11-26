@@ -586,6 +586,12 @@ pub fn train(id: &str, w: &World, seed: usize) -> Option<(String, Do)> {
 
 /// Items this quest's requirements still lack that the fleet supplies (obj, how many more), once the bot trained what
 /// it can itself (`train` has nothing). quest::role collects them at the fleet's desk.
+/// The items a quest's next steps take that another bot can make, as (obj, count still lacking): the quest-supply path
+/// (crate::questsupply) trades them to the Steel, and the spec gathers them itself only as the fallback. Empty: none now.
+pub fn needs(id: &str, w: &World) -> Vec<(u16, u32)> {
+    match id { "death" => death::needs(w), _ => vec![] }
+}
+
 pub fn wants(id: &str, w: &World) -> Option<(u16, u32)> {
     match id { "squire" if missing(id, w).is_some() => squire::wants(w), _ => None }
 }
@@ -1553,7 +1559,12 @@ pub mod carry {
 /// Kept items the quest's own steps withdraw when they need them, so the keep-list fetch leaves them in the bank:
 /// Demon Slayer's bones (Do::MakeRoom banks them to free a key slot; the fetch withdrew them at once, qdemon3)
 fn fetched_by_spec(quest_id: &str) -> &'static [u16] {
-    match quest_id { "demon" => &[demon::BONES], _ => &[] }
+    match quest_id { "demon" => &[demon::BONES], "death" => death::SPARE, _ => &[] }
+}
+
+/// this quest's own items that may be banked to make room for its supplies (quest::needs, crate::questsupply): `Do::MakeRoom`'s `also`
+pub fn spare(id: &str) -> &'static [u16] {
+    match id { "death" => death::SPARE, _ => &[] }
 }
 
 pub fn keep_items(quest_id: &str) -> &'static [u16] {

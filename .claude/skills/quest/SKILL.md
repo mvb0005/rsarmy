@@ -37,6 +37,24 @@ into ten classes, and most new failures are a known class at a new spot.
 4. **Unit tests:** steps per stage, plus the test that every stage's journal reads as itself.
    `cd bots && cargo test --release -p swarm --lib`.
 
+## Quest supplies: trade, don't skill (questsupply.rs)
+A Steel never fishes, cooks or gathers for a quest when another bot can make the item (user, 2026-11-26: "why is ivo steel
+cooking? we should be trading him food"). The pattern:
+1. The spec declares what its next steps lack: `quest::needs(id, w) -> Vec<(obj, n)>` (death.rs `needs`: trout and bread
+   from the spiked boots on, each 10 less held + banked). Declare only from the stage that uses them, never in a pocket.
+2. `quest::role` runs `questsupply::trip` ahead of the spec's step: room first (`Do::MakeRoom` with `quest::spare(id)`),
+   then the producer's desk; the session (`questsupply::steel_tick`) says `wtb <item> <n>` and takes the desk.rs trade.
+3. A producer is a pinned roster tag on `Job::Carrier` (`courier::special`), one station each: the trout Fisher
+   (`trout_fish`, Barbarian Village lure spots, feathers by the PM meet) hands raw trout to the trout Cook (`trout_cook`,
+   the long hall fire), whose pack is the stock and the `trout_out` desk.
+4. The spec's own gathering stays as the fallback: no producer online, or nothing served in 10 min (`QUEST <id> supply:
+   … gathering … itself`). A Steel whose raw catch already cooks to the count finishes on the old path.
+5. Room: items the spec fetches itself again (death::SPARE: rod, feathers, the boots' iron) go in `fetched_by_spec`, so
+   MakeRoom can bank them without the bank-first rule pulling them back.
+Watch: `state` → `fleet.quest_supply`; logs `QSUPPLY` (answers, served, hand-ins, a status line every 5 min).
+To add an item: a `needs` entry, `produces(obj)` and a producer (or reuse a desk that already stocks it), an ITEMS name in
+chatmarket.rs (with the WordPack round-trip test).
+
 ## Validation: assume it works, the watchdog checks
 Questers and debuggers **don't validate live.** A change ships once its unit tests pass, with a ledger entry saying
 what should change. A cheap watchdog then checks every entry against what the Steels actually do, and a cheap
