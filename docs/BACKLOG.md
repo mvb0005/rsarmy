@@ -20,7 +20,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Fisher + Cook at Barbarian Village (`wtb trout 10` at the trout desk); bread is still the Steel's own baker errand. Next: a
    bread runner (Treasurer coins, the Ardougne baker) and more `quest::needs` declarations (only `death` declares any).
    Exit: no Steel fishes or cooks for a quest (`QUEST <id> supply: … gathering … itself` lines ≈ 0 per day).
-7. **More Cooks for the guild** (fleet.rs tier Cooks). Only 7 Cooks qualify (Cooking 45 plus Fishing 68 for the door).
+7. **More Cooks for the guild (doing 2026-11-26)** (fleet.rs tier Cooks). Only 7 Cooks qualify (Cooking 45 plus Fishing 68 for the door).
    Train Cooks' Fishing while the pantry is short (they fish already, 82b0ef1), or let guild Fishers with Cooking 45+
    cook. Exit: 10+ guild Cooks, and the pantry's raw stock no longer piles up.
 

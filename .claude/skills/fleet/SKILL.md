@@ -286,6 +286,9 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
   - Logs: `COOK→fish: pantry stock N` / `fish→COOK`. Status: `fleet.pantry.cooks_fishing`.
   - A toolless Cook buys a pot like a Fisher (retool): price + 2 boat fares from the Treasurer (`want_coins`), at Gerrant's or
     Harry's, whichever has stock. It never pickpockets for it (six did at Yanille and stood there hurt, 2026-11-25).
+- **Cook trainees (2026-11-26):** the guild is short of qualified Cooks (Cooking 45 + Fishing 68) and no Fisher qualifies →
+  up to 3 Rimmington Cooks (Cooking 45+, best Fishing first) go back to Fishing (`Cook → fish to Fishing 68`, `train_cooks`);
+  the Rimmington draft skips them (`cook_trainee`); at 68 `tier_cooks` drafts them. Live: 9 guild Cooks, no guild Fisher had Cooking 45.
 - **Fallback:** no answer in ASK_WAIT (120 s), and the asker joins the desk queue itself.
 - What it replaced: RAW_BANK and the guild `fish_line` hand-off are gone; Rimmington keeps its line.
 - Cooked stock: `pantry::cooked_stock(site)`, status `fleet.pantry.cooked`, is the owner's notes plus bank: one stack per

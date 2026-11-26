@@ -645,7 +645,7 @@ fn rebalance(s: &mut Shared) {
         if let Some(site) = cook_site() {
             scale_cooks(s, site);
             while cooks_at(s, &site.name) < s.fleet.cook_target && moves < 4 {
-                let best = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
+                let best = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && !cook_trainee(s, &m.name))
                     .max_by_key(|m| (s.fleet.stats.get(&m.name).map(|x| x.1[3]).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
                 let Some(n) = best else { break };
                 let lvl = s.fleet.stats.get(&n).map(|x| x.0[3]).unwrap_or(1);
@@ -712,7 +712,35 @@ const TIER_COOK_MIN: u8 = 45;
 fn can_cook_at(s: &Shared, name: &str, site: &Site) -> bool {
     s.fleet.stats.get(name).is_some_and(|x| x.0[3] >= TIER_COOK_MIN && x.0[1] >= site.min)
 }
+/// Most Cooks that go back to Fishing at once to train for a tier desk's door (the guild's 68)
+const TRAINEES_MAX: usize = 3;
+/// The tier desk that is short of qualified Cooks (the guild: Cooking 45 and Fishing 68 for the door)
+fn short_tier(s: &Shared) -> Option<&'static Site> {
+    sites().sites.iter().filter(|x| x.kind == "fish" && x.cooks > 0 && !x.cook.is_empty() && x.min > 1)
+        .find(|x| cooks_at(s, &x.name) < x.cooks && !s.roster.iter().any(|m| m.job == Job::Fisher && !m.retired && can_cook_at(s, &m.name, x)))
+}
+/// A Fisher that cooks well enough but can't enter the short tier desk yet: it fishes on to the door's level (Rimmington's Cooks
+/// are Cooking 90, Fishing 13-49). The Rimmington draft leaves it alone, or it would be drafted straight back.
+fn cook_trainee(s: &Shared, name: &str) -> bool {
+    short_tier(s).is_some_and(|x| s.fleet.stats.get(name).is_some_and(|v| v.0[3] >= TIER_COOK_MIN && v.0[1] < x.min))
+}
+/// Short of guild Cooks and with no qualified Fisher to draft: up to TRAINEES_MAX Rimmington Cooks (Cooking 45+, never mid-trade,
+/// the best Fishing first) go back to Fishing (single station: a Fisher fishes). At the door's level `tier_cooks` drafts them.
+fn train_cooks(s: &mut Shared, moves: &mut usize) {
+    let Some(tier) = short_tier(s) else { return };
+    let have = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && cook_trainee(s, &m.name)).count();
+    let need = (tier.cooks - cooks_at(s, &tier.name)).min(TRAINEES_MAX);
+    if have >= need || *moves >= 4 { return; }
+    let Some(site) = cook_site() else { return };
+    let Some(n) = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && m.site.as_deref() == Some(site.name.as_str()) && s.live.get(&m.name).is_some_and(|l| l.online)
+        && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()) && s.fleet.stats.get(&m.name).is_some_and(|v| v.0[3] >= TIER_COOK_MIN && v.0[1] < tier.min))
+        .max_by_key(|m| (s.fleet.stats.get(&m.name).map_or(0, |v| v.0[1]), m.name.clone())).map(|m| m.name.clone()) else { return };
+    s.fleet.cook_desks.remove(&n);
+    s.event(format!("{n}: Cook → fish to Fishing {} for the {} desk ({have} of {need} training)", tier.min, tier.name));
+    assign_job(s, &n); *moves += 1;
+}
 fn tier_cooks(s: &mut Shared, moves: &mut usize) {
+    train_cooks(s, moves);
     let lvl = |s: &Shared, n: &str| s.fleet.stats.get(n).map_or(1, |x| x.0[3]);
     for site in sites().sites.iter().filter(|x| x.kind == "fish" && x.cooks > 0 && !x.cook.is_empty()) {
         // (never the pantry's owner: it doesn't cook, and its bank is the stock)
@@ -4150,6 +4178,34 @@ mod fish_tier_tests {
         let at: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Cook && m.site.as_deref() == Some("fish_guild")).map(|m| m.name.as_str()).collect();
         assert!(at.contains(&"R11 Cook") && at.contains(&"R10 Cook"), "highest cooking first: {at:?}");
         assert!(!at.contains(&"Low Cook") && !at.contains(&"Raw Fisher") && !at.contains(&"Weak Fisher Cook"), "{at:?}");
+    }
+
+    /// short of guild Cooks with nobody to draft: Rimmington Cooks (Cooking 45+, Fishing under 68) go fish, at most TRAINEES_MAX
+    /// (here 1: one vacancy), and the Rimmington draft doesn't take them straight back
+    #[test]
+    fn short_guild_trains_rimmington_cooks() {
+        load();
+        let mut s = Shared::default();
+        let cook = |s: &mut Shared, n: &str, site: &str, f: u8, c: u8| { s.roster.push(mem(n, Job::Cook, site)); s.fleet.stats.insert(n.into(), ([1, f, 1, c, 1, 1], [0; 6])); s.live.insert(n.into(), Live { online: true, ..Default::default() }); };
+        let g = sites().sites.iter().find(|x| x.name == "fish_guild").unwrap().cooks;
+        for i in 0..g - 1 { cook(&mut s, &format!("G{i:02} Cook"), "fish_guild", 75, 80); }
+        cook(&mut s, "Fish49 Cook", "fish_rimmington", 49, 91);
+        cook(&mut s, "Fish13 Cook", "fish_rimmington", 13, 91);
+        cook(&mut s, "Raw Cook", "fish_rimmington", 70, 20);
+        let mut moves = 0;
+        tier_cooks(&mut s, &mut moves);
+        let job = |s: &Shared, n: &str| s.roster.iter().find(|m| m.name == n).unwrap().job;
+        assert_eq!(job(&s, "Fish49 Cook"), Job::Fisher, "the best-fishing trainee fishes");
+        assert_eq!(job(&s, "Fish13 Cook"), Job::Cook, "one vacancy, one trainee");
+        assert_eq!(job(&s, "Raw Cook"), Job::Cook, "Cooking under 45 stays");
+        assert!(cook_trainee(&s, "Fish49 Cook") && !cook_trainee(&s, "Raw Cook"));
+        // at the door's level it is a qualified Fisher: tier_cooks drafts it
+        s.fleet.stats.get_mut("Fish49 Cook").unwrap().0[1] = 68;
+        tier_cooks(&mut s, &mut moves);
+        assert_eq!(s.roster.iter().find(|m| m.name == "Fish49 Cook").unwrap().site.as_deref(), Some("fish_guild"));
+        assert_eq!(job(&s, "Fish49 Cook"), Job::Cook);
+        // nobody short: nobody trains
+        let mut m2 = 0; train_cooks(&mut s, &mut m2); assert_eq!(m2, 0);
     }
 
     /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"
