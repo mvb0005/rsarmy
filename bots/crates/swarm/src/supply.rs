@@ -1082,6 +1082,9 @@ static GUILD_LEDGER: LazyLock<Mutex<Vec<GuildBuy>>> = LazyLock::new(|| {
     Mutex::new(if cfg!(test) { vec![] } else { std::fs::read_to_string(LEDGER).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() })
 });
 fn guild_spent() -> u32 { GUILD_LEDGER.lock().unwrap().iter().map(|b| b.price).sum() }
+/// bought within GUILD_RETRY by the ledger (the in-memory `next` is lost on every hot reload: Ada walked up for the platelegs
+/// Pip had just bought, 2026-11-25)
+fn guild_bought_lately(obj: u16) -> bool { let now = crate::army::epoch(); GUILD_LEDGER.lock().unwrap().iter().any(|b| b.obj == obj && now < b.at + GUILD_RETRY.as_secs()) }
 /// coins left under GUILD_CAP (the book's Sources: a dearer guild ware is not ordered)
 fn guild_left() -> u32 { GUILD_CAP.saturating_sub(guild_spent()) }
 fn guild_record(b: GuildBuy) {
@@ -1128,7 +1131,7 @@ pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
             if let Some(o) = old { g.bank_old.insert(name.to_string(), (o, now)); }
         } else {
             g.misses += 1;
-            let why = if w.msg_since(seq, "run out of stock") { "sold out" } else if w.msg_since(seq, "enough coins") { "not enough coins" } else { "not bought" };
+            let why = if w.msg_since(seq, "run out of stock") { "sold out" } else if w.msg_since(seq, "enough coins") { "sold out (an empty slot prices over our coins)" } else { "not bought" };
             log.push(format!("{name}: RUNE miss {}: {why}; next try in {} min", name_of(obj), GUILD_RETRY.as_secs() / 60));
         }
     }
@@ -1148,7 +1151,7 @@ pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let committed: u32 = g.claims.iter().filter(|(_, (n, _))| n != name).filter_map(|(o, _)| gear::get(*o)).filter_map(|x| x.shops.iter().find(|s| s.qp > 0)).map(|s| s.price).sum();
     let qp = qp_of(w);
     let left = GUILD_CAP.saturating_sub(guild_spent() + committed);
-    let open = |o: u16, g: &Guild| g.next.get(&o).is_none_or(|t| now >= *t) && g.claims.get(&o).is_none_or(|(n, _)| n == name);
+    let open = |o: u16, g: &Guild| g.next.get(&o).is_none_or(|t| now >= *t) && g.claims.get(&o).is_none_or(|(n, _)| n == name) && !guild_bought_lately(o);
     // the next ware: this Steel's Guild-route orders (weapon first), the target or a lower guild ware that is still an upgrade
     let pick = if refused { None } else {
         b.orders.get(name).into_iter().flatten().filter(|o| o.route == Route::Guild).find_map(|o| {
@@ -1657,6 +1660,9 @@ mod tests {
         // worn now, the scimitar in the pack: banked (outside the guild, at the nearest bank)
         jo.worn.slots[3] = Some((RUNE_SWORD, 1)); jo.inv.slots[1] = Some((MITH_SCIM, 1));
         assert!(BOOK.lock().unwrap().guild.bank_old.contains_key("Jo Steel"));
+        // a hot reload forgets `next`; the ledger still says it was just bought, so nobody walks up for it
+        BOOK.lock().unwrap().guild = Guild::default();
+        assert!(guild_plan("Ira Steel", &guild_world(30_000), &rt).is_some_and(|v| v.iter().all(|a| !matches!(a, Action::Shop { .. }))));
         guild_reset();
     }
     #[test]
