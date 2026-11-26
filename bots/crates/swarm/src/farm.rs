@@ -431,7 +431,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     c.g_kills.retain(|(_, t)| t.elapsed() < BONES_FOR);
 
     if hp_now * if pen.food > 0 { 3 } else { 2 } < hp_max * if pen.food > 0 { 2 } else { 1 } {
-        let foods: Vec<u16> = if pen.food > 0 { crate::quest::survive::FOOD.iter().map(|(o, _)| *o).collect() } else { FOOD.to_vec() };
+        // (every food the supply round can hand over: a shift's bank/pantry food is lobster and the like, which the farm FOOD list lacked: Cy Smith held 2 and died uneaten, 2026-11-26)
+        let foods: Vec<u16> = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).collect();
         if let Some((o, slot)) = foods.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
             if throttle(&c.g_eat, 1800) { out.op_held1(o, slot); c.g_eat = Some(Instant::now()); return true; }
         }
@@ -1596,6 +1597,18 @@ mod tests {
         w.inv.slots = vec![Some((379, 1)); 6];
         assert!(!retreat(&HOBGOBLINS, &w));
         assert!(HOBGOBLINS.zone.1 >= 3520 && HOBGOBLINS.loot == NATURE_TALISMAN && in_pen(&w));
+    }
+    /// a cow-pen fighter hurt below half eats what the supply round gave it, lobster included (Cy Smith held 2 lobsters and
+    /// died twice at the cows without eating: the pen's own food list was shrimp, anchovies, bread, 2026-11-26)
+    #[test]
+    fn hurt_cow_fighter_eats_lobster() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let w = pen_world(COWS.camp, vec![(379, 2)], &[]);
+        ASSIGN.lock().unwrap().insert("Eat Test".into(), &COWS);
+        let mut o = out();
+        assert!(tick("Eat Test", &w, &mut o, &mut DuelCtl::default(), 3, 10));
+        let mut want = out(); want.op_held1(379, 0);
+        assert_eq!(o.buf, want.buf, "eats the lobster at 3/10");
     }
     /// talismans: picked up off our own kill tile in any pen (the drop logged and counted), never kept in the pack: law
     /// and nature go to the bank at once, the others with the next loot trip
