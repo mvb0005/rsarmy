@@ -73,7 +73,8 @@ pub fn lost(job: Job, w: &World) -> bool {
         Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
         // a fleet bot on Karamja is crossing it on purpose (nav.rs boats: Musa Point → Brimhaven for Ardougne); nav plans
         // its way on from anywhere there, so recovery's "ship home from the nearest officer" would send it back
-        Region::Surface => !job.is_fleet() && (on_karamja(w).is_some() || broke_on_karamja(w)),
+        // (crafter 2's nature line works on Karamja: its Ferries and haulers were shipped home from the landing, 2026-11-26)
+        Region::Surface => !job.is_fleet() && !(matches!(job, Job::Crafter2 | Job::Feeder) && crate::crafter2::nature()) && (on_karamja(w).is_some() || broke_on_karamja(w)),
         _ => false,
     }
 }
