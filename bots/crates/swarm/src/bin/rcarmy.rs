@@ -1055,6 +1055,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "steel_quests": N → up to N of the combat family do quests (quest/role.rs); 0 / absent = off
     let sq = v["steel_quests"].as_u64().unwrap_or(0) as usize;
     if swarm::quest::role::TARGET.swap(sq, std::sync::atomic::Ordering::Relaxed) != sq { s.event(format!("control: steel quests → {sq}")); }
+    // "quest_hold": ["troll", …] → no Steel takes those quests (a Steel on one drops it); empty / absent = none
+    let hold: std::collections::HashSet<String> = v["quest_hold"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    if std::mem::replace(&mut *swarm::quest::role::HOLD.lock().unwrap(), hold.clone()) != hold { s.event(format!("control: quest hold → {hold:?}")); }
     swarm::quest::role::refresh(&s);
     for l in swarm::quest::role::events() { s.event(l); }
     for l in swarm::supply::events() { s.event(l); }

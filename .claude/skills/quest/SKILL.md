@@ -108,3 +108,5 @@ regressions and clusters, `debug` (sonnet) takes one brief and loads this skill 
 - A journal line shared by two stages made Goblin Diplomacy read stage 3 as 5 (2026-11-19).
 - Glarial's tomb refuses carried weapons, armour and runes: bank them on the way in (Waterfall, 2026-11-19).
 - A ship deck after a relog mid-voyage needs the gangplank (`recovery::DECK_PLANKS`, 2026-11-19).
+
+- **Hold a quest** (e.g. fights the Steels cannot survive yet): `scripts/swarm.sh ctl '{"quest_hold": ["troll"]}'`; a Steel on it leaves at its next think ("QUEST hold: <bot> leaves <quest>") and goes back to combat. Unhold with `scripts/swarm.sh ctl '{"quest_hold": []}'` once the quest-flick and edible-food fixes are live (2026-11-26: troll held).

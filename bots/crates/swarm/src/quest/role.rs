@@ -76,6 +76,10 @@ fn one_shot(d: &super::Do) -> bool {
     matches!(d, Withdraw { .. } | WithdrawN { .. } | Wear { .. } | Unwield { .. } | Buy { .. } | BuyN { .. } | MakeRoom { .. })
 }
 
+/// control "quest_hold": quest ids no Steel takes (one on it drops it at its next think); absent / empty = none
+pub static HOLD: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+fn held(q: &str) -> bool { let h = HOLD.lock().unwrap(); !h.is_empty() && (h.contains(q) || h.contains(super::qkey(q))) }
+
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
 
@@ -620,6 +624,13 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
     // quests only a few picked Steels do (the law talisman's two, death::PICKED): done as far as the rest are concerned,
     // so they finish the rotation and go back to farming instead of resting or idle-training
     for q in ORDER { if !for_bot(q, name) { b.done.insert(q); } }
+    // control "quest_hold": drop a held quest's run (no progress lost: the game state stays, the quest resumes when unheld)
+    if let Some(id) = b.run.as_ref().map(|r| r.quest.id).filter(|id| held(id)) {
+        log(format!("{name}: QUEST hold: {name} leaves {id}"));
+        b.run = None;
+        b.stage = None;
+        b.fails = 0;
+    }
     for pass in 0..MAX_PASSES {
         if b.run.is_none() {
             // a quest just ended (done or STUCK) inside a pocket only its own steps leave: out first, before the next
@@ -635,7 +646,7 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
             // BOTS lock (`reserve`); a refusal marks the quest full in this local copy and re-picks.
             let mut live = on.clone();
             let picked = loop {
-                let p = pick(b, offset, &live, Instant::now(), confirmed, |q| only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none());
+                let p = pick(b, offset, &live, Instant::now(), confirmed, |q| !held(q) && only.is_none_or(|g| g == q) && super::eligible(q, w) && super::missing(q, w).is_none());
                 match p {
                     Pick::Quest(id) if !reserve(name, id, confirmed) => { live.insert(id, usize::MAX / 2); }
                     p => break p,
@@ -1340,6 +1351,31 @@ mod tests {
     fn order_is_known_quests() {
         for id in ORDER { assert!(super::super::quest(id).is_some(), "{id} has no spec"); }
         assert!(!ORDER.contains(&"doric"));
+    }
+
+    /// quest_hold: a Steel on troll with the hold drops it (combat, not troll); without the hold it resumes troll.
+    #[test]
+    fn quest_hold_drops_and_resumes_a_quest() {
+        let Some(q) = crate::quest::quest("troll") else { return }; // no quests.json in this checkout
+        let name = "Ivo Steel";
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((3222, 3218, 0));
+        let rest: Vec<&'static str> = ORDER.iter().copied().filter(|x| *x != "troll").collect();
+        let mut b = Bot { run: Some(Run::new(q)), ..Default::default() };
+        b.done.extend(rest.iter().copied());
+        HOLD.lock().unwrap().insert("troll".to_string());
+        let on = HashMap::new();
+        let conf: HashSet<&'static str> = ORDER.iter().copied().collect();
+        let _ = plan_bot(name, &mut b, &w, &HashMap::new(), 0, &on, &conf);
+        assert!(b.run.as_ref().is_none_or(|r| r.quest.id != "troll"), "held: off troll");
+        assert!(LOG.lock().unwrap().iter().any(|l| l.contains("QUEST hold: Ivo Steel leaves troll")));
+        HOLD.lock().unwrap().clear();
+        assert!(held("troll") == false && matches!(pick(&Bot { done: rest.iter().copied().collect(), ..Default::default() }, 0, &on, Instant::now(), &conf, |q| !held(q)), Pick::Quest("troll")));
+        let mut b = Bot { run: Some(Run::new(q)), ..Default::default() };
+        b.done.extend(rest.iter().copied());
+        let _ = plan_bot(name, &mut b, &w, &HashMap::new(), 0, &on, &conf);
+        assert_eq!(b.run.as_ref().map(|r| r.quest.id), Some("troll"), "unheld: resumes troll");
     }
 }
 
