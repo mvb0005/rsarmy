@@ -1218,15 +1218,15 @@ pub mod lobster {
             }
         });
         // a trade booked by the desk: one line per Steel served
-        let (done, last) = { let s = sh.lock().unwrap(); s.desks.get(DESK).map(|d| (d.done, d.rates.back().cloned())).unwrap_or_default() };
-        let served = {
+        // (every trade booked since the last look: two can land between thinks, and the last alone undercounted, 10 answers vs 6 served live)
+        let (done, rates) = { let s = sh.lock().unwrap(); s.desks.get(DESK).map(|d| (d.done, d.rates.iter().cloned().collect::<Vec<_>>())).unwrap_or_default() };
+        let served: Vec<String> = {
             let mut b = BOOK.lock().unwrap();
-            if done > b.done {
-                b.done = done;
-                last.map(|(p, items, ticks)| { b.served += 1; b.lobsters += items as u64; b.wants.remove(&p); format!("{name}: LOBSTER served {p} {items} lobsters in {ticks} ticks (stock {stock})") })
-            } else { None }
+            let fresh = (done.saturating_sub(b.done) as usize).min(rates.len());
+            b.done = b.done.max(done);
+            rates[rates.len() - fresh..].iter().map(|(p, items, ticks)| { b.served += 1; b.lobsters += *items as u64; b.wants.remove(p); format!("{name}: LOBSTER served {p} {items} lobsters in {ticks} ticks (stock {stock})") }).collect()
         };
-        if let Some(e) = served { sh.lock().unwrap().event(e); }
+        if !served.is_empty() { let mut s = sh.lock().unwrap(); for e in served { s.event(e); } }
         let wants = BOOK.lock().unwrap().wants.clone();
         let load_for = move |_: &Shared, _: &DeskSpec, p: &str| -> Option<Load> { serve_load(loose, wants.get(p).copied().unwrap_or(7)) };
         let current = crate::desk::current(sh, &spec).is_some();
