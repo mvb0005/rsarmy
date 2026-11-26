@@ -66,7 +66,7 @@ pub const FISH_MIN: u8 = 20;
 pub const COOK_MIN: u8 = 15;
 /// one PM meet's feathers (the Steels hold ~220k between them)
 pub const FEATHER_WANT: u32 = 300;
-/// a Steel waits this long at the desk (from its first ask) before it gathers the items itself
+/// a Steel waits this long at the desk (from its first ask, or the desk's last progress) before it gathers the items itself
 pub const SUPPLY_WAIT: Duration = Duration::from_secs(10 * 60);
 /// a want not looked at for this long is a new one (the Steel rested or fought meanwhile): its wait starts over
 const WANT_GAP: Duration = Duration::from_secs(120);
@@ -82,6 +82,9 @@ pub const HANDIN_LOW: u32 = 10;
 pub const STATUS_EVERY: Duration = Duration::from_secs(300);
 /// the Cook counts as online while its think ran this recently
 const FRESH: Duration = Duration::from_secs(60);
+/// a Steel falls back for "no producer" only when the Cook's think hasn't run for this long: a minute-long gap (a long
+/// walk, a reload) sent Ned Steel back to fishing for 4 trout at once (2026-11-26)
+const KNOWN: Duration = Duration::from_secs(15 * 60);
 
 pub fn is_fisher(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(FISH_TAG) }
 pub fn is_cook(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(COOK_TAG) }
@@ -117,13 +120,17 @@ static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 
 /// a Steel's open want: the item, the count it must hold, since when, and when last looked at
 #[derive(Clone, Copy, Debug)]
-struct Want { obj: u16, target: u32, since: Instant, seen: Instant }
+struct Want { obj: u16, target: u32, since: Instant, seen: Instant, progress: u64 }
 static WANTS: LazyLock<Mutex<HashMap<String, Want>>> = LazyLock::new(Default::default);
 /// Steel → (item, when it fell back to gathering it)
 static FELL: LazyLock<Mutex<HashMap<String, (u16, Instant)>>> = LazyLock::new(Default::default);
 
 /// the trout Cook, if its think ran lately
 pub fn cook_online() -> Option<String> { let b = BOOK.lock().unwrap(); b.cook.clone().filter(|_| b.seen.is_some_and(|t| t.elapsed() < FRESH)) }
+/// a counter that rises whenever the trout desk makes progress (raw trout handed in, the Cook's pack filling)
+fn progress() -> u64 { let b = BOOK.lock().unwrap(); b.raw_in + (b.cooked + b.raw) as u64 }
+/// there is a trout Cook at all (its think ran within KNOWN)
+pub fn cook_known() -> Option<String> { let b = BOOK.lock().unwrap(); b.cook.clone().filter(|_| b.seen.is_some_and(|t| t.elapsed() < KNOWN)) }
 /// the item and the count this Steel is collecting at a producer's desk now
 pub fn asking(name: &str) -> Option<(u16, u32)> { WANTS.lock().unwrap().get(name).map(|w| (w.obj, w.target)) }
 
@@ -164,13 +171,16 @@ pub fn trip(name: &str, id: &str, needs: &[(u16, u32)], w: &World, log: &mut Vec
     let item = chatmarket::item_name(obj).unwrap_or("?");
     let now = Instant::now();
     let held = w.inv.count(obj);
-    let cook = cook_online();
+    let cook = cook_known();
     let want = {
         let mut m = WANTS.lock().unwrap();
+        let p = progress();
         let new = !m.contains_key(name);
-        let e = m.entry(name.to_string()).or_insert(Want { obj, target: held + n, since: now, seen: now });
+        let e = m.entry(name.to_string()).or_insert(Want { obj, target: held + n, since: now, seen: now, progress: p });
         let fresh = new || e.obj != obj || now.duration_since(e.seen) > WANT_GAP;
-        if fresh { *e = Want { obj, target: held + n, since: now, seen: now }; }
+        if fresh { *e = Want { obj, target: held + n, since: now, seen: now, progress: p }; }
+        // the producers moved (a hand-in, the stock grew): the wait starts over, a desk filling up isn't a silent one
+        if p > e.progress { e.progress = p; e.since = now; }
         e.seen = now; e.target = held + n;
         if fresh { log.push(format!("{name}: QUEST {id} supply: {n} {item} from the trout desk at Barbarian Village ({})", cook.as_deref().unwrap_or("no Cook online"))); }
         *e
