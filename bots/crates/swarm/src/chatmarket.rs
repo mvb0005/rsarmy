@@ -469,6 +469,12 @@ pub fn test_want(name: &str) -> bool {
 pub fn meeting(name: &str) -> bool {
     MEETS.lock().unwrap().get(name).is_some_and(|c| c.hold.is_some() || c.want.as_ref().is_some_and(|w| matches!(w.phase, Phase::Meet { .. } | Phase::Bank { .. } | Phase::Shop)))
 }
+/// the meet desk we own as a wanter at the meeting bank now, if any: a caller that drained `w.messages` before meet_tick
+/// (fleet::think, the trout Fisher) hands it the trade requests it heard (desk::heard_request)
+pub fn wanter_desk(name: &str) -> Option<crate::desk::DeskSpec> {
+    let bank = MEETS.lock().unwrap().get(name).and_then(|c| c.want.as_ref()).and_then(|w| match w.phase { Phase::Meet { bank } => Some(bank), _ => None })?;
+    Some(meet_desk(name, bank))
+}
 /// a want of ours is open (asking or meeting)
 pub fn wanting(name: &str) -> bool { MEETS.lock().unwrap().get(name).is_some_and(|c| c.want.is_some()) }
 
