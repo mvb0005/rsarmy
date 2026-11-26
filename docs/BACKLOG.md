@@ -16,10 +16,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Progress: Death Plateau (b745980, quest/death.rs) and Troll Stronghold (quest/troll.rs) shipped for death::PICKED (Ivo, Ned,
    Wyn Steel; the rest treat both as done). Not run live yet: the watchdog checks the ledger entries quest:death / quest:troll.
    Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is in web walking since gen 14 (a42dc02); the spec still hops it.
-6b. **Quest supplies beyond trout** (questsupply.rs, 2026-11-26). **doing 2026-11-26**. Death Plateau's trout now come by trade from a pinned
-   Fisher + Cook at Barbarian Village (`wtb trout 10` at the trout desk); bread is still the Steel's own baker errand. Next: a
-   bread runner (Treasurer coins, the Ardougne baker) and more `quest::needs` declarations (only `death` declares any).
-   Exit: no Steel fishes or cooks for a quest (`QUEST <id> supply: … gathering … itself` lines ≈ 0 per day).
 8. **Runelord picks his own strange plant only between crafts** (events.rs plant wait, army.rs crafter). Measured
    (65345eb): idle is 0.67% of ticks, but 4 holes of 43-56 ticks in 6.3 h are Runelord's own triffid plant in the altar.
    He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
@@ -69,3 +65,4 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - 2026-11-26 d5bab57 guild spend cap 1.5M → 3M (user).
 
 - More Cooks for the guild (2026-11-26, d877925): measured 9 guild Cooks (needs Cooking 45 + Fishing 68), 0 guild Fishers with Cooking 45+, pantry raw stock 0 (starved, not piling; cooked 71k). Cheapest lever: `train_cooks`, up to 3 Rimmington Cooks (Cooking 91, Fishing 13-49) fish to 68, then `tier_cooks` drafts them. Live: guild Cooks still 9 (training takes hours); exit (10+) pending.
+- **6b Quest supplies beyond trout** (4b8fdff, 2026-11-26): a bread Baker (`bread_run`, a drafted Rimmington Cook; Ardougne baker, Treasurer coins) serves Death Plateau's bread at `bread_out` beside the trout desk (questsupply.rs); `produces(BREAD)`. Audit: no other quest spec fishes or cooks (the rest are single shop buys), so death is the only need declarer. Live: Ren Fisher drafted, 0 `supply: ... itself` lines since deploy, first bread served not yet seen (Baker walking to Ardougne); watchdog checks ledger quest:death.
