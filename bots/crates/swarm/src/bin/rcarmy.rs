@@ -713,8 +713,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         swarm::desk::leave(sh, &swarm::fleet::bar_out_desk(), name);
                     }
                 }
-                // quest supplies (questsupply.rs): a questing Steel at a producer's desk asks for what its quest declares (`wtb trout 10`)
-                if questing && !on_stage { swarm::questsupply::steel_tick(name, &w, &mut ss.out, sh, &mut qqs, exec.busy()); }
+                // quest supplies (questsupply.rs): a questing Steel at a producer's desk asks for what its quest declares (`wtb trout 10`),
+                // and any Steel short of food takes it from a food desk (`wtb swordfish 8`, courier.rs food) or a PM meet
+                if job == Job::Duelist && !on_stage { swarm::questsupply::steel_tick(name, &w, &mut ss.out, sh, &mut qqs, exec.busy()); }
                 // supplies (supply.rs): a Steel (and a courier: it fights for quests too) keeps its weapon order on the book and takes the Buyer's delivery wherever it is;
                 // the Buyer buys and delivers
                 if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }

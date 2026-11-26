@@ -391,8 +391,10 @@ pub fn want_step(me: &str, st: &mut Want, now: Instant, frame: u64, holders: &[(
                         st.holder = Some(h.clone()); st.asked = Some((now, frame));
                     }
                     None => {
-                        out.push(Say::Log(format!("MEET {me} {item} {}: no holder can (tried {}): the shop", st.n, if st.tried.is_empty() { "none".into() } else { st.tried.join(", ") })));
-                        st.phase = Phase::Shop; st.since = now;
+                        // (food has no shop: the Steel's food wait goes on, and its own bank is the fallback, questsupply.rs)
+                        let food = crate::courier::food::is_kind(st.obj);
+                        out.push(Say::Log(format!("MEET {me} {item} {}: no holder can (tried {}): {}", st.n, if st.tried.is_empty() { "none".into() } else { st.tried.join(", ") }, if food { "no meet" } else { "the shop" })));
+                        st.phase = if food { Phase::Done } else { Phase::Shop }; st.since = now;
                     }
                 }
             }
@@ -531,7 +533,9 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
         } else if safe && !trading {
             c.pending.pop_front();
             let stock = if w.bank_seen { w.bank.count(obj) } else { 0 } + w.inv.count(obj);
-            let (text, bank) = holder_answer(item, n, stock, meet_bank(w));
+            // a food courier travels, not the Steel: the bank nearest the wanter
+            let at = { let s = sh.lock().unwrap(); crate::courier::food::is_courier_name(&s, name).then(|| s.live.get(&who).and_then(|l| l.pos)).flatten() };
+            let (text, bank) = holder_answer(item, n, stock, at.map(|(x, z, _)| nearest_bank_to(x, z)).or_else(|| meet_bank(w)));
             c.outbox.push_back((who.clone(), text.clone()));
             events.push(format!("PM {name} → {who}: {text} (holding {stock})"));
             if let Some(b) = bank {
@@ -542,7 +546,7 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
     }
     // our want: the chat side
     if let Some(mut wt) = c.want.take() {
-        let holders: Vec<(String, u32)> = {
+        let holders: Vec<(String, u32)> = if crate::courier::food::is_kind(wt.obj) { crate::courier::food::meet_holders(wt.obj) } else {
             let s = sh.lock().unwrap();
             let stock = STOCK.lock().unwrap();
             let (x, z) = w.pos().map(|(x, z, _)| surface(x, z)).unwrap_or((0, 0));
@@ -608,6 +612,8 @@ fn want_session(name: &str, wt: &mut Want, w: &World, out: &mut Out, exec: &mut 
                 events.push(format!("PM {name} → {holder}: {}", render_got(item, got)));
                 events.push(format!("MEET {} {name} ← {holder}: traded {got} {item}", BANK_NAMES[bank]));
                 crate::desk::leave_paid(sh, &spec, &holder);
+                // food is eaten, not banked
+                if crate::courier::food::is_kind(wt.obj) { return false; }
                 wt.phase = Phase::Bank { bank, got }; wt.since = Instant::now();
                 return true;
             }
@@ -677,6 +683,10 @@ fn hold_session(name: &str, h: &mut Hold, w: &World, out: &mut Out, exec: &mut c
     if let Some((_, t, _)) = done {
         events.push(format!("PM {} → {name}: {}", h.wanter, t.to_lowercase()));
         events.push(format!("MEET {} {name} → {}: done", BANK_NAMES[h.bank], h.wanter));
+        if crate::courier::food::is_kind(h.obj) {
+            let n = match parse(t) { Some(Msg::Got { n, .. }) => n, _ => h.n };
+            crate::courier::food::meet_served(name, &h.wanter, item, n, BANK_NAMES[h.bank], sh);
+        }
         crate::desk::leave(sh, &spec, name);
         // what's left of the withdrawal goes back (bank non-essentials)
         if h.withdrew && w.has(h.obj) && at_bank(w, h.bank) && !trading { exec.set(vec![Action::BankOps { booth: bank_booth(h.bank), ops: vec![BankOp::DepositAll(h.obj)], timeout: 30 }]); }

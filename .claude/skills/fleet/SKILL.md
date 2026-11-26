@@ -212,7 +212,7 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   every bone held at once (never kept or banked). At 43+ bones are loot and go with the runner's load.
 - **Hides** are kept only in the cows pen. 15 of 20 Steels had carried 13 hides each into the giants and the Wilderness.
 - **Runners:** one guild Fisher per pen (`loot::draft`: most hp, not on a shift) becomes a `Job::Carrier` tagged `loot_giants`
-  or `loot_hobgoblins`. `courier::special` keeps it, like the lobster courier, out of the carriers target, the shipper, the
+  or `loot_hobgoblins`. `courier::special` keeps it, like the food couriers, out of the carriers target, the shipper, the
   deliverers and the weapon orders. It banks everything at the Edgeville booth, then stands at its meet spot with an empty pack:
   - giants: 3097,9872 by the trapdoor (risk 6). 3110,9907, past the north door, took Bo Chandl (16 hp) to 7 hp on the way;
   - hobgoblins: 3088,3722.
@@ -306,19 +306,25 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
 - Combat shifts: 2 deaths in one shift end it for that window (`farm::SHIFT_DEATHS`), and the pilot fishes again. Guild
   raw fish and the pot or harpoon count as the Fisher's (`raw_held`, `fisher_keeps`).
 
-## The lobster courier (2026-11-25, courier.rs `lobster`)
-The hill-giant Steels' food: the pantry's cooked lobsters carried to a food desk at the Edgeville bank, beside the dungeon.
-- **Who:** one guild Fisher with Fishing ≥ 68 (the guild gate) and the most coins becomes a `Job::Carrier` with roster site
-  `lobster` (`pantry::COOKED_TAKER_SITE`). The tag is the pin. It sits outside `fleet.carriers`, the iron shipper, the armour
-  couriers and weapon orders.
-- **Pickup:** once stock (bank + pack, loose and noted) is under `REFILL_AT` (60), it takes 4 boat fares + 10 from the Treasurer
-  and says `wtb lobster 500` at the guild booth. The owner answers with a cooked note stack (`pantry::courier_reply` /
-  `cooked_load`, at least 100). It trades only on `<name> trade me`. Silence means a retry in 60 s, never chat's queue
-  fallback, because `pantry_out`'s default load is the Cooks' raw notes.
-- **Desk** `lobster_out` (ToPartner) at the Edgeville booth: it banks the notes (bank to bank) and keeps 20 loose lobsters in
-  its pack. A Steel says `wtb lobster <n>`: `steel_ask` gives 7 with no food carried (81 heal less what it holds, ÷ 12, at
-  most 8 and its free slots). The courier answers `<name> trade me` or `<name> no lobster`.
-- **Steels (farm.rs):** a hungry giants Steel tries the lobster desk (`lobster_ok`: courier at the desk with ≥ 8), then the
-  Rimmington shrimps, then goblins. A `no`, or no trade in 150 s, means the cooks for 5 min.
-- **Check:** `state` → `fleet.lobster` (courier, open, stock, pack, bank, served, lobsters, pickups). Logs: `LOBSTER answer|served|pickup|bank`,
-  `LOBSTER DESK stock N` every 3 min, the Steel's `CHAT ask … wtb lobster 7` and `FARM lobsters from <courier>: a -> b`.
+## The food desks and couriers (2026-11-26, courier.rs `food`; Steel side questsupply.rs `FOOD`)
+The Steels' food: the pantry's cooked fish (swordfish, lobster, tuna) carried as note stacks, bank to bank, to two desks
+(user: "better food than bananas (and not obtaining it himself)", "move the food from the fishing guild").
+- **Desks** (`food::DESKS`): `edgeville` (`lobster_out`, Edgeville booth, target 20k, roster tag `lobster`) and `falador west`
+  (`food_out`, Falador west booth, target 10k, tag `food_central`; the bank nearest Burthorpe). Each courier is a guild Fisher
+  (Fishing ≥ 68, the guild gate; a new account can't enter) drafted by `food::draft` (most coins). `courier::special` and
+  `pantry::is_cooked_taker` take both tags.
+- **Pickup:** under 3/4 of its target (or under `EMPTY` 60), and only while the other desk is up (never both away), it takes
+  4 boat fares from the Treasurer and asks the pantry kind after kind (`pick_ask`: the target split by the pantry's surplus,
+  up to `PICK_MAX` 10k a stack). The pantry keeps `pantry::reserve` (5000 lobster for the combat shifts, 1000 of the rest).
+- **Serving:** notes go into the courier's bank; the pack holds `BUFFER` 20 loose of one kind, the best heal its stock has
+  (`best_kind`, edible.json: swordfish 14 > lobster 12 > tuna 10). A Steel asks that kind (`wtb swordfish 8`, at most
+  `STEEL_MAX` 15 a trade); `<name> trade me`, or silence while the pack tops up, or `<name> no swordfish`.
+- **Steels:** the quest role adds the stage's ration (`quest::food_short`, wherever survive::supply would fetch) as a `FOOD`
+  need; the farm (`fighter_plan`) asks for a food pen (hobgoblins; giants only under Protect from Melee). `questsupply::trip`
+  routes it (`food::route`): the desk at the Steel's nearest bank while open; else a PM meet (chatmarket.rs) with the
+  central courier at the Steel's nearest bank (only while both desks are open); else the nearest open desk. Fallback to
+  the own bank: no desk known for 60 s, or nothing served in 10 min (`questsupply::fallback`), for 10 min.
+- **Check:** `state` → `fleet.food` (per desk: courier, open, stock, by_kind, serves, served, meets, pickups). Logs:
+  `FOOD DESK <desk> stock N` every 3 min, `FOOD served <steel> <n> <kind> at the <desk> desk` / `… by PM meet at <bank>`,
+  `FOOD pickup`, `FOOD answer`, the Steel's `QUEST <id> supply: n food from …` / `FARM supply`, `FOOD got`, and every food
+  withdraw from a Steel's own bank: `FOOD from own bank: … (fallen back|not via the desks; desks: …)`.
