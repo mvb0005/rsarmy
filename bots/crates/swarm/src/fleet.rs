@@ -406,14 +406,15 @@ pub fn at_underground_site(w: &World) -> bool {
 }
 /// The hub (west of White Wolf Mountain, boats away): x < 2850. Falador (2945) and Rimmington (2969) are mainland.
 pub(crate) fn west_side(x: i32) -> bool { x < 2850 }
+/// An altar interior (z 48xx under Ardougne's x) is entered from the east ruins: its x is not the west side (Fen Beryl, 2026-11-26).
 /// True when a Travel to `goal` crosses White Wolf Mountain and the bot can't pay the boats (2*BOAT_FARE+10 coins): the walk
 /// has no safe path (exposed 332 > 330) and the trip would only fail, call for help and relog.
 pub(crate) fn mountain_blocked(w: &World, goal: &Goal) -> bool {
     let Some(p) = w.pos() else { return false };
-    let (lvl, gx, _) = goal.center();
+    let (lvl, gx, gz) = goal.center();
     if p.2 != 0 || p.1 >= 6400 || lvl != 0 || w.region() != Region::Surface { return false }
     // on Karamja the walk isn't over the mountain: a boat (30 coins, gate_mountain's chore earns it) or nothing
-    !crate::quest::role::on_karamja(w) && west_side(p.0) != west_side(gx) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
+    !crate::quest::role::on_karamja(w) && west_side(p.0) != (west_side(gx) && gz < 4000) && w.inv.count(COINS) < 2 * BOAT_FARE + 10
 }
 /// THE choke point for the mountain (every fleet plan passes it): a plan that would Travel across White Wolf Mountain
 /// without the boat fares is replaced by earn_fare on the bot's own side (or a wait), and is never a failure. The per-job
