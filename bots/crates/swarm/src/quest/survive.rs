@@ -362,6 +362,8 @@ pub fn refuge(w: &World, safe: Option<(u8, i32, i32)>) -> (u8, i32, i32) {
         (0, bx, bz)
     };
     let Some((x, z, l)) = w.pos() else { return safe.unwrap_or((0, 3222, 3218)) };
+    // Trollheim: its own side of the troll rocks (a walk to Burthorpe or a bank crossed the throwers' plateau: troll::refuge)
+    if let Some(r) = super::troll::refuge(w) { return r; }
     let Some(safe) = safe else { return nearest(x, z) };
     if l == safe.0 && w.dist(safe.1, safe.2) <= NEAR { return safe; }
     if z >= 6400 || l != 0 { return safe; } // underground / upstairs: the quest's own way out

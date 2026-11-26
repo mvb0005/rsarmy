@@ -422,6 +422,7 @@ mod tests {
         ("elena::in_pocket", "a union of registered boxes"),
         ("death::in_pocket", "a union of registered boxes"),
         ("troll::in_pocket", "a union of registered boxes (troll::spot)"),
+        ("troll::in_corridor", "a split of the registered LOWER box (troll::spot) by tile row, beside troll::east_of_rocks"),
         ("priestperil::in_pocket", "a union of registered boxes (area())"),
         ("waterfall::in_pocket", "a union of registered boxes"),
         ("drunkmonk::in_cave", "any underground tile (z >= 6400)"),

@@ -206,6 +206,10 @@ with 2 food; no fight below 2× the target's max hit (`survive::gate`); give a d
 the attacker on "I'm already under attack!". A fresh 10-hp account isn't a Steel: test with Steel stats.
 Poison kills after the fight, wherever the Steel stops next (Jungle Potion's vine tribesmen, severity 55: ~330 hp over
 16 min; six deaths beside Trufitus, 2026-11-22): carry an antipoison and drink it on "You have been poisoned!".
+Web walking counts a tile in reach of five aggressive npcs like one in reach of one, so a Travel (and a flee's Travel to
+`survive::refuge`) can cross a pack: Trollheim's five thrower trolls (ranged 10 each, huntrange 8) killed Ivo Steel at
+2901,3700 ("3 attacker(s), max 30", 2026-11-26). Walk such a stretch hop by hop in the spec and give the pocket a local
+refuge (`troll::refuge`). A quest-fight flick (Protect from Melee, quest_target only) never covers a Travel.
 
 ## 8. random events
 The mime, strange box and strange plant interrupt questbot runs (only rcarmy handles events). Don't read a questbot
