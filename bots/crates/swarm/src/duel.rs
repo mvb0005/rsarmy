@@ -353,8 +353,11 @@ pub struct FlickIn {
     pub on: u16,
     /// the prayers to keep up while fighting (prayer_choice)
     pub want: u16,
-    /// our last swing's tick and the swing interval (from our target's hitsplats): Prep avoids a predicted swing tick
+    /// our last swing's tick on the current target and the swing interval (from its hitsplats): Prep avoids a predicted
+    /// swing tick
     pub swing: Option<(u64, u64)>,
+    /// our attack anim is in this frame: we swung in this tick, so the next tick (Prep's) has no swing of ours
+    pub swung_now: bool,
 }
 fn swing_at(swing: Option<(u64, u64)>, t: u64) -> bool {
     swing.is_some_and(|(s, r)| r > 0 && t > s && t <= s + 3 * r && (t - s) % r == 0)
@@ -429,8 +432,9 @@ impl Flick {
             let due = |n: u64| self.armed.is_none_or(|a| i.frame >= a + n);
             if want.count_ones() <= 2 {
                 if due(REFLICK_EVERY) { FlickCmd::Rearm { mask: want } } else { FlickCmd::None }
-            } else if due(REFLICK_EVERY) || (due(REFLICK_EVERY - 1) && !swing_at(i.swing, i.frame + 1)) {
-                // read at frame+1, which isn't one of our swing ticks: the boosts are off only there
+            } else if (i.swung_now && due(2)) || due(REFLICK_EVERY) || (due(REFLICK_EVERY - 1) && i.swing.is_some() && !swing_at(i.swing, i.frame + 1)) {
+                // read at frame+1, which isn't one of our swing ticks: the boosts are off only there. First choice: the reply
+                // to the frame showing our swing (the weapon's 4+ ticks to the next); else the predictor; forced at 4
                 FlickCmd::Prep { off: want & !a }
             } else { FlickCmd::None }
         } else if want.count_ones() == 3 && a != 0 && i.on == a {
@@ -471,6 +475,8 @@ pub struct FlickIo {
     /// unboosted swings that were the first on their npc; batches sent with the farm's first attack (prayers_before_attack)
     pub unboosted_first: u64, pub pre_attacks: u64,
     hit_frame: u64, last_swing: Option<(u64, u16)>, rate: Option<u64>, recent_iv: VecDeque<u64>,
+    /// our attack anim: the seq we played in the tick of a confirmed swing (a splat on our target the tick after)
+    swing_seq: Option<u16>,
     /// the last frames' (frame, prayers on, prayers wanted): the swing tick's state (its varps arrive before its PLAYER_INFO)
     ring: VecDeque<(u64, u16, u16)>,
     /// ticks at which a batch of ours was read (sent frame + 1)
@@ -504,9 +510,12 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
         io.hit_frame = io.hit_frame.max(h);
         if Some(nid) != io.targets.0 && Some(nid) != io.targets.1 { continue; }
         let s = h.saturating_sub(1);
-        if io.last_swing.is_some_and(|(p, _)| p == s) { continue; } // two splats in one tick (hit2): one swing
+        // two splats in one tick (hit2), or one within 2 ticks of our swing (someone else's, poison): not a swing of ours.
+        // Melee is 4+ ticks (combat.param attackrate default 4)
+        if io.last_swing.is_some_and(|(p, pn)| pn == nid && s < p + 3) { continue; }
         n += 1;
         io.swings += 1; io.swing_dmg += d as u64; io.max_hit = io.max_hit.max(d);
+        if let Some(&(_, a)) = w.my_anims.iter().find(|a| a.0 == s) { io.swing_seq = Some(a); }
         if let Some(&(_, on, want)) = io.ring.iter().find(|r| r.0 == s) {
             let boosts = want & !PROTECT;
             if boosts != 0 {
@@ -539,7 +548,7 @@ pub fn prayers_before_attack(w: &World, out: &mut Out, c: &mut DuelCtl, nid: u16
     let ctl_on = FLICK_ON.load(Ordering::Relaxed);
     let Some(n) = w.npcs.list.iter().find(|n| n.nid == nid) else { return };
     let want = if ctl_on { prayer_choice(w.base_level(PRAYER), melee_npc(n.ntype).is_some(), FLICK_OFFENSE.load(Ordering::Relaxed)) } else { 0 };
-    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None };
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None, swung_now: false };
     let cmd = c.flick.pre_attack(&i);
     for b in cmd.buttons() { out.if_button(b); }
     if cmd != FlickCmd::None { c.flick_io.reads.push_back(w.frames + 1); c.flick_io.pre_attacks += 1; }
@@ -593,8 +602,9 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
     }
     if want != 0 && fighting { io.want = want; }
     let swung = swings_seen(w, io);
-    let swing = io.last_swing.map(|(s, _)| (s, io.rate.unwrap_or(4)));
-    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing };
+    let swing = io.last_swing.filter(|(_, n)| Some(*n) == c.g_target).map(|(s, _)| (s, io.rate.unwrap_or(4)));
+    let swung_now = io.swing_seq.is_some() && w.my_anims.back().is_some_and(|a| a.0 == w.frames && Some(a.1) == io.swing_seq);
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing, swung_now };
     let cmd = c.flick.step(&i);
     let attack = fight_npc.filter(|_| c.last_op.is_some()).map(|n| n.nid);
     let pkts = batch(cmd, attack);
@@ -644,14 +654,14 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
 mod flick_tests {
     use super::*;
     const MELEE3: u16 = PROTECT | bit(10) | bit(11); // Prayer 43: protect + ultimate + incredible
-    fn fin(frame: u64, on: u16, want: u16) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on, want, swing: None } }
+    fn fin(frame: u64, on: u16, want: u16) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on, want, swing: None, swung_now: false } }
 
     /// The server, tick by tick (World.ts order): processClientsIn reads at most MAX_USER_EVENTS of our packets (a button flips
     /// its prayer and clears our target; the activate sets the drain timer when none runs, the last deactivate clears it;
     /// OPNPC2 sets the target), then the npc's roll (every `npc_rate` ticks), then processPlayers (the drain timer fires 5
     /// ticks after it was set; with a target and %action_delay due, our swing rolls and sets the next one `rate` ticks on).
     /// The bot answers each frame; its packets arrive for the next tick. The splat of a swing at tick s shows at frame s+1.
-    struct Sim { rate: u64, npc_rate: u64, drop: Option<fn(u64, &Pkt) -> bool> }
+    struct Sim { rate: u64, npc_rate: u64, drop: Option<fn(u64, &Pkt) -> bool>, predict: bool }
     #[derive(Debug, Default)]
     struct Res { swings: Vec<u64>, unboosted: u64, unprotected: u64, npc_rolls: u64, drained: u64, spilled: u64, cmds: Vec<(u64, FlickCmd)>, max_batch: usize }
     impl Sim {
@@ -687,8 +697,8 @@ mod flick_tests {
                     if on & boosts != boosts { r.unboosted += 1; }
                 }
                 // frame t: the bot sees the varps of tick t and the splats of tick t-1's swing
-                let swing = last_swing.filter(|s| *s < t).map(|s| (s, self.rate));
-                let c = fl.step(&FlickIn { swing, ..fin(t, on, want) });
+                let swing = last_swing.filter(|s| *s < t).map(|s| (s, self.rate)).filter(|_| self.predict);
+                let c = fl.step(&FlickIn { swing, swung_now: last_swing == Some(t), ..fin(t, on, want) });
                 let b = batch(c, Some(1));
                 r.max_batch = r.max_batch.max(b.len());
                 if c != FlickCmd::None { r.cmds.push((t, c)); }
@@ -745,7 +755,7 @@ mod flick_tests {
         for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, true, true), prayer_choice(10, true, true)] {
             for rate in [4, 5, 6, 7] {
                 let mut fl = Flick::default();
-                let r = Sim { rate, npc_rate: 6, drop: None }.run(&mut fl, want, 1200);
+                let r = Sim { rate, npc_rate: 6, drop: None, predict: true }.run(&mut fl, want, 1200);
                 let ctx = format!("{} rate {rate}", prayer_names(want));
                 assert_eq!(r.drained, 0, "{ctx}: the drain timer never fires");
                 assert_eq!(r.unprotected, 0, "{ctx}: Protect up at every npc roll ({})", r.npc_rolls);
@@ -757,15 +767,30 @@ mod flick_tests {
                 assert_eq!(fl.mode(&fin(1199, want, want)), "flick", "{ctx}");
                 // one re-arm per drain period: no more batches than frames / 4 (+ the Preps of a 3-set)
                 let arms = r.cmds.iter().filter(|(_, c)| matches!(c, FlickCmd::Rearm { .. } | FlickCmd::Arm { .. })).count() as u64;
-                assert!(arms <= 1200 / REFLICK_EVERY && arms >= 1200 / (DRAIN_TICKS + 1), "{ctx}: {arms} re-arms");
+                // (a 3-set re-arms off each swing: at weapon speeds past 5 that is up to one every 3 frames, still 0 points)
+                let most = if want.count_ones() == 3 && rate > 5 { 1200 / 3 } else { 1200 / REFLICK_EVERY };
+                assert!(arms <= most && arms >= 1200 / (DRAIN_TICKS + 1), "{ctx}: {arms} re-arms");
             }
+        }
+    }
+
+    #[test]
+    fn our_swing_anim_alone_times_the_prep() {
+        // no splat-based predictor (a new target's first swings): the attack anim in the swing's own frame is enough
+        // (every melee weapon a Steel uses is 4: scimitars and swords take combat.param's default; at 6+ only the predictor
+        // can dodge the forced Prep)
+        for rate in [4, 5] {
+            let mut fl = Flick::default();
+            let r = Sim { rate, npc_rate: 6, drop: None, predict: false }.run(&mut fl, MELEE3, 1200);
+            assert_eq!((r.unboosted, r.drained, r.unprotected), (0, 0, 0), "rate {rate}");
+            assert!(r.swings.windows(2).all(|w| w[1] - w[0] == rate));
         }
     }
 
     #[test]
     fn prep_lands_between_our_swings() {
         let mut fl = Flick::default();
-        let r = Sim { rate: 4, npc_rate: 6, drop: None }.run(&mut fl, MELEE3, 400);
+        let r = Sim { rate: 4, npc_rate: 6, drop: None, predict: true }.run(&mut fl, MELEE3, 400);
         let preps: Vec<u64> = r.cmds.iter().filter(|(_, c)| matches!(c, FlickCmd::Prep { .. })).map(|(f, _)| f + 1).collect();
         assert!(preps.len() > 50);
         assert!(preps.iter().all(|t| !r.swings.contains(t)), "a Prep tick (boosts off) is never a swing tick");
@@ -776,7 +801,7 @@ mod flick_tests {
         // every re-arm dropped (busy): Protect stays on, so every npc roll is still protected, and it drains like held
         let mut fl = Flick::default();
         let drop: fn(u64, &Pkt) -> bool = |t, _| t > 2;
-        let r = Sim { rate: 4, npc_rate: 6, drop: Some(drop) }.run(&mut fl, PROTECT, 200);
+        let r = Sim { rate: 4, npc_rate: 6, drop: Some(drop), predict: true }.run(&mut fl, PROTECT, 200);
         assert_eq!(r.unprotected, 0, "the fallback keeps protection");
         assert!(r.drained >= 199 / 5 - 1, "and pays the held rate: 1 point / 5 ticks ({})", r.drained);
         assert_eq!(fl.mode(&fin(199, PROTECT, PROTECT)), "hold");
@@ -805,7 +830,8 @@ mod flick_tests {
         assert_eq!(fl.step(&fin(5, 0, MELEE3)), FlickCmd::None, "it took this frame's turn");
         assert_eq!(fl.pre_attack(&fin(6, 0, MELEE3)), FlickCmd::None, "in flight, and already what we want: nothing more");
         assert_eq!(fl.step(&fin(6, MELEE3, MELEE3)), FlickCmd::None, "landed; armed at 5");
-        assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule");
+        assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::None, "no swing seen, no phase known: wait for the forced frame");
+        assert_eq!(fl.step(&fin(9, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule");
         let mut i = fin(9, 0, MELEE3); i.able = false;
         assert_eq!(Flick::default().pre_attack(&i), FlickCmd::None, "control off or no points");
         // the last fight's Off went out last frame, the next target's attack goes out now: On on top of the Off in flight
