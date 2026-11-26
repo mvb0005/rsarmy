@@ -1017,6 +1017,9 @@ static QUIT: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::defa
 /// name → when a shift may start again: a shift with no food to be had (bank and cooks' desk empty) is postponed, not fought unfed
 static POSTPONED: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Default::default);
 const POSTPONE: Duration = Duration::from_secs(1200);
+/// bots whose shift just ended or was postponed: fleet::think drops their running action (a Travel to the pen outlives the shift)
+static ENDED: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+pub fn take_ended(name: &str) -> bool { ENDED.lock().unwrap().remove(name) }
 static ON: LazyLock<Mutex<HashMap<String, OnShift>>> = LazyLock::new(Default::default);
 /// the fighting state of each shift fighter (the fleet Sess has none: duel::tick's timers live here)
 static CTL: LazyLock<Mutex<HashMap<String, DuelCtl>>> = LazyLock::new(Default::default);
@@ -1088,6 +1091,28 @@ fn shift_leftovers(w: &World) -> bool {
         || w.inv.slots.iter().flatten().any(|(o, _)| is_kit(*o) || *o == FEATHER || *o == COW_HIDE || *o == BONES)
 }
 
+/// Food for a shift, pure: the pack holds enough, the own bank holds some (None: bank not looked at yet, which counts as maybe),
+/// or a source answers (the guild pantry's cooked stock, the cooks' desk owner's shrimps)
+pub fn food_ok(held: u32, bank: Option<bool>, source: u32) -> bool {
+    held >= SHIFT_FOOD_MIN || bank != Some(false) || source > 0
+}
+fn food_source(w: &World, name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
+    let bank = w.bank_seen.then(|| crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0));
+    if food_held(w) >= SHIFT_FOOD_MIN || bank != Some(false) { return true; }
+    let s = sh.lock().unwrap();
+    let source = match crate::fleet::desk_site_of(&s, name).filter(|d| crate::pantry::is_pantry(d)) {
+        Some(d) => crate::pantry::cooked_stock(d).get(&crate::pantry::SHIFT_ASK_OBJ).copied().unwrap_or(0).saturating_sub(crate::pantry::SHIFT_LOBSTERS - 1),
+        None => crate::fleet::cook_food_stock_pub(&s),
+    };
+    food_ok(food_held(w), bank, source)
+}
+/// A guild Fisher on a shift with no food in the pack or its bank asks the pantry for lobster (fleet::think's pantry role)
+pub fn wants_pantry_food(name: &str, w: &World) -> bool {
+    let notes = crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0);
+    let bank_food = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
+    ON.lock().unwrap().get(name).is_some_and(|o| o.desk_at.is_some_and(|t| t.elapsed() < DESK_TRY)) && food_held(w) < SHIFT_FOOD_MIN && !notes && !bank_food
+}
+
 /// Once per think (fleet::think, Fishers): start or end this bot's shift and say so. A shift starts inside the pilot's window
 /// with at least SHIFT_MIN_LEFT to go, on the surface, holding no raw fish (right after a fish-desk delivery, so no catch is
 /// lost). Returns (the phase, true when it started this think: the caller drops the running gather action).
@@ -1112,7 +1137,10 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
         // (a shift already under way, its record lost to a hot reload: in a pen, or carrying the kit or the shift's food, resumes
         // to the window's end; only a fresh start needs SHIFT_MIN_LEFT. Gus Fisher left his pen 18 min early after a reload)
         let resuming = in_pen(w) || shift_leftovers(w);
-        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && stats_in && raw_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
+        // (no food in the pack or the own bank and no source answering: no shift, keep fishing. Bram Turner walked out, found
+        // nothing at the cooks and died at the cow pen, 2026-11-25)
+        let fed = resuming || food_source(w, name, sh);
+        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && stats_in && raw_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
             ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0 });
             CTL.lock().unwrap().insert(name.to_string(), DuelCtl::default());
@@ -1123,6 +1151,7 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
     }
     let ended = ON.lock().unwrap().remove(name);
     if let Some(o) = ended {
+        ENDED.lock().unwrap().insert(name.to_string());
         CTL.lock().unwrap().remove(name);
         release(name);
         let lv = combat_levels(w);
@@ -1136,14 +1165,15 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
 }
 
 /// fleet::plan for a Fisher: Some(plan) while its shift owns it (an empty plan in its pen: shift_tick fights), None otherwise
-pub fn shift_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    if on_shift(name) { return Some(fight_plan(name, w, rt)); }
+/// (`pantry`: the Fishing Guild's pantry when the Fisher works the guild: its food source)
+pub fn shift_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate::fleet::Site>) -> Option<Vec<Action>> {
+    if on_shift(name) { return Some(fight_plan(name, w, rt, pantry)); }
     if is_pilot(name) && shift_leftovers(w) { return return_plan(name, w, rt); }
     None
 }
 
 /// The way into a shift: food (own bank, else the cooks' desk), the kit from its own bank, then the pen.
-fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
+fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate::fleet::Site>) -> Vec<Action> {
     let Some(pen) = pen_for(name, w) else { return vec![] }; // dealt on the next control poll (2 s)
     let food = food_held(w);
     let hurt = (w.level(3) as u32) * 2 < w.base_level(3) as u32;
@@ -1157,13 +1187,14 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let (banked, desk_at, kit) = { let on = ON.lock().unwrap(); on.get(name).map(|o| (o.banked, o.desk_at, o.kit)).unwrap_or((true, None, KIT_PIECES)) };
     // the supply round is done (own bank, then the cooks' desk tried) and no food: no fight, keep fishing, try again in 20 min
     let bank_any = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
-    if food == 0 && banked && !bank_any && desk_at.is_some_and(|t| t.elapsed() >= DESK_TRY) {
+    let postpone = || {
         POSTPONED.lock().unwrap().insert(name.to_string(), (Instant::now(), false));
         ON.lock().unwrap().remove(name);
         CTL.lock().unwrap().remove(name);
+        ENDED.lock().unwrap().insert(name.to_string());
         release(name);
-        return vec![];
-    }
+    };
+    if food == 0 && banked && !bank_any && desk_at.is_some_and(|t| t.elapsed() >= DESK_TRY) { postpone(); return vec![]; }
     if pen.here(w) && (banked || food > 0 || !hurt) { return vec![]; }
     // a piece in the pack that beats what we wear (just withdrawn): on before anything else
     if let Some((obj, _)) = crate::supply::equip_pick(w, &crate::supply::stats_of(w), false, false) {
@@ -1175,13 +1206,25 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     }
     let bank_food = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
     // the cooks' desk when the bank has none (or we never looked): to_cook_food walks there, fleet::think's food desk trades
-    if food < SHIFT_FOOD_MIN && !bank_food && desk_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)) {
+    // (a guild Fisher: the pantry's owner at the booth, `wtb lobster 5`, paid out as notes that the bank visit unnotes)
+    let notes = crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0);
+    if food < SHIFT_FOOD_MIN && !bank_food && !notes && desk_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)) {
         if let Some(o) = ON.lock().unwrap().get_mut(name) { o.desk_at = Some(Instant::now()); }
+        if let Some(p) = pantry {
+            let st = crate::pantry::stand(p);
+            if let Some(v) = crate::fleet::go(rt, w, st, &[], 3) { if !v.is_empty() { return v; } }
+            return vec![];
+        }
         if let Some(v) = crate::courier::to_cook_food(name, w, rt) { if !v.is_empty() { return v; } }
         return vec![];
     }
-    // at the cooks' desk: wait for the trade (fleet::think holds us there while the desk serves), then go on without
-    if food < SHIFT_FOOD_MIN && !bank_food && desk_at.is_some_and(|t| t.elapsed() < DESK_TRY) && crate::courier::by_cooks(w, 12) { return vec![]; }
+    // at the food desk: wait for the trade (fleet::think holds us there while the desk serves), then go on without
+    if food < SHIFT_FOOD_MIN && !bank_food && !notes && desk_at.is_some_and(|t| t.elapsed() < DESK_TRY) {
+        match pantry {
+            Some(p) => { let st = crate::pantry::stand(p); if w.dist(st.0, st.1) <= 12 { return vec![]; } if let Some(v) = crate::fleet::go(rt, w, st, &[], 3) { return v; } }
+            None => if crate::courier::by_cooks(w, 12) { return vec![]; },
+        }
+    }
     let at_bank = matches!(crate::fleet::nearest_bank(rt, w), Some(Ok(_)));
     if !banked {
         match crate::fleet::nearest_bank(rt, w) {
@@ -1192,7 +1235,12 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 junk.sort(); junk.dedup();
                 let mut ops: Vec<BankOp> = junk.into_iter().map(BankOp::DepositAll).collect();
                 let short = SHIFT_FOOD.saturating_sub(food);
-                if short > 0 {
+                // the pantry's cooked notes just traded in: deposited as junk above, out again as the food itself
+                for (f, _) in crate::quest::survive::FOOD.iter() {
+                    let held = w.inv.count(*f + 1);
+                    if held > 0 { ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + held }); }
+                }
+                if short > 0 && !notes {
                     ops.push(BankOp::WithdrawN { obj: ANCHOVIES, n: w.inv.count(ANCHOVIES) + short });
                     ops.push(BankOp::WithdrawN { obj: crate::courier::SHRIMPS, n: w.inv.count(crate::courier::SHRIMPS) + short.min(3) });
                     // a guild Fisher's own cooked fish (lobster, swordfish...): the best the bank holds
@@ -1215,6 +1263,9 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
             }
         }
     }
+    // (never walk to the pen unfed: the supply round found nothing, whatever the desk timer says. A Travel set earlier is dropped by
+    // fleet::think through take_ended)
+    if food == 0 && banked && !bank_any && !notes && !pen.here(w) { postpone(); return vec![]; }
     if pen.here(w) { return vec![]; }
     if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 1)]; }
     vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]
@@ -1303,6 +1354,23 @@ mod tests {
     /// The root cause (2026-11-17): a fighter at the south end of the field asked the runner from where it stood, the
     /// server dropped the op (the runner isn't in its 15-tile view) and the desk timed out on it forever. Now the desk
     /// still picks it (the radius covers the field), and its turn starts with a walk to the runner, never a request.
+    #[test]
+    fn shift_food_gate_and_pantry_ask() {
+        assert!(food_ok(3, Some(false), 0), "food in the pack");
+        assert!(food_ok(0, Some(true), 0), "food in the own bank");
+        assert!(food_ok(0, None, 0), "bank not looked at: it may hold some");
+        assert!(food_ok(0, Some(false), 5), "a source answers");
+        assert!(!food_ok(0, Some(false), 0), "no food anywhere: no shift (Bram Turner)");
+        // the ask: only on a shift, after the walk to the pantry set the desk timer
+        let w = World::default();
+        test_on_shift("Pantry Asker", true);
+        assert!(!wants_pantry_food("Pantry Asker", &w), "no desk timer yet");
+        ON.lock().unwrap().get_mut("Pantry Asker").unwrap().desk_at = Some(Instant::now());
+        assert!(wants_pantry_food("Pantry Asker", &w));
+        assert!(!wants_pantry_food("Someone Else", &w), "not on a shift");
+        test_on_shift("Pantry Asker", false);
+    }
+
     #[test]
     fn far_fighter_walks_to_the_runner_before_asking() {
         let mut s = Shared::default();
@@ -2022,20 +2090,20 @@ mod tests {
         let rt = Routes::default();
         let mut w = shift_world(CHICKENS.camp);
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((ANCHOVIES, 1)), Some((ANCHOVIES, 1))];
-        assert!(fight_plan(me, &w, &rt).is_empty(), "in the pen with food: the fight tick owns it");
+        assert!(fight_plan(me, &w, &rt, None).is_empty(), "in the pen with food: the fight tick owns it");
         // hurt with no food: the supply round (bank, desk) starts again
         w.inv.slots = vec![Some((crate::fleet::NET, 1))];
         w.stats.insert(3, (1154, 4));
         ON.lock().unwrap().get_mut(me).unwrap().banked = true;
-        let _ = fight_plan(me, &w, &rt);
+        let _ = fight_plan(me, &w, &rt, None);
         assert!(!ON.lock().unwrap().get(me).unwrap().banked, "out of food and hurt: the supply round starts again");
         // once per 20 min: a second empty-handed return doesn't start another round
         ON.lock().unwrap().get_mut(me).unwrap().banked = true;
-        assert!(fight_plan(me, &w, &rt).is_empty() && ON.lock().unwrap().get(me).unwrap().banked, "no refill loop");
+        assert!(fight_plan(me, &w, &rt, None).is_empty() && ON.lock().unwrap().get(me).unwrap().banked, "no refill loop");
         // raw fish in the pack (a reload mid-shift away from the pen): dropped, everything else kept
         let mut w = shift_world((2991, 3168));
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((RAW_SHRIMPS, 1)), Some((ANCHOVIES, 1))];
-        match fight_plan(me, &w, &rt).first() {
+        match fight_plan(me, &w, &rt, None).first() {
             Some(Action::Drop { keep }) => { assert!(keep.contains(&crate::fleet::NET) && keep.contains(&ANCHOVIES) && !keep.contains(&RAW_SHRIMPS)); }
             other => panic!("expected a drop, got {other:?}"),
         }
@@ -2048,12 +2116,12 @@ mod tests {
         w.worn.slots = vec![None; 14]; w.worn.slots[3] = Some((sword, 1));
         w.inv.slots = vec![Some((crate::fleet::NET, 1))];
         assert!(shift_leftovers(&w));
-        assert!(matches!(shift_plan(me, &w, &rt).as_deref(), Some([Action::Unwield { obj, .. }]) if *obj == sword));
+        assert!(matches!(shift_plan(me, &w, &rt, None).as_deref(), Some([Action::Unwield { obj, .. }]) if *obj == sword));
         // nothing left over: back to fishing (no shift plan)
         w.worn.slots[3] = None;
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((crate::courier::SHRIMPS, 1)), Some((crate::courier::SHRIMPS, 1))];
         assert!(!shift_leftovers(&w));
-        assert!(shift_plan(me, &w, &rt).is_none());
+        assert!(shift_plan(me, &w, &rt, None).is_none());
         PILOTS.lock().unwrap().retain(|n| n != me);
     }
 

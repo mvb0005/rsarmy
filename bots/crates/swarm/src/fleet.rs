@@ -1111,7 +1111,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
             // a pilot's daily combat shift (farm.rs): food, kit, the pen; after it, the kit and leftovers to the bank
-            if m.job == Job::Fisher { if let Some(v) = crate::farm::shift_plan(&m.name, w, rt) { return v; } }
+            if m.job == Job::Fisher {
+                let pantry = m.site.as_deref().and_then(|n| s.site(n)).and_then(|x| x.desk.as_deref().and_then(|n| s.site(n)).or(Some(x))).filter(|x| crate::pantry::is_pantry(x));
+                if let Some(v) = crate::farm::shift_plan(&m.name, w, rt, pantry) { return v; }
+            }
             let Some(site) = m.site.as_deref().and_then(|n| s.site(n)) else { return vec![] };
             let c = (site.center[0], site.center[1]);
             if under_level(m, w, site, sh) { return vec![]; }
@@ -2168,6 +2171,7 @@ pub fn cook_food_owner(s: &Shared) -> Option<String> { s.roster.iter().filter(|m
 /// shrimps the owner cook holds (its live inventory)
 /// anchovies the owner cook holds (it keeps COOK_ANCHOVY_KEEP for the combat shifts)
 fn cook_food_anchovies(s: &Shared) -> u32 { cook_food_owner(s).and_then(|o| s.live.get(&o).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::farm::ANCHOVIES).map(|(_, n)| *n).sum())).unwrap_or(0) }
+pub(crate) fn cook_food_stock_pub(s: &Shared) -> u32 { cook_food_stock(s) }
 fn cook_food_stock(s: &Shared) -> u32 { cook_food_owner(s).and_then(|o| s.live.get(&o).map(|l| l.inv.iter().filter(|(o, _)| *o == crate::courier::SHRIMPS).map(|(_, n)| *n).sum())).unwrap_or(0) }
 /// what the owner cook gives a gatherer or courier short of food: shrimps up to its want (and its pack's room)
 fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
@@ -2747,7 +2751,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if w.region() == Region::MimeStage && exec.busy() { exec.set(vec![]); }
     // a pilot's combat shift starts or ends (farm.rs): a start drops the running gather step so the shift plan takes over.
     // (before the events: after a hot reload the shift restarts here, and a first think without it fled the cow it fought)
-    if m.job == Job::Fisher && crate::farm::shift_note(name, w, sh).1 && !in_trade(w) { exec.set(vec![]); }
+    if m.job == Job::Fisher && { let started = crate::farm::shift_note(name, w, sh).1; let ended = crate::farm::take_ended(name); started || ended } && !in_trade(w) { exec.set(vec![]); }
     if !on_stage {
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
@@ -2817,7 +2821,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let near = |r: i32| w.region() == Region::Surface && w.pos().is_some_and(|p| p.2 == 0) && w.dist(st.0, st.1) <= r;
             let holds = |ids: &[u16]| w.inv.slots.iter().flatten().any(|(o, _)| ids.contains(o));
             let role = if o == name { near(3).then_some(None) }
-                else if m.job == Job::Fisher { (pantry_win || crate::pantry::has_stack(w, d, false)).then_some(Some(false)).filter(|_| near(12)) }
+                else if m.job == Job::Fisher {
+                    // (a Fisher on a combat shift with no food asks the pantry for lobster: `wtb lobster 5`)
+                    let sell = crate::pantry::has_stack(w, d, false);
+                    let buy = !sell && (crate::farm::wants_pantry_food(name, w) || (pantry_win && crate::chatmarket::ask_dir(name) == Some(true)));
+                    (sell || buy || pantry_win).then_some(Some(buy)).filter(|_| near(12))
+                }
                 // (a Cook with a cooked note stack sells it in, `wts`; one with nothing to cook or draw buys a raw stack, `wtb`)
                 else if m.job == Job::Cook && !holds(d.raw_ids()) && !holds(&d.burnt) {
                     // (a Cook fishing for the pantry sells its raw note stacks like a Fisher, and never asks for raw fish)

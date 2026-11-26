@@ -40,6 +40,9 @@ pub const FISHER_HANDIN: u32 = 200;
 /// get enough"; a Cook asks the pantry only for a full stack)
 pub const COOK_ASK: u32 = 200;
 pub const CHEF_MIN: u32 = 100;
+/// a guild Fisher starting a combat shift asks the pantry for this many cooked lobster (as notes: it unnotes them at the booth)
+pub const SHIFT_LOBSTERS: u32 = 5;
+pub const SHIFT_ASK_OBJ: u16 = 379;
 /// a Cook hands its banked cooked fish in as notes at this many
 pub const COOK_HANDIN: u32 = 200;
 /// a change of the raw stock bigger than this between two status lines is a trend
@@ -131,6 +134,8 @@ pub fn decide(job: Job, ours: bool, buy: bool, obj: u16, raw: &[u16], cooked: &[
         (Job::Fisher, false) if raw.contains(&obj) => Some(Reply::Take),
         (Job::Cook, false) if cooked.contains(&obj) || raw.contains(&obj) => Some(Reply::Take),
         (Job::Cook, true) if raw.contains(&obj) => Some(if stock >= CHEF_MIN.min(n.max(1)) { Reply::Give } else { Reply::No }),
+        // a Fisher on a combat shift (the caller checks): a few cooked notes for the pen, never a Cook's
+        (Job::Fisher, true) if cooked.contains(&obj) => Some(if stock >= SHIFT_LOBSTERS.min(n.max(1)) { Reply::Give } else { Reply::No }),
         _ => None,
     }
 }
@@ -144,6 +149,12 @@ pub fn is_cooked_taker(s: &Shared, name: &str) -> bool { s.roster.iter().any(|m|
 /// one (CHEF_MIN), else `no`; anything else isn't its business (courier::lobster::pantry_reply's equivalent)
 pub fn courier_reply(buy: bool, obj: u16, cooked: &[u16], stock: u32) -> Option<Reply> {
     (buy && cooked.contains(&obj)).then(|| if stock >= CHEF_MIN { Reply::Give } else { Reply::No })
+}
+
+/// The load for a shift Fisher's cooked want, pure: at most SHIFT_LOBSTERS notes of `k`, none when the owner holds fewer than asked
+pub fn shift_load(held: u32, k: u16, n: u32) -> Option<Load> {
+    let g = n.clamp(1, SHIFT_LOBSTERS);
+    (held >= g).then(|| vec![(note(k), g)])
 }
 
 /// The load for a cooked want, pure: `held` notes of cooked `k`, the ask `n`
@@ -275,6 +286,7 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
         // the lobster courier takes cooked note stacks out (to the Steels); everyone else trades by decide's rules
         let r = if is_cooked_taker(s, h.who) { courier_reply(h.buy, h.obj, &site.cooked, st)? } else {
             let ours = h.who != name && crate::fleet::desk_site_of(s, h.who).is_some_and(|d| d.name == site.name);
+            if job == Job::Fisher && !crate::farm::on_shift(h.who) { return None; }
             decide(job, ours, h.buy, h.obj, &raw, &site.cooked, st, h.n)?
         };
         let ask = chatmarket::render_ask(h.buy, h.item, h.n);
@@ -302,7 +314,10 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
         } else {
             let (k, n) = wants.get(p).copied().unwrap_or((0, COOK_ASK));
             // a cooked want (the lobster courier's): that cooked note stack, capped at the ask, never under CHEF_MIN
-            if site.cooked.contains(&k) { return cooked_load(w.inv.count(note(k)), k, n); }
+            if site.cooked.contains(&k) {
+                if s.roster.iter().any(|m| m.name == p && m.job == Job::Fisher) { return shift_load(w.inv.count(note(k)), k, n); }
+                return cooked_load(w.inv.count(note(k)), k, n);
+            }
             // raw notes: the asked kind first, then the others, up to the ask; never under a stack (CHEF_MIN, or all it asked)
             let total: u32 = raw_held.iter().map(|(_, c)| *c).sum();
             if total < CHEF_MIN.min(n.max(1)) { return None; }
@@ -367,7 +382,10 @@ fn status_tick(name: &str, site: &Site, sh: &Arc<Mutex<Shared>>, events: &mut Ve
 /// booth: ask in chat, then the desk's partner side once answered (or after ASK_WAIT: the fallback).
 #[allow(clippy::too_many_arguments)]
 pub fn partner_tick(name: &str, site: &Site, owner: &str, buy: bool, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
-    let (spec, obj, n, load, on_no) = if buy {
+    let (spec, obj, n, load, on_no) = if buy && crate::farm::on_shift(name) {
+        // a shift Fisher's food: a few cooked lobster notes (the owner answers `trade me`, or `no lobster`)
+        (out_desk(site), SHIFT_ASK_OBJ, SHIFT_LOBSTERS, vec![], OnNo::Wait(NO_WAIT))
+    } else if buy {
         (out_desk(site), ask_kind(site), COOK_ASK, vec![], OnNo::Wait(NO_WAIT))
     } else {
         let notes: Vec<u16> = raw_notes(site).into_iter().chain(cooked_notes(site)).collect();
@@ -464,6 +482,12 @@ mod tests {
         assert_eq!(decide(Job::Cook, true, true, 377, &RAW, &COOKED, 60, 200), Some(Reply::No), "under a stack: no");
         assert_eq!(decide(Job::Cook, true, true, 371, &RAW, &COOKED, 0, 200), Some(Reply::No));
         assert_eq!(decide(Job::Cook, true, true, 379, &RAW, &COOKED, 50, 200), None, "cooked fish don't go back out to Cooks");
+        assert_eq!(decide(Job::Fisher, true, true, 379, &RAW, &COOKED, 5000, 5), Some(Reply::Give), "a shift Fisher gets its lobsters");
+        assert_eq!(decide(Job::Fisher, true, true, 379, &RAW, &COOKED, 3, 5), Some(Reply::No));
+        assert_eq!(decide(Job::Fisher, true, true, 377, &RAW, &COOKED, 5000, 5), None, "raw fish are not sold to Fishers");
+        assert_eq!(shift_load(5000, 379, 5), Some(vec![(380, 5)]));
+        assert_eq!(shift_load(5000, 379, 200), Some(vec![(380, 5)]), "capped at 5");
+        assert_eq!(shift_load(4, 379, 5), None);
         assert_eq!(decide(Job::Cook, false, true, 377, &RAW, &COOKED, 1200, 200), None, "another desk's Cook");
         assert_eq!(decide(Job::Fisher, true, true, 377, &RAW, &COOKED, 1200, 200), None, "a Fisher doesn't buy raw fish here");
         assert_eq!(decide(Job::Cook, true, true, 995, &RAW, &COOKED, 1200, 200), None, "coins are the treasury's");
