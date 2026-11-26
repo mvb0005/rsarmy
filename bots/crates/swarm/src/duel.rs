@@ -541,7 +541,8 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
                         io.miss_logs += 1;
                         let ring: Vec<String> = io.ring.iter().filter(|r| r.0 + 4 >= s && r.0 <= s).map(|r| format!("f{} on {} want {}", r.0, prayer_names(r.1), prayer_names(r.2))).collect();
                         let cmds: Vec<String> = io.cmd_log.iter().map(|(f, c)| format!("f{f} {c}")).collect();
-                        io.misses.push(format!("unboosted swing t{s} on npc {nid} (first {first}): {} · batches {}", ring.join(", "), cmds.join(", ")));
+                        let anims: Vec<String> = w.my_anims.iter().filter(|a| a.0 + 6 >= s && a.0 <= h).map(|a| format!("f{} {}", a.0, a.1)).collect();
+                        io.misses.push(format!("unboosted swing t{s} on npc {nid} (first {first}) splat f{h} · my anims {} (swing seq {:?}) · {} · batches {}", anims.join(" "), io.swing_seq, ring.join(", "), cmds.join(", ")));
                     }
                 }
             }
