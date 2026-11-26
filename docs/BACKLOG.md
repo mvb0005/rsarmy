@@ -24,10 +24,15 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 8. **Digger shift uptake** (farm.rs shift_note). Only ~40% of open Digger windows become shifts: Mining Guild Diggers start
    only on surfacing (late in the window), and a no-food postpone ends a shift. Start on the guild ladder; bury bones on
    shift for Prayer 4/7 boosts. Exit: >= 70% of open non-hub windows fighting; Digger shift xp/h >= 2.5k.
-9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs LINE, site.rs NATURE; doc 12). **doing 2026-11-26**. Its Feeder line (new
-   accounts, half the surplus essence) runs on air now. Add the nature site (Karamja ruins, bank, boat legs in webwalk)
-   and move crafter 2 and the Feeders over at 44. Every Feeder needs a nature talisman (item 10). Runelord keeps his 35.
-   Exit: crafter 2 ≥ 40k xp/h on nature; Runelord's xph60 ≥ 145k; status `split` near the share.
+9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs line(), site.rs NATURE, handover.rs; doc 12). **doing
+   2026-11-26, blocked: the Karamja jungle kills the 10-hp haulers.** Shipped (6525258..0d7dcf8, webwalk boxes in the last merge): the nature line
+   (Ardougne south bank, 30-coin boat, Ferries c2ferry0/1 at the landing, crafter2_nature desk at (2400,4839)) and
+   cross-pod hand-overs (5 talisman, 21 coin hand-overs done live). Live 21:55-23:35: 2 nature crafts, 2 crafter2_nature
+   trades, 9 deaths to jungle spiders/snakes (nests 2796-2799,3104-3116 and 2767-2768,3204-3210, now webwalk no-go boxes),
+   Quartz among them: his talisman was lost and the line fell back to air by itself (Runecraft 49, 20.9k xp/h over the run).
+   Runelord unaffected: 150.3k xph60, cycle 8.02. Unblock: sturdier haulers (Steel-tier hp) or food (item 12), then hand
+   Quartz a talisman again (control `handover`). Talismans left: Pia Barite, Rhea Larimar (Feeders), Cy Steel, Fen Steel.
+
 10. **Collect the Steels' nature talismans to crafter 2** (body-runes-plan pattern; swarm pod → swarm-rc). One collector
    takes them as notes from the Steels' banks (5 banked today: Cy, Eli, Fen, Gus x2), then hands them to crafter 2's
    Feeders. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
@@ -37,6 +42,14 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Wydin's (3 in stock, heal 2). A cooks' desk hand-off or a better shop would let RC bots carry real food.
 
 ## Later
+
+- Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
+  complete (Jungle Potion first, Agility 32 for the crack, Nazastarool 68-93, chisel Crafting 9); every hauler banks there,
+  so a Steel crew would haul, not the level-3 Feeders. Gus Steel already has Jungle Potion; check the Steels' Agility.
+- Nature runes walk the jungle in crafter 2's pack (up to 2,000, RUNE_BANK_AT_NATURE): against rune-training-safety once the
+  line runs. A rune relay (crafter 2 → Ferry → hauler) or a lower cap.
+- A `crafter2_line` control override (park the line on air while haulers can't survive); today it falls back only when the
+  talisman is gone.
 
 - Fish balance (from d877925): the pantry's raw stock sits near 0 while its cooked stock is ~71k. The guild is Fisher-bound,
   not Cook-bound. Add guild Fishers only if cooked demand (giants, shifts, quests) ever outpaces the 71k stock; otherwise
