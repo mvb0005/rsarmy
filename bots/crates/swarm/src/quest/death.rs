@@ -420,7 +420,9 @@ fn step(stage: usize, w: &World) -> Do {
 
 /// Only the strongest few Steels do Death Plateau and Troll Stronghold (backlog item 6: the law talisman; Prayer 43 for
 /// Protect from Melee against the trolls), the rest keep farming.
-pub const PICKED: &[&str] = &["Ivo Steel", "Ned Steel", "Wyn Steel"];
+/// (+ Mae Steel, 2026-11-26: the second-strongest Steel, a fourth law talisman and the first Steel to reach Tenzing on the
+/// quest-supply path: its trout by trade)
+pub const PICKED: &[&str] = &["Ivo Steel", "Ned Steel", "Wyn Steel", "Mae Steel"];
 
 #[cfg(test)]
 mod tests {
