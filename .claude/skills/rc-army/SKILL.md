@@ -64,12 +64,9 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
   (15). Status `split` (and the CRAFTER2 line every 5 min) shows mined_h, runelord_ess_h, crafter2_ess_h, feeders and
   courier_notes. A Feeder with an empty bank takes one 8,100-note chunk from Ike at the Edgeville miners' desk. It is
   released the moment the notes land. Nobody draws below 1.7M courier notes.
-- Pitfalls hit live:
-  - The courier re-queued within 3 s and dealt 8,100 six times (fixed f53bc9c).
-  - Crafting the load before the desk booked the trade read every trade as "closed without the load" (fixed: craft once
-    `desk::current` is None).
-  - Wydin's banana is shop slot 4.
-  - **Every hot reload costs Runelord a hole.** Five deploys in 40 min read as xph10 125k / xph60 139k. 12 quiet minutes
+- Pitfalls hit live: the courier re-queued within 3 s and dealt 8,100 six times (f53bc9c); crafting before the desk booked
+  the trade read every trade as "closed without the load" (craft once `desk::current` is None); Wydin's banana is slot 4.
+  **Every hot reload costs Runelord a hole.** Five deploys in 40 min read as xph10 125k / xph60 139k. 12 quiet minutes
     later it was 150.7k at cycle 8.18, with 35 ferries and the courier stock intact. Batch RC deploys.
 
 ## Watch it
