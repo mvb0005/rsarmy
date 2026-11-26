@@ -44,7 +44,7 @@ gone. Rev 274 has no tiara: everyone entering the ruins needs a talisman, and th
   Ardougne ⇄ Brimhaven boat. That's 105 s each way at full energy; the boat is already in web walking, so no regen.
 - **Ferry pattern** on swarm::desk: the first two Feeders holding a nature talisman are **Ferries**. Each owns a desk
   (`c2ferry0/1`) on the portal landing, takes a hauler's 25, goes in, gives them at `crafter2_nature`, and portals back
-  out onto the same tile. The other Feeders are **haulers**: Ardougne → 25 essence + the fare (topped up to 300 under 60)
+  out onto the same tile. The other Feeders are **haulers**: Ardougne → 25 essence + one round trip's fare (60; the rest stays banked)
   → the landing → their Ferry (name-hashed) → back. A hauler without a fare waits at the bank.
 - **Crafter 2** keeps its fare coins too, and banks its runes at 2,000 (the jungle walk risks the stack).
 - **Talismans and coins cross by `handover.rs`.** The control key `handover` holds the same list in both pods. A giver

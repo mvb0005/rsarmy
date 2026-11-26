@@ -73,7 +73,7 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
   to the Karamja temple (stand (2400,4839), desk `crafter2_nature`). Ardougne south is the bank (boat 30 each way).
   - The first 2 Feeders holding a nature talisman are **Ferries**. Each owns desk `c2ferry0/1` on the portal landing
     (2865,3022), takes a hauler's 25, goes in, and gives them to crafter 2.
-  - Every other Feeder **hauls**: 25 essence + the fare (topped up to 300 under 60) from Ardougne to the landing. A
+  - Every other Feeder **hauls**: 25 essence + one round trip's fare (60; the rest stays banked) from Ardougne to the landing. A
     hauler without a fare waits at the bank (`Wait never`).
   - Crafter 2 banks nature runes at 2,000.
   - Status: `split.line`, `split.ferries`, and the CRAFTER2 line's `line … ferries …`.
@@ -85,6 +85,20 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
   - Finished keys persist in `.tui/handover.json`, so leaving the list in place is harmless.
   - The giver starts only at a safe moment: no quest step and no fight target for a Steel.
   - Use it for talismans and coins between any two accounts, same pod or not.
+  - Pitfalls hit live (2026-11-26), all fixed in handover.rs:
+    - A Steel offered its talisman into the Buyer's supply window. It now acts only in a window with its partner.
+    - A full pack can't withdraw. The bulkiest kind goes in first.
+    - WithdrawN takes 10 a tick, ~4 min per 1,000 coins. A stack ≥ 100 comes out whole and offer-X gives exactly n.
+    - Twelve receivers asking one giver stalled its bank visit. Receivers only answer.
+    - pinfo names outlive the view, so pids are taken only from `others.order`.
+    - A giver's "gave" once counted any drop. A talisman that went to another Steel read as given. It now needs a
+      window with the receiver (else `LOST`).
+- **Nature-line pitfalls (2026-11-26):**
+  - recovery's "lost on Karamja" shipped Feeders and crafter 2 home, and the 10-min stranded rule retired 4 haulers
+    waiting at the landing. Both exempt the line now.
+  - **Jungle spiders kill the 10-hp haulers.** Two nests sit on the only rendered routes: (2796-2799, 3104-3116) on the
+    Musa/Port Sarim side and (2767-2768, 3204-3210) south of Brimhaven. 8 deaths in the first ~40 min. This blocks
+    BACKLOG 9.
 
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).

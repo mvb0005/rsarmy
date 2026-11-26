@@ -236,8 +236,12 @@ pub struct Danger {
 /// reachable from it only by a ladder), so its box is the pit ±1. The old box covered the Varrock palace kitchen and
 /// made Demon Slayer unwalkable for fragile bots (2026-11-18).
 /// For a sturdy bot a box holds only while a spawn inside it weighs BOX_WEIGHT and attacks it.
-pub const AVOID: [(i32, i32, i32, i32); 8] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
-    (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3224, 3497, 3235, 3506), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967)];
+/// Karamja (2026-11-26): the two jungle-spider nests on the walks to the nature ruins (danger.json npc 62; 8 of crafter 2's
+/// 10-hp haulers died in them in 40 min): west of the Musa Point path (spawns 2796-2799, 3104-3116) and south of the
+/// Brimhaven dock (2767-2768, 3204-3210), each spawn box ±6.
+pub const AVOID: [(i32, i32, i32, i32); 10] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
+    (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3224, 3497, 3235, 3506), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967),
+    (2790, 3098, 2805, 3122), (2761, 3198, 2774, 3216)];
 
 impl Danger {
     pub fn load(path: &Path) -> Danger {
