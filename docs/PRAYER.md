@@ -184,8 +184,12 @@ merge.
   - **Measured:** each deploy cost a 3-prayer Steel 2-3 points before this. There were about 12 deploys on 2026-11-26.
 - **Altar stop (farm.rs `altar_plan`):** under half prayer, a fighter prays at the nearest ground-floor altar (loc 409:
   Lumbridge church 3243,3205 or Varrock church 3253,3486).
-  - It goes from its food trip, or from a no-food pen.
+  - It goes from anywhere on the surface or in the Edgeville dungeon, the pen itself included (since 2026-11-26 evening).
+    Before that it went only on a food trip or from a no-food pen. A flicking fighter eats ~0 food, so it never took a
+    food trip: Kit Steel sat at the giants on 1/37 points.
   - One try per 10 min.
+  - Points never come back otherwise. A fighter above half keeps its deficit (Ada 26/30, Pip 26/39) until it drops under
+    half or dies (death runs `~stat_reset_all`, `player/scripts/death.rs2:39`).
 - **Never drink a potion in a flick batch's frame**, since the OPHELD would take one of the tick's 5.
 - **Fallback (consistency first):**
   - A batch whose varps didn't come out as expected is retried only after 2 frames.
@@ -203,7 +207,9 @@ merge.
   `duel.flick.<name>`. Fields:
   - `mode`, then `prayers <set> (on <now>)`;
   - blocked and unprotected npc hits;
-  - drained pts (/h);
+  - `points a→b/level`: stat 5's current level at the window's first frame and now (json `points_start`, `points`);
+  - drained pts (/h): every point lost, read from stat 5 each frame. The drain that empties the points also turns every
+    prayer off in that tick, so the counter doesn't require a prayer to be on in the frame that shows the loss;
   - dmg/h, kills/h, food/h;
   - `swings N dmg/swing D max M`;
   - `boosted a/b (x misses on a first swing, y pre-attack)`;
@@ -287,3 +293,26 @@ Before the fixes, prayer points fell from full to 0 for Bo, Pip, Vic and Zed, an
 
 The altar stop refilled the drained Steels within 10 minutes (Ada, Bo, Gus, Pip, Ula, Vic, Wyn and Zed were back to full by
 11:00).
+
+## 6. "Steel Skin stays on, and the points aren't full" (2026-11-26 19:10-19:45 UTC)
+User: "I notice the bots leave Steel Skin on, and some of them are not at full prayer points. Does Steel Skin not drain?"
+- **Steel Skin is the anchor of the 3-prayer re-arm.** It is the one prayer held through `Prep`. In `Arm`, it is turned off
+  (and since the boosts are already off, that clears the timer) and back on in the same processClientsIn. So it is never
+  off at a tick boundary, which is by design.
+  - Probes of that build show `Prep {off: boosts}` then `Arm {anchor: 512 (steelskin)}` every 4 frames, for Pip, Ada and Gus.
+  - A status line that falls on the frame after a Prep reads `(on steelskin)`, about 1 time in 4.
+- **The 3-prayer re-arm leaves every prayer off at one moment.** The Arm's anchor-off button runs after Prep's two
+  offs, so `~prayers_are_active` is false and `cleartimer` runs (`prayer.rs2:39-44`, 117-133). The anchor-on that follows
+  sets a fresh timer (30-34, `Player.ts:928-939`). The timer fires only at `clock + 5` (`Player.ts:945-961`), and the
+  5-event cap applies only to handled USER_EVENTs (`NetworkPlayer.ts:94,167`). The Arm is 4 buttons + OPNPC2 = 5. It is sent
+  only once the varps show the Prep landed (`on == anchor`).
+  - **Decision: keep all 3 prayers.** Dropping Steel Skin, or going to 2 prayers, would fix nothing: nothing drains.
+- **Measured: 0 drain.** Every fighting Steel's points were flat over 18 min before the deploy (19:10-19:28). The only
+  changes were level-ups (+1 for Bo and Fen), and Lux's altar trip (0 to 38). There were 0 `FLICK DRAIN` lines.
+- **Where the points went:** earlier, in processes whose logs are gone (§5's bugs, the handovers before the prayers-off
+  fix). A counter can't see that. Points don't regenerate, and the altar stop never fired at a food pen or in the dungeon.
+- **Fixed:**
+  - the altar stop (above);
+  - the counter. It now counts any drop of stat 5, including the one to 0, whose frame already reads all prayers off. It
+    also logs the window's `points a→b`.
+

@@ -510,6 +510,11 @@ impl Flick {
 pub struct FlickIo {
     window: Option<(bool, bool)>, f0: u64, frame: u64, in_pen: u64,
     prev_pts: Option<u8>, prev_hp: Option<u8>, prev_food: Option<u32>, prev_kills: u64,
+    /// last frame's prayer mask: the drain that empties the points also turns every prayer off in the same tick
+    /// (prayer.rs2 [timer,prayer_drain] → ~prayer_deactivate_all), so that frame's own mask reads 0
+    prev_on: u16,
+    /// prayer points (stat 5 current level) at the window's first frame: the FLICK line's "points a→b"
+    pub pts0: Option<u8>,
     pub blocked: u64, pub unprotected: u64, pub hits: u64, pub drained: u64, pub dmg: u64, pub food: u64, pub kills: u64,
     /// npc nid → the anim_n we last saw (an attack is a new anim with the attack seq)
     anim_n: HashMap<u16, u32>,
@@ -665,15 +670,18 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         if pen { io.in_pen += w.frames - io.frame; }
         io.frame = w.frames;
         io.ring.push_back((w.frames, on, if fighting { want } else { 0 })); if io.ring.len() > 16 { io.ring.pop_front(); }
-        if let Some(p) = io.prev_pts { if pts < p && on != 0 {
-            io.drained += (p - pts) as u64; c.flick.note_drain(w.frames, on);
+        io.pts0.get_or_insert(pts);
+        // every point lost counts (only the drain timer takes prayer points from a fighter); the frame's own mask is 0 when
+        // the drain emptied them, so the previous frame's is the one that paid
+        if let Some(p) = io.prev_pts { if pts < p {
+            io.drained += (p - pts) as u64; c.flick.note_drain(w.frames, on | io.prev_on);
             if io.drain_logs < 100 {
                 io.drain_logs += 1;
                 let cmds: Vec<String> = io.cmd_log.iter().map(|(f, c)| format!("f{f} {c}")).collect();
                 io.misses.push(format!("DRAIN {} pts at f{} on {} (now {pts}) · armed {:?} · fighting {fighting} in pen {pen} window {:?} · batches {}", p - pts, w.frames, prayer_names(on), c.flick.armed_at(), w.main_if, cmds.join(", ")));
             }
         } }
-        io.prev_pts = Some(pts);
+        io.prev_pts = Some(pts); io.prev_on = on;
         let hp = w.stats.get(&HITPOINTS).map(|s| s.1).unwrap_or(0);
         if let Some(p) = io.prev_hp { if hp < p && pen { io.dmg += (p - hp) as u64; } }
         io.prev_hp = Some(hp);
@@ -721,14 +729,14 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         let ivs = io.intervals.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
         let pr = prayer_names(if ctl_on { io.want } else { 0 });
         let guard = if level >= PROTECT_MELEE_LEVEL { format!("blocked {} · unprotected {} · hits {}", io.blocked, io.unprotected, io.hits) } else { format!("hits {}", io.hits) };
-        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · {guard} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
-            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
+        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · {guard} · points {}→{pts}/{level} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} ({} misses on a first swing, {} pre-attack) · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
+            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.pts0.unwrap_or(pts), io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
             io.swings, io.max_hit, io.boosted, io.boost_swings, io.unboosted_first, io.pre_attacks, io.slow_after_batch, f.toggles, f.drops, f.lag);
         let js = serde_json::json!({"mode": mode, "prayers": pr, "on": prayer_names(on), "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(),
             "blocked": io.blocked, "unprotected": io.unprotected, "hits": io.hits, "drained": io.drained, "drained_h": ph(io.drained), "dmg_h": ph(io.dmg),
             "kills_h": ph(io.kills), "food_h": ph(io.food), "swings": io.swings, "swing_dmg": io.swing_dmg, "max_hit": io.max_hit,
             "intervals": io.intervals.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(), "slow_after_batch": io.slow_after_batch,
-            "boost_swings": io.boost_swings, "boosted": io.boosted, "unboosted_first": io.unboosted_first, "pre_attacks": io.pre_attacks, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "level": level});
+            "boost_swings": io.boost_swings, "boosted": io.boosted, "unboosted_first": io.unboosted_first, "pre_attacks": io.pre_attacks, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "points_start": io.pts0.unwrap_or(pts), "level": level});
         let mut s = sh.lock().unwrap();
         s.duel.flick.insert(name.to_string(), js);
         s.event(line);
@@ -1064,5 +1072,31 @@ mod flick_tests {
         assert!(!seen.contains_key(&2), "npcs out of view are forgotten");
         assert_eq!(melee_npc(117).map(|m| m.rate), Some(6));
         assert_eq!(melee_npc(122).map(|m| m.rate), Some(4));
+    }
+
+    /// the FLICK counter reads the real points (stat 5's current level) every frame: a drop counts whatever the frame's mask,
+    /// including the last point, whose fire also turns every prayer off in the same tick (~prayer_deactivate_all)
+    #[test]
+    fn drained_counts_every_point_lost_even_the_one_that_empties_them() {
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        let mut c = DuelCtl::default();
+        let mut w = World::default();
+        w.me.pos = Some((3200, 3200, 0));
+        let base = crate::world::xp_for_level(37);
+        let frame = |w: &mut World, c: &mut DuelCtl, out: &mut Out, pts: u8, on: u16| {
+            w.frames += 1;
+            w.stats.insert(PRAYER, (base, pts));
+            for i in 0..N_PRAYERS { w.varps.insert(PRAYER_VARP0 + i as u16, ((on >> i) & 1) as i32); }
+            flick_frame("T", w, out, &sh, c);
+        };
+        frame(&mut w, &mut c, &mut out, 3, bit(9) | bit(10) | bit(11));
+        frame(&mut w, &mut c, &mut out, 3, bit(9) | bit(10) | bit(11));
+        frame(&mut w, &mut c, &mut out, 2, bit(9) | bit(10) | bit(11));
+        assert_eq!(c.flick_io.drained, 1);
+        frame(&mut w, &mut c, &mut out, 0, 0); // 2 points in one fire, and the prayers off with them
+        assert_eq!(c.flick_io.drained, 3, "the drain to 0 counts: the previous frame's prayers paid it");
+        frame(&mut w, &mut c, &mut out, 37, 0); // the altar
+        assert_eq!((c.flick_io.drained, c.flick_io.pts0), (3, Some(3)), "a refill is no drain; the window started on 3");
     }
 }
