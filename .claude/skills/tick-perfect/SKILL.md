@@ -134,6 +134,9 @@ screen, rules → confirm, confirm → teleport, the countdown, and lobby → ne
     Arm's anchor-off still leaves every prayer off at that moment and clears the timer. Measured 0 drain over 18+ min
     (2026-11-26). Judge drain by stat 5's points over time (`points a→b` on the FLICK line), never by which prayers a
     snapshot shows.
+  - **Any batch that turns prayers on from a non-empty state should be a full re-arm (all off, then the set on) when it
+    fits the cap.** A plain diff Set from a landed Prep put the boosts back on without restarting the timer, which cost 3
+    points (Fen Steel, 2026-11-26).
   - **Lost points only come back at an altar** (`farm::altar_plan`, under half, from any pen or the dungeon) or on death.
 - **Every button runs `p_clearpendingaction`**, which drops our attack. Batch the buttons first, then OPNPC2 last. The swing
   is `%action_delay`, so the re-op costs no tick.

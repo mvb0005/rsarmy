@@ -315,4 +315,22 @@ User: "I notice the bots leave Steel Skin on, and some of them are not at full p
   - the altar stop (above);
   - the counter. It now counts any drop of stat 5, including the one to 0, whose frame already reads all prayers off. It
     also logs the window's `points a→b`.
+- **After the deploy** (build 54124d2, 19:31-19:53 UTC, 22 min, 20 Steels):
+  - The handover cost 0 points for all 17 Steels with a pre-deploy reading.
+  - Kit Steel went to the Varrock church from the giants 3.5 min after the deploy (`ALTAR praying at 3253,3486 (prayer
+    1/37)`) and came back on 37/37.
+  - The new counter caught 2 drains, 6 points in all: Ned 43→40 and Fen 22→19, each a 3-prayer fire (36 × 5 = 180 = 3
+    points). Every other Steel was flat. That is about 0.8 points/h a Steel across the fleet.
+  - Per swing: 2.98-5.20 damage (fleet ≈ 4.1). Swings with the boosts up: 88/88 for Ned down to 231/342 for Fen, who died
+    at the hobgoblins at 19:50. Typically 95-98 %.
+- **Fen's drain:**
+  - The Prep landed (Steel Skin only).
+  - The next frame was a low-hp eat's busy frame, so step skipped the Arm.
+  - The farm's first attack on a new target then ran `pre_attack`. Its diff Set turned the boosts back on without
+    re-arming, and the timer fired.
+  - **Fix:** `pre_attack` now does a full re-arm whenever it fits: everything that's on goes off, then the set goes on. That
+    is 4 buttons + OPNPC2 from a landed Prep.
+- **Ned's drain:** nothing was sent for 8 frames after a `pre` Set, on the frame the quester's death handling took over.
+  The cause is not yet known. Every `FLICK DRAIN` line now also lists step's last skipped frames and why (`in flight`,
+  `window`, `busy`, `paused`).
 
