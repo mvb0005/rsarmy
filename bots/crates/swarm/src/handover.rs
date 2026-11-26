@@ -209,6 +209,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         sh.lock().unwrap().event(format!("{name}: {line}"));
         active = ACTIVE.lock().unwrap();
     }
+    // the entry left the control file (or changed, a new bank): drop the errand
+    if active.get(name).is_some_and(|h| !ENTRIES.lock().unwrap().contains(&h.e)) {
+        let h = active.remove(name).unwrap(); drop(active);
+        exec.set(vec![]);
+        sh.lock().unwrap().event(format!("{name}: HANDOVER {} → {} {} x{}: cancelled (no longer in the control file as it was)", h.e.from, h.e.to, h.e.obj, h.e.n));
+        return false;
+    }
     let Some(h) = active.get_mut(name) else { return false };
     let reqs: Vec<String> = w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:").map(|s| s.to_string())).collect();
     let busy_exec = exec.busy() && !exec.traveling() || exec.traveling() && !at_bank(w, crate::chatmarket::bank_booth(h.e.bank));
