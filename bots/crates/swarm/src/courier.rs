@@ -1452,7 +1452,12 @@ pub mod food {
         let state = |s: &str| sh.lock().unwrap().live.entry(m.name.clone()).or_default().state = s.into();
         let Some(g) = guild() else { return Some(vec![]) };
         // the stock is the bank's: look first (at the guild booth when drafted there)
-        if !w.bank_seen && at_guild(w, g) { return Some(vec![Action::BankOps { booth: crate::pantry::booth(g), ops: vec![], timeout: 30 }]); }
+        // (west of the mountain with an unseen bank: the guild booth, not the fare first: Ada Chandl, drafted 0 coins, went
+        // to pickpocket at Yanille with the pantry beside her)
+        if !w.bank_seen && west {
+            if !at_guild(w, g) { let st = crate::pantry::stand(g); return Some(vec![Action::Travel(Goal::near(0, st.0, st.1, 2))]); }
+            return Some(vec![Action::BankOps { booth: crate::pantry::booth(g), ops: vec![], timeout: 30 }]);
+        }
         if refill_now(i, &m.name, w, sh) {
             // the boat fares for the round trip west and back, from the Treasurer (the guild Cooks' way); pickpocket only if it can't
             if !west && coins < FARES {
