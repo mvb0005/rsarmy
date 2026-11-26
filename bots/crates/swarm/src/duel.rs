@@ -396,14 +396,17 @@ impl Flick {
     /// roll in the tick that attack is read). Only from a settled state (nothing in flight, no pause); takes this frame's turn
     pub fn pre_attack(&mut self, i: &FlickIn) -> FlickCmd {
         let want = if i.able && i.frame >= self.boost_off_until { i.want } else { i.want & PROTECT };
-        // flick_frame has already stepped this frame (it runs before the think): only a frame where it sent nothing
-        if !i.able || self.pending.is_some() || !i.can_toggle || i.frame < self.paused_until || i.on == want || self.sent_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
-        let (off, on) = (i.on & !want, want & !i.on);
+        // flick_frame has already stepped this frame (it runs before the think): only a frame where it sent nothing. A batch
+        // sent last frame (the last fight's Off) is still in flight: build on the state it leaves, since the server reads
+        // ours after it (one TCP stream). Anything older is a drop for step's slow retry to sort out.
+        let base = match self.pending { None => i.on, Some((f, after)) if i.frame <= f + 1 => after, Some(_) => return FlickCmd::None };
+        if !i.able || !i.can_toggle || i.frame < self.paused_until || base == want || self.sent_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
+        let (off, on) = (base & !want, want & !base);
         if (off.count_ones() + on.count_ones()) as usize + 1 > MAX_USER_EVENTS { return FlickCmd::None; }
         let cmd = FlickCmd::Set { off, on };
         self.last_frame = Some(i.frame); self.sent_frame = Some(i.frame);
-        if i.on == 0 && on != 0 { self.armed = Some(i.frame); }
-        self.toggles += 1; self.pending = Some((i.frame, cmd.after(i.on)));
+        if base == 0 && on != 0 { self.armed = Some(i.frame); }
+        self.toggles += 1; self.pending = Some((i.frame, cmd.after(base)));
         cmd
     }
     pub fn step(&mut self, i: &FlickIn) -> FlickCmd {
@@ -800,11 +803,22 @@ mod flick_tests {
         assert_eq!(fl.step(&i), FlickCmd::None, "flick_frame ran first this frame: no fight yet");
         assert_eq!(fl.pre_attack(&fin(5, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "the farm's first attack, same frame");
         assert_eq!(fl.step(&fin(5, 0, MELEE3)), FlickCmd::None, "it took this frame's turn");
-        assert_eq!(fl.pre_attack(&fin(6, 0, MELEE3)), FlickCmd::None, "in flight: nothing more");
+        assert_eq!(fl.pre_attack(&fin(6, 0, MELEE3)), FlickCmd::None, "in flight, and already what we want: nothing more");
         assert_eq!(fl.step(&fin(6, MELEE3, MELEE3)), FlickCmd::None, "landed; armed at 5");
         assert_eq!(fl.step(&fin(8, MELEE3, MELEE3)), FlickCmd::Prep { off: bit(10) | bit(11) }, "re-armed on schedule");
         let mut i = fin(9, 0, MELEE3); i.able = false;
         assert_eq!(Flick::default().pre_attack(&i), FlickCmd::None, "control off or no points");
+        // the last fight's Off went out last frame, the next target's attack goes out now: On on top of the Off in flight
+        let mut fl = Flick::default();
+        assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        let mut i = fin(1, MELEE3, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::Set { off: MELEE3, on: 0 });
+        assert_eq!(fl.step(&i), FlickCmd::None);
+        let mut i = fin(2, MELEE3, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::None, "the Off is in flight");
+        assert_eq!(fl.pre_attack(&fin(2, MELEE3, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "built on the Off's result, not the stale varps");
+        assert_eq!(fl.step(&fin(3, 0, MELEE3)), FlickCmd::None, "waits for the On");
+        assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::None, "landed: no extra flips");
         // the farm's OPNPC2 follows the buttons: [buttons…, attack] like every other batch
         assert!(FlickCmd::Set { off: 0, on: MELEE3 }.buttons().len() + 1 <= MAX_USER_EVENTS);
     }
