@@ -168,6 +168,16 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - Live: `state` → `farm.shifts` (pilots, windows_open, on[]: mins, gained, lv0/lv, pen, kit). Log: `SHIFT start` /
   `SHIFT end: +X combat xp in M min (X/h)`. A hot reload restarts the shift record (gained counts from the reload).
 
+## Talisman farm (farm.rs pen `hobgoblins`, 2026-11-25; doc 11 (e) 5)
+- Nature talismans only (no npc drops law in rev 274). The Wilderness hobgoblin mine, zone 3064-3116, 3734-3782, camp
+  3088,3758; cap 6, gate hp 40 / att-str 25, first in `PENS` (the giants take the next 8). Food 6 like the giants; food bank
+  and retreat at Edgeville (`food_bank`).
+- Any pen takes talismans from its own kill tiles; law/nature are banked at once (`bankable_loot`), the rest with the next
+  loot trip (they are not in `keeps_loot`).
+- Check: `state` → `farm.kills_60m.hobgoblins`, `farm.talismans` (dropped, picked, banked, lost by kind). Logs:
+  `TALISMAN <kind> dropped by npc N at X,Z`, `TALISMAN picked up|banked|lost`. Count the Steels in the zone, not the deal.
+- After any swarm reload the Steels are stat-less for a while and walk to the open pens first; they're back ~10 min later.
+
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
 couriers) is in `reference.md` next to this file. Read the section for the job you're touching before changing it.
