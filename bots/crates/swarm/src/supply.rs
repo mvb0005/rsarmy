@@ -110,7 +110,7 @@ const CLAIM_MAX: Duration = Duration::from_secs(25 * 60);
 /// most pieces one Smith claims at a time (it carries them to the orderers)
 const CLAIM_CAP: u32 = 6;
 #[derive(Clone, Debug)]
-struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32), serving: Option<Instant> }
+struct Delivery { to: String, obj: u16, since: Instant, goal: (i32, i32), serving: Option<Instant>, at_meet: bool }
 /// a delivery that hasn't traded within this is given up, and that orderer skipped for SKIP_FOR
 const DELIVER_MAX: Duration = Duration::from_secs(8 * 60);
 /// standing beside the orderer this long without the trade landing: give up (Flint stood 25 min beside Ula, 2026-11-18)
@@ -972,6 +972,15 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
 /// on every loot trip.
 fn deliver_goal(x: i32, z: i32) -> (i32, i32) { if z >= 3740 && (3060..=3115).contains(&x) { crate::courier::loot::PENS[1].3 } else { (x, z) } }
 
+/// The meet spot a courier is waiting at for orderer `name` (a Steel deep in the Wilderness pen, deliver_goal): the courier stands
+/// within SERVE of it (Delivery.at_meet), so the Steel walks there (farm.rs fighter_plan). Fen Steel
+/// never left the pen and the courier gave up after 480 s, 2026-11-25.
+pub fn courier_waiting(name: &str, w: &World) -> Option<(i32, i32)> {
+    let (x, z, _) = w.pos()?;
+    let goal = BOOK.lock().unwrap().delivers.values().find(|d| d.to == name && d.at_meet).map(|d| d.goal)?;
+    ((goal.0 - x).abs().max((goal.1 - z).abs()) > 3).then_some(goal)
+}
+
 /// The next delivery step of a deliverer (the Buyer, a Smith): Some(walk to the orderer) / Some(empty: there, serving);
 /// None = nothing to deliver (no orderer it holds a ware for is deliverable now: it keeps the ware and moves on).
 pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
@@ -1014,7 +1023,7 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
         let (_, to, obj) = cands.into_iter().next()?;
         let p = live.get(&to)?;
         b.log.push(format!("{name}: SUPPLY delivering {} to {to} at {},{} ({} tiles)", name_of(obj), p.0, p.1, (p.0 - me.0).abs().max((p.1 - me.1).abs())));
-        b.delivers.insert(name.to_string(), Delivery { to, obj, since: now, goal: (p.0, p.1), serving: None });
+        b.delivers.insert(name.to_string(), Delivery { to, obj, since: now, goal: (p.0, p.1), serving: None, at_meet: false });
     }
     let d = b.delivers.get_mut(name)?;
     let (tx, tz, tl) = *live.get(&d.to)?;
@@ -1029,6 +1038,7 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
     if tl == me.2 && (tx - me.0).abs().max((tz - me.1).abs()) <= SERVE { return Some(vec![]); }
     let (gx, gz) = deliver_goal(tx, tz);
     d.goal = (gx, gz);
+    d.at_meet = (gx, gz) != (tx, tz) && tl == me.2 && (gx - me.0).abs().max((gz - me.1).abs()) <= SERVE;
     Some(vec![Action::Travel(Goal::near(0, gx, gz, 2))])
 }
 
@@ -1497,7 +1507,7 @@ mod tests {
         w.me.pos = Some((3000, 3000, 0));
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((body, 1));
         // another deliverer already walking to A: A is left to it (one deliverer per Steel at a time)
-        BOOK.lock().unwrap().delivers.insert("S2".into(), Delivery { to: "A".into(), obj: body, since: Instant::now(), goal: (0, 0), serving: None });
+        BOOK.lock().unwrap().delivers.insert("S2".into(), Delivery { to: "A".into(), obj: body, since: Instant::now(), goal: (0, 0), serving: None, at_meet: false });
         assert!(deliver_plan("S1", &w, &sh).is_none(), "A is taken, C is upstairs");
         BOOK.lock().unwrap().delivers.remove("S2");
         let v = deliver_plan("S1", &w, &sh).expect("a walk");

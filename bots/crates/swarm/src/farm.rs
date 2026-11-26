@@ -667,6 +667,8 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     note_talismans(name, w);
     let (fbank, fbooth) = food_bank(pen);
     if retreat(pen, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
+    // a courier waiting at the meet with our ware: walk there (supply::courier_waiting)
+    if let Some(spot) = crate::supply::courier_waiting(name, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
     // a load for the pen's loot runner: to its meet spot (loot_giver_tick asks and trades there), then back to the camp
     if let Some(spot) = loot_due(name, w).and(crate::courier::loot::spot_of(pen.name)) {
         if w.dist(spot.0, spot.1) > 3 || w.pos().is_some_and(|p| p.2 != 0) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
