@@ -10,6 +10,9 @@
 //!   (PLAYER_INFO names, `w.others`) requests the trade every 4 s with nothing open, offers exactly `n`, and accepts.
 //! - **Receiver** (`to`): travels to the bank and waits. It answers the giver's request once (one op per side: a second op
 //!   after the window opened closes it), accepts when the giver's offer shows the load and ours is empty.
+//! - `"noted": true` moves a bank stack as notes (food, BACKLOG 12: the food desk's lobsters to crafter 2's line). Banks
+//!   hold items unnoted (a deposited note is un-noted), so the giver counts the stack as bank + pack (both forms), withdraws
+//!   it as notes and offers `n` notes; the receiver counts the notes landing (`Entry::give`).
 //! - Done when the giver's pack + bank fell by `n` (giver) or our pack rose by `n` (receiver). A finished entry is kept in
 //!   `.tui/handover.json` (the volume survives deploys), so a re-read control file never runs it twice. A side with
 //!   nothing to give (pack + bank < n) ends at once. MAX_TIME without a trade: abandoned, retried after RETRY.
@@ -25,9 +28,11 @@ use crate::net::Out;
 use crate::world::{Region, World};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Entry { pub from: String, pub to: String, pub obj: u16, pub n: u32, pub bank: usize }
+pub struct Entry { pub from: String, pub to: String, pub obj: u16, pub n: u32, pub bank: usize, pub noted: bool }
 impl Entry {
-    pub fn key(&self) -> String { format!("{}>{}:{}:{}", self.from, self.to, self.obj, self.n) }
+    pub fn key(&self) -> String { format!("{}>{}:{}:{}{}", self.from, self.to, self.obj, self.n, if self.noted { ":noted" } else { "" }) }
+    /// the obj that changes hands: the note (obj + 1, the cert of every food in survive::FOOD) of a noted entry
+    pub fn give(&self) -> u16 { if self.noted { self.obj + 1 } else { self.obj } }
 }
 
 /// a hand-over abandoned after this long without its trade
@@ -50,6 +55,7 @@ pub fn parse(v: &serde_json::Value) -> Vec<Entry> {
         from: e["from"].as_str()?.to_string(), to: e["to"].as_str()?.to_string(),
         obj: e["obj"].as_u64()? as u16, n: e["n"].as_u64().unwrap_or(1) as u32,
         bank: crate::chatmarket::bank_index(e["bank"].as_str().unwrap_or("edgeville"))?,
+        noted: e["noted"].as_bool().unwrap_or(false),
     })).collect()).unwrap_or_default()
 }
 pub fn set_control(v: &serde_json::Value) { *ENTRIES.lock().unwrap() = parse(v); }
@@ -125,6 +131,8 @@ fn pid_of(w: &World, who: &str) -> Option<u16> {
     w.others.names.iter().find(|(p, v)| **v == n && (w.others.order.is_empty() || w.others.order.contains(p))).map(|(p, _)| *p)
 }
 fn total(w: &World, obj: u16) -> Option<u32> { w.bank_seen.then(|| w.bank.count(obj) + w.inv.count(obj)) }
+/// a giver's whole stock of an entry: bank + pack, and for a noted entry the notes in the pack too (the bank holds them unnoted)
+fn stock(w: &World, e: &Entry) -> Option<u32> { total(w, e.obj).map(|t| t + if e.noted { w.inv.count(e.give()) } else { 0 }) }
 
 /// the item kind filling the most pack slots, other than `keep`
 fn bulkiest(w: &World, keep: u16) -> Option<u16> {
@@ -135,7 +143,7 @@ fn bulkiest(w: &World, keep: u16) -> Option<u16> {
 
 /// One step of either side, pure: `reqs` are the trade requests heard this think (names).
 pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: bool) -> Do {
-    let (obj, n) = (h.e.obj, h.e.n);
+    let (obj, n) = (h.e.give(), h.e.n);
     let b = crate::chatmarket::bank_booth(h.e.bank);
     let trading = crate::army::in_trade(w);
     if trading { h.seen = Some(now); }
@@ -144,7 +152,7 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
     // finished?
     if !trading && h.seen.is_none_or(|t| now.duration_since(t) > Duration::from_millis(1200)) {
         if h.giver {
-            if let Some(base) = h.base { let t = total(w, obj).unwrap_or(w.inv.count(obj)); if t + n <= base {
+            if let Some(base) = h.base { let t = stock(w, &h.e).unwrap_or(w.inv.count(obj)); if t + n <= base {
                 // only a trade with the receiver counts (Gus Steel's second talisman ended with Fen Steel and read as given, 2026-11-26)
                 return match h.last_partner.as_deref() {
                     Some(p) if norm_name(p) == norm_name(partner) => Do::Done(format!("gave {n} to {partner} (pack + bank {base} → {t})")),
@@ -188,18 +196,27 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
         // the load went into a trade: the done check above closes it once the inventory settles
         if h.base.is_some() && w.inv.count(obj) < n {
             // still ours (pack + bank unchanged): something else banked it, withdraw again
-            if w.bank_seen && total(w, obj) == h.base { h.base = None; } else { h.why = "the load is in a trade"; return Do::Wait; }
+            if w.bank_seen && stock(w, &h.e) == h.base { h.base = None; } else { h.why = "the load is in a trade"; return Do::Wait; }
         }
         if h.base.is_some() && w.inv.count(obj) < n { return Do::Wait; }
         if w.inv.count(obj) < n {
-            if total(w, obj).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", total(w, obj).unwrap_or(0))); }
+            if stock(w, &h.e).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", stock(w, &h.e).unwrap_or(0))); }
             // a full pack takes nothing: the kind filling the most slots goes in first (Quartz came with 25 essence)
             if w.free_slots() == 0 && !w.has(obj) { if let Some(o) = bulkiest(w, obj) { return Do::Bank(vec![BankOp::DepositAll(o)]); } }
+            // notes: the whole stack comes out as notes (a noted withdraw ends once any note is held, so a short stack of
+            // notes goes back in first, and loose ones too: they'd be offered as the wrong obj)
+            if h.e.noted {
+                let mut ops = vec![];
+                if w.has(obj) { ops.push(BankOp::DepositAll(obj)); }
+                if w.has(h.e.obj) { ops.push(BankOp::DepositAll(h.e.obj)); }
+                ops.push(BankOp::Withdraw { obj: h.e.obj, got: obj, noted: true, min: n });
+                return Do::Bank(ops);
+            }
             // a big stack (coins): the whole stack in one click (WithdrawN takes ten a tick: 100 ticks per 1000); offer-X gives n
             if n >= 100 { return Do::Bank(vec![BankOp::Withdraw { obj, got: obj, noted: false, min: n - w.inv.count(obj) }]); }
             return Do::Bank(vec![BankOp::WithdrawN { obj, n: n - w.inv.count(obj) }]);
         }
-        if h.base.is_none() { h.base = Some(total(w, obj).unwrap_or(w.inv.count(obj))); }
+        if h.base.is_none() { h.base = Some(stock(w, &h.e).unwrap_or(w.inv.count(obj))); }
         let Some(pid) = pid_of(w, partner) else { h.why = "the receiver is not in view"; return Do::Wait };
         if w.chat.is_some() { h.why = "a chat box is open"; }
         if !gap && w.chat.is_none() && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_secs(4)) { h.requested = Some(now); return Do::Request(pid); }
@@ -255,21 +272,21 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         Do::Travel(x, z) => { if !exec.traveling() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))]); } }
         Do::Bank(ops) => { let b = crate::chatmarket::bank_booth(h.e.bank); exec.set(vec![Action::BankOps { booth: b, ops, timeout: 30 }]); }
         Do::Request(pid) => { if exec.traveling() { exec.set(vec![]); } out.op_player_trade(pid); }
-        Do::Offer(slot) => out.trade_offer_all(h.e.obj, slot),
-        Do::OfferOne(slot) => out.inv_button(1, h.e.obj, slot, COM_TRADESIDE_INV),
-        Do::OfferX(slot) => out.inv_button(5, h.e.obj, slot, COM_TRADESIDE_INV),
+        Do::Offer(slot) => out.trade_offer_all(h.e.give(), slot),
+        Do::OfferOne(slot) => out.inv_button(1, h.e.give(), slot, COM_TRADESIDE_INV),
+        Do::OfferX(slot) => out.inv_button(5, h.e.give(), slot, COM_TRADESIDE_INV),
         Do::Count(k) => out.resume_count(k as i32),
         Do::Accept(com) => out.if_button(com),
         Do::Wait => {
             if !h.why.is_empty() && h.why_logged.is_none_or(|t| t.elapsed() > WHY_EVERY) {
                 h.why_logged = Some(Instant::now());
-                waiting = Some(format!("{name}: {tag}: waiting ({}; pack {} {}, at the bank {})", h.why, w.inv.count(h.e.obj), h.e.obj, at_bank(w, crate::chatmarket::bank_booth(h.e.bank))));
+                waiting = Some(format!("{name}: {tag}: waiting ({}; pack {} {}, at the bank {})", h.why, w.inv.count(h.e.give()), h.e.give(), at_bank(w, crate::chatmarket::bank_booth(h.e.bank))));
             }
             h.why = "";
         }
         Do::Done(why) => {
             let key = h.e.key();
-            let (giver, obj, b) = (h.giver, h.e.obj, crate::chatmarket::bank_booth(h.e.bank));
+            let (giver, obj, b) = (h.giver, h.e.give(), crate::chatmarket::bank_booth(h.e.bank));
             active.remove(name); drop(active);
             mark_done(&key);
             // what's left of a stack goes back after our last errand (bank non-essentials)
@@ -301,7 +318,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn entry() -> Entry { Entry { from: "Gus Steel".into(), to: "Quartz".into(), obj: NATURE_TALISMAN, n: 1, bank: 3 } }
+    fn entry() -> Entry { Entry { from: "Gus Steel".into(), to: "Quartz".into(), obj: NATURE_TALISMAN, n: 1, bank: 3, noted: false } }
     fn world(at_bank: bool) -> World {
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
@@ -399,6 +416,51 @@ mod tests {
         assert_eq!(step(&mut h, &w, t + Duration::from_secs(2), &[], false), Do::Count(1000));
         w.trade_mine.slots = vec![Some((COINS, 1000))]; w.inv.slots[0] = Some((COINS, 15_300));
         assert_eq!(step(&mut h, &w, t + Duration::from_secs(3), &[], false), Do::Accept(COM_TRADEMAIN_ACCEPT));
+    }
+
+    /// a noted entry (food): the bank's unnoted stack counts, comes out as notes, and n notes are offered; the receiver
+    /// counts the notes landing
+    #[test]
+    fn a_noted_entry_moves_notes_of_a_bank_stack() {
+        let t = Instant::now();
+        let v = serde_json::json!([{"from": "Ada Chandl", "to": "Quartz", "obj": 379, "n": 100, "bank": "falador west", "noted": true}]);
+        let e = parse(&v).remove(0);
+        assert!(e.noted && e.give() == 380 && e.key() == "Ada Chandl>Quartz:379:100:noted");
+        let mut h = Hand::new(e.clone(), true, t);
+        let b = crate::chatmarket::bank_booth(0);
+        let mut w = World::default(); w.inv.slots = vec![None; 28]; w.me.pos = Some((b.1 - 1, b.2, 0));
+        w.bank_seen = true; w.bank.slots = vec![Some((379, 17_800))];
+        w.inv.slots[0] = Some((379, 1)); w.inv.slots[1] = Some((380, 5)); // the desk's loose buffer and a short note stack
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::DepositAll(380), BankOp::DepositAll(379), BankOp::Withdraw { obj: 379, got: 380, noted: true, min: 100 }]));
+        w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((380, 17_806)); w.bank.slots = vec![];
+        w.others.names.insert(4, "quartz".into());
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Request(4));
+        assert_eq!(h.base, Some(17_806));
+        w.main_if = Some(IF_TRADEMAIN);
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(1), &[], false), Do::OfferX(0));
+        w.count_dialog_seq += 1;
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(2), &[], false), Do::Count(100));
+        w.trade_mine.slots = vec![Some((380, 100))]; w.inv.slots[0] = Some((380, 17_706));
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(3), &[], false), Do::Accept(COM_TRADEMAIN_ACCEPT));
+        w.texts.insert(crate::desk::COM_TRADE_OTHERPLAYER, "Trading With: Quartz".into());
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(3), &[], false), Do::Wait);
+        w.main_if = None; w.trade_mine.slots = vec![];
+        assert!(matches!(step(&mut h, &w, t + Duration::from_secs(6), &[], false), Do::Done(_)));
+        // nothing banked under n: done at once (only once the bank is seen)
+        let mut h = Hand::new(e.clone(), true, t);
+        let mut w2 = World::default(); w2.inv.slots = vec![None; 28]; w2.me.pos = w.me.pos;
+        assert!(matches!(step(&mut h, &w2, t, &[], false), Do::Bank(_)), "bank unseen: open it");
+        w2.bank_seen = true; w2.bank.slots = vec![Some((379, 40))];
+        assert!(matches!(step(&mut h, &w2, t, &[], false), Do::Done(s) if s.contains("nothing to give")));
+        // the receiver: accepts 100 notes, done when they land
+        let mut h = Hand::new(e, false, t);
+        let mut w = World::default(); w.inv.slots = vec![None; 28]; w.me.pos = Some((b.1 - 1, b.2, 0));
+        w.others.names.insert(9, "ada_chandl".into());
+        assert_eq!(step(&mut h, &w, t, &["Ada Chandl".into()], false), Do::Request(9));
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other.slots = vec![Some((380, 100))];
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(2), &[], false), Do::Accept(COM_TRADEMAIN_ACCEPT));
+        w.main_if = None; w.trade_other.slots = vec![]; w.inv.slots[0] = Some((380, 100));
+        assert!(matches!(step(&mut h, &w, t + Duration::from_secs(5), &[], false), Do::Done(_)));
     }
 
     /// another bot's window (a supply desk) is left alone

@@ -584,6 +584,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // tick eating on quest stages that tank monsters (quest::survive)
                 // + a drafted Steel resting between quests ("combat meanwhile"): Gus walked from Seers' back to the
                 // combat site over White Wolf Mountain with no eater and died at 2850,3495 (2026-11-19)
+                // crafter 2's line tick-eats the food the nature line carries (crafter2::eat_tick; EventCtl flees)
+                if matches!(job, Job::Crafter2 | Job::Feeder) && !on_stage { swarm::crafter2::eat_tick(name, &w, &mut ss.out, sh); }
                 if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage && swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec) {
                     duel.g_busy_frame = Some(w.frames); // its p_delay drops the next tick's prayer buttons (flick_frame skips that frame)
                 }
@@ -1056,6 +1058,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
     // crafter 2's share of the surplus essence and its line's cap (crafter2.rs, status `split`)
     swarm::crafter2::set_control(v["crafter2_share"].as_f64().unwrap_or(0.5), v["crafter2_feeders_max"].as_u64().unwrap_or(15) as usize);
+    swarm::crafter2::set_line_control(v["crafter2_line"].as_str());
     let duelists = v["duelists"].as_u64().unwrap_or(0) as usize;
     // the combat family farms (farm.rs; dueling and the guard pack were deleted 2026-11-21); "hide_runners" bank the hides
     // "flick": "off" → no fighter uses a combat prayer (the A/B baseline; duel::flick_frame); absent / anything else = on
