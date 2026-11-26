@@ -87,12 +87,14 @@ pub struct Hand {
     pub acc: Option<Instant>,
     pub conf: Option<Instant>,
     pub offered: Option<Instant>,
+    /// offer-X sent: (the count-dialog counter then, the count to answer)
+    pub x: Option<(u64, u32)>,
     /// why the last think waited (logged every WHY_EVERY)
     pub why: &'static str,
     pub why_logged: Option<Instant>,
 }
 const WHY_EVERY: Duration = Duration::from_secs(60);
-impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, why: "", why_logged: None } } }
+impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, why: "", why_logged: None } } }
 
 /// what one think does
 #[derive(Debug, Clone, PartialEq)]
@@ -100,7 +102,12 @@ pub enum Do {
     Travel(i32, i32),
     Bank(Vec<BankOp>),
     Request(u16),
+    /// offer-all
     Offer(usize),
+    OfferOne(usize),
+    /// offer-X (the count dialog follows)
+    OfferX(usize),
+    Count(u32),
     Accept(u16),
     Wait,
     Done(String),
@@ -143,8 +150,14 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if h.giver && w.trade_mine.count(obj) < n {
+                // offer-X's count dialog is up: answer it with what's still to offer
+                if let Some((seq, k)) = h.x { if w.count_dialog_seq > seq { h.x = None; h.offered = Some(now); return Do::Count(k); } return Do::Wait; }
                 if h.offered.is_some_and(|t| now.duration_since(t) < Duration::from_millis(900)) { return Do::Wait; }
-                return match w.inv.first_slot(obj) { Some(s) => { h.offered = Some(now); Do::Offer(s) } None => Do::Wait };
+                let need = n - w.trade_mine.count(obj);
+                let Some(slot) = w.inv.first_slot(obj) else { return Do::Wait };
+                h.offered = Some(now);
+                // exactly the load: all when that's what we hold, one, or offer-X (a stack bigger than the load)
+                return if need >= w.inv.count(obj) { Do::Offer(slot) } else if need == 1 { Do::OfferOne(slot) } else { h.x = Some((w.count_dialog_seq, need)); Do::OfferX(slot) };
             }
             let ready = if h.giver { w.trade_mine.count(obj) >= n } else { w.trade_other.count(obj) >= n && w.trade_mine.used() == 0 };
             if ready && h.acc.is_none_or(|t| now.duration_since(t) > Duration::from_secs(3)) { h.acc = Some(now); h.conf = None; return Do::Accept(COM_TRADEMAIN_ACCEPT); }
@@ -171,10 +184,10 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
             if total(w, obj).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", total(w, obj).unwrap_or(0))); }
             // a full pack takes nothing: the kind filling the most slots goes in first (Quartz came with 25 essence)
             if w.free_slots() == 0 && !w.has(obj) { if let Some(o) = bulkiest(w, obj) { return Do::Bank(vec![BankOp::DepositAll(o)]); } }
+            // a big stack (coins): the whole stack in one click (WithdrawN takes ten a tick: 100 ticks per 1000); offer-X gives n
+            if n >= 100 { return Do::Bank(vec![BankOp::Withdraw { obj, got: obj, noted: false, min: n - w.inv.count(obj) }]); }
             return Do::Bank(vec![BankOp::WithdrawN { obj, n: n - w.inv.count(obj) }]);
         }
-        // exactly n in the pack: offer-all then gives the load (a stack over it goes back first)
-        if n > 1 && w.inv.count(obj) > n && h.base.is_none() { return Do::Bank(vec![BankOp::DepositAll(obj), BankOp::WithdrawN { obj, n }]); }
         if h.base.is_none() { h.base = Some(total(w, obj).unwrap_or(w.inv.count(obj))); }
         let Some(pid) = pid_of(w, partner) else { h.why = "the receiver is not in view"; return Do::Wait };
         if w.chat.is_some() { h.why = "a chat box is open"; }
@@ -231,10 +244,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         Do::Travel(x, z) => { if !exec.traveling() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))]); } }
         Do::Bank(ops) => { let b = crate::chatmarket::bank_booth(h.e.bank); exec.set(vec![Action::BankOps { booth: b, ops, timeout: 30 }]); }
         Do::Request(pid) => { if exec.traveling() { exec.set(vec![]); } out.op_player_trade(pid); }
-        Do::Offer(slot) => {
-            let (obj, n) = (h.e.obj, h.e.n);
-            if w.inv.count(obj) <= n { out.trade_offer_all(obj, slot); } else if n == 1 { out.inv_button(1, obj, slot, COM_TRADESIDE_INV); } else { out.trade_offer_all(obj, slot); }
-        }
+        Do::Offer(slot) => out.trade_offer_all(h.e.obj, slot),
+        Do::OfferOne(slot) => out.inv_button(1, h.e.obj, slot, COM_TRADESIDE_INV),
+        Do::OfferX(slot) => out.inv_button(5, h.e.obj, slot, COM_TRADESIDE_INV),
+        Do::Count(k) => out.resume_count(k as i32),
         Do::Accept(com) => out.if_button(com),
         Do::Wait => {
             if !h.why.is_empty() && h.why_logged.is_none_or(|t| t.elapsed() > WHY_EVERY) {
@@ -245,8 +258,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         }
         Do::Done(why) => {
             let key = h.e.key();
+            let (giver, obj, b) = (h.giver, h.e.obj, crate::chatmarket::bank_booth(h.e.bank));
             active.remove(name); drop(active);
             mark_done(&key);
+            // what's left of a stack goes back after our last errand (bank non-essentials)
+            if giver && w.has(obj) && at_bank(w, b) && next_for(name).is_none() { exec.set(vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(obj)], timeout: 30 }]); }
             sh.lock().unwrap().event(format!("{name}: {tag}: done, {why}"));
             return false;
         }
@@ -349,12 +365,19 @@ mod tests {
         assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::DepositAll(ESSENCE)]), "a full pack: room first");
         w.inv.slots = vec![None; 28];
         w.inv.slots[0] = Some((COINS, 300));
-        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::WithdrawN { obj: COINS, n: 700 }]));
-        w.inv.slots[0] = Some((COINS, 1300));
-        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::DepositAll(COINS), BankOp::WithdrawN { obj: COINS, n: 1000 }]));
-        w.inv.slots[0] = Some((COINS, 1000)); w.others.names.insert(4, "quartz".into());
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::Withdraw { obj: COINS, got: COINS, noted: false, min: 700 }]));
+        w.inv.slots[0] = Some((COINS, 16_300)); w.bank.slots = vec![];
+        w.others.names.insert(4, "quartz".into());
         assert_eq!(step(&mut h, &w, t, &[], false), Do::Request(4));
-        assert_eq!(h.base, Some(17_000));
+        assert_eq!(h.base, Some(16_300));
+        // the whole stack in the pack: offer-X 1000, answered on the count dialog
+        w.main_if = Some(IF_TRADEMAIN);
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(1), &[], false), Do::OfferX(0));
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(2), &[], false), Do::Wait, "the dialog isn't up yet");
+        w.count_dialog_seq += 1;
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(2), &[], false), Do::Count(1000));
+        w.trade_mine.slots = vec![Some((COINS, 1000))]; w.inv.slots[0] = Some((COINS, 15_300));
+        assert_eq!(step(&mut h, &w, t + Duration::from_secs(3), &[], false), Do::Accept(COM_TRADEMAIN_ACCEPT));
     }
 
     /// another bot's window (a supply desk) is left alone
