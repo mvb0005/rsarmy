@@ -36,6 +36,9 @@ pub struct Others {
     /// giver counts the craft's p_delay in its own frames (no wall clock shared across sessions)
     #[serde(skip)]
     pub anims: Vec<(u16, u16)>,
+    /// our own anim in the last packet decoded (the local player's block): a melee swing plays it in the swing's tick
+    #[serde(skip)]
+    pub my_anim: Option<u16>,
 }
 
 impl Others {
@@ -46,6 +49,7 @@ impl Others {
         let mut flagged: Vec<u16> = Vec::new(); // pids with a block, in the order the blocks follow; 0 = us (our pid is not needed)
         let mut removed: Vec<u16> = Vec::new();
         self.anims.clear();
+        self.my_anim = None;
 
         // local player
         if r.g_bits(1) == 1 {
@@ -112,7 +116,13 @@ impl Others {
                 p += 1 + n;
             }
             let mut skip = 0;
-            if masks & ANIM != 0 { if need(p, 3) && pid != 0 { self.anims.push((pid, u16::from_be_bytes([body[p], body[p + 1]]))); } skip += 3; }
+            if masks & ANIM != 0 {
+                if need(p, 3) {
+                    let a = u16::from_be_bytes([body[p], body[p + 1]]);
+                    if pid != 0 { self.anims.push((pid, a)); } else { self.my_anim = Some(a); }
+                }
+                skip += 3;
+            }
             if masks & FACE_ENTITY != 0 { skip += 2; }
             if !need(p, skip) { break; }
             p += skip;

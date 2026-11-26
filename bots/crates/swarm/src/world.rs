@@ -107,6 +107,13 @@ pub struct World {
     /// the last anim each player in view played: pid → (seq id, our frame). Frame-exact timing off another bot's action
     #[serde(skip)]
     pub player_anim: std::collections::HashMap<u16, (u16, u64)>,
+    /// our own anims, newest last (at most 16): (our frame, seq id). A melee swing plays its attack anim in the swing's tick
+    #[serde(skip)]
+    pub my_anims: std::collections::VecDeque<(u64, u16)>,
+    /// npc hitsplats, newest last (at most 32): (our frame, nid, damage). Our swing in tick T splats on the npc at T+1
+    /// (npc_queue from processPlayers runs in the next processNpcs); duel::flick_frame times swings and damage from them
+    #[serde(skip)]
+    pub npc_hits: std::collections::VecDeque<(u64, u16, u8)>,
     /// public chat heard, newest last, at most HEARD_CAP: (speaker as base37 text "hal_forger" or "pid17", text, frame)
     #[serde(skip)]
     pub heard: std::collections::VecDeque<(String, String, u64)>,
@@ -193,6 +200,7 @@ impl World {
                     self.hear(who, c.text.trim().to_string());
                 }
                 for &(pid, a) in &self.others.anims { self.player_anim.insert(pid, (a, self.frames)); }
+                if let Some(a) = self.others.my_anim { self.my_anims.push_back((self.frames, a)); if self.my_anims.len() > 16 { self.my_anims.pop_front(); } }
             }
             prot::server::MESSAGE_PRIVATE => {
                 if let Some(m) = rs_proto::chat::parse_private_in(body) {
@@ -202,6 +210,8 @@ impl World {
             }
             prot::server::NPC_INFO => {
                 self.npcs.on_npc_info(body, self.me.pos.map(|(x, z, _)| (x, z)));
+                for &(nid, d) in &self.npcs.hits { self.npc_hits.push_back((self.frames, nid, d)); }
+                while self.npc_hits.len() > 32 { self.npc_hits.pop_front(); }
                 let said: Vec<(u16, u16, String)> = self.npcs.says.iter().filter_map(|(nid, t)| self.npcs.list.iter().find(|n| n.nid == *nid).map(|n| (*nid, n.ntype, t.clone()))).collect();
                 self.npc_said.extend(said);
                 if self.npc_said.len() > 64 { let k = self.npc_said.len() - 64; self.npc_said.drain(..k); }

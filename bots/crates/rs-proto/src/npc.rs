@@ -14,7 +14,9 @@ pub struct Npc { pub nid: u16, pub ntype: u16, pub x: i32, pub z: i32, pub anim:
 fn no_face() -> u16 { 0xffff }
 
 #[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Npcs { pub list: Vec<Npc>, /** overhead text said this frame: (nid, text) */ pub says: Vec<(u16, String)> }
+pub struct Npcs { pub list: Vec<Npc>, /** overhead text said this frame: (nid, text) */ pub says: Vec<(u16, String)>,
+    /** hitsplats in the last NPC_INFO: (nid, damage), masks 0x1 and 0x10 (damage g1, type g1, hp g1, max hp g1) */
+    #[serde(skip)] pub hits: Vec<(u16, u8)> }
 
 fn signed5(v: u32) -> i32 { if v > 15 { v as i32 - 32 } else { v as i32 } }
 
@@ -52,11 +54,12 @@ impl Npcs {
             kept.push(Npc { nid, ntype, x: mx + dx, z: mz + dz, anim: prev.map_or(0xffff, |o| o.anim), anim_n: prev.map_or(0, |o| o.anim_n), face: prev.map_or(0xffff, |o| o.face) });
         }
         self.says.clear();
+        self.hits.clear();
         let mut p = r.bit_pos.div_ceil(8);
         let g1 = |p: &mut usize| -> Option<u32> { let v = *body.get(*p)? as u32; *p += 1; Some(v) };
         for i in upd {
             let Some(mask) = g1(&mut p) else { break };
-            if mask & 0x1 != 0 { p += 4; }
+            if mask & 0x1 != 0 { if let Some(&d) = body.get(p) { self.hits.push((kept[i].nid, d)); } p += 4; }
             if mask & 0x2 != 0 {
                 let (Some(a), Some(b)) = (g1(&mut p), g1(&mut p)) else { break };
                 p += 1; // delay
@@ -69,7 +72,7 @@ impl Npcs {
                 self.says.push((kept[i].nid, String::from_utf8_lossy(&body[start.min(body.len())..p.min(body.len())]).into_owned()));
                 p += 1;
             }
-            if mask & 0x10 != 0 { p += 4; }
+            if mask & 0x10 != 0 { if let Some(&d) = body.get(p) { self.hits.push((kept[i].nid, d)); } p += 4; }
             if mask & 0x20 != 0 { let (Some(a), Some(b)) = (g1(&mut p), g1(&mut p)) else { break }; kept[i].ntype = ((a << 8) | b) as u16; }
             if mask & 0x40 != 0 { p += 6; }
             if mask & 0x80 != 0 { p += 4; }

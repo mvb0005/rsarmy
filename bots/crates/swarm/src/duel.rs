@@ -94,7 +94,7 @@ pub struct DuelCtl {
     pub g_bones_owed: u32, pub g_bones_held: u32, pub g_bone_take: Option<Instant>, pub g_bury: Option<Instant>, pub g_buried: u32,
     /// kills confirmed by farm.rs (its kill check), for the FLICK line's kills per hour
     pub g_kill_n: u64,
-    /// Protect from Melee (flick_frame, docs/PRAYER.md)
+    /// combat prayers at zero drain (flick_frame, docs/PRAYER.md)
     pub flick: Flick, pub flick_io: FlickIo,
 }
 
@@ -202,25 +202,76 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     crate::farm::tick(name, w, out, c, hp_now, hp)
 }
 
-// ---- Protect from Melee (docs/PRAYER.md: every number below is from the rev-274 source) ----
+// ---- Combat prayers at zero drain: Protect from Melee + attack / strength / defence (docs/PRAYER.md; every number is from
+// the rev-274 source) ----
 
-/// prayer:prayer_protectfrommelee (content pack/interface.pack 5623). Its script toggles %prayer14 and runs
-/// p_clearpendingaction, which drops our attack (target = null): every toggle batch re-sends OPNPC2 after the buttons
-pub const PROTECT_MELEE_BTN: u16 = 5623;
-/// %prayer14 (pack/varp.pack 97, transmit=yes): written in the tick the button ran, before that tick's PLAYER_INFO
-pub const VARP_PROTECT_MELEE: u16 = 97;
+/// prayer index i (0..15, skill_prayer/configs/prayers.constant order) ↔ varp %prayer<i> = 83 + i (pack/varp.pack) ↔ button
+/// prayer:prayer_<name> = 5609 + i (pack/interface.pack). Every button's script runs if_close, then (when p_finduid passes:
+/// not busy) p_clearpendingaction, which drops our attack (target = null): every batch re-sends OPNPC2 after its buttons
+pub const PRAYER_VARP0: u16 = 83;
+pub const PRAYER_BTN0: u16 = 5609;
+pub const N_PRAYERS: u8 = 15;
+pub const P_PROTECT_MELEE: u8 = 14;
+pub const PROTECT_MELEE_BTN: u16 = PRAYER_BTN0 + P_PROTECT_MELEE as u16;
+pub const VARP_PROTECT_MELEE: u16 = PRAYER_VARP0 + P_PROTECT_MELEE as u16;
 pub const PROTECT_MELEE_LEVEL: u8 = 43;
+/// (index, level, short name), best first (prayers.dbrow; a tier deactivates the other tiers of its kind). Attack and strength
+/// multiply the roll and max hit (player_combat_stat.rs2: 105 / 110 / 115 %), recomputed by ~player_combat_stat on every
+/// activate and deactivate, i.e. in processClientsIn, before our roll (processPlayers) and the npc's (processNpcs)
+pub const ATTACK_PRAYERS: [(u8, u8, &str); 3] = [(11, 34, "incredible"), (5, 16, "improved"), (2, 7, "clarity")];
+pub const STRENGTH_PRAYERS: [(u8, u8, &str); 3] = [(10, 31, "ultimate"), (4, 13, "superhuman"), (1, 4, "burst")];
+pub const DEFENCE_PRAYERS: [(u8, u8, &str); 3] = [(9, 28, "steelskin"), (3, 10, "rockskin"), (0, 1, "thickskin")];
+pub const fn bit(i: u8) -> u16 { 1 << i }
+const PROTECT: u16 = bit(P_PROTECT_MELEE);
+fn best(level: u8, table: &[(u8, u8, &str)]) -> u16 { table.iter().find(|p| level >= p.1).map_or(0, |p| bit(p.0)) }
+fn defence_bits() -> u16 { DEFENCE_PRAYERS.iter().fold(0, |m, p| m | bit(p.0)) }
+
+/// The prayers a fighter keeps up at base Prayer `level`: Protect from Melee (43+, against a melee npc: `protect`) and, with
+/// `boost`, the best attack and strength prayers. Without Protect, the best defence prayer too (with it every melee hit is
+/// already 0). At most 3, so a re-arm fits the server's 5 USER_EVENTs per tick (FlickCmd).
+pub fn prayer_choice(level: u8, protect: bool, boost: bool) -> u16 {
+    let prot = protect && level >= PROTECT_MELEE_LEVEL;
+    let mut m = if prot { PROTECT } else { 0 };
+    if boost {
+        m |= best(level, &ATTACK_PRAYERS) | best(level, &STRENGTH_PRAYERS);
+        if !prot { m |= best(level, &DEFENCE_PRAYERS); }
+    }
+    m
+}
+/// the prayer that stays up through a two-tick re-arm (FlickCmd::Prep): Protect, else the defence prayer. Both guard the npc's
+/// roll; the attack and strength prayers only matter on our swing tick, which the Prep tick avoids
+pub fn anchor(mask: u16) -> u16 {
+    let d = mask & defence_bits();
+    if mask & PROTECT != 0 { PROTECT } else { d & d.wrapping_neg() }
+}
+/// "protect+ultimate+incredible", "-" for none
+pub fn prayer_names(mask: u16) -> String {
+    let all = ATTACK_PRAYERS.iter().chain(STRENGTH_PRAYERS.iter()).chain(DEFENCE_PRAYERS.iter());
+    let mut v: Vec<&str> = if mask & PROTECT != 0 { vec!["protect"] } else { vec![] };
+    v.extend(all.filter(|p| mask & bit(p.0) != 0).map(|p| p.2));
+    if v.is_empty() { "-".into() } else { v.join("+") }
+}
+/// %prayer0..14 as a bit mask
+pub fn prayer_mask(w: &World) -> u16 {
+    (0..N_PRAYERS).filter(|i| w.varps.get(&(PRAYER_VARP0 + *i as u16)).copied().unwrap_or(0) == 1).fold(0, |m, i| m | bit(i))
+}
+
 /// The drain is a 5-tick timer (prayer.rs2 [timer,prayer_drain]), started when the first prayer goes on and cleared when the
-/// last one goes off. Off + on in one batch clears and re-sets it with no tick unprotected (both buttons run in
-/// processClientsIn, before the npcs). Re-armed every 4 frames, it never fires: 0 points with the prayer always up.
-/// Sent on frame f, read at tick f+1, the timer is due at f+6 (processPlayers); the re-arm sent on f+4 is read at f+5, and a
-/// tick late (f+6, processClientsIn) is still in time.
+/// last one goes off. All off + all on in one tick clears and re-sets it, with every prayer on again before the npcs and
+/// players act. Re-armed every 4 frames it never fires: 0 points with the prayers always up. Sent on frame f, read at tick
+/// f+1, the timer is due at f+6 (processPlayers); the re-arm sent on f+4 is read at f+5, and a tick late (f+6, in
+/// processClientsIn) is still in time. 4 is one re-arm per 5-tick drain period with that one tick of slack.
 pub const REFLICK_EVERY: u64 = 4;
-/// the drain timer's interval: a prayer up longer than this past its last arm may have paid a point (mode "hold")
+/// the drain timer's interval: prayers up longer than this past their last arm may have paid a point (mode "hold")
 const DRAIN_TICKS: u64 = 5;
+/// the server's per-tick cap on USER_EVENT packets (ClientGameProtCategory.ts; IF_BUTTON, OPNPC, OPHELD…). The rest wait a tick
+pub const MAX_USER_EVENTS: usize = 5;
 /// toggles the server dropped in a row (busy: the script's p_finduid needs canAccess) before pausing them, and the pause
 const MAX_DROPS: u32 = 3;
 const DROP_PAUSE: u64 = 5;
+/// after a point drains with attack/strength/defence up (a dropped re-arm: 3 prayers held cost 3 points / 5 ticks), keep
+/// only Protect for this many frames. Points don't come back (no altar stop yet), so the boosts fall back to off, not "hold"
+const BOOST_COOLDOWN: u64 = 100;
 /// prayer potions, smallest dose first (obj.pack 143/141/139/2434 = 1..4 dose prayer restore)
 pub const PRAYER_POTIONS: [u16; 4] = [143, 141, 139, 2434];
 /// drink one below this many points, if carried (a re-arm costs 0 but needs 1 point: prayer_checks)
@@ -233,38 +284,95 @@ pub struct MeleeNpc { pub ntype: u16, pub attack_seq: u16, pub rate: u64 }
 pub const MELEE_NPCS: [MeleeNpc; 2] = [MeleeNpc { ntype: 117, attack_seq: 128, rate: 6 }, MeleeNpc { ntype: 122, attack_seq: 164, rate: 4 }];
 pub fn melee_npc(ntype: u16) -> Option<&'static MeleeNpc> { MELEE_NPCS.iter().find(|m| m.ntype == ntype) }
 
-/// `"flick": "off"` in the control file turns it off for every fighter (the A/B baseline); anything else = on
+/// `"flick": "off"` in the control file turns every combat prayer off for every fighter (the A/B baseline); anything else = on
 pub static FLICK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// `"flick_offense": "off"`: Protect only, no attack / strength / defence prayers (the boosts' A/B); anything else = on
+pub static FLICK_OFFENSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// One batch of prayer buttons (bit masks over the 15 prayers). Each button flips its prayer, so a command only names prayers
+/// in the other state. The batch is the buttons in `buttons()` order, then OPNPC2 last (`batch`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlickCmd { None, On, Off, /** off + on in one batch: re-arms the drain timer */ Rearm }
+pub enum FlickCmd {
+    None,
+    /// `off` off, then `on` on (a fight starting or ending, the set changing)
+    Set { off: u16, on: u16 },
+    /// a one-tick re-arm of 1-2 prayers: all off (the last one clears the drain timer), all on (a fresh timer). 2k buttons
+    Rearm { mask: u16 },
+    /// tick 1 of a 3-prayer re-arm (2 x 3 buttons + OPNPC2 is 7, over the cap of 5): the two that aren't the anchor go off.
+    /// The anchor keeps the timer running and guards the npc's roll; the tick is chosen so that no swing of ours rolls in it
+    Prep { off: u16 },
+    /// tick 2: the anchor off (the timer clears), then the anchor and the others on (a fresh timer). 4 buttons
+    Arm { anchor: u16, on: u16 },
+}
+fn bits(m: u16) -> impl Iterator<Item = u8> { (0..N_PRAYERS).filter(move |i| m & bit(*i) != 0) }
+impl FlickCmd {
+    /// the prayer buttons, in send order
+    pub fn buttons(&self) -> Vec<u16> {
+        let b = |m: u16| bits(m).map(|i| PRAYER_BTN0 + i as u16).collect::<Vec<_>>();
+        match *self {
+            FlickCmd::None => vec![],
+            FlickCmd::Set { off, on } => [b(off), b(on)].concat(),
+            FlickCmd::Rearm { mask } => [b(mask), b(mask)].concat(),
+            FlickCmd::Prep { off } => b(off),
+            FlickCmd::Arm { anchor, on } => [b(anchor), b(anchor), b(on & !anchor)].concat(),
+        }
+    }
+    /// the prayers on once it has run, from `on` before it
+    pub fn after(&self, on: u16) -> u16 {
+        match *self {
+            FlickCmd::None => on,
+            FlickCmd::Set { off, on: o } => (on & !off) | o,
+            FlickCmd::Rearm { mask } => mask,
+            FlickCmd::Prep { off } => on & !off,
+            FlickCmd::Arm { on: o, .. } => o,
+        }
+    }
+}
+/// a packet of a flick batch
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pkt { Button(u16), OpNpc2(u16) }
+/// the batch for `cmd`: its buttons, then OPNPC2 on our target LAST, so the attack the buttons cleared is set again in the
+/// same processClientsIn and our swing (processPlayers, %action_delay) runs on time
+pub fn batch(cmd: FlickCmd, attack: Option<u16>) -> Vec<Pkt> {
+    let mut v: Vec<Pkt> = cmd.buttons().into_iter().map(Pkt::Button).collect();
+    if let (false, Some(n)) = (v.is_empty(), attack) { v.push(Pkt::OpNpc2(n)); }
+    v
+}
 
 /// one frame of what the controller sees
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FlickIn {
     pub frame: u64,
-    /// may pray: control on, base Prayer 43+, 1+ point
+    /// may pray: control on, 1+ point
     pub able: bool,
-    /// fighting a melee npc (our close target, or one attacking us)
+    /// fighting (our close target, or a melee npc attacking us)
     pub fighting: bool,
-    /// no window up that the button's if_close would shut (trade, bank)
+    /// no window up that the buttons' if_close would shut (trade, bank)
     pub can_toggle: bool,
-    /// %prayer14 as of this frame
-    pub on: bool,
+    /// %prayer0..14 as of this frame
+    pub on: u16,
+    /// the prayers to keep up while fighting (prayer_choice)
+    pub want: u16,
+    /// our last swing's tick and the swing interval (from our target's hitsplats): Prep avoids a predicted swing tick
+    pub swing: Option<(u64, u64)>,
+}
+fn swing_at(swing: Option<(u64, u64)>, t: u64) -> bool {
+    swing.is_some_and(|(s, r)| r > 0 && t > s && t <= s + 3 * r && (t - s) % r == 0)
 }
 
-/// The controller: frame in, command out. Primary path: on for the whole fight, re-armed every REFLICK_EVERY frames.
-/// Fallback (consistency first): a toggle that didn't land is retried only after 2 frames, and after MAX_DROPS in a row the
-/// buttons pause; the prayer simply stays on meanwhile ("hold", drains 1 point / 5 ticks).
+/// The controller: frame in, command out. Primary path: the prayers on for the whole fight, re-armed every REFLICK_EVERY
+/// frames (3 prayers: Prep + Arm on two ticks). Fallback (consistency first): a toggle that didn't land is retried only after
+/// 2 frames, after MAX_DROPS in a row the buttons pause, and a point drained with boosts up keeps only Protect for
+/// BOOST_COOLDOWN frames. Protect simply stays on meanwhile ("hold", 1 point / 5 ticks).
 #[derive(Debug, Clone, Default)]
 pub struct Flick {
     last_frame: Option<u64>,
-    /// frame we last sent an On / Rearm (the drain timer starts the tick after)
+    /// frame we last sent a full arm (Set from nothing, Rearm, Arm): the drain timer starts the tick after
     armed: Option<u64>,
-    /// a toggle in flight: (frame sent, the varp it should give)
-    pending: Option<(u64, bool)>,
-    drops_run: u32, paused_until: u64,
-    /// the last frame a point drained (a dropped re-arm is invisible in the varp, which stays 1: the drain shows it)
+    /// a batch in flight: (frame sent, the prayers it should leave on)
+    pending: Option<(u64, u16)>,
+    drops_run: u32, paused_until: u64, boost_off_until: u64,
+    /// the last frame a point drained (a dropped re-arm is invisible in the varps: the drain shows it)
     drained_at: Option<u64>,
     pub toggles: u64, pub drops: u64, pub lag: u64,
 }
@@ -275,9 +383,13 @@ impl Flick {
     pub fn mode(&self, i: &FlickIn) -> &'static str {
         let paying = self.drained_at.is_some_and(|d| i.frame <= d + 10) || i.frame < self.paused_until
             || self.armed.is_none_or(|a| i.frame > a + DRAIN_TICKS);
-        if !i.on { "off" } else if paying { "hold" } else { "flick" }
+        if i.on == 0 { "off" } else if paying { "hold" } else { "flick" }
     }
-    pub fn note_drain(&mut self, frame: u64) { self.drained_at = Some(frame); }
+    /// a point drained while `on` was up: with a boost among them, fall back to Protect only for a while
+    pub fn note_drain(&mut self, frame: u64, on: u16) {
+        self.drained_at = Some(frame);
+        if on & !PROTECT != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
+    }
     pub fn step(&mut self, i: &FlickIn) -> FlickCmd {
         if self.last_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
         if self.last_frame.is_some_and(|l| i.frame > l + 1) { self.lag += 1; }
@@ -287,22 +399,39 @@ impl Flick {
             else if i.frame < f + 2 { return FlickCmd::None; }
             else {
                 self.pending = None; self.drops += 1; self.drops_run += 1;
-                if self.drops_run >= MAX_DROPS { self.drops_run = 0; self.paused_until = i.frame + DROP_PAUSE; }
+                if self.drops_run >= MAX_DROPS { self.drops_run = 0; self.paused_until = i.frame + DROP_PAUSE; self.boost_off_until = i.frame + BOOST_COOLDOWN; }
             }
         }
         if !i.can_toggle || i.frame < self.paused_until { return FlickCmd::None; }
-        let cmd = match (i.able && i.fighting, i.on) {
-            (true, false) => FlickCmd::On,
-            (true, true) if self.armed.is_none_or(|a| i.frame >= a + REFLICK_EVERY) => FlickCmd::Rearm,
-            (false, true) => FlickCmd::Off,
-            _ => FlickCmd::None,
-        };
+        let mut want = if i.able && i.fighting { i.want } else { 0 };
+        if i.frame < self.boost_off_until { want &= PROTECT; }
+        let a = anchor(want);
+        let cmd = if want != 0 && i.on == want {
+            let due = |n: u64| self.armed.is_none_or(|a| i.frame >= a + n);
+            if want.count_ones() <= 2 {
+                if due(REFLICK_EVERY) { FlickCmd::Rearm { mask: want } } else { FlickCmd::None }
+            } else if due(REFLICK_EVERY) || (due(REFLICK_EVERY - 1) && !swing_at(i.swing, i.frame + 1)) {
+                // read at frame+1, which isn't one of our swing ticks: the boosts are off only there
+                FlickCmd::Prep { off: want & !a }
+            } else { FlickCmd::None }
+        } else if want.count_ones() == 3 && a != 0 && i.on == a {
+            FlickCmd::Arm { anchor: a, on: want }
+        } else if i.on != want {
+            let (off, on) = (i.on & !want, want & !i.on);
+            // more than the cap with OPNPC2: the offs first, the ons next frame
+            if (off.count_ones() + on.count_ones()) as usize + 1 > MAX_USER_EVENTS {
+                FlickCmd::Set { off, on: 0 }
+            } else { FlickCmd::Set { off, on } }
+        } else { FlickCmd::None };
         match cmd {
-            FlickCmd::On | FlickCmd::Rearm => { self.armed = Some(i.frame); self.pending = Some((i.frame, true)); }
-            FlickCmd::Off => { self.armed = None; self.pending = Some((i.frame, false)); }
             FlickCmd::None => {}
+            FlickCmd::Rearm { .. } | FlickCmd::Arm { .. } => self.armed = Some(i.frame),
+            FlickCmd::Set { on, .. } => {
+                if cmd.after(i.on) == 0 { self.armed = None; } else if i.on == 0 && on != 0 { self.armed = Some(i.frame); }
+            }
+            FlickCmd::Prep { .. } => {}
         }
-        if cmd != FlickCmd::None { self.toggles += 1; }
+        if cmd != FlickCmd::None { self.toggles += 1; self.pending = Some((i.frame, cmd.after(i.on))); }
         cmd
     }
 }
@@ -310,11 +439,24 @@ impl Flick {
 /// per-fighter measurement for the FLICK line: one window per control setting (an A/B flips it)
 #[derive(Debug, Clone, Default)]
 pub struct FlickIo {
-    window_on: Option<bool>, f0: u64, frame: u64, in_pen: u64,
+    window: Option<(bool, bool)>, f0: u64, frame: u64, in_pen: u64,
     prev_pts: Option<u8>, prev_hp: Option<u8>, prev_food: Option<u32>, prev_kills: u64,
     pub blocked: u64, pub unprotected: u64, pub drained: u64, pub dmg: u64, pub food: u64, pub kills: u64,
     /// npc nid → the anim_n we last saw (an attack is a new anim with the attack seq)
     anim_n: HashMap<u16, u32>,
+    /// our swings, from our target's hitsplats (one per swing, a miss splats 0): count, damage, max, the intervals between two
+    /// swings on one npc (ticks → count), boosts wanted at the swing tick and how many of those had them all on, and slow
+    /// intervals (above the window's shortest) with a flick batch read in between
+    pub swings: u64, pub swing_dmg: u64, pub max_hit: u8, pub intervals: std::collections::BTreeMap<u64, u64>,
+    pub boost_swings: u64, pub boosted: u64, pub slow_after_batch: u64,
+    hit_frame: u64, last_swing: Option<(u64, u16)>, rate: Option<u64>, recent_iv: VecDeque<u64>,
+    /// the last frames' (frame, prayers on, prayers wanted): the swing tick's state (its varps arrive before its PLAYER_INFO)
+    ring: VecDeque<(u64, u16, u16)>,
+    /// ticks at which a batch of ours was read (sent frame + 1)
+    reads: VecDeque<u64>,
+    targets: (Option<u16>, Option<u16>),
+    /// the last non-empty set wanted (the FLICK line's "prayers")
+    want: u16,
     logged: Option<Instant>, probes: u32, potion: Option<Instant>,
 }
 
@@ -332,37 +474,73 @@ fn attacks_on_me(w: &World, target: Option<u16>, seen: &mut HashMap<u16, u32>) -
     n_att
 }
 
-/// Protect from Melee for one fighter, on every read batch (rcarmy's frame branch: outside the think gates, so a fighter
-/// whose farm tick is skipped still turns it off). Returns true when it queued packets (flush them).
+/// our swings since the last call: splats on our target (or the one before: the kill's splat can come after farm.rs moved on)
+/// at frame h are swings at tick h-1. Updates the swing counters and the predictor (last swing, shortest recent interval).
+fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
+    let mut n = 0;
+    let hits: Vec<(u64, u16, u8)> = w.npc_hits.iter().copied().filter(|h| h.0 > io.hit_frame).collect();
+    for (h, nid, d) in hits {
+        io.hit_frame = io.hit_frame.max(h);
+        if Some(nid) != io.targets.0 && Some(nid) != io.targets.1 { continue; }
+        let s = h.saturating_sub(1);
+        if io.last_swing.is_some_and(|(p, _)| p == s) { continue; } // two splats in one tick (hit2): one swing
+        n += 1;
+        io.swings += 1; io.swing_dmg += d as u64; io.max_hit = io.max_hit.max(d);
+        if let Some(&(_, on, want)) = io.ring.iter().find(|r| r.0 == s) {
+            let boosts = want & !PROTECT;
+            if boosts != 0 { io.boost_swings += 1; if on & boosts == boosts { io.boosted += 1; } }
+        }
+        if let Some((p, pn)) = io.last_swing {
+            let iv = s - p;
+            if pn == nid && iv <= 12 {
+                *io.intervals.entry(iv).or_default() += 1;
+                io.recent_iv.push_back(iv); if io.recent_iv.len() > 8 { io.recent_iv.pop_front(); }
+                io.rate = io.recent_iv.iter().copied().min();
+                let fastest = io.intervals.keys().next().copied().unwrap_or(iv);
+                if iv > fastest && io.reads.iter().any(|&r| r > p && r <= s) { io.slow_after_batch += 1; }
+            }
+        }
+        io.last_swing = Some((s, nid));
+    }
+    n
+}
+
+/// Combat prayers for one fighter, on every read batch (rcarmy's frame branch: outside the think gates, so a fighter whose
+/// farm tick is skipped still turns them off). Returns true when it queued packets (flush them).
 pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &mut DuelCtl) -> bool {
     use std::sync::atomic::Ordering;
     let Some(pts) = w.stats.get(&PRAYER).map(|s| s.1) else { return false };
-    let on = w.varps.get(&VARP_PROTECT_MELEE).copied().unwrap_or(0) == 1;
+    let on = prayer_mask(w);
     let ctl_on = FLICK_ON.load(Ordering::Relaxed);
-    let level_ok = w.base_level(PRAYER) >= PROTECT_MELEE_LEVEL;
-    if !level_ok && !on { return false; }
-    let io = &mut c.flick_io;
-    // a new window when the control setting flips (the A/B), counters from zero
-    if io.window_on != Some(ctl_on) {
-        *io = FlickIo { window_on: Some(ctl_on), f0: w.frames, frame: w.frames, probes: io.probes, ..Default::default() };
+    let boost_on = FLICK_OFFENSE.load(Ordering::Relaxed);
+    let level = w.base_level(PRAYER);
+    // a new window when a control setting flips (the A/B), counters from zero
+    if c.flick_io.window != Some((ctl_on, boost_on)) {
+        let probes = c.flick_io.probes;
+        c.flick_io = FlickIo { window: Some((ctl_on, boost_on)), f0: w.frames, frame: w.frames, probes, prev_kills: c.g_kill_n,
+            hit_frame: w.npc_hits.back().map_or(0, |h| h.0), ..Default::default() };
         c.flick = Flick::default();
-        let io = &mut c.flick_io;
-        io.prev_kills = c.g_kill_n;
     }
     let io = &mut c.flick_io;
-    let fight_npc = c.g_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t)).filter(|n| melee_npc(n.ntype).is_some() && w.dist(n.x, n.z) <= 3);
     let pen = crate::farm::in_pen(w);
+    let fight_npc = c.g_target.and_then(|t| w.npcs.list.iter().find(|n| n.nid == t)).filter(|n| pen && w.dist(n.x, n.z) <= 3);
     let me = w.pid.map(|p| p + 32768);
     let attacker = pen && w.npcs.list.iter().any(|n| melee_npc(n.ntype).is_some() && Some(n.face) == me && w.dist(n.x, n.z) <= 2);
-    let fighting = pen && (fight_npc.is_some() || attacker);
+    let melee = attacker || fight_npc.is_some_and(|n| melee_npc(n.ntype).is_some());
+    let want = if ctl_on { prayer_choice(level, melee, boost_on) } else { 0 };
+    // a melee npc on us with no target of ours (looting, burying) counts only for Protect: a boosts-only set would just
+    // cancel the loot walk (every button runs p_clearpendingaction) for no gain
+    let fighting = fight_npc.is_some() || (attacker && want & PROTECT != 0);
+    if c.g_target != io.targets.0 { io.targets = (c.g_target, io.targets.0); }
     // the hits checked against our prayer: %prayer14 of this frame is what the npc saw (buttons run before npcs)
     let att = attacks_on_me(w, c.g_target, &mut io.anim_n);
-    if on { io.blocked += att as u64 } else { io.unprotected += att as u64 }
+    if on & PROTECT != 0 { io.blocked += att as u64 } else { io.unprotected += att as u64 }
     let new_frame = w.frames > io.frame;
     if new_frame {
         if pen { io.in_pen += w.frames - io.frame; }
         io.frame = w.frames;
-        if let Some(p) = io.prev_pts { if pts < p && on { io.drained += (p - pts) as u64; c.flick.note_drain(w.frames); } }
+        io.ring.push_back((w.frames, on, if fighting { want } else { 0 })); if io.ring.len() > 16 { io.ring.pop_front(); }
+        if let Some(p) = io.prev_pts { if pts < p && on != 0 { io.drained += (p - pts) as u64; c.flick.note_drain(w.frames, on); } }
         io.prev_pts = Some(pts);
         let hp = w.stats.get(&HITPOINTS).map(|s| s.1).unwrap_or(0);
         if let Some(p) = io.prev_hp { if hp < p && pen { io.dmg += (p - hp) as u64; } }
@@ -372,25 +550,30 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         io.prev_food = Some(food);
         io.kills += c.g_kill_n.saturating_sub(io.prev_kills); io.prev_kills = c.g_kill_n;
     }
-    let i = FlickIn { frame: w.frames, able: ctl_on && level_ok && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on };
+    if want != 0 { io.want = want; }
+    let swung = swings_seen(w, io);
+    let swing = io.last_swing.map(|(s, _)| (s, io.rate.unwrap_or(4)));
+    let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting, can_toggle: w.main_if.is_none(), on, want, swing };
     let cmd = c.flick.step(&i);
-    let mut sent = false;
-    match cmd {
-        FlickCmd::On | FlickCmd::Off => { out.if_button(PROTECT_MELEE_BTN); sent = true; }
-        FlickCmd::Rearm => { out.if_button(PROTECT_MELEE_BTN); out.if_button(PROTECT_MELEE_BTN); sent = true; }
-        FlickCmd::None => {}
+    let attack = fight_npc.filter(|_| c.last_op.is_some()).map(|n| n.nid);
+    let pkts = batch(cmd, attack);
+    for p in &pkts {
+        match *p { Pkt::Button(b) => out.if_button(b), Pkt::OpNpc2(n) => out.op_npc(2, n) }
     }
-    // the button cleared our attack: re-send it in the same batch (read in the same tick, after the buttons)
-    if sent { if let (Some(n), true) = (fight_npc, c.last_op.is_some()) { out.op_npc(2, n.nid); } }
-    // low on points with a potion in the pack: drink one (no supply yet: docs/PRAYER.md)
-    if i.able && fighting && pts < PRAYER_LOW && io.potion.is_none_or(|t| t.elapsed().as_secs() >= 3) {
+    let mut sent = !pkts.is_empty();
+    if sent { io.reads.push_back(w.frames + 1); if io.reads.len() > 8 { io.reads.pop_front(); } }
+    // low on points with a potion in the pack: drink one (no supply yet: docs/PRAYER.md); never in a flick batch's frame (the
+    // OPHELD would take one of the tick's 5 USER_EVENTs)
+    if !sent && i.able && fighting && want != 0 && pts < PRAYER_LOW && io.potion.is_none_or(|t| t.elapsed().as_secs() >= 3) {
         if let Some((o, slot)) = PRAYER_POTIONS.iter().find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) { out.op_held1(o, slot); io.potion = Some(Instant::now()); sent = true; }
     }
     let mode = if ctl_on { c.flick.mode(&i) } else { "disabled" };
-    // probe: the first 30 toggles of a process, frame-exact (send frame, varp, points, attacks this frame)
-    if cmd != FlickCmd::None && io.probes < 30 {
+    // probe: the first 30 batches of a process, frame-exact (send frame, prayers, points, attacks, our swing and own anim)
+    if (cmd != FlickCmd::None || swung > 0) && io.probes < 30 {
         io.probes += 1;
-        sh.lock().unwrap().event(format!("{name}: FLICK probe f{} {cmd:?} varp {} pts {pts} att {att} fighting {fighting} target {:?}", w.frames, on as u8, c.g_target));
+        let my = w.my_anims.back().filter(|a| a.0 == w.frames).map(|a| a.1);
+        sh.lock().unwrap().event(format!("{name}: FLICK probe f{} {cmd:?} on {} want {} pts {pts} att {att} swing {:?} my_anim {my:?} target {:?}",
+            w.frames, prayer_names(on), prayer_names(want), io.last_swing, c.g_target));
     }
     // the status: every 5 minutes with pen time in the window, into the log and the status json
     if new_frame && io.in_pen > 0 && io.logged.is_none_or(|t| t.elapsed().as_secs() >= 300) {
@@ -398,11 +581,17 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         let h = (w.frames - io.f0).max(1) as f64 * 0.6 / 3600.0;
         let ph = |n: u64| (n as f64 / h).round();
         let f = &c.flick;
-        let line = format!("{name}: FLICK mode {mode} · {:.0} min ({:.0}% in pen) · blocked {} · unprotected {} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · toggles {} drops {} lag {}",
-            h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.blocked, io.unprotected, io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food), f.toggles, f.drops, f.lag);
-        let js = serde_json::json!({"mode": mode, "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(),
+        let per_swing = if io.swings > 0 { io.swing_dmg as f64 / io.swings as f64 } else { 0.0 };
+        let ivs = io.intervals.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
+        let pr = prayer_names(if ctl_on { io.want } else { 0 });
+        let line = format!("{name}: FLICK mode {mode} · prayers {pr} (on {}) · {:.0} min ({:.0}% in pen) · blocked {} · unprotected {} · drained {} pts ({}/h) · dmg {}/h · kills {}/h · food {}/h · swings {} dmg/swing {per_swing:.2} max {} · boosted {}/{} · interval {ivs} (slow after a batch {}) · toggles {} drops {} lag {}",
+            prayer_names(on), h * 60.0, io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64, io.blocked, io.unprotected, io.drained, ph(io.drained), ph(io.dmg), ph(io.kills), ph(io.food),
+            io.swings, io.max_hit, io.boosted, io.boost_swings, io.slow_after_batch, f.toggles, f.drops, f.lag);
+        let js = serde_json::json!({"mode": mode, "prayers": pr, "on": prayer_names(on), "min": (h * 60.0).round(), "in_pen_pct": (io.in_pen as f64 * 100.0 / (w.frames - io.f0).max(1) as f64).round(),
             "blocked": io.blocked, "unprotected": io.unprotected, "drained": io.drained, "drained_h": ph(io.drained), "dmg_h": ph(io.dmg),
-            "kills_h": ph(io.kills), "food_h": ph(io.food), "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts});
+            "kills_h": ph(io.kills), "food_h": ph(io.food), "swings": io.swings, "swing_dmg": io.swing_dmg, "max_hit": io.max_hit,
+            "intervals": io.intervals.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(), "slow_after_batch": io.slow_after_batch,
+            "boost_swings": io.boost_swings, "boosted": io.boosted, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "level": level});
         let mut s = sh.lock().unwrap();
         s.duel.flick.insert(name.to_string(), js);
         s.event(line);
@@ -413,87 +602,164 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
 #[cfg(test)]
 mod flick_tests {
     use super::*;
-    fn fin(frame: u64, on: bool) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on } }
-    /// run frames start..end against a server model: a button sent on frame f is read at tick f+1 (applied before that tick's
-    /// npcs and its PLAYER_INFO), the drain timer re-arms on each activation and fires 5 ticks later. Returns (ticks
-    /// protected, points drained, commands)
-    fn sim(fl: &mut Flick, frames: std::ops::Range<u64>, drop_every: Option<u64>) -> (u64, u64, Vec<(u64, FlickCmd)>) {
-        let (mut on, mut timer, mut drained, mut prot, mut sent): (bool, Option<u64>, u64, u64, Option<(u64, FlickCmd)>) = (false, None, 0, 0, None);
-        let mut cmds = vec![];
-        for t in frames {
-            // tick t: processClientsIn reads last frame's packets
-            if let Some((f, c)) = sent.take() {
-                let dropped = drop_every.is_some_and(|d| f % d == 0);
-                if !dropped {
-                    match c {
-                        FlickCmd::On | FlickCmd::Off => { on = !on; timer = if on { Some(t) } else { None }; }
-                        FlickCmd::Rearm => { timer = Some(t); } // off clears, on sets it again: same tick
-                        FlickCmd::None => {}
+    const MELEE3: u16 = PROTECT | bit(10) | bit(11); // Prayer 43: protect + ultimate + incredible
+    fn fin(frame: u64, on: u16, want: u16) -> FlickIn { FlickIn { frame, able: true, fighting: true, can_toggle: true, on, want, swing: None } }
+
+    /// The server, tick by tick (World.ts order): processClientsIn reads at most MAX_USER_EVENTS of our packets (a button flips
+    /// its prayer and clears our target; the activate sets the drain timer when none runs, the last deactivate clears it;
+    /// OPNPC2 sets the target), then the npc's roll (every `npc_rate` ticks), then processPlayers (the drain timer fires 5
+    /// ticks after it was set; with a target and %action_delay due, our swing rolls and sets the next one `rate` ticks on).
+    /// The bot answers each frame; its packets arrive for the next tick. The splat of a swing at tick s shows at frame s+1.
+    struct Sim { rate: u64, npc_rate: u64, drop: Option<fn(u64, &Pkt) -> bool> }
+    #[derive(Debug, Default)]
+    struct Res { swings: Vec<u64>, unboosted: u64, unprotected: u64, npc_rolls: u64, drained: u64, spilled: u64, cmds: Vec<(u64, FlickCmd)>, max_batch: usize }
+    impl Sim {
+        fn run(&self, fl: &mut Flick, want: u16, ticks: u64) -> Res {
+            let mut r = Res::default();
+            // the fight's first swing after the first batch is read (tick 2)
+            let (mut on, mut timer, mut target, mut delay) = (0u16, None::<u64>, true, 3u64);
+            let mut queue: VecDeque<Pkt> = VecDeque::new();
+            let mut last_swing: Option<u64> = None;
+            for t in 1..ticks {
+                // processClientsIn
+                for _ in 0..MAX_USER_EVENTS {
+                    let Some(p) = queue.pop_front() else { break };
+                    if self.drop.is_some_and(|d| d(t, &p)) { continue; }
+                    match p {
+                        Pkt::Button(b) => {
+                            let i = (b - PRAYER_BTN0) as u8;
+                            target = false; // p_clearpendingaction
+                            on ^= bit(i);
+                            if on & bit(i) != 0 { if timer.is_none() { timer = Some(t); } } else if on == 0 { timer = None; }
+                        }
+                        Pkt::OpNpc2(_) => target = true,
                     }
                 }
+                if !queue.is_empty() { r.spilled += 1; }
+                // processNpcs: the npc's roll checks %prayer14
+                if want & PROTECT != 0 && t % self.npc_rate == 3 { r.npc_rolls += 1; if on & PROTECT == 0 { r.unprotected += 1; } }
+                // processPlayers: the drain timer, then our interaction
+                if let Some(c) = timer { if t >= c + 5 { r.drained += 1; timer = Some(t); fl.note_drain(t, on); } }
+                if target && t >= delay {
+                    r.swings.push(t); last_swing = Some(t); delay = t + self.rate;
+                    let boosts = want & !PROTECT & !defence_bits();
+                    if on & boosts != boosts { r.unboosted += 1; }
+                }
+                // frame t: the bot sees the varps of tick t and the splats of tick t-1's swing
+                let swing = last_swing.filter(|s| *s < t).map(|s| (s, self.rate));
+                let c = fl.step(&FlickIn { swing, ..fin(t, on, want) });
+                let b = batch(c, Some(1));
+                r.max_batch = r.max_batch.max(b.len());
+                if c != FlickCmd::None { r.cmds.push((t, c)); }
+                queue.extend(b);
             }
-            if on { prot += 1; }
-            // processPlayers: the drain timer
-            if let Some(c) = timer { if t >= c + 5 { drained += 1; timer = Some(t); } }
-            // frame t arrives: the bot answers
-            let c = fl.step(&fin(t, on));
-            if c != FlickCmd::None { sent = Some((t, c)); cmds.push((t, c)); }
+            r
         }
-        (prot, drained, cmds)
     }
 
     #[test]
-    fn rearm_every_four_frames_protects_every_tick_for_zero_points() {
+    fn prayer_choice_per_level() {
+        let n = |l: u8, p: bool, b: bool| prayer_names(prayer_choice(l, p, b));
+        assert_eq!(n(1, true, true), "thickskin");
+        assert_eq!(n(4, true, true), "burst+thickskin");
+        assert_eq!(n(7, true, true), "clarity+burst+thickskin");
+        assert_eq!(n(10, true, true), "clarity+burst+rockskin");
+        assert_eq!(n(16, true, true), "improved+superhuman+rockskin");
+        assert_eq!(n(28, true, true), "improved+superhuman+steelskin");
+        assert_eq!(n(31, true, true), "improved+ultimate+steelskin");
+        assert_eq!(n(34, true, true), "incredible+ultimate+steelskin");
+        assert_eq!(n(42, true, true), "incredible+ultimate+steelskin", "Protect needs 43");
+        assert_eq!(prayer_choice(43, true, true), MELEE3, "Protect replaces the defence prayer");
+        assert_eq!(n(43, false, true), "incredible+ultimate+steelskin", "no melee npc: no Protect");
+        assert_eq!(n(43, true, false), "protect", "flick_offense off: Protect only");
+        assert_eq!(prayer_choice(37, true, false), 0);
+        for l in 1..=99 { for p in [false, true] { for b in [false, true] { assert!(prayer_choice(l, p, b).count_ones() <= 3); } } }
+        assert_eq!(anchor(MELEE3), PROTECT);
+        assert_eq!(anchor(prayer_choice(31, true, true)), bit(9));
+        assert_eq!(anchor(bit(10) | bit(11)), 0);
+        // the ids: varp 83 + i, button 5609 + i (Protect from Melee = 97 / 5623, the ones PRAYER.md verified)
+        assert_eq!((VARP_PROTECT_MELEE, PROTECT_MELEE_BTN), (97, 5623));
+    }
+
+    #[test]
+    fn every_batch_ends_with_the_attack_and_fits_one_tick() {
+        let cmds = [FlickCmd::Rearm { mask: PROTECT }, FlickCmd::Rearm { mask: bit(10) | bit(11) }, FlickCmd::Prep { off: bit(10) | bit(11) },
+            FlickCmd::Arm { anchor: PROTECT, on: MELEE3 }, FlickCmd::Set { off: 0, on: MELEE3 }, FlickCmd::Set { off: bit(9), on: PROTECT }];
+        for c in cmds {
+            let b = batch(c, Some(42));
+            assert_eq!(b.last(), Some(&Pkt::OpNpc2(42)), "{c:?}: the attack goes last");
+            assert!(b[..b.len() - 1].iter().all(|p| matches!(p, Pkt::Button(_))), "{c:?}");
+            assert!(b.len() <= MAX_USER_EVENTS, "{c:?}: {} packets", b.len());
+        }
+        // Arm: the anchor off (all off: the timer clears), the anchor on (a fresh timer), then the boosts
+        assert_eq!(FlickCmd::Arm { anchor: PROTECT, on: MELEE3 }.buttons(), vec![5623, 5623, 5619, 5620]);
+        assert_eq!(FlickCmd::Rearm { mask: PROTECT }.buttons(), vec![5623, 5623]);
+        assert_eq!(batch(FlickCmd::None, Some(42)), vec![], "no buttons, no re-attack");
+        assert_eq!(batch(FlickCmd::Set { off: MELEE3, on: 0 }, None), vec![Pkt::Button(5619), Pkt::Button(5620), Pkt::Button(5623)]);
+    }
+
+    #[test]
+    fn zero_drain_full_protection_and_every_swing_boosted_and_on_time() {
+        // every set size, weapon speeds 4-6 (scimitar / sword 4, longsword 5, 2h 7 is past the drain period: still fine)
+        for want in [PROTECT, bit(10) | bit(11), MELEE3, prayer_choice(31, true, true), prayer_choice(10, true, true)] {
+            for rate in [4, 5, 6, 7] {
+                let mut fl = Flick::default();
+                let r = Sim { rate, npc_rate: 6, drop: None }.run(&mut fl, want, 1200);
+                let ctx = format!("{} rate {rate}", prayer_names(want));
+                assert_eq!(r.drained, 0, "{ctx}: the drain timer never fires");
+                assert_eq!(r.unprotected, 0, "{ctx}: Protect up at every npc roll ({})", r.npc_rolls);
+                assert_eq!(r.unboosted, 0, "{ctx}: attack and strength up at every swing ({})", r.swings.len());
+                assert!(r.swings.windows(2).all(|w| w[1] - w[0] == rate), "{ctx}: every swing at the weapon speed: {:?}", &r.swings[..10]);
+                assert_eq!(r.spilled, 0, "{ctx}: no batch over the 5 per tick");
+                assert!(r.max_batch <= MAX_USER_EVENTS);
+                assert_eq!(fl.drops, 0);
+                assert_eq!(fl.mode(&fin(1199, want, want)), "flick", "{ctx}");
+                // one re-arm per drain period: no more batches than frames / 4 (+ the Preps of a 3-set)
+                let arms = r.cmds.iter().filter(|(_, c)| matches!(c, FlickCmd::Rearm { .. } | FlickCmd::Arm { .. })).count() as u64;
+                assert!(arms <= 1200 / REFLICK_EVERY && arms >= 1200 / (DRAIN_TICKS + 1), "{ctx}: {arms} re-arms");
+            }
+        }
+    }
+
+    #[test]
+    fn prep_lands_between_our_swings() {
         let mut fl = Flick::default();
-        let (prot, drained, cmds) = sim(&mut fl, 0..600, None);
-        assert_eq!(cmds[0], (0, FlickCmd::On));
-        assert_eq!(prot, 599, "every tick after the first read is protected");
-        assert_eq!(drained, 0, "the drain timer never fires");
-        // re-armed exactly every REFLICK_EVERY frames: on frame 0, then 4, 8, ...
-        assert!(cmds.iter().skip(1).all(|(f, c)| *c == FlickCmd::Rearm && f % REFLICK_EVERY == 0), "{:?}", &cmds[..5]);
-    }
-
-    #[test]
-    fn a_rearm_read_one_tick_late_is_still_in_time() {
-        // the timer set at tick a fires in processPlayers of a+5; a re-arm read in processClientsIn of a+5 resets it first
-        let mut timer = 1u64; // armed at tick 1 (sent frame 0)
-        let rearm_read = 0 + REFLICK_EVERY + 1 + 1; // sent frame 4, read a tick late at 6
-        assert!(rearm_read <= timer + DRAIN_TICKS, "re-arm at tick {rearm_read} before the timer's tick {}", timer + DRAIN_TICKS);
-        timer = rearm_read; let _ = timer;
+        let r = Sim { rate: 4, npc_rate: 6, drop: None }.run(&mut fl, MELEE3, 400);
+        let preps: Vec<u64> = r.cmds.iter().filter(|(_, c)| matches!(c, FlickCmd::Prep { .. })).map(|(f, _)| f + 1).collect();
+        assert!(preps.len() > 50);
+        assert!(preps.iter().all(|t| !r.swings.contains(t)), "a Prep tick (boosts off) is never a swing tick");
     }
 
     #[test]
     fn hold_fallback_when_rearms_are_dropped() {
-        // every re-arm dropped (busy): the prayer stays on, so every hit is still protected, and it drains like held
+        // every re-arm dropped (busy): Protect stays on, so every npc roll is still protected, and it drains like held
         let mut fl = Flick::default();
-        let (prot, drained, cmds) = sim_drop_rearms(&mut fl, 0..200);
-        assert_eq!(prot, 199, "the fallback keeps protection");
-        assert_eq!(drained, 199 / 5, "and pays the held rate: 1 point / 5 ticks");
-        assert_eq!(fl.mode(&fin(199, true)), "hold", "the drain shows the dropped re-arms");
-        // no storm: re-arms stay on their 4-frame schedule (1 On + 49 re-arms over 200 frames)
-        assert_eq!(cmds, 1 + 199 / REFLICK_EVERY as usize);
-        let mut ok = Flick::default();
-        let _ = sim(&mut ok, 0..200, None);
-        assert_eq!(ok.mode(&fin(199, true)), "flick");
+        let drop: fn(u64, &Pkt) -> bool = |t, _| t > 2;
+        let r = Sim { rate: 4, npc_rate: 6, drop: Some(drop) }.run(&mut fl, PROTECT, 200);
+        assert_eq!(r.unprotected, 0, "the fallback keeps protection");
+        assert!(r.drained >= 199 / 5 - 1, "and pays the held rate: 1 point / 5 ticks ({})", r.drained);
+        assert_eq!(fl.mode(&fin(199, PROTECT, PROTECT)), "hold");
+        // no storm: at most one batch every 2 frames
+        assert!(r.cmds.len() <= 100, "{}", r.cmds.len());
     }
-    /// sim, but the server drops every re-arm (the first On lands); drains are reported back like flick_frame does
-    fn sim_drop_rearms(fl: &mut Flick, frames: std::ops::Range<u64>) -> (u64, u64, usize) {
-        let (mut on, mut timer, mut drained, mut prot, mut sent, mut cmds) = (false, None::<u64>, 0u64, 0u64, None::<FlickCmd>, 0usize);
-        for t in frames {
-            if sent.take() == Some(FlickCmd::On) { on = true; timer = Some(t); }
-            if on { prot += 1; }
-            if let Some(c) = timer { if t >= c + 5 { drained += 1; timer = Some(t); fl.note_drain(t); } }
-            let c = fl.step(&fin(t, on));
-            if c != FlickCmd::None { sent = Some(c); cmds += 1; }
-        }
-        (prot, drained, cmds)
+
+    #[test]
+    fn boosts_fall_back_to_off_after_a_drain() {
+        let mut fl = Flick::default();
+        assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        fl.note_drain(3, MELEE3);
+        assert_eq!(fl.step(&fin(4, MELEE3, MELEE3)), FlickCmd::Set { off: bit(10) | bit(11), on: 0 }, "Protect only");
+        assert_eq!(fl.step(&fin(5, PROTECT, MELEE3)), FlickCmd::Rearm { mask: PROTECT }, "Protect keeps its zero-drain re-arm (due: armed at 0)");
+        assert_eq!(fl.step(&fin(6, PROTECT, MELEE3)), FlickCmd::None);
+        assert_eq!(fl.step(&fin(9, PROTECT, MELEE3)), FlickCmd::Rearm { mask: PROTECT });
+        assert_eq!(fl.step(&fin(3 + BOOST_COOLDOWN, PROTECT, MELEE3)), FlickCmd::Arm { anchor: PROTECT, on: MELEE3 }, "boosts back after the cooldown (an Arm: it re-arms too)");
     }
 
     #[test]
     fn dropped_toggles_retry_slowly_and_pause() {
         // the server drops every On (busy): retry only 2 frames later, and pause after MAX_DROPS in a row
         let mut fl = Flick::default();
-        let sends: Vec<u64> = (0..30u64).filter(|f| fl.step(&fin(*f, false)) == FlickCmd::On).collect();
+        let sends: Vec<u64> = (0..30u64).filter(|f| fl.step(&fin(*f, 0, PROTECT)) != FlickCmd::None).collect();
         assert_eq!(sends[..3], [0, 2, 4], "a retry waits a frame for the varp");
         assert_eq!(sends[3], 6 + DROP_PAUSE, "three drops in a row: {DROP_PAUSE} frames' pause");
         assert!(fl.drops >= 3);
@@ -502,28 +768,55 @@ mod flick_tests {
     #[test]
     fn off_when_the_fight_ends_and_nothing_while_a_window_is_up() {
         let mut fl = Flick::default();
-        assert_eq!(fl.step(&fin(0, false)), FlickCmd::On);
-        assert_eq!(fl.step(&fin(1, true)), FlickCmd::None);
-        let mut i = fin(2, true); i.fighting = false;
-        assert_eq!(fl.step(&i), FlickCmd::Off);
-        let mut i = fin(3, false); i.fighting = false;
+        assert_eq!(fl.step(&fin(0, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        assert_eq!(fl.step(&fin(1, MELEE3, MELEE3)), FlickCmd::None);
+        let mut i = fin(2, MELEE3, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::Set { off: MELEE3, on: 0 });
+        let mut i = fin(3, 0, MELEE3); i.fighting = false;
         assert_eq!(fl.step(&i), FlickCmd::None);
-        let mut i = fin(4, false); i.can_toggle = false;
-        assert_eq!(fl.step(&i), FlickCmd::None, "a trade or bank window: the button's if_close would shut it");
-        let mut i = fin(5, false); i.able = false;
-        assert_eq!(fl.step(&i), FlickCmd::None, "no points, below 43, or control off: never on");
-        let mut i = fin(6, true); i.able = false;
-        assert_eq!(fl.step(&i), FlickCmd::Off, "control off (the A/B baseline) turns it off");
+        let mut i = fin(4, 0, MELEE3); i.can_toggle = false;
+        assert_eq!(fl.step(&i), FlickCmd::None, "a trade or bank window: the buttons' if_close would shut it");
+        let mut i = fin(5, 0, MELEE3); i.able = false;
+        assert_eq!(fl.step(&i), FlickCmd::None, "no points or control off: never on");
+        let mut i = fin(6, PROTECT | bit(4), MELEE3); i.able = false;
+        assert_eq!(fl.step(&i), FlickCmd::Set { off: PROTECT | bit(4), on: 0 }, "control off turns every prayer off, ones we didn't set too");
+        // a lower tier left on (by hand): swapped for the best one
+        let mut fl = Flick::default();
+        assert_eq!(fl.step(&fin(0, bit(4), MELEE3)), FlickCmd::Set { off: bit(4), on: MELEE3 });
     }
 
     #[test]
     fn once_per_frame_and_lag_counted() {
         let mut fl = Flick::default();
-        assert_eq!(fl.step(&fin(10, false)), FlickCmd::On);
-        assert_eq!(fl.step(&fin(10, false)), FlickCmd::None, "a second read batch in the same frame sends nothing");
-        assert_eq!(fl.step(&fin(13, true)), FlickCmd::None);
+        assert_eq!(fl.step(&fin(10, 0, PROTECT)), FlickCmd::Set { off: 0, on: PROTECT });
+        assert_eq!(fl.step(&fin(10, 0, PROTECT)), FlickCmd::None, "a second read batch in the same frame sends nothing");
+        assert_eq!(fl.step(&fin(13, PROTECT, PROTECT)), FlickCmd::None);
         assert_eq!(fl.lag, 1, "frames 11-12 came in one batch");
-        assert_eq!(fl.step(&fin(14, true)), FlickCmd::Rearm);
+        assert_eq!(fl.step(&fin(14, PROTECT, PROTECT)), FlickCmd::Rearm { mask: PROTECT });
+    }
+
+    #[test]
+    fn swings_come_from_our_targets_splats() {
+        let mut w = World::default();
+        let mut io = FlickIo { targets: (Some(5), Some(4)), ..Default::default() };
+        // swings at ticks 10, 14, 18 on npc 5 (splats at 11, 15, 19); another fighter's npc 9 is ignored; a hit2 splat in
+        // the same frame is one swing
+        w.npc_hits = [(11, 5, 3), (12, 9, 7), (15, 5, 0), (15, 5, 2), (19, 5, 8)].into_iter().collect();
+        io.ring = [(10, MELEE3, MELEE3), (14, PROTECT, MELEE3), (18, MELEE3, MELEE3)].into_iter().collect();
+        io.reads = [16].into_iter().collect();
+        assert_eq!(swings_seen(&w, &mut io), 3);
+        assert_eq!((io.swings, io.swing_dmg, io.max_hit), (3, 11, 8));
+        assert_eq!(io.intervals.get(&4), Some(&2));
+        assert_eq!((io.boosted, io.boost_swings), (2, 3), "the tick-14 swing had the boosts off");
+        assert_eq!(io.last_swing, Some((18, 5)));
+        assert_eq!(swings_seen(&w, &mut io), 0, "each splat once");
+        w.npc_hits.push_back((25, 5, 1));
+        swings_seen(&w, &mut io);
+        assert_eq!(io.slow_after_batch, 0, "the read at 16 is outside 18..24");
+        io.reads.push_back(27);
+        w.npc_hits.push_back((31, 5, 1));
+        swings_seen(&w, &mut io);
+        assert_eq!(io.slow_after_batch, 1, "a 6-tick interval with a batch read inside it");
     }
 
     #[test]
