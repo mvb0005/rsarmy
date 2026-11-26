@@ -86,8 +86,12 @@ pub struct Hand {
     pub acc: Option<Instant>,
     pub conf: Option<Instant>,
     pub offered: Option<Instant>,
+    /// why the last think waited (logged every WHY_EVERY)
+    pub why: &'static str,
+    pub why_logged: Option<Instant>,
 }
-impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None } } }
+const WHY_EVERY: Duration = Duration::from_secs(60);
+impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, why: "", why_logged: None } } }
 
 /// what one think does
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +125,9 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
     }
     if !trading && now.duration_since(h.since) > MAX_TIME { return Do::Abandon(format!("no trade with {partner} in {} min", MAX_TIME.as_secs() / 60)); }
     if !h.giver && h.base.is_none() { h.base = Some(w.inv.count(obj)); }
+    // a window with anyone else (a desk of the bot's own job): never ours to offer into (Gus Steel offered his talisman
+    // into the Buyer's supply trade, 2026-11-26)
+    if trading && crate::desk::window_partner(w).is_some_and(|p| norm_name(&p) != norm_name(partner)) { return Do::Wait; }
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             if h.giver && w.trade_mine.count(obj) < n {
@@ -137,12 +144,16 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
         }
         _ => { h.acc = None; h.conf = None; }
     }
-    if busy_exec { return Do::Wait; }
+    if busy_exec { h.why = "exec busy"; return Do::Wait; }
     if !at_bank(w, b) { return Do::Travel(b.1, b.2); }
     // the window gap: no op within 1.5 s of a window
     let gap = h.seen.is_some_and(|t| now.duration_since(t) < Duration::from_millis(1500));
     if h.giver {
         // the load went into a trade: the done check above closes it once the inventory settles
+        if h.base.is_some() && w.inv.count(obj) < n {
+            // still ours (pack + bank unchanged): something else banked it, withdraw again
+            if w.bank_seen && total(w, obj) == h.base { h.base = None; } else { h.why = "the load is in a trade"; return Do::Wait; }
+        }
         if h.base.is_some() && w.inv.count(obj) < n { return Do::Wait; }
         if w.inv.count(obj) < n {
             if total(w, obj).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", total(w, obj).unwrap_or(0))); }
@@ -151,7 +162,8 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
         // exactly n in the pack: offer-all then gives the load (a stack over it goes back first)
         if n > 1 && w.inv.count(obj) > n && h.base.is_none() { return Do::Bank(vec![BankOp::DepositAll(obj), BankOp::WithdrawN { obj, n }]); }
         if h.base.is_none() { h.base = Some(total(w, obj).unwrap_or(w.inv.count(obj))); }
-        let Some(pid) = pid_of(w, partner) else { return Do::Wait };
+        let Some(pid) = pid_of(w, partner) else { h.why = "the receiver is not in view"; return Do::Wait };
+        if w.chat.is_some() { h.why = "a chat box is open"; }
         if !gap && w.chat.is_none() && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_secs(4)) { h.requested = Some(now); return Do::Request(pid); }
         return Do::Wait;
     }
@@ -162,6 +174,11 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
     let np = norm_name(partner);
     if !gap && reqs.iter().any(|r| norm_name(r) == np) && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_millis(1200)) {
         if let Some(pid) = pid_of(w, partner) { h.requested = Some(now); return Do::Request(pid); }
+    }
+    // the giver in view but no request heard for 20 s: ask it ourselves (two requests open the trade)
+    if !gap && w.chat.is_none() && now.duration_since(h.since) > Duration::from_secs(20) && h.requested.is_none_or(|t| now.duration_since(t) > Duration::from_secs(6)) {
+        if let Some(pid) = pid_of(w, partner) { h.requested = Some(now); return Do::Request(pid); }
+        h.why = "the giver is not in view";
     }
     Do::Wait
 }
@@ -185,6 +202,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     let busy_exec = exec.busy() && !exec.traveling() || exec.traveling() && !at_bank(w, crate::chatmarket::bank_booth(h.e.bank));
     let d = step(h, w, Instant::now(), &reqs, busy_exec);
     let tag = format!("HANDOVER {} → {} {} x{}", h.e.from, h.e.to, h.e.obj, h.e.n);
+    let mut waiting: Option<String> = None;
     match d {
         Do::Travel(x, z) => { if !exec.traveling() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))]); } }
         Do::Bank(ops) => { let b = crate::chatmarket::bank_booth(h.e.bank); exec.set(vec![Action::BankOps { booth: b, ops, timeout: 30 }]); }
@@ -194,7 +212,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             if w.inv.count(obj) <= n { out.trade_offer_all(obj, slot); } else if n == 1 { out.inv_button(1, obj, slot, COM_TRADESIDE_INV); } else { out.trade_offer_all(obj, slot); }
         }
         Do::Accept(com) => out.if_button(com),
-        Do::Wait => {}
+        Do::Wait => {
+            if !h.why.is_empty() && h.why_logged.is_none_or(|t| t.elapsed() > WHY_EVERY) {
+                h.why_logged = Some(Instant::now());
+                waiting = Some(format!("{name}: {tag}: waiting ({}; pack {} {}, at the bank {})", h.why, w.inv.count(h.e.obj), h.e.obj, at_bank(w, crate::chatmarket::bank_booth(h.e.bank))));
+            }
+            h.why = "";
+        }
         Do::Done(why) => {
             let key = h.e.key();
             active.remove(name); drop(active);
@@ -211,6 +235,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             return false;
         }
     }
+    drop(active);
+    if let Some(l) = waiting { sh.lock().unwrap().event(l); }
     true
 }
 
@@ -301,6 +327,18 @@ mod tests {
         w.inv.slots[0] = Some((COINS, 1000)); w.others.names.insert(4, "quartz".into());
         assert_eq!(step(&mut h, &w, t, &[], false), Do::Request(4));
         assert_eq!(h.base, Some(17_000));
+    }
+
+    /// another bot's window (a supply desk) is left alone
+    #[test]
+    fn never_offers_into_someone_elses_window() {
+        let t = Instant::now();
+        let mut h = Hand::new(entry(), true, t);
+        let mut w = world(true); w.bank_seen = true; w.inv.slots[0] = Some((NATURE_TALISMAN, 1));
+        w.main_if = Some(IF_TRADEMAIN); w.texts.insert(crate::desk::COM_TRADE_OTHERPLAYER, "Trading With: Tia Turner".into());
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Wait);
+        w.texts.insert(crate::desk::COM_TRADE_OTHERPLAYER, "Trading With: Quartz".into());
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Offer(0));
     }
 
     #[test]
