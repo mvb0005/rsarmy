@@ -10,6 +10,10 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
+0. **Troll country in the webwalk graph** (webwalk skill, gen-webwalk.mts). **doing 2026-11-26**. Death Plateau / Troll
+   Stronghold (death.rs, troll.rs) need the Burthorpe → Death Plateau path, Tenzing's hut doors, the stile, the rock climbs,
+   Saba's cave, the stronghold entrance, stairs and prison. Exit: `webwalk route` from Burthorpe bank resolves to each quest
+   spot with a Steel's caps; Ivo/Ned/Wyn log no "no path" there.
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
