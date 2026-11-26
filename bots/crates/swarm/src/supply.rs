@@ -68,7 +68,15 @@ enum Route { Smith, Shop }
 /// an order: the ware wanted in a slot (the best the orderer can wear that we can source), the score of the best piece
 /// it owns there, when it was first placed and last refreshed, and the stats it was computed from
 #[derive(Clone)]
-struct Order { slot: &'static str, obj: u16, route: Route, owned: i32, stats: Stats, placed: Instant, at: Instant }
+struct Order { slot: &'static str, obj: u16, route: Route, owned: i32, stats: Stats, placed: Instant, prog: Instant, at: Instant }
+fn mark_key(name: &str, o: &Order) -> String { format!("{name}|{}|{}", o.slot, o.obj) }
+fn unix_now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+/// an Instant `then` (unix secs) ago from `now`
+fn ago(then: u64, now: Instant) -> Instant { now.checked_sub(Duration::from_secs(unix_now().saturating_sub(then))).unwrap_or(now) }
+fn unix_of(t: Instant) -> u64 { unix_now().saturating_sub(t.elapsed().as_secs()) }
+const MARKS_FILE: &str = ".tui/supply-orders.json";
+fn load_marks() -> HashMap<String, (u64, u64)> { std::fs::read_to_string(MARKS_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
+fn save_marks(m: &HashMap<String, (u64, u64)>) { if cfg!(test) { return; } if let Ok(t) = serde_json::to_string(m) { let _ = std::fs::write(MARKS_FILE, t); } }
 fn score_of(o: u16) -> i32 { gear::get(o).map(gear::score).unwrap_or(0) }
 fn name_of(o: u16) -> &'static str { gear::get(o).map(|g| g.name.as_str()).unwrap_or("?") }
 /// The ware (of those `has`) that satisfies an order, best first: wearable now, in the slot, better than what the orderer
@@ -114,6 +122,11 @@ const SERVE: i32 = 5;
 const NEAR: i32 = 12;
 #[derive(Default)]
 struct Book {
+    /// when an order's ware last came nearer (a Smith made one, the Buyer held more): obj → when
+    progress: HashMap<u16, Instant>,
+    /// order marks that outlive a hot reload (this book is rebuilt empty by the re-exec): "orderer|slot|obj" → (placed, progress) unix secs
+    marks: HashMap<String, (u64, u64)>,
+    marks_loaded: bool,
     orders: HashMap<String, Vec<Order>>,
     /// Smiths' claims on Smith-route orders
     claims: HashMap<String, Claim>,
@@ -362,18 +375,20 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         for slot in gear::COMBAT_SLOTS {
             let owned = owned_score(w, slot);
             if let Some((obj, route)) = order_for(&stats, slot, owned, &src) {
-                want.push(Order { slot, obj, route, owned: owned.unwrap_or(0), stats: stats.clone(), placed: now, at: now });
+                want.push(Order { slot, obj, route, owned: owned.unwrap_or(0), stats: stats.clone(), placed: now, prog: now, at: now });
             }
         }
         let mut b = BOOK.lock().unwrap();
         b.calc.insert(name.to_string(), now);
+        if !b.marks_loaded { b.marks_loaded = true; b.marks = load_marks(); }
         let had = b.orders.remove(name).unwrap_or_default();
         // a questing Steel keeps its orders (refreshing them) but places none, unless it knows its bank
         if had.is_empty() && questing && !w.bank_seen { want.clear(); }
         let mut log = vec![];
         for o in want.iter_mut() {
             match had.iter().find(|h| h.slot == o.slot && h.obj == o.obj) {
-                Some(h) => o.placed = h.placed,
+                Some(h) => { o.placed = h.placed; o.prog = h.prog; }
+                None if b.marks.contains_key(&mark_key(name, o)) => { let (p, g) = b.marks[&mark_key(name, o)]; o.placed = ago(p, now); o.prog = ago(g, now); }
                 None => log.push(format!("{name}: SUPPLY order: {} ({}, Attack {} Defence {}; {})", name_of(o.obj), o.slot, stats.attack, stats.defence, if o.route == Route::Smith { "a Smith makes it" } else { "the Buyer buys it" })),
             }
         }
@@ -385,7 +400,15 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 b.given += 1;
             } else { log.push(format!("{name}: SUPPLY order withdrawn: {} ({}): not makeable or buyable now", name_of(h.obj), h.slot)); }
         }
-        if want.is_empty() { b.ready.remove(name); } else { b.orders.insert(name.to_string(), want); }
+        for o in want.iter_mut() { if let Some(t) = b.progress.get(&o.obj) { if *t > o.prog { o.prog = *t; } } }
+        if want.is_empty() { b.ready.remove(name); }
+        // the marks follow the book: this orderer's, rewritten (a withdrawn or filled order loses its mark)
+        let pre = format!("{name}|");
+        let before = b.marks.clone();
+        b.marks.retain(|k, _| !k.starts_with(&pre));
+        for o in &want { b.marks.insert(mark_key(name, o), (unix_of(o.placed), unix_of(o.prog))); }
+        if b.marks != before { save_marks(&b.marks); }
+        if !want.is_empty() { b.orders.insert(name.to_string(), want); }
         b.log.extend(log);
     }
     // what the deliverers can hand us now (in the trade window our items have left the deliverer's inventory (Live): read the
@@ -484,16 +507,19 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
     let mut b = BOOK.lock().unwrap();
     b.claims.retain(|_, c| c.since.elapsed() < CLAIM_MAX);
     let open_n = b.claims.get(smith).map(|c| c.obj).map(|o| ware_demand_orders(&b, o, Instant::now()));
-    if let Some(c) = b.claims.get_mut(smith) {
+    let bk = &mut *b;
+    let mut made_up = None;
+    if let Some(c) = bk.claims.get_mut(smith) {
         let h = held(c.obj);
         // (fewer in the pack than were made: the rest were delivered, and the claim shrinks with them)
-        if h < c.made { c.n = c.n.saturating_sub(c.made - h); c.made = h; } else { crate::armour_flow::bump("made", (h - c.made) as u64); c.made = h; }
-        if c.n == 0 { b.claims.remove(smith); }
+        if h < c.made { c.n = c.n.saturating_sub(c.made - h); c.made = h; } else { crate::armour_flow::bump("made", (h - c.made) as u64); if h > c.made { made_up = Some(c.obj); } c.made = h; }
+        if let Some(o) = made_up { bk.progress.insert(o, Instant::now()); }
+        if c.n == 0 { bk.claims.remove(smith); }
         else if let Some(g) = gear::get(c.obj) {
             let sm = g.smith.as_ref()?;
             let can = sm.bar.map(|bar| bars(bar) / sm.bars.max(1)).unwrap_or(0);
             let left = c.n.saturating_sub(h).min(can);
-            if left == 0 { c.n = h.min(open_n.unwrap_or(h).max(1)); if h == 0 { b.claims.remove(smith); return None; } }
+            if left == 0 { c.n = h.min(open_n.unwrap_or(h).max(1)); if h == 0 { bk.claims.remove(smith); return None; } }
             return Some(Make { gear: g, left, held: h });
         }
     }
@@ -748,7 +774,9 @@ pub fn buyer_tick(name: &str, m: &Member, w: &World, out: &mut Out, exec: &mut E
     // them, and Flint died 4 times chasing Steels (Catherby, 2847,3476), dropping two mithril scimitars and ~30k coins
     exec.fast = false;
     tripwire(name, w, exec, sh);
-    { let mut b = BOOK.lock().unwrap(); b.buyer_inv = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m }); }
+    { let mut b = BOOK.lock().unwrap(); let prev = std::mem::take(&mut b.buyer_inv); let now = Instant::now(); b.buyer_inv = w.inv.slots.iter().flatten().filter(|(o, _)| is_book_ware(*o)).fold(HashMap::new(), |mut m, (o, n)| { *m.entry(*o).or_default() += *n; m });
+        let up: Vec<u16> = b.buyer_inv.iter().filter(|(o, n)| **n > prev.get(*o).copied().unwrap_or(0)).map(|(o, _)| *o).collect();
+        for o in up { b.progress.insert(o, now); } }
     stuck_note(name, w, sh, || { let b = BOOK.lock().unwrap(); format!("buyer: deliver {:?}, exec {}", b.delivers.get(name).map(|d| (&d.to, d.obj, d.serving.map(|t| t.elapsed().as_secs()))), exec.describe()) });
     // coins: on the treasury's book (fleet.coin_need, set by want_coins) and at its spot → the coin_out desk's partner
     let cout = crate::fleet::coin_out_desk();
@@ -995,7 +1023,7 @@ pub fn given_total() -> u64 { BOOK.lock().unwrap().given as u64 }
 /// status JSON (army status → `supply`)
 pub fn status(s: &Shared) -> serde_json::Value {
     let b = BOOK.lock().unwrap();
-    let mut orders: Vec<_> = b.orders.iter().flat_map(|(n, v)| v.iter().map(move |o| (n, o))).map(|(n, o)| serde_json::json!({ "by": n, "slot": o.slot, "item": name_of(o.obj), "route": format!("{:?}", o.route), "age_s": o.placed.elapsed().as_secs(), "ready": b.ready.contains_key(n) })).collect();
+    let mut orders: Vec<_> = b.orders.iter().flat_map(|(n, v)| v.iter().map(move |o| (n, o))).map(|(n, o)| serde_json::json!({ "by": n, "slot": o.slot, "item": name_of(o.obj), "route": format!("{:?}", o.route), "age_s": o.placed.elapsed().as_secs(), "progress_age_s": o.prog.elapsed().as_secs(), "ready": b.ready.contains_key(n) })).collect();
     orders.sort_by(|a, b| (a["by"].as_str(), a["slot"].as_str()).cmp(&(b["by"].as_str(), b["slot"].as_str())));
     let held: Vec<_> = buyer(s).and_then(|n| s.live.get(&n).map(|l| l.inv.iter().filter(|(o, n)| *n > 0 && is_book_ware(*o)).map(|(o, n)| serde_json::json!({ "item": name_of(*o), "n": n })).collect())).unwrap_or_default();
     let deliver: Vec<_> = b.delivers.iter().map(|(f, d)| serde_json::json!({ "by": f, "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() })).collect();
@@ -1051,7 +1079,7 @@ mod tests {
     const IRON_BAR: u16 = 2351;
     fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], stock: vec![], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec() } }
     fn stats(att: u8, def: u8) -> Stats { Stats { attack: att, strength: att, defence: def, ranged: 1, magic: 1, quests: vec![] } }
-    fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), at: Instant::now() } }
+    fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), prog: Instant::now(), at: Instant::now() } }
 
     #[test]
     fn a_banked_scimitar_is_fetched_and_quest_junk_is_not_a_weapon() {
