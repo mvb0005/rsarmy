@@ -908,6 +908,7 @@ pub fn loot_giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shar
     let n = load_slots(w, &load);
     if trading || !exec_busy {
         let go = trading || crate::chatmarket::asker_tick(name, &runner, spec.name, spec.at, false, crate::chatmarket::LOOT, n.max(1), crate::chatmarket::OnNo::Wait(Duration::from_secs(60)), w, out, sh);
+        if go && !trading && crate::desk::is_benched(sh, spec.name, name) { return true; } // benched by the runner: no window until it expires
         if go { crate::desk::partner_tick(name, &runner, &spec, &load, w, out, sh, ctl); }
     }
     true

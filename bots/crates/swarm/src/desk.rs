@@ -158,6 +158,10 @@ pub fn heard_request(sh: &Arc<Mutex<Shared>>, specs: &[&DeskSpec], who: &str, fr
 }
 
 /// put `name` at the back of the line (chat answered it: chatmarket)
+/// the partner is inside its 60 s bench at this desk (failed 3 trades in a row): it must not open windows meanwhile
+pub fn is_benched(sh: &Arc<Mutex<Shared>>, desk: &str, who: &str) -> bool {
+    sh.lock().unwrap().desks.get(desk).is_some_and(|d| d.benched.iter().any(|(n, t)| n.eq_ignore_ascii_case(who) && t.elapsed() < Duration::from_secs(60)))
+}
 pub fn enqueue(s: &mut Shared, spec: &DeskSpec, name: &str) {
     let d = state(s, spec);
     if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) { d.queue.push_back(name.to_string()); }
@@ -204,6 +208,16 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     if in_trade(w) {
         if let Some(who) = window_partner(w) {
             let is = |n: &str| n.eq_ignore_ascii_case(&who);
+            // a partner whose 60 s bench has run out and that still trades (its ask was answered once; the bench dropped its queue
+            // entry): back in line, instead of its window closed as a stranger's every 300 s (Cy Steel, 2026-11-26)
+            for sp in specs {
+                if let Some(d) = s.desks.get_mut(sp.name) {
+                    let key = d.benched.keys().find(|n| is(n)).cloned();
+                    if let Some(k) = key {
+                        if d.benched[&k].elapsed() >= Duration::from_secs(60) && d.current.is_none() { d.benched.remove(&k); d.queue.push_back(k); }
+                    }
+                }
+            }
             let cur_ok = active.is_some_and(|sp| s.desks.get(sp.name).and_then(|d| d.current.as_deref()).is_some_and(is));
             if cur_ok { ctl.mismatch_since = None; }
             let settled = !cur_ok && w.frames.saturating_sub(*ctl.mismatch_since.get_or_insert(w.frames)) >= 3;
