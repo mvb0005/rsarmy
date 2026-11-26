@@ -308,6 +308,9 @@ pub enum Do {
     /// op1 a held item whose script talks (the IOU: three chatplayer lines, then the combination), clicked through until
     /// `gives` is held
     OpHeldTalk { obj: u16, gives: u16 },
+    // added for troll
+    /// Protect from Melee on or off (duel::PROTECT_MELEE_BTN), done when its varp says so
+    Prayer { on: bool },
     Done,
 }
 
@@ -418,6 +421,7 @@ pub mod mcannon;
 pub mod biohazard;
 pub mod boxes;
 pub mod death;
+pub mod troll;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -447,6 +451,7 @@ pub const QUESTS: &[Quest] = &[
     priestperil::QUEST,
     biohazard::QUEST,
     death::QUEST,
+    troll::QUEST,
 ];
 /// the quests.json key of a quest id: "auto:<id>" (quest::auto's compiled runner, which quest::role can put in ORDER)
 /// is the same quest as "<id>"
@@ -465,6 +470,7 @@ pub fn missing(id: &str, w: &World) -> Option<String> {
         "squire" => squire::missing(w),
         // only the picked Steels (death::PICKED: the law talisman, backlog item 6); quest::role treats the rest as done
         "death" => None,
+        "troll" => troll::missing(w),
         "biohazard" => biohazard::missing(w),
         "ball" => ball::missing(w),
         id if train::reqs(id).is_some() => train::missing(id, w),
@@ -830,7 +836,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // + the Witch's House, its cellar, garden and shed (behind quest-locked doors; ball::escape is the way out)
     // + Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates web walking can't pass)
     let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w)
-        || death::in_pocket(w);
+        || death::in_pocket(w) || troll::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -1445,6 +1451,9 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             v.push(Action::Dice { bet, after: w.count_dialog_seq, timeout: 60 });
             Plan::Act(v)
         }
+        // added for troll
+        Do::Prayer { on } => Plan::Act(vec![Action::Button { com: crate::duel::PROTECT_MELEE_BTN,
+            until: Cond::Varp(crate::duel::VARP_PROTECT_MELEE, on as i32), timeout: 10 }]),
         // added for death
         Do::OpHeldTalk { obj, gives } => Plan::Act(vec![
             Action::OpHeld { obj, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 20 },
@@ -1579,6 +1588,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "mcannon" => mcannon::KEEP,
         "biohazard" => biohazard::KEEP,
         "death" => death::KEEP,
+        "troll" => troll::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "priestperil" => priestperil::KEEP,

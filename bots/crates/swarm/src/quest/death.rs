@@ -145,13 +145,13 @@ pub const SCOUT_AT: (u8, i32, i32) = (0, 2865, 3609);
 const INTO_CAVE: Do = Do::OpLocLand { loc: CAVE_IN, op: 1, x: 2857, z: 3578, at: (0, 2858, 3577), land: (2269, 4752) };
 const OUT_OF_CAVE: Do = Do::OpLocLand { loc: CAVE_OUT, op: 1, x: 2268, z: 4750, at: (0, 2269, 4752), land: (2858, 3577) };
 /// knock: Tenzing lets us in once Saba sent us ("I'm not the milkman"), and without knocking from then on
-const INTO_HUT: Do = Do::OpLocChoose { loc: HUT_DOOR, op: 1, x: 2822, z: 3555, at: (0, 2823, 3555), choices: &[], land: (2822, 3555) };
-const OUT_OF_HUT: Do = Do::OpLocLand { loc: HUT_DOOR, op: 1, x: 2822, z: 3555, at: (0, 2822, 3555), land: (2823, 3555) };
+pub const INTO_HUT: Do = Do::OpLocChoose { loc: HUT_DOOR, op: 1, x: 2822, z: 3555, at: (0, 2823, 3555), choices: &[], land: (2822, 3555) };
+pub const OUT_OF_HUT: Do = Do::OpLocLand { loc: HUT_DOOR, op: 1, x: 2822, z: 3555, at: (0, 2822, 3555), land: (2823, 3555) };
 /// out of the back door only once Tenzing gave us his map (death_sherpa_backdoor); in from the yard always
-const HUT_TO_YARD: Do = Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2820, z: 3557, at: (0, 2820, 3557), land: (2820, 3558) };
-const YARD_TO_HUT: Do = Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2820, z: 3557, at: (0, 2820, 3558), land: (2820, 3557) };
-const STILE_NORTH: Do = Do::OpLocLand { loc: STILE, op: 1, x: 2817, z: 3562, at: (0, 2817, 3561), land: (2817, 3564) };
-const STILE_SOUTH: Do = Do::OpLocLand { loc: STILE, op: 1, x: 2817, z: 3562, at: (0, 2817, 3564), land: (2817, 3561) };
+pub const HUT_TO_YARD: Do = Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2820, z: 3557, at: (0, 2820, 3557), land: (2820, 3558) };
+pub const YARD_TO_HUT: Do = Do::OpLocLand { loc: BACK_DOOR, op: 1, x: 2820, z: 3557, at: (0, 2820, 3558), land: (2820, 3557) };
+pub const STILE_NORTH: Do = Do::OpLocLand { loc: STILE, op: 1, x: 2817, z: 3562, at: (0, 2817, 3561), land: (2817, 3564) };
+pub const STILE_SOUTH: Do = Do::OpLocLand { loc: STILE, op: 1, x: 2817, z: 3562, at: (0, 2817, 3564), land: (2817, 3561) };
 /// knock: Harold says "Come in!" (only from %death_equiproom 20 on)
 const INTO_HAROLD: Do = Do::OpLocChoose { loc: HAROLD_DOOR, op: 1, x: 2906, z: 3543, at: (1, 2906, 3543), choices: &[], land: (2906, 3542) };
 const OUT_OF_HAROLD: Do = Do::OpLocLand { loc: HAROLD_DOOR, op: 1, x: 2906, z: 3543, at: (1, 2906, 3542), land: (2906, 3543) };

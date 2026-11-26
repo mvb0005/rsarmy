@@ -13,6 +13,9 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
+   Progress: Death Plateau (b745980, quest/death.rs) and Troll Stronghold (quest/troll.rs) shipped for death::PICKED (Ivo, Ned,
+   Wyn Steel; the rest treat both as done). Not run live yet: the watchdog checks the ledger entries quest:death / quest:troll.
+   Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is off web walking: the spec hops it itself.
 7. **More Cooks for the guild** (fleet.rs tier Cooks). Only 7 Cooks qualify (Cooking 45 plus Fishing 68 for the door).
    Train Cooks' Fishing while the pantry is short (they fish already, 82b0ef1), or let guild Fishers with Cooking 45+
    cook. Exit: 10+ guild Cooks, and the pantry's raw stock no longer piles up.

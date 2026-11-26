@@ -132,6 +132,9 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         ("ball", 1..=3) => Some(Need { food: super::ball::SHED_FOOD, safe: (0, super::ball::AT_BOY.1, super::ball::AT_BOY.2), pocket: super::ball::in_property }),
         // Death Plateau: the secret way runs along the plateau's foot (thrower trolls, death_troll_thrower*, max 9); the
         // journal's map stages read as index 14 (death.md: ~death_get_map >= given_supplies). Food bought before the hut
+        // Troll Stronghold: Dad (max 27 every 8 ticks, 120 hp: he gives up below 20) from stage 1 on; Trollheim's mountain
+        // trolls and the generals (max 38, Protect from Melee) on the way; no supply trips from troll country (troll::spot)
+        ("troll", 1..=8) => Some(Need { food: 12, safe: (0, super::death::AT_DENULTH.1, super::death::AT_DENULTH.2), pocket: super::troll::in_pocket }),
         ("death", 14) => Some(Need { food: 4, safe: (0, super::death::AT_DENULTH.1, super::death::AT_DENULTH.2), pocket: super::death::in_pocket }),
         _ => None,
     }
@@ -139,7 +142,7 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
 
 /// A stage whose food is for a fight the bot can die in (the shed's four forms): the food fetch is never waived for it
 /// (Kit and Ivo Steel entered the shed with 0-1 food after the 12-min cap / 3-empty-withdraw waivers, 2026-11-23).
-pub fn fight_stage(quest: &str, stage: usize) -> bool { quest == "ball" && (1..=3).contains(&stage) }
+pub fn fight_stage(quest: &str, stage: usize) -> bool { (quest == "ball" && (1..=3).contains(&stage)) || (quest == "troll" && (1..=8).contains(&stage)) }
 
 /// food carried (pieces)
 pub fn food_count(w: &World) -> u32 { FOOD.iter().map(|(o, _)| w.inv.count(*o)).sum() }

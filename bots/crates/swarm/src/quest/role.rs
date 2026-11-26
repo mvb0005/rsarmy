@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder", "priestperil", "auto:hazeelcult", "biohazard", "auto:junglepotion", "death"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder", "priestperil", "auto:hazeelcult", "biohazard", "auto:junglepotion", "death", "troll"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -558,6 +558,8 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
     // and Death Plateau's (Saba's cave, Tenzing's hut and yard, the secret way, Harold's room: quest::death::leave)
     if cur != Some("death") { if let Some(v) = super::death::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
+    // and Troll Stronghold's way (troll country, the stronghold, the prison: quest::troll::leave walks it home)
+    if cur != Some("troll") { if let Some(v) = super::troll::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
     // on the Gnome course's upper platforms or inside the pipes' tube, whatever the bot is doing: the next obstacle
     if let Some(v) = super::train::pocket_actions(w) { return Some(v); }
     None

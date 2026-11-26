@@ -43,7 +43,7 @@ pub const REQS: &[(&str, &[(u8, u8)])] = &[
     // quest_seaslug.rs2:40 `stat(firemaking) < 30`
     ("auto:seaslug", &[(STAT_FIREMAKING, 30)]),
     // quest_troll.rs2 `stat(agility) < 15` (and a level-113 troll)
-    ("auto:troll", &[(STAT_AGILITY, 15)]),
+    ("troll", &[(STAT_AGILITY, 15)]),
     // area_digsite.rs2:617 agility 10, itexam_chemistry.rs2 herblore 10, digsite_workman.rs2:62 thieving 25
     ("auto:itexam", &[(STAT_AGILITY, 10), (STAT_HERBLORE, 10), (STAT_THIEVING, 25)]),
     // ikov_dungeon.rs2:158 `stat(thieving) >= 42`
@@ -652,7 +652,7 @@ mod tests {
         let w = steel(&[(STAT_AGILITY, 1), (STAT_HERBLORE, 1), (STAT_THIEVING, 5)]);
         assert_eq!(train("auto:itexam", &w, 0), None);
         // troll is Agility only (not in TRAIN_FOR, for its level-113 troll, but trainable)
-        assert_eq!(train("auto:troll", &w, 0), Some(("training Agility 1/15".into(), Do::Agility)));
+        assert_eq!(train("troll", &w, 0), Some(("training Agility 1/15".into(), Do::Agility)));
     }
 
     #[test]
