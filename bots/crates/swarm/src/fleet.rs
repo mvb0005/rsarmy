@@ -3057,7 +3057,17 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let safe = crate::courier::food::meet_safe(name, w, sh, exec.busy());
         crate::chatmarket::meet_tick(name, w, out, exec, sh, &mut ss.meet, safe);
     }
-    let lobster = match food_desk { Some(i) if !on_stage && !delivery_window => crate::courier::food::think(name, i, w, sh, window_recent), _ => None };
+    // a cross-pod hand-over from a food desk's stock (handover.rs, a noted entry: lobsters to crafter 2's line in swarm-rc,
+    // BACKLOG 12): only between Steels, at its own booth; while it runs the desk waits (its bank_step would re-bank the notes)
+    let handing_food = match food_desk {
+        Some(i) if !on_stage => {
+            let safe = !in_trade(w) && !window_recent && crate::courier::food::by_desk(i, w) && !crate::desk::has_work(sh, &crate::courier::food::spec(i)) && !crate::chatmarket::meeting(name);
+            crate::handover::tick(name, w, out, exec, sh, safe)
+        }
+        _ => false,
+    };
+    if handing_food { at_desk = true; }
+    let lobster = match food_desk { Some(i) if !on_stage && !delivery_window && !handing_food => crate::courier::food::think(name, i, w, sh, window_recent), _ => None };
     if lobster.is_some() && !exec.busy() { at_desk = true; }
     // the loot runners (courier.rs loot): a desk at the meet spot by the pen
     let is_loot_runner = crate::courier::loot::is_runner(&m);
