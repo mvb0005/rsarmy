@@ -140,10 +140,9 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     let solo = FEEDERS_ONLINE.load(Ordering::Relaxed) == 0;
     let stock = w.bank_seen && w.bank.count(ESSENCE) > 0;
     if let Some(here) = site::of_region(w.region()) {
-        let may = std::ptr::eq(here, &site::AIR) || w.base_level(STAT_RUNECRAFT) >= 20;
-        if w.inv.count(ESSENCE) > 0 && may && !w.in_danger() {
-            return vec![Action::OpLoc { op: 1, id: here.altar.0, x: here.altar.1, z: here.altar.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }];
-        }
+        // essence in the line's altar: the tick crafts it once the desk has booked the trade (the planner runs the moment
+        // the window closes: crafting here read every trade as failed, 2026-11-26)
+        if std::ptr::eq(here, LINE) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
         if !std::ptr::eq(here, LINE) || w.in_danger() || runes(w) >= RUNE_BANK_AT || (solo && stock) { return vec![site::exit_altar(w)]; }
         let s = LINE.crafter_spot;
         return if w.dist(s.0, s.1) > 0 { vec![Action::WalkTo(s.0, s.1)] } else { vec![] };
@@ -396,7 +395,7 @@ mod tests {
         let mut w = world(0);
         w.me.pos = Some((2841, 4830, 0));
         fill(&mut w, ESSENCE, 25);
-        assert!(matches!(plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.altar.0));
+        assert!(plan(&w, &rt).is_empty(), "the tick crafts, after the desk books the trade");
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((AIR_RUNE, 100));
         FEEDERS_ONLINE.store(3, Ordering::Relaxed);
         assert!(matches!(plan(&w, &rt).as_slice(), [Action::WalkTo(2842, 4833)]), "fed: to the desk tile");
