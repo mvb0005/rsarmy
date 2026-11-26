@@ -665,6 +665,28 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
     }
 }
 
+/// Saradomin altars on the ground floor (content maps: loc 409 `altar`, op1 Pray-at, `skill_prayer/scripts/altar.rs2` refills
+/// prayer to the base level): Lumbridge church (m50_50 43,5) and Varrock church (m50_54 53,30). Banks restore nothing
+pub const ALTARS: [(i32, i32); 2] = [(3243, 3205), (3253, 3486)];
+pub const ALTAR_LOC: u16 = 409;
+/// Prayer below half (docs/PRAYER.md: the combat prayers need 1+ point, and only an altar or a potion refills): the nearest
+/// altar, from the surface outside the pen (a food pen's fighter on its food trip; a no-food pen's from the pen itself).
+/// At most one try per 10 min per fighter, so a blocked altar can't loop.
+fn altar_plan(name: &str, w: &World, pen: &Pen) -> Option<Vec<Action>> {
+    let (pts, base) = (w.stats.get(&crate::duel::PRAYER).map(|s| s.1)?, w.base_level(crate::duel::PRAYER));
+    if base < 4 || pts as u32 * 2 >= base as u32 || w.region() != Region::Surface || in_dungeon(w) || (pen.here(w) && pen.food > 0) { return None; }
+    static TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+    let &(x, z) = ALTARS.iter().min_by_key(|a| w.dist(a.0, a.1))?;
+    let mut t = TRIED.lock().unwrap();
+    if w.dist(x, z) > 3 {
+        if t.get(name).is_some_and(|i| i.elapsed() < Duration::from_secs(600)) { return None; }
+        return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 2))]);
+    }
+    t.insert(name.to_string(), Instant::now());
+    eprintln!("[rcarmy] {name}: ALTAR praying at {x},{z} (prayer {pts}/{base})");
+    Some(vec![Action::OpLocOnce { op: 1, id: ALTAR_LOC, x, z, timeout: 8 }])
+}
+
 /// Fighter planner in farm mode (army::plan, Job::Duelist). Before leaving the guard camp the fighter banks its guard
 /// loot at the Falador west bank (iron daggers, bones: up to 23 slots, 2026-11-17); after that, only its pen's item is
 /// ever picked up.
@@ -690,6 +712,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if w.region() == Region::Surface && !in_dungeon(w) {
         if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }
     }
+    if let Some(v) = altar_plan(name, w, pen) { return v; }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
     if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
         // short of food for a hard pen: its food bank first (Draynor: the way to Edgeville passes it; Edgeville for the Wilderness pen)
@@ -1343,6 +1366,25 @@ pub(crate) fn test_on_shift(name: &str, on: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn low_prayer_takes_the_nearest_altar() {
+        let mut w = World::default();
+        w.me.pos = Some((3250, 3243, 0)); // the goblins pen (no food): from the pen itself
+        w.stats.insert(crate::duel::PRAYER, (13363, 0)); // base 30, 0 points
+        let v = altar_plan("T1", &w, &GOBLINS).expect("an altar trip");
+        assert!(matches!(&v[0], Action::Travel(_)) && format!("{v:?}").contains("3243") && format!("{v:?}").contains("3205"), "Lumbridge church: {v:?}");
+        w.me.pos = Some((3244, 3206, 0));
+        assert!(matches!(altar_plan("T1", &w, &GOBLINS).as_deref(), Some([Action::OpLocOnce { op: 1, id: ALTAR_LOC, .. }])));
+        assert!(altar_plan("T1", &w, &GOBLINS).is_some(), "at the altar: pray again until refilled");
+        w.me.pos = Some((3250, 3243, 0));
+        assert!(altar_plan("T1", &w, &GOBLINS).is_none(), "one try per 10 min: no loop");
+        w.stats.insert(crate::duel::PRAYER, (13363, 15));
+        assert!(altar_plan("T2", &w, &GOBLINS).is_none(), "half or more: keep fighting");
+        w.stats.insert(crate::duel::PRAYER, (13363, 3));
+        w.me.pos = Some((3112, 3760, 0)); // inside the hobgoblin pen (a food pen): only on its food trip
+        assert!(altar_plan("T3", &w, &HOBGOBLINS).is_none());
+    }
+
     use super::*;
     use crate::army::{Live, Member};
     /// the loot runner book (courier::loot::BOOK), ASSIGN, STATS, the kill books: process-wide state that the pen tests read
