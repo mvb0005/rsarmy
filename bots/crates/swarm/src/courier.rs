@@ -1543,6 +1543,8 @@ pub mod loot {
     pub fn think(name: &str, m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: bool) -> bool {
         let Some(pen) = pen_of_member(m) else { return false };
         let Some(spec) = desk(pen) else { return false };
+        // no food errands (it carries nothing but the load): a drafted shift pilot stood at the cooks' food desk (Bo Chandl)
+        if super::food_errand(name) { super::food_errand_end(name); }
         let serving = crate::desk::has_work(sh, &spec);
         let held: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
         let here = at_spot(m, w);
