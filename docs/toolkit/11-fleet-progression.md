@@ -124,6 +124,28 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    sites. Tick 150 ms mean / 224 p95 at 484 players (153 / 290 before). RAISE restarted the anvils at once. It also exposed a
    hand-over bug: 27 bars and a hammer left no slot for the notes, and 5 Smiths' withdraws timed out. Fixed in 95faca5 (0 since).
 
+5. **Law and nature talismans (2026-11-25; farm.rs pen `hobgoblins`).** User: "put some of our combat bots focused on
+   getting law and nature talismans". From content: **no npc drops a law talisman** in rev 274 (only the Troll Stronghold
+   reward and Dunstan's re-gift after it, to an account holding none). Nature comes only from the gem table `randomjewel`
+   (4/128) and only on the surface (`coordz > 6400` gives chaos, so the Edgeville dungeon giants never drop one). Per kill:
+   fire giant 1/367 (underground), shadow warrior 1/512 (underground), moss giant 1/1024 (surface clusters of 3-5), hill
+   giant 1/1365, hobgoblin 1/2048, armed skeleton 1/2048. Site: the **Wilderness hobgoblin mine** (26 hobgoblin_unarmed,
+   level 28, Wilderness 28-32, single-way, aggressive in the Wilderness, nothing else within 25 tiles; 79 s and risk 187
+   from the Edgeville bank). Pen cap 6 (the spawns absorb ~9), gate hp 40 / att-str 25, food 6 (lobster desk or cooks),
+   food bank and retreat at Edgeville. Every pen now picks up talismans on its own kill tiles; law and nature go to the
+   nearest bank at once, the rest with the next loot trip. Banks are per account, so each Steel holds its own; moving them
+   into one account is a trade job (the body-runes collector pattern). **Live** 16:00-16:47 local, 484 players: 6/6 at the
+   mine 10 min after the deploy; ~85 kills/h per Steel in the steady windows (model 115), 0 Steel deaths, 0 nature yet
+   (~250 kills, 0.12 expected); air 1, body 2, earth 1 picked up elsewhere, body 1 banked, 0 lost. Two other agents'
+   deploys (16:18, 16:46) each cost ~10 min: after a reload the Steels have no stats and walk to the open pens first.
+   Tick 211-577 ms mean (p95 320-867) at 484, dominated by other loads. **Projection ~0.25 nature/h (~6/day), ~0.34/h
+   without reloads.** A worn ring of wealth would roughly double it (`randomjewel` rolls random(65)).
+   **RC follow-up (not built):** nature RC 44 (9 xp, ruins on Karamja, double at 91), law RC 54 (9.5 xp, ruins on Entrana).
+   Rev 274 has no pure essence: rune essence works for both. The Entrana monk refuses any weapon or armour, worn or held
+   (`has_entrana_restricted_items`: every weapon/armour category, pickaxes, axes, capes), so law crafters and ferries go
+   naked and bank-to-bank via Port Sarim. Karamja needs the 30 gp boat (or the Brimhaven route). Law talismans need
+   Troll Stronghold (Death Plateau first), then Dunstan re-gifts one each time the account holds none.
+
 ## (f) Open questions for the user
 1. Stock bank: the QM's bank, or a dedicated "Armoury" account?
 2. The combat budget: is 2 h per bot per day right, and should the RC group and the Diggers be exempt?
