@@ -372,6 +372,8 @@ pub struct Flick {
     /// a batch in flight: (frame sent, the prayers it should leave on)
     pending: Option<(u64, u16)>,
     drops_run: u32, paused_until: u64, boost_off_until: u64,
+    /// the frame of the last batch sent (one per frame: pre_attack runs after step in the same frame)
+    sent_frame: Option<u64>,
     /// the last frame a point drained (a dropped re-arm is invisible in the varps: the drain shows it)
     drained_at: Option<u64>,
     pub toggles: u64, pub drops: u64, pub lag: u64,
@@ -394,11 +396,12 @@ impl Flick {
     /// roll in the tick that attack is read). Only from a settled state (nothing in flight, no pause); takes this frame's turn
     pub fn pre_attack(&mut self, i: &FlickIn) -> FlickCmd {
         let want = if i.able && i.frame >= self.boost_off_until { i.want } else { i.want & PROTECT };
-        if !i.able || self.pending.is_some() || !i.can_toggle || i.frame < self.paused_until || i.on == want || self.last_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
+        // flick_frame has already stepped this frame (it runs before the think): only a frame where it sent nothing
+        if !i.able || self.pending.is_some() || !i.can_toggle || i.frame < self.paused_until || i.on == want || self.sent_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
         let (off, on) = (i.on & !want, want & !i.on);
         if (off.count_ones() + on.count_ones()) as usize + 1 > MAX_USER_EVENTS { return FlickCmd::None; }
         let cmd = FlickCmd::Set { off, on };
-        self.last_frame = Some(i.frame);
+        self.last_frame = Some(i.frame); self.sent_frame = Some(i.frame);
         if i.on == 0 && on != 0 { self.armed = Some(i.frame); }
         self.toggles += 1; self.pending = Some((i.frame, cmd.after(i.on)));
         cmd
@@ -444,7 +447,7 @@ impl Flick {
             }
             FlickCmd::Prep { .. } => {}
         }
-        if cmd != FlickCmd::None { self.toggles += 1; self.pending = Some((i.frame, cmd.after(i.on))); }
+        if cmd != FlickCmd::None { self.toggles += 1; self.pending = Some((i.frame, cmd.after(i.on))); self.sent_frame = Some(i.frame); }
         cmd
     }
 }
@@ -793,7 +796,9 @@ mod flick_tests {
     #[test]
     fn prayers_go_on_ahead_of_the_farms_first_attack() {
         let mut fl = Flick::default();
-        assert_eq!(fl.pre_attack(&fin(5, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 });
+        let mut i = fin(5, 0, MELEE3); i.fighting = false;
+        assert_eq!(fl.step(&i), FlickCmd::None, "flick_frame ran first this frame: no fight yet");
+        assert_eq!(fl.pre_attack(&fin(5, 0, MELEE3)), FlickCmd::Set { off: 0, on: MELEE3 }, "the farm's first attack, same frame");
         assert_eq!(fl.step(&fin(5, 0, MELEE3)), FlickCmd::None, "it took this frame's turn");
         assert_eq!(fl.pre_attack(&fin(6, 0, MELEE3)), FlickCmd::None, "in flight: nothing more");
         assert_eq!(fl.step(&fin(6, MELEE3, MELEE3)), FlickCmd::None, "landed; armed at 5");
