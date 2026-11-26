@@ -19,7 +19,7 @@ STREAMED = ["podrun.py", "q.py", "triage.py", "fixes.py", "quest-stuck.py"]
 COMMITS = "commits.txt"
 K = ["kubectl", "--context", "rsarmy", "-n", "rsarmy"]
 # in the pod: unpack, run, clean up; the tool's exit code is the pod's
-SH = 'd=$(mktemp -d) && tar -xf - -C "$d" || exit 9; t="$1"; shift; RSARMY_IN_POD=1 RSARMY_STREAMED=1 python3 "$d/$t" "$@"; r=$?; rm -rf "$d"; exit $r'
+SH = 'd=$(mktemp -d) && tar -xf - -C "$d" || exit 9; t="$1"; shift; l="$1"; shift; RSARMY_IN_POD=1 RSARMY_STREAMED=1 timeout -k 3 "$l" python3 "$d/$t" "$@"; r=$?; rm -rf "$d"; exit $r'
 
 def in_pod():
     return bool(os.environ.get("RSARMY_IN_POD"))
@@ -78,7 +78,7 @@ def contains(running, fix):
 
 def pods():
     r = subprocess.run(K + ["get", "pods", "-o", "jsonpath={range .items[?(@.status.phase=='Running')]}{.metadata.name}{'\\n'}{end}"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, timeout=30)
     if r.returncode != 0: sys.exit(f"kubectl get pods failed: {r.stderr.strip()[:300]}")
     want = os.environ.get("SWARM")
     return [p for p in r.stdout.split() if p.startswith("swarm-") and p.endswith("-0") and (not want or p == want + "-0")]
@@ -100,21 +100,26 @@ def dispatch(file):
         sys.exit(f"no Running swarm pod matched (SWARM={os.environ.get('SWARM', '<all>')}); refusing to read the host's "
                  "stale .tui (RSARMY_LOCAL=1 forces it, for replays only)")
     data, rc = bundle(), 0
-    limit = int(os.environ.get("POD_TIMEOUT", "240"))
+    # per-pod cap and a total budget under the watchdog's 600 s kill (3 pods x 240 s overran it: no TIMEOUT line ever printed)
+    limit = int(os.environ.get("POD_TIMEOUT", "170"))
+    budget = int(os.environ.get("POD_BUDGET", "520"))
+    T0 = time.time()
     for p in ps:
         print(f"===== {p}", flush=True)
         t0 = time.time()
+        lim = max(10, min(limit, budget - (t0 - T0)))
         # one pod's hang (a metrics.db lock wait, a cold 2 GB scan) must not starve the pods after it
-        pr = subprocess.Popen(K + ["exec", "-i", p, "-c", "rcarmy", "--", "sh", "-c", SH, "sh", os.path.basename(file)] + sys.argv[1:],
+        pr = subprocess.Popen(K + ["exec", "-i", p, "-c", "rcarmy", "--", "sh", "-c", SH, "sh", os.path.basename(file), str(int(lim))] + sys.argv[1:],
                               stdin=subprocess.PIPE, start_new_session=True)
         try:
-            pr.communicate(data, timeout=limit)
+            pr.communicate(data, timeout=lim + 8)
             r = pr.returncode
+            if r == 124: print(f"===== {p}: TIMEOUT after {lim:.0f} s (killed in the pod)", flush=True)
         except subprocess.TimeoutExpired:
             try: os.killpg(pr.pid, 9)
             except OSError: pr.kill()
             pr.wait()
-            print(f"===== {p}: TIMEOUT after {limit} s", flush=True)
+            print(f"===== {p}: TIMEOUT after {lim:.0f} s", flush=True)
             r = 124
         print(f"===== {p}: {time.time() - t0:.0f} s", flush=True)
         rc = rc or r
