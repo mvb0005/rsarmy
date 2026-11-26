@@ -10,7 +10,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-1. **Loot runner reserves slots when it answers** (`courier.rs` loot, `desk.rs`). A runner says "trade me (28 free)",
+1. **Loot runner reserves slots when it answers** (doing 2026-11-26) (`courier.rs` loot, `desk.rs`). A runner says "trade me (28 free)",
    then fills with other Steels' loads before the first one trades ("doesn't have enough inventory space"); 07e18a8 only
    stops the bench loop. Reserve the asked slots at answer time, release on trade or timeout.
    Exit: 0 "enough inventory space" refusals at loot desks over 60 min.

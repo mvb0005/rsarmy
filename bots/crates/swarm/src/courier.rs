@@ -1475,8 +1475,9 @@ pub mod loot {
         spot: Option<(i32, i32)>,
         open: bool,
         seen: Option<Instant>,
-        /// Steel → the slots it asked to hand in
-        wants: HashMap<String, u32>,
+        /// Steel → the slots it asked to hand in, and when the runner answered `trade me` (the reservation: it counts until
+        /// the trade books or ASK_WAIT passes, when the Steel asks again)
+        wants: HashMap<String, (u32, Instant)>,
         /// desk trades booked (the desk's `done` as last seen), and when each was
         done: u64, takes: Vec<Instant>, took_items: u64,
         /// what the runner held when its deposit began (plan), and the Steels' loads taken since the last deposit: the pack
@@ -1498,6 +1499,11 @@ pub mod loot {
     pub fn answer(steel_of_pen: bool, buy: bool, obj: u16, n: u32, free: usize) -> Option<bool> {
         if !steel_of_pen || buy || obj != chatmarket::LOOT || n == 0 { return None; }
         Some(free as u32 >= n)
+    }
+    /// Slots promised to answered Steels other than `who` whose answer is younger than ASK_WAIT (a re-asking Steel's old
+    /// promise is its own, not extra).
+    pub fn promised(wants: &HashMap<String, (u32, Instant)>, who: &str, now: Instant) -> u32 {
+        wants.iter().filter(|(p, (_, at))| p.as_str() != who && now.saturating_duration_since(*at) < chatmarket::ASK_WAIT).map(|(_, (n, _))| *n).sum()
     }
     /// what the runner banks: everything it holds (it carries nothing but the load), except the boat fares while west
     pub fn bank_kinds(inv: &[(u16, u32)], west: bool) -> Vec<u16> {
@@ -1606,18 +1612,19 @@ pub mod loot {
         let window = in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
         chatmarket::owner_listen(name, 0, &[spec.name], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
             let ours = s.roster.iter().any(|x| x.name == h.who && x.job == Job::Duelist && !x.retired) && crate::farm::pen_of(h.who).is_some_and(|p| p.name == pen);
-            let yes = answer(ours, h.buy, h.obj, h.n, free)?;
-            let ask = chatmarket::render_ask(h.buy, h.item, h.n);
             let mut all = BOOK.lock().unwrap();
             let b = all.entry(pen).or_default();
+            let reserved = promised(&b.wants, h.who, Instant::now()) as usize;
+            let yes = answer(ours, h.buy, h.obj, h.n, free.saturating_sub(reserved))?;
+            let ask = chatmarket::render_ask(h.buy, h.item, h.n);
             if yes {
                 crate::desk::enqueue(s, &spec, h.who);
-                b.wants.insert(h.who.to_string(), h.n);
+                b.wants.insert(h.who.to_string(), (h.n, Instant::now()));
                 b.answers += 1;
-                Some((chatmarket::render_trade(h.who), format!("{name}: LOOT RUNNER answer {} {ask}: trade me ({free} free)", h.who)))
+                Some((chatmarket::render_trade(h.who), format!("{name}: LOOT RUNNER answer {} {ask}: trade me ({free} free, {reserved} reserved)", h.who)))
             } else {
                 b.nos += 1;
-                Some((chatmarket::render_no(h.who, "loot"), format!("{name}: LOOT RUNNER answer {} {ask}: no loot ({free} free)", h.who)))
+                Some((chatmarket::render_no(h.who, "loot"), format!("{name}: LOOT RUNNER answer {} {ask}: no loot ({free} free, {reserved} reserved)", h.who)))
             }
         });
         // every trade booked since the last look: one line per Steel
@@ -1653,7 +1660,7 @@ pub mod loot {
         }
         // a queued Steel whose load doesn't fit the free slots is not served: bank first (Gwen kept 15 free after Fen's load
         // and sat serving Ada's 20-slot load, "doesn't have enough inventory space", for 2 h, 2026-11-25)
-        let need = BOOK.lock().unwrap().get(pen).and_then(|b| b.wants.values().max().copied()).unwrap_or(0) as usize;
+        let need = BOOK.lock().unwrap().get(pen).and_then(|b| b.wants.values().map(|(n, _)| *n).max()).unwrap_or(0) as usize;
         let serving = desk(pen).is_some_and(|d| crate::desk::has_work(sh, &d)) && w.free_slots() >= need;
         let held: Vec<(u16, u32)> = w.inv.slots.iter().flatten().copied().collect();
         let kinds = bank_kinds(&held, west);
@@ -1695,6 +1702,22 @@ pub mod loot {
         use super::*;
 
         /// `wts loot 18` from a Steel of the pen is answered `trade me` with the room, `no loot` without; nothing else is ours
+        #[test]
+        fn reservation_counts_other_steels_until_timeout() {
+            let now = Instant::now();
+            let mut w: HashMap<String, (u32, Instant)> = HashMap::new();
+            w.insert("Ada".into(), (20, now));
+            w.insert("Fen".into(), (5, now));
+            assert_eq!(promised(&w, "Gus", now), 25);
+            assert_eq!(promised(&w, "Ada", now), 5, "own old promise is not extra");
+            // 28 free, 25 promised: a 10-slot ask is refused, a 3-slot one fits
+            assert_eq!(answer(true, false, chatmarket::LOOT, 10, 28usize.saturating_sub(25)), Some(false));
+            assert_eq!(answer(true, false, chatmarket::LOOT, 3, 28usize.saturating_sub(25)), Some(true));
+            // after ASK_WAIT the promises lapse
+            let later = now + chatmarket::ASK_WAIT + Duration::from_secs(1);
+            assert_eq!(promised(&w, "Gus", later), 0);
+        }
+
         #[test]
         fn answers_wts_loot() {
             use rs_proto::chat::{pack, unpack};
