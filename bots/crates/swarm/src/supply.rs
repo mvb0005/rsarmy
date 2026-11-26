@@ -1057,6 +1057,9 @@ const GUILD_CLAIM: Duration = Duration::from_secs(20 * 60);
 const GUILD_REFUSED: Duration = Duration::from_secs(3 * 60);
 /// coins carried over the price (the rest rides along to the pen)
 const GUILD_MARGIN: u32 = 100;
+/// more coins than this with no guild buy open (a sold-out visit's 50-64k) go to the bank: carried to the Wilderness pen they
+/// are the first thing a death drops (bank non-essentials). The next buy withdraws them before asking the Treasurer.
+const GUILD_COIN_KEEP: u32 = 15_000;
 /// outside the guild's door (3191,3363, north wall)
 pub const GUILD_OUT: (i32, i32) = (3191, 3366);
 const LEDGER: &str = ".tui/rune-buys.json";
@@ -1165,13 +1168,27 @@ pub fn guild_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
         g.coins.remove(name);
         b.log.extend(log);
         drop(b);
-        return in_guild(w).then(|| vec![Action::Travel(Goal::near(0, GUILD_OUT.0, GUILD_OUT.1, 2))]);
+        if in_guild(w) { return Some(vec![Action::Travel(Goal::near(0, GUILD_OUT.0, GUILD_OUT.1, 2))]); }
+        if w.inv.count(COINS) > GUILD_COIN_KEEP && w.region() == Region::Surface {
+            return match crate::fleet::nearest_bank(rt, w)? { Ok(booth) => Some(vec![Action::BankOps { booth, ops: vec![crate::exec::BankOp::DepositAll(COINS)], timeout: 45 }]), Err(trip) => Some(trip) };
+        }
+        return None;
     };
     if g.claims.insert(ware.obj, (name.to_string(), g.claims.get(&ware.obj).map_or(now, |c| c.1))).is_none() {
         log.push(format!("{name}: RUNE claims {} ({} coins at npc {}; QP {qp}, spent {} of {GUILD_CAP})", ware.name, shop.price, shop.npc, guild_spent()));
     }
     let need = shop.price + GUILD_MARGIN;
-    let plan = if w.inv.count(COINS) < need {
+    let banked = if w.bank_seen { w.bank.count(COINS) } else { 0 };
+    let plan = if w.inv.count(COINS) < need && w.inv.count(COINS) + banked >= need && w.region() == Region::Surface {
+        // our own banked coins first (a sold-out visit's, GUILD_COIN_KEEP): all of them out (withdraw-all is done once any are held)
+        g.coins.remove(name);
+        b.log.extend(log);
+        drop(b);
+        return match crate::fleet::nearest_bank(rt, w)? {
+            Ok(booth) => Some(vec![Action::BankOps { booth, ops: vec![crate::exec::BankOp::DepositAll(COINS), crate::exec::BankOp::Withdraw { obj: COINS, got: COINS, noted: false, min: 0 }], timeout: 45 }]),
+            Err(trip) => Some(trip),
+        };
+    } else if w.inv.count(COINS) < need {
         // coins: on the Treasurer's book (rcarmy pays us at the coin_out desk), at its spot
         g.coins.insert(name.to_string(), need);
         let spot = crate::fleet::treasury_spot().unwrap_or(HUB);
@@ -1693,6 +1710,20 @@ mod tests {
         let c = crate::fleet::coin_out_desk().at;
         at.me.pos = Some((c.0 + 9, c.1 - 9, 0));
         assert!(guild_plan("Lee Steel", &at, &rt).unwrap().is_empty());
+        // its own banked coins come first (a sold-out visit banked them), at the nearest bank
+        let bk = crate::fleet::BANKS[0];
+        let mut rich = guild_world(500);
+        rich.me.pos = Some((bk.1, bk.2, 0)); rich.bank_seen = true; rich.bank.slots = vec![Some((COINS, 64_000))];
+        let p = guild_plan("Lee Steel", &rich, &rt).unwrap();
+        assert!(matches!(p.as_slice(), [Action::BankOps { ops, .. }] if matches!(ops.as_slice(), [crate::exec::BankOp::DepositAll(COINS), crate::exec::BankOp::Withdraw { obj: COINS, .. }])), "{p:?}");
+        // nothing open to buy and 64k carried: banked, not taken to the pen
+        guild_reset();
+        let mut left = guild_world(64_100);
+        left.me.pos = Some((bk.1, bk.2, 0));
+        let p = guild_plan("Nobody Steel", &left, &rt).unwrap();
+        assert!(matches!(p.as_slice(), [Action::BankOps { ops, .. }] if matches!(ops.as_slice(), [crate::exec::BankOp::DepositAll(COINS)])), "{p:?}");
+        left.inv.slots[0] = Some((COINS, 9_000));
+        assert!(guild_plan("Nobody Steel", &left, &rt).is_none(), "loot coins under GUILD_COIN_KEEP stay");
         guild_reset();
     }
 }
