@@ -381,6 +381,12 @@ impl Exec {
     fn appr(&self, id: u16, x: i32, z: i32) -> (i32, i32) { self.approach.get(&(id, x, z)).copied().unwrap_or((x, z)) }
     pub fn set(&mut self, plan: Vec<Action>) { self.queue = plan.into(); self.current = None; self.st = St::default(); }
     /// (a parked status counts: the session reports it before the planner may set the next plan)
+    /// The caller isn't ticking the executor (a random event's stage drives the bot): the current action's clocks stand
+    /// still, so it isn't "wedged" or "timed out" for the seconds the event took (swarm-wood Woodcutters: 'op1 loc N' still
+    /// current after 49 s, 1263 fails on Eli Mason, 2026-11-26).
+    pub fn pause(&mut self) {
+        if self.current.is_some() { let n = Instant::now(); self.st.started = Some(n); if self.st.leg_started.is_some() { self.st.leg_started = Some(n); } }
+    }
     pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() || self.held.is_some() }
     /// the npc the running action works: an OpNpcId's nid, or the one an OpNpc last clicked (events: never fled from)
     pub fn npc_target(&self) -> Option<u16> {

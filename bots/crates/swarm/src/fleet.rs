@@ -119,6 +119,9 @@ pub const KEEP: [u16; 31] = [LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 
 /// 180 s and a 10-hp gatherer regenerates ~3 of it, so two shrimps (3 each) carry it through (world.rs
 /// `ten_hp_gatherer_with_two_shrimps_survives_a_triffid_poison`). Two slots of 28.
 pub const GATHER_FOOD: u32 = 2;
+/// Gatherers no longer fetch food (user 2026-11-26: deaths are fine; the cooks' desk was empty and Woodcutters queued at it
+/// 150 s each time). GATHER_FOOD stays the cap on what the desk gives and what a bot keeps; one that holds food still eats it.
+const GATHER_FETCH: bool = false;
 /// food trips at once, fleet-wide, per pod (24 had a quarter of the 104 woodcutters off their trees, normal-tree xp/h 3.9k vs
 /// 7.0k, 2026-11-22; with the cooks' desk serving two shrimps a trip, 10)
 const FOOD_TRIPS_MAX: usize = 10;
@@ -182,7 +185,7 @@ fn food_trip(name: &str, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
 /// (a Fisher on a combat shift: the shift's food, farm::SHIFT_FOOD)
 fn food_want(job: Job, name: &str) -> u32 {
     if job == Job::Fisher && crate::farm::on_shift(name) { return crate::farm::SHIFT_FOOD; }
-    match job { Job::Woodcutter | Job::Digger | Job::Fisher => GATHER_FOOD, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_FOOD, _ => 0 }
+    match job { Job::Woodcutter | Job::Digger | Job::Fisher => if GATHER_FETCH { GATHER_FOOD } else { 0 }, Job::Carrier => crate::courier::QUEST_FOOD, Job::Duelist => crate::farm::GIANT_FOOD, _ => 0 }
 }
 /// a cook mid-trade with a fisher at the legacy fish desk (the food desk waits for it)
 fn in_trade_legacy(sh: &Arc<Mutex<Shared>>, name: &str) -> bool { sh.lock().unwrap().fleet.cook_desks.get(name).is_some_and(|d| d.current.is_some()) }
@@ -1214,7 +1217,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             // cooked fish handed back by a cook are dropped while walking (think: drop_food); not a stop here
             // two pieces of food against poison, once (kept, eaten only on a poison)
-            if let Some(v) = food_trip(&m.name, w, rt, sh) { return v; }
+            if GATHER_FETCH { if let Some(v) = food_trip(&m.name, w, rt, sh) { return v; } }
             // a full pack: a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
             let process = if m.job == Job::Woodcutter { fletch_action(w) } else { None };
             let source = match m.job {
@@ -3494,11 +3497,7 @@ mod fletch_tests {
         assert_eq!(food.flow, crate::desk::Flow::ToPartner);
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12)]);
         live(&mut s, "Wes Hewer", &[(AXE, 1)]);
-        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), Some(vec![(crate::courier::SHRIMPS, GATHER_FOOD)]));
-        live(&mut s, "Wes Hewer", &[(AXE, 1), (crate::courier::SHRIMPS, 1)]);
-        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), Some(vec![(crate::courier::SHRIMPS, GATHER_FOOD - 1)]), "tops up");
-        live(&mut s, "Wes Hewer", &[(crate::courier::SHRIMPS, GATHER_FOOD)]);
-        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), None, "fed");
+        assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), None, "gatherers fetch no food (GATHER_FETCH off)");
         live(&mut s, "Ann Cook", &[]);
         live(&mut s, "Wes Hewer", &[(AXE, 1)]);
         assert_eq!(cook_food_load(&s, &food, "Wes Hewer"), None, "the owner has none");
@@ -3520,13 +3519,13 @@ mod fletch_tests {
         s.roster.push(mem("Ike Fisher-cf", Job::Fisher));
         live(&mut s, "Ike Fisher-cf", &[(NET, 1)]);
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 12), (crate::farm::ANCHOVIES, 1), (crate::farm::ANCHOVIES, 1), (crate::farm::ANCHOVIES, 1)]);
-        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), Some(vec![(crate::courier::SHRIMPS, GATHER_FOOD)]));
+        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), None, "off shift: no food");
         crate::farm::test_on_shift("Ike Fisher-cf", true);
         assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), Some(vec![(crate::farm::ANCHOVIES, 3), (crate::courier::SHRIMPS, crate::farm::SHIFT_FOOD - 3)]));
         crate::farm::test_on_shift("Ike Fisher-cf", false);
         // off shift: shrimps first, then anchovies (they heal the same)
         live(&mut s, "Ann Cook", &[(crate::courier::SHRIMPS, 1), (crate::farm::ANCHOVIES, 1), (crate::farm::ANCHOVIES, 1)]);
-        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), Some(vec![(crate::courier::SHRIMPS, 1), (crate::farm::ANCHOVIES, 1)]));
+        assert_eq!(cook_food_load(&s, &food, "Ike Fisher-cf"), None);
         assert!(KEEP.contains(&crate::farm::ANCHOVIES), "a fisher's full-pack drop keeps its anchovies");
     }
 
