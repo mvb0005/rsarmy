@@ -129,6 +129,9 @@ pub fn need(quest: &str, stage: usize) -> Option<Need> {
         // Witch's House: the shapeshifter's four forms back to back in the shed (levels 19-53, max hits 2-5, 144 hp in all).
         // Food from stage 1 on, bought before the house (no supply trips from behind its locked doors).
         ("ball", 1..=3) => Some(Need { food: super::ball::SHED_FOOD, safe: (0, super::ball::AT_BOY.1, super::ball::AT_BOY.2), pocket: super::ball::in_property }),
+        // Death Plateau: the secret way runs along the plateau's foot (thrower trolls, death_troll_thrower*, max 9); the
+        // journal's map stages read as index 14 (death.md: ~death_get_map >= given_supplies). Food bought before the hut
+        ("death", 14) => Some(Need { food: 4, safe: (0, super::death::AT_DENULTH.1, super::death::AT_DENULTH.2), pocket: super::death::in_pocket }),
         _ => None,
     }
 }

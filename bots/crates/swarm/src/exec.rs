@@ -139,6 +139,10 @@ pub enum Action {
     /// take a worn item off (op1 on wornitems:wear, its wear slot); resent every 3 s until `until` (added for waterfall:
     /// Glarial's tomb refuses anyone carrying or wearing weapons or armour)
     Unwield { obj: u16, until: Cond, timeout: u64 },
+    /// added for death (quest/death.rs): one round of Harold's dice after the talk that offered to gamble. Answers the
+    /// count dialog (newer than `after`) with `bet`, presses Roll once the interface reads "Your roll...", continues
+    /// past "You win!"/"You lose!" and any chat; done on the payout message with nothing open.
+    Dice { bet: u32, after: u64, timeout: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -164,7 +168,7 @@ impl Action {
         match self {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj", Action::UseOnObj { .. } => "use_on_obj",
-            Action::Dialog { .. } => "dialog", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
+            Action::Dialog { .. } => "dialog", Action::Dice { .. } => "dice", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
         }
@@ -186,6 +190,7 @@ impl Action {
             Action::TakeObj { x, z, obj, .. } => format!("take {obj} at {x},{z}"),
             Action::UseOnObj { x, z, obj, use_obj, .. } => format!("use {use_obj} on obj {obj} at {x},{z}"),
             Action::Dialog { .. } => "dialogue".into(),
+            Action::Dice { bet, .. } => format!("dice, bet {bet}"),
             Action::Drop { .. } => "drop junk".into(),
             Action::Wait { .. } => "wait".into(),
             Action::AcceptDesign => "accept character design".into(),
@@ -412,7 +417,8 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::UseOnObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. } => *timeout,
+            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. }
+            | Action::Dice { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
             Action::Drop { .. } => 60,
@@ -925,6 +931,31 @@ impl Exec {
                     self.st.last_send = Some(now);
                 }
                 if elapsed > Duration::from_secs(60) { return self.fail("drop timed out".into()); }
+                Status::Running
+            }
+            Action::Dice { bet, after, timeout } => {
+                // death_guard_equiproom.rs2: harold_gamble (p_countdialog), harold_roll (death_dice, "Your roll..."), the
+                // Roll button com_28 (player_roll), p_pausebutton after "You win!"/"You lose!", then dice_winnings' mes
+                const DICE_IF: u16 = 6675;
+                const DICE_ROLL: u16 = 8421;
+                const DICE_TEXT: u16 = 8426;
+                let seen = |m: &str| w.msg_since(self.st.msg0, m);
+                if seen("You do not have that much money") || seen("You have to offer some money") {
+                    return self.fail(format!("dice: bet {bet} refused"));
+                }
+                let paid = seen("Harold has given you") || seen("You give Harold his winnings");
+                if paid && w.chat.is_none() && w.main_if.is_none() { return Status::Done; }
+                if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("dice: timed out (main {:?}, chat {:?})", w.main_if, w.chat)); }
+                if since_send >= Duration::from_millis(900) {
+                    let text = w.texts.get(&DICE_TEXT).map(String::as_str).unwrap_or("");
+                    if self.st.sends & 1 == 0 && w.count_dialog_seq > *after {
+                        out.resume_count(*bet as i32); self.st.sends |= 1;
+                    } else if w.main_if == Some(DICE_IF) {
+                        if text.contains("Your roll") && self.st.sends & 2 == 0 { out.if_button(DICE_ROLL); self.st.sends |= 2; }
+                        else if text.contains("win!") || text.contains("lose!") { out.resume(); }
+                    } else if w.chat.is_some() { out.resume(); }
+                    self.st.last_send = Some(now);
+                }
                 Status::Running
             }
             Action::Wait { until, timeout } => {

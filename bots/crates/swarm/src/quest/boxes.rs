@@ -75,6 +75,7 @@ pub const ALL: &[&[&Area]] = &[
     super::ball::BOXES, super::biohazard::BOXES, super::elena::BOXES, super::haunted::BOXES, super::hunt::BOXES,
     super::manor::BOXES, super::mcannon::BOXES, super::fluffs::BOXES, super::squire::BOXES, super::prince::BOXES,
     super::priestperil::BOXES, super::sheepherder::BOXES, super::waterfall::BOXES, super::train::BOXES,
+    super::death::BOXES,
 ];
 
 /// the bot stands in some quest room or pocket box (a deliverer can't walk in: web walking has no path)
@@ -419,6 +420,7 @@ mod tests {
         ("biohazard::in_pocket", "a union of registered boxes"),
         ("biohazard::in_west", "a union of registered boxes"),
         ("elena::in_pocket", "a union of registered boxes"),
+        ("death::in_pocket", "a union of registered boxes"),
         ("priestperil::in_pocket", "a union of registered boxes (area())"),
         ("waterfall::in_pocket", "a union of registered boxes"),
         ("drunkmonk::in_cave", "any underground tile (z >= 6400)"),

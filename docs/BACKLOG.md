@@ -14,7 +14,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (920 lobsters) before 71c7964 stopped the repeat. The bank visit that should unnote them was never proven. The
    "SHIFT postponed [bank food, desk tried, pantry]" instrument is live: read it, prove the cause, fix it.
    Exit: a shift Fisher with cooked notes withdraws them unnoted on its next bank visit (log line).
-6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). Law talismans have no drop
+6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
 7. **More Cooks for the guild** (fleet.rs tier Cooks). Only 7 Cooks qualify (Cooking 45 plus Fishing 68 for the door).

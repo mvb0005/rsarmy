@@ -300,6 +300,14 @@ pub enum Do {
     // added for quest::train (Crafting): the needle on the held leather, then the leather menu's "make 10" `button`
     // (train::leather_button), one batch of ≤ 10 per plan
     CraftLeather { button: u16 },
+    // added for death
+    /// one game of dice with `npc` (Harold, death_guard_equiproom.rs2): talk, "Would you like to gamble?", answer the
+    /// count dialog with `bet`, roll when the dice interface asks, continue; done on the payout message
+    Dice { npc: u16, at: (u8, i32, i32), bet: u32 },
+    // added for death
+    /// op1 a held item whose script talks (the IOU: three chatplayer lines, then the combination), clicked through until
+    /// `gives` is held
+    OpHeldTalk { obj: u16, gives: u16 },
     Done,
 }
 
@@ -409,6 +417,7 @@ pub mod ball;
 pub mod mcannon;
 pub mod biohazard;
 pub mod boxes;
+pub mod death;
 pub const QUESTS: &[Quest] = &[
     romeojuliet::QUEST,
     runemysteries::QUEST,
@@ -437,6 +446,7 @@ pub const QUESTS: &[Quest] = &[
     sheepherder::QUEST,
     priestperil::QUEST,
     biohazard::QUEST,
+    death::QUEST,
 ];
 /// the quests.json key of a quest id: "auto:<id>" (quest::auto's compiled runner, which quest::role can put in ORDER)
 /// is the same quest as "<id>"
@@ -453,6 +463,8 @@ pub fn quest(id: &str) -> Option<&'static Quest> {
 pub fn missing(id: &str, w: &World) -> Option<String> {
     match id {
         "squire" => squire::missing(w),
+        // only the picked Steels (death::PICKED: the law talisman, backlog item 6); quest::role treats the rest as done
+        "death" => None,
         "biohazard" => biohazard::missing(w),
         "ball" => ball::missing(w),
         id if train::reqs(id).is_some() => train::missing(id, w),
@@ -817,7 +829,8 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     // from there, "no path … (18 tiles searched)" (2026-11-19)
     // + the Witch's House, its cellar, garden and shed (behind quest-locked doors; ball::escape is the way out)
     // + Priest in Peril's temple, cell and mausoleum rooms (quest doors and gates web walking can't pass)
-    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w);
+    let pocket = waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w)
+        || death::in_pocket(w);
     // worthless leftovers of the food supply (survive's cows and range) are dropped, not banked: a burnt piece sent qks1
     // from the Rimmington range to the Draynor bank and back on every batch (2026-11-18)
     const DROP: &[u16] = &[2146 /* burnt meat */, 1739 /* cowhide */, 526 /* bones */];
@@ -1423,6 +1436,20 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             Plan::Act(v)
         }
         Do::Wait { done, timeout } => Plan::Act(vec![Action::Wait { until: done.cond(), timeout }]),
+        // added for death
+        Do::Dice { npc, at, bet } => {
+            let Some(mut v) = go(run, w, rt, at, 1) else { return Plan::Stuck(format!("{}: no way to npc {npc} at {at:?}", title)) };
+            if !v.is_empty() { return Plan::Act(v); }
+            v.push(Action::OpNpc { op: 1, ntype: npc, until: Cond::ChatOpen, timeout: 20 });
+            v.push(Action::Dialog { choices: vec!["Would you like to gamble?"], until: Cond::Lacks(u16::MAX), timeout: 40 });
+            v.push(Action::Dice { bet, after: w.count_dialog_seq, timeout: 60 });
+            Plan::Act(v)
+        }
+        // added for death
+        Do::OpHeldTalk { obj, gives } => Plan::Act(vec![
+            Action::OpHeld { obj, until: Cond::Any(vec![Cond::ChatOpen, Cond::Has(gives)]), timeout: 20 },
+            Action::Dialog { choices: vec![], until: Cond::Has(gives), timeout: 40 },
+        ]),
         // added for fortress
         Do::OpLocLand { loc, op, x, z, at, land } => {
             let Some(mut v) = go(run, w, rt, at, 0) else { return Plan::Stuck(format!("{}: no way to {at:?}", title)) };
@@ -1551,6 +1578,7 @@ pub fn keep_items(quest_id: &str) -> &'static [u16] {
         "ball" => ball::KEEP,
         "mcannon" => mcannon::KEEP,
         "biohazard" => biohazard::KEEP,
+        "death" => death::KEEP,
         "drunkmonk" => drunkmonk::KEEP,
         "squire" => squire::KEEP,
         "priestperil" => priestperil::KEEP,

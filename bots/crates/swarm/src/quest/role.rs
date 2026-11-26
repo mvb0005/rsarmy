@@ -25,7 +25,7 @@ use crate::world::World;
 
 /// Best-verified first. Doric is left out: its spec only talks to Doric (the ores come from the fleet's Quartermaster
 /// kits), so a Steel without a kit would loop.
-pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder", "priestperil", "auto:hazeelcult", "biohazard", "auto:junglepotion"];
+pub const ORDER: &[&str] = &["romeojuliet", "cook", "runemysteries", "sheep", "hetty", "priest", "imp", "druid", "vampire", "haunted", "hunt", "prince", "gobdip", "demon", "drunkmonk", "fortress", "squire", "waterfall", "murder", "fluffs", "elena", "mcannon", "ball", "sheepherder", "priestperil", "auto:hazeelcult", "biohazard", "auto:junglepotion", "death"];
 const MAX_FAILS: u32 = 6;
 /// at most this many Steels on a quest at once; the next one takes its following quest and comes back later. Imp Catcher
 /// hunts the three imps south of Falador for four rare bead drops: more hunters only queue for the same kills (user,
@@ -498,6 +498,11 @@ pub(super) fn gear_off(r: &super::Run, w: &World) -> bool {
         || (r.quest.id == "waterfall" && r.stage.is_some_and(|s| super::waterfall::gear_off(s, w)))
 }
 
+/// Is quest `id` one this Steel does at all? Death Plateau (and Troll Stronghold after it) only for death::PICKED.
+pub fn for_bot(id: &str, name: &str) -> bool {
+    match id { "death" | "troll" => super::death::PICKED.contains(&name), _ => true }
+}
+
 /// Drafted for quests (resting or not): the eater covers its walks to and from the combat sites too.
 pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some() }
 
@@ -551,6 +556,8 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     // and Jungle Potion's Rogue's Purse cave (quest::auto::jungle)
     let on_jungle = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
+    // and Death Plateau's (Saba's cave, Tenzing's hut and yard, the secret way, Harold's room: quest::death::leave)
+    if cur != Some("death") { if let Some(v) = super::death::leave(w).and_then(|d| super::escape_plan(w, d)) { return Some(v); } }
     // on the Gnome course's upper platforms or inside the pipes' tube, whatever the bot is doing: the next obstacle
     if let Some(v) = super::train::pocket_actions(w) { return Some(v); }
     None
@@ -606,6 +613,9 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
 /// `plan` for one bot's state (taken out of BOTS): pick a quest, plan its step, account for the result.
 fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, offset: usize, on: &HashMap<&'static str, usize>,
     confirmed: &HashSet<&'static str>) -> Option<Vec<Action>> {
+    // quests only a few picked Steels do (the law talisman's two, death::PICKED): done as far as the rest are concerned,
+    // so they finish the rotation and go back to farming instead of resting or idle-training
+    for q in ORDER { if !for_bot(q, name) { b.done.insert(q); } }
     for pass in 0..MAX_PASSES {
         if b.run.is_none() {
             // a quest just ended (done or STUCK) inside a pocket only its own steps leave: out first, before the next
