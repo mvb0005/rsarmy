@@ -106,27 +106,47 @@ screen, rules → confirm, confirm → teleport, the countdown, and lobby → ne
 - **Think on frame arrival** (`think.reset_immediately()` in `bin/rcarmy.rs`), not on a timer: a 300 ms think
   loop alone adds up to half a tick per link.
 
-## 4b. Prayer flicking (Protect from Melee; docs/PRAYER.md has the source lines)
+## 4b. Prayer flicking (combat prayers at zero drain; docs/PRAYER.md has the source lines)
 - **Drain = a 5-tick player timer**, set when the first prayer goes on and cleared when the last goes off
   (`skill_prayer/scripts/prayer.rs2`). Two consequences:
   - On for < 5 ticks costs 0.
-  - **Off + on in one batch re-arms it with no tick unprotected.** Both buttons run in `processClientsIn`, before the
-    npcs check `%prayer14`.
-- `duel::flick_frame` therefore keeps it up for the whole fight and re-arms every **4 frames**:
-  - sent on f, the timer is due at f+6;
-  - the re-arm is read at f+5, and still in time a tick late.
-  - Result: 0 points with full protection. It's better than a predicted 1-tick flick, since there's no phase to lose.
-- **Every toggle runs `p_clearpendingaction`**, which drops our attack. Batch button(s) then OPNPC2. Our swing is
-  `%action_delay`, so the re-op costs no tick.
-- The button is dropped while busy (`p_finduid` needs canAccess). **Trust varp 97**: it arrives before that tick's
-  PLAYER_INFO, so the varp held at frame T is what the npc saw in tick T.
-  - Retry a toggle only 2 frames later; a toggle that lands late would flip it back.
-  - A dropped re-arm is invisible in the varp. Only the point drain shows it (mode `hold`).
+  - **All off + all on in one tick re-arms it with every prayer live for both rolls.** The buttons run in
+    `processClientsIn`, and each re-runs `~player_combat_stat`. The npc's roll (processNpcs) and ours (processPlayers) come
+    after.
+- **A prayer only needs to be on at the end of processClientsIn in the tick of the roll it affects:**
+  - Protect and defence matter in the npc's attack tick.
+  - Attack and strength matter in our swing tick.
+- `duel::flick_frame` keeps the fight's set (`prayer_choice`: Protect at 43 + the best attack and strength, or attack +
+  strength + defence) up, and re-arms every **4 frames**: one re-arm per drain period with 1 tick of slack.
+- **Budget: 5 USER_EVENTs per tick, every button counts.**
+  - 1-2 prayers re-arm in one batch (`Rearm`).
+  - 3 prayers take two ticks:
+    - `Prep`: the boosts off, while the anchor (Protect or defence) keeps the timer running.
+    - `Arm`: anchor off/on, boosts on.
+    - Prep is read in a tick with no swing of ours. Reply to the frame that shows our own attack anim: the swing's tick s
+      shows it, and the next swing is ≥ s+4.
+    - Keep a tick of slack: Prep by armed+3, so the Arm is read by +5. The timer fires at +6. Zero slack drained 1-3
+      points on every late frame.
+  - **Anything that stops the re-arm drains.** Turn every prayer off before a gap with no sender (the hot-reload handover).
+    Never send a delaying op (bury, eat: `p_delay`) where the next tick holds a due batch: delayed players drop buttons.
+  - Design any new batch with this count first: what spills is read a tick later.
+- **Every button runs `p_clearpendingaction`**, which drops our attack. Batch the buttons first, then OPNPC2 last. The swing
+  is `%action_delay`, so the re-op costs no tick.
+  - Measured 2026-11-26: every swing interval was the weapon's 4 ticks while flicking. The only longer ones were eats (7)
+    and retargets.
+  - The farm's first attack on a target carries the prayer `Set` ahead of its OPNPC2 (`prayers_before_attack`). Otherwise
+    the first swing of each fight rolls unboosted.
+- **Buttons flip, not set.** Diff all 15 varps (83 + i), and send a button only for a prayer in the wrong state.
+- The button is dropped while busy (`p_finduid` needs canAccess). **Trust the varps**: they arrive before that tick's
+  PLAYER_INFO, so the varps held at frame T are what both rolls in tick T saw.
+  - Retry only 2 frames later; a late toggle would flip it back.
+  - A dropped re-arm is invisible in the varps. Only the point drain shows it. With boosts up, fall back to Protect only.
 - **The npc hit has no delay**: the attack anim (priority 6, beats the block anim's 5), the protection check and the
   hitsplat all land in one tick. After a flinch (`attackrate/2`), hits come exactly every `attackrate` ticks.
-- **Packet limit:** 5 USER_EVENT packets per tick (`ClientGameProtCategory.ts`). The re-arm batch is 3; anything past 5
-  spills to the next tick.
-- Measure with the `FLICK` line (blocked / unprotected / drained per h) and the first 30 `FLICK probe` lines of a process.
+- **Our swing:** our attack anim shows in our own PLAYER_INFO block at the swing tick, and the npc's hitsplat (NPC_INFO mask
+  0x10/0x1, damage first) the tick after. One splat per swing (a miss splats 0) gives interval, damage and max hit.
+- Measure with the `FLICK` line: blocked / unprotected / drained per h, swings, dmg/swing, max, boosted a/b and the
+  interval histogram. The first 30 `FLICK probe` lines of a process are frame-exact.
 
 ## 5. Pitfalls
 - **The window gap.** Between two screens of one interaction (trade main → confirm, duel rules → confirm), the client

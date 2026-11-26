@@ -1016,3 +1016,27 @@ on for the whole fight. Every 4 frames it sends off + on + OPNPC2 in one batch. 
 - `gettimer` returns the set-clock, not the remaining ticks.
 - Other agents' reloads (about every 10 min) reset in-memory measurement windows. The A/B summed the last FLICK line of
   each window from a log capture that re-attaches across container restarts.
+## 2026-11-26: attack/strength/defence prayers at zero drain beside Protect; a two-tick re-arm for 3 prayers (duel.rs, docs/PRAYER.md)
+**Decision:** every Steel keeps up the best attack and strength prayers for its Prayer level, plus Protect from Melee (43+,
+against a melee npc) or else the best defence prayer. That is at most 3 prayers, re-armed so the drain timer never fires.
+- 1-2 prayers: all off + all on + OPNPC2 in one batch, every 4 frames.
+- 3 prayers: 2 × 3 + 1 = 7 packets is over the server's 5 USER_EVENTs per tick, so the re-arm takes two ticks:
+  - `Prep`: the two boosts off. The anchor (Protect or defence) keeps the timer running and guards the npc's roll.
+  - `Arm`: anchor off, then anchor and boosts on.
+- Prep is read in a tick with no swing of ours: the reply to our own attack anim, else the predictor, else forced at
+  armed+3 (a tick of slack).
+- Control `"flick_offense": "off"` = Protect only.
+
+**Why:**
+- The user asked whether flicking costs anything, and whether the combat prayers can be flicked too.
+- Source: every button re-runs `~player_combat_stat` in processClientsIn, before our roll (processPlayers) and the npc's
+  (processNpcs). So off→on in one tick reads as on for both. A prayer only needs to be on at the end of processClientsIn
+  in the tick of the roll it affects.
+
+**Surprises (each cost points live before it was fixed; four Steels hit 0 and needed the new altar stop):**
+- Buttons flip. Stacking a batch on one in flight, or one the server dropped, inverts prayers.
+- `p_delay` from bury or eat drops the next tick's buttons.
+- A hot reload's 1-3 s gap with nobody re-arming fired the timer, at 2-3 points a deploy.
+- A Prep forced at armed+4 left zero slack.
+- The first swing of a fight rolled unboosted until the prayer Set rode in the farm's first-attack batch and a 3-frame
+  grace kept the set up between kills.
