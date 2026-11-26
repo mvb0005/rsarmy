@@ -162,14 +162,16 @@ pub fn refresh(s: &Shared) {
     // a fighter already at a gated pen keeps it 5 hp / 5 levels below the gate (no flip-flop on a level-up's rounding)
     let old = a.clone();
     let stats = |n: &str| s.duel.stats.get(n).map(|v| (v.0, v.1, v.2, v.3));
-    *a = assign_by(&names, &PENS, &|n, p| {
+    let prayer = |n: &str| s.duel.prayer.get(n).map(|e| crate::duel::base_level(e.0 as u32)).unwrap_or(1);
+    let rank = |n: &str| if prayer(n) >= PROTECT_PRAYER { 0 } else if old.get(n).is_some_and(|o| o.name == GIANTS.name) { 1 } else { 2 };
+    *a = assign_ranked(&names, &PENS, &|n, p| {
         // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
         // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
         // (one that lost its levels mid-run keeps its pen: dropping it from a gated pen shifts every later name)
         let Some((att, str_, _, hp)) = stats(n) else { return old.get(n).map_or(p.min_hp == 0 && p.max_att == 0, |o| o.name == p.name) };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
         hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att && recruit_ok(p, att.max(str_).saturating_sub(slack))
-    });
+    }, &rank);
     // combat-shift fighters (Fishers on shift) share the pens' caps and claims, dealt after the Steels so the Steels never move
     let mut shift: Vec<String> = ON.lock().unwrap().keys().cloned().collect();
     shift.sort();
@@ -212,10 +214,21 @@ pub fn recruit_ok(p: &Pen, lvl: u8) -> bool { p.max_att == 0 || lvl <= p.max_att
 pub fn assign(names: &[&str], pens: &[&'static Pen]) -> HashMap<String, &'static Pen> { assign_by(names, pens, &|_, _| true) }
 /// `ok(name, pen)`: can this fighter take that pen. Gated pens (min_hp > 0) fill first, from the fighters who can take
 /// them, up to their cap; everyone else deals round-robin over the open pens.
-pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool) -> HashMap<String, &'static Pen> {
+pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool) -> HashMap<String, &'static Pen> { assign_ranked(names, pens, ok, &|_| 2) }
+/// `assign_by` with a priority for the gated pens' first pass: lower `rank` fills first (stable within a rank, so name order).
+/// refresh ranks Prayer 43+ Steels 0 (they take no melee damage at the giants), current holders of the pen 1 (hysteresis: only a
+/// 43+ Steel displaces one, a lower Steel never swaps with another), the rest 2. The round-robin over the open pens keeps name order.
+pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8) -> HashMap<String, &'static Pen> {
     let mut n = vec![0usize; pens.len()];
     let mut out: HashMap<String, &'static Pen> = HashMap::new();
+    let mut first: Vec<&&str> = names.iter().filter(|nm| rank(nm) < 2).collect();
+    first.sort_by_key(|nm| rank(nm));
+    // ranks 0 and 1 try the giants before any other gated pen (PENS lists the hobgoblins first, which filled with the 43+ Steels)
+    if let Some(g) = pens.iter().position(|p| p.name == GIANTS.name) {
+        for name in first { if n[g] < pens[g].cap && ok(name, pens[g]) { n[g] += 1; out.insert(name.to_string(), pens[g]); } }
+    }
     for name in names {
+        if out.contains_key(*name) { continue; }
         if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < pens[i].cap && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
     }
     let open: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_hp == 0).collect();
@@ -266,7 +279,7 @@ fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
 /// the bank (already looked: `bank_seen`) works the goblins until the bank has some
 pub fn pen_for(name: &str, w: &World) -> Option<&'static Pen> {
     let p = pen_of(name)?;
-    if p.food > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && crate::courier::lobster::steel_food(crate::courier::lobster::lobster_ok(name), cooks_ok(name)).is_none() { return Some(&GOBLINS); }
+    if food_need(p, w) > 0 && !p.here(w) && !in_dungeon(w) && food_held(w) < p.food * 2 / 3 && !can_fetch(name, w) && crate::courier::lobster::steel_food(crate::courier::lobster::lobster_ok(name), cooks_ok(name)).is_none() { return Some(&GOBLINS); }
     Some(p)
 }
 /// A trip to a pen's camp that is no longer this fighter's pen (the deal moved, or its food came back): the pen it was
@@ -287,7 +300,7 @@ fn can_fetch(name: &str, w: &World) -> bool {
 /// food healing carried (hp), by survive::FOOD's heal values
 fn heal_held(w: &World) -> u32 { crate::quest::survive::FOOD.iter().map(|(o, h)| w.inv.count(*o) * *h as u32).sum() }
 /// a giants fighter off in the world and short of food (under two thirds of GIANT_HEAL): to the cooks' food desk
-fn cook_hungry(pen: &Pen, w: &World) -> bool { pen.food > 0 && !in_dungeon(w) && !pen.here(w) && heal_held(w) < GIANT_HEAL * 2 / 3 }
+fn cook_hungry(pen: &Pen, w: &World) -> bool { food_need(pen, w) > 0 && !in_dungeon(w) && !pen.here(w) && heal_held(w) < GIANT_HEAL * 2 / 3 }
 /// per fighter at the cooks' desk: (since when it has stood there, the food pieces it held then)
 static COOK_AT: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
 /// fighter → (do not try the cooks until, after a service: not again until). The desk gave nothing in COOK_WAIT: COOK_OFF_NONE off
@@ -348,11 +361,13 @@ fn note_fetch(name: &str, held: u32) {
     if m.get(name).is_some_and(|(t, _)| t.elapsed() <= Duration::from_secs(20)) { return; }
     m.insert(name.to_string(), (Instant::now(), held));
 }
+/// the food a Steel needs at `pen`: none at the giants from PROTECT_PRAYER (Protect from Melee flicked: 0 damage, Ivo 531 blocked)
+fn food_need(pen: &Pen, w: &World) -> u32 { if pen.name == GIANTS.name && w.base_level(crate::duel::PRAYER) >= PROTECT_PRAYER { 0 } else { pen.food } }
 fn food_held(w: &World) -> u32 { crate::quest::survive::food_count(w) }
 /// a food pen's fighter that is out of food, or down to 2 pieces and hurt: go bank for more (the way out is only planned
 /// while the carried food still covers its risk)
 fn retreat(pen: &Pen, w: &World) -> bool {
-    pen.food > 0 && pen.here(w) && (food_held(w) == 0 || (food_held(w) <= 2 && w.level(3) as u32 * 10 < w.base_level(3) as u32 * 7))
+    food_need(pen, w) > 0 && pen.here(w) && (food_held(w) == 0 || (food_held(w) <= 2 && w.level(3) as u32 * 10 < w.base_level(3) as u32 * 7))
 }
 /// in either pen (the stranded check counts both as work)
 pub fn in_pen(w: &World) -> bool { PENS.iter().any(|p| p.near(w, 4)) }
@@ -728,7 +743,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     }
     if let Some(v) = altar_plan(name, w, pen) { return v; }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
-    if pen.food > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
+    if food_need(pen, w) > 0 && food_held(w) < pen.food && !in_dungeon(w) && can_fetch(name, w) {
         // short of food for a hard pen: its food bank first (Draynor: the way to Edgeville passes it; Edgeville for the Wilderness pen)
         if w.dist(fbank.0, fbank.1) > 6 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, fbank.0, fbank.1, 2))]; }
         let best = crate::quest::survive::FOOD.iter().map(|(o, _)| *o).find(|o| w.bank.count(*o) > 0).unwrap_or(crate::quest::survive::FOOD[0].0);
@@ -1783,6 +1798,36 @@ mod tests {
         assert!(GIANTS.here(&w) && fighter_plan("Gi Plan", &w, &rt).is_empty());
     }
     /// the bank looked at and holding no food (or a trip that brought none): the fighter works the goblins, not a livelock
+    #[test]
+    fn prayer_43_steels_take_the_giants_first_and_lower_holders_do_not_swap() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let ok = |_: &str, _: &Pen| true;
+        let holders = |m: &HashMap<String, &'static Pen>| { let mut v: Vec<String> = m.iter().filter(|(_, p)| p.name == GIANTS.name).map(|(n, _)| n.clone()).collect(); v.sort(); v };
+        // 16 Steels: the hobgoblins fill first, the rest (the last names) hold the giants
+        let names: Vec<String> = (0..24).map(|i| format!("S{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let base = assign_ranked(&refs, &PENS, &ok, &|_| 2);
+        let low = holders(&base);
+        assert!(!low.is_empty());
+        // S00 and S01 reach 43: they take giants slots from the lower holders, who go on to the next pen
+        let hi = |n: &str| n == "S00" || n == "S01";
+        let rank = |n: &str, old: &HashMap<String, &'static Pen>| if hi(n) { 0 } else if old.get(n).is_some_and(|o| o.name == GIANTS.name) { 1 } else { 2 };
+        let a = assign_ranked(&refs, &PENS, &ok, &|n| rank(n, &base));
+        let h = holders(&a);
+        assert_eq!(h.len(), GIANTS.cap);
+        assert!(h.contains(&"S00".to_string()) && h.contains(&"S01".to_string()));
+        assert_eq!(h.iter().filter(|n| low.contains(n)).count(), GIANTS.cap - 2, "two lower holders gave way, the other holders stayed");
+        // hysteresis: dealing again with the new holders changes nothing, and a lower Steel never swaps with another
+        let b = assign_ranked(&refs, &PENS, &ok, &|n| rank(n, &a));
+        assert_eq!(holders(&b), h);
+        // a 43+ Steel at the giants needs no food there, a lower one does
+        let (gx, gz) = GIANTS.camp;
+        let mut w = giant_fighter("Gi P43", (gx, gz), vec![], (55, 15000));
+        assert!(food_need(&GIANTS, &w) > 0);
+        w.stats.insert(crate::duel::PRAYER, (400_000, 43));
+        assert_eq!(food_need(&GIANTS, &w), 0);
+        assert!(!cook_hungry(&GIANTS, &w) && !retreat(&GIANTS, &w));
+    }
     #[test]
     fn fetch_replans_keep_the_first_stamp_and_unreachable_bars_last() {
         note_fetch("Nf Test", 0);
