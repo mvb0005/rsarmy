@@ -1434,16 +1434,20 @@ pub fn shift_train(att: u8, str_: u8, def: u8) -> Train {
 /// status: the pilots, who is on shift and what they gained
 pub fn shifts_json(s: &Shared) -> serde_json::Value {
     let now = crate::army::epoch();
-    let pilots = PILOTS.lock().unwrap().len();
+    // (per job: its pilots and how many of their windows are open now)
+    let jobs: Vec<(Job, usize)> = PILOTS.lock().unwrap().iter().map(|(j, l)| (*j, l.len())).collect();
+    let pilots: usize = jobs.iter().map(|(_, n)| n).sum();
+    let open: usize = jobs.iter().map(|(_, n)| windows_open(*n, now)).sum();
+    let by_job: serde_json::Map<String, serde_json::Value> = jobs.iter().map(|(j, n)| (format!("{j:?}"), serde_json::json!({ "pilots": n, "windows_open": windows_open(*n, now) }))).collect();
     // (copied out first: pen_of locks MOVED and ASSIGN, never under ON)
     let rows: Vec<(String, u64, u64, u64, [u8; 4], u32, bool)> = ON.lock().unwrap().iter().map(|(n, o)| (n.clone(), o.since.elapsed().as_secs(), o.start, o.xp0, o.lv0, o.kit, o.banked)).collect();
     let on: Vec<serde_json::Value> = rows.iter().map(|(n, secs, start, xp0, lv0, kit, banked)| {
         let st = s.duel.stats.get(n);
-        serde_json::json!({ "name": n, "mins": secs / 60, "left_min": (start + SHIFT_SECS).saturating_sub(now) / 60,
+        serde_json::json!({ "name": n, "job": s.roster.iter().find(|m| &m.name == n).map(|m| format!("{:?}", m.job)), "mins": secs / 60, "left_min": (start + SHIFT_SECS).saturating_sub(now) / 60,
             "gained": st.map(|v| v.4.saturating_sub(*xp0)).unwrap_or(0), "lv0": lv0, "lv": st.map(|v| [v.0, v.1, v.2, v.3]),
             "hp_now": s.duel.hp_now.get(n), "pen": pen_of(n).map(|p| p.name), "kit": kit, "banked": banked })
     }).collect();
-    serde_json::json!({ "pilots": pilots, "windows_open": windows_open(pilots, now), "on": on })
+    serde_json::json!({ "pilots": pilots, "windows_open": open, "jobs": by_job, "on": on })
 }
 
 /// (tests) put a bot on shift without the clock
