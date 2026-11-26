@@ -16,7 +16,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Progress: Death Plateau (b745980, quest/death.rs) and Troll Stronghold (quest/troll.rs) shipped for death::PICKED (Ivo, Ned,
    Wyn Steel; the rest treat both as done). Not run live yet: the watchdog checks the ledger entries quest:death / quest:troll.
    Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is in web walking since gen 14 (a42dc02); the spec still hops it.
-6b. **Quest supplies beyond trout** (questsupply.rs, 2026-11-26). Death Plateau's trout now come by trade from a pinned
+6b. **Quest supplies beyond trout** (questsupply.rs, 2026-11-26). **doing 2026-11-26**. Death Plateau's trout now come by trade from a pinned
    Fisher + Cook at Barbarian Village (`wtb trout 10` at the trout desk); bread is still the Steel's own baker errand. Next: a
    bread runner (Treasurer coins, the Ardougne baker) and more `quest::needs` declarations (only `death` declares any).
    Exit: no Steel fishes or cooks for a quest (`QUEST <id> supply: … gathering … itself` lines ≈ 0 per day).
