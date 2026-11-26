@@ -149,6 +149,9 @@ pub fn runners_target() -> usize { RUNNERS.load(Ordering::Relaxed) }
 /// name → pen, refreshed from the roster (sorted duelist names alternate cows, chickens: stable across hot reloads)
 static ASSIGN: LazyLock<Mutex<HashMap<String, &'static Pen>>> = LazyLock::new(Default::default);
 pub fn refresh(s: &Shared) {
+    // a reload's first control poll runs before any frame published levels (duel::publish_levels): dealing now sends every Steel to a
+    // recruit pen, and the next refresh moves them again (~10 min of walking, 2026-11-25). Keep the empty deal until levels exist.
+    if s.duel.stats.is_empty() && ASSIGN.lock().unwrap().is_empty() { return; }
     let mut names: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Duelist && !m.retired).map(|m| m.name.as_str()).collect();
     names.sort();
     let mut a = ASSIGN.lock().unwrap();
