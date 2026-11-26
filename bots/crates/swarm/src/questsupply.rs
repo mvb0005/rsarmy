@@ -135,9 +135,10 @@ pub fn cook_known() -> Option<String> { let b = BOOK.lock().unwrap(); b.cook.clo
 pub fn asking(name: &str) -> Option<(u16, u32)> { WANTS.lock().unwrap().get(name).map(|w| (w.obj, w.target)) }
 
 // ---------------------------------------------------------------- pure decisions (unit tested)
-/// Why a Steel stops waiting for a desk and gathers the items itself: no producer online, or SUPPLY_WAIT gone by.
+/// Why a Steel stops waiting for a desk and gathers the items itself: no producer for a minute (a hot reload rebuilds the
+/// book: the Cook's first think may trail the Steel's), or SUPPLY_WAIT gone by.
 pub fn fallback(online: bool, waited: Duration) -> Option<&'static str> {
-    if !online { Some("no producer online") } else if waited > SUPPLY_WAIT { Some("nothing served in 10 min") } else { None }
+    if !online && waited > Duration::from_secs(60) { Some("no producer online") } else if waited > SUPPLY_WAIT { Some("nothing served in 10 min") } else { None }
 }
 /// The Cook's answer to a heard ask: None = not its business (a Steel's `wtb trout <n>` only); Some(true) = `trade me`,
 /// Some(false) = `no trout` (it holds less than asked).
@@ -476,26 +477,26 @@ mod tests {
 
     #[test]
     fn a_steel_falls_back_without_a_producer_or_after_ten_minutes() {
-        assert_eq!(fallback(false, Duration::ZERO), Some("no producer online"));
+        assert_eq!(fallback(false, Duration::ZERO), None, "a reload's first seconds: the Cook may not have thought yet");
+        assert_eq!(fallback(false, Duration::from_secs(61)), Some("no producer online"));
         assert_eq!(fallback(true, Duration::from_secs(60)), None);
         assert_eq!(fallback(true, SUPPLY_WAIT + Duration::from_secs(1)), Some("nothing served in 10 min"));
     }
 
     #[test]
-    fn trip_ignores_what_no_producer_makes_and_falls_back_with_no_cook() {
+    fn trip_ignores_what_no_producer_makes_and_ends_with_the_need() {
         let mut log = vec![];
         let w = world(&[(crate::ids::COINS, 500)]);
         // bread alone: a shop errand, the spec's own
         assert!(trip("Qs Bread", "death", &[(crate::quest::death::BREAD, 10)], &w, &mut log).is_none());
         assert!(asking("Qs Bread").is_none());
-        // trout with no Cook online (none has thought in this test process): the spec gathers, and stays on it
-        if cook_online().is_none() {
-            assert!(trip("Qs Trout", "death", &[(TROUT, 10), (crate::quest::death::BREAD, 10)], &w, &mut log).is_none());
-            assert!(log.iter().any(|l| l.contains("no producer online; gathering the 10 trout itself")), "{log:?}");
-            assert!(trip("Qs Trout", "death", &[(TROUT, 10)], &w, &mut log).is_none(), "fallen back: no new want");
-            // held them (the need is gone): the fallback ends with it
+        // trout with no Cook known: a want opens (the fallback waits a minute for the Cook's first think)
+        if cook_known().is_none() {
+            assert!(trip("Qs Trout", "death", &[(TROUT, 10)], &w, &mut log).is_some());
+            assert_eq!(asking("Qs Trout"), Some((TROUT, 10)));
+            // the need gone: the want ends with it
             assert!(trip("Qs Trout", "death", &[], &w, &mut log).is_none());
-            assert!(!FELL.lock().unwrap().contains_key("Qs Trout"));
+            assert!(asking("Qs Trout").is_none());
         }
     }
 
