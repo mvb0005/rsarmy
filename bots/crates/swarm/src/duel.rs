@@ -513,7 +513,7 @@ pub struct FlickIo {
     /// unboosted swings that were the first on their npc; batches sent with the farm's first attack (prayers_before_attack)
     pub unboosted_first: u64, pub pre_attacks: u64,
     /// diagnostics for unboosted swings: our last batches (sent frame, what), lines to log, lines logged this window
-    cmd_log: VecDeque<(u64, String)>, misses: Vec<String>, miss_logs: u32,
+    cmd_log: VecDeque<(u64, String)>, misses: Vec<String>, miss_logs: u32, drain_logs: u32,
     hit_frame: u64, last_swing: Option<(u64, u16)>, rate: Option<u64>, recent_iv: VecDeque<u64>,
     /// our attack anim: the seq we played in the tick of a confirmed swing (a splat on our target the tick after)
     swing_seq: Option<u16>,
@@ -656,10 +656,10 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         io.ring.push_back((w.frames, on, if fighting { want } else { 0 })); if io.ring.len() > 16 { io.ring.pop_front(); }
         if let Some(p) = io.prev_pts { if pts < p && on != 0 {
             io.drained += (p - pts) as u64; c.flick.note_drain(w.frames, on);
-            if io.miss_logs < 40 {
-                io.miss_logs += 1;
+            if io.drain_logs < 100 {
+                io.drain_logs += 1;
                 let cmds: Vec<String> = io.cmd_log.iter().map(|(f, c)| format!("f{f} {c}")).collect();
-                io.misses.push(format!("DRAIN {} pts at f{} on {} · armed {:?} · batches {}", p - pts, w.frames, prayer_names(on), c.flick.armed_at(), cmds.join(", ")));
+                io.misses.push(format!("DRAIN {} pts at f{} on {} (now {pts}) · armed {:?} · fighting {fighting} in pen {pen} window {:?} · batches {}", p - pts, w.frames, prayer_names(on), c.flick.armed_at(), w.main_if, cmds.join(", ")));
             }
         } }
         io.prev_pts = Some(pts);
