@@ -10,10 +10,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-1. **Loot runner reserves slots when it answers** (doing 2026-11-26) (`courier.rs` loot, `desk.rs`). A runner says "trade me (28 free)",
-   then fills with other Steels' loads before the first one trades ("doesn't have enough inventory space"); 07e18a8 only
-   stops the bench loop. Reserve the asked slots at answer time, release on trade or timeout.
-   Exit: 0 "enough inventory space" refusals at loot desks over 60 min.
 2. **Combat shifts for Diggers** (farm.rs shift code, which is Fisher-only today). Diggers are 10 hp, so the adamantite
    sites with guards stay closed: the hobgoblin mine (7 rocks, 24 hobgoblins) and the Dwarven Mine's 3 (king scorpions).
    Extend the shift pilot to Diggers (same food rules: pantry or bank, no unfed shift).
@@ -50,4 +46,5 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Done
 
+- 2026-11-26 a046084 loot runner reserves the asked slots at answer time (promised to answered Steels until trade or ASK_WAIT). 60-min exit (0 "enough inventory space" refusals) pending the watchdog.
 - 2026-11-26 d5bab57 guild spend cap 1.5M → 3M (user).
