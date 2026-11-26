@@ -218,7 +218,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 if w.logged_out { return "server sent LOGOUT".into(); }
                 // combat prayers (duel::flick_frame): frame-exact, outside the think gates so it also turns them off
-                // (and a Fisher or Digger on a combat shift: farm::shift_flick, on the shift's own fight state)
+                // (and a Fisher or Digger on a combat shift: farm::shift_flick, on the shift's own fight state). A questing Steel
+                // runs the same controller on its quest step's fight (duel::quest_target, from the executor)
+                if job == Job::Duelist { duel.q_target = if duel.questing { swarm::duel::quest_target(&w, &exec) } else { None }; }
                 if (job == Job::Duelist && swarm::duel::flick_frame(name, &w, &mut ss.out, sh, &mut duel)) || (swarm::farm::shift_job(job) && swarm::farm::shift_flick(name, &w, &mut ss.out, sh)) {
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
@@ -374,6 +376,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
                 // a Steel doing quests, or a guest quester (quest/role.rs guest: a courier): no combat ticks, recovery or stranded check while it does
                 let questing = swarm::quest::role::active(name);
+                duel.questing = questing; // the frame branch's flick_frame fights the quest's npc (duel::quest_target)
                 // varps the bot learned itself (the server never sends them): web walking reads them from the World
                 swarm::quest::troll::learn(name, &w);
                 swarm::known::apply(name, &mut w);
@@ -489,7 +492,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if job == Job::Courier { let mut s = sh.lock().unwrap();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
-                        if job == Job::Crafter2 { swarm::desk::heard_request(sh, &[&swarm::crafter2::DESK], who, w.frames); }
+                        if job == Job::Crafter2 { swarm::desk::heard_request(sh, &[swarm::crafter2::desk()], who, w.frames); }
+                        if job == Job::Feeder { if let Some(i) = swarm::crafter2::ferry_index(name) { swarm::desk::heard_request(sh, &[&swarm::crafter2::FERRY_DESKS[i]], who, w.frames); } }
                         if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder) { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
                             if s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) { s.return_q.req = Some((who.to_string(), Instant::now())); } }
                     }
@@ -544,6 +548,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                 }
                 for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
+                // a cross-pod hand-over (handover.rs, control "handover"): starts at a safe moment, then owns the bot
+                let handing = !on_stage && {
+                    // (a Steel between fights; a quest it is on waits, the hand-over gates its plan)
+                    let safe = !army::in_trade(&w) && (job != Job::Duelist || duel.g_target.is_none());
+                    swarm::handover::tick(name, &w, &mut ss.out, &mut exec, sh, safe)
+                };
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
                 let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w)
                     || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || qloot.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
@@ -558,7 +568,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                 }
                 // (a Steel handing its laws to a courier beside it holds still: courier.rs law_giver_tick)
-                if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing && !swarm::courier::giving_laws(name, sh, &w) && !swarm::chatmarket::meeting(name) {
+                if !on_stage && !exec.busy() && Instant::now() >= backoff_until && !trade_recent && !rescuing && !swarm::courier::giving_laws(name, sh, &w) && !swarm::chatmarket::meeting(name) && !handing {
                     army::PLANNING.with(|c| *c.borrow_mut() = Some(army::PlanCtx { recovering: rec.is_some(), hold: None }));
                     let p = army::plan(&member, &w, &exec.routes);
                     help_hold = army::PLANNING.with(|c| c.borrow_mut().take()).and_then(|c| c.hold);
@@ -570,7 +580,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // tick eating on quest stages that tank monsters (quest::survive)
                 // + a drafted Steel resting between quests ("combat meanwhile"): Gus walked from Seers' back to the
                 // combat site over White Wolf Mountain with no eater and died at 2850,3495 (2026-11-19)
-                if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage { swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec); }
+                if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage && swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec) {
+                    duel.g_busy_frame = Some(w.frames); // its p_delay drops the next tick's prayer buttons (flick_frame skips that frame)
+                }
                 match if on_stage { exec.pause(); Status::Running } else { exec.tick(&w, &mut ss.out) } {
                     // a questing Steel waiting at a spawn for its respawn (quest::plan Take/TakeAt: a 5 s Wait, re-planned):
                     // not a failure. Pip Steel gave up Sheep Shearer after 6 such waits while 3 other Steels took the one
@@ -634,7 +646,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // farm mode: a cow fighter with a load hands it to the hide runner instead of fighting
                 let hide_job = job == Job::Duelist && !questing && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
                 // (a Steel on a PM meet errand, either side, holds its fights and hand-ins: chatmarket.rs meet_tick)
-                let meeting = job == Job::Duelist && swarm::chatmarket::meeting(name);
+                let meeting = job == Job::Duelist && (swarm::chatmarket::meeting(name) || handing);
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && !meeting { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
                 // farm mode: a giants / hobgoblins Steel with a load hands it to its pen's loot runner at the meet (courier.rs loot)
                 let loot_job = job == Job::Duelist && !questing && !on_stage && !meeting && !hide_job && swarm::farm::loot_giver_tick(name, &w, &mut ss.out, sh, &mut qloot, exec.busy());
@@ -718,8 +730,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Duelist && !on_stage { swarm::questsupply::steel_tick(name, &w, &mut ss.out, sh, &mut qqs, exec.busy()); }
                 // supplies (supply.rs): a Steel (and a courier: it fights for quests too) keeps its weapon order on the book and takes the Buyer's delivery wherever it is;
                 // the Buyer buys and delivers
-                if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }
-                if job == Job::Duelist && !on_stage { swarm::courier::law_giver_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qlaw); }
+                if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage && !handing { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }
+                if job == Job::Duelist && !on_stage && !handing { swarm::courier::law_giver_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qlaw); }
                 // the PM meet (chatmarket.rs): a holder answers between fights, never on a quest step or near a trade
                 if job == Job::Duelist && !on_stage {
                     let safe = swarm::quest::role::current(name).is_none() && duel.g_target.is_none() && !trade_recent && !hide_job && !loot_job;
@@ -739,6 +751,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Mule { swarm::mule::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 // (ahead of the in-altar fallback below: crafter 2 in the body altar with essence never queues for Runelord)
+                else if handing {}
                 else if job == Job::Crafter2 { swarm::crafter2::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Feeder { swarm::crafter2::feeder_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Courier { army::courier_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
@@ -913,6 +926,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "chat_test": "<bot name>" → that bot says "hello from <name>" once per new value (toolkit 09 phase 1)
     // "coin_test": "<Steel>" → that questing Steel asks the treasury for coins once per new value (toolkit 09 phase 2)
     if let Some(n) = v["coin_test"].as_str().filter(|n| !n.is_empty()) { if s.coin_test_seen.as_deref() != Some(n) { s.coin_test_seen = Some(n.to_string()); s.event(format!("control: coin_test → {n}")); swarm::quest::role::coins_want(n); } }
+    // "handover": [{from, to, obj, n, bank}] → cross-pod hand-overs; the same list goes into both pods' files (handover.rs)
+    swarm::handover::set_control(&v["handover"]);
     // "meet_test": "<Steel>" → that Steel wants 300 feathers by PM meet, once per new value (chatmarket.rs)
     if let Some(n) = v["meet_test"].as_str().filter(|n| !n.is_empty()) { if swarm::chatmarket::test_want(n) { s.event(format!("control: meet_test → {n}")); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);

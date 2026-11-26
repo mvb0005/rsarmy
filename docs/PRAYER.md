@@ -4,7 +4,7 @@ User, 2026-11-25: "Ivo steel should be prayer flicking now that he has enough pr
 flicking as a very important mechanic to master." User, 2026-11-26: "Prayer flicking shouldn't cost anything, it is on a different cycle no?" and "Also we can flick the
 combat prayers as well?" Code: `bots/crates/swarm/src/duel.rs` (`flick_frame`, `Flick`, `prayer_choice`,
 `prayers_before_attack`), called on every read batch from `bin/rcarmy.rs` (the frame branch, outside the think gates) and
-from `farm.rs` right before its first OPNPC2 on a target. Every claim below was
+from `farm.rs` right before its first OPNPC2 on a target. Quest fights run the same controller (section 7). Every claim below was
 read in the rev-274 source (`server/engine`, `server/content`, both on branch `rsarmy`). Re-verify it after an upstream
 merge.
 
@@ -111,6 +111,21 @@ merge.
   our button in `processClientsIn` of T reaches us **before** PLAYER_INFO(T). The varp we hold when frame T arrives is
   what the npc saw in T.
 
+### Npc attack styles (`bots/data/npc_attack.json`, 2026-11-26)
+- `bots/tools/gen-npc-combat.py` writes `{npc: [style, attackrate, [attack seqs]]}` for every npc with an Attack op.
+- **Style:** an npc with no ai script of its own runs `[ai_opplayer2,_] npc_default_attack`, which is melee
+  (`npc_combat.rs2:4`). It is ranged or magic when one of its own `ai_opplayer2` / `ai_applayer2` / `ai_queue*` scripts
+  (by name or `_category`, plus the same file's labels and procs they call) fires `npc_rangeattack` / `playerhit_n_ranged`,
+  or `npc_cast_spell*` / `playerhit_n_magic`. Both melee and another style is `mixed`.
+- At 2026-11-26: 464 melee, 35 ranged (Death Plateau's rock throwers 1101-1105 and 1130-1134), 15 magic (dark wizards
+  172/174), 10 mixed.
+- **The protect prayer per style** (`check_protect_prayer`, `player_combat_stat.rs2:230-234`): melee `%prayer14`
+  (Protect from Melee, 43), ranged `%prayer13` (Protect from Missiles, i 13, button 5622, level 40), magic `%prayer12`
+  (Protect from Magic, i 12, button 5621, level 37). Each deactivates the other two (`prayers.dbrow`), so a set holds one.
+  A mixed npc, or a level below its protect, gets the offensive set (attack + strength + defence).
+- **Seqs:** `param=attack_anim` plus every `npc_anim(...)` in those scripts. Dad has two: `troll_attack` 284 and his
+  knockback `troll_treetrunk_attack` 1158 (`troll_champion.rs2` `ai_opplayer2`).
+
 ### Our pens' npcs
 | npc | id | attackrate | attack seq | source |
 |---|---|---|---|---|
@@ -121,9 +136,10 @@ merge.
 **Primary path:** keep the fight's prayers up for the whole fight, and re-arm the drain timer once per 5-tick drain period
 (every 4 frames, which leaves 1 tick of slack). Nothing is drained, and no tick goes unprotected.
 
-### Which prayers (`prayer_choice`, by base Prayer)
-- **43+ against a melee npc** (the `MELEE_NPCS` table): Protect from Melee, plus the best attack and best strength prayer.
-  Defence is left out, because with Protect every melee hit is already 0.
+### Which prayers (`prayer_choice`, by base Prayer and the npc's style)
+- **The protect for the npc's style, at its level** (melee 43, missiles 40, magic 37; `npc_attack.json`): that protect,
+  plus the best attack and best strength prayer. Defence is left out, because the protect already zeroes every hit.
+  The protect is the anchor of the 3-prayer re-arm.
 - **Otherwise:** the best attack, strength and defence prayer.
 - Examples:
   - Prayer 27: improved + superhuman + rockskin.
@@ -334,3 +350,32 @@ User: "I notice the bots leave Steel Skin on, and some of them are not at full p
   The cause is not yet known. Every `FLICK DRAIN` line now also lists step's last skipped frames and why (`in flight`,
   `window`, `busy`, `paused`).
 
+
+## 7. Quest fights (2026-11-26)
+User: "I notice the quest combat isn't flicking." The controller ran only for the farm's target in a pen. A questing Steel
+is a `Duelist` too, so `flick_frame` ran for it, but it saw no fight outside a pen and turned every prayer off. Troll
+Stronghold's own `Do::Prayer` turned Protect on for the generals and held it: the two fought each other.
+- **The target:** `duel::quest_target`, set every frame in rcarmy's frame branch while the Steel is questing:
+  - the quest executor's attack (an op2 `OpNpc`, i.e. `Do::Kill` / `KillAny` / `Fight` / `Clear`; or an op2 `OpNpcId`);
+  - or, while the step waits (`Do::Kill`'s "something is hitting us", where auto-retaliate fights it), an attackable npc
+    facing us in reach.
+  - Nothing else counts. The buttons' `p_clearpendingaction` would cut a hop's loc op or a walk.
+- **Anywhere, the same batches:** the buttons, then OPNPC2 on the quest's npc (the buttons also clear an auto-retaliate).
+  Same re-arm schedule, same zero drain, same fallbacks. The protect follows the npc's style (section 1).
+- **No double control:** `Do::Prayer` and `Cond::Varp` are deleted. No quest spec toggles a prayer.
+- **A quest dialog blocks the buttons.** Outside a fight, an open chat on a questing Steel is the quest's dialog (Dad's
+  "I'll be going now."), and `if_close` would shut it. Nothing toggles until it closes, so the set stays up (and may pay a
+  fire) through it. Inside a fight a chat is a level-up box, closed as on the farm.
+- **The end of the fight:** the usual 3-frame grace, then every prayer off.
+- **Eats:** a quest eat or cure (`role::survival_tick`) sets `g_busy_frame`. Its `p_delay` drops the next tick's buttons,
+  so the flick skips that frame.
+- **First swing:** there is no pre-attack hook in the quest executor. The prayers go on a frame after its first OPNPC2,
+  before the npc's first retaliation (a flinch of `attackrate / 2` ticks, section 1).
+- **Status:**
+  - The `FLICK` line also logs for quest fights (`N min in quest fights`; json `quest_fight_min`). Damage and food count in
+    a fight too, not only in a pen.
+  - Each quest fight logs one `FLICK quest fight npc <type> · <s> · prayers <set> (on <now>) · points a→b/level · blocked
+    · unprotected · hits · dmg · food` line, once its prayers are off again (or 30 frames on).
+- **Tests:** `a_quest_fight_drives_the_flick_controller` (Dad: Set then a Prep + Arm every 4 frames, each batch ending in
+  OPNPC2 on Dad, Protect up at every tick, 0 drain; no button while the dialog is open; all off after; the fight's line),
+  `quest_target_only_for_attacks_and_waits`, `npc_styles_from_content`.

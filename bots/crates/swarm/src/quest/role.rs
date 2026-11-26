@@ -976,17 +976,18 @@ pub fn pocket_trip_tick(name: &str, w: &World, exec: &mut crate::exec::Exec) -> 
 
 /// Every frame for a questing Steel: tick-eat on a stage that tanks monsters. Out of food under attack → the current
 /// action is dropped and the bot travels to safety (survive::refuge); not a failed action: the gate heals it first.
-pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut crate::exec::Exec) {
+/// True when it sent an eat or a cure (their p_delay drops the prayer buttons read in the next tick: duel::DuelCtl g_busy_frame).
+pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut crate::exec::Exec) -> bool {
     // any questing Steel carrying food tick-eats, not only on a stage that tanks: web walking's sturdy budget counts the
     // food we carry as heal (Caps::risk_budget), so a trip it let through only because of that food has to eat it. The
     // Knight's Sword pie-dish trip over White Wolf Mountain (exposed 411 > 330 without food) killed Steels 34 times with
     // the food uneaten in the pack (2026-11-19)
-    if pocket_trip_tick(name, w, exec) { return; }
+    if pocket_trip_tick(name, w, exec) { return false; }
     let n = survival(name);
     // (not while attacked: with no food the eater's flee rules are all that's left. Bo Steel, food 0, stood by Trufitus
     // at 2801,3094 in a livelock with the aggressive jungle spiders (npc 62) wandering in from 2796-2799,3104-3116 and
     // DIED there, never fleeing, 2026-11-22)
-    if n.is_none() && super::survive::food_count(w) == 0 && super::survive::poison_cure(w).is_none() && !super::survive::under_attack(w) { return; }
+    if n.is_none() && super::survive::food_count(w) == 0 && super::survive::poison_cure(w).is_none() && !super::survive::under_attack(w) { return false; }
     // also with no quest run: a recovery walk back from a random event's teleport (Ora Steel, Ardougne Monastery →
     // "walk rec_35" over White Wolf Mountain) or the gap between quests is just as deadly (DIED at 2863,3446, 2026-11-19)
     // poisoned within reach of death: an antipoison, the strange fruit or food, any quest (Ned Steel died of poison in
@@ -996,17 +997,18 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     if eater.cure(w, out) {
         drop(eaters);
         log(format!("{name}: QUEST SURVIVAL poisoned at hp {} with ~{} poison due: cure/eat", w.level(3), w.poison_left()));
-        return;
+        return true;
     }
     let r = eater.tick(w, out);
     drop(eaters);
-    if let super::survive::Tick::Flee(why) = r {
+    if let super::survive::Tick::Flee(why) = &r {
         log(format!("{name}: QUEST SURVIVAL flee: {why}"));
         // the stage's safe spot when near, else the nearest bank (survive::refuge). Not a failed action: the next plan
         // eats, banks for food or rests (survive::gate) and the fight resumes; the stage timer still bounds a loop
         let (l, x, z) = super::survive::refuge(w, n.map(|n| n.safe));
         exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(l, x, z, 3))]);
     }
+    matches!(r, super::survive::Tick::Ate)
 }
 
 /// what a questing Steel is on, for the status line

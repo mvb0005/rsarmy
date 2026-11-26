@@ -53,10 +53,22 @@ pub static BODY: Site = Site {
     varrock_to_bank: "varrock_bank_to_edgeville_bank", bank_to_varrock: "edgeville_bank_to_varrock_bank",
 };
 
+/// Nature (crafter 2's line from Runecraft 44, docs/toolkit/12-second-crafter.md): ruins 2460 on Karamja (north of
+/// Shilo), temple arrival (2400,4835), altar 2486 (2399,4840) 3x3, exit portal 2473 (2400,4834) → (2865,3022)
+/// (runecraft.dbrow, locs.json). Members only (the world is). No bank on Karamja without Shilo Village: Ardougne south
+/// (the 30-coin Ardougne ⇄ Brimhaven boat, ~105 s each way). No routes.json legs: web walking only.
+pub static NATURE: Site = Site {
+    name: "nature", talisman: NATURE_TALISMAN, rune: NATURE_RUNE, region: Region::NatureAltar,
+    ruins: (2460, 2868, 3018), altar: (2486, 2399, 4840), portal: (2473, 2400, 4834),
+    crafter_spot: (2400, 4839), outside: (2865, 3022),
+    bank: (2655, 3283), booth: (LOC_BANK_BOOTH, 2656, 3283),
+    bank_to_ruins: "", exit_to_bank: "", tower_to_ruins: "", tower_to_bank: "", exit_to_tower: "", varrock_to_bank: "", bank_to_varrock: "",
+};
+
 // statics, not consts: identity (std::ptr::eq) tells the sites apart, and a const is a fresh copy at every use
-pub static ALL: [&Site; 2] = [&AIR, &BODY];
+pub static ALL: [&Site; 3] = [&AIR, &BODY, &NATURE];
 /// every rune a crafter may hold: keep-lists never drop either (the crafter carries up to MULE_AT of the old one)
-pub const RUNES: [u16; 2] = [AIR_RUNE, BODY_RUNE];
+pub const RUNES: [u16; 3] = [AIR_RUNE, BODY_RUNE, NATURE_RUNE];
 pub const TALISMANS: [u16; 2] = [AIR_TALISMAN, BODY_TALISMAN];
 
 static RUNE: AtomicU8 = AtomicU8::new(0);

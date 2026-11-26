@@ -790,7 +790,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     if m.job == Job::Mule { return crate::mule::plan(w, rt); }
     // ahead of the wrong-altar exit: crafter 2 crafts air while the army's site is body
     if m.job == Job::Crafter2 { return crate::crafter2::plan(w, rt); }
-    if m.job == Job::Feeder { return crate::crafter2::feeder_plan(w, rt); }
+    if m.job == Job::Feeder { return crate::crafter2::feeder_plan(&m.name, w, rt); }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
         if !from_upstairs {

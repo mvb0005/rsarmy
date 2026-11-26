@@ -120,7 +120,7 @@ impl DeskCtl {
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }
 
 /// trademain's "Trading With: <name>" (the window says who the trade is with; it outlives the screen gap)
-const COM_TRADE_OTHERPLAYER: u16 = 3417;
+pub const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub fn window_partner(w: &World) -> Option<String> { w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string())) }
 
 fn near(l: &Live, spec: &DeskSpec) -> bool {
