@@ -69,11 +69,14 @@ group) holds food, potions, spare gear and takes loot.
 5. **Field quartermaster + chat supply**: the role above, on the desk engine and the chat market; kill-rate measured.
 6. **Group fighting**: a group of N Steels + 1 field QM at a target: shared target selection (spread over npcs, or
    focus in multi), eat/retreat rules, death recovery (gear back via the book).
-7. **Prayer flicking**: research (engine drain and protection timing; in progress), then a local-engine test harness
+7. **Prayer flicking** (BUILT 2026-11-25, docs/PRAYER.md): research (engine drain and protection timing), then a local-engine test harness
    (skill engine-local-boot): one bot vs one npc, prayer points and damage over N ticks — flicked vs always-on vs off.
    Ship only once flicking is measured to save points without letting hits through (tick-perfect skill).
 
 ## Prayer flicking: research (2026-11-22, from content/engine source; not yet measured)
+**Superseded 2026-11-25 by `docs/PRAYER.md` (built, `duel::flick_frame`).** Each toggle runs `p_clearpendingaction`, so it
+must re-send the attack. The 1-tick pattern below is replaced by an off+on re-arm every 4 frames, which keeps the prayer up
+the whole fight for 0 points.
 - **Drain** is a 5-tick player timer (`skill_prayer/scripts/prayer.rs2` ~30-50, 163-181): activating starts it if not
   running, deactivating the last prayer clears it. A protect prayer costs ~1 point per 5 ticks always-on; **on for < 5
   ticks then off costs 0** (the timer never fires). Resistance = 60 + 2 × prayer bonus (`player/scripts/equip.rs2:156`).

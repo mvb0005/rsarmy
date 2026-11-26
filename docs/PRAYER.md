@@ -130,4 +130,13 @@ Rules:
 - Any Steel reaching Prayer 43 starts automatically.
 
 ## 3. Measured
-See section 4 (filled in from the live A/B).
+**Probe (2026-11-26 ~02:55 UTC, Ivo Steel at the hill giants, first deploy 5ede2ea):**
+- `On` was sent on frame 471825. The varp read 1 from the next frame on.
+- `Rearm` went out on frames 829, 833, …, 857 (exactly every 4).
+- `Off` came on 859, the frame the kill dropped the target, and the next `On` on 866 (the next giant).
+- Points stayed at **43 through the whole 34-frame fight** (about 7 timer intervals held).
+- The kill completed, so the OPNPC2 after each batch keeps the attack going.
+
+Server tick at the time: p50 500 ms, p95 653 ms, 15/100 ticks over budget at 484 players (`scripts/ticks.sh 100`).
+
+A/B: section 4.
