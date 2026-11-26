@@ -16,8 +16,10 @@
 //!     spots (loc 2732, 3078,3445). It cooks on the fire, drops burnt fish, and holds the cooked stock in its pack. Its desk
 //!     `trout_out` (ToPartner) serves the Steels from that stock. The pack caps the stock: while the Cook is full, the Fisher
 //!     waits beside it.
-//! - **Bread** (Death Plateau's other 10) has no producer: buying it at the Ardougne baker is a shop errand, and the Steel
-//!   runs it itself.
+//! - the **bread Baker** (`bread_run`): a Rimmington Cook (Cooking level doesn't matter: it only shops). It buys bread at the
+//!   Ardougne baker (Treasurer coins when short) and carries BREAD_CARRY, and stands beside the trout Cook with its own
+//!   desk `bread_out` (ToPartner), so one walk to Barbarian Village fetches both of Death Plateau's needs. The baker's
+//!   stock restocks 1 bread a minute, so a short stock is waited out at the counter, never fished for.
 //! - Logs: `QSUPPLY` lines (drafts, answers, serves, hand-ins, a status line every STATUS_EVERY) and the Steel's `QUEST <id>
 //!   supply` lines. Status: fleet → `quest_supply`.
 use std::collections::HashMap;
@@ -35,6 +37,7 @@ use crate::world::{Region, World};
 /// the roster tags (Member.site) of the two producers
 pub const FISH_TAG: &str = "trout_fish";
 pub const COOK_TAG: &str = "trout_cook";
+pub const BAKER_TAG: &str = "bread_run";
 
 // objs (obj.pack)
 pub const TROUT: u16 = 333;
@@ -43,6 +46,7 @@ pub const RAW_SALMON: u16 = 331;
 pub const BURNT_FISH: u16 = 343;
 pub const FLY_ROD: u16 = 309;
 pub const FEATHER: u16 = chatmarket::FEATHER;
+pub const BREAD: u16 = crate::quest::death::BREAD;
 const COINS: u16 = crate::ids::COINS;
 
 /// Barbarian Village's lure/bait spot (npc.pack 328=0_48_53_freshfish) and the tiles it moves between
@@ -55,10 +59,19 @@ pub const STAND: (i32, i32) = (3079, 3444);
 pub const BOOTH: (u16, i32, i32) = crate::fleet::BANKS[3];
 /// Gerrant's fishingshop stock3 = fly fishing rod
 const GERRANT_ROD_SLOT: usize = 2;
+/// the Ardougne baker's stock1 = bread
+const BAKER_BREAD_SLOT: usize = 0;
+/// coins the Baker wants to buy a batch with, and under which it asks the Treasurer
+const BREAD_COINS: u32 = 150;
 
 pub const IN: &str = "trout_in";
 pub const OUT: &str = "trout_out";
 pub fn in_desk() -> DeskSpec { DeskSpec { name: IN, flow: Flow::ToOwner, at: STAND, level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::IfHolding } }
+pub const BREAD_OUT: &str = "bread_out";
+pub fn bread_desk() -> DeskSpec { DeskSpec { name: BREAD_OUT, flow: Flow::ToPartner, at: STAND, level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::Always } }
+/// bread the Baker carries (a Steel takes 10), and the least it serves with
+pub const BREAD_CARRY: u32 = 20;
+pub const BREAD_SERVE: u32 = 10;
 pub fn out_desk() -> DeskSpec { DeskSpec { name: OUT, flow: Flow::ToPartner, at: STAND, level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::Always } }
 
 /// Fishing to lure trout, Cooking to cook it
@@ -88,12 +101,13 @@ const KNOWN: Duration = Duration::from_secs(15 * 60);
 
 pub fn is_fisher(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(FISH_TAG) }
 pub fn is_cook(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(COOK_TAG) }
-pub fn is_producer(m: &Member) -> bool { is_fisher(m) || is_cook(m) }
+pub fn is_baker(m: &Member) -> bool { m.job == Job::Carrier && m.site.as_deref() == Some(BAKER_TAG) }
+pub fn is_producer(m: &Member) -> bool { is_fisher(m) || is_cook(m) || is_baker(m) }
 /// a need for food from the food desks (courier.rs food), in pieces: the desk picks the kind (best heal first). The quest
 /// role declares it for a stage's ration (survive::need), the farm for a food pen (farm.rs fighter_plan).
 pub const FOOD: u16 = u16::MAX - 1;
 /// an item some producer here makes
-pub fn produces(obj: u16) -> bool { obj == TROUT || obj == FOOD }
+pub fn produces(obj: u16) -> bool { obj == TROUT || obj == BREAD || obj == FOOD }
 /// fallen back to the own bank for food: no desk for this long (or until the need is gone)
 const FOOD_FELL_FOR: Duration = Duration::from_secs(10 * 60);
 /// a PM meet that ended without food: want again this much later
@@ -122,6 +136,9 @@ struct Book {
     /// desk trades booked (each desk's `done` as last seen); served Steels and trout, hand-ins and raw trout in
     done_out: u64, done_in: u64, served: u64, trout: u64, handins: u64, raw_in: u64,
     answers: u64, nos: u64, fell: u64,
+    /// the bread Baker: its name, bread carried, when its think ran, the Steels' asks, trades booked, bread served
+    baker: Option<String>, bread: u32, bseen: Option<Instant>, bwants: HashMap<String, u32>, bdone: u64, bserved: u64, bbread: u64, banswers: u64, bnos: u64,
+    bline: Option<Instant>,
     line: Option<(Instant, u32, u64)>,
 }
 static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
@@ -139,6 +156,17 @@ static FELL: LazyLock<Mutex<HashMap<String, (u16, Instant)>>> = LazyLock::new(De
 pub fn cook_online() -> Option<String> { let b = BOOK.lock().unwrap(); b.cook.clone().filter(|_| b.seen.is_some_and(|t| t.elapsed() < FRESH)) }
 /// a counter that rises whenever the trout desk makes progress (raw trout handed in, the Cook's pack filling)
 fn progress() -> u64 { let b = BOOK.lock().unwrap(); b.raw_in + (b.cooked + b.raw) as u64 }
+/// the same for the bread desk (bread bought, a Steel served)
+fn bread_progress() -> u64 { let b = BOOK.lock().unwrap(); b.bserved + b.bread as u64 }
+/// the bread Baker, if its think ran lately
+pub fn baker_online() -> Option<String> { let b = BOOK.lock().unwrap(); b.baker.clone().filter(|_| b.bseen.is_some_and(|t| t.elapsed() < FRESH)) }
+/// there is a bread Baker at all (its think ran within KNOWN)
+pub fn baker_known() -> Option<String> { let b = BOOK.lock().unwrap(); b.baker.clone().filter(|_| b.bseen.is_some_and(|t| t.elapsed() < KNOWN)) }
+/// the producer of `obj` (trout: the Cook, bread: the Baker), online / known
+fn owner_online(obj: u16) -> Option<String> { if obj == BREAD { baker_online() } else { cook_online() } }
+fn owner_known(obj: u16) -> Option<String> { if obj == BREAD { baker_known() } else { cook_known() } }
+/// the desk a Steel trades `obj` at
+fn desk_of_item(obj: u16) -> DeskSpec { if obj == BREAD { bread_desk() } else { out_desk() } }
 /// there is a trout Cook at all (its think ran within KNOWN)
 pub fn cook_known() -> Option<String> { let b = BOOK.lock().unwrap(); b.cook.clone().filter(|_| b.seen.is_some_and(|t| t.elapsed() < KNOWN)) }
 /// the item and the count this Steel is collecting at a producer's desk now
@@ -177,12 +205,12 @@ pub fn fallback(online: bool, waited: Duration) -> Option<&'static str> {
 }
 /// The Cook's answer to a heard ask: None = not its business (a Steel's `wtb trout <n>` only); Some(true) = `trade me`,
 /// Some(false) = `no trout` (it holds less than asked).
-pub fn answer(steel: bool, buy: bool, obj: u16, n: u32, stock: u32) -> Option<bool> {
-    if !steel || !buy || obj != TROUT || n == 0 { return None; }
+pub fn answer(steel: bool, buy: bool, item: u16, obj: u16, n: u32, stock: u32) -> Option<bool> {
+    if !steel || !buy || obj != item || n == 0 { return None; }
     Some(stock >= n)
 }
 /// What a trade with a Steel moves: its ask of the cooked trout in the Cook's pack. None until the pack holds it.
-pub fn serve_load(cooked: u32, want: u32) -> Option<Load> { let n = want.max(1); (cooked >= n).then(|| vec![(TROUT, n)]) }
+pub fn serve_load(item: u16, cooked: u32, want: u32) -> Option<Load> { let n = want.max(1); (cooked >= n).then(|| vec![(item, n)]) }
 /// The Fisher's hand-in: how many raw trout to give the Cook now. Some(n) when the pack is full, or it holds HANDIN_LOW while
 /// the Cook holds less than that (cooked + raw); never more than the Cook has room for, None when it has none.
 pub fn hand_in(raw: u32, free: usize, cook_free: u32, cook_stock: u32) -> Option<u32> {
@@ -209,15 +237,15 @@ pub fn trip(name: &str, id: &str, needs: &[(u16, u32)], w: &World, log: &mut Vec
     let tag = if id == "farm" { "FARM".to_string() } else { format!("QUEST {id}") };
     let now = Instant::now();
     let held = held_of(w, obj);
-    let cook = cook_known();
+    let cook = owner_known(obj);
     let kept = WANTS.lock().unwrap().get(name).filter(|e| e.obj == obj).and_then(|e| e.route);
     let (route, label, known) = if food {
         let (r, l) = food_route(w, kept);
         (Some(r), l, crate::courier::food::known())
-    } else { (None, format!("the trout desk at Barbarian Village ({})", cook.as_deref().unwrap_or("no Cook online")), cook.is_some()) };
+    } else { (None, format!("the {} desk at Barbarian Village ({})", if obj == BREAD { "bread" } else { "trout" }, cook.as_deref().unwrap_or(if obj == BREAD { "no Baker online" } else { "no Cook online" })), cook.is_some()) };
     let want = {
         let mut m = WANTS.lock().unwrap();
-        let p = if food { crate::courier::food::progress() } else { progress() };
+        let p = if food { crate::courier::food::progress() } else if obj == BREAD { bread_progress() } else { progress() };
         let new = !m.contains_key(name);
         let e = m.entry(name.to_string()).or_insert(Want { obj, target: held + n, since: now, seen: now, progress: p, route, wanted: None });
         let fresh = new || e.obj != obj || now.duration_since(e.seen) > WANT_GAP;
@@ -261,20 +289,20 @@ pub fn trip(name: &str, id: &str, needs: &[(u16, u32)], w: &World, log: &mut Vec
 pub fn steel_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) {
     let Some((obj, target)) = asking(name) else { return };
     if obj == FOOD { food_tick(name, target, w, out, sh, ctl, exec_busy); return; }
-    let spec = out_desk();
+    let spec = desk_of_item(obj);
     let trading = in_trade(w);
     let held = w.inv.count(obj);
     if held >= target && !trading {
         WANTS.lock().unwrap().remove(name);
         chatmarket::clear(name);
         crate::desk::leave_paid(sh, &spec, name);
-        sh.lock().unwrap().event(format!("{name}: QUEST supply: holding {held} {} from the trout desk", chatmarket::item_name(obj).unwrap_or("?")));
+        sh.lock().unwrap().event(format!("{name}: QUEST supply: holding {held} {} from its desk", chatmarket::item_name(obj).unwrap_or("?")));
         return;
     }
     if !at_desk(w) && !trading { return; }
-    let Some(owner) = cook_online() else { return };
+    let Some(owner) = owner_online(obj) else { return };
     if trading || !exec_busy {
-        let go = chatmarket::asker_tick(name, &owner, OUT, STAND, true, obj, target.saturating_sub(held), OnNo::Wait(NO_WAIT), w, out, sh);
+        let go = chatmarket::asker_tick(name, &owner, spec.name, STAND, true, obj, target.saturating_sub(held), OnNo::Wait(NO_WAIT), w, out, sh);
         if trading || go { crate::desk::partner_tick(name, &owner, &spec, &vec![], w, out, sh, ctl); }
     }
 }
@@ -346,6 +374,18 @@ pub fn draft(s: &mut Shared, moves: &mut usize) {
             *moves += 1;
         }
     }
+    if *moves < 4 && !s.roster.iter().any(|m| !m.retired && is_baker(m)) {
+        // a Rimmington Cook that is neither the trout Cook nor the Rimmington food desk's owner (the fleet's shrimps)
+        let food = crate::fleet::cook_food_owner(s);
+        let pick = s.roster.iter().filter(|m| m.job == Job::Cook && !m.retired && rimmington(m) && online(s, &m.name) && food.as_deref() != Some(m.name.as_str()))
+            .min_by_key(|m| (lvl(s, &m.name, 3), m.name.clone())).map(|m| m.name.clone());
+        if let Some(n) = pick {
+            if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = Job::Carrier; m.site = Some(BAKER_TAG.into()); }
+            s.event(format!("{n}: QSUPPLY Rimmington Cook → bread Baker: buys bread at the Ardougne baker, serves the questing Steels at Barbarian Village"));
+            s.save_roster();
+            *moves += 1;
+        }
+    }
     if *moves < 4 && !s.roster.iter().any(|m| !m.retired && is_fisher(m)) {
         let pick = s.roster.iter().filter(|m| m.job == Job::Fisher && !m.retired && rimmington(m) && online(s, &m.name) && lvl(s, &m.name, 1) >= FISH_MIN && !crate::farm::on_shift(&m.name))
             .max_by_key(|m| (coins(s, &m.name), std::cmp::Reverse(m.name.clone()))).map(|m| (m.name.clone(), lvl(s, &m.name, 1), coins(s, &m.name)));
@@ -360,7 +400,7 @@ pub fn draft(s: &mut Shared, moves: &mut usize) {
 
 /// What a producer's think does at its station (fleet::think): None = its plan runs
 #[derive(Debug)]
-pub enum Mode { /** the Cook's desks */ Desk, /** the Fisher gives the Cook `n` raw trout */ HandIn(u32), /** the Fisher's feather meet owns the exec */ Meet }
+pub enum Mode { /** the Cook's desks */ Desk, /** the Baker's desk */ Bread, /** the Fisher gives the Cook `n` raw trout */ HandIn(u32), /** the Fisher's feather meet owns the exec */ Meet }
 
 /// Every think of a producer: publish the Cook's stock, the status line, and say which desk work it does now.
 pub fn think(name: &str, m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, window_recent: bool) -> Option<Mode> {
@@ -384,6 +424,23 @@ pub fn think(name: &str, m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, window_
         // the desks while idle at the fire (nothing raw to cook), or with someone waiting; cooking otherwise (the plan)
         return (at_desk(w) && w.dist(STAND.0, STAND.1) <= 2 && (window_recent || work || raw == 0)).then_some(Mode::Desk);
     }
+    if is_baker(m) {
+        let bread = w.inv.count(BREAD);
+        let work = crate::desk::has_work(sh, &bread_desk());
+        let mut line = None;
+        {
+            let mut b = BOOK.lock().unwrap();
+            b.baker = Some(name.to_string());
+            if !window_recent { b.bread = bread; }
+            b.bseen = Some(Instant::now());
+            if b.bline.is_none_or(|t| t.elapsed() >= STATUS_EVERY) {
+                b.bline = Some(Instant::now());
+                line = Some(format!("{name}: QSUPPLY bread desk: {bread} bread, {} free · served {} Steels {} bread · {} answers {} no", w.free_slots(), b.bserved, b.bbread, b.banswers, b.bnos));
+            }
+        }
+        if let Some(l) = line { sh.lock().unwrap().event(l); }
+        return (at_desk(w) && (window_recent || work || bread >= BREAD_SERVE)).then_some(Mode::Bread);
+    }
     if !is_fisher(m) { return None; }
     BOOK.lock().unwrap().fisher = Some(name.to_string());
     if chatmarket::meeting(name) { return Some(Mode::Meet); }
@@ -406,6 +463,7 @@ pub fn tick(name: &str, mode: &Mode, w: &World, out: &mut Out, exec: &mut Exec, 
             crate::desk::partner_tick(name, &cook, &in_desk(), &vec![(RAW_TROUT, *n)], w, out, sh, ctl);
         }
         Mode::Desk => cook_desk(name, w, out, exec, sh, ctl),
+        Mode::Bread => baker_desk(name, w, out, exec, sh, ctl),
     }
 }
 
@@ -414,7 +472,7 @@ fn cook_desk(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mut
     let cooked = w.inv.count(TROUT);
     chatmarket::owner_listen(name, 0, &[OUT], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
         let steel = s.roster.iter().any(|m| m.name == h.who && m.job == Job::Duelist && !m.retired);
-        let yes = answer(steel, h.buy, h.obj, h.n, cooked)?;
+        let yes = answer(steel, h.buy, TROUT, h.obj, h.n, cooked)?;
         let ask = chatmarket::render_ask(h.buy, h.item, h.n);
         let mut b = BOOK.lock().unwrap();
         if yes {
@@ -445,16 +503,51 @@ fn cook_desk(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mut
     let wants = BOOK.lock().unwrap().wants.clone();
     let load_for = move |_: &Shared, sp: &DeskSpec, p: &str| -> Option<Load> {
         if sp.name == IN { return Some(vec![(RAW_TROUT, 0)]); }
-        serve_load(cooked, wants.get(p).copied().unwrap_or(10))
+        serve_load(TROUT, cooked, wants.get(p).copied().unwrap_or(10))
     };
     if exec.busy() && !in_trade(w) { return; }
     crate::desk::owner_tick(name, &[&spec_out, &spec_in], w, out, sh, ctl, &load_for);
+}
+
+fn baker_desk(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+    let spec = bread_desk();
+    let bread = w.inv.count(BREAD);
+    chatmarket::owner_listen(name, 0, &[BREAD_OUT], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
+        let steel = s.roster.iter().any(|m| m.name == h.who && m.job == Job::Duelist && !m.retired);
+        let yes = answer(steel, h.buy, BREAD, h.obj, h.n, bread)?;
+        let ask = chatmarket::render_ask(h.buy, h.item, h.n);
+        let mut b = BOOK.lock().unwrap();
+        if yes {
+            crate::desk::enqueue(s, &bread_desk(), h.who);
+            b.bwants.insert(h.who.to_string(), h.n);
+            b.banswers += 1;
+            Some((chatmarket::render_trade(h.who), format!("{name}: QSUPPLY answer {} {ask}: trade me (bread {bread})", h.who)))
+        } else {
+            b.bnos += 1;
+            Some((chatmarket::render_no(h.who, "bread"), format!("{name}: QSUPPLY answer {} {ask}: no bread (bread {bread})", h.who)))
+        }
+    });
+    let (done, rates) = { let s = sh.lock().unwrap(); s.desks.get(BREAD_OUT).map(|d| (d.done, d.rates.iter().cloned().collect::<Vec<_>>())).unwrap_or_default() };
+    let lines: Vec<String> = {
+        let mut b = BOOK.lock().unwrap();
+        let fresh = (done.saturating_sub(b.bdone) as usize).min(rates.len());
+        b.bdone = b.bdone.max(done);
+        let mut v = vec![];
+        for (p, items, ticks) in &rates[rates.len() - fresh..] { b.bserved += 1; b.bbread += *items as u64; b.bwants.remove(p); v.push(format!("{name}: QSUPPLY served {p} {items} bread in {ticks} ticks (bread {bread})")); }
+        v
+    };
+    if !lines.is_empty() { let mut s = sh.lock().unwrap(); for l in lines { s.event(l); } }
+    let wants = BOOK.lock().unwrap().bwants.clone();
+    let load_for = move |_: &Shared, _: &DeskSpec, p: &str| -> Option<Load> { serve_load(BREAD, bread, wants.get(p).copied().unwrap_or(BREAD_SERVE)) };
+    if exec.busy() && !in_trade(w) { return; }
+    crate::desk::owner_tick(name, &[&spec], w, out, sh, ctl, &load_for);
 }
 
 /// A producer's plan (courier::plan, ahead of the generic courier). None: not a producer.
 pub fn plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     if is_cook(m) { return Some(cook_plan(m, w, sh)); }
     if is_fisher(m) { return Some(fisher_plan(m, w, rt, sh)); }
+    if is_baker(m) { return Some(baker_plan(m, w, rt, sh)); }
     None
 }
 
@@ -478,6 +571,30 @@ fn cook_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
         state(sh, &m.name, "trout Cook: cooking");
         return vec![Action::UseOnLoc { id: FIRE.0, x: FIRE.1, z: FIRE.2, obj: RAW_TROUT, until: Cond::Lacks(RAW_TROUT), timeout: 30 + 5 * raw as u64 }];
     }
+    vec![]
+}
+
+/// the Baker: bank non-essentials, shop at the Ardougne baker while it holds under BREAD_SERVE, then wait at the desk
+fn baker_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let name = m.name.as_str();
+    let junk = junk(w, &[BREAD, COINS]);
+    if !junk.is_empty() { state(sh, name, "bread Baker: banking non-essentials at Edgeville"); return bank(w, junk.into_iter().map(BankOp::DepositAll).collect()); }
+    let bread = w.inv.count(BREAD);
+    if bread < BREAD_SERVE {
+        let coins = w.inv.count(COINS);
+        if coins < BREAD_COINS {
+            state(sh, name, "bread Baker: bread money from the Treasurer");
+            if let Some(v) = crate::fleet::want_coins(m, w, rt, sh, BREAD_COINS * 2) { return v; }
+            if coins < 10 { return vec![]; }
+        }
+        let at = crate::quest::death::AT_BAKER;
+        if !on_ground(w) || w.dist(at.1, at.2) > 5 { state(sh, name, "bread Baker: to the Ardougne baker"); return vec![Action::Travel(Goal::near(0, at.1, at.2, 4))]; }
+        if crate::quest::restocking(crate::quest::death::BAKER) { state(sh, name, "bread Baker: waiting for the baker's restock"); return vec![]; }
+        state(sh, name, "bread Baker: buying bread");
+        return vec![Action::Shop { npc: crate::quest::death::BAKER, sell: vec![], buy: Some((BREAD, BAKER_BREAD_SLOT)), until: Cond::AtLeast(BREAD, BREAD_CARRY), timeout: 90 }];
+    }
+    if !at_desk(w) { state(sh, name, "bread Baker: to the Barbarian Village desk"); return vec![Action::Travel(Goal::near(0, STAND.0, STAND.1, 3))]; }
+    state(sh, name, "bread Baker: at the desk");
     vec![]
 }
 
@@ -528,6 +645,7 @@ fn fisher_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> V
 pub fn status() -> serde_json::Value {
     let b = BOOK.lock().unwrap();
     serde_json::json!({ "cook": b.cook, "fisher": b.fisher, "online": b.seen.is_some_and(|t| t.elapsed() < FRESH), "cooked": b.cooked, "raw": b.raw, "free": b.free,
+        "baker": b.baker, "bread": b.bread, "bread_served": b.bserved, "bread_given": b.bbread,
         "served": b.served, "trout": b.trout, "handins": b.handins, "raw_in": b.raw_in, "answers": b.answers, "nos": b.nos, "fallbacks": b.fell,
         "steels_waiting": WANTS.lock().unwrap().keys().cloned().collect::<Vec<_>>() })
 }
@@ -561,13 +679,40 @@ mod tests {
 
     #[test]
     fn the_cook_answers_steels_for_trout_only() {
-        assert_eq!(answer(true, true, TROUT, 10, 14), Some(true));
-        assert_eq!(answer(true, true, TROUT, 10, 9), Some(false), "short: no trout");
-        assert_eq!(answer(false, true, TROUT, 10, 14), None, "not a Steel");
-        assert_eq!(answer(true, false, TROUT, 10, 14), None, "a wts isn't ours");
-        assert_eq!(answer(true, true, 379, 10, 14), None, "lobsters are the lobster desk's");
-        assert_eq!(serve_load(14, 10), Some(vec![(TROUT, 10)]));
-        assert_eq!(serve_load(9, 10), None);
+        assert_eq!(answer(true, true, TROUT, TROUT, 10, 14), Some(true));
+        assert_eq!(answer(true, true, TROUT, TROUT, 10, 9), Some(false), "short: no trout");
+        assert_eq!(answer(false, true, TROUT, TROUT, 10, 14), None, "not a Steel");
+        assert_eq!(answer(true, false, TROUT, TROUT, 10, 14), None, "a wts isn't ours");
+        assert_eq!(answer(true, true, TROUT, 379, 10, 14), None, "lobsters are the lobster desk's");
+        assert_eq!(answer(true, true, TROUT, BREAD, 10, 14), None, "bread is the Baker's");
+        assert_eq!(serve_load(TROUT, 14, 10), Some(vec![(TROUT, 10)]));
+        assert_eq!(serve_load(TROUT, 9, 10), None);
+    }
+
+    #[test]
+    fn the_baker_answers_for_bread_and_serves_it() {
+        assert_eq!(answer(true, true, BREAD, BREAD, 10, 20), Some(true));
+        assert_eq!(answer(true, true, BREAD, BREAD, 10, 4), Some(false), "short: no bread");
+        assert_eq!(answer(true, true, BREAD, TROUT, 10, 20), None, "trout is the Cook's");
+        assert_eq!(serve_load(BREAD, 20, 10), Some(vec![(BREAD, 10)]));
+        assert!(produces(BREAD) && produces(TROUT) && !produces(FEATHER));
+        assert_eq!(desk_of_item(BREAD).name, BREAD_OUT);
+        assert_eq!(desk_of_item(TROUT).name, OUT);
+    }
+
+    #[test]
+    fn a_steel_trades_bread_at_the_bakers_desk() {
+        { let mut b = BOOK.lock().unwrap(); b.baker = Some("Qb Baker".into()); b.bseen = Some(Instant::now()); }
+        let mut log = vec![];
+        let mut w = world(&[(TROUT, 10)]);
+        w.me.pos = Some((STAND.0, STAND.1 + 1, 0));
+        assert!(matches!(trip("Qb Steel", "death", &[(BREAD, 10)], &w, &mut log), Some(Trip::Go(ref v)) if v.is_empty()), "at the desk: the session trades");
+        assert_eq!(asking("Qb Steel"), Some((BREAD, 10)));
+        assert!(log.iter().any(|l| l.contains("QUEST death supply: 10 bread from the bread desk at Barbarian Village (Qb Baker)")), "{log:?}");
+        assert_eq!(owner_online(BREAD).as_deref(), Some("Qb Baker"));
+        // no Baker online for over a minute: the Steel falls back to the baker errand
+        BOOK.lock().unwrap().bseen = Some(Instant::now() - Duration::from_secs(KNOWN.as_secs() + 1));
+        assert!(baker_known().is_none());
     }
 
     #[test]
@@ -593,8 +738,8 @@ mod tests {
     fn trip_ignores_what_no_producer_makes_and_ends_with_the_need() {
         let mut log = vec![];
         let w = world(&[(crate::ids::COINS, 500)]);
-        // bread alone: a shop errand, the spec's own
-        assert!(trip("Qs Bread", "death", &[(crate::quest::death::BREAD, 10)], &w, &mut log).is_none());
+        // an item nobody makes (a feather): the spec's own
+        assert!(trip("Qs Bread", "death", &[(FEATHER, 10)], &w, &mut log).is_none());
         assert!(asking("Qs Bread").is_none());
         // trout with no Cook known: a want opens (the fallback waits a minute for the Cook's first think)
         if cook_known().is_none() {
