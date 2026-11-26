@@ -879,7 +879,7 @@ pub fn deliver_serve(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: 
                 if !exec.busy() || trading { run(x, z, w, out, ctl); return true; }
             }
             // the orderer walked on: re-aim the trip (a travel's goal is fixed when it starts)
-            Some((tx, tz, _)) if exec.busy() && !trading && exec.label().starts_with("travel") && (tx - d.goal.0).abs().max((tz - d.goal.1).abs()) > 10 => { exec.set(vec![]); }
+            Some((tx, tz, _)) if exec.busy() && !trading && exec.label().starts_with("travel") && { let g = deliver_goal(tx, tz); (g.0 - d.goal.0).abs().max((g.1 - d.goal.1).abs()) > 10 } => { exec.set(vec![]); }
             _ => {}
         }
     }
@@ -966,6 +966,12 @@ fn buyer_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Op
     Some(vec![Action::Shop { npc: shop.npc, sell: vec![], buy: Some((x.obj, shop.slot)), until: Cond::AtLeast(x.obj, target), timeout: 25 }])
 }
 
+/// Where a courier walks for an orderer at (x, z): the orderer itself, except at the Wilderness hobgoblin camp (z >= 3740), where the
+/// hobgoblins (npc 122) mauled the courier at the pen and it fled deeper (Mira Tanner to 3057,3771, no teleports, adamant med helms
+/// for Cy and Pip undelivered 59 min, 2026-11-25). It waits at the loot runner's meet spot south of the mine, which the Steels pass
+/// on every loot trip.
+fn deliver_goal(x: i32, z: i32) -> (i32, i32) { if z >= 3740 && (3060..=3115).contains(&x) { crate::courier::loot::PENS[1].3 } else { (x, z) } }
+
 /// The next delivery step of a deliverer (the Buyer, a Smith): Some(walk to the orderer) / Some(empty: there, serving);
 /// None = nothing to deliver (no orderer it holds a ware for is deliverable now: it keeps the ware and moves on).
 pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
@@ -1021,8 +1027,9 @@ pub fn deliver_plan(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Ve
         return Some(vec![]);
     }
     if tl == me.2 && (tx - me.0).abs().max((tz - me.1).abs()) <= SERVE { return Some(vec![]); }
-    d.goal = (tx, tz);
-    Some(vec![Action::Travel(Goal::near(0, tx, tz, 2))])
+    let (gx, gz) = deliver_goal(tx, tz);
+    d.goal = (gx, gz);
+    Some(vec![Action::Travel(Goal::near(0, gx, gz, 2))])
 }
 
 /// A courier's wares split by the book: (how many fill an open order, the objs no open order wants). The dead ones (iron pieces made
