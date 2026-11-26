@@ -3095,6 +3095,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { hold_safe(name, &m, w, exec, sh); }
     // a Fisher or Digger on a combat shift in its pen: fight (farm::shift_tick runs duel::tick, which runs farm::tick)
     if crate::farm::shift_job(m.job) && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
+    // a shift fighter at a food desk (questsupply::trip from farm::fight_plan): ask for the food and take the trade
+    if crate::farm::shift_job(m.job) && !on_stage && crate::farm::on_shift(name) { { crate::questsupply::steel_tick(name, w, out, sh, &mut ss.dctl, exec.busy()); crate::chatmarket::meet_tick(name, w, out, exec, sh, &mut ss.meet, false); } }
     if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
