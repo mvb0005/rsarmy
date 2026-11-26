@@ -1302,7 +1302,8 @@ pub fn act(run: &mut Run, w: &World, rt: &HashMap<String, Route>, title: &str, d
             if w.inv.count(obj) >= n { return Plan::Wait; }
             // coins the bank can't cover: the treasury, for the whole count (Mae Steel's dice money for Harold: the bank's
             // last coins withdrawn over and over, "WithdrawN 995 planned 13 times", 2026-11-26)
-            if obj == crate::ids::COINS && w.bank_lacks(obj) { NEED_COINS.with(|c| c.set(n)); return Plan::NeedCoins; }
+            // (bank + pack short, not only an empty bank: Mae's banked coins went in and out 26 at a time and never ran out)
+            if obj == crate::ids::COINS && w.bank_seen && w.bank.count(obj) + w.inv.count(obj) < n { NEED_COINS.with(|c| c.set(n)); return Plan::NeedCoins; }
             if w.bank_seen && w.bank.count(obj) == 0 { return Plan::Stuck(format!("{}: the bank has no {obj}", title)); }
             // a full pack: the bank op ends at once with nothing withdrawn and the same plan comes back (Mae Steel,
             // 28/28 with 7 goblin mails: "WithdrawN 2142 planned 13 times in a row", 2026-11-19). Room first
