@@ -1298,6 +1298,7 @@ pub mod food {
             let kx = KINDS.iter().position(|o| *o == k).unwrap_or(0);
             if notes[kx] > n0 && !window_recent {
                 crate::pantry::done(name, g, sh);
+                crate::desk::leave(sh, &crate::pantry::out_desk(g), name);
                 PICK.lock().unwrap().remove(name);
                 { let mut b = BOOKS.lock().unwrap(); b[i].pickups += 1; b[i].picked += (notes[kx] - n0) as u64; }
                 events.push(format!("{name}: FOOD pickup: {} {} notes from the pantry for the {} desk (stock {})", notes[kx] - n0,
@@ -1356,7 +1357,10 @@ pub mod food {
         match mode {
             Mode::Pickup { site, owner, kind, n } => {
                 let spec = crate::pantry::out_desk(site);
-                let f0 = PICK.lock().unwrap().get(name).map_or(w.frames, |p| p.2);
+                let (f0, n0) = PICK.lock().unwrap().get(name).map_or((w.frames, u32::MAX), |p| (p.2, p.3));
+                // the stack is in: out of pantry_out's line at once (Requeue::Always served Ada Chandl's 5956 three times
+                // before think saw the window close: 17,868 notes)
+                if !in_trade(w) && w.inv.count(note(*kind)) > n0 { crate::desk::leave(sh, &spec, name); return; }
                 if window || crate::desk::in_line(sh, &spec, name) { crate::desk::partner_tick(name, owner, &spec, &vec![], w, out, sh, ctl); return; }
                 if chatmarket::asker_tick(name, owner, spec.name, spec.at, true, *kind, *n, OnNo::Wait(NO_WAIT), w, out, sh) {
                     // only on the owner's `trade me`: chat's fallback (the asker queues itself after ASK_WAIT) would put us in
