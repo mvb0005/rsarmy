@@ -119,24 +119,42 @@ def main():
     def klass_of(msg):  # lazy: only the rows a fix's own bots show up in are classified
         m = T.NAME.match(msg)
         return T.klass(msg[m.end():] if m else msg)
-    _idx = {"floor": None, "by": {}}
+    _idx = {"floor": None, "by": {}, "k": {}}
     def by_who(t0):
         if _idx["floor"] is None or t0 < _idx["floor"]:
             floor = min(now - 4 * 86400, t0 - 86400) if _idx["floor"] is not None else min(now - 4 * 86400, t0)
             by = {}
             for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t >= ? ORDER BY t", (floor,)):
                 ts, rows = by.setdefault(who_of(msg, bot), ([], []))
-                ts.append(t); rows.append((t, msg))
-            _idx["floor"], _idx["by"] = floor, by
+                ts.append(t); rows.append(msg)
+            _idx["floor"], _idx["by"], _idx["k"] = floor, by, {}
         return _idx["by"]
-    def events_of(whos, t0):
-        """[(t, class, msg300)] at/after t0 of the bots in `whos`, each bot's list in time order."""
+    def by_class(w):
+        """{class: ([t], [msg])} of one bot's events (classified once, on first use)."""
+        kk = _idx["k"].get(w)
+        if kk is None:
+            kk = _idx["k"][w] = {}
+            ts, rows = _idx["by"][w]
+            for t, msg in zip(ts, rows):
+                k = klass_of(msg)
+                if k:
+                    e = kk.get(k)
+                    if e is None: e = kk[k] = ([], [])
+                    e[0].append(t); e[1].append(msg)
+        return kk
+    def hits_of(whos, t0, want):
+        """[(t, class, msg300)] at/after t0 of the bots in `whos`, for the classes `want(k)` accepts."""
         by = by_who(t0); out = []
         for w in whos:
             if w in by:
-                ts, rows = by[w]
-                out.extend((t, klass_of(msg), msg[:300]) for t, msg in rows[bisect.bisect_left(ts, t0):])
+                for k, (ts, ms) in by_class(w).items():
+                    if want(k):
+                        i = bisect.bisect_left(ts, t0)
+                        out.extend((ts[j], k, ms[j][:300]) for j in range(i, len(ts)))
         return out
+    def last_event(whos, t0):
+        by = by_who(t0)
+        return max((by[w][0][-1] for w in whos if w in by), default=0)
     _done, _rl = {}, {}
     def quest_done(what, t0):
         if "rows" not in _done:
@@ -176,25 +194,23 @@ def main():
             done_t = quest_done(what, since)
         else:
             bots = {n for n, j in jobs.items() if (j or "").lower() == what.lower()} if kind == "job" else {what}
-            act = []
-            for t, k, m300 in events_of(bots, since):
-                act.append(t)
-                if e["class"] not in ("new", "other") and k == e["class"]: hits.append((t, m300))
+            last_t = last_event(bots, since)
+            if e["class"] not in ("new", "other"):
+                hits = [(t, m300) for t, k, m300 in hits_of(bots, since, lambda k, c=e["class"]: k == c)]
         if e.get("at"):
             ax, az, ar = e["at"]
             # each bot's latest position since the fix (snapshots, once a minute) near the spot
             near = {n for n, x, z in latest(db, "x, y", since)
                     if x is not None and abs(x - ax) <= ar and abs(z - az) <= ar}
-            for t, k, m300 in events_of(near, since):
-                if k and T.SEV.get(k, 0) >= 2: hits.append((t, f"[{k} near {ax},{az}] {m300[:260]}"))
+            for t, k, m300 in hits_of(near, since, lambda k: T.SEV.get(k, 0) >= 2):
+                if True: hits.append((t, f"[{k} near {ax},{az}] {m300[:260]}"))
         hits.sort(); tm(f"fix {e['sha'][:8]} {e['scope']}")
         recent = [h for h in hits if h[0] >= recent0]
         # confirmation needs a clean window: since live when nothing ever hit, else since the reload
         c0 = since if not hits else recent0
         if kind == "quest": done = any(t >= c0 for t in done_t)
         else:
-            a_t = [t for t in act if t >= c0]
-            done = bool(a_t) and max(a_t) - c0 >= 3600
+            done = last_t >= c0 and last_t - c0 >= 3600
         age = (now - e["t"]) / 3600
         # (live: a refused reload kept the old binary running while three fixes counted as shipped, 2026-11-19)
         verdict = ("NOT-LIVE" if not live else "REGRESSED" if recent else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING")
