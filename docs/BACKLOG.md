@@ -25,6 +25,11 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Train Cooks' Fishing while the pantry is short (they fish already, 82b0ef1), or let guild Fishers with Cooking 45+
    cook. Exit: 10+ guild Cooks, and the pantry's raw stock no longer piles up.
 
+8. **Runelord picks his own strange plant only between crafts** (events.rs plant wait, army.rs crafter). Measured
+   (65345eb): idle is 0.67% of ticks, but 4 holes of 43-56 ticks in 6.3 h are Runelord's own triffid plant in the altar.
+   He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
+   after a craft. Exit: no hole ≥ 30 ticks from his plant in a 4 h window.
+
 ## Later
 
 - Adamant smithing levels: Smiths at 73-75 need 77-88 for adamant full helm, kite, legs and body. Plan the xp route.
