@@ -254,3 +254,36 @@ reloads split ON into 5 windows; each window's last cumulative `FLICK` line was 
 - **The one lost point** (43 to 42) happened before the A/B, between the 02:55 probe and 03:12, in windows a reload
   discarded.
 - **Server tick at the end:** p50 119 ms, p95 159 ms, p99 208 ms, 0/100 over budget at 484 players (`scripts/ticks.sh 100`).
+
+## 5. Combat prayers A/B (2026-11-26 10:54-12:00 UTC, all 20 Steels, build 41972db3d603, no reloads inside the arms)
+There were three 22-minute arms: ON (every prayer), PROT (`flick_offense: off`, so Protect only), and OFF (`flick: off`).
+Per-swing numbers come from our targets' hitsplats.
+
+| | ON | PROT / none | OFF |
+|---|---|---|---|
+| swings | 2,970 | 4,097 | (Ivo 135) |
+| damage per swing, fleet | **4.04** | 3.51 (+15.3 % for ON) | |
+| max hit | +1 for 17 of 20 Steels (Ivo 12 vs 10) | | Ivo 10 |
+| swings with attack + strength up | **96.1 %** (2,834 / 2,950; 95 of the 116 misses are a new target's first swing) | | |
+| swing intervals | 4: 2,452 · 5: 10 · 6-8: 6 | the same mix (7 = eating) | Ivo 4: 121 |
+| prayer drained | **0 for all 20** | 0 | 0 |
+| Ivo hits blocked / dmg/h / kills/h | 89 / 0 / 77 | 144 / 0 / 69 | 0 / 69 / 75 |
+
+- **Flicking costs no swing time.** Every swing interval is 4 ticks, which is the scimitar and sword attack rate, both
+  flicking and not.
+- The longer intervals are eats (an eat adds 3 ticks: 7) and retargets.
+- Kills/h moves with pen time, altar trips and loot runs (±30 % between arms), so damage per swing is the measure.
+- Server tick per arm (p50 / p95 ms at 484 players, 0 ticks over budget):
+  - ON: 130 / 172;
+  - PROT: 122 / 164;
+  - OFF: 124 / 174.
+
+### What it cost on the way (the bugs, all fixed)
+Before the fixes, prayer points fell from full to 0 for Bo, Pip, Vic and Zed, and to 1-6 for Ada, Rex and Ula, over about
+3 h of deploys. The causes were:
+- the handover gap;
+- zero-slack Prep;
+- flips on top of dropped batches.
+
+The altar stop refilled the drained Steels within 10 minutes (Ada, Bo, Gus, Pip, Ula, Vic, Wyn and Zed were back to full by
+11:00).
