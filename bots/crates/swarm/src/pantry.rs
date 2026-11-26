@@ -62,6 +62,13 @@ pub fn in_desk(site: &Site) -> DeskSpec { DeskSpec { name: IN, flow: Flow::ToOwn
 pub fn out_desk(site: &Site) -> DeskSpec { DeskSpec { name: OUT, flow: Flow::ToPartner, at: stand(site), level: 0, radius: 8, timeout: Duration::from_secs(20), requeue: Requeue::Always } }
 fn raw_notes(site: &Site) -> Vec<u16> { site.raw_ids().iter().map(|o| note(*o)).collect() }
 fn cooked_notes(site: &Site) -> Vec<u16> { site.cooked.iter().map(|o| note(*o)).collect() }
+/// the note stacks a giver offers the owner: a Cook's raw and cooked, a Fisher's only RAW (its cooked lobster notes are its shift food,
+/// never stock to sell back: Eli Chandl said `wts lobster 920` after the pantry's `wtb lobster 5` loop, 2026-11-26)
+pub fn sell_notes(site: &Site, fisher: bool) -> Vec<u16> {
+    let mut v = raw_notes(site);
+    if !fisher { v.extend(cooked_notes(site)); }
+    v
+}
 fn held(w: &World, ids: &[u16]) -> Vec<(u16, u32)> { ids.iter().map(|o| (*o, w.inv.count(*o))).filter(|(_, c)| *c > 0).collect() }
 fn banked(w: &World, o: u16) -> u32 { if w.bank_seen { w.bank.count(o) } else { 0 } }
 
@@ -388,8 +395,8 @@ pub fn partner_tick(name: &str, site: &Site, owner: &str, buy: bool, w: &World, 
     } else if buy {
         (out_desk(site), ask_kind(site), COOK_ASK, vec![], OnNo::Wait(NO_WAIT))
     } else {
-        let notes: Vec<u16> = raw_notes(site).into_iter().chain(cooked_notes(site)).collect();
-        let h = held(w, &notes);
+        let fisher = sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job == Job::Fisher);
+        let h = held(w, &sell_notes(site, fisher));
         // (spoken as the fish: `wts raw lobster 200`, the note's obj less one)
         let most = h.iter().max_by_key(|(_, c)| *c).map_or(site.raw_ids()[0], |(o, _)| *o - 1);
         (in_desk(site), most, h.iter().map(|(_, c)| c).sum(), h.iter().map(|(o, _)| (*o, 0)).collect::<Load>(), OnNo::Fall)
@@ -636,6 +643,20 @@ mod tests {
         assert!(status_line("N", &[("raw lobster", 340)], Some(60), 0, 3, 9, (0, 0), (0, 0), 0, None, 0, 5).contains("the owner is the limit"));
         assert!(status_line("N", &[("raw lobster", 150)], Some(140), 0, 0, 9, (0, 0), (0, 0), 0, None, 0, 5).ends_with("steady"));
         assert!(status_line("N", &[("raw lobster", 150)], Some(140), 8, 0, 9, (0, 0), (0, 0), 0, None, 0, 5).ends_with("the owner is the limit (8 givers waiting)"));
+    }
+
+    /// (b) a Fisher offers only RAW note stacks to the owner; its cooked lobster notes are food, a Cook's cooked stack is stock
+    #[test]
+    fn fisher_never_sells_cooked_notes() {
+        let _ = crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json"));
+        let g = crate::fleet::sites().site("fish_guild").unwrap();
+        let f = sell_notes(g, true);
+        assert!(f.contains(&378) && !f.contains(&380), "{f:?}");
+        let c = sell_notes(g, false);
+        assert!(c.contains(&378) && c.contains(&380), "{c:?}");
+        let mut w = World::default();
+        w.inv.slots = vec![Some((380, 920))];
+        assert!(held(&w, &sell_notes(g, true)).is_empty(), "920 cooked notes: nothing to sell");
     }
 
     /// the owner is the first guild Cook by name, pinned: a hot reload's offline Live, or a Cook drafted with an earlier name,

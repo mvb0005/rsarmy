@@ -1141,8 +1141,13 @@ fn shift_leftovers(w: &World) -> bool {
 pub fn food_ok(held: u32, bank: Option<bool>, source: u32) -> bool {
     held >= SHIFT_FOOD_MIN || bank != Some(false) || source > 0
 }
+/// Cooked food in the own bank, noted or not: the pantry's lobster notes may sit banked as notes (Eli Chandl postponed its shift
+/// with hundreds banked, 2026-11-26), and asking the pantry again for what the bank holds only cycles the stock
+pub fn bank_has_food(w: &World) -> bool {
+    w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0 || w.bank.count(*o + 1) > 0)
+}
 fn food_source(w: &World, name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
-    let bank = w.bank_seen.then(|| crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0));
+    let bank = w.bank_seen.then(|| bank_has_food(w));
     if food_held(w) >= SHIFT_FOOD_MIN || bank != Some(false) { return true; }
     let s = sh.lock().unwrap();
     let source = match crate::fleet::desk_site_of(&s, name).filter(|d| crate::pantry::is_pantry(d)) {
@@ -1154,7 +1159,7 @@ fn food_source(w: &World, name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
 /// A guild Fisher on a shift with no food in the pack or its bank asks the pantry for lobster (fleet::think's pantry role)
 pub fn wants_pantry_food(name: &str, w: &World) -> bool {
     let notes = crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0);
-    let bank_food = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
+    let bank_food = bank_has_food(w);
     ON.lock().unwrap().get(name).is_some_and(|o| o.desk_at.is_some_and(|t| t.elapsed() < DESK_TRY)) && food_held(w) < SHIFT_FOOD_MIN && !notes && !bank_food
 }
 
@@ -1234,7 +1239,7 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     }
     let (banked, desk_at, kit) = { let on = ON.lock().unwrap(); on.get(name).map(|o| (o.banked, o.desk_at, o.kit)).unwrap_or((true, None, KIT_PIECES)) };
     // the supply round is done (own bank, then the cooks' desk tried) and no food: no fight, keep fishing, try again in 20 min
-    let bank_any = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
+    let bank_any = bank_has_food(w);
     let postpone = || {
         POSTPONED.lock().unwrap().insert(name.to_string(), (Instant::now(), false));
         ON.lock().unwrap().remove(name);
@@ -1252,7 +1257,7 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
         let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !RAW_ALL.contains(o)).collect();
         return vec![Action::Drop { keep }];
     }
-    let bank_food = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
+    let bank_food = bank_has_food(w);
     // the cooks' desk when the bank has none (or we never looked): to_cook_food walks there, fleet::think's food desk trades
     // (a guild Fisher: the pantry's owner at the booth, `wtb lobster 5`, paid out as notes that the bank visit unnotes)
     let notes = crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0);
@@ -1437,6 +1442,18 @@ mod tests {
         ON.lock().unwrap().get_mut("Pantry Asker").unwrap().desk_at = Some(Instant::now());
         assert!(wants_pantry_food("Pantry Asker", &w));
         assert!(!wants_pantry_food("Someone Else", &w), "not on a shift");
+        // (c) cooked fish banked, noted or not, is food: no ask
+        for obj in [379u16, 380] {
+            let mut wb = World::default();
+            wb.bank_seen = true;
+            wb.bank.slots = vec![Some((obj, 920))];
+            assert!(bank_has_food(&wb), "bank holds {obj}");
+            assert!(!wants_pantry_food("Pantry Asker", &wb), "no repeat ask with {obj} banked");
+            assert_eq!(food_source(&wb, "Pantry Asker", &Arc::new(Mutex::new(Shared::default()))), true);
+        }
+        let mut wn = World::default();
+        wn.inv.slots = vec![Some((380, 5))];
+        assert!(!wants_pantry_food("Pantry Asker", &wn), "(a) notes held: no repeat ask");
         test_on_shift("Pantry Asker", false);
     }
 
