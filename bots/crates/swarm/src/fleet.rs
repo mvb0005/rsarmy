@@ -871,6 +871,8 @@ static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// npcs a thief timed out on (walked into a building with a shut door, out of reach): every thief skips them for
 /// BAD_NPC_FOR, then tries again (they wander back out)
 static BAD_NPCS: Mutex<Vec<(u16, Instant)>> = Mutex::new(Vec::new());
+/// bar a pickpocket mark we couldn't reach (any job: the rc pod's bots fail outside the fleet's handler)
+pub(crate) fn bar_mark(nid: u16) { let mut b = BAD_NPCS.lock().unwrap(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now())); }
 const BAD_NPC_FOR: Duration = Duration::from_secs(600); // 90 s retried an unreachable mark every 30 s till the 12th failure relogged (Fen Beryl, 2026-11-26)
 /// goal keys ("0,2596,3105~3") a Travel failed on with "no safe path": earn_fare skips them for 10 min instead of
 /// retrying until the 12th failure relogs (Wyn Dyer at Yanille, 2026-11-22)

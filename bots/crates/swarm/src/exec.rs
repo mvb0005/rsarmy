@@ -179,6 +179,7 @@ impl Action {
             Action::OpLoc { op, id, .. } => format!("op{op} loc {id}"),
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
+            Action::OpNpcId { op: 3, nid, .. } => format!("pickpocket npc #{nid}"),
             Action::OpNpcId { op, nid, .. } => format!("event: op{op} npc #{nid}"),
             Action::CastOnNpc { spell, nid, .. } => format!("cast {spell} on npc #{nid}"),
             Action::UseOnNpc { ntype, obj, .. } => format!("use {obj} on npc {ntype}"),
@@ -811,7 +812,9 @@ impl Exec {
             }
             Action::OpNpcId { op, nid, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
+                // a pickpocket mark we can't walk to ("I can't reach that!" three times): bar it for every job and fail now (Fen Beryl, BankFerry, 2026-11-26: the rc pod's failure path never barred it)
+                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
+                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { if *op == 3 { crate::fleet::bar_mark(*nid); } return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.op_npc(*op, *nid); self.st.last_send = Some(now); }
                     Status::Running
