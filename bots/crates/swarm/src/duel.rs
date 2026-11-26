@@ -406,6 +406,8 @@ pub struct Flick {
     fight: Option<(u64, u16)>,
     /// the last frame a point drained (a dropped re-arm is invisible in the varps: the drain shows it)
     drained_at: Option<u64>,
+    /// the last frames step sent nothing for a reason other than "not due" (frame, why): the FLICK DRAIN line's evidence
+    pub skips: VecDeque<(u64, &'static str)>,
     pub toggles: u64, pub drops: u64, pub lag: u64,
 }
 
@@ -424,6 +426,7 @@ impl Flick {
     pub fn may_delay(&self, frame: u64, on: u16) -> bool {
         on == 0 || (self.pending.is_none() && self.armed.is_some_and(|a| frame + 1 < a + REFLICK_EVERY - 1))
     }
+    fn skip(&mut self, frame: u64, why: &'static str) { self.skips.push_back((frame, why)); if self.skips.len() > 6 { self.skips.pop_front(); } }
     pub fn note_drain(&mut self, frame: u64, on: u16) {
         self.drained_at = Some(frame);
         if on & !PROTECT != 0 { self.boost_off_until = frame + BOOST_COOLDOWN; }
@@ -439,11 +442,15 @@ impl Flick {
         if self.pending.is_some() { return FlickCmd::None; }
         let base = i.on;
         if !i.able || !i.can_toggle || i.frame < self.paused_until || base == want || self.sent_frame.is_some_and(|l| i.frame <= l) { return FlickCmd::None; }
-        let (off, on) = (base & !want, want & !base);
+        // a full re-arm when it fits (every prayer that's on off, then the set on: the timer clears and restarts). Live
+        // 2026-11-26: Fen Steel's Prep landed (only Steel Skin on), the next frame was skipped (eat), and a plain diff Set
+        // here turned the boosts back on without re-arming: the timer fired 3 points later
+        let rearm = base != 0 && (base.count_ones() + want.count_ones()) as usize + 1 <= MAX_USER_EVENTS;
+        let (off, on) = if rearm { (base, want) } else { (base & !want, want & !base) };
         if (off.count_ones() + on.count_ones()) as usize + 1 > MAX_USER_EVENTS { return FlickCmd::None; }
         let cmd = FlickCmd::Set { off, on };
         self.last_frame = Some(i.frame); self.sent_frame = Some(i.frame);
-        if base == 0 && on != 0 { self.armed = Some(i.frame); }
+        if (base == 0 || rearm) && on != 0 { self.armed = Some(i.frame); }
         self.toggles += 1; self.pending = Some((i.frame, cmd.after(base)));
         cmd
     }
@@ -453,13 +460,16 @@ impl Flick {
         self.last_frame = Some(i.frame);
         if let Some((f, want)) = self.pending {
             if i.on == want { self.pending = None; self.drops_run = 0; }
-            else if i.frame < f + 2 { return FlickCmd::None; }
+            else if i.frame < f + 2 { self.skip(i.frame, "in flight"); return FlickCmd::None; }
             else {
                 self.pending = None; self.drops += 1; self.drops_run += 1;
                 if self.drops_run >= MAX_DROPS { self.drops_run = 0; self.paused_until = i.frame + DROP_PAUSE; self.boost_off_until = i.frame + BOOST_COOLDOWN; }
             }
         }
-        if !i.can_toggle || i.frame < self.paused_until || i.busy { return FlickCmd::None; }
+        if !i.can_toggle || i.frame < self.paused_until || i.busy {
+            self.skip(i.frame, if !i.can_toggle { "window" } else if i.busy { "busy" } else { "paused" });
+            return FlickCmd::None;
+        }
         if i.able && i.fighting { self.fight = Some((i.frame, i.want)); }
         // the fight just ended (a kill): hold the set GRACE frames untouched, no buttons (a loot walk is safe). The farm's
         // next target usually comes in that time, and then nothing needs to flip for its first swing
@@ -678,7 +688,8 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
             if io.drain_logs < 100 {
                 io.drain_logs += 1;
                 let cmds: Vec<String> = io.cmd_log.iter().map(|(f, c)| format!("f{f} {c}")).collect();
-                io.misses.push(format!("DRAIN {} pts at f{} on {} (now {pts}) · armed {:?} · fighting {fighting} in pen {pen} window {:?} · batches {}", p - pts, w.frames, prayer_names(on), c.flick.armed_at(), w.main_if, cmds.join(", ")));
+                io.misses.push(format!("DRAIN {} pts at f{} on {} (now {pts}) · armed {:?} · fighting {fighting} in pen {pen} window {:?} · batches {} · skips {}", p - pts, w.frames, prayer_names(on), c.flick.armed_at(), w.main_if, cmds.join(", "),
+                    c.flick.skips.iter().map(|(f, y)| format!("f{f} {y}")).collect::<Vec<_>>().join(", ")));
             }
         } }
         io.prev_pts = Some(pts); io.prev_on = on;
@@ -1098,5 +1109,24 @@ mod flick_tests {
         assert_eq!(c.flick_io.drained, 3, "the drain to 0 counts: the previous frame's prayers paid it");
         frame(&mut w, &mut c, &mut out, 37, 0); // the altar
         assert_eq!((c.flick_io.drained, c.flick_io.pts0), (3, Some(3)), "a refill is no drain; the window started on 3");
+    }
+
+    /// Fen Steel, 2026-11-26: the Prep landed (anchor only), step skipped the Arm's frame (an eat), and the farm's first attack
+    /// on a new target came next. Its Set must be a full re-arm (anchor off, anchor + boosts on), not just the boosts back on
+    #[test]
+    fn pre_attack_from_a_landed_prep_re_arms() {
+        let def3 = bit(9) | bit(10) | bit(11); // steelskin + ultimate + incredible (anchor: steelskin)
+        let mut fl = Flick::default();
+        assert_eq!(fl.step(&fin(0, 0, def3)), FlickCmd::Set { off: 0, on: def3 });
+        assert_eq!(fl.step(&fin(1, def3, def3)), FlickCmd::None);
+        assert_eq!(fl.step(&fin(3, def3, def3)), FlickCmd::Prep { off: bit(10) | bit(11) });
+        assert_eq!(fl.step(&FlickIn { busy: true, ..fin(4, bit(9), def3) }), FlickCmd::None, "the eat's frame");
+        assert_eq!(fl.skips.back(), Some(&(4, "busy")));
+        let cmd = fl.pre_attack(&fin(4, bit(9), def3));
+        assert_eq!(cmd, FlickCmd::Set { off: bit(9), on: def3 }, "steelskin off (all off: the timer clears), all three on");
+        assert_eq!(batch(cmd, Some(1)).len(), MAX_USER_EVENTS, "4 buttons + OPNPC2");
+        assert_eq!(fl.armed_at(), Some(4), "a fresh timer");
+        assert_eq!(fl.step(&fin(5, def3, def3)), FlickCmd::None, "landed; next re-arm on schedule from 4");
+        assert_eq!(fl.step(&fin(7, def3, def3)), FlickCmd::Prep { off: bit(10) | bit(11) });
     }
 }
