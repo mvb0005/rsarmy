@@ -130,4 +130,36 @@ Rules:
 - Any Steel reaching Prayer 43 starts automatically.
 
 ## 3. Measured
-See section 4 (filled in from the live A/B).
+**Probe (2026-11-26 ~02:55 UTC, Ivo Steel at the hill giants, first deploy 5ede2ea):**
+- `On` was sent on frame 471825. The varp read 1 from the next frame on.
+- `Rearm` went out on frames 829, 833, …, 857 (exactly every 4).
+- `Off` came on 859, the frame the kill dropped the target, and the next `On` on 866 (the next giant).
+- Points stayed at **43 through the whole 34-frame fight** (about 7 timer intervals held).
+- The kill completed, so the OPNPC2 after each batch keeps the attack going.
+
+Server tick at the time: p50 500 ms, p95 653 ms, 15/100 ticks over budget at 484 players (`scripts/ticks.sh 100`).
+
+## 4. A/B on the live server (2026-11-26 03:39-04:34 UTC, Ivo Steel at the Edgeville dungeon hill giants)
+The arms ran as ON, OFF, ON, switched with the control `flick` setting:
+- ON: 03:39-03:50, then 04:16-04:34.
+- OFF: 03:50-04:16.
+
+Rune gear trips (supply.rs Guild route) and loot hand-offs kept Ivo out of the pen a lot, so rates are per **pen-hour**
+(time inside the giants' zone). Pen time was 17 min ON and 9 min OFF, short of the planned 20 each. Other agents'
+reloads split ON into 5 windows; each window's last cumulative `FLICK` line was summed (scratchpad `flick_ab.py`).
+
+| per pen-hour | flick off | flick on (re-arm) |
+|---|---|---|
+| hits checked against us | 90 (all unprotected) | 162 (all blocked) |
+| damage taken | **144 hp/h** | **0** |
+| prayer points drained | 0 | **0** (42 points all along; 344 toggles, 0 dropped, 1 frame lag) |
+| kills | 119/h | 112/h (2nd ON arm alone, with the rune sword: 84-108/h over the window) |
+| food eaten | 0 | 0 |
+
+- **Gear:** the rune sword arrived at 03:57, during OFF. The first ON arm used the mithril scimitar; OFF and the second
+  ON arm used the rune sword. Kill rates match within noise. **Flicking costs no kills: the OPNPC2 re-send works.**
+- **Food:** 0 in both arms. 144 hp/h of damage against about 60 hp/h of regen leaves a net loss of about 84 hp/h when
+  unprotected. That is roughly 28 shrimps per pen-hour once he dips under the 2/3-hp eat line; ON needs none.
+- **The one lost point** (43 to 42) happened before the A/B, between the 02:55 probe and 03:12, in windows a reload
+  discarded.
+- **Server tick at the end:** p50 119 ms, p95 159 ms, p99 208 ms, 0/100 over budget at 484 players (`scripts/ticks.sh 100`).

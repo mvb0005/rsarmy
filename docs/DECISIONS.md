@@ -994,3 +994,25 @@ hold only tradeable kinds (Mae Steel's witches' diary is `tradeable=no`). **Live
 6-21 ticks each, 0 failed after the tradeable fix; Ivo Steel's load held 7 big bones; 0 pen-to-bank loot trips; below-43
 Prayer xp ~8.8k/h fleet-wide vs ~7.7k/h before. Kills/h per Steel could not be compared cleanly: 6 reloads in the window (3 of
 them other sessions'), plus rune-gear trips to the Champions' Guild, kept most Steels out of their pens.
+## 2026-11-26: Protect from Melee re-armed every 4 frames instead of 1-tick flicks (duel.rs `flick_frame`, docs/PRAYER.md)
+**Decision:** a Steel with base Prayer 43+ that is fighting a melee npc (giant 117, hobgoblin 122) keeps Protect from Melee
+on for the whole fight. Every 4 frames it sends off + on + OPNPC2 in one batch. The prayer goes off when the fight ends.
+- The fallback is to leave it on (`hold`): a toggle that didn't land is retried after 2 frames, and after 3 drops the
+  buttons pause for 5 frames.
+- Prayer potions are drunk below 8 points when carried. Below 1 point the bot fights unprotected.
+- `"flick": "off"` in the control file turns it off (the A/B baseline). The `FLICK` line and `duel.flick` in the status
+  show the results.
+
+**Why:**
+- The brief asked for windows predicted from the attack anim. But the drain is a 5-tick timer that the last prayer going
+  off clears (`prayer.rs2`), so an off+on pair in one `processClientsIn` re-arms it before the npcs run.
+- That gives full protection for 0 points with nothing to predict: a second attacker, the flinch, a missed anim or a
+  late frame can't let a hit through.
+- A predicted 1-tick flick can only match it, and only while the phase holds.
+
+**Surprises:**
+- Every toggle runs `p_clearpendingaction`, which nulls the attack target, so the batch must re-send OPNPC2. Without it,
+  flicking silently stops the fighter swinging.
+- `gettimer` returns the set-clock, not the remaining ticks.
+- Other agents' reloads (about every 10 min) reset in-memory measurement windows. The A/B summed the last FLICK line of
+  each window from a log capture that re-attaches across container restarts.
