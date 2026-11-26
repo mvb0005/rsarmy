@@ -166,7 +166,7 @@ pub const BACK: Area = Area::region("troll::by_back_door", BACK_R, &[(0, 2827, 3
 
 /// where along the way we stand (index into `ROUTE`'s areas), None: off the route (Burthorpe and the open map)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Spot { Hut, Yard, SecretWay, RocksN, Mid, West, Arena, ArenaN, Pass, Trollheim, Top, Middle, CellStairs, Prison, Back }
+pub enum Spot { Hut, Yard, SecretWay, RocksN, Mid, West, Arena, ArenaN, Pass, TrollheimE, Corridor, Trollheim, Top, Middle, CellStairs, Prison, Back }
 
 pub fn spot(w: &World) -> Option<Spot> {
     use super::death::{in_hut, in_yard, on_secret_way};
@@ -175,11 +175,47 @@ pub fn spot(w: &World) -> Option<Spot> {
     Some(if in_hut(w) { Spot::Hut } else if in_yard(w) { Spot::Yard } else if on_secret_way(w) { Spot::SecretWay }
         else if at(&ROCKS_N) { Spot::RocksN } else if at(&MID) { Spot::Mid } else if at(&WEST) { Spot::West }
         else if at(&ARENA) { Spot::Arena } else if at(&ARENA_N) { Spot::ArenaN } else if at(&PASS) { Spot::Pass }
-        else if at(&LOWER) { Spot::Trollheim } else if at(&TOP) { Spot::Top }
+        else if at(&LOWER) { match w.pos() { Some((x, z, _)) if east_of_rocks(x, z) => Spot::TrollheimE, Some((x, z, _)) if in_corridor(x, z) => Spot::Corridor, _ => Spot::Trollheim } }
+        else if at(&TOP) { Spot::Top }
         else if at(&MIDDLE) { Spot::Middle } else if at(&CELL_STAIRS) { Spot::CellStairs } else if at(&PRISON) { Spot::Prison }
         else if at(&BACK) { Spot::Back } else { return None })
 }
 pub fn in_pocket(w: &World) -> bool { spot(w).is_some() }
+
+/// Trollheim's east strip, from the pass exit (2908,3654) north to the troll rocks (2910,3687) and the plateau's east end:
+/// the tiles that reach the rocks' east stand without the climb (webwalk CLI, sturdy, no %troll_quest: walk ≤ distance +
+/// 6, sampled every 2nd row). Everything else in LOWER is west of the rocks, toward the stronghold.
+pub fn east_of_rocks(x: i32, z: i32) -> bool {
+    let min_x = match z {
+        ..=3657 => 2904, 3658..=3659 => 2905, 3660..=3661 => 2906, 3662..=3663 => 2908, 3664..=3665 => 2909,
+        3666..=3669 => 2910, 3670..=3691 => 2911, 3692..=3695 => 2908, 3696..=3697 => 2906, 3698..=3699 => 2903, _ => 2897,
+    };
+    x >= min_x
+}
+
+/// West of the rocks, the south corridor (z 3684-3691 from 2876) and the plateau above it: the rocks are the way home
+pub fn in_corridor(x: i32, z: i32) -> bool { x >= 2876 && z >= 3684 && !east_of_rocks(x, z) }
+
+/// The thrower trolls (npcs 1130-1134, aggressive_ranged, huntrange and attackrange 8, line of sight, wanderrange 0:
+/// quest_troll.npc) stand on the plateau at 2886-2902,3696-3700. Web walking weighs a tile in reach of five of them like
+/// one in reach of one, so its plan home from the stronghold walked onto the plateau (2894,3697) even with the climb,
+/// and without it (2891,3702) the whole way. Ivo Steel: "flee: 2 food left at hp 15 with 3 attacker(s), max 30" (3 × 10,
+/// only the throwers hit 10 here) and DIED at 2901,3700 (2026-11-26). The spec walks the south corridor (2879,3689 ↔ the
+/// rocks: thrower 1 alone reaches it) and climbs the rocks itself.
+pub const THROWERS: &[(i32, i32)] = &[(2902, 3696), (2898, 3698), (2893, 3700), (2889, 3699), (2886, 3698)];
+/// the corridor's west end: out of every thrower's reach (dz ≥ 9), west of the rocks
+pub const CORRIDOR_W: (u8, i32, i32) = (0, 2879, 3689);
+
+/// Where a Steel in Trollheim flees or rests (survive::refuge): its own side of the rocks, out of every thrower's 8 and
+/// the melee trolls' 6 (death_troll_melee at 2843-2856,3673-3684; troll_melee1 at 2904,3642). A flee to Burthorpe from
+/// west of the rocks was planned across the plateau.
+pub fn refuge(w: &World) -> Option<(u8, i32, i32)> {
+    match spot(w)? {
+        Spot::TrollheimE => Some((0, 2912, 3670)),
+        Spot::Corridor | Spot::Trollheim => Some((0, 2865, 3673)),
+        _ => None,
+    }
+}
 
 /// one loc op from a stand tile, done within `r` of the landing (Near ignores the level). A climb lands by forcemove and
 /// may end a tile off (r 1); a door's landing is the tile beside its stand, so r 0, or the op would be done before it's
@@ -216,6 +252,10 @@ pub const PASS_OUT_N: Do = hop!(3758, 2906, 10036, (0, 2906, 10035), (2908, 3654
 pub const PASS_IN_N: Do = hop!(3757, 2907, 3652, (0, 2908, 3654), (2907, 10035));
 pub const PASS_OUT_S: Do = hop!(3758, 2906, 10017, (0, 2907, 10019), (2904, 3643));
 /// troll_stronghold_door 2839,3689 → level 2 2837,10090; out by troll_stronghold_top_exit_mid → 2840,3690
+/// the Trollheim rocks (troll_climbingrocks 3748 at 2910,3687: gen-webwalk troll:rocks@2910,3687), east stand → west, and back
+pub const TROLLHEIM_ROCKS_W: Do = hop!(3748, 2910, 3687, (0, 2911, 3687), (2909, 3687));
+pub const TROLLHEIM_ROCKS_E: Do = hop!(3748, 2910, 3687, (0, 2909, 3687), (2911, 3687));
+
 pub const STRONGHOLD_IN: Do = hop!(3771, 2839, 3689, (0, 2840, 3690), (2837, 10090));
 pub const STRONGHOLD_OUT: Do = hop!(3774, 2838, 10090, (2, 2837, 10090), (2840, 3690));
 /// troll_stronghold_stairstop 2,2843,10108 (angle north: −2, −1 level) and up again by the stairs 1,2842,10108 (+3, +1)
@@ -246,7 +286,9 @@ pub fn outward(s: Spot, dad_beaten: bool) -> Option<Do> {
         Spot::Arena => ARENA_OUT_N,
         Spot::ArenaN => PASS_IN,
         Spot::Pass => PASS_OUT_N,
-        Spot::Trollheim => STRONGHOLD_IN,
+        // over the rocks, never across the throwers' plateau (THROWERS)
+        Spot::TrollheimE => TROLLHEIM_ROCKS_W,
+        Spot::Corridor | Spot::Trollheim => STRONGHOLD_IN,
         Spot::Top => DOWN_TO_1,
         Spot::Middle => PRISON_DOOR_IN,
         Spot::CellStairs => DOWN_TO_0,
@@ -263,7 +305,11 @@ pub fn homeward(s: Spot) -> Option<Do> {
         Spot::CellStairs => PRISON_DOOR_OUT,
         Spot::Middle => UP_TO_2,
         Spot::Top => STRONGHOLD_OUT,
-        Spot::Trollheim => PASS_IN_N,
+        Spot::TrollheimE => PASS_IN_N,
+        // by the south corridor to the rocks (THROWERS): from the corridor or the plateau, the climb (its travel to the
+        // stand is a straight walk along it); from further west, the corridor's west end first
+        Spot::Corridor => TROLLHEIM_ROCKS_E,
+        Spot::Trollheim => Do::Travel { at: CORRIDOR_W, r: 1 },
         Spot::Pass => PASS_OUT_S,
         Spot::ArenaN => ARENA_IN_N,
         Spot::Arena => ARENA_OUT_W,
@@ -396,7 +442,7 @@ mod tests {
     #[test]
     fn every_spot_has_a_way_on_and_back() {
         let spots = [Spot::Hut, Spot::Yard, Spot::SecretWay, Spot::RocksN, Spot::Mid, Spot::West, Spot::Arena, Spot::ArenaN,
-            Spot::Pass, Spot::Trollheim, Spot::Top, Spot::Middle, Spot::CellStairs, Spot::Prison, Spot::Back];
+            Spot::Pass, Spot::TrollheimE, Spot::Corridor, Spot::Trollheim, Spot::Top, Spot::Middle, Spot::CellStairs, Spot::Prison, Spot::Back];
         for s in spots {
             assert!(homeward(s).is_some(), "{s:?} home");
             if !matches!(s, Spot::Prison | Spot::Back) { assert!(outward(s, true).is_some(), "{s:?} on"); }
@@ -407,11 +453,12 @@ mod tests {
     #[test]
     fn no_hop_is_done_on_its_stand() {
         for s in [Spot::Hut, Spot::Yard, Spot::SecretWay, Spot::RocksN, Spot::Mid, Spot::West, Spot::Arena, Spot::ArenaN, Spot::Pass,
-            Spot::Trollheim, Spot::Top, Spot::Middle, Spot::CellStairs, Spot::Prison, Spot::Back] {
+            Spot::TrollheimE, Spot::Corridor, Spot::Trollheim, Spot::Top, Spot::Middle, Spot::CellStairs, Spot::Prison, Spot::Back] {
             for d in [outward(s, true), homeward(s)].into_iter().flatten() {
                 let (at, done) = match &d {
                     Do::Locs { at, steps, .. } => (*at, steps[0].done.clone()),
                     Do::OpLocLand { at, land, .. } | Do::OpLocChoose { at, land, .. } => (*at, Done::Near(land.0, land.1, 0)),
+                    Do::Travel { .. } => continue, // a walk: done on arrival
                     _ => unreachable!("{d:?}"),
                 };
                 let Done::Near(x, z, r) = done else { unreachable!() };
@@ -425,14 +472,46 @@ mod tests {
         // each hop's stand tile reads as the spot it leaves from (seeds of the boxes)
         let cases: &[(Do, Spot)] = &[(ROCKS_UP, Spot::SecretWay), (LEDGE_UP, Spot::RocksN), (LEDGE2_UP, Spot::Mid), (ARENA_IN, Spot::West),
             (ARENA_OUT_N, Spot::Arena), (PASS_IN, Spot::ArenaN), (PASS_OUT_N, Spot::Pass), (STRONGHOLD_IN, Spot::Trollheim),
+            (TROLLHEIM_ROCKS_W, Spot::TrollheimE), (TROLLHEIM_ROCKS_E, Spot::Corridor),
             (DOWN_TO_1, Spot::Top), (PRISON_DOOR_IN, Spot::Middle), (DOWN_TO_0, Spot::CellStairs), (BACK_EXIT, Spot::Prison), (BACK_ROCKS, Spot::Back),
             (ROCKS_DOWN, Spot::RocksN), (LEDGE_DOWN, Spot::Mid), (LEDGE2_DOWN, Spot::West), (ARENA_OUT_W, Spot::Arena), (ARENA_IN_N, Spot::ArenaN),
-            (PASS_IN_N, Spot::Trollheim), (PASS_OUT_S, Spot::Pass), (STRONGHOLD_OUT, Spot::Top), (UP_TO_2, Spot::Middle),
+            (PASS_IN_N, Spot::TrollheimE), (PASS_OUT_S, Spot::Pass), (STRONGHOLD_OUT, Spot::Top), (UP_TO_2, Spot::Middle),
             (PRISON_DOOR_OUT, Spot::CellStairs)];
         for (d, s) in cases {
             let a = match d { Do::Locs { at, .. } | Do::OpLocChoose { at, .. } => *at, _ => unreachable!() };
             assert_eq!(spot(&at(a.1, a.2, a.0)), Some(*s), "{d:?}");
         }
+    }
+
+    /// Trollheim: over the rocks both ways, never across the throwers' plateau (Ivo Steel DIED at 2901,3700, 2026-11-26)
+    #[test]
+    fn trollheim_keeps_off_the_throwers() {
+        let sp = |x, z| spot(&at(x, z, 0));
+        // the pass exit and the east strip: on over the rocks, home by the pass
+        for (x, z) in [(2908, 3654), (2912, 3670), (2911, 3687), (2909, 3694)] {
+            assert_eq!(sp(x, z), Some(Spot::TrollheimE), "{x},{z}");
+        }
+        assert_eq!(outward(Spot::TrollheimE, true), Some(TROLLHEIM_ROCKS_W));
+        assert_eq!(homeward(Spot::TrollheimE), Some(PASS_IN_N));
+        // the rocks' west foot, the corridor and the plateau west of the strip: home by the climb
+        for (x, z) in [(2909, 3687), (2879, 3689), (2890, 3700)] {
+            assert_eq!(sp(x, z), Some(Spot::Corridor), "{x},{z}");
+        }
+        assert_eq!(homeward(Spot::Corridor), Some(TROLLHEIM_ROCKS_E));
+        // further west (the stronghold's door, the melee trolls' slope): the corridor's west end first
+        for (x, z) in [(2840, 3690), (2857, 3667), (2865, 3673)] {
+            assert_eq!(sp(x, z), Some(Spot::Trollheim), "{x},{z}");
+        }
+        assert_eq!(homeward(Spot::Trollheim), Some(Do::Travel { at: CORRIDOR_W, r: 1 }));
+        assert_eq!(spot(&at(CORRIDOR_W.1, CORRIDOR_W.2, 0)), Some(Spot::Corridor), "the walk ends where the climb starts");
+        // every waypoint and refuge is out of every thrower's 8
+        let far = |(x, z): (i32, i32)| THROWERS.iter().all(|&(tx, tz)| (tx - x).abs().max((tz - z).abs()) > 8);
+        for p in [(2911, 3687), (2909, 3687), (CORRIDOR_W.1, CORRIDOR_W.2), (2912, 3670), (2865, 3673)] { assert!(far(p), "{p:?}"); }
+        // a flee from the plateau stays on its own side of the rocks (not a walk across it to Burthorpe)
+        assert_eq!(refuge(&at(2901, 3700, 0)), Some((0, 2912, 3670)), "Ivo's tile: the east strip");
+        assert_eq!(refuge(&at(2888, 3702, 0)), Some((0, 2865, 3673)));
+        assert_eq!(super::super::survive::refuge(&at(2850, 3680, 0), Some((0, 2898, 3567))), (0, 2865, 3673));
+        assert_eq!(refuge(&at(2896, 3530, 0)), None, "Burthorpe: the stage's own safe spot");
     }
 
     #[test]
