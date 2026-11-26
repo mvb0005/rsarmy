@@ -46,8 +46,9 @@ pub fn set_nature(on: bool) -> bool {
 pub const NATURE_LEVEL: u8 = 44;
 /// the boat fare each way (Ardougne ⇄ Brimhaven): a nature trip leaves the bank with at least two
 pub const FARE: u32 = 60;
-/// coins a nature-line bank visit tops the pack up to
-pub const FARE_KEEP: u32 = 300;
+/// coins a nature-line bank visit tops the pack up to: one round trip, so a death in the jungle (spiders killed 4 haulers
+/// in the first 10 min, 2026-11-26) costs at most that and the bank still pays the next one
+pub const FARE_KEEP: u32 = FARE;
 /// at most this many Feeders holding a nature talisman ferry (the rest haul)
 pub const MAX_FERRIES: usize = 2;
 /// notes one desk trade deals a Feeder (or a solo crafter 2): ~11 h of a Feeder's trips
@@ -180,10 +181,19 @@ fn for_notes(w: &World, rt: &Routes) -> Vec<Action> {
     let b = site::site().bank;
     if w.dist(b.0, b.1) <= 3 { vec![] } else { to_bank(w, rt, b) }
 }
-/// where to bank: the ferries' bank when standing at it with notes (after the desk trade), else the line's
+/// where to bank: the ferries' bank when standing at it with notes (after the desk trade), else the line's; on the nature
+/// line off Karamja without the fare, the nearest bank (any bank pays it: the walk to Ardougne crosses White Wolf
+/// Mountain, which the mountain guard refuses a fragile bot)
 fn bank_here(w: &World) -> ((i32, i32), (u16, i32, i32)) {
     let fb = site::site().bank;
-    if w.has(ESSENCE_NOTE) && w.dist(fb.0, fb.1) <= 6 { (fb, site::site().booth) } else { (line().bank, line().booth) }
+    if w.has(ESSENCE_NOTE) && w.dist(fb.0, fb.1) <= 6 { return (fb, site::site().booth); }
+    if nature() && !fare_ok(w) {
+        if let Some((x, z, _)) = w.pos() {
+            let b = crate::chatmarket::bank_booth(crate::chatmarket::nearest_bank_to(x, z));
+            if (b.1, b.2) != (line().booth.1, line().booth.2) { return ((b.1, b.2), b); }
+        }
+    }
+    (line().bank, line().booth)
 }
 
 /// on Karamja (Brimhaven, Musa Point, the jungle up to the nature ruins): the boat back needs no bank visit first
@@ -192,8 +202,12 @@ pub fn on_karamja(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 &&
 fn fare_ok(w: &World) -> bool { !nature() || w.inv.count(COINS) >= FARE || on_karamja(w) }
 /// a nature bank visit: coins up to FARE_KEEP when under a round trip's fare (what the bank holds)
 fn fare_ops(w: &World, ops: &mut Vec<BankOp>) {
-    let have = w.inv.count(COINS);
-    if nature() && have < FARE && w.bank_seen && w.bank.count(COINS) > 0 { ops.push(BankOp::WithdrawN { obj: COINS, n: (FARE_KEEP - have).min(w.bank.count(COINS)) }); }
+    if !nature() { return; }
+    let mut have = w.inv.count(COINS);
+    // more than the fare in the pack (a hand-over's 1,000): the rest stays banked
+    if have > FARE_KEEP { ops.push(BankOp::DepositAll(COINS)); have = 0; }
+    let banked = if w.bank_seen { w.bank.count(COINS) + w.inv.count(COINS) - have } else { 0 };
+    if have < FARE && banked > 0 { ops.push(BankOp::WithdrawN { obj: COINS, n: (FARE_KEEP - have).min(banked) }); }
 }
 
 /// Crafter 2's planner. Empty = stand (the tick runs the desk and crafts what lands).
@@ -694,6 +708,15 @@ mod tests {
         assert!(feeder_plan("Hal", &w, &rt).is_empty(), "at the landing: its Ferry's desk");
         w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 25)); w.bank.slots = vec![Some((ESSENCE, 500))];
         assert!(matches!(feeder_plan("Hal", &w, &rt).as_slice(), [Action::Wait { .. }]), "no fare: wait at the bank");
+        // off the island without a fare (respawned at Lumbridge after the spiders): the nearest bank pays it, never Ardougne
+        let mut w = world(0);
+        w.me.pos = Some((3222, 3218, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((COINS, 900))];
+        let v = feeder_plan("Hal", &w, &rt);
+        assert!(v.iter().any(|a| matches!(a, Action::WalkNear(x, z, _) if (*x, *z) == (3252, 3419) || (*x, *z) == (3091, 3243))), "{v:?}");
+        // a hand-over's 1,000 in the pack: back to the bank but the fare
+        w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 1000));
+        let mut ops = vec![]; fare_ops(&w, &mut ops);
+        assert_eq!(ops, vec![BankOp::DepositAll(COINS), BankOp::WithdrawN { obj: COINS, n: FARE_KEEP }]);
         note_holder("Fer", false);
         assert_eq!(ferry_for("Hal"), None);
         set_nature(false);
