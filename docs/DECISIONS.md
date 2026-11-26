@@ -951,3 +951,13 @@ target was met), so the Smiths were about to idle. Small calls made in the appro
 for the noted withdraws ("timed out at op 0", 5 Smiths in 3 min). The hand-over's bank step now banks the bars too (95faca5).
 **Live (46 min):** 3 Diggers on 3 rocks; about 12 adamantite (~15/h); the first 4 adamant bars smelted; 0 deaths; tick 150 ms
 mean at 484 players.
+
+## 2026-11-25: Talisman farm at the Wilderness hobgoblin mine (farm.rs pen `hobgoblins`)
+**Decision:** 6 Steels (hp 40+, att/str 25+) farm nature talismans at the Wilderness hobgoblin mine, fed like the giants,
+banking at Edgeville. Talismans are picked up in every pen; law/nature are banked at once, the rest with the next loot trip.
+Each Steel keeps them in its own bank; collecting them into one account is the RC follow-up's trade job.
+**Why:** no npc drops a law talisman in rev 274 (Troll Stronghold / Dunstan only); nature comes only from the surface gem
+table (underground rolls give chaos), and the mine's 26 single-way spawns carry 6 fighters, unlike the 3-5-spawn moss
+giant sites at a similar per-bot rate (1/2048 at ~115 kills/h vs 1/1024 at ~57).
+**Surprise:** every swarm reload leaves the Steels stat-less for a while, so they walk to the open pens first (~10 min lost
+per foreign deploy, twice in the 47-min check). **Live:** ~85 kills/h per Steel, 0 deaths, 0 nature yet (0.12 expected).
