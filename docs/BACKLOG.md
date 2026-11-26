@@ -20,10 +20,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Fisher + Cook at Barbarian Village (`wtb trout 10` at the trout desk); bread is still the Steel's own baker errand. Next: a
    bread runner (Treasurer coins, the Ardougne baker) and more `quest::needs` declarations (only `death` declares any).
    Exit: no Steel fishes or cooks for a quest (`QUEST <id> supply: … gathering … itself` lines ≈ 0 per day).
-7. **More Cooks for the guild (doing 2026-11-26)** (fleet.rs tier Cooks). Only 7 Cooks qualify (Cooking 45 plus Fishing 68 for the door).
-   Train Cooks' Fishing while the pantry is short (they fish already, 82b0ef1), or let guild Fishers with Cooking 45+
-   cook. Exit: 10+ guild Cooks, and the pantry's raw stock no longer piles up.
-
 8. **Runelord picks his own strange plant only between crafts** (events.rs plant wait, army.rs crafter). Measured
    (65345eb): idle is 0.67% of ticks, but 4 holes of 43-56 ticks in 6.3 h are Runelord's own triffid plant in the altar.
    He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
@@ -67,3 +63,5 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 - 2026-11-26 a046084 loot runner reserves the asked slots at answer time (promised to answered Steels until trade or ASK_WAIT). 60-min exit (0 "enough inventory space" refusals) pending the watchdog.
 - 2026-11-26 d5bab57 guild spend cap 1.5M → 3M (user).
+
+- More Cooks for the guild (2026-11-26, d877925): measured 9 guild Cooks (needs Cooking 45 + Fishing 68), 0 guild Fishers with Cooking 45+, pantry raw stock 0 (starved, not piling; cooked 71k). Cheapest lever: `train_cooks`, up to 3 Rimmington Cooks (Cooking 91, Fishing 13-49) fish to 68, then `tier_cooks` drafts them. Live: guild Cooks still 9 (training takes hours); exit (10+) pending.
