@@ -34,10 +34,10 @@ pub const COURIER_KEEPS: u32 = 20_000;
 pub const BODY_LEVEL: u8 = 20;
 const AIR_XP10: u32 = 50;
 const BODY_XP10: u32 = 75;
-/// food: one piece; Wydin's (Port Sarim food store, op3 Trade): bananas are stock slot 4
+/// food: one piece; Wydin's (Port Sarim food store, op3 Trade): bananas are [wydinstore] stock5 (slot 4; port_sarim.inv)
 pub const FOOD_HELD: u32 = 1;
 const WYDIN_AT: (i32, i32) = (3014, 3204);
-const WYDIN_BANANA_SLOT: usize = 3;
+const WYDIN_BANANA_SLOT: usize = 4;
 const FOOD_WAIVER: Duration = Duration::from_secs(1800);
 /// CRAFTER2 status line period
 const STATUS_EVERY: Duration = Duration::from_secs(300);
