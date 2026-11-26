@@ -42,6 +42,10 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Later
 
+- Fish balance (from d877925): the pantry's raw stock sits near 0 while its cooked stock is ~71k. The guild is Fisher-bound,
+  not Cook-bound. Add guild Fishers only if cooked demand (giants, shifts, quests) ever outpaces the 71k stock; otherwise
+  move surplus guild Cooks back to fishing.
+
 - Adamant smithing levels: Smiths at 73-75 need 77-88 for adamant full helm, kite, legs and body. Plan the xp route.
 - Woodcutters' 18.5M banked arrow shafts → headless arrows (Fletching xp) needs a cross-pod route (swarm-wood ↔ swarm).
 - Nature runecrafting (Runecraft 44, Karamja altar) once enough nature talismans are banked (~6/day).
