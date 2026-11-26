@@ -158,7 +158,16 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    is 1.03 / 0.94). It is a stab weapon on the existing stab buttons, cheaper, and restocks faster. Body: rune chainbody at
    Defence 40 (8 Steels), adamant platebody at 30-39 (12). Legs: rune platelegs or plateskirt at Defence 40. **Deaths:** at
    most 3 guild pieces per Steel (weapon, body, legs). They are the 3 priciest items it holds, and death.rs2 keeps the 3 priciest
-   on any unskulled death, so rune is worn at the Wilderness pen too. **Live:** see the fleet skill; numbers below.
+   on any unskulled death, so rune is worn at the Wilderness pen too. **Live** 02:50-03:50 UTC, with 7 hot reloads (4 of them
+   other agents'), 0 LOGOUTs: the initial stock sold in 5 min (02:55-02:59). Tam got the sword (20,800) and the plateskirt, Pip the
+   platelegs, Ivo the chainbody, Wyn the adamant platebody (16,640). That is 215,440 spent of 1.5M; 4 Steels now wear upgrades.
+   The next ~9 visits were all misses (an empty slot prices over the coins carried, so the shop says "not enough coins"). That
+   is consistent with the restock rates: nothing came back within 50 min of a buy. Expect ~1 piece per 80-150 min per ware, so
+   20 swords takes ~1.5 days. Combat xp/h of the upgraded Steels before/after (16 min vs 10 min windows, reloads and buy trips
+   inside): Ivo 19.2k → 10.2k, Pip 18.1k → 14.7k, Tam 5.4k → 12.1k, Wyn 2.7k → 1.5k. This is too noisy for a verdict; re-measure
+   over a quiet hour. Fixes found live: wait anywhere in the coin desk's reach (a Travel back timed out every coin_out turn);
+   retry marks persisted in `.tui/rune-next.json` (reloads sent Steels up for pieces just bought); leftover coins over 15k
+   banked, not carried to the Wilderness.
 
 ## (f) Open questions for the user
 1. Stock bank: the QM's bank, or a dedicated "Armoury" account?

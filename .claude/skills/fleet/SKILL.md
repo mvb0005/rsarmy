@@ -185,7 +185,10 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   restock rate (ticks), not a price. Stock 1, restock 10,000-15,000 ticks (1.7-2.5 h) at `tick % rate == 0`.
 - Flow: order (`order_for` Route::Guild, only when it beats the Smiths' and the Buyer's piece) → claim (one Steel per ware) →
   coins from the Treasurer (rcarmy's coin_out partner block, `guild_coins`) → webwalk up (door rule `championdoor` in
-  gen-webwalk.mts) → Shop → wear → bank the replaced piece → back. A sold-out visit leaves the ware alone 20 min (`GUILD_RETRY`).
+  gen-webwalk.mts) → Shop → wear → bank the replaced piece → back. A bought or sold-out ware is left alone 20 min (`GUILD_RETRY`,
+  marks in `.tui/rune-next.json`, survive reloads). Coins over 15k with nothing open are banked and withdrawn for the next buy.
+- Sold out reads "You don't have enough coins": the empty slot's price is above stock-1 price. Guild orders sit on the book for
+  hours by design (stock 1, 80-150 min restock): an old Guild order with no progress is not a fault; check `supply.guild.buys`.
 - Cap: `GUILD_CAP` 1.5M, ledger `.tui/rune-buys.json` (survives restarts). Deaths: at most 3 pieces (weapon, body, legs), the
   3 priciest a Steel holds, so death.rs2 keeps them anywhere (rune is worn at the Wilderness pen too).
 - Check: `state` → `supply.guild` (spent, bought by item, buys, visits, misses, claims, next, coins). Logs: `RUNE claims`,
