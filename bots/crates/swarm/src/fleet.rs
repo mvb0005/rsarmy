@@ -3064,8 +3064,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let looting = is_loot_runner && !on_stage && !delivery_window && crate::courier::loot::think(name, &m, w, sh, window_recent);
     if looting && !exec.busy() { at_desk = true; }
     // just drafted mid-catch: the Fisher's spot action (until a full pack) would hold the runner for minutes (Gwen Miller)
-    if is_loot_runner && exec.busy() && !in_trade(w) && [312u16, 325].iter().any(|n| [1, 3].iter().any(|op| exec.label() == format!("op{op} npc {n}"))) {
-        sh.lock().unwrap().event(format!("{name}: LOOT RUNNER drops its fishing ({}): to work", exec.label()));
+    if (is_loot_runner || is_lobster) && exec.busy() && !in_trade(w) && [312u16, 325].iter().any(|n| [1, 3].iter().any(|op| exec.label() == format!("op{op} npc {n}"))) {
+        sh.lock().unwrap().event(format!("{name}: a drafted courier drops its fishing ({}): to work", exec.label()));
         exec.set(vec![]);
     }
     // the quest-supply producers (questsupply.rs): the trout Cook's desks at the Barbarian Village fire, the Fisher's hand-in,
