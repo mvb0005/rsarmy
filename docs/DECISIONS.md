@@ -961,3 +961,16 @@ table (underground rolls give chaos), and the mine's 26 single-way spawns carry 
 giant sites at a similar per-bot rate (1/2048 at ~115 kills/h vs 1/1024 at ~57).
 **Surprise:** every swarm reload leaves the Steels stat-less for a while, so they walk to the open pens first (~10 min lost
 per foreign deploy, twice in the 47-min check). **Live:** ~85 kills/h per Steel, 0 deaths, 0 nature yet (0.12 expected).
+
+## 2026-11-25: Steels buy their own rune gear at the Champions' Guild (supply.rs `guild_plan`)
+**Decision:** a new order route, `Route::Guild`. It is placed only when the guild ware beats both the Smiths' and the Buyer's
+piece; on a tie the Smiths win, since their piece costs no coins. The Steel fills the order itself: Treasurer coins through
+rcarmy's existing coin_out partner block, a webwalk trip through the quest-point door (gen-webwalk `championdoor` rule:
+varp 101 >= 32, both ways), one `Shop` step, then it wears the piece and banks the old one. One Steel claims a ware at a
+time. A visit that buys the ware, or finds it gone, leaves it alone for 20 min. The spend cap is 1.5M, kept in the ledger
+`.tui/rune-buys.json`. The weapon is the rune sword (WEAPONS head), not the longsword. Each Steel buys at most 3 pieces.
+**Why:** the Buyer has 0 QP and can't enter. The Steels have ~61. combat-model.py ranks the sword above the longsword at
+Attack 40-60 (4-tick against 5-tick attacks), and the sword is cheaper and restocks faster. death.rs2 keeps the 3 priciest
+items on any unskulled death, so 3 pieces survive the Wilderness pen.
+**Surprise:** the brief's shop "prices" were the .inv restock rates (ticks). The guild's npcs are upstairs, so gen-gear
+dropped their shops: it skips spawns off the ground floor. The Buyer is held to ground-floor, ungated shops (`Shop::open`).

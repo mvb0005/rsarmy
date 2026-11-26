@@ -419,6 +419,10 @@ const DOOR_RULES: Record<string, DoorRule> = {
     // needs Fishing 68; leaving from the door tile is free. The guild has the bank (2585,3418-3422), a range (2616,3396)
     // and the lobster/swordfish spots (fish_tiers, 2026-11-25).
     loc_2025: (a, b, d) => onAxis(a, d) || { stat: [['fishing', 68]] },
+    // Champions' Guild door (3191,3363, area_varrock/scripts/champions_guild.rs2 [oploc1,championdoor]): `%qp < 32` refuses
+    // before the axis check, so both ways need 32 quest points (%qp, varp 101, transmitted). Scavvo's rune store and Valaine's
+    // shop are upstairs (supply.rs guild_plan).
+    championdoor: () => ({ varp: [['qp', VarPlayerType.getId('qp'), 32, VarPlayerType.getByName('qp')?.transmit ?? true]] }),
 };
 const ruleOf = (d: Door) => DOOR_RULES[d.script] ?? DOOR_RULES[LocType.get(d.id).debugname ?? ''];
 // walk-through doors (open_and_close): the op itself puts the player on the far side of the door

@@ -15,6 +15,7 @@ Per obj (those with a `wearpos`):
   craft     {level, leather, n}: skill_crafting leather.dbrow
   tool      {skill, level, tier}: the woodcutting (tier: 0 bronze … 6 rune, the speed order) axes and pickaxes (`param=levelrequire` on the obj; the Attack to wield is in `req`)
   shops     [{npc, at, slot, stock, restock}]: every shop inv with it, owned by an npc (`param=owned_shop`) that has a spawn
+            on the ground floor; the Champions' Guild shops (QP_GATED, upstairs) add {price, level, qp}
 Re-run after content changes: python3 bots/tools/gen-gear.py
 """
 import json, os, re, sys
@@ -83,13 +84,21 @@ def craft_recipes(c):
         if row.get('product'): out[row['product']] = {'level': num(row.get('levelrequired')), 'leather': lea[0], 'n': num(lea[1] if len(lea) > 1 else 1, 1)}
     return out
 
+# shops behind a quest-point door: the Champions' Guild (area_varrock/scripts/champions_guild.rs2 [oploc1,championdoor]:
+# `if (%qp < 32)`, both ways), Scavvo's rune store and Valaine's, both upstairs
+QP_GATED = {'scavvo': 32, 'valaine': 32}
+
 def shops(c):
-    """obj name -> [{npc, at, slot, stock, restock}] over the shop invs an npc owns (the first spawn)"""
-    owner = {}
+    """obj name -> [{npc, at, slot, stock, restock, price[, level][, qp]}] over the shop invs an npc owns (the first spawn).
+    price: what the shop charges at full stock (shop.rs2 calc_shop_value with diff 0: cost * shop_sell_multiplier / 1000).
+    level: the spawn's floor when not the ground; qp: the quest points its door wants (QP_GATED)."""
+    owner, sell = {}, {}
     for n, d in c.defs['npc'].items():
         for p in d.get('param', []):
             k, _, v = p.partition(',')
             if k == 'owned_shop': owner.setdefault(v, n)
+            if k == 'shop_sell_multiplier': sell[n] = num(v, 100)
+    obj_cost = {n: num((d.get('cost') or ['0'])[0]) for n, d in c.defs['obj'].items()}
     out = {}
     for inv, npc in owner.items():
         d = c.defs['inv'].get(inv)
@@ -97,12 +106,15 @@ def shops(c):
         npc_id = c.id_of('npc', npc) if hasattr(c, 'id_of') else None
         if not d or not sp or npc_id is None: continue
         lvl, x, z = sp[0]
-        if lvl != 0: continue
+        if lvl != 0 and npc not in QP_GATED: continue
         for k, v in d.items():
             m = re.match(r'stock(\d+)$', k)
             if not m: continue
             f = v[0].split(',')
-            out.setdefault(f[0], []).append({'npc': npc_id, 'at': [x, z], 'slot': int(m[1]) - 1, 'stock': num(f[1] if len(f) > 1 else 1, 1), 'restock': num(f[2] if len(f) > 2 else 0)})
+            e = {'npc': npc_id, 'at': [x, z], 'slot': int(m[1]) - 1, 'stock': num(f[1] if len(f) > 1 else 1, 1), 'restock': num(f[2] if len(f) > 2 else 0)}
+            if npc in QP_GATED:
+                e.update({'price': max(1, max(100, sell.get(npc, 100)) * obj_cost.get(f[0], 0) // 1000), 'level': lvl, 'qp': QP_GATED[npc]})
+            out.setdefault(f[0], []).append(e)
     return out
 
 TOOLS = {'axe': 'woodcutting', 'pickaxe': 'mining'}

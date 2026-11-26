@@ -67,7 +67,8 @@ pub fn lost(job: Job, w: &World) -> bool {
     match w.region() {
         // the Edgeville dungeon is a fighter's pen (farm::GIANTS), not a cellar it fell into
         // (and an underground fleet site is a Digger's work: the Mining Guild, fleet::at_underground_site)
-        Region::Elsewhere => !(job == Job::Duelist && crate::farm::in_dungeon(w)) && !(job == Job::Digger && crate::fleet::at_underground_site(w)),
+        // (and upstairs in the Champions' Guild a Steel is shopping: supply::guild_plan walks it out)
+        Region::Elsewhere => !(job == Job::Duelist && (crate::farm::in_dungeon(w) || crate::supply::in_guild(w))) && !(job == Job::Digger && crate::fleet::at_underground_site(w)),
         // the Wizards' Tower basement (a teleport spot) is work for questers and miners, not for fighters
         Region::Basement | Region::CastleUpstairs => job == Job::Duelist,
         // a fleet bot on Karamja is crossing it on purpose (nav.rs boats: Musa Point → Brimhaven for Ardougne); nav plans

@@ -178,6 +178,21 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   `TALISMAN <kind> dropped by npc N at X,Z`, `TALISMAN picked up|banked|lost`. Count the Steels in the zone, not the deal.
 - After any swarm reload the Steels are stat-less for a while and walk to the open pens first; they're back ~10 min later.
 
+## Rune gear from the Champions' Guild (supply.rs `guild_plan`, 2026-11-25; doc 11 (e) 6)
+- Steels buy their own Guild-route orders (the Buyer has 0 QP; the door wants 32 both ways, varp 101; all 20 Steels have
+  ~61). Scavvo (npc 537, 1,3191,3351): rune sword 20,800 (the weapon; WEAPONS head), chainbody 50,000, platelegs/plateskirt
+  64,000 (Defence 40). Valaine (536, 1,3193,3361): adamant platebody 16,640 (Defence 30). The .inv third field is the
+  restock rate (ticks), not a price. Stock 1, restock 10,000-15,000 ticks (1.7-2.5 h) at `tick % rate == 0`.
+- Flow: order (`order_for` Route::Guild, only when it beats the Smiths' and the Buyer's piece) → claim (one Steel per ware) →
+  coins from the Treasurer (rcarmy's coin_out partner block, `guild_coins`) → webwalk up (door rule `championdoor` in
+  gen-webwalk.mts) → Shop → wear → bank the replaced piece → back. A sold-out visit leaves the ware alone 20 min (`GUILD_RETRY`).
+- Cap: `GUILD_CAP` 1.5M, ledger `.tui/rune-buys.json` (survives restarts). Deaths: at most 3 pieces (weapon, body, legs), the
+  3 priciest a Steel holds, so death.rs2 keeps them anywhere (rune is worn at the Wilderness pen too).
+- Check: `state` → `supply.guild` (spent, bought by item, buys, visits, misses, claims, next, coins). Logs: `RUNE claims`,
+  `RUNE buying`, `RUNE buy <item> <price> for <Steel>`, `RUNE miss <item>: sold out`, `RUNE coins from the treasury`.
+- After a map change: regenerate webwalk in the shared checkout and `scripts/swarm.sh webwalk-deploy` (the live bots
+  render on the webwalk pod).
+
 ## Desks, smiths, iron, the treasury, couriers
 The dated detail (fish desk and lines, bronze smiths, iron and the trade engine, the treasury, pickaxes, generic
 couriers) is in `reference.md` next to this file. Read the section for the job you're touching before changing it.

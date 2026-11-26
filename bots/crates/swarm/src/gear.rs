@@ -26,7 +26,15 @@ pub struct Smith { pub level: u8, pub bars: u32, pub bar: Option<u16>, #[serde(d
 #[derive(Deserialize, Debug, Clone)]
 pub struct Tool { pub skill: String, pub level: u8, pub tier: u8 }
 #[derive(Deserialize, Debug, Clone)]
-pub struct Shop { pub npc: u16, pub at: [i32; 2], pub slot: usize, pub stock: u32, pub restock: u32 }
+/// a shop that stocks it: the owner npc and its spawn, the stock slot, base stock and restock ticks (World.ts restocks one at every
+/// `tick % restock == 0` while below base). The Champions' Guild shops (gen-gear QP_GATED) also carry their floor, the quest points
+/// the door wants and the price at full stock; every other shop is on the ground floor and ungated.
+pub struct Shop { pub npc: u16, pub at: [i32; 2], pub slot: usize, pub stock: u32, pub restock: u32,
+    #[serde(default)] pub level: u8, #[serde(default)] pub qp: u32, #[serde(default)] pub price: u32 }
+impl Shop {
+    /// a shop the Buyer walks to: ground floor, no door gate
+    pub fn open(&self) -> bool { self.level == 0 && self.qp == 0 }
+}
 #[derive(Deserialize, Debug, Clone)]
 pub struct Gear {
     #[serde(skip)] pub obj: u16,
@@ -64,11 +72,15 @@ impl Stats {
 /// where wares can come from right now
 #[derive(Clone, Debug, Default)]
 pub struct Sources { /** bar objs the Smiths can get */ pub bars: Vec<u16>, /** the most bars one Smith holds or banks, per bar obj (empty: no limit, only `bars` counts) */ pub stock: Vec<(u16, u32)>, /** the best Smithing level among the Smiths */ pub smithing: u8, /** shops the Buyer visits */ pub shops: bool,
-    /** the right-hand weapons the combat style code knows how to fight with (duel::WEAPONS); empty = any */ pub weapons: Vec<u16> }
+    /** the right-hand weapons the combat style code knows how to fight with (duel::WEAPONS); empty = any */ pub weapons: Vec<u16>,
+    /** the orderer's quest points (the Champions' Guild door: a gated shop with `qp` at most this sells to it) */ pub qp: u32,
+    /** coins left under the guild spend cap (supply::GUILD_CAP): a gated ware dearer than this is not ordered */ pub guild_left: u32 }
 impl Sources {
     /// a Smith of `level` can make it from these bars
     pub fn smithable(&self, g: &Gear) -> bool { g.smith.as_ref().is_some_and(|s| s.col > 0 && s.level <= self.smithing && s.bar.is_some_and(|b| self.bars.contains(&b) && (self.stock.is_empty() || self.stock.iter().any(|(o, n)| *o == b && *n >= s.bars)))) }
-    pub fn buyable(&self, g: &Gear) -> bool { self.shops && !g.shops.is_empty() }
+    pub fn buyable(&self, g: &Gear) -> bool { self.shops && g.shops.iter().any(Shop::open) }
+    /// the quest-point-gated shop the orderer buys `g` at itself (the Champions' Guild), within the spend cap
+    pub fn guild_shop<'a>(&self, g: &'a Gear) -> Option<&'a Shop> { g.shops.iter().find(|s| s.qp > 0 && s.qp <= self.qp && s.price <= self.guild_left) }
     /// a tool a shop stocks, or a Smith can make from the bars (a tier a shop stocks is bought, only the rest is smithed)
     pub fn any_tool(&self, g: &Gear) -> bool { self.buyable(g) || self.smithable(g) }
     pub fn any(&self, g: &Gear) -> bool { (g.slot != "righthand" || self.weapons.is_empty() || self.weapons.contains(&g.obj)) && (self.smithable(g) || self.buyable(g)) }
