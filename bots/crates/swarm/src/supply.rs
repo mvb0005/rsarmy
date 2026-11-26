@@ -1063,7 +1063,7 @@ pub fn ware_split(w: &World) -> (u32, Vec<u16>) {
 // (weapon, body, legs; never both legs pieces: the second doesn't beat the first): a death anywhere, the Wilderness pen too,
 // keeps them. So rune is worn everywhere.
 /// most coins the guild buys may spend in all (this pass; the ledger survives restarts)
-pub const GUILD_CAP: u32 = 1_500_000;
+pub const GUILD_CAP: u32 = 3_000_000;
 /// the quest points varp (%qp, transmitted)
 const QP_VARP: u16 = 101;
 /// a ware bought or found sold out is left for this long (the restock phase is the server's tick count, unknown to us)
