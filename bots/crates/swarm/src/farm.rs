@@ -849,6 +849,9 @@ struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Op
 pub const SHIFT_DEATHS: u32 = 2;
 /// name → the window (start, epoch s) a shift was ended in by its deaths
 static QUIT: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+/// name → when a shift may start again: a shift with no food to be had (bank and cooks' desk empty) is postponed, not fought unfed
+static POSTPONED: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Default::default);
+const POSTPONE: Duration = Duration::from_secs(1200);
 static ON: LazyLock<Mutex<HashMap<String, OnShift>>> = LazyLock::new(Default::default);
 /// the fighting state of each shift fighter (the fleet Sess has none: duel::tick's timers live here)
 static CTL: LazyLock<Mutex<HashMap<String, DuelCtl>>> = LazyLock::new(Default::default);
@@ -932,7 +935,15 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
     if decide == Decide::Keep { return (Shift::Fight, false); }
     if decide == Decide::Quit { if let Some(c) = cur { QUIT.lock().unwrap().insert(name.to_string(), c); } }
     let stats_in = w.stats.get(&3).is_some_and(|x| x.0 > 0);
-    if let (Some(st), Decide::MayStart) = (win, decide) {
+    let (postponed, say) = {
+        let mut p = POSTPONED.lock().unwrap();
+        match p.get_mut(name) {
+            Some((t, said)) if t.elapsed() < POSTPONE => { let first = !*said; *said = true; (true, first) }
+            _ => (false, false),
+        }
+    };
+    if say { sh.lock().unwrap().event(format!("{name}: SHIFT postponed: no food (bank and cooks' desk empty), again in {} min", POSTPONE.as_secs() / 60)); }
+    if let (Some(st), Decide::MayStart, false) = (win, decide, postponed) {
         // (a shift already under way, its record lost to a hot reload: in a pen, or carrying the kit or the shift's food, resumes
         // to the window's end; only a fresh start needs SHIFT_MIN_LEFT. Gus Fisher left his pen 18 min early after a reload)
         let resuming = in_pen(w) || shift_leftovers(w);
@@ -979,6 +990,15 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         }
     }
     let (banked, desk_at, kit) = { let on = ON.lock().unwrap(); on.get(name).map(|o| (o.banked, o.desk_at, o.kit)).unwrap_or((true, None, KIT_PIECES)) };
+    // the supply round is done (own bank, then the cooks' desk tried) and no food: no fight, keep fishing, try again in 20 min
+    let bank_any = w.bank_seen && crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
+    if food == 0 && banked && !bank_any && desk_at.is_some_and(|t| t.elapsed() >= DESK_TRY) {
+        POSTPONED.lock().unwrap().insert(name.to_string(), (Instant::now(), false));
+        ON.lock().unwrap().remove(name);
+        CTL.lock().unwrap().remove(name);
+        release(name);
+        return vec![];
+    }
     if pen.here(w) && (banked || food > 0 || !hurt) { return vec![]; }
     // a piece in the pack that beats what we wear (just withdrawn): on before anything else
     if let Some((obj, _)) = crate::supply::equip_pick(w, &crate::supply::stats_of(w), false, false) {
@@ -1010,6 +1030,10 @@ fn fight_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 if short > 0 {
                     ops.push(BankOp::WithdrawN { obj: ANCHOVIES, n: w.inv.count(ANCHOVIES) + short });
                     ops.push(BankOp::WithdrawN { obj: crate::courier::SHRIMPS, n: w.inv.count(crate::courier::SHRIMPS) + short.min(3) });
+                    // a guild Fisher's own cooked fish (lobster, swordfish...): the best the bank holds
+                    if let Some((f, _)) = crate::quest::survive::FOOD.iter().filter(|(f, _)| *f != ANCHOVIES && *f != crate::courier::SHRIMPS && w.bank.count(*f) > 0).max_by_key(|(_, h)| *h) {
+                        ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + short });
+                    }
                 }
                 return vec![Action::BankOps { booth: b, ops, timeout: 60 }];
             }
