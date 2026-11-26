@@ -1103,15 +1103,23 @@ static RETURNS: LazyLock<Mutex<HashMap<String, (u32, Instant)>>> = LazyLock::new
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shift { Off, Fight, Return }
 
-/// The start (epoch s) of pilot `i`'s window (of `n` pilots) that contains `now`, if any
-pub fn window_of(i: usize, n: usize, now: u64) -> Option<u64> {
-    if n == 0 || i >= n { return None; }
-    let off = i as u64 * (DAY / n as u64);
+/// A pilot's window offset into the UTC day: a stable hash of its name (FNV-1a), never its place in a list. The slot was the
+/// pilot's index among its job's sorted names, so every job change (fleet reassignments move Fishers and Diggers every few
+/// minutes) moved half the windows: 2026-11-26, Rex Potter and Gus Carter ended and restarted shifts within minutes (+0 xp)
+pub fn offset_of(name: &str) -> u64 {
+    let h = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    h % DAY
+}
+/// The start (epoch s) of the window at day offset `off` that contains `now`, if any
+pub fn window_at(off: u64, now: u64) -> Option<u64> {
     let into = (now % DAY + DAY - off) % DAY;
     (into < SHIFT_SECS).then(|| now - into)
 }
-/// the pilots on shift at `now` (for the concurrency test and the status page)
-pub fn windows_open(n: usize, now: u64) -> usize { (0..n).filter(|&i| window_of(i, n, now).is_some()).count() }
+/// the pilots whose windows are open at `now` (status)
+pub fn windows_open(names: &[String], now: u64) -> usize { names.iter().filter(|n| window_at(offset_of(n), now).is_some()).count() }
+/// at most this many of a job's `n` pilots fight at once (hashed windows bunch up: the mean is n x SHIFT_SECS / DAY; the cap
+/// holds the gatherers' output, e.g. the Diggers' coal; a pilot over it waits inside its window)
+pub fn shift_cap(n: usize) -> usize { (n as u64 * SHIFT_SECS).div_ceil(DAY) as usize + 1 }
 /// Pick the pilots: the first `n` Fishers (online or not) by sorted name, so a hot reload keeps everyone's slot
 pub fn pilots_of(fishers: &[&str], n: usize) -> Vec<String> { let mut v: Vec<&str> = fishers.to_vec(); v.sort(); v.into_iter().take(n).map(String::from).collect() }
 /// (control poll, every 2 s) the pilot list from the roster
@@ -1126,9 +1134,10 @@ pub fn shift_refresh(s: &Shared) {
     *PILOTS.lock().unwrap() = lists;
 }
 fn pilot_window(name: &str, now: u64) -> Option<u64> {
-    let p = PILOTS.lock().unwrap();
-    p.iter().find_map(|(_, l)| l.iter().position(|x| x == name).map(|i| (i, l.len()))).and_then(|(i, n)| window_of(i, n, now))
+    is_pilot(name).then(|| window_at(offset_of(name), now)).flatten()
 }
+/// the job's pilots and its cap, for the bot `name`
+fn pilot_job(name: &str) -> Option<(Job, Vec<String>)> { PILOTS.lock().unwrap().iter().find(|(_, l)| l.iter().any(|x| x == name)).cloned() }
 pub fn is_pilot(name: &str) -> bool { PILOTS.lock().unwrap().iter().any(|(_, l)| l.iter().any(|x| x == name)) }
 /// on a combat shift right now (fighting, or on the way to it)
 pub fn on_shift(name: &str) -> bool { ON.lock().unwrap().contains_key(name) }
@@ -1244,7 +1253,9 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
         let fed = resuming || food_source(w, name, sh);
         // (a Digger at the Ardougne hub: the recruit pens are two boats away; its window passes unused)
         let hub = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| crate::fleet::sites().site(n)).is_some_and(|x| x.hub.is_some()) };
-        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && !hub && stats_in && catch_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
+        // (the job's cap: its pilots already on shift; a reload's resume counts too, so a full pen of them never doubles)
+        let full = !resuming && pilot_job(name).is_some_and(|(_, l)| { let on = ON.lock().unwrap(); l.iter().filter(|n| on.contains_key(n.as_str())).count() >= shift_cap(l.len()) });
+        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && !hub && !full && stats_in && catch_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
             ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0, food: food_held(w) });
             CTL.lock().unwrap().insert(name.to_string(), DuelCtl::default());
@@ -1435,10 +1446,10 @@ pub fn shift_train(att: u8, str_: u8, def: u8) -> Train {
 pub fn shifts_json(s: &Shared) -> serde_json::Value {
     let now = crate::army::epoch();
     // (per job: its pilots and how many of their windows are open now)
-    let jobs: Vec<(Job, usize)> = PILOTS.lock().unwrap().iter().map(|(j, l)| (*j, l.len())).collect();
-    let pilots: usize = jobs.iter().map(|(_, n)| n).sum();
-    let open: usize = jobs.iter().map(|(_, n)| windows_open(*n, now)).sum();
-    let by_job: serde_json::Map<String, serde_json::Value> = jobs.iter().map(|(j, n)| (format!("{j:?}"), serde_json::json!({ "pilots": n, "windows_open": windows_open(*n, now) }))).collect();
+    let jobs: Vec<(Job, Vec<String>)> = PILOTS.lock().unwrap().clone();
+    let pilots: usize = jobs.iter().map(|(_, l)| l.len()).sum();
+    let open: usize = jobs.iter().map(|(_, l)| windows_open(l, now)).sum();
+    let by_job: serde_json::Map<String, serde_json::Value> = jobs.iter().map(|(j, l)| (format!("{j:?}"), serde_json::json!({ "pilots": l.len(), "windows_open": windows_open(l, now), "cap": shift_cap(l.len()) }))).collect();
     // (copied out first: pen_of locks MOVED and ASSIGN, never under ON)
     let rows: Vec<(String, u64, u64, u64, [u8; 4], u32, bool)> = ON.lock().unwrap().iter().map(|(n, o)| (n.clone(), o.since.elapsed().as_secs(), o.start, o.xp0, o.lv0, o.kit, o.banked)).collect();
     let on: Vec<serde_json::Value> = rows.iter().map(|(n, secs, start, xp0, lv0, kit, banked)| {
@@ -2204,23 +2215,24 @@ mod tests {
     // ---- combat shifts
     /// 40 pilots, 2 h a day each: 3-4 on shift at every minute of the day, each pilot exactly one 2 h window
     #[test]
-    fn shift_windows_keep_three_or_four_on() {
+    fn shift_windows_are_stable_and_capped() {
         let day0 = 1_795_564_800u64; // a UTC midnight
-        let (mut lo, mut hi) = (usize::MAX, 0);
-        for m in 0..(DAY / 60) { let k = windows_open(40, day0 + m * 60); lo = lo.min(k); hi = hi.max(k); }
-        assert_eq!((lo, hi), (3, 4));
-        for i in 0..40 {
-            let on = (0..DAY).step_by(60).filter(|t| window_of(i, 40, day0 + t).is_some()).count() as u64;
-            assert_eq!(on * 60, SHIFT_SECS, "pilot {i}");
-        }
-        // the window's start is the same instant on every think inside it (the shift's identity)
-        let st = window_of(5, 40, day0 + 5 * 2160 + 100).unwrap();
-        assert_eq!(st, day0 + 5 * 2160);
-        assert_eq!(window_of(5, 40, day0 + 5 * 2160 + 7199), Some(st));
-        assert_eq!(window_of(5, 40, day0 + 5 * 2160 + 7200), None);
-        // the last pilot's window wraps past midnight
-        assert_eq!(window_of(39, 40, day0 + DAY + 600), Some(day0 + 39 * 2160));
-        assert_eq!(window_of(0, 0, day0), None);
+        // each pilot has exactly one 2 h window a day, the same start on every think inside it
+        let off = offset_of("Rex Potter");
+        assert_eq!(off, offset_of("Rex Potter"), "stable");
+        let on = (0..DAY).step_by(60).filter(|t| window_at(off, day0 + t).is_some()).count() as u64;
+        assert_eq!(on * 60, SHIFT_SECS);
+        let st = window_at(off, day0 + off + 100).unwrap();
+        assert_eq!(window_at(off, day0 + off + SHIFT_SECS - 1), Some(st));
+        assert_eq!(window_at(off, day0 + off + SHIFT_SECS), None);
+        assert_eq!(window_at(DAY - 600, day0 + DAY + 600), Some(day0 + DAY - 600), "a window wraps past midnight");
+        // the window is the name's, not its list place: a roster change (another bot joining the job) moves nobody
+        assert_ne!(offset_of("Ada Fisher"), offset_of("Bo Fisher"));
+        // 87 Diggers: about 7 open on average, the cap 9
+        let names: Vec<String> = (0..87).map(|i| format!("Dig {i}")).collect();
+        let mean = (0..DAY / 600).map(|m| windows_open(&names, day0 + m * 600)).sum::<usize>() as f64 / (DAY / 600) as f64;
+        assert!((6.0..8.5).contains(&mean), "mean {mean}");
+        assert_eq!((shift_cap(87), shift_cap(40), shift_cap(0)), (9, 5, 1));
         assert_eq!(pilots_of(&["Zed Fisher", "Ada Fisher", "Bo Fisher"], 2), vec!["Ada Fisher".to_string(), "Bo Fisher".to_string()]);
     }
 
@@ -2355,14 +2367,11 @@ mod tests {
         assert_eq!(j("null"), vec![]);
         assert!(shift_job(Job::Digger) && shift_job(Job::Fisher) && !shift_job(Job::Miner) && !shift_job(Job::BankFerry) && !shift_job(Job::Crafter));
         let day0 = 1_795_564_800u64;
-        let (mut lo, mut hi) = (usize::MAX, 0);
-        for m in 0..(DAY / 60) { let k = windows_open(87, day0 + m * 60); lo = lo.min(k); hi = hi.max(k); }
-        assert_eq!((lo, hi), (7, 8), "87 x 2 h / 24 h = 7.25 Diggers at once");
-        // two lists: the 2nd Digger's window is slot 1 of 2 Diggers (12 h in), not the Fishers' slot 1 of 3 (8 h)
-        PILOTS.lock().unwrap().extend([(Job::Fisher, vec!["F0-t".into(), "F1-t".into(), "F2-t".into()]), (Job::Digger, vec!["D0-t".into(), "D1-t".into()])]);
-        assert_eq!(pilot_window("D1-t", day0 + DAY / 2 + 60), Some(day0 + DAY / 2));
-        assert_eq!(pilot_window("F1-t", day0 + DAY / 3 + 60), Some(day0 + DAY / 3));
-        assert_eq!(pilot_window("D1-t", day0 + DAY / 3 + 60), None);
+        PILOTS.lock().unwrap().extend([(Job::Fisher, vec!["F0-t".into()]), (Job::Digger, vec!["D0-t".into(), "D1-t".into()])]);
+        let off = offset_of("D1-t");
+        assert_eq!(pilot_window("D1-t", day0 + off + 60), Some(day0 + off));
+        assert_eq!(pilot_window("Nobody", day0 + off + 60), None, "not a pilot: no window");
+        assert_eq!(pilot_job("D1-t").map(|(j, l)| (j, l.len())), Some((Job::Digger, 2)));
         assert!(is_pilot("D0-t") && !is_pilot("Nobody"));
         PILOTS.lock().unwrap().retain(|(_, l)| !l.iter().any(|n| n.ends_with("-t")));
     }

@@ -155,8 +155,15 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - Watch: `state` → `fleet.qm.bars.adamantite`, `fleet.qm.ore_in.adamantite`, `fleet.stock.pieces.adamant_*`; log
   `YIELD mine 2104|2105`, `(ore level)`.
 ## Combat shifts (slice 3 pilot, 2026-11-25; farm.rs "combat shifts")
-- Control `"combat_shifts": N` (swarm pod): the first N Fishers by sorted name are pilots. Pilot i's window starts at
-  i x 86400/N s into each UTC day and lasts 2 h (stateless: survives reloads), so 40 pilots means 3-4 on shift at once.
+- Control `"combat_shifts": {"Fisher": 40, "Digger": 87}` (swarm pod; a plain number is the Fishers'): the first N of each
+  job by sorted name are its pilots (`farm::SHIFT_JOBS`; the RC group's jobs never). Pilot i of a job's N starts at
+  i x 86400/N s into each UTC day and lasts 2 h (stateless: survives reloads), so N x 2/24 are on at once per job (40
+  Fishers 3-4, 87 Diggers 7-8): the pilot count is the cap. Coal at 87 Digger pilots: see docs/BACKLOG.md Done (item 2).
+- **Diggers (2026-11-26):** a shift starts on the surface with no ore and no ore notes held (right after a bank or QM
+  hand-in; the Mining Guild's Diggers start when they surface at Falador east), never for a hub (Ardougne) site's Digger.
+  Food: own bank, else the cooks' desk, else postponed (never the pantry: Fishing 68). Pickaxes are kept through the bank
+  visits (`farm::shift_keeps`); no tool re-wield on shift; with its pickaxe worn it fights on the pickaxe tab (5576/5579/5577).
+- Shift fighters run `duel::flick_frame` on their fight ctl (`farm::shift_flick`): Thick Skin at Prayer 1, zero drain.
 - A shift starts inside the window (>= 20 min left) when the Fisher holds no raw fish (right after a fish-desk delivery).
   It keeps `Job::Fisher`; `fleet::think` calls `farm::shift_note` (before the events) and `farm::shift_tick`, and the
   Fisher arm of `fleet::plan` calls `farm::shift_plan`.
@@ -165,7 +172,8 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   (cows/chickens, after the farming Steels; goblins only when full). It fights with `duel::tick`: Attack 5, Defence 5,
   then the lowest; the unarmed buttons when bare-handed. No flee in the pen, no loot, eats below half hp.
 - After the window: unwield the kit, bank it with the leftover food and loot at the nearest bank, then fish.
-- Live: `state` → `farm.shifts` (pilots, windows_open, on[]: mins, gained, lv0/lv, pen, kit). Log: `SHIFT start` /
+- Live: `state` → `farm.shifts` (pilots, windows_open, jobs{Fisher,Digger}, on[]: job, mins, gained, lv0/lv, pen, kit).
+  A death on shift logs `DIED ... ; on shift, food N` (food at the last think: N = 0 is a bug). Log: `SHIFT start` /
   `SHIFT end: +X combat xp in M min (X/h)`. A hot reload restarts the shift record (gained counts from the reload).
 
 ## Talisman farm (farm.rs pen `hobgoblins`, 2026-11-25; doc 11 (e) 5)
