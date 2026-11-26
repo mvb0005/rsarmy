@@ -215,6 +215,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                 }
                 if w.logged_out { return "server sent LOGOUT".into(); }
+                // Protect from Melee (duel::flick_frame): frame-exact, outside the think gates so it also turns the prayer off
+                if job == Job::Duelist && swarm::duel::flick_frame(name, &w, &mut ss.out, sh, &mut duel) {
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                }
                 let ess = w.inv.count(ESSENCE);
                 let trading = sh.lock().unwrap().trade.current.is_some();
                 if job == Job::Crafter && ess > ess_prev && trading {
@@ -992,6 +996,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
     let duelists = v["duelists"].as_u64().unwrap_or(0) as usize;
     // the combat family farms (farm.rs; dueling and the guard pack were deleted 2026-11-21); "hide_runners" bank the hides
+    // "flick": "off" → no fighter uses Protect from Melee (the A/B baseline; duel::flick_frame); absent / anything else = on
+    let fl = v["flick"].as_str() != Some("off");
+    if swarm::duel::FLICK_ON.swap(fl, std::sync::atomic::Ordering::Relaxed) != fl { s.event(format!("control: flick → {}", if fl { "on" } else { "off" })); }
     let hr = v["hide_runners"].as_u64().unwrap_or(2) as usize;
     if swarm::farm::RUNNERS.swap(hr, std::sync::atomic::Ordering::Relaxed) != hr { s.event(format!("control: hide runners → {hr}")); }
     // "combat_shifts": N → the first N Fishers each take a daily 2 h combat shift at the recruit pens (farm.rs; 0 / absent = off)

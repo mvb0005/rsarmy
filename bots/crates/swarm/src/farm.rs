@@ -443,7 +443,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else if gone {
                 if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
-                    let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name));
+                    let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name)); c.g_kill_n += 1;
                     st.by_fighter.entry(name.to_string()).or_default().push(Instant::now());
                     if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
                 }
