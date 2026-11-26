@@ -373,6 +373,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // a Steel doing quests, or a guest quester (quest/role.rs guest: a courier): no combat ticks, recovery or stranded check while it does
                 let questing = swarm::quest::role::active(name);
                 // varps the bot learned itself (the server never sends them): web walking reads them from the World
+                swarm::quest::troll::learn(name, &w);
                 swarm::known::apply(name, &mut w);
                 // teleported? Elsewhere (upstairs / a cellar / Karamja), or a jump of > 40 tiles in one think onto a known
                 // ground-floor teleport spot: drop the running action so the planner starts the recovery from here (docs/RECOVERY.md)

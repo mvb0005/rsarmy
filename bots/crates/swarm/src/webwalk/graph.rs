@@ -29,6 +29,8 @@ pub struct Req {
     pub items: Vec<(u16, u32)>,
     /// carry any one of these (jewelry charge stages)
     pub any_of: Vec<u16>,
+    /// wear these (climbing boots for Death Plateau's rocks and the troll rocks): never `items`, a worn glory can't be rubbed
+    pub worn: Vec<u16>,
     pub magic: u8,
     pub runes: Vec<(u16, u32)>,
     pub coins: u32,
@@ -80,6 +82,9 @@ pub const FRAGILE_HP: u8 = 25;
 pub struct Caps {
     pub coins: u32,
     pub items: HashMap<u16, u32>,
+    /// what it wears (Req.worn)
+    #[serde(default)]
+    pub worn: Vec<u16>,
     pub levels: HashMap<u8, u8>,
     pub varps: HashMap<u16, i32>,
     /// base hitpoints under FRAGILE_HP: every hostile spawn and every no-go box applies
@@ -103,6 +108,7 @@ impl Caps {
             && r.varp.iter().all(|(v, min, tx)| (*tx || self.varps.contains_key(v)) && self.varps.get(v).copied().unwrap_or(0) >= *min)
             && r.items.iter().all(|(o, n)| self.has(*o, *n))
             && (r.any_of.is_empty() || r.any_of.iter().any(|o| self.has(*o, 1)))
+            && r.worn.iter().all(|o| self.worn.contains(o))
             && self.level(MAGIC) >= r.magic
             && r.runes.iter().all(|(o, n)| self.has(*o, *n))
     }
@@ -129,7 +135,8 @@ impl Caps {
         let sturdy_env = std::env::var("WEBWALK_STURDY").is_ok();
         let hp = w.base_level(3);
         let fragile = hp < FRAGILE_HP && !sturdy_env;
-        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), food: food_heal(&w.inv.slots), fast: false }
+        let worn = w.worn.slots.iter().flatten().map(|(o, _)| *o).collect();
+        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, worn, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), food: food_heal(&w.inv.slots), fast: false }
     }
 }
 
@@ -413,6 +420,7 @@ impl Graph {
                 varp: r["varp"].as_array().into_iter().flatten().map(|v| (i(&v[1]) as u16, i(&v[2]), v[3].as_bool().unwrap_or(false))).collect(),
                 items: r["items"].as_array().into_iter().flatten().map(|v| (i(&v[0]) as u16, i(&v[1]) as u32)).collect(),
                 any_of: r["anyOf"].as_array().into_iter().flatten().map(|v| i(v) as u16).collect(),
+                worn: r["worn"].as_array().into_iter().flatten().map(|v| i(v) as u16).collect(),
                 magic: r["magic"].as_u64().unwrap_or(0) as u8,
                 runes: r["runes"].as_array().into_iter().flatten().map(|v| (i(&v[0]) as u16, i(&v[1]) as u32)).collect(),
                 coins: r["coins"].as_u64().unwrap_or(0) as u32,
@@ -502,6 +510,20 @@ mod danger_tests {
         Danger::load(&dir.join("danger.json"))
     }
     fn caps(hp: u8, combat: u8) -> Caps { Caps { fragile: hp < FRAGILE_HP, hp, combat, ..Default::default() } }
+
+    #[test]
+    fn worn_requirements_read_the_worn_slots_only() {
+        // the troll rocks from z 3611 need climbing boots worn; carried boots don't count, and worn items never fill `items`
+        let r = Req { worn: vec![3105], ..Default::default() };
+        let mut w = crate::world::World::default();
+        w.inv.slots = vec![Some((3105, 1))];
+        w.worn.slots = vec![None; 14];
+        assert!(!Caps::of(&w).meets(&r), "carried, not worn");
+        w.inv.slots = vec![None];
+        w.worn.slots[10] = Some((3105, 1));
+        let c = Caps::of(&w);
+        assert!(c.meets(&r) && !c.has(3105, 1), "worn");
+    }
     // an aggressive black knight (lvl 33, max 4, too-strong skip) in its box, and a goblin-like (lvl 2, max 1) one
     const SPAWNS: &str = "[[3030, 3510, 2, 179], [3100, 3300, 2, 9], [3100, 3600, 2, 9], [3200, 3200, 2, 4242]]";
     const NPCS: &str = r#"{"179": ["aggressive_black_knight", 33, 4, 1, "cowardly", 1, 1, 0], "9": ["goblin", 2, 1, 1, "cowardly", 1, 1, 0]}"#;

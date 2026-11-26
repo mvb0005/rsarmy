@@ -7,8 +7,9 @@
 //! to the top damage dealer) opens the prison door 30 → Twig's cell key (mountain_troll.rs2 drop) opens Godric's cell 40
 //! → Dunstan: complete, and the law talisman (queue troll_quest_complete).
 //!
-//! The way there is off web walking (troll country has no transports in the graph), so the spec walks it hop by hop
-//! (`ROUTE`): Tenzing's hut and the stile (death.rs), the troll rocks 2856,3612 (climbing boots worn, bought from
+//! Web walking has troll country since gen 14 (gen-webwalk.mts troll country: every hop below, gated by `learn`'s
+//! varps), so any bot can walk out of it; a whole trip there carries too much troll danger for a Steel's risk cap, so the
+//! spec still walks it hop by hop (`ROUTE`): Tenzing's hut and the stile (death.rs), the troll rocks 2856,3612 (climbing boots worn, bought from
 //! Tenzing for 12 gp now that Death Plateau is done), two more rock climbs, the arena (Dad), its north exit, the troll
 //! pass cave under the cliff, Trollheim's path, the stronghold door (level 2: the generals), its stairs down
 //! to level 1, the prison door, the stairs down to the cells (level 0, Twig). Home: the stronghold's back exit
@@ -285,6 +286,24 @@ pub fn progress(j: &str) -> u32 {
     else if j.contains("i have defeated the troll champion") { 20 }
     else if j.contains("i promised denulth that i would rescue godric") { 10 }
     else { 0 }
+}
+
+/// `%death_map`'s stage bits (0..3) and `%troll_quest`: perm varps the server never transmits, which gate troll country's
+/// web-walking transports (gen-webwalk.mts TROLL: Tenzing's doors, the troll rocks, the arena exits, the prison door).
+pub const VARP_DEATH_MAP: u16 = 315;
+pub const VARP_TROLL_QUEST: u16 = 317;
+
+/// Learn both from the journal and the quest list (swarm::known, kept across relogs; only ever raised). `%death_map` is
+/// stored as its stage alone (the bet sits in bits 4..13), which is what the transports compare against.
+pub fn learn(name: &str, w: &World) {
+    let Some(d) = db() else { return };
+    let done = |q: &str| d.quests.get(q).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done);
+    let j = journal_text(w, d);
+    let map = if done("death") { 8 } else { super::death::map(&j) as i32 };
+    let troll = if done("troll") { 50 } else { progress(&j) as i32 };
+    for (v, x) in [(VARP_DEATH_MAP, map), (VARP_TROLL_QUEST, troll)] {
+        if x > 0 && crate::known::get(name, v).unwrap_or(0) < x { crate::known::set(name, v, x); }
+    }
 }
 
 // ---------- Protect from Melee ----------
