@@ -18,11 +18,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (920 lobsters) before 71c7964 stopped the repeat. The bank visit that should unnote them was never proven. The
    "SHIFT postponed [bank food, desk tried, pantry]" instrument is live: read it, prove the cause, fix it.
    Exit: a shift Fisher with cooked notes withdraws them unnoted on its next bank visit (log line).
-5. **Runelord's last 2.5%: trade closes after a ferry's random event** (army.rs; instrument from acb388f, "closes an open
-   trade"). About once an hour Runelord's side closes every trade with a ferry that just had a genie/Old Man event,
-   until it's benched. The instrument has never fired since; check whether that's because the bug is gone or the
-   instrument missed it, then fix.
-   Exit: no such hole in a 2 h rc-idle window; idle-tick share ≤ 3%.
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
@@ -41,6 +36,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
 
 ## Done
+- 2026-11-26 Runelord's trade closes after an event: measured, no code change. swarm-rc-0 window 6.3 h (since the 10:51Z reload): 4677 trades, idle 251 of 37667 ticks = 0.67% (exit ≤ 3% met); holes > 30 ticks: 4 (43-56 ticks, 0.44%), all triffid-plant episodes in the altar (npc 411; Runelord's own plant: he waits beside it ~27 s and re-picks every 2 s, which closes ferries' trades, "PANIC trade failed 3x, benching"; or a danger flee, 692381). The instrument is live under another wording ("event plan closes the trade", 8 lines on 11-26, 0 on 11-25; "we closed it" 11 in window); the old text "closes an open trade" never matched. Residual if wanted: pick Runelord's plant only in the gap after a craft, not every 2 s.
 
 3. **Steels at Prayer 43 go to the giants first** (farm.rs pen dealing). With Protect from Melee flicked they take 0 damage
    there (Ivo: 531 blocked, 0 drain), so they need no lobsters. Deal 43+ Steels to the giants ahead of lower ones, and
