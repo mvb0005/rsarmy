@@ -1288,6 +1288,9 @@ pub(crate) fn test_on_shift(name: &str, on: bool) {
 mod tests {
     use super::*;
     use crate::army::{Live, Member};
+    /// the loot runner book (courier::loot::BOOK), ASSIGN, STATS, the kill books: process-wide state that the pen tests read
+    /// and write; a test that touches any of it holds this (a parallel test_open("hobgoblins", true) flipped bankable_loot)
+    static SERIAL: Mutex<()> = Mutex::new(());
     fn member(name: &str, job: Job) -> Member { Member { name: name.into(), job, stage: 0, retired: false, site: None, anvil: None } }
     fn live(pos: (i32, i32), pid: u16, inv: Vec<(u16, u32)>) -> Live { Live { online: true, pos: Some((pos.0, pos.1, 0)), pid: Some(pid), inv, ..Default::default() } }
     fn out() -> Out { Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])) }
@@ -1438,6 +1441,7 @@ mod tests {
     /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
     #[test]
     fn full_pack_fighter_banks_its_loot_keeping_food_and_gear() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let rt = Routes::default();
         let mut w = pen_world((3253, 3280), vec![(COW_HIDE, 1), (526, 1)], &[]);
         let mut slots: Vec<Option<(u16, u32)>> = vec![Some((crate::ids::COINS, 50)), Some((FOOD[0], 2)), Some((crate::duel::WOODEN_SHIELD, 1)), Some((COW_HIDE, 3))];
@@ -1469,6 +1473,7 @@ mod tests {
     /// giants first and only for fighters who can take them (hp 40+, attack/strength 25+); the rest deal over the open pens
     #[test]
     fn giants_take_only_strong_fighters_and_fill_first() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let names: Vec<String> = (0..14).map(|i| format!("S{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let strong = assign_by(&refs, &PENS, &stats_ok(55, 40));
@@ -1484,6 +1489,7 @@ mod tests {
     /// are full: they overflow onto goblins and warriors; recruits still take the low pens
     #[test]
     fn strong_fighters_leave_the_low_pens_to_recruits() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let names: Vec<String> = (0..20).map(|i| format!("S{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let lvl = |l: u8| move |_: &str, p: &Pen| l >= p.min_att && recruit_ok(p, l);
@@ -1501,6 +1507,7 @@ mod tests {
     /// the talisman pen: up to its cap (6) of fighters with hp 40+ and attack/strength 25+, before the giants; nobody weaker
     #[test]
     fn talisman_pen_deals_to_its_cap_and_level_gate() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let names: Vec<String> = (0..20).map(|i| format!("T{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let a = assign_by(&refs, &PENS, &stats_ok(45, 50));
@@ -1526,6 +1533,7 @@ mod tests {
     /// and nature go to the bank at once, the others with the next loot trip
     #[test]
     fn talismans_are_taken_and_banked() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (cx, cz) = HOBGOBLINS.camp;
         let mut w = pen_world((cx, cz), vec![(379, 1); 6], &[]);
         w.stats.insert(3, (15000, 45));
@@ -1570,6 +1578,7 @@ mod tests {
     }
     #[test]
     fn a_banked_better_weapon_sends_the_fighter_to_a_bank() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let rt = Routes::default();
         let mut w = pen_world((crate::fleet::BANKS[0].1, crate::fleet::BANKS[0].2), vec![], &[]);
         w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28]; w.bank_seen = true;
@@ -1590,6 +1599,7 @@ mod tests {
     /// the way to the giants: food first (Draynor bank), then one webwalk trip; in the dungeon nothing is "lost"
     #[test]
     fn giant_fighter_fetches_food_then_travels_down() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let rt = Routes::default();
         let w = giant_fighter("Gi Plan", (3230, 3297), vec![(crate::duel::BRONZE_SWORD, 1)], (55, 15000));
         assert!(matches!(fighter_plan("Gi Plan", &w, &rt).as_slice(), [Action::Travel(_)]), "no food: to the Draynor bank");
@@ -1630,6 +1640,7 @@ mod tests {
 
     #[test]
     fn fence_edge_of_the_goblin_pen_is_not_stranded() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let mut w = World::default(); w.me.pos = Some((3243, 3243, 0));
         assert!(!GOBLINS.here(&w) && in_pen(&w), "3243,3243 (west of the zone) counts as pen work");
         w.me.pos = Some((3230, 3243, 0));
@@ -1638,6 +1649,7 @@ mod tests {
 
     #[test]
     fn giant_fighter_without_bankable_food_works_the_goblins() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let mut w = giant_fighter("Gi Dry", (3230, 3297), vec![], (55, 15000));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "bank not looked at yet: go fetch");
         w.bank_seen = true;
@@ -1656,6 +1668,7 @@ mod tests {
     /// hungry for the giants with an empty bank: to the cooks' desk, and wait there (cook_tick trades)
     #[test]
     fn giant_fighter_goes_to_the_cooks_for_shrimps() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         let rt = Routes::default();
         let (cx, cz) = crate::fleet::cook_food_desk().at;
@@ -1678,6 +1691,7 @@ mod tests {
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
     #[test]
     fn giant_fighter_retreats_without_food_and_buries_big_bones() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let rt = Routes::default();
         let mut w = giant_fighter("Gi Out", (3112, 9835), vec![], (20, 15000));
         w.stats.insert(3, (15000, 20));
@@ -1708,6 +1722,7 @@ mod tests {
     /// giants Steel left coins, runes, herbs and big bones on the floor. Now it takes them (and leaves the junk).
     #[test]
     fn ivo_root_cause_giants_steel_picks_up_loot() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(GIANTS.loot, 0, "the giants have no pen item: the pickup must not depend on it");
         for o in [crate::ids::COINS, 561, 563, 207, 1623, 225, 985, 1446, 532, 526, 1161 /* adamant full helm */] { assert!(is_loot(o, &GIANTS), "{o} is loot"); }
         for o in [1203 /* iron dagger */, 1153 /* iron full helm */, 1917 /* beer */, 1191 /* iron kiteshield */] { assert!(!is_loot(o, &GIANTS), "{o} is junk"); }
@@ -1740,6 +1755,7 @@ mod tests {
     /// at 43 the bones are loot and go with the runner's load
     #[test]
     fn bones_are_buried_below_43_and_loot_at_43() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (gx, gz) = GIANTS.camp;
         let mut w = with_prayer(giant_fighter("Bury Test", (gx, gz), vec![(379, 4), (BIG_BONES, 1)], (52, 50000)), 13_000);
         w.npcs.list.push(npc(9, 117, gx + 2, gz));
@@ -1763,6 +1779,7 @@ mod tests {
     /// the pen, at WTS_AT free slots and a LOAD_MIN-slot load.
     #[test]
     fn steel_wts_loot_trigger() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (cx, cz) = HOBGOBLINS.camp;
         let mut w = with_prayer(pen_world((cx, cz), vec![(379, 4), (crate::ids::COINS, 3200), (NATURE_TALISMAN, 1), (225, 1), (225, 1), (1623, 1), (561, 12)], &[]), 13_000);
         w.inv.slots.extend((0..13).map(|_| Some((COW_HIDE, 1))));
@@ -1803,6 +1820,7 @@ mod tests {
     /// trip was surface-only)
     #[test]
     fn full_pack_in_the_dungeon_banks_without_a_runner() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (gx, gz) = GIANTS.camp;
         let mut w = with_prayer(giant_fighter("Dung Test", (gx, gz), vec![(379, 4)], (52, 50000)), 13_000);
         w.inv.slots.extend((0..26).map(|_| Some((207, 1))));
@@ -1834,6 +1852,7 @@ mod tests {
     /// a camp trip for a pen the fighter is no longer dealt is dropped; its own pen's trip and other trips are kept
     #[test]
     fn stale_camp_trip_is_dropped() {
+        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         ASSIGN.lock().unwrap().insert("Stale Test".into(), &HOBGOBLINS);
         let w = with_prayer(pen_world((3200, 3400), vec![(379, 6)], &[]), 13_000);
         assert_eq!(stale_trip("Stale Test", &w, "travel to 0,3249,3243~3"), Some(GOBLINS.name));
