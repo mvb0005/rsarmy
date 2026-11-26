@@ -283,7 +283,9 @@ pub fn think(name: &str, m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, window_
     if !is_fisher(m) { return None; }
     BOOK.lock().unwrap().fisher = Some(name.to_string());
     if chatmarket::meeting(name) { return Some(Mode::Meet); }
-    let raw = w.inv.count(RAW_TROUT);
+    // (what sits in our offer is still ours: counted, or the hand-in ended the moment the whole catch was offered, and the
+    // window sat unaccepted to the 20 s watchdog, Sol Potter → Mira Fletch ×3, 2026-11-26)
+    let raw = w.inv.count(RAW_TROUT) + if in_trade(w) { w.trade_mine.count(RAW_TROUT) } else { 0 };
     let cook_ok = cook_online().is_some();
     let (cf, cs) = { let b = BOOK.lock().unwrap(); (b.free, b.cooked + b.raw) };
     if !at_desk(w) || !cook_ok || raw == 0 { return None; }
