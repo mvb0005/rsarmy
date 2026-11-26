@@ -206,7 +206,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     let recent = army::in_trade(w) || tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
     let mut s = sh.lock().unwrap();
     let mine = s.bank_owner.as_deref() == Some(name);
-    if mine && !recent && (w.has(ESSENCE_NOTE) || !at_bank) {
+    if mine && release_desk(w, at_bank, recent) {
         let partner = s.bank_q.current.take();
         s.bank_owner = None;
         s.event(format!("{name}: CRAFTER2 desk released ({} notes, partner {partner:?})", w.inv.count(ESSENCE_NOTE)));
@@ -221,7 +221,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     }
     let mine = s.bank_owner.as_deref() == Some(name);
     drop(s);
-    if mine && (need || recent) { army::desk_tick_pub(w, out, sh, tc, Desk::Bank); }
+    if mine && (need || army::in_trade(w)) { army::desk_tick_pub(w, out, sh, tc, Desk::Bank); }
+}
+
+/// Give the miners' desk up: the moment the notes are in the pack with no window open (one trade only: the courier still
+/// holds notes and re-queues at once, so waiting out the 3 s after a window dealt it 8,100 six times, 2026-11-26), or
+/// once off the bank and out of a trade.
+pub fn release_desk(w: &World, at_bank: bool, recent: bool) -> bool {
+    !army::in_trade(w) && (w.has(ESSENCE_NOTE) || (!at_bank && !recent))
 }
 
 #[cfg(test)]
@@ -326,6 +333,19 @@ mod tests {
         w.inv.slots[2] = Some((ESSENCE_NOTE, CHUNK));
         let v = plan(&w, &rt);
         assert!(matches!(v.first(), Some(Action::BankOps { booth, ops, .. }) if *booth == site::site().booth && ops.contains(&BankOp::DepositAll(ESSENCE_NOTE))), "{v:?}");
+    }
+
+    /// one trade, then the desk goes: notes in the pack with no window open release it at once, even right after a window
+    #[test]
+    fn desk_released_after_one_trade() {
+        let mut w = world(0);
+        assert!(!release_desk(&w, true, true), "waiting at the bank for the courier");
+        w.inv.slots[0] = Some((ESSENCE_NOTE, CHUNK));
+        assert!(release_desk(&w, true, true), "notes landed: release, though a window closed < 3 s ago");
+        w.main_if = Some(IF_TRADECONFIRM);
+        assert!(!release_desk(&w, true, true), "mid-trade: never");
+        let w = world(0);
+        assert!(release_desk(&w, false, false), "off the bank");
     }
 
     #[test]
