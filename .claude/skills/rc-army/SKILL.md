@@ -53,6 +53,19 @@ drift).
 cycle needs Runelord read after his givers (tick-perfect skill). Deploys keep the order, since no one relogs; a full
 relog (recreate) rebuilds it, because the crafter waits for the others. A giver that relogs alone lands after him.
 
+## Crafter 2 (2026-11-26; `swarm/src/crafter2.rs`, docs/toolkit/12-second-crafter.md)
+- Control `"crafter2": "<name>"` makes an RC account `Job::Crafter2` (Quartz). On disk it is a Miner, and the key re-applies it
+  each start. It never trades Runelord and takes no ferry. It runs on its own bank: air at Falador east until 20, then body.
+- Essence: with its bank empty, it holds the miners' desk at Edgeville for **one** trade (courier > 20k notes, no ferry on the
+  desk). Ike deals `crafter2::CHUNK` = 8,100 by offer-X, and the desk is released the moment the notes land. Before f53bc9c
+  it waited out 3 s, and Ike re-queued and dealt 8,100 six times in a row (48.6k, harmless surplus).
+- At 20 without a body talisman it is the first spare-talisman taker (`spare_talisman_taker(s, ferries_short)`; miners
+  only when ferries are short).
+- Food: one banana from Wydin's (`[wydinstore]` stock5 = shop slot 4; buy it with a free slot). A failed buy waives food for 30 min.
+- Watch: `SWARM=swarm-rc scripts/swarm.sh logs 5000 | grep -a CRAFTER2`, which prints level, xp/h, essence used, tier,
+  bank stock and hours to 20/44 every 5 min (state survives reloads in `.tui/crafter2.json`).
+- Webwalk takes the air ruins as a shortcut on Falador → Port Sarim (in and straight out by the portal). That is harmless.
+
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
 - Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.
