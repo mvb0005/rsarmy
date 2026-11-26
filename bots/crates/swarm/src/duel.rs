@@ -485,6 +485,8 @@ pub struct FlickIo {
     pub boost_swings: u64, pub boosted: u64, pub slow_after_batch: u64,
     /// unboosted swings that were the first on their npc; batches sent with the farm's first attack (prayers_before_attack)
     pub unboosted_first: u64, pub pre_attacks: u64,
+    /// diagnostics for unboosted swings: our last batches (sent frame, what), lines to log, lines logged this window
+    cmd_log: VecDeque<(u64, String)>, misses: Vec<String>, miss_logs: u32,
     hit_frame: u64, last_swing: Option<(u64, u16)>, rate: Option<u64>, recent_iv: VecDeque<u64>,
     /// our attack anim: the seq we played in the tick of a confirmed swing (a splat on our target the tick after)
     swing_seq: Option<u16>,
@@ -531,7 +533,17 @@ fn swings_seen(w: &World, io: &mut FlickIo) -> u32 {
             let boosts = want & !PROTECT;
             if boosts != 0 {
                 io.boost_swings += 1;
-                if on & boosts == boosts { io.boosted += 1; } else if io.last_swing.is_none_or(|(_, pn)| pn != nid) { io.unboosted_first += 1; }
+                if on & boosts == boosts { io.boosted += 1; } else {
+                    let first = io.last_swing.is_none_or(|(_, pn)| pn != nid);
+                    if first { io.unboosted_first += 1; }
+                    // the first 40 of a process, with the frames around it and our recent batches (where the boost went)
+                    if io.miss_logs < 40 {
+                        io.miss_logs += 1;
+                        let ring: Vec<String> = io.ring.iter().filter(|r| r.0 + 4 >= s && r.0 <= s).map(|r| format!("f{} on {} want {}", r.0, prayer_names(r.1), prayer_names(r.2))).collect();
+                        let cmds: Vec<String> = io.cmd_log.iter().map(|(f, c)| format!("f{f} {c}")).collect();
+                        io.misses.push(format!("unboosted swing t{s} on npc {nid} (first {first}): {} · batches {}", ring.join(", "), cmds.join(", ")));
+                    }
+                }
             }
         }
         if let Some((p, pn)) = io.last_swing {
@@ -562,7 +574,14 @@ pub fn prayers_before_attack(w: &World, out: &mut Out, c: &mut DuelCtl, nid: u16
     let i = FlickIn { frame: w.frames, able: ctl_on && pts >= 1, fighting: true, can_toggle: w.main_if.is_none(), on: prayer_mask(w), want, swing: None, swung_now: false };
     let cmd = c.flick.pre_attack(&i);
     for b in cmd.buttons() { out.if_button(b); }
-    if cmd != FlickCmd::None { c.flick_io.reads.push_back(w.frames + 1); c.flick_io.pre_attacks += 1; }
+    if cmd != FlickCmd::None {
+        let io = &mut c.flick_io;
+        io.reads.push_back(w.frames + 1); io.pre_attacks += 1;
+        io.cmd_log.push_back((w.frames, format!("pre {cmd:?}"))); if io.cmd_log.len() > 6 { io.cmd_log.pop_front(); }
+    } else if want != 0 {
+        let io = &mut c.flick_io;
+        io.cmd_log.push_back((w.frames, format!("pre refused (on {})", prayer_names(prayer_mask(w))))); if io.cmd_log.len() > 6 { io.cmd_log.pop_front(); }
+    }
 }
 
 /// Combat prayers for one fighter, on every read batch (rcarmy's frame branch: outside the think gates, so a fighter whose
@@ -623,6 +642,8 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         match *p { Pkt::Button(b) => out.if_button(b), Pkt::OpNpc2(n) => out.op_npc(2, n) }
     }
     let mut sent = !pkts.is_empty();
+    if cmd != FlickCmd::None { io.cmd_log.push_back((w.frames, format!("{cmd:?}"))); if io.cmd_log.len() > 6 { io.cmd_log.pop_front(); } }
+    if !io.misses.is_empty() { let m: Vec<String> = io.misses.drain(..).collect(); let mut s = sh.lock().unwrap(); for l in m { s.event(format!("{name}: FLICK {l}")); } }
     if sent { io.reads.push_back(w.frames + 1); if io.reads.len() > 8 { io.reads.pop_front(); } }
     // low on points with a potion in the pack: drink one (no supply yet: docs/PRAYER.md); never in a flick batch's frame (the
     // OPHELD would take one of the tick's 5 USER_EVENTs)
