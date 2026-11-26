@@ -132,7 +132,8 @@ pub fn parse_roster(text: &str) -> (Vec<Member>, Vec<String>) {
     let Ok(rows) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return (vec![], vec!["roster: not a JSON list".into()]) };
     let (mut out, mut notes) = (vec![], vec![]);
     for mut r in rows {
-        if let Ok(m) = serde_json::from_value::<Member>(r.clone()) { out.push(m); continue; }
+        // crafter 2's Feeders are written as Miners at site "feeder" (save_roster): back to Feeder before any session plans
+        if let Ok(mut m) = serde_json::from_value::<Member>(r.clone()) { if m.job == Job::Miner && m.site.as_deref() == Some(crate::crafter2::FEEDER_SITE) { m.job = Job::Feeder; } out.push(m); continue; }
         let name = r["name"].as_str().unwrap_or("?").to_string();
         let job = r["job"].as_str().unwrap_or("").to_string();
         let to = match job.as_str() { "Quester" | "Gatherer" | "Hauler" => Some("Woodcutter"), "Ferry" => Some("Runner"), _ => None };
@@ -2135,6 +2136,14 @@ mod stage_tests {
         assert_eq!(body_ferry_target(0), 3);
     }
     /// a saved roster naming a deleted job loads (re-mapped), never as an empty roster
+    #[test]
+    fn feeders_load_back_as_feeders() {
+        let mut s = Shared::default();
+        s.roster = vec![Member { name: "Fee".into(), job: Job::Feeder, stage: stage::DONE, retired: false, site: None, anvil: None }];
+        let disk: Vec<Member> = s.roster.iter().cloned().map(|mut m| { if m.job == Job::Feeder { m.job = Job::Miner; m.site = Some(crate::crafter2::FEEDER_SITE.into()); } m }).collect();
+        let (r, _) = parse_roster(&serde_json::to_string(&disk).unwrap());
+        assert_eq!(r[0].job, Job::Feeder);
+    }
     #[test]
     fn roster_with_a_deleted_job_still_loads() {
         let t = r#"[{"name":"Ada","job":"Crafter","stage":9},{"name":"Bo","job":"Quester","stage":0,"site":"x"},{"name":"Cy","job":"Ferry","stage":9},{"name":"Di","job":"Nonsense"}]"#;

@@ -5,7 +5,7 @@
 //!
 //! - **Who**: control `"crafter2": "<name>"` (Quartz). Feeders are **new accounts**: a fresh Runner that finishes Rune
 //!   Mysteries holding an air talisman becomes a Feeder while the line is short (rcarmy's role switch; Runelord's ferries
-//!   are filled first). On disk both are Miners (a Feeder with site "feeder"); the control key and `restore` re-apply them.
+//!   are filled first). On disk both are Miners (a Feeder with site "feeder"); the control key and `army::parse_roster` re-apply them.
 //! - **Where**: the Air Altar. Air needs no talisman beyond the quest's, and air 1 → 44 is ~11k essence, a few hours fed.
 //!   Crafter 2 stands on the altar's approach tile and owns `DESK` (swarm::desk, to-owner, order-agnostic: no login-order
 //!   rule); each Feeder walks Falador east bank → ruins → the desk with FEEDER_LOAD essence, trades, portals out.
@@ -201,12 +201,13 @@ pub fn feeder_plan(w: &World, rt: &Routes) -> Vec<Action> {
     if army::in_trade(w) { return vec![]; }
     let ess = w.inv.count(ESSENCE);
     if let Some(here) = site::of_region(w.region()) {
-        return if std::ptr::eq(here, LINE) && ess > 0 { vec![] } else { vec![site::exit_altar(w)] };
+        // (more than a load doesn't fit crafter 2's pack: out, and the extra goes back at the bank)
+        return if std::ptr::eq(here, LINE) && ess > 0 && ess <= FEEDER_LOAD { vec![] } else { vec![site::exit_altar(w)] };
     }
     if let Some(v) = army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
     let junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != ESSENCE && *o != LINE.talisman).collect();
-    if ess >= FEEDER_LOAD && w.has(LINE.talisman) && junk.is_empty() { return to_altar(w, rt, 4); }
+    if ess == FEEDER_LOAD && w.has(LINE.talisman) && junk.is_empty() { return to_altar(w, rt, 4); }
     if junk.is_empty() && ess == 0 && w.bank_lacks(ESSENCE) && w.has(LINE.talisman) { return for_notes(w, rt); }
     let (bank, booth) = bank_here(w);
     if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
@@ -262,13 +263,6 @@ pub fn hours_to(xp: u32, to: u8, xph: f64) -> f64 {
     if xph > 0.0 { need / xph } else { f64::INFINITY }
 }
 
-/// Feeders restored after a restart: on disk they are Miners at site "feeder" (save_roster)
-fn restore(s: &mut Shared) {
-    let mut n = 0;
-    for m in s.roster.iter_mut().filter(|m| m.job == Job::Miner && m.site.as_deref() == Some(FEEDER_SITE)) { m.job = Job::Feeder; n += 1; }
-    if n > 0 { s.event(format!("CRAFTER2 restored {n} feeders from the roster")); }
-}
-
 /// Crafter 2's role loop, every think: stats and the split, its desk in the altar (and the instant craft), and the
 /// miners' desk at the ferries' bank while it runs solo with an empty bank.
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, dc: &mut DeskCtl) {
@@ -292,7 +286,6 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     } else { None };
     {
         let mut s = sh.lock().unwrap();
-        restore(&mut s);
         let online = s.roster.iter().filter(|m| m.job == Job::Feeder && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).count();
         FEEDERS_ONLINE.store(online, Ordering::Relaxed);
         let (mined, used) = flow_per_hour(&s);
@@ -482,6 +475,11 @@ mod tests {
         assert!(feeder_plan(&w, &rt).is_empty(), "loaded in the altar: the desk");
         w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((AIR_TALISMAN, 1));
         assert!(matches!(feeder_plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
+        // 27 (a Miner's trip from before the job change): out, and at the bank 2 go back
+        fill(&mut w, ESSENCE, 27);
+        assert!(matches!(feeder_plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::AIR.portal.0));
+        w.me.pos = Some((3013, 3356, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500))];
+        assert!(matches!(feeder_plan(&w, &rt).first(), Some(Action::BankOps { ops, .. }) if ops.contains(&BankOp::DepositAll(ESSENCE))));
         // empty bank → the ferries' bank; the notes banked there
         let mut w = world(0);
         w.me.pos = Some((3253, 3420, 0));
