@@ -105,7 +105,7 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     }
     // no food carried and none banked: buy one (coins come out of the bank on the visit before)
     if !food_ok && w.bank_seen && bank_food(w).is_none() && !w.has(ESSENCE_NOTE) {
-        if w.inv.count(COINS) >= 5 {
+        if w.inv.count(COINS) >= 5 && w.free_slots() >= 1 {
             *FOOD_TRY.lock().unwrap() = Some(Instant::now());
             let mut v = go(w, rt, WYDIN_AT, 2, "Wydin's food store");
             v.push(Action::Shop { npc: NPC_WYDIN, sell: vec![], buy: Some((BANANA, WYDIN_BANANA_SLOT)), until: Cond::Has(BANANA), timeout: 60 });
@@ -129,7 +129,13 @@ pub fn bank_ops(w: &World, t: &Site, food_ok: bool) -> Vec<BankOp> {
     if food_id.is_none() {
         if let Some(f) = bank_food(w) { ops.push(BankOp::WithdrawOne(f)); }
         // no food anywhere: the coins for Wydin's
-        else if !food_ok && w.inv.count(COINS) < 5 { ops.push(BankOp::WithdrawN { obj: COINS, n: 20 }); }
+        // no food anywhere: the coins for Wydin's, and no essence yet (a full pack can't take the banana: the shop sat
+        // open for 30 s, 2026-11-26)
+        else if !food_ok {
+            if w.inv.count(COINS) < 5 { ops.push(BankOp::WithdrawN { obj: COINS, n: 20 }); }
+            if w.free_slots() == 0 { ops.push(BankOp::DepositAll(ESSENCE)); }
+            return ops;
+        }
     }
     ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 });
     ops
@@ -306,6 +312,7 @@ mod tests {
         let v = plan(&w, &rt);
         let Some(Action::BankOps { ops, .. }) = v.first() else { panic!("{v:?}") };
         assert!(ops.contains(&BankOp::WithdrawN { obj: COINS, n: 20 }), "{ops:?}");
+        assert!(!ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: ESSENCE, .. })), "room for the banana: {ops:?}");
         w.inv.slots[1] = Some((COINS, 20));
         let v = plan(&w, &rt);
         assert!(matches!(v.last(), Some(Action::Shop { npc, buy: Some((BANANA, _)), .. }) if *npc == NPC_WYDIN), "{v:?}");
