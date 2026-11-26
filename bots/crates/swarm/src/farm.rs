@@ -784,9 +784,14 @@ pub fn is_loot(o: u16, pen: &Pen) -> bool {
 pub fn runner_load(name: &str, w: &World, pen: &Pen) -> Vec<(u16, u32)> {
     let keep = crate::quest::role::keeps(name);
     let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o)
-        .filter(|o| *o != crate::ids::COINS && !keep.contains(o) && !keeps_loot(*o, pen, w)).collect();
+        .filter(|o| *o != crate::ids::COINS && !keep.contains(o) && !keeps_loot(*o, pen, w) && tradeable(*o, pen)).collect();
     kinds.sort(); kinds.dedup();
     kinds.into_iter().map(|o| (o, 0)).collect()
+}
+/// What can go in a trade: the loot kinds, hides, feathers and gear a Smith makes or a shop sells. A quest leftover can't
+/// (Mae Steel's witches' diary and door key are `tradeable=no`: her load never completed, 2026-11-25); the bank rule takes those.
+fn tradeable(o: u16, pen: &Pen) -> bool {
+    is_loot(o, pen) || o == COW_HIDE || o == FEATHER || crate::gear::get(o).is_some_and(|g| g.smith.is_some() || !g.shops.is_empty())
 }
 /// the pack slots a load fills (what `wts loot <n>` says; the runner needs that much room)
 pub fn load_slots(w: &World, load: &[(u16, u32)]) -> u32 {
@@ -1763,6 +1768,8 @@ mod tests {
         assert_eq!(load, vec![(225, 0), (561, 0), (NATURE_TALISMAN, 0), (1623, 0), (COW_HIDE, 0)], "{load:?}: coins stay (rune gear)");
         assert_eq!(load_slots(&w, &load), 2 + 1 + 1 + 1 + 13, "herbs and hides a slot each; runes stack");
         assert!(keeps_loot(COW_HIDE, &COWS, &w), "the cows pen keeps its hides for the hide desk");
+        assert!(!tradeable(2408, &HOBGOBLINS) && !tradeable(2409, &HOBGOBLINS), "the witches' diary and door key can't be traded");
+        assert!(tradeable(1153, &HOBGOBLINS), "an iron full helm (shop and smith gear) can");
         assert!(wants_runner(true, true, WTS_AT, LOAD_MIN));
         assert!(!wants_runner(false, true, 2, 20), "runner closed: the bank rule");
         assert!(!wants_runner(true, false, 2, 20), "only from the pen");
