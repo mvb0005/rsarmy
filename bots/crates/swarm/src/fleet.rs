@@ -1185,6 +1185,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     if let Some(ops) = crate::pantry::fisher_bank_ops(w, d, &pantry_junk(w, d, site.tool)) {
                         let Some(v) = go(rt, w, st, &[], 2) else { return lost("the guild bank") };
                         if !v.is_empty() { return v; }
+                        // (one line per visit: the stack's progress; bank_seen false reads as an empty bank)
+                        let (pk, bk): (u32, u32) = (d.raw_ids().iter().map(|o| w.inv.count(*o)).sum(), d.raw_ids().iter().map(|o| if w.bank_seen { w.bank.count(*o) } else { 0 }).sum());
+                        sh.lock().unwrap().event(format!("{}: PANTRY bank visit: {pk} raw in, bank {bk} (seen {}), stack at {}{}", m.name, w.bank_seen, crate::pantry::FISHER_HANDIN,
+                            if ops.iter().any(|o| matches!(o, BankOp::Withdraw { .. })) { ": withdrawing the stack" } else { "" }));
                         return vec![Action::BankOps { booth: crate::pantry::booth(d), ops, timeout: 60 }];
                     }
                 }
