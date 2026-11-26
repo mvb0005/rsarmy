@@ -594,8 +594,10 @@ const FIGHT_RANGE: i32 = 10;
 
 /// every prayer that's on, off (a hot reload's handover: no process re-arms during the gap). Max 5 buttons in a tick; the
 /// set is at most 3
-pub fn prayers_off(w: &World, out: &mut Out) {
-    for b in (FlickCmd::Set { off: prayer_mask(w), on: 0 }).buttons().into_iter().take(MAX_USER_EVENTS) { out.if_button(b); }
+pub fn prayers_off(w: &World, out: &mut Out, c: &DuelCtl) {
+    // from the state our batch in flight leaves (buttons flip: re-flipping its offs would turn them back on)
+    let on = c.flick.pending.map_or(prayer_mask(w), |(_, after)| after);
+    for b in (FlickCmd::Set { off: on, on: 0 }).buttons().into_iter().take(MAX_USER_EVENTS) { out.if_button(b); }
 }
 
 /// farm.rs, right before it sends OPNPC2 on `nid`: the prayers for that fight go on in the same batch, ahead of the attack
