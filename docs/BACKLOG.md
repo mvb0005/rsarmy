@@ -10,7 +10,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-4. **Why a shift Fisher never unnotes its lobsters** (farm.rs shift_plan bank visit). Eli Chandl took 184 × 5 notes
+4. **doing 2026-11-26** **Why a shift Fisher never unnotes its lobsters** (farm.rs shift_plan bank visit). Eli Chandl took 184 × 5 notes
    (920 lobsters) before 71c7964 stopped the repeat. The bank visit that should unnote them was never proven. The
    "SHIFT postponed [bank food, desk tried, pantry]" instrument is live: read it, prove the cause, fix it.
    Exit: a shift Fisher with cooked notes withdraws them unnoted on its next bank visit (log line).

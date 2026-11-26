@@ -1082,7 +1082,7 @@ const DESK_TRY: Duration = Duration::from_secs(200);
 /// per job, its pilots in window order
 static PILOTS: LazyLock<Mutex<Vec<(Job, Vec<String>)>>> = LazyLock::new(Default::default);
 /// (`food`: the food held at the last think, for the DIED line: a death on shift with food 0 is a bug)
-struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Option<Instant>, banked: bool, kit: u32, refill_at: Option<Instant>, deaths: u32, food: u32 }
+struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Option<Instant>, banked: bool, kit: u32, refill_at: Option<Instant>, deaths: u32, food: u32, unnoted: bool }
 /// this many deaths in one shift end it, and the bot goes back to fishing (user, 2026-11-25: covers no food in the bank or at the
 /// desk); the window it was ended in is not restarted
 pub const SHIFT_DEATHS: u32 = 2;
@@ -1148,7 +1148,7 @@ pub fn on_shift(name: &str) -> bool { ON.lock().unwrap().contains_key(name) }
 pub fn shift_died(name: &str) -> Option<u32> {
     let mut on = ON.lock().unwrap();
     let o = on.get_mut(name)?;
-    o.banked = false; o.desk_at = None; o.kit = 0; o.deaths += 1;
+    o.banked = false; o.unnoted = false; o.desk_at = None; o.kit = 0; o.deaths += 1;
     Some(o.food)
 }
 
@@ -1257,7 +1257,7 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
         let full = !resuming && pilot_job(name).is_some_and(|(_, l)| { let on = ON.lock().unwrap(); l.iter().filter(|n| on.contains_key(n.as_str())).count() >= shift_cap(l.len()) });
         if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && !hub && !full && stats_in && catch_held(w) == 0 && w.region() == Region::Surface && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
-            ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0, food: food_held(w) });
+            ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0, food: food_held(w), unnoted: false });
             CTL.lock().unwrap().insert(name.to_string(), DuelCtl::default());
             sh.lock().unwrap().event(format!("{name}: SHIFT start ({} min left; att/str/def/hp {}/{}/{}/{}, food {}, at {:?})",
                 (st + SHIFT_SECS - now) / 60, lv[0], lv[1], lv[2], lv[3], food_held(w), w.pos()));
@@ -1299,7 +1299,10 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
             if o.banked && o.refill_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1200)) { o.banked = false; o.desk_at = None; o.refill_at = Some(Instant::now()); }
         }
     }
-    let (banked, desk_at, kit) = { let on = ON.lock().unwrap(); on.get(name).map(|o| (o.banked, o.desk_at, o.kit)).unwrap_or((true, None, KIT_PIECES)) };
+    let (banked, desk_at, kit, unnoted) = { let on = ON.lock().unwrap(); on.get(name).map(|o| (o.banked, o.desk_at, o.kit, o.unnoted)).unwrap_or((true, None, KIT_PIECES, true)) };
+    // cooked notes in the pack (the pantry's trade) after the bank visit already happened (it found no food): one more visit
+    // unnotes them (`banked` was true, so the bank step was skipped and the Fisher walked to the pen with notes, never food)
+    let banked = banked && (unnoted || !crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0));
     // the supply round is done (own bank, then the cooks' desk tried) and no food: no fight, keep fishing, try again in 20 min
     let bank_any = bank_has_food(w);
     let postpone = || {
@@ -1345,23 +1348,11 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
         match crate::fleet::nearest_bank(rt, w) {
             Some(Ok(b)) => {
                 if let Some(o) = ON.lock().unwrap().get_mut(name) { o.banked = true; }
-                let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o)
-                    .filter(|o| !shift_keeps(*o) && !crate::quest::survive::FOOD.iter().any(|(f, _)| f == o) && !is_kit(*o)).collect();
-                junk.sort(); junk.dedup();
-                let mut ops: Vec<BankOp> = junk.into_iter().map(BankOp::DepositAll).collect();
-                let short = SHIFT_FOOD.saturating_sub(food);
-                // the pantry's cooked notes just traded in: deposited as junk above, out again as the food itself
-                for (f, _) in crate::quest::survive::FOOD.iter() {
-                    let held = w.inv.count(*f + 1);
-                    if held > 0 { ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + held }); }
-                }
-                if short > 0 && !notes {
-                    ops.push(BankOp::WithdrawN { obj: ANCHOVIES, n: w.inv.count(ANCHOVIES) + short });
-                    ops.push(BankOp::WithdrawN { obj: crate::courier::SHRIMPS, n: w.inv.count(crate::courier::SHRIMPS) + short.min(3) });
-                    // a guild Fisher's own cooked fish (lobster, swordfish...): the best the bank holds
-                    if let Some((f, _)) = crate::quest::survive::FOOD.iter().filter(|(f, _)| *f != ANCHOVIES && *f != crate::courier::SHRIMPS && w.bank.count(*f) > 0).max_by_key(|(_, h)| *h) {
-                        ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + short });
-                    }
+                let ops = supply_ops(w, food);
+                let unn: u32 = crate::quest::survive::FOOD.iter().map(|(f, _)| w.inv.count(*f + 1)).sum();
+                if unn > 0 {
+                    if let Some(o) = ON.lock().unwrap().get_mut(name) { o.unnoted = true; }
+                    eprintln!("[rcarmy] {name}: SHIFT food: unnoted {unn} {}", crate::quest::survive::FOOD.iter().filter(|(f, _)| w.inv.count(*f + 1) > 0).map(|(f, _)| f.to_string()).collect::<Vec<_>>().join("+"));
                 }
                 return vec![Action::BankOps { booth: b, ops, timeout: 60 }];
             }
@@ -1386,6 +1377,35 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     if pen.here(w) { return vec![]; }
     if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; } // (radius 2, see tick)
     vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]
+}
+
+/// The shift supply bank visit: junk (cooked notes included) in, the pantry's notes out again unnoted (a deposit unnotes), else
+/// the best food the bank holds up to SHIFT_FOOD (a banked note stack, legacy: withdrawn, deposited, withdrawn as the food)
+fn supply_ops(w: &World, food: u32) -> Vec<BankOp> {
+    let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o)
+        .filter(|o| !shift_keeps(*o) && !crate::quest::survive::FOOD.iter().any(|(f, _)| f == o) && !is_kit(*o)).collect();
+    junk.sort(); junk.dedup();
+    let mut ops: Vec<BankOp> = junk.into_iter().map(BankOp::DepositAll).collect();
+    let short = SHIFT_FOOD.saturating_sub(food);
+    let notes = crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0);
+    for (f, _) in crate::quest::survive::FOOD.iter() {
+        let held = w.inv.count(*f + 1);
+        if held > 0 { ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + held }); }
+    }
+    if short > 0 && !notes {
+        ops.push(BankOp::WithdrawN { obj: ANCHOVIES, n: w.inv.count(ANCHOVIES) + short });
+        ops.push(BankOp::WithdrawN { obj: crate::courier::SHRIMPS, n: w.inv.count(crate::courier::SHRIMPS) + short.min(3) });
+        // a guild Fisher's own cooked fish (lobster, swordfish...): the best the bank holds
+        if let Some((f, _)) = crate::quest::survive::FOOD.iter().filter(|(f, _)| *f != ANCHOVIES && *f != crate::courier::SHRIMPS && w.bank.count(*f) > 0).max_by_key(|(_, h)| *h) {
+            ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + short });
+        } else if let Some((f, _)) = crate::quest::survive::FOOD.iter().filter(|(f, _)| w.bank.count(*f) == 0 && w.bank.count(*f + 1) > 0).max_by_key(|(_, h)| *h) {
+            // only notes banked: one note out, back in (uncerted), then the food
+            ops.push(BankOp::WithdrawN { obj: *f + 1, n: w.inv.count(*f + 1) + 1 });
+            ops.push(BankOp::DepositAll(*f + 1));
+            ops.push(BankOp::WithdrawN { obj: *f, n: w.inv.count(*f) + short });
+        }
+    }
+    ops
 }
 
 /// After a shift: take the kit off and bank it with the leftover food and any loot at the nearest bank, then fish again
@@ -1464,7 +1484,7 @@ pub fn shifts_json(s: &Shared) -> serde_json::Value {
 /// (tests) put a bot on shift without the clock
 #[cfg(test)]
 pub(crate) fn test_on_shift(name: &str, on: bool) {
-    if on { ON.lock().unwrap().insert(name.to_string(), OnShift { start: 0, xp0: 0, lv0: [1, 1, 1, 10], since: Instant::now(), desk_at: None, banked: false, kit: 0, refill_at: None, deaths: 0, food: 0 }); }
+    if on { ON.lock().unwrap().insert(name.to_string(), OnShift { start: 0, xp0: 0, lv0: [1, 1, 1, 10], since: Instant::now(), desk_at: None, banked: false, kit: 0, refill_at: None, deaths: 0, food: 0, unnoted: false }); }
     else { ON.lock().unwrap().remove(name); }
 }
 
@@ -2310,6 +2330,26 @@ mod tests {
         assert!(!plan.iter().any(|a| matches!(a, Action::Travel(_) | Action::WalkNear(..))), "no walk to the pen unfed: {plan:?}");
         assert!(!on_shift(me), "postponed");
         test_on_shift(me, false);
+    }
+
+    #[test]
+    fn shift_supply_unnotes_cooked_notes() {
+        let mut w = shift_world(CHICKENS.camp);
+        w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((380, 5))];
+        let ops = supply_ops(&w, 0);
+        assert!(ops.iter().any(|o| matches!(o, BankOp::DepositAll(380))), "{ops:?}");
+        assert!(ops.iter().any(|o| matches!(o, BankOp::WithdrawN { obj: 379, n: 5 })), "{ops:?}");
+        // a Digger shift (nothing noted, nothing banked): no food ops beyond the usual two
+        w.inv.slots = vec![Some((crate::fleet::NET, 1))];
+        assert!(!supply_ops(&w, 0).iter().any(|o| matches!(o, BankOp::DepositAll(_))));
+        // fight_plan: banked already, notes in the pack: back to the bank, not the pen
+        let me = "Pilot Fisher-notes";
+        crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        test_on_shift(me, true);
+        ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
+        ON.lock().unwrap().get_mut(me).unwrap().banked = true;
+        w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((380, 5))];
+        let _ = fight_plan(me, &w, &Routes::default(), None);
     }
 
     #[test]
