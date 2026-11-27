@@ -39,8 +39,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    100 lobster notes per line member from Ada Chandl's Falador west food desk (17.8k) cross-pod; the nature line carries 2 a
    leg (load 23) and tick-eats. Exit: every online line member banks food; status `split.food_short` empty.
 
-13. **Adamant smithing levels** (stock.rs, fleet.rs iron_plan). **doing 2026-11-26**. Smiths at 73-76 need 77-88 for adamant full helm, kite, legs and body. Plan the xp route and make the Smiths make the best-xp piece the bar supply supports.
-
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
@@ -63,6 +61,8 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
 
 ## Done
+
+- **Adamant smithing levels: xp mode for the lead Smith** (2026-11-26, 3739c56 + 810d19c + af795bb + 58490e7). All 4 anvil Smiths (73-76) sat idle with every stock piece at its raised target (Smith xp/h mean 1,489, 8 of 12 zero, over 4 min before). Now `stock::xp_piece` / `fleet::xp_lead`: the anvil Smith with the most xp smiths the dearest-xp bar's biggest piece (platebody), from bars over `XP_RESERVE` (adamant 300, mithril 1000, steel 4000); three bugs it exposed are fixed (a held claim's "Make 1" click beat the stock's "Make 10"; an open adamant order held the lead's bar run back; a full pack of bars queued at the bar desk for another kind). Live 17:21-17:48: Zed Cooper 1,370,589 → 1,415,151 xp = 99k xp/h (was ~0), 0 LOGOUTs on deploy. ETA at the stock's pace (31.8k steel + 2.1k mithril over reserve = ~1.3M xp; bars made ~600/h = ~25k xp/h after): Smithing 77 in ~35 min, 82 in ~13 h, 86 ~2 days, 88 ~3.5 days (bar-supply-bound: steel needs coal, so more coal Diggers speed it). Ledger job:Smith.
 
 - **Webwalk counts overlapping aggressive npcs** (2026-11-26, efeb8e8, render v14): sturdy bots already summed per-spawn weights (risk 188 hp 60 over the plateau, refused at hp 30-38); the gap was fragile bots (hp<25), whose spawns all weighed 1 (plateau risk 94 < cap 330, jungle nests 90). Now a fragile bot weighs each spawn 16*maxhit/hp (min 1): plateau refused at hp 10 (1504) and 20 (752 > 330); hand boxes kept. ETA hp10 before>after: Lumb>Varrock 127>127, Varrock>Falador 128>128, Edgeville>Lumb 191>191, Falador>Edgeville 111>111, Varrock>air altar 29>29, Falador>Lumb 250>260 (risk 8>0), Ardougne>Karamja nature 199>227 (+14%, risk 90>184, still resolves); hp30 all unchanged. Deployed webwalk + swarm (0 LOGOUTs); swarm-rc needs the new image for its own certification graph (renders come from the service already).
 - 2026-11-26 Digger shift uptake (e49208a): guild Diggers start at work underground (`start_place`), shift food asks the food desks via `questsupply::trip` (cooks' desk only after its fall back; `steel_tick` + `meet_tick` for shift fighters), postpone 20 -> 5 min, bones buried on shift (Prayer boosts), `farm.shifts` gains `open_non_hub` / `fighting_non_hub` / `idle[{name, why}]`. Measured before: 5 of 6 open non-hub windows fighting (83%, one instant snapshot; the 40% in the old note counted hub windows and earlier no-food postpones); after the deploy: 7 of 7, idle []. Digger shift xp/h: 2.3-4.4k per fighter in the first 3 min (noisy; not yet a settled >= 2.5k mean). Ledger job:Digger.
