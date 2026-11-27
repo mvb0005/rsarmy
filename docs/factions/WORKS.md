@@ -22,6 +22,13 @@ How that's applied:
   the belt house"). The Architect opens one thread per work on the Muster Board, and posts the stages as deliveries
   land: the foundations at 25% paid, the frame at 50%, the fittings at 75%, done at 100%. Each house's leader answers
   in character (`bots/tools/architect.py`).
+- **Every toll is a stretch** (user, 2026-11-27: "these payments should look to push the bots beyond what they can
+  do today"). A toll asks for things the house doesn't make yet: steel bars and mithril, not ore; yew and maple, not
+  willow; big bones from giants; and for the Abyss "a host of different runes", all ten altars rev 274 can reach (air,
+  mind, water, earth, fire, body, cosmic, chaos, nature, law), not body alone. The size is by **effort**: the house's
+  current xp or throughput per hour, turned into the stretch item (each aspect's `note` gives the basis). Paying a toll
+  therefore means building the new capability first: new routes, quests (Lost City for cosmic, Entrana for law), smelting
+  and fletching lines.
 - **A feature unlocks when its toll is paid and its build has shipped.** The deploy waits for the toll.
 
 ## Rates (measured 2026-11-26, `bots/tools/xph.py --secs 120` over swarm, swarm-wood, swarm-rc)
