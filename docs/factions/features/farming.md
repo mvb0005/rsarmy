@@ -89,6 +89,38 @@ workstream 4), not twice.
 - After the unlock on world-0: every Greenwarden has planted, and 25 are at Farming 15.
 
 
+## Per-player loc views (engine, built 2026-11-27; reusable by any feature)
+
+A general engine mechanism, on engine branch `farming` (commit "rsarmy: per-player loc views", self-contained so it
+can be cherry-picked): **one loc on the server, a different loc type drawn for each player**. No new packet.
+
+- **Opt in by name.** Define `[proc,locview_<loc debugname>](loc $base, coord $coord)` for one loc type, or
+  `[proc,locview_<category>](loc $base, coord $coord)` for every loc of a category (the loc name is checked first).
+  The engine runs it for the viewer (as `active_player`, unprotected) whenever a zone holding such a loc is loaded
+  for them: login, a region rebuild, walking into view.
+- **Set what they see** with `locview_set(coord, base loc, shown loc)` (null or the base type clears),
+  `locview_clear(coord, base loc)`, `locview_get(coord, base loc)(loc)`. The base is found by its current type at
+  the coord. Call them from anywhere the player is active (ops, timers, the view proc).
+- **What the engine guarantees** (`src/engine/zone/PlayerLocViews.ts`, `LocViewScripts.ts`, `NetworkPlayer.updateZones`):
+  - views are written with `UpdateZonePartialFollows` + `LocAddChange` after the zone's full follows and after its
+    shared events, so a zone reset, a region change or a shared change of that zone never shows the base instead;
+  - a cleared view sends the base's current type (or `LocDel` if the base is inactive);
+  - a client op on the shown type (OPLOC1-5, OPLOCU, OPLOCT) resolves to the base loc, so triggers fire on the
+    base (`[oploc1,<base>]` / `[oploc1,_<category>]`), with the op validated against the shown type's op list;
+  - players with no views pay nothing per tick; zones cache which of their locs have view procs.
+- **Rules for content:**
+  - a view proc runs inside the client output phase: no delays, no protected varps, no inventory or modal changes;
+    read state, update your own unprotected varps, call `locview_set`;
+  - the shown locs must have the base's size and shape (the client paths to what it draws; the server to the base);
+  - op slots belong to the base: the shown types can label the same slot differently (Rake / Harvest), so the base's
+    script branches on the player's own state;
+  - don't `loc_change` a viewed base for everyone: it works (views are re-sent on shared events) but defeats the point;
+  - views are not saved: content rebuilds them from its own state in the view proc.
+- **Tests:** `npx tsx --test src/engine/zone/PlayerLocViews.test.ts` (bookkeeping); end to end, `farmingtest` on
+  `tw-farming` (two accounts at one allotment see different stages; ops on the shown stage reach the base).
+- **Freshness while nearby** is content's job: Farming arms a soft timer at the next 5-minute farming tick while the
+  player is within 32 tiles of a patch site (`[softtimer,farming_refresh]`).
+
 Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
 Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote
 with 1596 points (docs/FACTIONS.md, "Season 1 features").

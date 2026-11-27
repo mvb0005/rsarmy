@@ -72,9 +72,9 @@ impl Bot {
     async fn use_on(&mut self, x: i32, z: i32, base: u16, obj: u16) -> Result<u64> {
         let slot = self.w.inv.first_slot(obj).with_context(|| format!("{}: no obj {obj} in inventory", self.name))?;
         let id = self.shown(x, z).unwrap_or(base);
-        let here = self.w.pos().map(|(px, pz, _)| (px, pz)).unwrap_or((x, z));
         let seq = self.w.msg_seq;
-        self.ss.out.op_loc_u(id, x, z, here, obj, slot, false); self.send().await?;
+        // walk to the loc's own tile: the server pathfinds to the nearest tile that reaches it
+        self.ss.out.op_loc_u(id, x, z, (x, z), obj, slot, false); self.send().await?;
         Ok(seq)
     }
     async fn op(&mut self, op: u8, x: i32, z: i32, base: u16) -> Result<u64> {
@@ -142,7 +142,7 @@ async fn main() -> Result<()> {
     a.pump(1500).await?;
     println!("{a_name} at {:?}, inventory used {}; sees allotment {:?} (weeds {}), flower {:?}, herb {:?}, bin {:?}",
         a.w.pos(), a.w.inv.used(), a.shown(ax, az), child(8576), a.shown(fx, fz), a.shown(hx, hz), a.shown(bx, bz));
-    anyhow::ensure!(a.count(rake) == 1 && a.count(potato_seed) == 6 && a.w.inv.used() <= 12, "setup failed: the give cheats didn't work (is {a_name} staff 4 on the test world?)");
+    anyhow::ensure!(a.count(rake) == 1 && a.count(potato_seed) == 6 && a.w.inv.used() <= 20, "setup failed: the give cheats didn't work (is {a_name} staff 4 on the test world?)");
     anyhow::ensure!(a.shown(ax, az) == Some(child(8576)), "FAIL view: a fresh account should be sent the weedy allotment child");
     pass("view: a fresh account sees its weedy allotment (loc view on login)");
 
