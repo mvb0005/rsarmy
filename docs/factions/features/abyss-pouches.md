@@ -5,6 +5,85 @@
 > creatures and the pouch drops (all four pouches). **The Mage of Zamorak's rune shop opens** ("yes open the shop").
 > This replaces the "Season 1 subset" below, which predates the ruling.
 
+## Season 1 scope (re-scoped by the orchestrator, 2026-11-27)
+
+This section **replaces sections 3, 4 and 6**, the "Abyss can't be in Season 1" verdict, and section 5's size and
+exit criterion. Sections 1 and 2 (the research and the rev-274 inventory) stand, and section 5's miniquest and
+pouch-script plan stands with the changes below. The open questions are closed: NPC spawn lines in the maps are
+fine (ruling 1), the shop opens (ruling 4), and **the rifts are not staged**: the Abyss is built in full, as it was.
+
+**Sources of truth:** rules from the OSRS wiki's current pages where the 2005 rule is UNKNOWN (section 1 lists
+them). Assets from the later cache through the shared importer (`cache-import`): the Abyss map square (47,75)
+replaces our filler `m47_75`, with its locs, the three creatures, the Mage of Zamorak, the Dark Mage, the pouch,
+orb and book objs, and their models and anims. Stand-ins only where a conversion fails.
+
+### In
+- **The Mage of Zamorak** at the Lum source in the Wilderness (level 6) and in the Varrock chaos temple: Talk-to,
+  **Trade** (the rune shop), **Teleport**. He refuses to talk or trade with anyone wearing Saradomin or Guthix items.
+- **The shop:** today's stock (fire, water, air, earth, mind, body, chaos and death runes; body leaves and blood
+  arrives after the miniquest, as in OSRS), today's prices and stock sizes. Blood runes stay off the shelf until a
+  blood source exists in our game (they have no use in 274's spellbook); that one line is ours and is labelled.
+- **Enter the Abyss** as section 1.4: orb, three distinct teleporters, 1,000 xp, abyssal book, small pouch.
+- **The teleport:** from the Wilderness mage only, after the miniquest. On arrival the player is skulled and
+  Prayer drops to 0. It works under Tele Block. Arrival is at a random point of the outer ring.
+- **The outer ring:** multicombat; the 12 layouts chosen per entry; tendrils (Woodcutting, axe), rock (Mining,
+  pickaxe), eyes (Thieving), gap (Agility), boil (Firemaking, tinderbox), passage, blockage; success at
+  (level+1)%, 25 xp, retry on failure. The layout is per player and uses the Farming owner's per-player loc overlay
+  if it has landed; otherwise the obstacle's pass/fail is per player and the look is shared (labelled ours).
+- **Creatures:** abyssal leech, guardian and walker with today's stats, aggression and drop tables, including the
+  **in-order pouch drops** at 1/42.
+- **The inner ring:** the Dark Mage (free repair, also of banked pouches; replaces a lost small pouch or book) and
+  the rifts. **Open rifts:** air, mind, water, earth, fire, body, cosmic (needs Lost City), chaos, nature, law (no
+  weapons or armour, as the altar's own rule). **Sealed rifts:** death, blood and soul, because rev 274 has no such
+  altar; each answers with one line.
+- **All four pouches:** capacities 3/6/9/12 at Runecraft 1/25/50/75, degradation by today's hidden counter, the
+  degraded capacities, repair. Contents are per-player state; rune essence only (no pure essence in 274).
+  Death: the pouch drops like any untradeable and its contents are cleared (ours, labelled).
+- **Bots (the Ninth Altar):**
+  1. the miniquest as a quest spec, paced (section 5.2 item 1);
+  2. the small pouch on Miners (section 5.2 item 2);
+  3. **Abyss crafters:** a new lap for the house's crafters of the ten rune types: Edgeville bank → the mage →
+     an obstacle the bot's skills can pass → rift → craft → home → bank, with pouches filled at the bank and
+     repaired at the Dark Mage. It replaces the talisman walk per rune type once the Abyss is unlocked. Runelord's
+     trade-fed line is unchanged.
+
+### Out
+- Tiaras, combination runes, the necklace of binding (same update, other features). The abyssal bracelet, lantern,
+  needle and colossal pouch, the Abyssal Nexus passage, Abyssal Space, Slayer-task and Rune-cape rules (later).
+- The death, blood and soul altars.
+
+### Order of work (one owner; each slice testable on `tw-abyss-pouches`)
+1. **A0:** pouches (all four, degrade, Check), the miniquest, both mage spawns and the shop. No map needed.
+2. **A1:** the map import, teleport, skull and drain, obstacles, creatures and drops, the Dark Mage, the rifts.
+3. **Bots:** the miniquest spec and the Miner pouch, then the Abyss crafter lap.
+
+### Size (re-estimated)
+| piece | agent-days |
+|---|---|
+| importer share: square (47,75), its locs, 5 NPCs, objs, models and anims | 2 |
+| A0 content (section 5.5's first row, plus three more pouches, degradation, the shop) | 3 |
+| A1 content: teleport, 12 layouts, obstacles, creatures, drops, Dark Mage, rifts | 4.5 |
+| bots: miniquest spec, Wilderness corridor, Miner pouch | 2 |
+| bots: the Abyss crafter lap (obstacle choice, pouch upkeep, ten rifts) | 3 |
+| measurement, ADR, deploy share | 0.5 |
+| **total** | **15 agent-days = 60 buildHours** (was 50) |
+
+The toll changes with buildHours. It is recomputed once, together with the re-measured rates (`works.py plan`,
+workstream 4).
+
+### Exit criterion (replaces 5.6)
+- On `tw-abyss-pouches`, a scripted test in the style of `teleothertest` passes: the miniquest end to end; the
+  god-item refusal; the orb not charging twice from one teleporter; Fill, Empty and Check on each pouch at its level
+  and below it; degradation to each degraded capacity and repair; the shop's stock before and after the miniquest;
+  the teleport (skull, Prayer 0); each obstacle kind passed and failed; a pouch drop arriving in order; every open
+  rift landing at its altar and every sealed rift refusing.
+- A bot runs the miniquest, then 20 unattended Abyss laps for each of three rune types on the test world, with a
+  medium pouch won from a creature and repaired once.
+- Tick time is quoted from a `scripts/ticks.sh 300` capture with 20 bots lapping. (User, 2026-11-27: tick rate is
+  not a gate for now; record it, don't block on it.)
+- After the unlock on world-0: ≥ 100 Altar members hold a small pouch, Miners carry 30 essence a trip, and
+  Runelord's cycle stays at 8.0 ticks and 27 essence per trade.
+
 
 Status (2026-11-26): research spec, nothing built. Owner: **The Ninth Altar** (leader Runelord, group `rc`, 124 members).
 Season 1 winner of the re-vote (docs/FACTIONS.md, "Season 1 features"). Built to the real later implementation

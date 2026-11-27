@@ -6,6 +6,82 @@
 > level. The per-player patch overlay is implied (today's game has personal patches); it uses the existing loc
 > packets only. This replaces the "Season 1 subset" below, which predates the ruling.
 
+## Season 1 scope (re-scoped by the orchestrator, 2026-11-27)
+
+This section **replaces sections 3, 4 and 6** and the size and exit criterion in section 5. Sections 1 and 2 (the
+research and the rev-274 inventory) stand. Both open questions are closed by the rulings: patches go on the map at
+their real sites, and patches are personal through the engine overlay (existing `LocAddChange` only).
+
+**The rule of thumb:** where a mechanic differs between 2005 and today, **build today's** (the OSRS wiki's current
+page). Where a number is unpublished, choose one, and label it "ours" in the script, as `teleother.rs2` does.
+Assets (models, anims, loc/obj/NPC configs, the skill icon, the jingle) come from the later cache through the shared
+importer (`cache-import`), not from stand-ins. Stand-ins are the fallback only when an asset can't be converted.
+
+### In
+- **The stat:** Farming in slot 19, counted in the total level (engine, hiscores, and the webclient's `Skill.used`:
+  an approved webclient change, no new packet). The skill-tab cell, level-up interface, icon and jingle. The Slayer
+  owner lands slots 18 and 19 together on the branch `stats-18-19` (engine, content, webclient); Farming builds on it.
+- **Personal patches:** the per-player loc overlay of section 5 item 2, with catch-up on view and the soft timer.
+- **Growth as today:** the farming tick on the wall clock (5/10/20/40/160 min cycles) with a per-account offset
+  [FT], growth while offline, the first stage shortened to the next tick.
+- **Every patch type that has a real site on our map**, at those sites:
+  - allotment ×2, flower, herb and compost bin: Falador south, Catherby north, Ardougne north;
+  - hops: Lumbridge, McGrubor's Wood, Yanille, Entrana;
+  - bushes: Champions' Guild, Rimmington, south Ardougne;
+  - trees: Lumbridge, Varrock, Falador Park, Taverley, the Gnome Stronghold;
+  - fruit trees: the Gnome Stronghold, Catherby, the Tree Gnome Village, Brimhaven.
+- **Every crop of those patch types** as today's tables give it (levels, xp, stages, seeds per patch, payments),
+  with saplings, plant pots, the trowel and secateurs. Crops whose produce isn't in the 274 cache get their objs
+  from the import.
+- Weeds, compost and supercompost, disease, watering, plant cure, death and clearing, harvest lives [VY],
+  protection payments, tree checking and chopping the gardener's way (200 coins).
+- **NPCs:** the gardeners at each site, the farming shops at Falador, Catherby and Ardougne, the **tool leprechaun**
+  at each site (tool store, noting produce), the Master Farmers (Draynor, Ardougne, Varrock: Thieving 38), and
+  Olivia's Draynor Seed Market. Seed drops on the existing monsters by today's tables.
+- **Bots:** a farm-run cycle inside the Greenwardens' Woodcutter job (section 5, bots), reading patches as a player
+  does. Patch state is not sent to bots any other way.
+
+### Out (Season 2 or later; each needs map or content we don't have)
+- Port Phasmatys (no `m56_55`; Morytania's coast is Season 2), Etceteria, and every site off the 2004 map:
+  Hosidius, the Farming Guild, Prifddinas, Harmony, Weiss, Troll Stronghold, Varlamore, Fossil Island.
+- Special patches: spirit trees, calquat, cactus, belladonna, mushrooms, seaweed, grapes, hespori, celastrus,
+  redwood, crystal and anima patches. Tithe Farm, farming contracts, seed packs, the seed vault.
+- Ultracompost and the bottomless bucket (no volcanic ash), magic secateurs (Fairytale I), the Gricoller's can,
+  amulets of nature and bounty, the farmer's outfit, the skill cape, Fertile Soil and other Lunar spells.
+
+### Order of work (one owner; each slice testable on `tw-farming`)
+1. **F0, engine:** the overlay and soft timer with tests, on top of `stats-18-19`.
+2. **F1, the release set:** the three allotment/flower/herb/compost sites, their gardeners, shops and leprechauns,
+   seeds (drops, Master Farmers, Olivia), tools, disease, compost, payments. **This is the slice the unlock ships.**
+3. **F2:** hops, bushes, trees and fruit trees at their sites. It follows in a second content deploy window.
+4. **Bots:** the farm run for F1 first (allotment, flower, herb), then tree and fruit-tree runs.
+
+### Size (re-estimated)
+| piece | agent-days |
+|---|---|
+| importer share: patch, crop-stage, NPC, obj, icon and jingle assets for every patch type | 1.5 |
+| engine: overlay, soft timer, stat 19 follow-through | 2.5 |
+| F1 content and its NPCs, shops, seed sources | 5 |
+| F2 content (4 patch types, 16 sites) | 4 |
+| interface, level-up, skill guide | 0.5 |
+| bots: farm run, seed and tool supply, tree runs | 3 |
+| measurement, ADR, deploy share | 0.5 |
+| **total** | **17 agent-days = 68 buildHours** (was 60) |
+
+The toll changes with buildHours. It is recomputed once, together with the re-measured rates (`works.py plan`,
+workstream 4), not twice.
+
+### Exit criterion (F1; replaces section 5's)
+- On `tw-farming`, a scripted test in the style of `teleothertest` passes: rake, compost, plant, water, disease,
+  cure, death and clear, protect by payment, harvest with lives, the bin's rot cycle, leprechaun store and noting,
+  for one crop each in an allotment, a flower patch and a herb patch. Growth is driven by the test world's clock cheat.
+- Two accounts at the same patch each see their own crop. A crop is at the right stage after a world restart.
+- A Greenwarden bot completes ten full farm runs on `tw-farming` unattended, reading only what a client is sent.
+- Farming shows in the skill tab and in the total level, in the webclient and the hiscores.
+- Tick time is quoted from a `scripts/ticks.sh 300` capture with ≥25 farm-running bots at one site. (User,
+  2026-11-27: tick rate is not a gate for now; record it, don't block on it.)
+- After the unlock on world-0: every Greenwarden has planted, and 25 are at Farming 15.
+
 
 Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
 Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote

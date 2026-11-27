@@ -65,6 +65,10 @@ editing `infra/k8s/army/works.yaml`.
 | Farming, today's game copied over | ~15 agent-days, *my estimate*; re-estimate when its spec is redone | 60 |
 | Castle Wars (autofill, points) | ~10 agent-days (spec) | 40 |
 
+**Re-scoped 2026-11-27** (each spec's "Season 1 scope" section): Farming is **17 agent-days = 68 h** and the Abyss
+**15 agent-days = 60 h**. The live Works still carry 60 and 50; `works.py plan` applies the new hours once, together
+with the re-measured banked rates, so the tolls change once.
+
 ## Example: build times for illustration only, not yet from the specs
 Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`works.py plan --dry-run --hours ...`):
 - Slayer: 13,000 bones (Oath), 8,600 iron ore, 36,000 logs, 50,000 body runes.
