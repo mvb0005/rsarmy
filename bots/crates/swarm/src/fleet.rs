@@ -1858,11 +1858,12 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
             .map(|(bar, _)| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar)))).collect()
     };
     let mut short = short_of(bars, &anvils.iter().copied().collect::<Vec<_>>());
-    // nothing short for the book or the stock: the xp lead's bars (stock.rs xp mode), from what the Smiths hold over the reserve
-    if short.is_empty() {
-        if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
-            let made = bar_counts(s);
-            short = short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0)), &[lead]);
+    // then the xp lead's bars (stock.rs xp mode), from what the Smiths hold over the reserve. After the book's and the stock's, but a bar
+    // the furnace side can fill comes first below: an open adamant order waiting on 4 of 8 bars held the lead's steel back for 4 min
+    if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
+        let made = bar_counts(s);
+        for x in short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0)), &[lead]) {
+            if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); }
         }
     }
     // (one the furnace side can fill first: a bar it lacks must not hold up the next)
@@ -3465,6 +3466,10 @@ mod bar_desk_tests {
         s.live.get_mut("Zed Cooper").unwrap().inv.clear();
         s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 3_000)].into_iter().collect());
         assert_eq!(anvil_short(&s), None);
+        // an adamant piece short (the book or the stock) with the furnace side holding 4 bars (a run needs BAR_MIN): the lead's steel still comes
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 30_000), (ADAMANT_BAR, 4)].into_iter().collect());
+        s.fleet.stock_seen.insert("Cy Chandl".into(), crate::stock::STOCK.iter().map(|(o, _, t)| (*o, if *o == 1331 { 0 } else { t * 3 })).collect());
+        assert_eq!(anvil_short(&s), Some((STEEL_BAR, 30_000)), "the adamant bar the furnace can't fill yet does not hold the xp bars back");
     }
 }
 
