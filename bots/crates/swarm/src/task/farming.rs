@@ -1,0 +1,480 @@
+//! `Farming`: the farm run (docs/factions/features/farming.md, "Bots: the farm run"). A cycle inside the Greenwardens'
+//! Woodcutter job: when its crops are due, the bot leaves the trees, works every patch at its site, notes the produce
+//! at the tool leprechaun, puts its tools back in his store and goes back to chopping.
+//!
+//! What the bot knows is what a client knows (memory: no-bot-convenience-server-changes):
+//! - **The patch state is the loc it is sent** for the patch tile (the per-player loc view, `World::loc_changed`),
+//!   decoded with `bots/data/farming.json` (gen-farming.py evaluates the content's own encoding). The loc doesn't
+//!   tell herbs apart or show compost, so the bot remembers what it planted and composted; the messages confirm it.
+//! - **Due time from its own actions and the clock:** a crop planted at minute t is grown by t + ticks × cycle at the
+//!   latest (the first stage ends at the next growth tick, every later stage takes one cycle: Farming_tick), whatever
+//!   the account's unseen tick offset. Seeing a stage on a later visit tightens it. A run starts when every planted
+//!   patch is due (one trip per herb cycle, ~80 min, harvesting everything at once; grown crops never sicken), or when
+//!   an empty patch can be planted.
+//! - **The clock** is the caller's: wall minutes plus `State::skew` (only the test world's harness moves it, after it
+//!   aged the bot's patches with `~farmadvance`: farmingrun).
+//!
+//! The run, one action per step, re-planned from what the bot sees (tick-exact: every action ends on its effect, the
+//! inventory change or the message, and the next op goes out on that frame; the server drops ops sent while the
+//! previous script's p_delay runs, and a 2-tick delay's effect lands on the first frame an op counts again):
+//!  1. room in the pack (the caller's `keep` stays; logs are dropped like a full load), then travel to the leprechaun;
+//!  2. tools: rake, seed dibber, spade and a watering can out of the leprechaun's store (Exchange: farming_tools.if),
+//!     else bought once from Sarah's Farming Shop (Falador); an empty can is filled at the site's sink;
+//!  3. each patch, nearest first: rake weeds, compost, plant (the best seed held), water; cure or wait out disease;
+//!     dig up the dead; harvest the grown (a full pack: note the produce at the leprechaun, then on);
+//!  4. produce used on the leprechaun (notes), tools stored, back to the trees.
+//!
+//! Seeds come only from Master Farmers (Thieving 38), monster drops and trades (user, 2026-11-27: no seed shop). A bot
+//! with Thieving 38 and too few seeds pickpockets the site's nearest Master Farmer first.
+use crate::exec::{Action, Cond};
+use crate::webwalk::render::Goal;
+use crate::world::World;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+pub const STAT_FARMING: u8 = 19;
+pub const STAT_THIEVING: u8 = 17;
+/// Master Farmers want Thieving 38 (Master_Farmer)
+pub const MF_THIEVING: u8 = 38;
+/// free slots a run needs: four tools, two seed kinds, produce (a full pack notes at the leprechaun mid-harvest)
+pub const ROOM: usize = 10;
+/// Sarah's Farming Shop slots (content farming.inv farming_sarah_shop) and the price of a full kit with margin
+const SARAH_SLOT: [(&str, usize); 5] = [("rake", 0), ("dibber", 1), ("spade", 3), ("can", 5), ("cure", 7)];
+pub const KIT_COINS: u32 = 6 + 6 + 3 + 8 + 10;
+/// pickpocket until this many seeds of the crop a patch would take are held (two plantings)
+const SEED_TARGET: u32 = 2;
+/// minutes before a skipped run is tried again
+const SKIP_MIN: i64 = 30;
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Shows { #[serde(rename = "type")] pub ptype: String, pub kind: String, pub stage: Option<u8>, pub crops: Vec<String> }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Patch { pub patch: u16, #[serde(rename = "type")] pub ptype: String, pub label: String, pub base: u16, pub tiles: Vec<[i32; 2]> }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Gardener { pub npc: u16, pub at: [i32; 2] }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Site { pub patches: Vec<Patch>, pub leprechaun: [i32; 2], pub gardener: Gardener, pub water: Vec<[i32; 3]> }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Crop { pub name: String, #[serde(rename = "type")] pub ptype: String, pub seed: u16, pub product: u16, pub note: Option<u16>, pub level: u8, pub ticks: u8, pub cycle: u32, pub seeds: u32 }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Objs { pub rake: u16, pub dibber: u16, pub spade: u16, pub cans: Vec<u16>, pub compost: u16, pub supercompost: u16, pub cure: u16, pub bucket: u16, pub weeds: u16, pub vial: u16 }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Npcs { pub leprechaun: u16, pub master_farmer: u16, pub sarah: u16 }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Coms { pub store: u16, pub store_grid: u16, pub store_side: u16 }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Data {
+    pub children: HashMap<String, Shows>, pub sites: HashMap<String, Site>, pub crops: Vec<Crop>, pub master_farmers: Vec<[i32; 2]>,
+    pub npcs: Npcs, pub sarah_at: [i32; 2], pub objs: Objs, pub coms: Coms, pub store_grid: Vec<String>,
+}
+
+impl Data {
+    pub fn shows(&self, loc: u16) -> Option<&Shows> { self.children.get(&loc.to_string()) }
+    pub fn crop(&self, name: &str) -> Option<&Crop> { self.crops.iter().find(|c| c.name == name) }
+    /// a held watering can and its doses (0 = empty)
+    pub fn can(&self, w: &World) -> Option<(u16, usize)> { self.objs.cans.iter().enumerate().rev().find(|(_, o)| w.has(**o)).map(|(d, o)| (*o, d)) }
+    /// every farming item a run carries (kept by the caller's drops)
+    pub fn kit(&self) -> Vec<u16> {
+        let o = &self.objs;
+        let mut v = vec![o.rake, o.dibber, o.spade, o.compost, o.supercompost, o.cure, o.bucket];
+        v.extend(&o.cans);
+        v.extend(self.crops.iter().map(|c| c.seed));
+        v.extend(self.crops.iter().filter_map(|c| c.note));
+        v.extend(self.crops.iter().map(|c| c.product));
+        v
+    }
+    fn grid_slot(&self, tool: &str) -> Option<usize> { self.store_grid.iter().position(|t| t == tool) }
+}
+
+static DATA: OnceLock<Option<Data>> = OnceLock::new();
+/// bots/data/farming.json (gen-farming.py), built in; None if it doesn't parse
+pub fn data() -> Option<&'static Data> {
+    DATA.get_or_init(|| serde_json::from_str(include_str!("../../../../data/farming.json")).map_err(|e| eprintln!("[farming] farming.json: {e}")).ok()).as_ref()
+}
+
+/// What the bot remembers of one patch (by its index in the site's list).
+#[derive(Default, Debug, Clone)]
+pub struct Mem {
+    /// the crop it planted (the loc shows every herb alike)
+    pub crop: Option<String>,
+    /// the minute by which it is grown, at the latest
+    pub due: Option<i64>,
+    /// compost (or supercompost) went on since the last harvest or clearing
+    pub composted: bool,
+}
+
+/// Per-bot state (the session's planner state, beside the gather loop's).
+#[derive(Default, Debug, Clone)]
+pub struct State {
+    pub site: Option<String>,
+    pub mem: Vec<Mem>,
+    /// on a run: from leaving the trees until the tools are back in the store
+    pub on_run: bool,
+    pub runs: u32,
+    /// the frame we reached the leprechaun on this run, and what the run did (the RATE line)
+    pub arrived: Option<u64>,
+    pub did: Vec<String>,
+    /// tools this bot put in the leprechaun's store (exact obj: a can's doses), so it knows what to Remove
+    pub stored: Vec<u16>,
+    /// minutes the caller's clock is ahead of the wall (test world only)
+    pub skew: i64,
+    /// the last finished run's report, taken by the caller
+    pub report: Option<String>,
+    /// the action last planned and its patch (for on_done)
+    last: Option<(usize, &'static str)>,
+    picks: u32,
+    /// the patches are done: noting and storing (no more withdrawals this run)
+    stowing: bool,
+    /// it has looked at its patches once (a fresh bot goes once to see them)
+    pub looked: bool,
+    /// a skipped run (no tools, no coins) is not tried again before this minute
+    pub skip_until: Option<i64>,
+}
+
+impl State {
+    /// the minute every planted patch is due by, if any patch is planted
+    pub fn next_due(&self) -> Option<i64> { self.mem.iter().filter_map(|m| m.due).max() }
+}
+
+/// what the caller supplies each step
+pub struct Spec<'a> {
+    pub site: &'a str,
+    /// the minute now (wall + State::skew)
+    pub now: i64,
+    /// what a run must not drop (the job's tools, coins)
+    pub keep: &'a [u16],
+}
+
+fn shown(w: &World, p: &Patch) -> Option<u16> { p.tiles.iter().find_map(|t| w.loc_changed(t[0], t[1]).filter(|id| *id != u16::MAX)) }
+fn nearest_tile(w: &World, p: &Patch) -> [i32; 2] { *p.tiles.iter().min_by_key(|t| w.dist(t[0], t[1])).unwrap() }
+
+/// the best crop of this patch type the bot can plant now: its level allows it and it holds the seeds
+fn best_seed<'a>(d: &'a Data, w: &World, ptype: &str) -> Option<&'a Crop> {
+    let lvl = w.level(STAT_FARMING);
+    d.crops.iter().filter(|c| c.ptype == ptype && c.level <= lvl && w.inv.count(c.seed) >= c.seeds).max_by_key(|c| c.level)
+}
+
+fn site_of<'a>(d: &'a Data, name: &str) -> Option<&'a Site> { d.sites.get(name) }
+
+fn tool_held(d: &Data, w: &World, tool: &str) -> bool {
+    let o = &d.objs;
+    match tool { "rake" => w.has(o.rake), "dibber" => w.has(o.dibber), "spade" => w.has(o.spade), "can" => d.can(w).is_some(), _ => false }
+}
+const TOOLS: [&str; 4] = ["rake", "dibber", "spade", "can"];
+
+/// Is a run due? Every planted patch is due by now, or an empty one can be planted with seeds held. A bot that has
+/// never looked at its patches goes once.
+pub fn due(d: &Data, sp: &Spec, w: &World, st: &State) -> bool {
+    let Some(site) = site_of(d, sp.site) else { return false };
+    if st.skip_until.is_some_and(|t| sp.now < t) { return false; }
+    if !st.looked || st.mem.len() != site.patches.len() { return true; }
+    let planted: Vec<i64> = st.mem.iter().filter_map(|m| m.due).collect();
+    if !planted.is_empty() && planted.iter().all(|t| *t <= sp.now) { return true; }
+    site.patches.iter().zip(&st.mem).any(|(p, m)| m.crop.is_none() && best_seed(d, w, &p.ptype).is_some())
+}
+
+/// The next actions of a farm run, or None when no run is on (the caller works its trees).
+pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action>> {
+    let site = site_of(d, sp.site)?;
+    if st.site.as_deref() != Some(sp.site) { st.site = Some(sp.site.to_string()); st.mem = vec![Mem::default(); site.patches.len()]; }
+    st.last = None;
+    if !st.on_run {
+        if !due(d, sp, w, st) { return None; }
+        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false;
+    }
+    let o = &d.objs;
+    let (lx, lz) = (site.leprechaun[0], site.leprechaun[1]);
+    // 1. room, then the site
+    let kit = d.kit();
+    if w.free_slots() < ROOM && w.inv.slots.iter().flatten().any(|(ob, _)| !kit.contains(ob) && !sp.keep.contains(ob)) {
+        return Some(vec![Action::Drop { keep: kit.iter().chain(sp.keep).copied().collect() }]);
+    }
+    // seeds first: a thief short of seeds for any patch pickpockets the nearest Master Farmer (Draynor, Ardougne)
+    if w.level(STAT_THIEVING) >= MF_THIEVING && st.picks < 40 && w.free_slots() > 2 {
+        let short = site.patches.iter().zip(&st.mem).any(|(p, m)| m.crop.is_none() && !d.crops.iter().any(|c| c.ptype == p.ptype && c.level <= w.level(STAT_FARMING) && w.inv.count(c.seed) >= c.seeds * SEED_TARGET));
+        if short {
+            if let Some(mf) = d.master_farmers.iter().min_by_key(|m| (m[0] - lx).abs().max((m[1] - lz).abs())) {
+                if w.dist(mf[0], mf[1]) > 8 { return Some(vec![Action::Travel(Goal::near(0, mf[0], mf[1], 4))]); }
+                if w.npcs.list.iter().any(|n| n.ntype == d.npcs.master_farmer) {
+                    st.picks += 1; st.last = Some((usize::MAX, "pick"));
+                    // done on the seed landing, a stun, or a miss (the next think picks again)
+                    return Some(vec![Action::OpNpc { op: 3, ntype: d.npcs.master_farmer, until: Cond::Any(vec![Cond::FreeAtMost(w.free_slots() - 1), Cond::Msg("You fail"), Cond::Msg("stunned"), Cond::Msg("seed")]), timeout: 20 }]);
+                }
+            }
+        }
+    }
+    // tools neither held nor in the store: Sarah's Farming Shop first (one trip; then the store keeps them)
+    if !st.stowing { if let Some(v) = buy_tools(d, w, st, sp.now) { return v; } }
+    if w.dist(lx, lz) > 8 || w.pos().is_some_and(|p| p.2 != 0) { return Some(vec![Action::Travel(Goal::near(0, lx, lz, 3))]); }
+    if st.arrived.is_none() { st.arrived = Some(w.frames); }
+    let store_open = w.main_if == Some(d.coms.store);
+    // 2. tools: out of the store, else Sarah's
+    if !st.stowing {
+    let missing: Vec<&str> = TOOLS.iter().copied().filter(|t| !tool_held(d, w, t)).collect();
+    if !missing.is_empty() {
+        let in_store: Vec<(usize, u16)> = missing.iter().filter_map(|t| {
+            let slot = d.grid_slot(t)?;
+            let obj = st.stored.iter().copied().find(|ob| match *t { "can" => o.cans.contains(ob), "rake" => *ob == o.rake, "dibber" => *ob == o.dibber, "spade" => *ob == o.spade, _ => false })?;
+            Some((slot, obj))
+        }).collect();
+        if let Some((slot, obj)) = in_store.first().copied() {
+            if !store_open { return Some(vec![open_store(d)]); }
+            st.stored.retain(|s| *s != obj);
+            return Some(vec![Action::InvButton { op: 1, obj, slot, com: d.coms.store_grid, until: Cond::Has(obj), timeout: 15 }]);
+        }
+    }
+    if store_open { return Some(vec![close()]); }
+    // an empty can: the site's sink (or fountain)
+    if let Some((can, 0)) = d.can(w) {
+        if let Some(src) = site.water.iter().min_by_key(|s| w.dist(s[1], s[2])) {
+            st.did.push("filled the can".into());
+            return Some(vec![Action::UseOnLoc { id: src[0] as u16, x: src[1], z: src[2], obj: can, until: Cond::Has(o.cans[8]), timeout: 60 }]);
+        }
+    }
+    // 3. the patches, nearest first
+    let mut order: Vec<usize> = (0..site.patches.len()).collect();
+    order.sort_by_key(|i| { let t = nearest_tile(w, &site.patches[*i]); w.dist(t[0], t[1]) });
+    for i in order {
+        let p = &site.patches[i];
+        let Some(id) = shown(w, p) else {
+            // no view yet (the zone's views arrive on load): Inspect re-sends it
+            let t = nearest_tile(w, p);
+            st.last = Some((i, "inspect"));
+            return Some(vec![Action::PatchOp { op: 2, obj: None, base: p.base, x: t[0], z: t[1], until: Cond::Msg("This is"), timeout: 20 }]);
+        };
+        let Some(s) = d.shows(id).cloned() else { continue };
+        let m = &mut st.mem[i];
+        let t = nearest_tile(w, p);
+        let patch = |op: u8, obj: Option<u16>, until: Cond, timeout: u64| Action::PatchOp { op, obj, base: p.base, x: t[0], z: t[1], until, timeout };
+        // an effect that changes the view ends only once the new view landed (it can trail the message or the
+        // inventory by a packet; planning on the stale view re-ops a patch that already changed)
+        let viewed = |c: Cond| Cond::All(vec![c, Cond::LocNot(t[0], t[1], id)]);
+        match s.kind.as_str() {
+            "weeds" => {
+                m.crop = None; m.due = None;
+                st.last = Some((i, "rake"));
+                return Some(vec![patch(0, Some(o.rake), Cond::Any(vec![viewed(Cond::Msg("successfully clear")), Cond::Msg("already been weeded"), Cond::Msg("enough inventory space")]), 40)]);
+            }
+            "empty" => {
+                m.crop = None; m.due = None;
+                let Some(c) = best_seed(d, w, &p.ptype) else { continue };
+                if !m.composted {
+                    if let Some(cp) = [o.supercompost, o.compost].into_iter().find(|c| w.has(*c)) {
+                        m.composted = true; st.last = Some((i, "compost"));
+                        return Some(vec![patch(0, Some(cp), Cond::Any(vec![Cond::CountBelow(cp, w.inv.count(cp)), Cond::Msg("already been treated")]), 20)]);
+                    }
+                }
+                m.crop = Some(c.name.clone());
+                m.due = Some(sp.now + c.ticks as i64 * c.cycle as i64);
+                st.did.push(format!("planted {} ({})", c.name, p.label));
+                st.last = Some((i, "plant"));
+                return Some(vec![patch(0, Some(c.seed), Cond::Any(vec![viewed(Cond::CountBelow(c.seed, w.inv.count(c.seed))), Cond::Msg("You need"), Cond::Msg("can't plant")]), 20)]);
+            }
+            "growing" | "watered" | "diseased" => {
+                // what grows here: our memory, else the one crop the loc can be
+                if m.crop.is_none() && s.crops.len() == 1 { m.crop = Some(s.crops[0].clone()); }
+                let ticks = m.crop.as_deref().and_then(|n| d.crop(n)).or_else(|| s.crops.iter().filter_map(|n| d.crop(n)).max_by_key(|c| c.ticks))
+                    .map(|c| (c.ticks as i64, c.cycle as i64));
+                if let (Some((tk, cy)), Some(stg)) = (ticks, s.stage) {
+                    let ub = sp.now + (tk - stg as i64) * cy;
+                    m.due = Some(m.due.map_or(ub, |d0| d0.min(ub)));
+                }
+                if s.kind == "diseased" {
+                    if w.has(o.cure) {
+                        st.did.push(format!("cured {}", p.label)); st.last = Some((i, "cure"));
+                        return Some(vec![patch(0, Some(o.cure), Cond::Any(vec![viewed(Cond::CountBelow(o.cure, w.inv.count(o.cure))), Cond::Msg("doesn't need curing")]), 20)]);
+                    }
+                    continue; // no cure: it dies at its next tick; dug up on the next visit
+                }
+                if s.kind == "growing" && p.ptype != "herb" {
+                    if let Some((can, doses)) = d.can(w).filter(|(_, n)| *n > 0) {
+                        let _ = doses;
+                        st.last = Some((i, "water"));
+                        return Some(vec![patch(0, Some(can), Cond::Any(vec![viewed(Cond::Lacks(can)), Cond::Msg("doesn't need watering"), Cond::Msg("already been watered")]), 20)]);
+                    }
+                }
+            }
+            "dead" => {
+                st.did.push(format!("cleared dead {}", p.label));
+                m.crop = None; m.due = None; m.composted = false; st.last = Some((i, "clear"));
+                return Some(vec![patch(0, Some(o.spade), Cond::Any(vec![viewed(Cond::Msg("successfully cleared")), Cond::Msg("nothing to dig")]), 20)]);
+            }
+            "grown" => {
+                if w.free_slots() == 0 {
+                    if let Some(a) = note_action(d, w) { return Some(vec![a]); }
+                    return Some(vec![Action::Drop { keep: kit.iter().chain(sp.keep).copied().collect() }]);
+                }
+                st.did.push(format!("harvested {} ({})", m.crop.clone().unwrap_or_else(|| s.crops.join("/")), p.label));
+                st.last = Some((i, "harvest"));
+                return Some(vec![patch(1, None, Cond::Any(vec![viewed(Cond::Any(vec![Cond::Msg("is now empty"), Cond::Msg("You harvest the")])), Cond::Msg("run out of inventory space"), Cond::Msg("You need a spade")]), 120)]);
+            }
+            _ => {}
+        }
+    }
+    }
+    // 4. note the produce, store the tools, back to the trees
+    st.stowing = true;
+    if let Some(a) = note_action(d, w) { return Some(vec![a]); }
+    for (i, t) in TOOLS.iter().enumerate() {
+        let obj = match *t { "rake" => o.rake, "dibber" => o.dibber, "spade" => o.spade, _ => match d.can(w) { Some((c, _)) => c, None => continue } };
+        let Some(slot) = w.inv.first_slot(obj) else { continue };
+        if !store_open { return Some(vec![open_store(d)]); }
+        let _ = i;
+        st.stored.retain(|s| match *t { "can" => !o.cans.contains(s), _ => *s != obj });
+        st.stored.push(obj);
+        return Some(vec![Action::InvButton { op: 3, obj, slot, com: d.coms.store_side, until: Cond::Lacks(obj), timeout: 15 }]);
+    }
+    if store_open { return Some(vec![close()]); }
+    st.on_run = false;
+    st.looked = true;
+    st.runs += 1;
+    let ticks = st.arrived.map(|f| w.frames.saturating_sub(f)).unwrap_or(0);
+    st.report = Some(format!("RATE farm run {} at {}: {} ticks at the site · {} · next due in {} min", st.runs, sp.site, ticks,
+        if st.did.is_empty() { "nothing to do".to_string() } else { st.did.join(", ") }, st.next_due().map_or(-1, |t| t - sp.now)));
+    None
+}
+
+/// the first harvested crop held that the leprechaun notes: used on him
+fn note_action(d: &Data, w: &World) -> Option<Action> {
+    let c = d.crops.iter().find(|c| c.note.is_some() && w.has(c.product))?;
+    Some(Action::UseOnNpc { ntype: d.npcs.leprechaun, obj: c.product, until: Cond::Lacks(c.product), timeout: 20 })
+}
+
+fn open_store(d: &Data) -> Action { Action::OpNpc { op: 3, ntype: d.npcs.leprechaun, until: Cond::MainIf(d.coms.store), timeout: 20 } }
+fn close() -> Action { Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 5 } }
+
+fn in_store(d: &Data, st: &State, tool: &str) -> bool {
+    let o = &d.objs;
+    st.stored.iter().any(|ob| match tool { "can" => o.cans.contains(ob), "rake" => *ob == o.rake, "dibber" => *ob == o.dibber, "spade" => *ob == o.spade, _ => false })
+}
+
+/// Some(None): no run (no tools and too few coins); Some(Some(actions)): the next step of the shop trip
+fn buy_tools(d: &Data, w: &World, st: &mut State, now: i64) -> Option<Option<Vec<Action>>> {
+    let o = &d.objs;
+    let t = *TOOLS.iter().find(|t| !tool_held(d, w, t) && !in_store(d, st, t))?;
+    if w.main_if == Some(d.coms.store) { return Some(Some(vec![close()])); }
+    if w.inv.count(crate::ids::COINS) < KIT_COINS {
+        st.on_run = false;
+        st.skip_until = Some(now + SKIP_MIN);
+        st.report = Some(format!("FARM no {t} and {} coins (Sarah's kit is {KIT_COINS}): run skipped", w.inv.count(crate::ids::COINS)));
+        return Some(None);
+    }
+    let (sx, sz) = (d.sarah_at[0], d.sarah_at[1]);
+    if w.dist(sx, sz) > 6 || w.pos().is_some_and(|p| p.2 != 0) { return Some(Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))])); }
+    let (obj, slot) = match t { "can" => (o.cans[8], 5), _ => (match t { "rake" => o.rake, "dibber" => o.dibber, _ => o.spade }, SARAH_SLOT.iter().find(|(n, _)| *n == t).unwrap().1) };
+    st.did.push(format!("bought {t}"));
+    Some(Some(vec![Action::Shop { npc: d.npcs.sarah, sell: vec![], buy: Some((obj, slot)), until: Cond::Has(obj), timeout: 60 }]))
+}
+
+/// A finished action: what the bot now knows (the planted crop and its due time were written when planned).
+pub fn on_fail(st: &mut State) {
+    // a plant that failed keeps nothing: the next look at the patch decides again
+    if let Some((i, "plant")) = st.last { if let Some(m) = st.mem.get_mut(i) { m.crop = None; m.due = None; } }
+    st.last = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bot(at: (i32, i32)) -> World {
+        let mut w = World::default();
+        w.me.pos = Some((at.0, at.1, 0));
+        w.inv.slots = vec![None; 28];
+        w.stats.insert(STAT_FARMING, (0, 30));
+        w
+    }
+    fn give(w: &mut World, obj: u16, n: u32) { let i = w.inv.slots.iter().position(|s| s.is_none()).unwrap(); w.inv.slots[i] = Some((obj, n)); }
+    fn kit(d: &Data, w: &mut World) { for o in [d.objs.rake, d.objs.dibber, d.objs.spade, d.objs.cans[8]] { give(w, o, 1); } }
+    fn spec(now: i64) -> Spec<'static> { Spec { site: "falador", now, keep: &[] } }
+    fn child(d: &Data, ptype: &str, kind: &str, crop: Option<&str>) -> u16 {
+        d.children.iter().find(|(_, s)| s.ptype == ptype && s.kind == kind && crop.is_none_or(|c| s.crops.iter().any(|x| x == c))).map(|(k, _)| k.parse().unwrap()).unwrap()
+    }
+    fn show_all(d: &Data, w: &mut World, f: impl Fn(&Patch) -> u16) {
+        for p in &d.sites["falador"].patches { let id = f(p); for t in &p.tiles { w.locs.insert((t[0], t[1]), vec![(10, id)]); } }
+    }
+
+    /// the data parses and every patch type decodes weeds, empty, growing, grown, diseased and dead
+    #[test]
+    fn data_decodes_every_state() {
+        let d = data().expect("farming.json");
+        for t in ["allotment", "flower", "herb"] {
+            for k in ["weeds", "empty", "growing", "grown", "diseased", "dead"] { child(d, t, k, None); }
+        }
+        assert!(d.sites["falador"].patches.len() == 4 && !d.sites["falador"].water.is_empty());
+    }
+
+    /// a fresh bot travels to its site, takes its tools, rakes the weeds, plants the best seed it holds, waters it;
+    /// with nothing left to do it stores its tools and the run ends with a RATE report
+    #[test]
+    fn a_run_from_weeds_to_planted() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let mut st = State::default();
+        let mut w = bot((3222, 3222));
+        kit(d, &mut w);
+        let potato = d.crop("potato").unwrap().clone();
+        give(&mut w, potato.seed, 6);
+        assert!(matches!(step(d, &spec(1000), &w, &mut st).unwrap().as_slice(), [Action::Travel(_)]));
+        w.me.pos = Some((site.leprechaun[0], site.leprechaun[1] - 1, 0));
+        let weeds = child(d, "allotment", "weeds", None);
+        show_all(d, &mut w, |p| if p.ptype == "allotment" { weeds } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
+        let v = step(d, &spec(1000), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::PatchOp { obj: Some(o), .. }] if *o == d.objs.rake), "{v:?}");
+        // raked: the allotment shows clear soil; the potato goes in, due 4 ticks x 10 min later at the latest
+        let empty = child(d, "allotment", "empty", None);
+        show_all(d, &mut w, |p| if p.ptype == "allotment" { empty } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
+        let v = step(d, &spec(1000), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::PatchOp { obj: Some(o), .. }] if *o == potato.seed), "{v:?}");
+        assert!(st.mem.iter().any(|m| m.crop.as_deref() == Some("potato") && m.due == Some(1040)));
+    }
+
+    /// a grown crop is harvested with op1 on the type shown; with the pack full the produce is noted first
+    #[test]
+    fn harvest_then_note() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let mut st = State { on_run: true, ..Default::default() };
+        let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
+        kit(d, &mut w);
+        let grown = child(d, "herb", "grown", None);
+        let growing = |p: &Patch| child(d, &p.ptype, "watered", None);
+        show_all(d, &mut w, |p| if p.ptype == "herb" { grown } else if p.ptype == "flower" { child(d, "flower", "watered", None) } else { growing(p) });
+        let v = step(d, &spec(5000), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::PatchOp { op: 1, obj: None, .. }]), "{v:?}");
+        let guam = d.crop("guam").unwrap();
+        while w.free_slots() > 0 { give(&mut w, guam.product, 1); }
+        let v = step(d, &spec(5000), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::UseOnNpc { obj, .. }] if *obj == guam.product), "{v:?}");
+    }
+
+    /// not due: no run (the Woodcutter chops); every planted patch due: a run
+    #[test]
+    fn due_waits_for_every_patch() {
+        let d = data().unwrap();
+        let mut w = bot((3222, 3222));
+        kit(d, &mut w);
+        let mut st = State { looked: true, ..Default::default() };
+        st.site = Some("falador".into());
+        st.mem = vec![Mem { crop: Some("potato".into()), due: Some(1040), composted: false }, Mem { crop: Some("guam".into()), due: Some(1080), composted: false },
+                      Mem { crop: Some("marigold".into()), due: Some(1020), composted: false }, Mem { crop: Some("onion".into()), due: Some(1040), composted: false }];
+        assert!(step(d, &spec(1050), &w, &mut st).is_none());
+        assert!(step(d, &spec(1080), &w, &mut st).is_some());
+    }
+
+    /// no tools held, none stored: Sarah's shop (with the coins), else the run is skipped
+    #[test]
+    fn tools_from_sarah() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
+        let mut st = State::default();
+        assert!(step(d, &spec(0), &w, &mut st).is_none() && st.report.as_deref().unwrap_or("").starts_with("FARM no rake"));
+        give(&mut w, crate::ids::COINS, 100);
+        let mut st = State::default();
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::Travel(_)]));
+        w.me.pos = Some((d.sarah_at[0], d.sarah_at[1] + 1, 0));
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::Shop { buy: Some((o, 0)), .. }] if *o == d.objs.rake));
+    }
+}

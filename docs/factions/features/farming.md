@@ -124,25 +124,35 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
 ## Build state (2026-11-27, the Farming owner)
 
 **F0 (engine) built and proven:** the per-player loc views above. **F1 (content) built and proven on `tw-farming`**
-with `bots/crates/swarm/src/bin/farmingtest.rs`. **F2 and the bots: not built.** Content layout:
+with `bots/crates/swarm/src/bin/farmingtest.rs`. **Bots: built (below). F2: patch placements imported only (see the second-shift report).** Content layout:
 `server/content/scripts/skill_farming/` (patch logic `farming_patch.rs2`, bins, NPCs, leprechaun, sacks; data in
 `configs/_gen/` from `bots/tools/gen-farming.py`, which reads the importer's output). The patch state is the rev 377
 varbit encoding itself (the importer's children table), so a stage is exactly the child the 2006 client showed.
 
-### Bots: the farm run (design, not built)
-- A cycle inside the Woodcutter job (`fleet.rs` Job::Woodcutter), as `task::farm` beside `task::gather`; per bot in
-  the roster: its site (Catherby, next to the Seers' trees), crop, planting minute.
-- **Due time** is an upper bound the bot computes from what it did: planting minute + growth ticks x cycle + 31
-  minutes (the unknown per-account offset), refined once it has seen one stage change. On arrival it reads the real
-  state from the loc it is sent and acts on that (rake / compost / plant / water / cure / clear / harvest), never
-  from server data a client wouldn't get.
-- **Ids:** gen-farming.py should emit `bots/data/farming.json` (child loc id -> patch type, crop, stage, state)
-  after the orchestrator's merge fixes the ids (the importer's `rebase-ids` moves them).
-- **Supply:** tools from Sarah or a gardener (`Action::Shop`), stored with the leprechaun; seeds by pickpocketing the
-  Master Farmers (Thieving 38) and by trade with the Iron Oath (desk pattern); produce noted at the leprechaun and
-  banked (bank-non-essentials).
-- **Testing it on tw-farming** needs a short revisit interval in test mode: real growth makes ten runs with herbs
-  take over 13 hours, and the bot may not age its own patches.
+### Bots: the farm run (built 2026-11-27, second shift)
+- **Where:** `bots/crates/swarm/src/task/farming.rs` (pure `step` over World, the bot's own `State`, and
+  `bots/data/farming.json`), called by `fleet::plan` for every Woodcutter once the world sends stat 19 (`farm_cycle`,
+  before the knife trip and the trees). Its state lives in the session's `Rot` beside the gather loop's. A hot reload
+  forgets it; the bot then looks at its patches once and rebuilds the due times from the stages it sees.
+- **Site:** Falador south for every Greenwarden (the house chops around Falador, Draynor and Varrock; Sarah's shop and
+  the Draynor Master Farmer are there). Catherby and Ardougne are in the data; the site is a `Spec` field.
+- **Reading the patch:** the loc the bot is sent on a patch tile (`World::loc_changed`), decoded by the child table that
+  `gen-farming.py` derives from the content's own encoding (weeds n / empty / growing / watered / diseased / dead /
+  grown, stage, the crops it can be). Herbs all look alike and compost is invisible, so the bot remembers what it
+  planted and composted. Inspect (op2) only when no view has arrived.
+- **Due time:** planting minute + ticks x cycle (an upper bound whatever the unseen offset: the first stage ends at the
+  next tick); a stage seen later tightens it. A run starts when every planted patch is due (one run per herb cycle,
+  about 80 minutes) or an empty patch can be planted.
+- **The run:** room in the pack; seeds (Thieving 38: pickpocket the nearest Master Farmer); tools out of the
+  leprechaun's store (Exchange interface, Remove 1), or Sarah's shop once; fill an empty can at the site's sink; each
+  patch nearest first: rake, compost, plant the best seed held, water, cure (or let it die), dig up the dead, harvest
+  (a full pack notes at the leprechaun first); then produce used on the leprechaun (notes), tools stored from the side
+  panel (Store All), back to the trees. One `RATE farm run N` event line per run.
+- **Tick-exact:** `Action::PatchOp` sends the type the player is shown at every send, at once on the first frame, and
+  each action ends on its effect *and* the new view (`Cond::LocNot`), so the next op goes on that frame (LINK
+  patch_op handoff 0 frames). The fallback resend waits 5 s with nothing changed.
+- **Test:** `farmingrun` (real gather + farming + Exec + web walking on `tw-farming`; the harness ages the patches
+  with `~farmadvance` while the bot chops and moves the bot's clock by the same amount).
 
 Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
 Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote

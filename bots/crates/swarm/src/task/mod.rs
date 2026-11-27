@@ -5,5 +5,6 @@
 //!
 //! Callers (roles) choose the spec and hand outcomes back. They never parse exec text or keep their own copy of
 //! the loop. Every task measures itself (`yields`).
+pub mod farming;
 pub mod gather;
 pub mod yields;

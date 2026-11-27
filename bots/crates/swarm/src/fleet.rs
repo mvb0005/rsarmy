@@ -975,7 +975,7 @@ fn has_notes(w: &World) -> bool { qm_trades().iter().any(|c| w.has(*c)) }
 
 /// Per-session planner state: failures in a row, and the gather loop's own state (task::gather)
 #[derive(Default)]
-pub struct Rot { pub fails: u32, pub gather: gather::State }
+pub struct Rot { pub fails: u32, pub gather: gather::State, pub farm: crate::task::farming::State }
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     let sworn = crate::oath::sworn(&sh.lock().unwrap(), &m.name);
@@ -1195,6 +1195,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 return earn_fare(w, rt).unwrap_or_default();
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
+            // the Greenwardens' farm run (task::farming), once the world has Farming (stat 19 is sent): when its crops are
+            // due the Woodcutter leaves the trees, works its Falador patches and comes back
+            if m.job == Job::Woodcutter && w.stats.contains_key(&crate::task::farming::STAT_FARMING) {
+                if let Some(v) = farm_cycle(m, w, rot, sh) { return v; }
+            }
             if m.job == Job::Woodcutter {
                 if let Some(v) = headless_step(w, rt) { return v; }
                 if let Some(v) = knife_trip(m, w, &site, sh) { return v; }
@@ -1282,7 +1287,10 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     Source::Locs { locs: keys(&site.locs), per: site.cap.div_ceil(site.locs.len().max(1)).max(1), home }
                 }
             };
-            let g = Gather { task: match m.job { Job::Woodcutter => "wc", Job::Fisher => "fish", _ => "mine" }, source, full: Full::Drop { keep: KEEP.to_vec(), process } };
+            // a farming Woodcutter keeps its seeds, tools and notes through a full load (task::farming)
+            let mut keep = KEEP.to_vec();
+            if m.job == Job::Woodcutter { if let Some(d) = crate::task::farming::data() { keep.extend(d.kit()); } }
+            let g = Gather { task: match m.job { Job::Woodcutter => "wc", Job::Fisher => "fish", _ => "mine" }, source, full: Full::Drop { keep, process } };
             if w.free_slots() == 0 { return run_gather(&g, &m.name, w, rot, sh); }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
@@ -1461,6 +1469,18 @@ fn under_level(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> b
 fn keys(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> { locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect() }
 
 /// One step of the gather loop (task::gather) for `who`, with the fleet's claims table
+/// The farm run inside the Woodcutter job (docs/factions/features/farming.md, "Bots: the farm run"): every bot farms the
+/// Falador patches (the house chops around Falador, Draynor and Varrock; Sarah's shop and the Draynor Master Farmer are
+/// there). A finished run's RATE line, or a skipped one, goes to the event log.
+fn farm_cycle(m: &Member, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    let d = crate::task::farming::data()?;
+    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() / 60) as i64 + rot.farm.skew;
+    let sp = crate::task::farming::Spec { site: "falador", now, keep: &KEEP };
+    let v = crate::task::farming::step(d, &sp, w, &mut rot.farm);
+    if let Some(r) = rot.farm.report.take() { sh.lock().unwrap().event(format!("{}: {r}", m.name)); }
+    v
+}
+
 fn run_gather(g: &Gather, who: &str, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     let mut s = sh.lock().unwrap();
     gather::step(g, who, w, &mut rot.gather, &mut s.fleet.claims)
@@ -3226,7 +3246,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 if let Some(b) = want_tool(&m, w) { mark_tool_out(NURMOF.0, b.obj); sh.lock().unwrap().event(format!("{name}: Nurmof has no {} in stock; working on for {} min", b.obj, TOOL_OUT_FOR.as_secs() / 60)); }
             }
             // a Digger's home rock timing out again and again is unusable for now (task::gather)
-            if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }
+            if ss.rot.farm.on_run { crate::task::farming::on_fail(&mut ss.rot.farm); }
+            else if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             // our own site has no safe path for this bot: skip it for this bot and deal another site; that is no failure toward a relog
             let mut redealt = false;

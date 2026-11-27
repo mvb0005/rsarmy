@@ -6,6 +6,7 @@
 //! water, disease, cure, death and clear, protect by payment, harvest with lives; the bin's rot cycle; leprechaun
 //! store and noting; and a second account at the same patch seeing its own (weedy) patch. Growth is driven by the
 //! test world's clock cheat (~farmadvance). Ids come from the content checkout's pack files.
+//! `--phase drops`: kill the Ardougne farmers (seed drop 2/19, allotment seed table) until a seed lands.
 //! `--phase restart-check` (after `kubectl rollout`-free container restart) checks a planted crop kept its stage.
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
@@ -140,6 +141,9 @@ async fn main() -> Result<()> {
         anyhow::ensure!(ok, "FAIL restart: want potato stage later loc {expect} or later, got {s:?}");
         pass(&format!("restart: the crop kept its stage (shown {s:?}, was later loc {expect})"));
         return Ok(());
+    }
+    if phase == "drops" {
+        return drops(&mut a, &ids).await;
     }
     if phase == "sites" {
         return sites(&ep, &ids, &content, a, &a_name).await;
@@ -527,4 +531,29 @@ async fn sites(ep: &Endpoint, ids: &Ids, content: &str, mut a: Bot, name: &str) 
     tokio::time::sleep(Duration::from_secs(2)).await;
     println!("SITES PASS");
     Ok(())
+}
+
+/// `--phase drops`: the allotment seed table on a members farmer kill (farmer.rs2: 2/19). Kills the Ardougne farmers
+/// at 99 combat until a seed from the table lands on the floor, at most 60 kills.
+async fn drops(a: &mut Bot, ids: &Ids) -> Result<()> {
+    for c in ["setstat attack 99", "setstat strength 99", "setstat defence 99", "setstat hitpoints 99", "tele 0,41,52,22,33"] { a.cheat(c).await?; }
+    a.pump(2500).await?;
+    let farmer = ids.n("farmer1");
+    let seeds: Vec<u16> = [5318, 5319, 5324, 5322, 5320, 5323, 5321].iter().map(|i| ids.o(&format!("obj377_{i}"))).collect();
+    let mut kills = 0;
+    while kills < 60 {
+        let Some(n) = a.w.npcs.list.iter().filter(|n| n.ntype == farmer).min_by_key(|n| a.w.dist(n.x, n.z)).map(|n| n.nid) else { a.pump(2000).await?; continue };
+        a.ss.out.op_npc(2, n); a.send().await?;
+        let t = Instant::now();
+        while a.w.npcs.list.iter().any(|x| x.nid == n && x.ntype == farmer) && t.elapsed() < Duration::from_secs(25) { a.ss.out.keepalive(); a.send().await?; a.pump(600).await?; }
+        kills += 1;
+        a.pump(1800).await?;
+        if let Some((x, z, o, c)) = a.w.nearest_obj(&seeds) {
+            println!("drops: kill {kills}: {c} x obj {o} (an allotment-table seed) at {x},{z}");
+            pass(&format!("drops: a farmer kill dropped seeds from the allotment seed table after {kills} kills"));
+            println!("DROPS PASS");
+            return Ok(());
+        }
+    }
+    bail!("FAIL drops: no seed in 60 farmer kills (2/19 each: p = {:.4})", (17.0f64 / 19.0).powi(60))
 }

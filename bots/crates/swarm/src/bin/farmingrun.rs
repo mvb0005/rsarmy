@@ -1,0 +1,181 @@
+//! Farm-run test (docs/factions/features/farming.md, F1 exit: "a Greenwarden bot completes ten full farm runs
+//! unattended, reading only what a client is sent"). TEST WORLD ONLY (tw-farming): setup uses staff cheats.
+//!   scripts/testworld.sh forward farming &   (web 18928, game 53634)
+//!   cargo run --release --bin farmingrun -- [--bots 1] [--runs 10] [--port 53634 --web-port 18928]
+//! Each bot is a Woodcutter at the Falador trees running the real `task::gather` loop between runs and the real
+//! `task::farming` cycle (the same calls `fleet::plan` makes for a Woodcutter), through the real `Exec` and web walking.
+//! Setup cheats (once, at login): an axe, coins for Sarah's tools, seeds, compost and plant cures (cheats on for stats,
+//! coins and seeds, per the brief). The bot itself sends no cheat. The harness owns the clock: while a bot chops with
+//! nothing due, it ages that bot's patches with `~farmadvance` to its next due minute and moves the bot's clock
+//! (`farming::State::skew`) by the same amount, so the bot's own due-time arithmetic is what decides each run.
+use anyhow::{Context, Result};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use swarm::claims::Claims;
+use swarm::exec::{Action, Cond, Exec, Status};
+use swarm::net::{self, Endpoint, Session};
+use swarm::task::farming::{self, Spec, State};
+use swarm::task::gather::{self, Full, Gather, Source};
+use swarm::world::{Region, World};
+use tokio::io::AsyncReadExt;
+
+/// the Falador trees the test Woodcutters chop (fleet-sites.json trees_normal within 30 tiles of the leprechaun)
+fn trees(root: &str, at: [i32; 2]) -> Result<Vec<(u16, i32, i32)>> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/data/fleet-sites.json"))?)?;
+    let s = v["sites"].as_array().context("sites")?.iter().find(|s| s["name"] == "trees_normal").context("trees_normal")?;
+    Ok(s["locs"].as_array().unwrap().iter().map(|l| (l[0].as_u64().unwrap() as u16, l[1].as_i64().unwrap() as i32, l[2].as_i64().unwrap() as i32))
+        .filter(|l| (l.1 - at[0]).abs().max((l.2 - at[1]).abs()) <= 30).collect())
+}
+
+fn wall_min() -> i64 { (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60) as i64 }
+
+#[derive(Default, Debug, Clone)]
+struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, cleared: u32, ticks: Vec<u64>, fails: u32 }
+
+async fn bot(name: String, ep: Endpoint, runs: u32, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
+    let d = farming::data().context("bots/data/farming.json")?;
+    let (stream, enc, dec) = net::connect(&ep, &name, "rsarmy-rc").await?;
+    let mut ss = Session::new(stream, enc, dec);
+    let mut w = World::default();
+    let mut rbuf = vec![0u8; 65536];
+    let mut ex = Exec::new(Default::default(), Default::default());
+    let mut tut = Exec::new(Default::default(), Default::default());
+    let mut fst = State::default();
+    let mut gst = gather::State::default();
+    let mut t = Tally::default();
+    let setup: Vec<String> = vec!["setstat farming 30".into(), "give bronze_axe 1".into(), "give coins 300".into(), "give obj377_5318 90".into(), "give obj377_5096 15".into(),
+        "give obj377_5291 15".into(), "give obj377_6032 30".into(), "give obj377_6036 10".into(), "tele 0,47,51,45,45".into()];
+    let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
+    let mut keepalive = tokio::time::interval(Duration::from_secs(2));
+    let mut chop_since: Option<Instant> = None;
+    let t0 = Instant::now();
+    let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
+    let g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
+    loop {
+        tokio::select! {
+            _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
+            r = ss.stream.read(&mut rbuf) => {
+                let n = r?; anyhow::ensure!(n > 0, "{name}: server closed the connection");
+                ss.frames.push(&rbuf[..n]);
+                while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); }
+            }
+        }
+        anyhow::ensure!(t0.elapsed() < Duration::from_secs(3 * 3600), "{name}: timed out after 3 h ({} runs)", t.runs);
+        if w.pos().is_none() { continue; }
+        let before = ss.out.buf.len();
+        if w.region() == Region::TutorialIsland {
+            if !tut.busy() {
+                tut.set(vec![Action::AcceptDesign, Action::OpNpc { op: 1, ntype: swarm::ids::NPC_GUIDE, until: Cond::NotRegion(Region::TutorialIsland), timeout: 30 },
+                             Action::Dialog { choices: vec![], until: Cond::NotRegion(Region::TutorialIsland), timeout: 60 }]);
+            }
+            let _ = tut.tick(&w, &mut ss.out);
+            if ss.out.buf.len() > before { ss.flush().await?; }
+            continue;
+        }
+        if ci < setup.len() {
+            if Instant::now() >= next { ss.out.cheat(&setup[ci]); ci += 1; next = Instant::now() + Duration::from_millis(700); ss.flush().await?; }
+            continue;
+        }
+        if Instant::now() < next + Duration::from_secs(2) { continue; }
+        // a stray box (a level-up) while idle
+        if !ex.busy() && w.chat.is_some() { ss.out.resume(); w.chat = None; ss.flush().await?; continue; }
+        let now = wall_min() + fst.skew;
+        let sp = Spec { site: "falador", now, keep: &keep };
+        // one think per frame batch: the executor, then (idle) the planner on the same frame
+        for _ in 0..2 {
+            match ex.tick(&w, &mut ss.out) {
+                Status::Failed(f) => {
+                    t.fails += 1;
+                    println!("{name}: FAIL {f} (farming {})", fst.on_run);
+                    if fst.on_run { farming::on_fail(&mut fst); } else { let _ = gather::on_fail(&name, &f, &mut gst); }
+                }
+                Status::Done => { if !fst.on_run { gather::on_done(&w, &mut gst); } }
+                _ => {}
+            }
+            if ex.busy() { break; }
+            let was = fst.on_run;
+            match farming::step(d, &sp, &w, &mut fst) {
+                Some(v) => { chop_since = None; ex.set(v); }
+                None => {
+                    if let Some(r) = fst.report.take() {
+                        println!("{name}: {r}");
+                        if was && r.starts_with("RATE") {
+                            t.runs += 1;
+                            for (k, ty) in ["allotment", "flower", "herb"].iter().enumerate() {
+                                t.harvests[k] += fst_count(&r, "harvested", ty, d);
+                                t.plants[k] += fst_count(&r, "planted", ty, d);
+                            }
+                            t.cures += r.matches("cured").count() as u32;
+                            t.cleared += r.matches("cleared dead").count() as u32;
+                            if let Some(n) = r.split(": ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse().ok()) { t.ticks.push(n); }
+                            tally.lock().unwrap().retain(|(n, _)| n != &name);
+                            tally.lock().unwrap().push((name.clone(), t.clone()));
+                            if t.runs >= runs { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
+                        }
+                    }
+                    // back at the trees: the Woodcutter's own loop
+                    let v = gather::step(&g, &name, &w, &mut gst, &mut claims.lock().unwrap());
+                    ex.set(v);
+                    // the harness's clock: after 15 s of chopping with nothing due, age the patches to the next due minute
+                    let since = *chop_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_secs(15) {
+                        if let Some(due) = fst.next_due().filter(|t| *t > now) {
+                            let n = due - now;
+                            ss.out.cheat(&format!("~farmadvance {n}"));
+                            fst.skew += n;
+                            chop_since = None;
+                        }
+                    }
+                }
+            }
+            if ex.busy() { let _ = ex.tick(&w, &mut ss.out); }
+            break;
+        }
+        if ss.out.buf.len() > before { ss.flush().await?; }
+    }
+}
+
+/// how many of a report's `what` entries were for a patch of this type ("harvested potato (north-west)")
+fn fst_count(r: &str, what: &str, ty: &str, d: &farming::Data) -> u32 {
+    let labels: Vec<&str> = d.sites["falador"].patches.iter().filter(|p| p.ptype == ty).map(|p| p.label.as_str()).collect();
+    r.split(", ").filter(|e| e.contains(what) && labels.iter().any(|l| e.ends_with(&format!("({l})")))).count() as u32
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53634u16, 18928u16, format!("{root}/keys/login-rsa.json"));
+    let (mut n, mut runs, mut prefix) = (1usize, 10u32, format!("frun{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 10000));
+    let mut it = std::env::args().skip(1);
+    while let Some(k) = it.next() {
+        let mut v = || it.next().with_context(|| format!("{k} needs a value"));
+        match k.as_str() {
+            "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
+            "--bots" => n = v()?.parse()?, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
+            _ => anyhow::bail!("unknown arg {k}"),
+        }
+    }
+    anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): farmingrun uses cheats");
+    swarm::webwalk::service::Service::get().context("no webwalk data (scripts/gen-webwalk.sh)")?;
+    let d = farming::data().context("farming.json")?;
+    let trees = Arc::new(trees(root, d.sites["falador"].leprechaun)?);
+    let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    let claims = Arc::new(Mutex::new(Claims::default()));
+    let tally = Arc::new(Mutex::new(vec![]));
+    let mut hs = vec![];
+    for i in 0..n {
+        let (name, ep, trees, claims, tally) = (format!("{prefix}b{i}"), ep.clone(), trees.clone(), claims.clone(), tally.clone());
+        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    let mut ok = 0;
+    for h in hs { if matches!(h.await, Ok(Ok(()))) { ok += 1; } }
+    let t = tally.lock().unwrap();
+    let mut all_ticks: Vec<u64> = t.iter().flat_map(|(_, x)| x.ticks.clone()).collect();
+    all_ticks.sort();
+    for (nm, x) in t.iter() { println!("TALLY {nm}: {} runs, harvests allotment/flower/herb {:?}, plantings {:?}, cures {}, dead cleared {}, fails {}", x.runs, x.harvests, x.plants, x.cures, x.cleared, x.fails); }
+    println!("SUMMARY {ok}/{n} bots finished {runs} runs; ticks at the site per run: median {} max {}", all_ticks.get(all_ticks.len() / 2).copied().unwrap_or(0), all_ticks.last().copied().unwrap_or(0));
+    anyhow::ensure!(ok == n, "FAIL: {} bots did not finish", n - ok);
+    println!("FARMRUN PASS");
+    Ok(())
+}
