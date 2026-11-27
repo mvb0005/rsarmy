@@ -44,7 +44,8 @@ impl Job {
     /// fighters (Duelist, Buyer), the Crafter (its altar exit is its own), a new Runner, or the desks
     pub fn flees_attackers(self) -> bool {
         matches!(self, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Smith | Job::Cook | Job::Thief | Job::Miner | Job::BankFerry
-            | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler | Job::Crafter2 | Job::Feeder)
+            | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler | Job::Crafter2 | Job::Feeder
+            | Job::Runner)
     }
     pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
