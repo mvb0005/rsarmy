@@ -14,39 +14,39 @@
   "feature": "blast-furnace",
   "owner": "falador-charter",
   "tier": 0,
-  "buildHours": 46.0,
+  "buildHours": 46,
   "aspects": [
    {
     "house": "falador-charter",
-    "aspect": "the charge: ore to prove the furnace",
+    "aspect": "the furnace itself: iron for the shaft, stove and dispenser",
     "item": "iron_ore",
-    "share": 0.2,
+    "share": 0.25,
     "rate": 3570,
-    "qty": 33000
+    "qty": 42000
    },
    {
     "house": "greenwardens",
-    "aspect": "the belt-house timbers",
+    "aspect": "timber for the belt house",
     "item": "willow_logs",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 9730,
-    "qty": 23000
+    "qty": 14000
    },
    {
     "house": "ninth-altar",
-    "aspect": "the furnace wards",
+    "aspect": "wards on the stove",
     "item": "bodyrune",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 20500,
-    "qty": 48000
+    "qty": 29000
    },
    {
     "house": "iron-oath",
-    "aspect": "clearing the road below",
+    "aspect": "clearing the chamber below Falador",
     "item": "bones",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 1300,
-    "qty": 3000
+    "qty": 1800
    }
   ]
  }
@@ -64,35 +64,39 @@
   "feature": "farming",
   "owner": "greenwardens",
   "tier": 0,
-  "buildHours": null,
+  "buildHours": 60,
   "aspects": [
    {
     "house": "greenwardens",
-    "aspect": "the first fences and orchards",
+    "aspect": "the patches themselves: fences, frames and the first orchards",
     "item": "oak_logs",
-    "share": 0.2,
-    "rate": 11070
+    "share": 0.25,
+    "rate": 11070,
+    "qty": 170000
    },
    {
     "house": "falador-charter",
     "aspect": "feeding the farm hands",
     "item": "raw_lobster",
-    "share": 0.05,
-    "rate": 4550
+    "share": 0.03,
+    "rate": 4550,
+    "qty": 8200
    },
    {
     "house": "ninth-altar",
-    "aspect": "the growing wards",
+    "aspect": "wards on the soil",
     "item": "bodyrune",
-    "share": 0.05,
-    "rate": 20500
+    "share": 0.03,
+    "rate": 20500,
+    "qty": 37000
    },
    {
     "house": "iron-oath",
     "aspect": "guarding the patches",
     "item": "bones",
-    "share": 0.05,
-    "rate": 1300
+    "share": 0.03,
+    "rate": 1300,
+    "qty": 2400
    }
   ]
  }
@@ -110,39 +114,39 @@
   "feature": "slayer",
   "owner": "iron-oath",
   "tier": 0,
-  "buildHours": 32.0,
+  "buildHours": 40,
   "aspects": [
    {
     "house": "iron-oath",
-    "aspect": "the first tasks: proof of the kills",
+    "aspect": "the masters' halls: proof of the kills that earn them",
     "item": "bones",
-    "share": 0.2,
+    "share": 0.25,
     "rate": 1300,
-    "qty": 8400
+    "qty": 13000
    },
    {
     "house": "falador-charter",
     "aspect": "iron for the slayer kit",
     "item": "iron_ore",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 3570,
-    "qty": 5800
+    "qty": 4300
    },
    {
     "house": "greenwardens",
     "aspect": "shafts for the ranged tasks",
     "item": "logs",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 14760,
-    "qty": 24000
+    "qty": 18000
    },
    {
     "house": "ninth-altar",
     "aspect": "the masters' enchanted gems",
     "item": "bodyrune",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 20500,
-    "qty": 33000
+    "qty": 25000
    }
   ]
  }
@@ -160,39 +164,39 @@
   "feature": "abyss-essence-pouches",
   "owner": "ninth-altar",
   "tier": 0,
-  "buildHours": 18.0,
+  "buildHours": 50,
   "aspects": [
    {
     "house": "ninth-altar",
-    "aspect": "the rift wards",
+    "aspect": "the rifts themselves: runes to open the Abyss",
     "item": "bodyrune",
-    "share": 0.2,
+    "share": 0.25,
     "rate": 20500,
-    "qty": 74000
+    "qty": 260000
    },
    {
     "house": "falador-charter",
     "aspect": "the miners' passage",
     "item": "coal",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 2470,
-    "qty": 2300
+    "qty": 3800
    },
    {
     "house": "greenwardens",
     "aspect": "timber for the scrying frames",
     "item": "willow_logs",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 9730,
-    "qty": 8800
+    "qty": 15000
    },
    {
     "house": "iron-oath",
     "aspect": "guarding the Mage of Zamorak's road",
     "item": "bones",
-    "share": 0.05,
+    "share": 0.03,
     "rate": 1300,
-    "qty": 1200
+    "qty": 2000
    }
   ]
  }
@@ -210,7 +214,7 @@
   "feature": "castle-wars",
   "owner": "unbanked",
   "tier": 0,
-  "buildHours": 40.0,
+  "buildHours": 40,
   "aspects": [
    {
     "house": "unbanked",
@@ -218,40 +222,40 @@
     "item": "castle_wars_ticket (new obj, Season 1)",
     "share": 0.0,
     "rate": 0,
-    "note": "the Unbanked have 0 members; their part is waived, the other four houses cover the owner share",
+    "note": "Castle Wars ignores factions (user): the four houses with members build it equally; the Unbanked train",
     "qty": 0
    },
    {
     "house": "iron-oath",
-    "aspect": "the Saradomin side",
+    "aspect": "the Saradomin keep",
     "item": "bones",
-    "share": 0.1,
+    "share": 0.06,
     "rate": 1300,
-    "qty": 5200
+    "qty": 3200
    },
    {
     "house": "falador-charter",
-    "aspect": "iron for the barricades",
+    "aspect": "iron for the barricades and gates",
     "item": "iron_ore",
-    "share": 0.075,
+    "share": 0.06,
     "rate": 3570,
-    "qty": 11000
+    "qty": 8600
    },
    {
     "house": "greenwardens",
     "aspect": "catapult timber",
     "item": "willow_logs",
-    "share": 0.075,
+    "share": 0.06,
     "rate": 9730,
-    "qty": 30000
+    "qty": 24000
    },
    {
     "house": "ninth-altar",
     "aspect": "the portals' runes",
     "item": "bodyrune",
-    "share": 0.075,
+    "share": 0.06,
     "rate": 20500,
-    "qty": 62000
+    "qty": 50000
    }
   ]
  }

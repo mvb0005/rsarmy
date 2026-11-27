@@ -1,5 +1,9 @@
 # Blast Furnace: Season 1 research spec (The Falador Charter)
 
+> **RULING (user, 2026-11-27):** missing models may be **imported from a later cache**. The site ruling below
+> (the Dwarven Mine beneath Falador) stands.
+
+
 Status: research only, 2026-11-26. Nothing is built. Owner: **The Falador Charter** (Ada Smith; groups `fleet` +
 `supply`, about 239 bots). This was the user's pick after striking the Grand Exchange, because the GE "rewards having
 coins a bit too much" (docs/FACTIONS.md, "Season 1 features").

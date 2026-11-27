@@ -3,27 +3,26 @@
 Status (2026-11-26): the design and the planner are in place. The five Works are **Pending** until each feature's
 research spec (`docs/factions/features/*.md`) gives a build time. Delivery to the Architect is not built yet.
 
-## The rule (user, 2026-11-26)
-"Each of these features should require giving the architect certain things to unlock. Each house should be
-responsible for some aspect of the build. The quantities required should be based on how long we think it will take
-to build the feature."
+## The rule
+- User, 2026-11-26: "Each of these features should require giving the architect certain things to unlock. Each house
+  should be responsible for some aspect of the build. The quantities required should be based on how long we think
+  it will take to build the feature."
+- User, 2026-11-27: "each feature needs to have a cost reasonable for the house to deliver, with the majority of the
+  cost being from the house that will benefit. Think of it like we are constructing the feature, also roleplay that
+  as well."
 
-- **Every house answers for one aspect of every feature**, paid in what that house already produces: the Charter in
-  ore, coal and fish; the Greenwardens in logs; the Ninth Altar in body runes; the Iron Oath in bones from its kills.
-  So each feature needs all the houses, not only its owner.
-- **The toll scales with the build.** A house's toll is a share of what it produces while the feature is built:
-
-  `qty = ceil(rate × buildHours × share)`, rounded up to 2 significant figures.
-
-  The owner gives `share = 0.20`, and each other house gives `0.05`. With five features in parallel, a house spends
-  about 40% of its output on tolls: 20% for its own feature and 4 × 5% for the others. That leaves most of its work for
-  its own progress and supply ("no one goes without").
-- **The Unbanked can't pay yet** (0 members). Their Castle Wars part (the Zamorak side) is waived until they have
-  members, and the other four houses cover the owner share (Oath 10%, the rest 7.5% each). Castle Wars opening is
-  what brings the Unbanked their first recruits.
-- **A feature unlocks when its toll is paid and its build has shipped.** The deploy waits for the toll. A feature
-  built early sits behind its toll. A toll paid early waits on the build.
-- **Earned expansions** (`tier` 1+) get their own Works, sized the same way from their own build estimates.
+How that's applied:
+- **The house that benefits builds the work itself.** It gives `share = 0.25` of its output over the build time.
+  Each other house brings fittings at `0.03`. Measured in house-hours, the owner carries about 74% (25 / (25 + 3×3)).
+  A quarter of a house's output leaves most of its work free for its own progress and for supply.
+- **The size follows the build:** `qty = ceil(rate × buildHours × share)`, rounded up to 2 significant figures.
+- **Castle Wars ignores factions** (user). The four houses with members build it equally at 0.06 each. The
+  Unbanked train for it instead, and Oathbreaker gears them up by trading.
+- **It's construction, and it's roleplayed.** Each aspect is a part of the build ("the furnace itself", "timber for
+  the belt house"). The Architect opens one thread per work on the Muster Board, and posts the stages as deliveries
+  land: the foundations at 25% paid, the frame at 50%, the fittings at 75%, done at 100%. Each house's leader answers
+  in character (`bots/tools/architect.py`).
+- **A feature unlocks when its toll is paid and its build has shipped.** The deploy waits for the toll.
 
 ## Rates (measured 2026-11-26, `bots/tools/xph.py --secs 120` over swarm, swarm-wood, swarm-rc)
 | house | item | rate/h | from |
@@ -50,16 +49,14 @@ before setting the first live quantities. The Steels bury their bones today, so 
 The aspects are the story; the items are what each house really makes. The Architect can change an aspect or item by
 editing `infra/k8s/army/works.yaml`.
 
-## Build hours set so far
-**1 agent-day = 4 wall-clock hours.** Agents work in long sessions, several in parallel; the deploys and live checks
-are in the estimate.
-| feature | spec estimate | buildHours | status |
-|---|---|---|---|
-| Blast Furnace, under Falador (option b) | 10–13 agent-days | 46 | Open |
-| Abyss + pouches, Season 1 subset (Enter the Abyss + small pouch) | 4.5 agent-days | 18 | Open |
-| Farming | 7–9 agent-days | | pending: the user's decision on patches |
-| Slayer, Season 1 subset (Vannaka, 10 spawned tasks, gem, stat 18) | ~8 agent-days | 32 | Open |
-| Castle Wars, Season 1 subset (one game, cap 20 per side, ticket shop) | ~10 agent-days | 40 | Open |
+## Build hours (1 agent-day = 4 wall-clock hours)
+| feature | estimate | buildHours |
+|---|---|---|
+| Blast Furnace, under Falador | 10–13 agent-days (spec) | 46 |
+| Slayer + Wilderness Slayer | ~8 agent-days (spec) + ~2 for Wilderness Slayer | 40 |
+| The Abyss, built in full (import) + pouches + the Mage's shop | 4.5 (spec) + ~8 for the Abyss import, *my estimate* | 50 |
+| Farming, today's game copied over | ~15 agent-days, *my estimate*; re-estimate when its spec is redone | 60 |
+| Castle Wars (autofill, points) | ~10 agent-days (spec) | 40 |
 
 ## Example: build times for illustration only, not yet from the specs
 Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`works.py plan --dry-run --hours ...`):

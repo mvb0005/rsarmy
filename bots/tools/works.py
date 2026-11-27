@@ -6,9 +6,10 @@
         up to 2 significant figures, write them into infra/k8s/army/works.yaml, and apply it
   bots/tools/works.py show                  the tolls per feature and house, and what each house owes across all works
 
-A house's toll for a feature is a share of what it produces while the feature is being built: the owner gives 20% of
-its output over the build time, and each other house 5% (Castle Wars: 10% / 7.5%, since the Unbanked can't pay yet).
-So a longer build asks for more. Rates are the house's measured output per hour (xph.py), recorded in each aspect.
+A house's toll for a feature is a share of what it produces while the feature is being built: the house that benefits
+gives 25% of its output over the build time (so it carries about three quarters of the work), and each other house 3%.
+Castle Wars ignores factions, so the four houses with members give 6% each. A longer build asks for more, and every
+toll stays deliverable alongside a house's normal work. Rates are the house's measured output per hour (xph.py), recorded in each aspect.
 Always context rsarmy.
 """
 import argparse, json, math, subprocess, sys

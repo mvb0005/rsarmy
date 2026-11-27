@@ -1,5 +1,11 @@
 # The Abyss + essence pouches (Ninth Altar, Season 1)
 
+> **RULING (user, 2026-11-27):** "abyss, we will need to build this." The Abyss itself is **in Season 1**: import its
+> map squares, locs, NPCs and models from a later cache, with the outer-ring obstacles, the inner-ring rifts, the
+> creatures and the pouch drops (all four pouches). **The Mage of Zamorak's rune shop opens** ("yes open the shop").
+> This replaces the "Season 1 subset" below, which predates the ruling.
+
+
 Status (2026-11-26): research spec, nothing built. Owner: **The Ninth Altar** (leader Runelord, group `rc`, 124 members).
 Season 1 winner of the re-vote (docs/FACTIONS.md, "Season 1 features"). Built to the real later implementation
 (memory: faithful-later-features). Season 1 rules: no map changes, a frozen client API, and no more tick per bot than

@@ -1,5 +1,12 @@
 # Farming: Season 1 research spec (the Greenwardens)
 
+> **RULING (user, 2026-11-27):** "farming, just copy what is in the game today without needing to change much."
+> Season 1 = Farming as the game has it today, copied over with as little change as possible, at the real patch
+> sites. Patches, NPCs and models may be added and **imported from a later cache**. Farming counts toward the total
+> level. The per-player patch overlay is implied (today's game has personal patches); it uses the existing loc
+> packets only. This replaces the "Season 1 subset" below, which predates the ruling.
+
+
 Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
 Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote
 with 1596 points (docs/FACTIONS.md, "Season 1 features").

@@ -70,6 +70,20 @@ what rev 274 already has (cache, map, NPCs, objs). The rest is cut into tiers, e
 house must reach. The research specs are `docs/factions/features/<feature>.md`. They are not equal in size. Farming (a new
 skill, growth timers, patches across the map) is the big one. Castle Wars has its map already. Slayer and the Abyss are mid-sized. Plan the parallel work with that in mind.
 
+## Rulings on the specs (user, 2026-11-27)
+1. Features may pull in what rev 274 lacks: NPCs, locs, map squares and models **imported from a later cache**, at
+   the feature's real site. The Blast Furnace's fibbed site, under Falador, stands.
+2. **Slayer:** based mostly on what we have, **plus Wilderness Slayer**. **Farming:** copy today's game with as
+   little change as possible. **The Abyss:** build it in Season 1 (import it).
+3. New skills (Slayer, Farming) **count toward the total level**.
+4. **The Mage of Zamorak's rune shop opens.**
+5. **The Unbanked train.** Oathbreaker gets them armour and weapons by trading with the other houses.
+6. **Castle Wars** mostly ignores factions: the autofill (Guthix) portal balances teams at the start, and every bot
+   plays to maximise its points.
+7. **Tolls:** "each feature needs to have a cost reasonable for the house to deliver, with the majority of the cost
+   being from the house that will benefit. Think of it like we are constructing the feature, also roleplay that as
+   well." See docs/factions/WORKS.md.
+
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
   (hand-written: title, creed, motto, seat, colour, leader, groups, covets, house, bankers, backstory).

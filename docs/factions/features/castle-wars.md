@@ -1,5 +1,12 @@
 # Castle Wars: Season 1 feature spec (The Unbanked)
 
+> **RULING (user, 2026-11-27):** "the factions can be ignored mostly for this. There should be an autofill portal
+> that auto balances teams on start, and each bot should look to maximise points." Teams are balanced at the start by
+> the Guthix (autofill) portal, not by house. Every bot plays to maximise its own points (flag captures, kills,
+> defence, supplies). Missing models may be imported from a later cache. **The Unbanked train** (combat), and
+> Oathbreaker gets them armour and weapons by trading with other houses.
+
+
 Status (2026-11-26): research spec, not built. Owner: **The Unbanked** (Oathbreaker; 0 bots, and the account doesn't
 exist yet). Castle Wars won the Unbanked's Season 1 re-vote (935 votes; docs/FACTIONS.md, "Season 1 features"). It is
 a minigame, so bots from every house play it. The rules that bind this spec are the frozen client (existing server

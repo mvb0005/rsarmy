@@ -1,5 +1,11 @@
 # Slayer: Season 1 research spec (the Iron Oath)
 
+> **RULING (user, 2026-11-27):** "slayer can mostly be based on what we have access to (but include wilderness slayer)."
+> Season 1 = the subset below built on what rev 274 has, **plus Wilderness Slayer** (a Wilderness master and
+> Wilderness tasks; the houses are Wilderness people). Missing models and NPCs may be **imported from a later cache**.
+> Slayer counts toward the total level (a webclient change, no new packet).
+
+
 Status (2026-11-26): research spec, not built. Owner: **The Iron Oath** (Ned Steel; group `steels`, 22 bots: 20 fighters
 on `Job::Duelist` and 2 HideRunners, per `kubectl --context rsarmy -n rsarmy get bots -l rsarmy.dev/faction=iron-oath`).
 Slayer won the Oath's Season 1 vote with 1101 points (docs/FACTIONS.md, "Season 1 features").
