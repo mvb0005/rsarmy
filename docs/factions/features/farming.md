@@ -1,0 +1,489 @@
+# Farming: Season 1 research spec (the Greenwardens)
+
+Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
+Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote
+with 1596 points (docs/FACTIONS.md, "Season 1 features").
+
+**The short version.** Almost no Farming content exists in rev 274. There is no patch loc, seed, rake, dibber, gardener,
+farming shop, compost bin or stat. The cache holds the produce, a spade, a watering-can model, a spare stat slot and the
+ground where the patches later went. Every real patch sits at a fixed map site that is open grass in our 2004 map, so
+**no patch can exist without putting a loc on the map**. Season 1's "no map changes" rule therefore decides whether
+Farming ships in Season 1 at all (open question 1). The other hard fact: real patches are **personal**, and our engine
+can only show locs to everyone (open question 2).
+
+Source key, used in brackets throughout. OSRS wiki pages describe the August 2007 game plus later changes; post-2007
+changes are tagged *(later)* and are not built.
+- [U] RS wiki, *Update:Farming*, 11 July 2005: https://runescape.wiki/w/Update:Farming
+- [F] OSRS wiki *Farming*: https://oldschool.runescape.wiki/w/Farming
+- [FT] *Farming tick*: https://oldschool.runescape.wiki/w/Farming_tick
+- [A] *Allotment*: https://oldschool.runescape.wiki/w/Allotment
+- [H] *Herb patch*: https://oldschool.runescape.wiki/w/Herb_patch
+- [FL] *Flower patch*: https://oldschool.runescape.wiki/w/Flower_patch
+- [W] *Weeds*: https://oldschool.runescape.wiki/w/Weeds
+- [D] *Disease (Farming)*: https://oldschool.runescape.wiki/w/Disease_(Farming)
+- [CB] *Compost Bin*: https://oldschool.runescape.wiki/w/Compost_Bin
+- [TL] *Tool Leprechaun*: https://oldschool.runescape.wiki/w/Tool_Leprechaun
+- [FP] *Farming patch*: https://oldschool.runescape.wiki/w/Farming_patch
+- [S] *Sarah's Farming Shop*: https://oldschool.runescape.wiki/w/Sarah%27s_Farming_Shop
+- [E] *Elstan*: https://oldschool.runescape.wiki/w/Elstan
+- [MF] *Master Farmer*: https://oldschool.runescape.wiki/w/Master_Farmer
+- [PS] *Potato seed*: https://oldschool.runescape.wiki/w/Potato_seed
+- [DT] *Drop table*: https://oldschool.runescape.wiki/w/Drop_table
+- [VY] *Variable crop yield*: https://oldschool.runescape.wiki/w/Variable_crop_yield
+- [TR] *Update:Farming Timer Rework & Skilling QoL* (15 Feb 2018): https://oldschool.runescape.wiki/w/Update:Farming_Timer_Rework_%26_Skilling_QoL
+
+## 1. The real feature
+
+### Release
+- Released **11 July 2005**, members only [U][F]. The update names four starting areas, near **Falador, Catherby,
+  Ardougne and Port Phasmatys**, each with a nearby Farming shop [U].
+- "You won't see other peoples'" crops: **each player sees only their own patch** [U].
+- Patches start overgrown, so you need a rake [U]. Gardeners sell some tools and give advice [U]. Two Master Farmers
+  were reported near Varrock and Ardougne [U]. The release post mentions no leprechaun [U].
+- Seeds came a month earlier, on **6 June 2005** (*Seeds, Bankspace and Advisors*), along with the Master Farmer [PS][MF].
+- **Tool leprechauns came later, on 5 December 2005** (*Nardah, Tool Sheds & Spirits of the Elid*) [TL].
+- The 2005 growth timer was a legacy system that skipped cycles on logout or world hop until it was rewritten on
+  15 Feb 2018 [TR][FT]. The details of the legacy timer are **UNKNOWN**.
+
+### Growth
+- Crops grow in real time, including while the player is offline, in steps called growth ticks [F][FT].
+- Each crop type has a cycle length. Ticks follow a fixed clock schedule, not the planting time [FT]:
+  5 min for flowers and saplings, 10 min for allotments and hops, 20 min for herbs and bushes, 40 min for trees,
+  160 min for fruit trees, 320 min for spirit trees [FT][F].
+- The per-player offset (up to 30 min, always negative, 0–31 in its current form) is the post-2018 system *(later)*
+  [FT]. The 2005 offset is **UNKNOWN**.
+- A new seed's first stage can be shorter than a full cycle, because it lasts only until the next tick [FT].
+
+### Patches at the four release sites
+- Each site has **2 allotments, 1 flower patch, 1 herb patch and a compost bin** [F][A][CB].
+- The gardeners: **Elstan** (south of Falador), **Dantaera** (north of Catherby), **Kragen** (north of Ardougne) and
+  **Lyra** (west of Port Phasmatys) [A][H][FL].
+- Hops, bush, tree and fruit-tree patches stand at separate sites [FP]:
+  - hops: Lumbridge, McGrubor's Wood, Yanille, Entrana;
+  - bushes: Champions' Guild, Rimmington, south Ardougne, Etceteria;
+  - trees: Lumbridge, Varrock, Falador Park, Taverley;
+  - fruit trees: the Gnome Stronghold, Catherby, the Tree Gnome Village, Brimhaven.
+- The Hosidius, Farming Guild, Harmony, Prifddinas and Varlamore patches are *(later)* [FP][H].
+- Which hops, bush and tree sites existed in July 2005 is **UNKNOWN**: the wiki gives no per-patch release dates [FP].
+
+### Allotments [A]
+Each patch takes **3 seeds**.
+
+| crop | level | stages × 10 min | plant xp | harvest xp each | gardener's payment |
+|---|---|---|---|---|---|
+| Potato | 1 | 4 (40 min) | 8 | 9 | 2 buckets of compost |
+| Onion | 5 | 4 | 9.5 | 10.5 | 1 sack of potatoes (10) |
+| Cabbage | 7 | 4 | 10 | 11.5 | 1 sack of onions |
+| Tomato | 12 | 4 | 12.5 | 14 | 2 sacks of cabbages |
+| Sweetcorn | 20 | 6 | 17 | 19 | 10 jute fibre |
+| Strawberry | 31 | 6 | 26 | 29 | 1 basket of apples (5) |
+| Watermelon | 47 | 8 | 48.5 | 54.5 | 10 curry leaves |
+| Snape grass | 61 | 7 | 82 | 82 | 5 jangerberries; it may be *(later)*, release **UNKNOWN** |
+
+- **Yield.** A grown patch has **3 harvest lives**. Compost adds 1 and supercompost 2 [F][VY]. Each pick may use up a
+  life, with a save chance that rises with Farming level [VY]. The per-crop constants for allotments are **UNKNOWN**
+  [VY]. The 2-tick double-harvest trick and the 2014 auto-pick are *(later)* [A][F].
+
+### Flowers [FL]
+Growth is 4 stages × 5 min. One harvest, which pays the harvest xp once.
+
+| flower | level | plant xp | harvest xp | protects |
+|---|---|---|---|---|
+| Marigold | 2 | 8.5 | 47 | potato, onion, tomato |
+| Rosemary | 11 | 12 | 66.5 | cabbage |
+| Nasturtium | 24 | 19.5 | 111 | watermelon |
+| Woad | 25 | 20.5 | 115.5 | nothing (3 woad leaves; blue dye) |
+| Limpwurt | 26 | 21.5 | 120 | nothing (3–13 roots) |
+
+- A grown flower in the flower patch protects the neighbouring allotments from disease [FL].
+- The white lily (58) is *(later)* [FL]. A scarecrow, built with a watermelon, protects sweetcorn [FL][A].
+
+### Herbs [H]
+- 4 stages × 20 min. Herbs can't be protected by payment, only cured [H][E].
+
+| herb | level | plant xp | harvest xp each |
+|---|---|---|---|
+| Guam | 9 | 11 | 12.5 |
+| Marrentill | 14 | 13.5 | 15 |
+| Tarromin | 19 | 16 | 18 |
+| Harralander | 26 | 21.5 | 24 |
+| Ranarr | 32 | 27 | 30.5 |
+| Toadflax | 38 | 34 | 38.5 |
+| Irit | 44 | 43 | 48.5 |
+| Avantoe | 50 | 54.5 | 61.5 |
+| Kwuarm | 56 | 69 | 78 |
+| Snapdragon | 62 | 87.5 | 98.5 |
+| Cadantine | 67 | 106.5 | 120 |
+| Lantadyme | 73 | 134.5 | 151.5 |
+| Dwarf weed | 79 | 170.5 | 192 |
+| Torstol | 85 | 199.5 | 224.5 |
+
+- Goutweed and Huasca are *(later)* [H].
+
+### Weeds, tools, compost
+- **Weeds.** Raking gives **4 xp per weed**, up to 3 weeds per patch. Weeds regrow on an empty patch every 5 minutes [W].
+- **Tools** [F][S]:
+  - rake: clears weeds;
+  - seed dibber: plants seeds;
+  - spade: harvests and clears dead plants;
+  - watering can: waters allotment, flower and hops patches;
+  - gardening trowel: fills plant pots and plants tree seeds;
+  - secateurs: cut diseased branches off trees and bushes;
+  - plant cure: cures diseased plants.
+  - Magic secateurs and the Gricoller's can are *(later)*.
+- Sarah's prices: rake 6, dibber 6, secateurs 5, spade 3, trowel 12, watering can 8, compost 20, plant cure 40,
+  sack 1, basket 1, bucket 2 [S].
+- **Compost bin** [CB]:
+  - Takes 15 un-noted items. Close it, and they rot for 35–70 min. Empty it into 15 buckets.
+  - Gives 4.5 xp per compost and 8.5 per supercompost.
+  - Supercompost comes from crops that need level 47 or more, with listed exceptions.
+  - Compost cuts disease risk by 50% and supercompost by 80%, on all cycles if applied at planting [D].
+
+### Disease [D]
+- At the end of each growth cycle a healthy crop may become diseased. It can't in its first stage or once grown.
+- A diseased crop stops growing and dies at the end of its next cycle unless cured.
+- Dead crops give no xp and must be dug up.
+- Watering lowers the risk for that one cycle only. The amount is **UNKNOWN**.
+- Known base chances per cycle: herbs 27/128 over 3 cycles, fruit trees 18/128.
+- **Allotment, flower, hops and bush rates are UNKNOWN** (not published).
+- A Jagex mod called the slower diseased cycle a trend, not a rule [D].
+
+### Protection payments [A][F][E]
+- A gardener takes an item payment (the table above) and guarantees that the crop reaches maturity.
+- Noted payments are accepted [F]. Herbs and flowers can't be protected [F].
+- Gardeners also clear trees for 200 coins [F].
+- Elstan's options are Talk-to, Pay (north-west), Pay (south-east) and Trade [E].
+- His exact dialogue and how protection ends after harvest are **UNKNOWN** here (a transcript page exists, not read).
+
+### Seeds
+- **Allotment seed drop table**, out of 128 [DT]: potato 64 (1–4), onion 32 (1–3), cabbage 16 (1–3), tomato 8 (1–2),
+  sweetcorn 4, strawberry 2, watermelon 1, snape grass 1.
+- **General seed table** (by a roll against combat level × 10) and **rare seed table** also exist [DT].
+- Killing a members farmer drops potato seeds at 1/9.5. Guards, hill giants and Black Knights drop them at 1/19 [PS].
+- Master Farmers: Thieving 38, 43 xp per pickpocket, a full seed table [MF].
+- Picking from non-player fields gives a "small chance" of a seed, at an **UNKNOWN** rate [PS][F].
+- Seed shops (Draynor Seed Market and others) are *(later)*. Their 2005 existence is **UNKNOWN** [PS].
+- **Which 2005 monsters used which seed table, at what rate, is UNKNOWN.** The OSRS tables are the 2007 state.
+
+### Stat and interface
+- Farming sits in stat slot **19** in the 2007-era client order. Slot 18 is Slayer.
+- The level-up icon changed from a spade to a watering can on 30 Apr 2007 [F] *(later)*.
+- The release-era level-up jingle and the skill-guide interface are **UNKNOWN**: neither is in our cache.
+
+## 2. What already exists in rev 274
+
+Paths are relative to `server/`.
+
+### Present
+- **Stat slot.** The engine has a spare slot, `STAT19`, at `engine/src/engine/entity/PlayerStat.ts:21`. It is
+  disabled at `:53` (`PlayerStatEnabled[19] = false`).
+- **Client slot.** The client sizes every stat array to 25 slots (`webclient/src/client/Skill.ts:2`,
+  `Client.ts:420-422`), so a stat-19 update packet already lands. `Skill.ts:3-4` names slot 18 'slayer' and slot 19
+  '-unused-' with `used=false`.
+- **Stat names in the compiler.** RuneScript stat names come from the engine enum (`engine/tools/pack/Compiler.ts:307`
+  loads `PlayerStatMap`). A `farming` name therefore needs the engine enum renamed.
+- **Wall clock.** RuneScript has one: `[command,date_minutes]` (`content/scripts/engine.rs2:1022`), implemented at
+  `engine/src/engine/script/handlers/NumberOps.ts:181-184`. It returns epoch minutes, so growth can be computed lazily
+  from a stored planting minute and survives restarts. `map_clock` restarts at 0 on every boot.
+- **Produce objs** (`content/pack/obj.pack`):
+  - potato 1942, onion 1957, cabbage 1965, tomato 1982, grain 1947, redberries 1951, dwellberries 2126,
+    jangerberries 247, cadavaberries 753, woadleaf 1793, limpwurt_root 225, snape_grass 231;
+  - every grimy herb, from unidentified_guam (199) to unidentified_torstol (219), plus unidentified_toadflax 3049;
+  - every clean herb, including toadflax 2998 and **snapdragon 3000**.
+- **Tools and containers:**
+  - `spade` (obj 952), sold in Karamja, Shilo and the Viking shops (`areas/area_karamja/configs/karamja.inv:57`
+    and others);
+  - `bucket_empty` (1925), `bucket_water` (1929);
+  - `farmers_fork` (1411), which is a weapon, not a tool.
+- **Models only.** `inv_wateringcan` (model 2366) has no obj. `inv_seeds` (2381) is used only by quest objs
+  (`quests/quest_waterfall/configs/waterfall.obj:100` for mithril seeds, and Legends' Quest).
+  `outdoorfurniture_compost` (1428) is the model of the decor loc `compost`, which has 7 placements. Crop-ish models:
+  `plants_potato`, `plants_wheat`, `inv_cabbage`, `plants_flowerbed1`.
+- **NPCs** (`content/pack/npc.pack`):
+  - `farmer1` (7): 10 spawns around Lumbridge, Falador and Ardougne. Its pickpocket gives 9 coins
+    (`skill_thieving/configs/pickpocking/pickpocket.dbrow:30-39`). Its drop table carries the comment "Entire drop
+    table structure changed on Farming release" (`drop tables/scripts/farmer.rs2:11`);
+  - `fred_the_farmer`, `farmer_brumty`, `falador_gardener` (2 spawns, Falador Park), `stanford_the_gardener`;
+  - `leprechaun` (65, the Lost City quest NPC).
+- **Pickable crop fields**: `[oploc2,potato|wheat|onion|cabbage|flax]` (`general_use/scripts/pickables.rs2`).
+  The map holds 465 potato, 37 onion, 257 cabbage and 921 wheat placements. The Falador farm alone has 83 cabbages.
+  These are world-respawning pickables, not patches.
+- **A grow-a-seed precedent**: Legends' Quest's Yommi tree. You plant it, it grows by `loc_change` stages, needs
+  watering, and is owned by `~set_player_yommi_planter` (`quests/quest_legends/scripts/quest_legends.rs2:1110-1180`).
+  It is shared and world-visible.
+- **Supporting pieces:**
+  - the skill tab, `player/interfaces/stats.if` (19 skill cells, Runecrafting in the last row at y=186, `:2541-2613`);
+  - Total Lvl (`:1092-1095`, CS1 `op9`);
+  - the level-up pipeline (`levelup/scripts/levelup.rs2:14` `[advancestat,runecraft]`, `levelup/configs/levelup.dbrow`);
+  - `sprites/staticons2.png`, which holds 2 icons: Runecraft and the **Slayer skull**, with no Farming icon;
+  - jingles `advance slayer.mid` and `advance slayer2.mid` exist, with no farming jingle.
+
+### Partial
+- **Total level.** The client's `op9` sums only `Skill.used` slots (`webclient/src/client/Client.ts:10561-10567`), so
+  Farming would be missing from the displayed total. A cache-only fix exists, because CS1 has arithmetic: Total Lvl
+  becomes `op9` + `stat_base_level,farming`. The `subtract` form is used at
+  `areas/area_wilderness/interfaces/wilderness_underground_overlay.if:27`; the `add` keyword is still to verify.
+- **Server totals.** Enabling slot 19 changes everyone's total level and the hiscores: `LoginServer.ts:42,78`,
+  `Player.ts:1859`, and `Spectate.ts:389,420`. A Farming hiscore row (type 20) is written only at level 15 or above.
+- **Seed sources.** Guards, hill giants, Black Knights and farmers exist with drop scripts in
+  `content/scripts/drop tables/scripts/`, but none drops seeds, and no seed obj exists.
+
+### Absent
+- `content/scripts/skill_farming/` does not exist.
+- **No loc** at any patch site. I dumped level-0 locs from `content/maps/*.jm2` at every release site:
+  - Falador south: grass, twigs, fencing, `dugupsoil*_upass` decor;
+  - Catherby north: grass, twigs, timber walls;
+  - Ardougne north: grass, boulders, daisies;
+  - the hops, bush and tree sites: grass and trees.
+  - The Port Phasmatys map square `m56_55` **does not exist** (Morytania's west coast came later).
+  - `dugupsoil*` is general decor with about 17,000 placements, so it can't be repurposed.
+- **No multiloc.** The client's loc decoder stops at opcode 75 (`webclient/src/config/LocType.ts:143-244`), with no
+  varbit-driven loc. A cache loc therefore cannot look different to different players.
+- **No per-player loc in the engine.** Loc events are queued with receiver `-1n` (`engine/src/engine/zone/Zone.ts:251,263,280`),
+  and `writeFullFollows` re-sends world loc state to every observer (`Zone.ts:176-186`). Only objs carry a
+  `receiver64` (`Zone.ts:137-162,302-324`).
+- **Objs:** every seed; rake, seed dibber, watering can (all fill levels), gardening trowel (`trowel` 676 is the Digsite
+  quest trowel, `itexam_examiner_lost_trowel`), secateurs, plant cure, compost, supercompost, plant pots, sacks,
+  baskets; sweetcorn, strawberry, watermelon, marigold, rosemary, nasturtium, white lily, hops, jute, barley, every
+  sapling and fruit-tree fruit except existing food (banana 1963, orange 2108, pineapple 2114, cooking_apple 1955).
+- **NPCs:** Elstan, Dantaera, Kragen, Lyra, Sarah and the other farming-shop owners, the Master Farmer, the tool
+  leprechaun. There is no farming varp (`varp.pack` ends at 359, `option_acceptaid`, our Tele Other varp).
+- **Models:** no crop growth-stage, diseased, dead, weeds or patch models. The 274 cache has only the stand-ins
+  listed above.
+
+## 3. Season 1 subset
+
+**Read strictly, Season 1 can't hold a single faithful patch.** Every patch is a loc at a fixed site, and none
+exists. Placing one is a map change. That gives two honest outcomes, and the user picks (open question 1).
+
+### Outcome B: strict "no map changes" (the default unless the user says otherwise)
+Season 1 ships the **skill shell only**:
+- Farming in stat slot 19;
+- a new Farming cell in the skill tab and Total Lvl corrected (cache only);
+- the level-up dbrow and interface;
+- the seed and tool objs;
+- seed drops from the existing members NPCs at the 2007 rates [DT][PS]: the allotment seed table on farmers, guards
+  and the others named in [PS] where they exist in 274.
+
+Nobody can earn Farming xp, because every real xp source (rake, plant, harvest, compost bin) is a patch or a bin.
+**Farming is then a Season 2 feature.** The Greenwardens' Season 1 work is stockpiling seeds, by trading with the Iron
+Oath, who kill the droppers. That is a real supply route, but thin. Say so to the house.
+
+### Outcome A: patches placed at runtime at the real release sites (if the user allows it)
+The `.jm2` files are not edited. At boot, the patch locs and the gardener and shop NPCs are placed at their real sites,
+on tiles that are open grass today, with no collision change.
+
+This needs an engine hook. RuneScript has no world-start trigger: `ServerTriggerType.ts` has LOGIN, ZONE, AI_SPAWN and
+so on, but no boot trigger. `loc_add` also only makes temporary locs, `EntityLifeCycle.DESPAWN` with a validated
+duration (`engine/src/engine/script/handlers/LocOps.ts:19-40`), and `npc_add` is the same. The hook is therefore a small
+boot-time placement list, which is a map change in all but file format. That's why it is the user's call.
+
+This is the smallest faithful build:
+- **Sites:** Falador south (Elstan, Sarah's Farming Shop) and Catherby north (Dantaera, the Catherby farming shop,
+  whose name is **UNKNOWN**). Both are in the release post [U]. Catherby is one short walk from the Greenwardens'
+  Seers' seat. Ardougne north waits for tier 3, and Port Phasmatys needs a new map square (Season 2).
+- **Patches:** the **2 allotments** at each site, 4 in all. **Personal state** per player, as at release [U], through
+  the engine overlay in section 5.
+- **Crops:** potato (1), onion (5), cabbage (7), tomato (12). These are the four allotment crops whose produce already
+  exists in the cache. Levels, seeds per patch, stages and xp are from [A].
+- **Tools:** rake, seed dibber, spade (existing obj), watering can (new obj on the existing `inv_wateringcan` model,
+  with fill levels).
+  - **Assumption:** Sarah's shop stocks rake, dibber, spade, watering can and bucket at [S] prices. 2005 stock and
+    prices are **UNKNOWN**; 2007 values used.
+  - Gardeners Elstan and Dantaera give advice and sell rake, dibber and watering can [E][U]. They sell through the
+    "Can you sell me something?" dialogue. The Trade option is the Sept 2024 form *(later)* [E].
+- **Rules:**
+  - weeds at 4 xp each, 3 per patch, regrowing every 5 min [W];
+  - a 10-minute growth grid on `date_minutes`, aligned to the clock with no per-player offset (the 2005 offset is
+    **UNKNOWN**; ours);
+  - disease from the second stage on, death at the end of the diseased cycle, dig up dead plants [D];
+  - watering lowers the next roll;
+  - harvest lives start at 3 [VY].
+- **Seeds:** the allotment seed table on existing NPCs, as in outcome B. The four crops make up 120 of every 128 rolls
+  [DT]. The table's sweetcorn, strawberry, watermelon and snape grass rolls drop their seeds too (new objs), to be
+  planted once tier 2 opens. That stays faithful to the table rather than editing it.
+- **Ours, labelled in the content the way `teleother.rs2` labels its choices:**
+  - The allotment disease chance is **8/128 per cycle**. Unpublished [D]; this is a third of the herb rate.
+  - Watering halves that cycle's chance. The amount is unpublished [D].
+  - The harvest save chance rises linearly from 0.5 at level 1 to 0.75 at level 99. The constants are unpublished [VY].
+  - Crop-stage visuals are **stand-ins from the 274 cache**:
+    - weeds use the grass and fern models;
+    - seedlings use `dugupsoil` with a small plant;
+    - grown potato uses `plants_potato`, cabbage `inv_cabbage` scaled, onion and tomato recoloured `plants_potato`;
+    - diseased crops are recoloured brown, dead ones grey.
+  - Teleother used stand-in anims the same way. Rake, dib and harvest anims are stand-ins too: `human_farmersfork_stab`
+    and `human_pickupfloor`.
+
+**Left out of Season 1 on purpose (outcome A):**
+- flower and herb patches;
+- the compost bin, compost and supercompost;
+- protection payments, sacks and baskets (no compost or sacks, so no payment for any crop can be made);
+- plant cure (so disease can only be prevented by watering, or the crop dug up and replanted);
+- sweetcorn and up;
+- the hops, bush, tree and fruit-tree sites;
+- Ardougne and Port Phasmatys;
+- the Master Farmer, the tool leprechaun (Dec 2005, after release [TL]), and noting produce.
+
+## 4. Earned expansions
+
+Each gate is checked from game state by slice C's `accomplish.py`:
+- **Farming xp** sums the house members' stat-19 xp from the save files. The DB `hiscore` type 20 rows exist only at
+  level 15 or above.
+- **Produced** means items harvested, counted from the `YIELD` lines and the logger's adventure log.
+- **Delivered** means trades from a Greenwarden to a member of another house, from the trade log.
+
+Outcome A's subset is tier 0. Under outcome B, tier 0 itself becomes Season 2.
+
+| tier | unlocks (all real content [A][FL][H][CB][E]) | gate | season |
+|---|---|---|---|
+| 1. The gardener's pay | the compost bin at each site (15 items, 35–70 min, 4.5 xp); compost; Sarah's sacks and baskets; protection payments for all four crops (2 compost, then sacks of the crop below) | 250,000 house Farming xp **and** 1,000 vegetables delivered to other houses (food for the Steels, onions and cabbages for the Charter's cooks) | 1, outcome A |
+| 2. Flowers and the next crops | the flower patch at both sites: marigold, rosemary, nasturtium, woad (the Charter's blue dye), limpwurt (strength potions); flower protection; sweetcorn, strawberry, watermelon; jute and the scarecrow; supercompost | 20 house members at Farming 20 or above **and** 5,000 deliveries, including 200 woad leaves to the Charter's dyers | 1, outcome A |
+| 3. Herbs and the third site | the herb patch at both sites (guam to torstol, herbs already in the cache); plant cure; Ardougne north (Kragen) with its full set | 10 members at Farming 32 (ranarr) **and** 500 limpwurt plus herbs delivered to Iron Oath potion makers | 1, outcome A |
+| 4. The wider land | hops, bush, tree and fruit-tree sites (Lumbridge, Varrock, Falador Park, Taverley trees; Catherby and Gnome fruit trees; Champions' Guild and Rimmington bushes; Lumbridge, Yanille and Entrana hops), trowel, plant pots, secateurs, saplings | 2,000,000 house Farming xp | **2** (new sites, real map placements) |
+| 5. December 2005 and on | the Master Farmer (Thieving 38), tool leprechauns and noting [TL], Port Phasmatys (Lyra) once its map square exists | each house's own Season 2 charter | **2** |
+
+The numbers in the gates are mine (a small call). They are sized so tier 1 takes a few days of steady farming by
+about 25 bots.
+
+## 5. Build plan
+
+### Engine (`server/engine`, `rsarmy` branch): one change is required, plus the stat flip
+1. **The stat.**
+   - Rename `STAT19` to `FARMING` in `PlayerStat.ts:21`, add `['FARMING', …]` to the map, and set
+     `PlayerStatEnabled[19] = true`. Members only, so `PlayerStatFree[19]` stays false.
+   - This changes total level and hiscores for every account, through `LoginServer.ts:42,78` and `Player.ts:1859`.
+     That is expected and is noted in the ADR.
+   - Slayer (Iron Oath) takes 18. The two specs must not both claim 19.
+2. **Per-player loc overlay**, needed for "you won't see other peoples'" [U].
+   - A loc type flagged by a param (`farming_patch=<varp>`) is drawn per player. When the zone is fully re-sent
+     (`Zone.writeFullFollows`, `Zone.ts:155-188`), and whenever the varp changes, the engine sends that player alone an
+     existing `LocAddChange` packet. Its loc type comes from a RuneScript proc that **runs catch-up first**: stage and
+     disease depend on the time, not on the varp alone.
+   - No new packet, so the client API stays frozen. The shared loc stays the op target, and only its look differs per
+     player.
+   - **The overlay has to be re-sent on every full-follows rebuild**, not only on stage changes. Otherwise a region
+     change reverts it to the base model.
+   - **Keeping it fresh.** A player who walks back to a patch inside the same build area gets no rebuild, so they would
+     see a stale stage. Whenever a player is within view of one of their own planted patches, a per-player soft timer
+     is armed to fire at the next 10-minute boundary. It runs catch-up and re-sends the overlay. The cost is at most
+     one fire per nearby farmer per 10 minutes, and none for anyone away from their patches.
+   - Size: about 150 lines plus tests, on the model of the obj `receiver64` path.
+   - The alternative, with no engine change, is shared world patches with one owner at a time (the Yommi-tree pattern).
+     That isn't faithful: it caps Farming at 4 bots in total. Rejected unless the user prefers it (open question 2).
+3. **Outcome A only: boot-time placement** of the patch locs and the NPCs, as a permanent `RESPAWN`-lifecycle list
+   loaded at startup. There is no boot trigger and `loc_add` is temporary (section 3). It's small, but it is a second
+   engine change.
+4. Nothing else. Growth runs on `date_minutes`, and the only timer is the soft timer in item 2.
+
+### Content (`server/content`, new `scripts/skill_farming/`)
+- `configs/farming.obj`:
+  - 4 seeds (8 with the table's tier-2 seeds), rake, seed dibber, and watering cans 0–8 on `inv_wateringcan`.
+  - Members flags and costs from [S].
+- `configs/farming.loc`:
+  - the patch base loc;
+  - per-crop stage locs (weeds 3, empty, seed, growing ×3, grown, diseased ×3, dead ×3), on stand-in models;
+  - `param=farming_patch`.
+- `configs/farming.varp` (perm), per patch:
+  - crop, stage, planting minute, disease, watered and lives, packed;
+  - 4 patches, so about 4 varps (varbits are possible; `_unpack/274/all.varbit` shows the type exists).
+  - Not transmitted (memory: no-bot-convenience-server-changes). Bots read the patch the way a player does: the loc
+    they are sent, the examine text and the messages.
+- `scripts/farming_patch.rs2`:
+  - `[oploc1]` Rake (3 weeds, 4 xp each, anim, weeds go to the inventory);
+  - `[oplocu]` seed dibber with seed (3 seeds, level check, plant xp);
+  - `[oplocu]` watering can;
+  - `[oploc1]` Harvest with spade (lives roll per [VY] constants, ours);
+  - `[oploc]` Clear dead with spade;
+  - Inspect, giving the stage text.
+  - A `[proc,farming_catchup]` is called on op and on login. It advances stage and disease for each 10-minute boundary
+    crossed since the stored minute, and also sets the overlay. Disease rolls happen at catch-up, one roll per crossed
+    boundary, which is equivalent to rolling them live.
+- `scripts/farming_npcs.rs2`: Elstan and Dantaera (advice, trade), and Sarah's shop (`farming.inv`).
+- `scripts/farming_spawn.rs2` (**outcome A only**): world-start placement of the 4 patch locs and 3 NPCs at the release
+  sites. Tile coordinates are measured on the live map before content is written.
+- Drop tables: an `~allotment_seed_table` proc in `drop tables/scripts/shared_droptables.rs2`, called from the farmer,
+  guard and other droppers at [PS] rates. Members worlds only.
+- Interfaces and cache:
+  - `stats.if`: a new Farming cell in the Runecrafting row (a cache addition; whether that row already has an empty
+    framed cell is unverified) (`stat_level,farming` and
+    `stat_base_level,farming`, with a tooltip). Total Lvl becomes `op9 + stat_base_level,farming`. **Slayer's spec
+    edits the same row; coordinate the cell positions.**
+  - a new 25×25 Farming icon in `sprites/staticons2.png` (index 2).
+  - `levelup/interfaces/levelup_farming.if`, a `levelup_farming` dbrow, `[advancestat,farming]`, and unlocks
+    1/5/7/12. The jingle reuses `advance woodcutting` (ours; the real one is **UNKNOWN** and absent).
+- Run `scripts/gen-webwalk.sh` only if the patch locs block a tile. Patches are walk-over in the real game:
+  **UNKNOWN**, so measure.
+
+### Bots (`bots/crates/swarm`; the toolkit runtime owns the `wood` group)
+Not a new job beside Woodcutter but a **cycle inside it** (memory: one-system-not-parallel). Note that `farm.rs` is
+the Steels' cow/chicken mode, unrelated, and is not reused for this.
+- A `task::farm` module next to `task::gather`. Each 10-minute boundary at which a planted bot's crop is due, the bot:
+  1. finishes its current inventory;
+  2. `Action::Travel` to its patch;
+  3. `OpLoc` rake, if weeds;
+  4. `UseOnLoc` dibber with seed;
+  5. `UseOnLoc` watering can;
+  6. returns to its trees.
+  At harvest it runs `OpLoc` harvest until the lives are gone.
+- The bot reads its patch from the loc type it is sent and from the game messages, as a player would.
+- Seeds come by trade from the Iron Oath (the Charter desk pattern, `desk.rs`) and from the Greenwardens' own kills of
+  farmers and guards. Tools come once from Sarah, via `Action::Shop`.
+- **Seed flow is the binding constraint.** Rough numbers:
+  - **Need.** Level 12 is 1,358 xp. One potato planting gives about 50–65 xp (plant 8; 3+ lives at 9 each; rake up to 12),
+    so about 22 plantings × 3 seeds ≈ **70 seeds per bot**, or about 7,000 for 105 bots.
+  - **Supply.** A guard kill yields an allotment-table hit at 1/19 [PS], and a farmer kill at 1/9.5. One hit averages
+    about 1.25 potato seeds and about 2 seeds in all [DT].
+  - **Rate.** At an assumed 2 kills a minute per bot, 22 Iron Oath bots give about 2,600 kills an hour, or about 280
+    allotment seeds an hour. That is about 25 hours for everyone to reach 12.
+  - **So seeds are scarce for days, and that is intended.** It is the Iron Oath → Greenwardens supply route that
+    Season 1 scores. World-0 is a members world (`members: true` is the default, `engine/src/util/WorldConfig.ts:96`),
+    so the rolls are seeds, not coins.
+  - Field-pick seeds from the existing potato, onion and cabbage fields are real [PS] at an UNKNOWN rate. They are
+    left out rather than given a made-up rate.
+- **Staggered planting.** Each bot plants at the boundary after `hash(account) % 4` cycles. Then at most about a
+  quarter of the farmers are at one site at once, all standing on the same 4 patches (personal state).
+
+### Tick cost per bot against the Woodcutter it is
+- The baseline is a mean of 137.3 ms at 498 players (`docs/bench/2026-11-26-baseline.json`), about 276 µs per player
+  per tick. The Woodcutter's own share is **not measured** separately.
+- A Woodcutter stands still and resends `op1 loc` every ~3 s. One farm visit adds:
+  - two walks, each a server BFS (~26 ms per tick fleet-wide goes to pathfinding today, `docs/SCALE-100K.md`);
+  - about 8–20 ops (rake ×3, plant, water ×3, harvest ×≥3).
+  - That comes to about 30 extra actions per 40 minutes, against about 800 op resends of chopping in the same time.
+- Waiting away from the patch costs nothing: growth is lazy. Near the patch, one soft-timer fire per 10 minutes
+  (item 2).
+- The overlay adds 4 `LocAddChange` writes per farmer per full-follows rebuild.
+- **Risk: density.** 25+ farmers at one site raise player-info cost, which grows superlinearly. Catherby is close to
+  the Seers' trees, so the bots may simply move their density from one place to another.
+- **Expected:** a cycling Woodcutter costs at most what a Woodcutter costs. To be measured, not assumed.
+
+### Size
+About **7–9 agent-days** for outcome A:
+- engine overlay, soft timer, boot placement and stat: 2.5 days;
+- content (objs, locs, patch scripts, NPCs, shop, drop tables): 3 days;
+- interface, icon, level-up: 0.5 days;
+- bots: 2 days;
+- measurement and ADR: 0.5–1 day.
+
+Outcome B is about 2 days (stat, interface, objs, drop tables) and gives no xp.
+
+### Exit criterion
+- Every one of the 105 Greenwardens has its own crop at Falador south or Catherby north, raked, planted and harvested
+  in game, cycling Farming inside the Woodcutter job.
+- **25** of them reach Farming 12 (tomatoes). Seed flow caps the rest (section 5, bots).
+- A human client at the same patch sees its own crop, not the bots'.
+- A 300-tick capture with the 2026-11-26 baseline method, taken while ≥25 farmers stand at one site, shows a world-0
+  mean tick ≤ 144 ms (137.3 + 5%) and p99 ≤ 266 ms at about 500 players.
+- Each crop survives a world restart at its correct stage (`date_minutes`).
+
+## 6. Open questions for the user
+1. **Patches on the map in Season 1?** Every real patch needs a loc at a fixed site, and our 2004 map has none.
+   - May the patch locs and the gardener/shop NPCs be placed at boot at the real release sites (Falador south and
+     Catherby north; outcome A)? This needs a small engine boot-placement list, because there is no world-start
+     trigger and `loc_add` locs expire.
+   - Or does "no map changes" hold strictly, so Season 1 is the skill shell and seed drops only (outcome B), and real
+     Farming starts in Season 2?
+2. **The engine overlay.** Real patches are personal [U]. Our client has no multiloc and the engine only sends locs to
+   everyone.
+   - OK to add the per-player loc overlay (engine change, existing `LocAddChange` packet only)?
+   - Or do you prefer shared, one-owner patches? That is not faithful and caps Farming at 4 bots.
