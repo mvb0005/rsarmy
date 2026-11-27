@@ -595,6 +595,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // pair of shears, and 6 in a row would also relog (2026-11-18). The 45 min stage limit still applies.
                     // and a hunt that timed out without its drop (op2 … timed out): imp beads are 5/128 a kill each, ~53 kills
                     // for all four, so a hunter making kills would hit 6 "failures" long before its beads (2026-11-18)
+                    // crafter 2's line waiting at a bank for a fare or food hand-over (crafter2.rs: Wait never): not a failure
+                    // (5 broke Feeders relogged every ~4 min, 2026-11-27)
+                    Status::Failed(why) if matches!(job, Job::Feeder | Job::Crafter2) && why == "wait timed out" => {}
                     Status::Failed(why) if questing && (why == "wait timed out" || (why.starts_with("op2 npc") && why.contains("timed out"))) => {}
                     // a training chop's timeout on a training tree: a missed roll, expected (quest::role::chop_quiet; 1 in 5
                     // still counts below). Fen Steel relogged on 6 in a row (2026-11-22)

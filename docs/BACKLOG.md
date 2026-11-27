@@ -38,8 +38,9 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Feeders. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
 11. **Law runes at Runecraft 54 via Entrana** (after Troll Stronghold gives law talismans). Entrana bans every weapon and
    armour (pickaxes too): crafter and ferries travel bare, bank-to-bank via Port Sarim. Exit: crafter 2 crafts laws.
-12. **A food source for the RC group** (crafter2.rs). The swarm-rc pod holds no food; crafter 2 buys one banana at
-   Wydin's (3 in stock, heal 2). A cooks' desk hand-off or a better shop would let RC bots carry real food.
+12. **A food source for the RC group** (crafter2.rs, handover.rs). **doing 2026-11-26**: noted hand-overs (f7d9f11) move
+   100 lobster notes per line member from Ada Chandl's Falador west food desk (17.8k) cross-pod; the nature line carries 2 a
+   leg (load 23) and tick-eats. Exit: every online line member banks food; status `split.food_short` empty.
 
 ## Later
 

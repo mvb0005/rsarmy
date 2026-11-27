@@ -92,6 +92,12 @@ pub const FOOD_NATURE: u32 = 2;
 pub const FOOD_LOW: u32 = 10;
 /// food to carry now: FOOD_NATURE on the nature line, none on the air line (no hostile npc on its walks)
 pub fn food_cap() -> u32 { if nature() { FOOD_NATURE } else { 0 } }
+/// crafter 2 carries more on its nature legs (it ate down to hp 3 by the ruins with 2, 2026-11-27): FOOD_C2_TRIP out of the
+/// bank, and in the temple it eats down to FOOD_NATURE before it takes a load (eat_tick; a 23 load needs the slots)
+pub const FOOD_C2_TRIP: u32 = 4;
+fn c2_cap() -> u32 { if nature() { FOOD_C2_TRIP } else { 0 } }
+/// on Karamja a line member eats at this many hp under its base (a jungle spider hits 5): one more hit never kills
+pub const EAT_MARGIN: u8 = 6;
 /// CRAFTER2 status line period
 const STATUS_EVERY: Duration = Duration::from_secs(300);
 
@@ -177,8 +183,29 @@ fn line_members(s: &Shared) -> Vec<String> { s.roster.iter().filter(|m| matches!
 /// and hit lately; a poison in peril) with the food the nature line carries. Fleeing is EventCtl's (flee_attackers).
 pub fn eat_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
     static EATERS: LazyLock<Mutex<std::collections::HashMap<String, crate::quest::survive::Eater>>> = LazyLock::new(Default::default);
+    static TOPUP: LazyLock<Mutex<std::collections::HashMap<String, u64>>> = LazyLock::new(Default::default);
     if army::in_trade(w) || (food_count(w) == 0 && crate::quest::survive::poison_cure(w).is_none()) { return; }
     let hp = w.level(3);
+    let base = w.base_level(3);
+    // crafter 2 in the temple eats its trip's extra food down to FOOD_NATURE (the load's slots); on Karamja anyone eats at
+    // base − EAT_MARGIN, so one more spider hit never kills (the Eater alone let Quartz fall to hp 3 by the ruins)
+    let in_temple = w.region() == Region::NatureAltar && food_count(w) > FOOD_NATURE;
+    let topup = on_karamja(w) && hp > 0 && hp + EAT_MARGIN <= base;
+    if in_temple || topup {
+        let mut t = TOPUP.lock().unwrap();
+        if t.get(name).is_none_or(|f| w.frames >= f + 4 || w.frames < *f) {
+            if let Some((o, slot)) = food_ids().find_map(|o| w.inv.first_slot(o).map(|s| (o, s))) {
+                out.op_held1(o, slot);
+                t.insert(name.to_string(), w.frames);
+                drop(t);
+                EATS.fetch_add(1, Ordering::Relaxed);
+                let why = if in_temple { "the trip's extra food, in the temple" } else { "on Karamja under the margin" };
+                sh.lock().unwrap().event(format!("{name}: CRAFTER2 FOOD ate at hp {hp}/{base} ({why}) at {:?} ({} food left)", w.pos(), food_count(w).saturating_sub(1)));
+                return;
+            }
+        }
+        if in_temple { return; }
+    }
     let (ate, flee) = {
         let mut e = EATERS.lock().unwrap();
         let e = e.entry(name.to_string()).or_default();
@@ -213,7 +240,8 @@ fn bank_food_count(w: &World) -> u32 { if w.bank_seen { crate::quest::survive::F
 /// food notes from a hand-over in the pack (banked at the nearest bank, where they become food)
 fn food_notes(w: &World) -> bool { crate::courier::food::KINDS.iter().any(|k| w.has(crate::courier::food::note(*k))) }
 /// a food in the pack that's kept (not junk): any food while we carry no more than the line's cap
-fn food_kept(w: &World, o: u16) -> bool { is_food(o) && food_count(w) <= food_cap() }
+fn food_kept(w: &World, o: u16) -> bool { food_kept_cap(w, o, food_cap()) }
+fn food_kept_cap(w: &World, o: u16, cap: u32) -> bool { is_food(o) && food_count(w) <= cap }
 fn food_ids() -> impl Iterator<Item = u16> { crate::quest::survive::FOOD.iter().map(|(o, _)| *o) }
 /// a nature trip may leave the mainland: FOOD_NATURE carried, or what's left when the bank has none, or already on the island
 pub fn food_ok(w: &World) -> bool {
@@ -224,12 +252,12 @@ pub fn food_ok(w: &World) -> bool {
 fn no_food(w: &World) -> bool { nature() && food_count(w) == 0 && w.bank_seen && bank_food(w).is_none() && !food_notes(w) && !on_karamja(w) }
 /// A bank visit's food on the nature line: up to FOOD_NATURE of the kind we hold (if banked), else the best banked.
 /// `held` is the food the pack keeps after the visit's deposits.
-fn food_ops(w: &World, held: u32, ops: &mut Vec<BankOp>) {
-    if !nature() || held >= FOOD_NATURE { return; }
+fn food_ops(w: &World, held: u32, target: u32, ops: &mut Vec<BankOp>) {
+    if !nature() || held >= target { return; }
     let have = food_ids().find(|o| held > 0 && w.has(*o) && w.bank_seen && w.bank.count(*o) > 0);
     let Some(f) = have.or_else(|| bank_food(w)) else { return };
     let mine = if held > 0 { w.inv.count(f) } else { 0 };
-    ops.push(BankOp::WithdrawN { obj: f, n: FOOD_NATURE - held + mine });
+    ops.push(BankOp::WithdrawN { obj: f, n: target - held + mine });
 }
 fn runes(w: &World) -> u32 { site::RUNES.iter().map(|r| w.inv.count(*r)).sum() }
 
@@ -298,9 +326,9 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
         if std::ptr::eq(here, line()) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
         // only the talisman, the rune stack and the line's food: anything else (a random event's gift) takes a slot a load needs
         let fare = |o: u16| nature() && o == COINS;
-        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || site::RUNES.contains(o) || food_kept(w, *o) || fare(*o))) {
+        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || site::RUNES.contains(o) || food_kept_cap(w, *o, c2_cap()) || fare(*o))) {
             let mut keep = vec![ESSENCE, line().talisman, COINS]; keep.extend(site::RUNES);
-            if food_count(w) <= food_cap() { keep.extend(food_ids()); }
+            if food_count(w) <= c2_cap() { keep.extend(food_ids()); }
             return vec![Action::Drop { keep }];
         }
         if !std::ptr::eq(here, line()) || w.in_danger() || runes(w) >= rune_bank_at() || (solo && stock) { return vec![site::exit_altar(w)]; }
@@ -310,7 +338,7 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     if let Some(v) = army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
     let food_ok = food_ok(w);
-    let junk = w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || (nature() && *o == COINS) || food_kept(w, *o)));
+    let junk = w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || (nature() && *o == COINS) || food_kept_cap(w, *o, c2_cap())));
     let loaded = w.inv.count(ESSENCE) > 0 && w.free_slots() == 0;
     // the desk (fed) or a full load (solo): in, with the talisman and food
     if w.has(line().talisman) && food_ok && !junk && fare_ok(w) && (!solo || loaded) { return to_altar(w, rt, 0); }
@@ -328,12 +356,12 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
 pub fn bank_ops(w: &World, solo: bool) -> Vec<BankOp> {
     let mut ops: Vec<BankOp> = vec![];
     for (o, _) in w.inv.slots.iter().flatten() {
-        let keep = *o == ESSENCE || *o == line().talisman || food_kept(w, *o) || (nature() && *o == COINS);
+        let keep = *o == ESSENCE || *o == line().talisman || food_kept_cap(w, *o, c2_cap()) || (nature() && *o == COINS);
         if !keep && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
     }
     if !w.has(line().talisman) { ops.push(BankOp::WithdrawOne(line().talisman)); }
     fare_ops(w, &mut ops);
-    food_ops(w, if food_count(w) <= food_cap() { food_count(w) } else { 0 }, &mut ops);
+    food_ops(w, if food_count(w) <= c2_cap() { food_count(w) } else { 0 }, FOOD_C2_TRIP, &mut ops);
     if solo { ops.push(BankOp::Withdraw { obj: ESSENCE, got: ESSENCE, noted: false, min: 1 }); }
     ops
 }
@@ -407,7 +435,7 @@ pub fn feeder_bank_ops(w: &World, ferry: bool) -> Vec<BankOp> {
         if (1..ld).contains(&w.inv.count(ESSENCE)) || (ferry && w.has(ESSENCE)) { ops.push(BankOp::DepositAll(ESSENCE)); }
         if ferry && !w.has(NATURE_TALISMAN) { ops.push(BankOp::WithdrawOne(NATURE_TALISMAN)); }
         fare_ops(w, &mut ops);
-        food_ops(w, if food_count(w) <= food_cap() { food_count(w) } else { 0 }, &mut ops);
+        food_ops(w, if food_count(w) <= food_cap() { food_count(w) } else { 0 }, FOOD_NATURE, &mut ops);
         if !ferry && w.inv.count(ESSENCE) < ld { ops.push(BankOp::WithdrawN { obj: ESSENCE, n: ld }); }
         return ops;
     }
@@ -518,6 +546,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             return;
         }
         if exec.busy() && !army::in_trade(w) { return; }
+        // the trip's extra food is eaten first (eat_tick): a load needs the slots
+        if !army::in_trade(w) && food_count(w) > FOOD_NATURE { return; }
         // exactly load() a trade (offered by count): our talisman, runes, fare and food leave room for that many, never 27
         crate::desk::owner_tick(name, &[desk()], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, load())]));
         return;
@@ -691,14 +721,14 @@ mod tests {
         w.me.pos = Some(ard); w.bank_seen = true; w.bank.slots = vec![Some((COINS, 10_000)), Some((379, 100))];
         w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((COINS, 300));
         let v = plan(&w, &rt);
-        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.last() == Some(&BankOp::WithdrawN { obj: 379, n: FOOD_NATURE })), "{v:?}");
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.last() == Some(&BankOp::WithdrawN { obj: 379, n: FOOD_C2_TRIP })), "{v:?}");
         w.inv.slots[2] = Some((379, 1));
         let v = plan(&w, &rt);
-        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.last() == Some(&BankOp::WithdrawN { obj: 379, n: FOOD_NATURE })), "one held: one more: {v:?}");
-        w.inv.slots[3] = Some((379, 1));
-        assert!(to_altar_plan(&plan(&w, &rt)), "two lobsters and the fare: in: {:?}", plan(&w, &rt));
-        // three: the extra goes back
-        w.inv.slots[4] = Some((379, 1));
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.last() == Some(&BankOp::WithdrawN { obj: 379, n: FOOD_C2_TRIP })), "one held: the rest: {v:?}");
+        w.inv.slots[3] = Some((379, 1)); w.inv.slots[4] = Some((379, 1)); w.inv.slots[5] = Some((379, 1));
+        assert!(to_altar_plan(&plan(&w, &rt)), "four lobsters and the fare: in: {:?}", plan(&w, &rt));
+        // five: the extra goes back
+        w.inv.slots[6] = Some((379, 1));
         assert!(matches!(plan(&w, &rt).as_slice(), [Action::BankOps { ops, .. }] if ops.contains(&BankOp::DepositAll(379))));
         // none anywhere: wait at the bank
         let mut w = world(0);
@@ -715,6 +745,8 @@ mod tests {
         w.inv.slots[3] = Some((379, 1)); w.inv.slots[4] = Some((379, 1));
         assert!(plan(&w, &rt).is_empty(), "food kept in the temple: {:?}", plan(&w, &rt));
         assert_eq!(w.free_slots() as u32, NATURE_LOAD);
+        w.inv.slots[5] = Some((379, 1)); w.inv.slots[6] = Some((379, 1));
+        assert!(plan(&w, &rt).is_empty(), "the trip's four are kept (eat_tick eats two before a load): {:?}", plan(&w, &rt));
         // food notes from Ada's hand-over at Falador west: banked there
         let mut w = world(0);
         w.me.pos = Some((2946, 3368, 0)); w.bank_seen = true; w.bank.slots = vec![Some((COINS, 1000))];
