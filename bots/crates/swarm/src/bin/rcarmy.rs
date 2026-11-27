@@ -363,6 +363,16 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                     _ => {}
                 }
+                // a staged scene (scene.rs, the lore engine): a cast leader leaves its job at a safe moment (no trade, no fight,
+                // no desk handshake), walks to its mark and speaks its lines; it owns the bot until the scene ends, for every job
+                {
+                    let safe = !army::in_trade(&w) && (job != Job::Duelist || duel.g_target.is_none())
+                        && !(job == Job::Crafter && sh.lock().unwrap().trade.current.is_some());
+                    if swarm::scene::tick(name, &w, &mut ss.out, &mut exec, sh, safe) {
+                        if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                        continue;
+                    }
+                }
                 // the curriculum fleet (swarm::fleet) plans its own jobs; none of the RC planner and role loops below apply
                 if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) {
                     job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(job);
@@ -937,6 +947,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if let Some(n) = v["coin_test"].as_str().filter(|n| !n.is_empty()) { if s.coin_test_seen.as_deref() != Some(n) { s.coin_test_seen = Some(n.to_string()); s.event(format!("control: coin_test → {n}")); swarm::quest::role::coins_want(n); } }
     // "handover": [{from, to, obj, n, bank}] → cross-pod hand-overs; the same list goes into both pods' files (handover.rs)
     swarm::handover::set_control(&v["handover"]);
+    // "scene": a staged scene (scene.rs, the lore engine): its cast gathers and speaks a script; the same entry in every pod
+    swarm::scene::set_control(&v["scene"]);
     // "meet_test": "<Steel>" → that Steel wants 300 feathers by PM meet, once per new value (chatmarket.rs)
     if let Some(n) = v["meet_test"].as_str().filter(|n| !n.is_empty()) { if swarm::chatmarket::test_want(n) { s.event(format!("control: meet_test → {n}")); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);

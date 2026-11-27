@@ -31,6 +31,7 @@ pub mod dispatch;
 pub mod net;
 pub mod prof;
 pub mod routes;
+pub mod scene;
 pub mod sched;
 pub mod task;
 pub mod site;

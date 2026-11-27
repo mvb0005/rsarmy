@@ -1,0 +1,43 @@
+# The lore engine
+
+Status (2026-11-26): first slice. A local LLM (the Chronicler) writes a council of the faction leaders, and the
+leaders act it out in game: they leave their jobs, walk to the Edgeville bank (where the Muster was held), speak the
+lines in public chat on a shared clock, and go back to work. This is phase F3 of the charter
+(`docs/factions/charter.html`). The canon is `docs/factions/LORE.md` plus each Faction's `spec.backstory`, which the
+factions work owns. This engine reads the canon and never edits it.
+
+## Pieces
+- **The Chronicler** (`infra/k8s/base/chronicler.yaml`): llama.cpp's server on CPU in the `rsarmy` cluster, with
+  Qwen2.5-7B-Instruct Q4_K_M. Requests 2 CPU / 6 Gi, limits 4 CPU / 7 Gi. The model downloads onto its volume on first
+  boot. The GPU is not in the cluster (recreating the cluster with GPU flags is the user's call, `rsarmy-recreate`).
+- **The council writer** (`bots/tools/council.py`): builds the prompt from the canon, the Faction objects (members,
+  jobs) and the leaders' live Bot status. It asks for JSON under a schema (speaker enum, 80-character lines) and
+  validates the result. A rejected script is sent back with its errors and regenerated, never trimmed. Then it times
+  the lines, gets each leader's ETA from webwalk, writes the `scene` into every swarm pod's control file, and appends
+  the chapter to `bots/data/chronicle.jsonl`.
+- **The scene engine** (`bots/crates/swarm/src/scene.rs`, control key `scene`): one hook in rcarmy's session loop,
+  ahead of the fleet branch, so it covers every job. It works cross-pod the way `handover.rs` does: the cast spans
+  `swarm`, `swarm-rc` and `swarm-wood`, every pod gets the same entry, and each bot acts on the node's wall clock.
+
+## Rules
+- **Cast:** every Faction's `spec.leader` that has a Bot. Oathbreaker has no account yet, so he is spoken of but absent.
+- **Validator:** the speaker must be in the cast; each leader speaks twice or more; 8–16 lines; each line is at most 80
+  characters and uses only the WordPack charset (anything else would show as a space); every capitalised word that
+  doesn't start a sentence must appear in the canon.
+- **Timing:** gather now, first line after the slowest leader's ETA plus 90 s, a 5–8 s pause per line, and release
+  25 s after the last line. A scene can never hold the cast longer than 30 minutes.
+- **Staging:** a leader leaves its job only at a safe moment: not trading, not in a fight (Duelist `g_target`), and,
+  for the Crafter, no desk handshake. Runelord leaves the altar through its portal first. A line more than 20 s overdue
+  is skipped, never said out of order. Lines already said are kept in `.tui/scene.json` on the pod volume, so a hot
+  reload never repeats one.
+- **Cost:** a council takes the four leaders off their jobs for about 5 minutes, and the Quartermaster desk and
+  Runelord's crafting stop for that time. Keep councils rare (about one an hour at most).
+
+## Run
+```
+bots/tools/council.py --dry-run                 # generate and validate, print the scene, stage nothing
+bots/tools/council.py [--tension 1-5]           # generate, validate, stage in every pod
+bots/tools/council.py --script s.json           # stage a hand-written script (no LLM)
+bots/tools/council.py --status | --clear        # what each pod holds and its SCENE lines; drop the scene
+```
+Each pod logs `SCENE <id>: called / says [i] / skipped / over; back to work`, and listeners log `heard <bot>: <text>`.
