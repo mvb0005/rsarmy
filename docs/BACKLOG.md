@@ -39,6 +39,8 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    100 lobster notes per line member from Ada Chandl's Falador west food desk (17.8k) cross-pod; the nature line carries 2 a
    leg (load 23) and tick-eats. Exit: every online line member banks food; status `split.food_short` empty.
 
+13. **Adamant smithing levels** (stock.rs, fleet.rs iron_plan). **doing 2026-11-26**. Smiths at 73-76 need 77-88 for adamant full helm, kite, legs and body. Plan the xp route and make the Smiths make the best-xp piece the bar supply supports.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
@@ -53,7 +55,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
   not Cook-bound. Add guild Fishers only if cooked demand (giants, shifts, quests) ever outpaces the 71k stock; otherwise
   move surplus guild Cooks back to fishing.
 
-- Adamant smithing levels: Smiths at 73-75 need 77-88 for adamant full helm, kite, legs and body. Plan the xp route.
 - Woodcutters' 18.5M banked arrow shafts → headless arrows (Fletching xp) needs a cross-pod route (swarm-wood ↔ swarm).
 - Nature runecrafting (Runecraft 44, Karamja altar) once enough nature talismans are banked (~6/day).
 - Law runecrafting (Runecraft 54, Entrana: no weapons/armour; travel unequipped).

@@ -149,6 +149,12 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - **Anvils:** adamant bars go only to anvil Smiths at 73+ (`smiths_bar`, `stock::bar_level`: the med helm). Stock: adamant
   scimitar 30 (75), med helm 30 (73); full helm, kite, legs and body 20 each wait for 77-88. With nothing under target a
   Smith can make, every target counts double (`RAISE`), so the anvils keep making steel and mithril kits.
+- **Adamant levels / xp mode (2026-11-26):** with every piece at its raised target 8 of 12 Smiths gained nothing (1.5k xp/h each). Smithing
+  xp is per bar (steel 37.5, mithril 50, adamant 62.5), so it is bar-limited. The **xp lead** (`fleet::xp_lead`: the online anvil Smith
+  with the most xp under 88) alone smiths the best-xp stock piece its bars make (`stock::xp_piece`: dearest bar, then the biggest
+  piece: platebodies), and the courier brings it bars the Smiths hold over `stock::XP_RESERVE` (adamant 300, mithril 1000, steel 4000;
+  `anvil_short`, only when nothing else is short). The pieces stay in the lead's bank; they go to the Quartermaster only while its bank
+  is under 2x target (`stock::wanted`).
 - **Steels:** `duel::WEAPONS` starts with the adamant scimitar (slash style), so the book orders it from a 75 once a Smith
   holds 2 adamant bars. Pickaxes stay Nurmof's (rune for 45 of 79 Diggers); the adamant axe is not in the stock yet (the
   cross-pod axe drop is `MITHRIL_AXE` only).
