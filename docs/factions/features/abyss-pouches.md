@@ -20,9 +20,9 @@ orb and book objs, and their models and anims. Stand-ins only where a conversion
 ### In
 - **The Mage of Zamorak** at the Lum source in the Wilderness (level 6) and in the Varrock chaos temple: Talk-to,
   **Trade** (the rune shop), **Teleport**. He refuses to talk or trade with anyone wearing Saradomin or Guthix items.
-- **The shop:** today's stock (fire, water, air, earth, mind, body, chaos and death runes; body leaves and blood
-  arrives after the miniquest, as in OSRS), today's prices and stock sizes. Blood runes stay off the shelf until a
-  blood source exists in our game (they have no use in 274's spellbook); that one line is ours and is labelled.
+- **The shop** (user, 2026-11-27: "only sell what we already have access to in shops. Don't provide new access to
+  laws or natures"): today's stock list, cut down to the runes some existing rev-274 shop already sells. Never law,
+  nature or blood. Today's prices and stock sizes.
 - **Enter the Abyss** as section 1.4: orb, three distinct teleporters, 1,000 xp, abyssal book, small pouch.
 - **The teleport:** from the Wilderness mage only, after the miniquest. On arrival the player is skulled and
   Prayer drops to 0. It works under Tele Block. Arrival is at a random point of the outer ring.

@@ -89,6 +89,12 @@ skill, growth timers, patches across the map) is the big one. Castle Wars has it
    being from the house that will benefit. Think of it like we are constructing the feature, also roleplay that as
    well." See docs/factions/WORKS.md.
 
+8. (2026-11-27, to the orchestrator) **The Blast Furnace is worked by players** together (pedals, pump, stove, belt):
+   "it should be collaborative". **Farming seeds the older way:** drops and Master Farmers, no seed shop. **The Mage
+   of Zamorak sells only runes that existing shops already sell**; no new access to laws or natures. **Tick rate is
+   not a gate yet:** "focus on building the 5 features". **Lore posts during development:** the Architect posts in
+   each work's thread as the build moves; deploys need no other sign-off.
+
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
   (hand-written: title, creed, motto, seat, colour, leader, groups, covets, house, bankers, backstory).
