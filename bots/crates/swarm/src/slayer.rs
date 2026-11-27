@@ -109,7 +109,7 @@ pub struct Task { pub name: String, pub left: u32, pub wild: bool }
 
 #[derive(Default)]
 struct St { task: Option<Task>, asked: u16, check_due: bool, seq: u64, chat_seen: u64, done: Vec<(String, bool, Instant)>,
-    last_check: Option<Instant>, xp0: Option<(u32, Instant)>, status_at: Option<Instant>, shrunk: bool, test_seq: u32 }
+    probed: bool, last_check: Option<Instant>, xp0: Option<(u32, Instant)>, status_at: Option<Instant>, shrunk: bool, test_seq: u32 }
 
 static ST: LazyLock<Mutex<HashMap<String, St>>> = LazyLock::new(Default::default);
 static NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
@@ -161,6 +161,17 @@ pub fn parse_check(m: &str) -> Option<Task> {
     Some(Task { name: name.to_string(), left, wild })
 }
 
+/// "You're still hunting X; you have N to go." (Vannaka) / "You're still meant to be slaying X in the Wilderness;
+/// you have N to go." (Krystilia) → task
+pub fn parse_still(text: &str) -> Option<Task> {
+    let (what, wild) = if let Some(i) = text.find("You're still hunting ") { (&text[i + "You're still hunting ".len()..], false) }
+        else if let Some(i) = text.find("You're still meant to be slaying ") { (&text[i + "You're still meant to be slaying ".len()..], true) } else { return None };
+    let (name, rest) = what.split_once("; you have ")?;
+    let left = rest.split_whitespace().next()?.parse().ok()?;
+    let name = name.strip_suffix(" in the Wilderness").unwrap_or(name);
+    Some(Task { name: name.to_string(), left, wild })
+}
+
 /// Every frame, for every fighter: read the game's Slayer lines (messages by sequence number, so rcarmy's per-frame
 /// drain of `w.messages` doesn't hide them, and the master's chat page while the dialogue runs).
 pub fn observe(name: &str, w: &World) {
@@ -168,6 +179,8 @@ pub fn observe(name: &str, w: &World) {
     if !enabled(name) { return; }
     let mut all = ST.lock().unwrap();
     let st = all.entry(name.to_string()).or_default();
+    // a new session (relog, reload) starts the World's counters again: read from the start, and ask the gem first
+    if w.msg_seq < st.seq || w.chat_seq < st.chat_seen { st.seq = 0; st.chat_seen = 0; st.probed = false; }
     for (seq, m) in w.recent.iter() {
         if *seq <= st.seq { continue; }
         st.seq = *seq;
@@ -177,6 +190,7 @@ pub fn observe(name: &str, w: &World) {
         } else if m.contains("You need something new to hunt.") {
             st.task = None;
         } else if m.contains("You've completed") && m.contains("return to a Slayer master") {
+            st.probed = true;
             if let Some(t) = st.task.take() {
                 eprintln!("[rcarmy] SLAYER {name}: TASK COMPLETE {} ({}): {m}", t.name, if t.wild { "Krystilia, Wilderness" } else { "Vannaka" });
                 st.done.push((t.name, t.wild, Instant::now()));
@@ -191,6 +205,10 @@ pub fn observe(name: &str, w: &World) {
             eprintln!("[rcarmy] SLAYER {name}: ASSIGNED {n} {t} by {}", if wild { "Krystilia" } else { "Vannaka" });
             st.task = Some(Task { name: t, left: n, wild });
             st.check_due = true; st.shrunk = false;
+        } else if let Some(t) = parse_still(&txt) {
+            st.chat_seen = w.chat_seq;
+            eprintln!("[rcarmy] SLAYER {name}: master says still {} {} left", t.left, t.name);
+            st.task = Some(t); st.probed = true;
         } else if txt.contains("too weak to take on my tasks") || txt.contains("not experienced enough for my tasks") {
             st.chat_seen = w.chat_seq;
             eprintln!("[rcarmy] SLAYER {name}: refused: {}", txt.chars().take(140).collect::<String>());
@@ -204,6 +222,10 @@ pub fn observe(name: &str, w: &World) {
         let h = t0.elapsed().as_secs_f64() / 3600.0;
         let rate = if h > 0.01 { (xp.saturating_sub(x0)) as f64 / h } else { 0.0 };
         eprintln!("[rcarmy] SLAYER {name}: task {:?}, done {}, Slayer xp {xp} ({rate:.0}/h)", st.task.as_ref().map(|t| (t.name.clone(), t.left, t.wild)), st.done.len());
+        // a task no pen serves: the bot keeps it (no Turael, no points to skip with) and earns no credit; triage sees this
+        if let Some(t) = st.task.as_ref().filter(|t| !PENS.iter().any(|(n, wild, _)| *n == t.name && *wild == t.wild)) {
+            eprintln!("[rcarmy] SLAYER {name}: STUCK {} {}{} (no pen)", t.left, t.name, if t.wild { " (Wilderness)" } else { "" });
+        }
     }
 }
 
@@ -227,6 +249,11 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
             Action::Shop { npc: KRYSTILIA, sell: vec![], buy: Some((GEM, 0)), until: Cond::Has(GEM), timeout: 40 }]);
     }
     let Some(t) = st.task.clone() else {
+        // task unknown (a new session): the gem says, before any trip to a master
+        if !st.probed && w.has(GEM) {
+            st.probed = true;
+            return Some(vec![Action::Wield { obj: GEM, until: Cond::Any(vec![Cond::Msg("more to go"), Cond::Msg("something new to hunt")]), timeout: 10 }]);
+        }
         let m = master_for(w);
         st.asked = m;
         let at = if m == KRYSTILIA { KRYSTILIA_AT } else { VANNAKA_AT };
@@ -269,5 +296,7 @@ mod tests {
         assert_eq!(parse_check("You're assigned to kill hill giants; only 37 more to go."), Some(Task { name: "hill giants".into(), left: 37, wild: false }));
         assert_eq!(parse_check("You're assigned to kill skeletons in the Wilderness; only 3 more to go."), Some(Task { name: "skeletons".into(), left: 3, wild: true }));
         assert_eq!(parse_check("You need something new to hunt."), None);
+        assert_eq!(parse_still("Vannaka You're still hunting ogres; you have 12 to go. Come back when you've finished your task."), Some(Task { name: "ogres".into(), left: 12, wild: false }));
+        assert_eq!(parse_still("Krystilia You're still meant to be slaying rogues in the Wilderness; you have 3 to go. Come back"), Some(Task { name: "rogues".into(), left: 3, wild: true }));
     }
 }

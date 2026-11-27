@@ -109,7 +109,9 @@ pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064,
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
 /// Wilderness pen, Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
-    if pen.name == HOBGOBLINS.name || pen.name.contains("wild") { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
+    // (a pen in the surface Wilderness: Edgeville, as the hobgoblins; the Slayer task pens there too, slayer.rs)
+    let wild = pen.zone.0 >= 2944 && pen.zone.2 <= 3391 && pen.zone.1 >= 3520 && pen.zone.3 < 6400;
+    if pen.name == HOBGOBLINS.name || wild { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
 }
 /// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user
 /// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
