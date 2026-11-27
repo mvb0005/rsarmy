@@ -1,0 +1,319 @@
+//! Farming F1 test (docs/factions/features/farming.md, "Exit criterion"). TEST WORLD ONLY (tw-farming): it uses
+//! staff cheats and debugprocs. Never point it at world-0.
+//!   scripts/testworld.sh forward farming &   (web 18928, game 53634)
+//!   cargo run --release --bin farmingtest -- --port 53634 --web-port 18928 --content /home/mvb/rsarmy/wt/content-farming
+//! At the Falador patches, one crop each in an allotment, the flower patch and the herb patch: rake, compost, plant,
+//! water, disease, cure, death and clear, protect by payment, harvest with lives; the bin's rot cycle; leprechaun
+//! store and noting; and a second account at the same patch seeing its own (weedy) patch. Growth is driven by the
+//! test world's clock cheat (~farmadvance). Ids come from the content checkout's pack files.
+//! `--phase restart-check` (after `kubectl rollout`-free container restart) checks a planted crop kept its stage.
+use anyhow::{bail, Context, Result};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use swarm::net::{self, Endpoint, Session};
+use swarm::world::World;
+use tokio::io::AsyncReadExt;
+
+struct Ids { obj: HashMap<String, u16>, loc: HashMap<String, u16>, npc: HashMap<String, u16>, com: HashMap<String, u16> }
+impl Ids {
+    fn load(content: &str) -> Result<Ids> {
+        let rd = |k: &str| -> Result<HashMap<String, u16>> {
+            let t = std::fs::read_to_string(format!("{content}/pack/{k}.pack")).with_context(|| format!("{content}/pack/{k}.pack"))?;
+            Ok(t.lines().filter_map(|l| l.split_once('=')).filter_map(|(i, n)| Some((n.trim().to_string(), i.trim().parse().ok()?))).collect())
+        };
+        Ok(Ids { obj: rd("obj")?, loc: rd("loc")?, npc: rd("npc")?, com: rd("interface")? })
+    }
+    fn o(&self, n: &str) -> u16 { *self.obj.get(n).unwrap_or_else(|| panic!("obj {n}")) }
+    fn l(&self, n: &str) -> u16 { *self.loc.get(n).unwrap_or_else(|| panic!("loc {n}")) }
+    fn n(&self, n: &str) -> u16 { *self.npc.get(n).unwrap_or_else(|| panic!("npc {n}")) }
+    fn c(&self, n: &str) -> u16 { *self.com.get(n).unwrap_or_else(|| panic!("com {n}")) }
+}
+
+struct Bot { name: String, ss: Session, w: World, rbuf: Vec<u8> }
+impl Bot {
+    async fn login(ep: &Endpoint, name: &str) -> Result<Bot> {
+        let (stream, enc, dec) = net::connect(ep, name, "rsarmy-rc").await?;
+        Ok(Bot { name: name.into(), ss: Session::new(stream, enc, dec), w: World::default(), rbuf: vec![0u8; 65536] })
+    }
+    async fn pump(&mut self, ms: u64) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+        loop {
+            match tokio::time::timeout_at(deadline, self.ss.stream.read(&mut self.rbuf)).await {
+                Err(_) => return Ok(()),
+                Ok(r) => {
+                    let n = r?; anyhow::ensure!(n > 0, "{}: server closed the connection", self.name);
+                    self.ss.frames.push(&self.rbuf[..n]);
+                    while let Some(f) = self.ss.frames.next()? { self.w.on_frame(f.opcode, &f.body); }
+                }
+            }
+        }
+    }
+    async fn send(&mut self) -> Result<()> { self.ss.flush().await }
+    async fn cheat(&mut self, c: &str) -> Result<()> { self.ss.out.cheat(c); self.send().await?; self.pump(700).await }
+    /// the loc type this player is shown on a tile (the view), if the server ever changed it
+    fn shown(&self, x: i32, z: i32) -> Option<u16> { self.w.loc_changed(x, z) }
+    fn count(&self, id: u16) -> u32 { self.w.inv.count(id) }
+    async fn wait<F: Fn(&Bot) -> bool>(&mut self, what: &str, secs: u64, f: F) -> Result<()> {
+        let t = Instant::now();
+        while !f(self) {
+            if t.elapsed() > Duration::from_secs(secs) {
+                bail!("{}: timed out waiting for {what} (last messages: {:?})", self.name, self.w.recent.iter().rev().take(4).map(|(_, m)| m.clone()).collect::<Vec<_>>());
+            }
+            // continue any open dialogue
+            self.ss.out.keepalive(); self.send().await?; self.pump(300).await?;
+        }
+        Ok(())
+    }
+    async fn wait_msg(&mut self, seq: u64, needle: &str, secs: u64) -> Result<()> {
+        let n = needle.to_string();
+        self.wait(&format!("message '{needle}'"), secs, move |b| b.w.msg_since(seq, &n)).await
+    }
+    /// use an inventory item on the patch tile (the client sends the type it was shown)
+    async fn use_on(&mut self, x: i32, z: i32, base: u16, obj: u16) -> Result<u64> {
+        let slot = self.w.inv.first_slot(obj).with_context(|| format!("{}: no obj {obj} in inventory", self.name))?;
+        let id = self.shown(x, z).unwrap_or(base);
+        let here = self.w.pos().map(|(px, pz, _)| (px, pz)).unwrap_or((x, z));
+        let seq = self.w.msg_seq;
+        self.ss.out.op_loc_u(id, x, z, here, obj, slot, false); self.send().await?;
+        Ok(seq)
+    }
+    async fn op(&mut self, op: u8, x: i32, z: i32, base: u16) -> Result<u64> {
+        let id = self.shown(x, z).unwrap_or(base);
+        let seq = self.w.msg_seq;
+        self.ss.out.op_loc(op, id, x, z, false); self.send().await?;
+        Ok(seq)
+    }
+}
+
+fn pass(s: &str) { println!("PASS {s}"); }
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let (mut host, mut port, mut web_port) = ("127.0.0.1".to_string(), 53634u16, 18928u16);
+    let mut key = format!("{root}/keys/login-rsa.json");
+    let mut content = "/home/mvb/rsarmy/wt/content-farming".to_string();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 100000;
+    let (mut a_name, mut b_name, mut phase) = (format!("fma{stamp}"), format!("fmb{stamp}"), "all".to_string());
+    let mut it = std::env::args().skip(1);
+    while let Some(k) = it.next() {
+        let mut v = || it.next().with_context(|| format!("{k} needs a value"));
+        match k.as_str() {
+            "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?,
+            "--key" => key = v()?, "--content" => content = v()?, "--a" => a_name = v()?, "--b" => b_name = v()?,
+            "--phase" => phase = v()?, _ => bail!("unknown arg {k}"),
+        }
+    }
+    anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): farmingtest uses cheats");
+    let ids = Ids::load(&content)?;
+    let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    // Falador: allotment north-west (patch 0, loc377_8550), flower (2, 7847), herb (3, 8150), bin (4, 7836)
+    let (ax, az, abase) = (3050, 3307, ids.l("loc377_8550"));
+    let (fx, fz, fbase) = (3054, 3307, ids.l("loc377_7847"));
+    let (hx, hz, hbase) = (3058, 3311, ids.l("loc377_8150"));
+    let (bx, bz, bbase) = (3056, 3312, ids.l("loc377_7836"));
+    let child = |n: u32| ids.l(&format!("loc377_{n}"));
+    let (rake, dibber, spade, can8, compost, supercompost, cure) =
+        (ids.o("obj377_5341"), ids.o("obj377_5343"), ids.o("spade"), ids.o("obj377_5340"), ids.o("obj377_6032"), ids.o("obj377_6034"), ids.o("obj377_6036"));
+    let (potato_seed, marigold_seed, guam_seed, weeds) = (ids.o("obj377_5318"), ids.o("obj377_5096"), ids.o("obj377_5291"), ids.o("obj377_6055"));
+    let (potato, marigolds, grimy_guam, bucket, cert_potato) = (ids.o("potato"), ids.o("obj377_6010"), ids.o("unidentified_guam"), ids.o("bucket_empty"), ids.o("cert_potato"));
+
+    let mut a = Bot::login(&ep, &a_name).await?;
+    a.pump(2500).await?;
+    if phase == "restart-check" {
+        a.pump(1500).await?;
+        let s = a.shown(ax, az);
+        println!("after restart: {a_name} sees {:?} at the allotment (potato seed {}, potato plants {}..{})", s, child(8558), child(8559), child(8561));
+        anyhow::ensure!(matches!(s, Some(t) if t != child(8576) && t != child(8573)), "FAIL restart: the crop is gone");
+        pass("restart: the crop is still there");
+        return Ok(());
+    }
+    for c in ["setvar tutorial 1000", "tele 0,47,51,45,45", "setstat farming 99", "setstat thieving 99"] { a.cheat(c).await?; }
+    // relog: the login script opens the side tabs (the inventory included) only once the tutorial is done
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut a = Bot::login(&ep, &a_name).await?;
+    a.pump(2500).await?;
+    // the cheats' give names are obj debugnames
+    for (o, n) in [("obj377_5341", 1), ("obj377_5343", 1), ("spade", 1), ("obj377_5340", 1), ("obj377_6032", 3), ("obj377_6034", 1),
+                   ("obj377_6036", 2), ("obj377_5318", 6), ("obj377_5096", 1), ("obj377_5291", 2)] {
+        a.cheat(&format!("give {o} {n}")).await?;
+    }
+    a.pump(1500).await?;
+    println!("{a_name} at {:?}, inventory used {}; sees allotment {:?} (weeds {}), flower {:?}, herb {:?}, bin {:?}",
+        a.w.pos(), a.w.inv.used(), a.shown(ax, az), child(8576), a.shown(fx, fz), a.shown(hx, hz), a.shown(bx, bz));
+    anyhow::ensure!(a.count(rake) == 1 && a.count(potato_seed) == 6 && a.w.inv.used() <= 12, "setup failed: the give cheats didn't work (is {a_name} staff 4 on the test world?)");
+    anyhow::ensure!(a.shown(ax, az) == Some(child(8576)), "FAIL view: a fresh account should be sent the weedy allotment child");
+    pass("view: a fresh account sees its weedy allotment (loc view on login)");
+
+    // ---- allotment: rake, compost, plant, water ----
+    let seq = a.use_on(ax, az, abase, rake).await?;
+    a.wait_msg(seq, "successfully clear the patch", 40).await?;
+    anyhow::ensure!(a.shown(ax, az) == Some(child(8573)), "FAIL rake: allotment shows {:?}, want the clear patch {}", a.shown(ax, az), child(8573));
+    pass(&format!("rake: 3 weeds raked (weeds in inventory {}), patch clear", a.count(weeds)));
+    let seq = a.use_on(ax, az, abase, compost).await?;
+    a.wait_msg(seq, "with compost", 20).await?;
+    pass("compost: allotment treated");
+    let seq = a.use_on(ax, az, abase, potato_seed).await?;
+    a.wait_msg(seq, "You plant 3", 20).await?;
+    a.wait("the potato seed child", 10, |b| b.shown(ax, az) == Some(child(8558))).await?;
+    pass("plant: 3 potato seeds, allotment shows the seed stage");
+    let seq = a.use_on(ax, az, abase, can8).await?;
+    a.wait_msg(seq, "You water", 20).await?;
+    a.wait("the watered child", 10, |b| b.shown(ax, az) == Some(child(8563))).await?;
+    pass("water: watered seed stage shown, can now (7)");
+
+    // ---- a second account at the same patch sees its own ----
+    let mut b = Bot::login(&ep, &b_name).await?;
+    b.pump(2000).await?;
+    for c in ["setvar tutorial 1000", "tele 0,47,51,45,45"] { b.cheat(c).await?; }
+    b.ss.out.logout(); b.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut b = Bot::login(&ep, &b_name).await?;
+    b.pump(1500).await?;
+    println!("{b_name} sees allotment {:?}; {a_name} sees {:?}", b.shown(ax, az), a.shown(ax, az));
+    anyhow::ensure!(b.shown(ax, az) == Some(child(8576)) && a.shown(ax, az) == Some(child(8563)), "FAIL personal: the two accounts should see different patches");
+    pass("personal: two accounts at the same allotment each see their own patch");
+    b.ss.out.logout(); b.send().await?;
+
+    // ---- disease, cure, grow; disease again, death, clear ----
+    a.cheat("~farmadvance 10").await?;
+    a.wait("growth to stage 2", 10, |b| b.shown(ax, az) == Some(child(8559))).await?;
+    pass("growth: one 10-minute tick -> potato plant stage 2 (watering lasted one cycle)");
+    a.cheat("~farmdisease 0").await?;
+    a.wait("the diseased child", 10, |b| b.shown(ax, az) == Some(child(8567))).await?;
+    let seq = a.use_on(ax, az, abase, cure).await?;
+    a.wait_msg(seq, "restored to health", 20).await?;
+    a.wait("the cured child", 10, |b| b.shown(ax, az) == Some(child(8559))).await?;
+    pass("disease + cure: diseased stage 2 shown, plant cure restores it");
+    a.cheat("~farmdisease 0").await?;
+    a.cheat("~farmadvance 10").await?;
+    a.wait("the dead child", 10, |b| b.shown(ax, az) == Some(child(8570))).await?;
+    pass("death: a diseased crop dies at its next tick");
+    let seq = a.use_on(ax, az, abase, spade).await?;
+    a.wait_msg(seq, "cleared this patch", 20).await?;
+    a.wait("the clear patch", 10, |b| b.shown(ax, az) == Some(child(8573))).await?;
+    pass("clear: the dead crop dug up, patch clear");
+
+    // ---- protect by payment (Elstan, Pay (north-west): 2 buckets of compost for potatoes), grow, harvest ----
+    let seq = a.use_on(ax, az, abase, potato_seed).await?;
+    a.wait_msg(seq, "You plant 3", 20).await?;
+    a.cheat("give obj377_6032 2").await?;
+    let elstan = ids.n("npc377_2323");
+    let nid = a.w.npcs.list.iter().find(|n| n.ntype == elstan).map(|n| n.nid).context("Elstan is not in view")?;
+    a.ss.out.op_npc(2, nid); a.send().await?;
+    a.wait("the payment choice", 15, |b| b.w.chat == Some(ids.c("multi2"))).await?;
+    a.ss.out.if_button(ids.c("multi2:com_1")); a.send().await?;
+    a.pump(1500).await?;
+    a.ss.out.resume(); a.send().await?; a.pump(800).await?;
+    let seq = a.op(2, ax, az, abase).await?;
+    a.wait_msg(seq, "A gardener is looking after this patch", 15).await?;
+    pass(&format!("payment: Elstan took 2 compost (left {}) and protects the allotment", a.count(compost)));
+    for _ in 0..4 { a.cheat("~farmadvance 10").await?; }
+    a.wait("the grown potatoes", 10, |b| b.shown(ax, az) == Some(child(8562))).await?;
+    pass("growth: 4 ticks to fully grown (no disease while protected)");
+    let p0 = a.count(potato);
+    let seq = a.op(1, ax, az, abase).await?;
+    a.wait_msg(seq, "now empty", 120).await?;
+    let got = a.count(potato) - p0;
+    println!("harvest: {got} potatoes from 4 lives (3 + compost) at Farming 99");
+    anyhow::ensure!(got >= 4, "FAIL harvest: {got} potatoes, want at least the 4 lives");
+    a.wait("the clear patch", 10, |b| b.shown(ax, az) == Some(child(8573))).await?;
+    pass(&format!("harvest with lives: {got} potatoes, then the patch is empty"));
+
+    // ---- flower: rake, plant marigold, grow 4 x 5 min, pick ----
+    let seq = a.use_on(fx, fz, fbase, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    let seq = a.use_on(fx, fz, fbase, marigold_seed).await?;
+    a.wait_msg(seq, "You plant", 20).await?;
+    a.cheat("~farmadvance 25").await?;
+    a.wait("the grown marigold", 10, |b| b.shown(fx, fz) == Some(child(7871))).await?;
+    let m0 = a.count(marigolds);
+    let seq = a.op(1, fx, fz, fbase).await?;
+    a.wait_msg(seq, "You harvest", 20).await?;
+    anyhow::ensure!(a.count(marigolds) == m0 + 1, "FAIL flower: no marigolds");
+    pass("flower: raked, marigold planted, grown in 25 minutes, picked");
+
+    // ---- herb: rake, plant guam, disease + cure, grow, pick with lives ----
+    let seq = a.use_on(hx, hz, hbase, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    let seq = a.use_on(hx, hz, hbase, guam_seed).await?;
+    a.wait_msg(seq, "You plant", 20).await?;
+    a.cheat("~farmadvance 20").await?;
+    a.cheat("~farmdisease 3").await?;
+    a.wait("the diseased herb", 10, |b| b.shown(hx, hz) == Some(child(8144))).await?;
+    let seq = a.use_on(hx, hz, hbase, cure).await?;
+    a.wait_msg(seq, "restored to health", 20).await?;
+    // a herb can still catch disease while it grows (27/128 a cycle): cure it whenever it does
+    let t = Instant::now();
+    while a.shown(hx, hz) != Some(child(8143)) {
+        anyhow::ensure!(t.elapsed() < Duration::from_secs(60), "FAIL herb: never grew ({:?})", a.shown(hx, hz));
+        let s = a.shown(hx, hz).unwrap_or(0);
+        if s == child(8145) || s == child(8146) || s == child(8144) {
+            a.cheat("give obj377_6036 1").await?;
+            let seq = a.use_on(hx, hz, hbase, cure).await?; a.wait_msg(seq, "restored", 20).await?;
+        } else if s == child(8147) || s == child(8148) || s == child(8149) {
+            bail!("FAIL herb: the guam died while the test drove it");
+        } else { a.cheat("~farmadvance 20").await?; }
+    }
+    let g0 = a.count(grimy_guam);
+    let seq = a.op(1, hx, hz, hbase).await?;
+    a.wait_msg(seq, "now empty", 120).await?;
+    pass(&format!("herb: guam planted, diseased and cured, grown, picked {} grimy guam", a.count(grimy_guam) - g0));
+
+    // ---- tool leprechaun: note produce, store a tool ----
+    let lep = ids.n("npc377_3021");
+    let nid = a.w.npcs.list.iter().find(|n| n.ntype == lep).map(|n| n.nid).context("the tool leprechaun is not in view")?;
+    let np = a.count(potato);
+    let slot = a.w.inv.first_slot(potato).context("no potatoes to note")?;
+    a.ss.out.op_npc_u(nid, potato, slot); a.send().await?;
+    a.wait("noted potatoes", 20, move |b| b.count(cert_potato) == np && b.count(potato) == 0).await?;
+    pass(&format!("leprechaun: {np} potatoes noted"));
+    for o in [marigolds, grimy_guam] {
+        if let Some(slot) = a.w.inv.first_slot(o) { a.ss.out.op_npc_u(nid, o, slot); a.send().await?; a.pump(1500).await?; }
+    }
+    let slot = a.w.inv.first_slot(rake).context("no rake")?;
+    a.ss.out.op_npc_u(nid, rake, slot); a.send().await?;
+    a.wait("the rake stored", 20, move |b| b.count(rake) == 0).await?;
+    a.ss.out.op_npc(3, nid); a.send().await?;
+    a.wait("the exchange menu", 15, |b| b.w.chat == Some(ids.c("multi5"))).await?;
+    a.ss.out.if_button(ids.c("multi5:com_2")); a.send().await?;
+    a.wait("the rake back", 20, move |b| b.count(rake) == 1).await?;
+    pass("leprechaun: rake stored and withdrawn");
+    let _ = (dibber, supercompost);
+
+    // ---- compost bin: 15 weeds, close, rot 60 min, open, take 15 buckets ----
+    let need = 15u32.saturating_sub(a.count(weeds));
+    if need > 0 { a.cheat(&format!("give obj377_6055 {need}")).await?; }
+    println!("bin: {} weeds, inventory used {}", a.count(weeds), a.w.inv.used());
+    let seq = a.use_on(bx, bz, bbase, weeds).await?;
+    a.wait_msg(seq, "now full", 20).await?;
+    a.wait("the full bin", 10, |b| b.shown(bx, bz) == Some(child(7810))).await?;
+    let seq = a.op(1, bx, bz, bbase).await?;
+    a.wait_msg(seq, "close the compost bin", 20).await?;
+    let seq = a.op(1, bx, bz, bbase).await?;
+    a.wait_msg(seq, "hasn't finished rotting", 20).await?;
+    a.cheat("~farmadvance 60").await?;
+    let seq = a.op(1, bx, bz, bbase).await?;
+    a.wait_msg(seq, "open the compost bin", 20).await?;
+    a.wait("the bin full of compost", 10, |b| b.shown(bx, bz) == Some(child(7815))).await?;
+    a.cheat("give bucket_empty 15").await?;
+    let c0 = a.count(compost);
+    let seq = a.use_on(bx, bz, bbase, bucket).await?;
+    a.wait_msg(seq, "now empty", 90).await?;
+    anyhow::ensure!(a.count(compost) == c0 + 15, "FAIL bin: got {} compost", a.count(compost) - c0);
+    pass("bin: 15 weeds in, closed, rotted 60 minutes, opened, 15 buckets of compost out");
+
+    // leave a crop growing for the restart check
+    let seq = a.use_on(ax, az, abase, rake).await?; let _ = seq;
+    a.pump(1000).await?;
+    a.cheat("give obj377_5318 3").await?;
+    let seq = a.use_on(ax, az, abase, potato_seed).await?;
+    a.wait_msg(seq, "You plant 3", 20).await?;
+    a.cheat("~farmadvance 10").await?;
+    println!("left a potato crop at {:?} for --phase restart-check", a.shown(ax, az));
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    println!("ALL PASS");
+    Ok(())
+}
