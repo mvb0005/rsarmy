@@ -63,7 +63,11 @@ absence from rev 274 confirmed. These are the `covets` in `infra/k8s/army/factio
 | Unbanked | **Castle Wars** | 935 | Clan Wars 652, Bounty Hunter 144 | Dec 2004 (the arena locs are already in our cache) |
 
 Each one is built to its real later implementation (memory: faithful-later-features): research and cite the
-mechanics first, then build, and the owning house's bots automate it. They are not equal in size. Farming (a new
+mechanics first, then build, and the owning house's bots automate it.
+**Scope rule (user, 2026-11-26): "We need to focus on what currently exists and what subset of that we should build.
+If an agent wants more content they will have to earn it."** Each feature ships first as the subset buildable from
+what rev 274 already has (cache, map, NPCs, objs). The rest is cut into tiers, each gated by an accomplishment the
+house must reach. The research specs are `docs/factions/features/<feature>.md`. They are not equal in size. Farming (a new
 skill, growth timers, patches across the map) is the big one. Castle Wars has its map already. Slayer and the Abyss are mid-sized. Plan the parallel work with that in mind.
 
 ## Resources
