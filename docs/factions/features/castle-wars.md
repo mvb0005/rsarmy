@@ -6,6 +6,85 @@
 > defence, supplies). Missing models may be imported from a later cache. **The Unbanked train** (combat), and
 > Oathbreaker gets them armour and weapons by trading with other houses.
 
+## Season 1 scope (feature owner, 2026-11-27)
+
+This section **replaces section 3** (the subset), the tiers of section 4, and the size and exit criterion of
+section 5. Sections 1 and 2 (research, rev-274 inventory) stand, with the corrections below. Open questions 1–3
+are closed by the rulings: runtime locs, NPC spawns and zone config are fine, imports are allowed at the real site,
+and the factions are mostly ignored (every bot plays for its own points; games score for nobody's house).
+
+**Rule of thumb (memory: faithful-later-features).** Where the ruling is silent, **today's game governs** (the OSRS
+wiki's current Castle Wars page, fetched 2026-11-27, [OSW]) rather than the Dec 2004 snapshot. Our one world is a
+regular world, not a dedicated Castle Wars world, so the "other worlds" column applies, except where the ruling
+asks for the dedicated-world rule (the autofill portal balancing teams at the start). Unpublished numbers are
+chosen and labelled **ours** in the scripts.
+
+| rule | 2004 snapshot (sections 1, 3) | S1 builds (today) | source |
+|---|---|---|---|
+| Teams | portal picks the team on entry | red/blue pick a side (refused when that team is full or ahead); **Guthix queues you, and teams are balanced when the game starts** (players first, then combat total); mid-game, Guthix places you on the team with fewer players, then the lower score | ruling; [OSW] |
+| Waiting | underground caverns | the caverns are an import; until it lands you **wait in the lobby** (ours, stand-in), with the countdown overlay | [OSW] |
+| Wait between games | UNKNOWN | **2 minutes** (other worlds; 5 on recommended worlds) | [OSW] |
+| Minimum to start | 2 per side | 2 per side after balancing, else the countdown restarts | [RSW] |
+| Tickets | 2 / 1 / 0 | today's other-worlds table: shut-out win 3, loser 1; win 2, loser 1; 0–0 draw 1 each; scoring draw 2 each; **15 minutes in the game** to earn any | [OSW] |
+| Items allowed | UNKNOWN | potions, runes, worn and wieldable combat gear only; **no food, no coins, no capes** (the cloak replaces them); no Alchemy or enchant spells | [OSW], [RSW] |
+| Bandages | UNKNOWN | heal 10% of max Hitpoints (rounded down), restore 30% run energy, cure poison; usable on teammates; no cooldown | [OSW] |
+| Team kit | hooded cloak | **cloak and hood are separate worn items** (split 2 Apr 2025), can't be removed | [CLK] |
+| Barricades | loc | an **NPC** (as in OSRS: NPC ids 5722–5725), 50 hp, no xp, 10 per team at once; burn (tinderbox), explode, attack; burning ones collapse and can be put out with a bucket of water | [BAR], [MAN] |
+| Logout | UNKNOWN | logging in during the same game within 2 minutes puts you back in your spawn room; otherwise in the lobby with the game items removed | [OSW] |
+| Leaving | items stripped | Castle Wars items are removed (a tinderbox is kept), prayers are switched off | [OSW] |
+
+### In (order of work)
+1. **Engine-free plumbing:** the arena zones in `maps/multiway.csv` (one appended block); one-line carve-outs in
+   `pvp_is_attackable`/`_opt`, `death.rs2` and `login.rs2`; safe death that respawns in the team's spawn room.
+2. **The controller:** Lanthus, a new NPC in the lobby (one spawn line in `m38_48.jm2`), holds the game in his varns
+   and runs it on his `ai_timer`: idle → countdown → game → end. Team counts and flag holders are recomputed from the
+   world on each timer, never kept as counters.
+3. **Lobby:** the three portals, the bank chest (Use → bank), the scoreboards (win totals), Lanthus Talk-to and
+   the ticket exchange; the Ring of Duelling's Castle Wars teleport ([R]) as the way in.
+4. **Team kit and item rules** at the portals; the **score overlay** (both scores, flag states, minutes left,
+   `if_settext` only when something changes).
+5. **Flags:** standards `loc_add`ed on the tower roofs; take, carry (two-handed, weapon slot), drop, death drop,
+   return (own flag in own castle; stepping stones), score (enemy standard at your own stand), take-from after
+   3 minutes, the hint arrow on a dropped or carried enemy flag.
+6. **Movement:** spawn-room energy barriers (own team only), main doors (Open/Close; Attack → broken; toolkit
+   Repair), side doors (Lock/Unlock from inside, Picklock from outside: ours, a Thieving roll), every castle stair,
+   ladder and spawn trapdoor, the stepping stones, the climbing rope on the battlements (one way up, expires).
+7. **Supplies and siege:** the seven tables (bandages, toolkits, rocks, barricades, ropes, explosive potions,
+   pickaxes), the taps and buckets, tinderboxes, barricades (NPCs), explosive potions (barricades, the catapult;
+   15 damage to a dropper), the catapult (fire at X,Y up to 30,30 by two number prompts: ours until the real
+   interface is imported; 5×5 splash 5–15 on everyone; burn, explode, repair).
+8. **Tickets and the exchange** by the table above; red, white and gold decorative armour (steel, mithril, adamant
+   stats) with today's prices, the team hoods and cloaks. Stand-in models (recoloured 274 armour) until imports.
+9. **Bots:** a Castle Wars mode in `bots/crates/swarm` (section 5's bot plan, updated in the report), and the
+   scripted test `castlewarstest`.
+
+### Out, or waiting on an import (`docs/factions/imports/castle-wars.md`)
+- **Waiting on the map import:** the underground waiting caverns (they replace the lobby stand-in), the tunnels,
+  their collapsible walls and rockslides (mining through, explosive potions, the instant kill), and the cellar
+  ladders, middle trapdoors and thin stairs that lead there. Until then those links answer "blocked" (ours).
+- **Waiting on asset imports:** the catapult interface, the real obj models (standards, cloaks, hoods, bandages,
+  potions, tickets, decorative armour), Lanthus's model, the barricade model, the rabbit for the transform rule.
+- **Later-era extras left out:** plaudits and supply crates (dedicated worlds, 2025), the cloak's Surrender option
+  (2025), the Castle Wars bracelet, the 500-total-skill barricade rule, dedicated-world barricade limits (10 + 7),
+  halos, hybrid helms. The god-item transforms (sheep, imp, rabbit) are last in the order.
+- The [C15] green/white minimap dots and the team-only left-click Attack need the client (section 2): out.
+
+### Team cap and performance shape
+**20 per side, 40 in the game** (ours). The real rules give no cap on a regular world. Section 3's arithmetic puts
+20v20 at about 7 ms worst case (every pair in view, 3× masks for combat) against the 15 ms dense-feature budget,
+and 30v30 at 12–13 ms, too close to commit before measuring. One game at a time. Waiting players stand in the
+lobby with one overlay and no timers of their own: an idle bot's cost. The controller does one `huntall` sweep
+per timer (5 ticks while a game runs, 10 in the lobby) and sends overlay text only on change.
+
+### Size and exit criterion
+**Size: about 12 agent-days** (content 7, bots 3, tests and the full game 2), plus the import swaps.
+**Exit:** `castlewarstest` passes every rule case on `tw-castle-wars` (join balance, a capture and score, flag drop
+and return, respawn, barricade build and burn, a catapult shot, a door opened by each means, tickets for win, draw
+and loss, a shop purchase); then a full bot game of at least 10 a side plays start to finish unattended on
+`tw-castle-wars`, with the final score, the tickets paid, and a `scripts/ticks.sh 300` capture from the test
+world's pod during the game. The world-0 benchmark ladder of section 5 waits for a world-0 deploy (the
+orchestrator's) and is not part of this exit; tick rate is not a gate (ruling 8).
+
 
 Status (2026-11-26): research spec, not built. Owner: **The Unbanked** (Oathbreaker; 0 bots, and the account doesn't
 exist yet). Castle Wars won the Unbanked's Season 1 re-vote (935 votes; docs/FACTIONS.md, "Season 1 features"). It is
