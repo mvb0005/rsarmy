@@ -53,9 +53,34 @@ FEATURES = {
     "fight-cave": "The TzHaar Fight Cave (October 2005): a minigame of 63 waves of TzHaar monsters ending with TzTok-Jad; tokkul per wave and the fire cape for killing Jad.",
     "bounty-hunter": "Bounty Hunter (December 2007): a PvP minigame in a Wilderness crater; you are given a target, earn points for killing it, and risk your items when you die.",
     "clan-wars": "Clan Wars (December 2007): clan-chat channels challenge each other to battles in arenas under set rules (kill counts, last team standing); a safe PvP activity.",
+    "blast-furnace": "The Blast Furnace (August 2005, The Giant Dwarf started): a minigame in Keldagrim that smelts ore into bars in bulk with half the coal of a normal furnace; players keep it running together by pedalling the conveyor, pumping, stoking the stove and repairing it. Entry costs 2,500 coins per 10 minutes, free at Smithing 60.",
     "castle-wars": "Castle Wars (December 2004): two teams, Saradomin and Zamorak, try to steal the enemy flag and bring it back to their own castle in 20-minute games; dying loses no items. The arena already stands on our map; only the game is missing.",
 }
 lock = threading.Lock()
+
+# A scoped re-vote: one faction's feature again, with its own poll and thread (election.py --scope <name> <cmd>).
+# charter (user, 2026-11-27): the Grand Exchange won, but "it rewards having coins a bit too much"; the Blast Furnace
+# (wiki: Aug 2005, absent from rev 274) takes its place on the ballot.
+SCOPES = {
+    "charter": {"election": "season1-v2-charter", "poll": "season1-v2-charter", "thread": "the-vote-charter", "only": ["falador-charter"],
+                "candidates": {"falador-charter": ["blast-furnace", "construction", "clan-chat"]},
+                "thread_title": "The Vote: the Charter again", "poll_title": "Season 1: the Charter's feature (re-vote)", "label": "the Charter re-vote",
+                "note": "The Architect has struck the Grand Exchange from the Charter's ballot: it rewards holding coins more than doing the work, "
+                        "and this season is about work. The Blast Furnace takes its place. Only the Charter's feature is on this ballot."},
+}
+ONLY, NOTE = [], ""
+THREAD_TITLE, POLL_TITLE, VOTE_LABEL = "The Vote: one real feature for each house", "Season 1: one real feature for each house", "the Season 1 vote"
+
+
+def configure(scope):
+    """switch every path and name to a scoped re-vote"""
+    global ELECTION, DIR, BALLOTS, RESULTS, REMEMBERED, POLL, THREAD, ONLY, NOTE, THREAD_TITLE, POLL_TITLE, VOTE_LABEL
+    s = SCOPES[scope]
+    ELECTION = s["election"]; DIR = os.path.join(council.ROOT, "bots", "data", "elections", ELECTION)
+    BALLOTS = os.path.join(DIR, "ballots.jsonl"); RESULTS = os.path.join(DIR, "results.json"); REMEMBERED = os.path.join(DIR, "remembered.json")
+    POLL, THREAD, ONLY, NOTE = s["poll"], s["thread"], s["only"], s["note"]
+    THREAD_TITLE, POLL_TITLE, VOTE_LABEL = s["thread_title"], s["poll_title"], s["label"]
+    CANDIDATES.update(s["candidates"])
 
 
 def factions_and_voters():
@@ -78,6 +103,7 @@ def board_kget(kind):
 
 
 def ballot_of(facs):
+    if ONLY: facs = [f for f in facs if f["metadata"]["name"] in ONLY]
     return [{"faction": f["metadata"]["name"], "title": f["spec"]["title"], "leader": f["spec"].get("leader"),
              "members": f.get("status", {}).get("members", 0),
              "features": [{"id": c, "what": FEATURES[c]} for c in CANDIDATES.get(f["metadata"]["name"], [])]} for f in facs]
@@ -85,7 +111,7 @@ def ballot_of(facs):
 
 def system_prompt(lore, ballot):
     """identical for every voter, so it is cached once and read by all 490"""
-    return (council.SEASON + "\n\nThe Architect has called a vote. Every account in the world scores EVERY candidate feature for EVERY "
+    return (council.SEASON + ("\n\n" + NOTE if NOTE else "") + "\n\nThe Architect has called a vote. Every account in the world scores EVERY candidate feature for EVERY "
             "faction, so that no house decides its own reward alone. You are one voter. Score each feature 0-5: how much you "
             "want THAT faction to receive it, as a member of your own house with your own job, thinking of the houses' relations "
             "below (a feature for a rival can help or hurt you; a feature for an ally can help you too). Be honest and in "
@@ -178,7 +204,7 @@ def blurb(r):
     for fac, row in r["scores"].items():
         best = max(row.values()); top = [k for k, x in row.items() if x == best]
         picks.append(f"for {SHORT.get(fac, fac)} {' or '.join(t.replace('-', ' ') for t in top)} ({best}/5)")
-    return f"In the Season 1 vote ({r.get('at', '')[:10] or 'Nov 27'}) I wanted " + "; ".join(picks) + f". Why: {r.get('why', '').strip()}"
+    return f"In {VOTE_LABEL} ({r.get('at', '')[:10] or 'Nov 27'}) I wanted " + "; ".join(picks) + f". Why: {r.get('why', '').strip()}"
 
 
 def remember():
@@ -197,9 +223,9 @@ LABEL = {"abyss": "The Abyss & essence pouches", "astral-altar": "Astral altar",
          "grand-exchange": "Grand Exchange", "construction": "Construction", "clan-chat": "Clan Chat",
          "farming": "Farming", "hunter": "Hunter", "fairy-rings": "Fairy rings",
          "slayer": "Slayer", "barrows": "Barrows", "fight-cave": "TzHaar Fight Cave",
-         "bounty-hunter": "Bounty Hunter", "clan-wars": "Clan Wars", "castle-wars": "Castle Wars"}
+         "bounty-hunter": "Bounty Hunter", "clan-wars": "Clan Wars", "castle-wars": "Castle Wars", "blast-furnace": "Blast Furnace"}
 NAMES = {k: ({"abyss": "the Abyss and essence pouches", "astral-altar": "the Astral altar", "death-altar": "the Death altar",
-              "grand-exchange": "the Grand Exchange", "fight-cave": "the TzHaar Fight Cave"}).get(k, v) for k, v in LABEL.items()}
+              "grand-exchange": "the Grand Exchange", "fight-cave": "the TzHaar Fight Cave", "blast-furnace": "the Blast Furnace"}).get(k, v) for k, v in LABEL.items()}
 POLL = "season1-v2"          # the forum poll (board.mjs)
 THREAD = "the-vote-2"        # its thread in the Muster Hall
 VOID = ("season1-features", "the-vote")  # the first vote, voided
@@ -223,13 +249,16 @@ def open_poll():
     json.dump({"election": ELECTION, "ballot": ballot}, open(os.path.join(DIR, "ballot.json"), "w"), indent=1)
     st = board.state()
     if not any(t["id"] == THREAD for t in st["threads"]):
-        board.api("thread", {"id": THREAD, "board": "muster-hall", "title": "The Vote: one real feature for each house", "author": "The Chronicler", "sticky": True, "tag": "Poll",
-                             "body": "The Architect has called a vote. Every account in the world scores every candidate feature for every house, 0 to 5, "
+        if NOTE:  # a scoped re-vote: say so in the vote it amends
+            board.api("post", {"thread": "the-vote-2", "author": "The Chronicler",
+                               "body": NOTE + f" Everyone votes on it again: [b]{THREAD_TITLE}[/b]. The other houses' features stand."})
+        board.api("thread", {"id": THREAD, "board": "muster-hall", "title": THREAD_TITLE, "author": "The Chronicler", "sticky": True, "tag": "Poll",
+                             "body": (NOTE + "\n\n" if NOTE else "") + "The Architect has called a vote. Every account in the world scores every candidate feature, 0 to 5, "
                                      "so that no house chooses its own reward alone. The candidates are real features from the years after our world's snapshot, "
                                      "each built the way it really was. "
                                      "The highest total wins; ties go to the most fives. The poll above fills as the ballots come in, "
                                      "and anyone can look up how any account voted, and why."})
-    board.api("poll", {"id": POLL, "thread": THREAD, "title": "Season 1: one real feature for each house", "status": "open", "factions": poll_factions(ballot),
+    board.api("poll", {"id": POLL, "thread": THREAD, "title": POLL_TITLE, "status": "open", "factions": poll_factions(ballot),
                        "about": "Every account scores every feature for every house, 0-5. Highest total wins, then the most fives."})
     print(f"poll {POLL} open on thread {THREAD}: http://mvb-desktop:8899/board#t-{THREAD}")
 
@@ -313,7 +342,9 @@ def close():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["void", "open", "run", "upload", "close", "remember"]); ap.add_argument("--limit", type=int, default=0); ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--scope", choices=sorted(SCOPES), help="a scoped re-vote (one faction's feature again)")
     a = ap.parse_args()
+    if a.scope: configure(a.scope)
     {"void": void, "run": lambda: run(a), "open": open_poll, "upload": upload, "close": close, "remember": remember}[a.cmd]()
 
 
