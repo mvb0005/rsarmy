@@ -59,7 +59,7 @@ are in the estimate.
 | Abyss + pouches, Season 1 subset (Enter the Abyss + small pouch) | 4.5 agent-days | 18 | Open |
 | Farming | 7–9 agent-days | | pending: the user's decision on patches |
 | Slayer, Season 1 subset (Vannaka, 10 spawned tasks, gem, stat 18) | ~8 agent-days | 32 | Open |
-| Castle Wars | | | spec pending |
+| Castle Wars, Season 1 subset (one game, cap 20 per side, ticket shop) | ~10 agent-days | 40 | Open |
 
 ## Example: build times for illustration only, not yet from the specs
 Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`works.py plan --dry-run --hours ...`):

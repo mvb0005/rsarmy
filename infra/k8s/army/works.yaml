@@ -210,7 +210,7 @@
   "feature": "castle-wars",
   "owner": "unbanked",
   "tier": 0,
-  "buildHours": null,
+  "buildHours": 40.0,
   "aspects": [
    {
     "house": "unbanked",
@@ -218,35 +218,40 @@
     "item": "castle_wars_ticket (new obj, Season 1)",
     "share": 0.0,
     "rate": 0,
-    "note": "the Unbanked have 0 members; their part is waived, the other four houses cover the owner share"
+    "note": "the Unbanked have 0 members; their part is waived, the other four houses cover the owner share",
+    "qty": 0
    },
    {
     "house": "iron-oath",
     "aspect": "the Saradomin side",
     "item": "bones",
     "share": 0.1,
-    "rate": 1300
+    "rate": 1300,
+    "qty": 5200
    },
    {
     "house": "falador-charter",
     "aspect": "iron for the barricades",
     "item": "iron_ore",
     "share": 0.075,
-    "rate": 3570
+    "rate": 3570,
+    "qty": 11000
    },
    {
     "house": "greenwardens",
     "aspect": "catapult timber",
     "item": "willow_logs",
     "share": 0.075,
-    "rate": 9730
+    "rate": 9730,
+    "qty": 30000
    },
    {
     "house": "ninth-altar",
     "aspect": "the portals' runes",
     "item": "bodyrune",
     "share": 0.075,
-    "rate": 20500
+    "rate": 20500,
+    "qty": 62000
    }
   ]
  }
