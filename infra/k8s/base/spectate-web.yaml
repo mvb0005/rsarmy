@@ -9,12 +9,17 @@ metadata:
   labels: {app: spectate-web, app.kubernetes.io/part-of: rsarmy}
 spec:
   replicas: 1
+  # the Muster Board's SQLite file lives on a ReadWriteOnce volume: never two pods at once
+  strategy: {type: Recreate, rollingUpdate: null}
   selector: {matchLabels: {app: spectate-web}}
   template:
     metadata:
       labels: {app: spectate-web}
     spec:
       enableServiceLinks: false
+      securityContext: {fsGroup: 1000}
+      volumes:
+        - {name: board, persistentVolumeClaim: {claimName: spectate-web}}
       containers:
         - name: web
           image: rsarmy/spectate-web:dev
@@ -22,12 +27,29 @@ spec:
           env:
             - {name: PORT, value: "8899"}
             - {name: WORLD_URL, value: "http://world-0.world.rsarmy.svc.cluster.local:8888"}
+            # the Muster Board (overseer/web/board.mjs): its database, and the key that lets the Architect and the poster
+            # write (Secret spectate-web, key board-token, made by hand; without it the board is read-only)
+            - {name: BOARD_DB, value: /data/board.db}
+            - name: BOARD_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: board-token, optional: true}}
+          volumeMounts:
+            - {name: board, mountPath: /data}
           ports: [{containerPort: 8899, name: http}]
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 192Mi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
 ---
 apiVersion: v1
 kind: Service

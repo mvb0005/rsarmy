@@ -1,5 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>The Muster Board</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=VT323&display=swap">
 <style>
@@ -110,7 +114,12 @@ button:disabled { color: var(--muted); cursor: default; }
 .mrow:nth-child(even) { background: var(--row-b); }
 .mrow canvas { width: 24px; height: 24px; image-rendering: pixelated; display: block; }
 @media (max-width: 520px) { .mrow { grid-template-columns: 34px minmax(0, 1fr) 46px; } .mrow .mf { display: none; } }
+.login { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.login input { font: 11px var(--body); padding: 3px 5px; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); background: var(--hi); color: var(--ink); width: 150px; }
+.persona { font-size: 11px; color: var(--muted); }
 </style>
+</head>
+<body>
 
 <div class="wrap">
   <div class="frame">
@@ -127,11 +136,11 @@ button:disabled { color: var(--muted); cursor: default; }
     <div class="strip" aria-hidden="true"><i style="background:var(--ninth)"></i><i style="background:var(--charter)"></i><i style="background:var(--green)"></i><i style="background:var(--oath)"></i><i style="background:var(--unbanked)"></i></div>
     <div class="ticker" aria-label="News"><span>★ EDICT: NO ONE GOES WITHOUT ★ Council 1 minutes posted in the Muster Hall ★ Ned Steel holds the Iron Oath at combat 73, Ivo Steel 4 behind ★ Season 1: the map as it stands, work in volume ★ Runelord: 70,413,551 runes crafted ★ Oathbreaker spotted posting without an account ★</span></div>
     <nav class="nav">
-      <div class="links"><a href="#index">Board index</a><a href="#members">Members</a></div>
-      <div id="who">You are browsing as a <b>Guest</b>. Only the Architect may post here.</div>
+      <div class="links"><a href="#index">Board index</a><a href="#members">Members</a><a href="/">Spectate</a></div>
+      <div id="who"></div>
     </nav>
     <main id="view"><div class="note">Unrolling the parchment… loading the board.</div></main>
-    <div class="foot">Powered by <b>Muster Board 0.9</b> · Every name, job and number on this board is a real bot on our own world · Best viewed at 800×600</div>
+    <div class="foot">Powered by <b>Muster Board 0.9</b> · Every name, job and number on this board is a real bot on our own world · Hosted on the rsarmy spectate site · Best viewed at 800×600</div>
   </div>
 </div>
 
@@ -140,7 +149,7 @@ const FACTIONS = {
   ninth: "The Ninth Altar", charter: "The Falador Charter", green: "The Greenwardens", oath: "The Iron Oath",
   unbanked: "The Unbanked", architect: "Above the houses", chronicle: "The Chronicle",
 };
-const S = { boards: null, threads: null, roster: null, site: null, owner: false, db: null, failed: false, slow: false };
+const S = { boards: null, threads: null, members: null, site: null, version: -1, key: "", failed: false, slow: false };
 
 /* ---------- helpers ---------- */
 function el(tag, attrs, ...kids) {
@@ -186,7 +195,7 @@ function icon(kind) {
   return c;
 }
 function member(name) {
-  const r = (S.roster || []).find(m => m.name === name);
+  const r = (S.members || []).find(m => m.name === name);
   return r || { name, faction: "chronicle", title: "Adventurer", joined: "Unknown", sig: "", rank: 0, guest: true };
 }
 function postCounts() {
@@ -216,7 +225,7 @@ function viewIndex() {
   }
   box.append(list);
   const all = S.threads.reduce((a, t) => a + (t.posts || []).length, 0);
-  const roster = S.roster || [];
+  const roster = S.members || [];
   const newest = roster.filter(m => !m.guest).slice(-1)[0];
   const who = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Who is online" }), el("span", { text: "" })),
     el("div", { class: "stats" },
@@ -271,7 +280,7 @@ function viewThread(id) {
     box.append(el("article", { class: "post" }, who, msg));
   });
   const out = [crumbs(el("a", { href: "#b-" + b?.id, text: b?.name || "Board" }), el("span", { text: t.title })), box];
-  if (S.owner && !t.locked) out.push(replyBox(t));
+  if (S.key && !t.locked) out.push(replyBox(t));
   return out;
 }
 function replyBox(t) {
@@ -279,14 +288,16 @@ function replyBox(t) {
   const btn = el("button", { type: "button", text: "Post reply" });
   const status = el("span", { "aria-live": "polite" });
   btn.addEventListener("click", async () => {
-    const body = ta.value.trim(); if (!body || !S.db) return;
+    const body = ta.value.trim(); if (!body || !S.key) return;
     btn.disabled = true; status.textContent = "Posting…";
     try {
-      const ref = S.db.doc("threads/" + t.id); const snap = await ref.get(); const cur = snap.data();
-      const at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-      await ref.update({ posts: [...(cur.posts || []), { author: "The Architect", at, body }], last: at });
-      ta.value = ""; status.textContent = "Posted.";
-    } catch (e) { status.textContent = "The board didn't take it (" + (e && e.code || "error") + "). Try again in a moment."; }
+      const r = await fetch("/board/api/post", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + S.key },
+        body: JSON.stringify({ thread: t.id, author: "The Architect", body }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) { setKey(""); status.textContent = "The board key was refused. Log in again."; }
+      else if (!r.ok) status.textContent = "The board didn't take it: " + (j.error || r.status) + ".";
+      else { ta.value = ""; status.textContent = "Posted."; await load(); }
+    } catch { status.textContent = "The board can't be reached. Try again in a moment."; }
     btn.disabled = false;
   });
   return el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Post a reply" }), el("span", { text: "as The Architect" })),
@@ -296,10 +307,11 @@ function viewMembers() {
   const counts = postCounts();
   const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Memberlist" }), el("span", { text: "sorted by house" })));
   const order = Object.keys(FACTIONS);
-  const rs = (S.roster || []).slice().sort((a, b) => order.indexOf(a.faction) - order.indexOf(b.faction) || (b.rank || 0) - (a.rank || 0) || a.name.localeCompare(b.name));
+  const rs = (S.members || []).slice().sort((a, b) => order.indexOf(a.faction) - order.indexOf(b.faction) || (b.rank || 0) - (a.rank || 0) || a.name.localeCompare(b.name));
   const list = el("div");
   for (const m of rs) list.append(el("div", { class: "mrow" }, el("div", {}, avatar(m.name, m.faction, "s")),
-    el("div", {}, el("span", { class: "f-" + m.faction, text: m.name }), el("div", { class: "desc", text: m.guest ? "Unregistered" : m.title })),
+    el("div", {}, el("span", { class: "f-" + m.faction, text: m.name }), el("div", { class: "desc", text: m.guest ? "Unregistered" : m.title }),
+      m.persona && m.persona.voice ? el("div", { class: "persona", text: m.persona.voice }) : null),
     el("div", { class: "mf desc", text: FACTIONS[m.faction] || "" }), el("div", { class: "num", text: String(counts[m.name] || 0) })));
   box.append(list);
   return [crumbs(el("span", { text: "Members" })), box];
@@ -307,7 +319,7 @@ function viewMembers() {
 
 function render() {
   const v = document.getElementById("view");
-  if (S.failed) { v.replaceChildren(el("div", { class: "box note", text: "The board can't be reached from here. Open it on claude.ai while signed in to read the threads." })); return; }
+  if (S.failed && !S.boards) { v.replaceChildren(el("div", { class: "box note", text: "The board can't be reached right now. The spectate site may be restarting; this page retries on its own." })); return; }
   if (!S.boards || !S.threads) { v.replaceChildren(el("div", { class: "box note", text: S.slow ? "The board is slow to answer. The courier is probably stuck at a door." : "Unrolling the parchment… loading the board." })); return; }
   if (!S.boards.length) { v.replaceChildren(el("div", { class: "box note", text: "The board is empty. The Chronicler hasn't posted the first minutes yet." })); return; }
   const h = (location.hash || "#index").slice(1);
@@ -333,20 +345,50 @@ window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); }
   g.fillStyle = cssVar("--hi"); g.fillRect(1, 8, 10, 1); g.fillRect(3, 9, 6, 1); g.fillRect(5, 10, 2, 1);
 })();
 
-(async function start() {
+/* the Architect's key: kept in this browser only; the server checks it on every post */
+function setKey(k) {
+  S.key = k;
+  try { k ? localStorage.setItem("muster-key", k) : localStorage.removeItem("muster-key"); } catch {}
+  who();
   render();
-  const db = await claude.use("db");
-  if (!db) { S.failed = true; render(); return; }
-  S.db = db;
-  const user = await claude.use("user");
-  S.owner = (await user?.isOwner()) ?? false;
-  if (S.owner) document.getElementById("who").replaceChildren("Logged in as ", el("b", { class: "f-architect", text: "The Architect" }), ". The board is yours.");
-  const timer = setTimeout(() => { S.slow = true; render(); }, 10000);
-  const stop = () => clearTimeout(timer);
-  const fail = () => { stop(); if (!S.boards) { S.failed = true; render(); } };
-  db.collection("boards").orderBy("order").onSnapshot(s => { S.boards = s.docs.map(d => ({ id: d.id, ...d.data() })); if (!s.metadata.fromCache) stop(); render(); }, fail);
-  db.collection("threads").onSnapshot(s => { S.threads = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, fail);
-  db.doc("meta/roster").onSnapshot(s => { S.roster = s.exists ? (s.data().members || []) : []; render(); }, () => {});
-  db.doc("meta/site").onSnapshot(s => { S.site = s.exists ? s.data() : null; render(); }, () => {});
+}
+function who() {
+  const w = document.getElementById("who");
+  if (S.key) {
+    const out = el("a", { href: "#index", text: "log out" });
+    out.addEventListener("click", e => { e.preventDefault(); setKey(""); });
+    w.replaceChildren("Logged in as ", el("b", { class: "f-architect", text: "The Architect" }), ". ", out);
+    return;
+  }
+  const inp = el("input", { type: "password", id: "board-key", "aria-label": "Board key", placeholder: "Architect's key", autocomplete: "current-password" });
+  const go = el("button", { type: "submit", text: "Log in" });
+  const f = el("form", { class: "login" }, el("span", { text: "Guest. " }), inp, go);
+  f.addEventListener("submit", e => { e.preventDefault(); if (inp.value.trim()) setKey(inp.value.trim()); });
+  w.replaceChildren(f);
+}
+
+/* polled: re-render only when the board changed, and never under the Architect's typing */
+async function load() {
+  try {
+    const r = await fetch("/board/api/state", { cache: "no-store" });
+    if (!r.ok) throw new Error(String(r.status));
+    const d = await r.json();
+    S.failed = false;
+    if (d.version === S.version) return;
+    const typing = document.activeElement && document.activeElement.tagName === "TEXTAREA" && document.activeElement.value.trim();
+    S.version = d.version; S.boards = d.boards; S.threads = d.threads; S.members = d.members; S.site = d.site;
+    if (!typing) render();
+  } catch { S.failed = true; if (!S.boards) render(); }
+}
+
+(function start() {
+  try { S.key = localStorage.getItem("muster-key") || ""; } catch {}
+  who();
+  render();
+  const slow = setTimeout(() => { if (!S.boards) { S.slow = true; render(); } }, 10000);
+  load().then(() => clearTimeout(slow));
+  setInterval(load, 20000);
 })();
 </script>
+</body>
+</html>

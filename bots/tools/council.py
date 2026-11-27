@@ -23,10 +23,9 @@ PODS = {"swarm": "swarm-0", "swarm-rc": "swarm-rc-0", "swarm-wood": "swarm-wood-
 CAST = []
 # leaders who stay at their work and speak from where they stand (scene.rs `remote`); set in main
 REMOTE = []
-# a leader sworn to his work names voices who attend in his stead (user, 2026-11-26: Runelord keeps crafting). A Faction's
-# spec.representatives wins over this default. He weighs in at most once a council, briefly, and only when it matters;
-# a voice repeats his word at the council (the RELAY prefix), so his line is short enough for the relay to fit in 80.
-REPRESENTATIVES = {"Runelord": ["Mae Grit", "Ike Bloodstn"]}
+# a leader sworn to his work names voices who attend in his stead: the Faction's spec.representatives (user, 2026-11-26:
+# Runelord keeps crafting). He weighs in at most once a council, briefly, and only when it matters; a voice repeats his
+# word at the council (the RELAY prefix), so his line is short enough for the relay to fit in 80.
 RELAY = {"Runelord": "From the altar, Runelord says: "}
 REMOTE_MAX_LINES = 1
 MIN_LINES = [8]  # a full council; a small ceremony (--only) needs 4
@@ -275,7 +274,7 @@ def main():
     lore, facs = lore_text(), factions()
     known = known_words(lore, facs)
     leaders = [f["spec"].get("leader") for f in facs if f["spec"].get("leader")]
-    reps = {f["spec"]["leader"]: (f["spec"].get("representatives") or REPRESENTATIVES.get(f["spec"]["leader"], []))
+    reps = {f["spec"]["leader"]: f["spec"].get("representatives") or []
             for f in facs if f["spec"].get("leader")}
     state = leader_state(leaders + [v for vs in reps.values() for v in vs])
     absent = [n for n in leaders if n not in state]

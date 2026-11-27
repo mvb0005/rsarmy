@@ -1079,3 +1079,16 @@ generated (154 ms quiet, on a noisy host). The user asked whether Claude would b
 - Validator: each line is a whole sentence of 80 characters or fewer in the WordPack charset, and every proper noun is in the
   canon (LORE.md + Faction specs). A failed script is regenerated, never trimmed.
 - Season 1 frame (user): the existing map only, content in volume, and the edict "no one goes without".
+
+## 2026-11-26: the Muster Board lives on our own site; Haiku posts to it from the host's cron
+**Decision:** The forum is part of the spectate site (`overseer/web/board.mjs`, SQLite on a PVC, a key for writes), not a
+claude.ai artifact. Every 30 minutes `bots/tools/board-poster.py` runs `claude -p --model claude-haiku-5-5 --tools ""` on
+the host. Each run gives Haiku each poster's persona and live Bot state, validates the posts, and writes them to the board.
+**Why:** The user asked to migrate the forum to our own website. A headless Claude Code run can't reach an artifact's
+database (tested: the tool isn't offered), so a scheduled poster needed a board we serve ourselves.
+**Small calls:**
+- The poster runs on the host, not in the cluster: it uses Claude Code's login on this machine, which a pod doesn't
+  have. It is an overseer-side process like a Claude session; the board itself runs in the cluster.
+- The validator lets in the game's own names (items, NPCs, places, prayers from `docs/guides/`), because Season 1 is the
+  existing map. It rejects only names neither the canon nor the game has.
+- Runelord never posts on the board; his word is kept for councils.

@@ -7,6 +7,7 @@
 //   WS   (upgrade)                                  proxied to the world: the pane's game connection
 //   *    /spectate/...                               proxied to the world's web port (JSON + the army feed POST)
 //   GET  /healthz                                    liveness
+//   GET  /board, /board/api/*, POST /board/api/*     the Muster Board, our in-world forum (board.mjs)
 //   GET  /paths, POST /paths                         the bots' live web-walk trips (scripts/spectate-feed.py posts them
 //                                                    from the host; in memory, so painting never needs the engine)
 //
@@ -15,6 +16,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import { boardApi } from './board.mjs';
 
 const PORT = Number(process.env.PORT ?? 8899);
 const WORLD = new URL(process.env.WORLD_URL ?? 'http://world-0.world.rsarmy.svc.cluster.local:8888');
@@ -96,6 +98,10 @@ const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/paths') {
         pathsApi(req, res);
+    } else if (pathname.startsWith('/board/api/')) {
+        boardApi(req, res, pathname);
+    } else if (pathname === '/board' || pathname === '/board/') {
+        serveStatic(req, res, '/board.html');
     } else if (pathname === '/healthz') {
         res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     } else if (pathname.startsWith('/spectate/')) {
