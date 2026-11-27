@@ -118,6 +118,17 @@ async fn main() -> Result<()> {
     anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): castlewarstest uses cheats");
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
     if game > 0 { return full_game(&ep, &prefix, game).await; }
+    if std::env::var("CW_STATE").is_ok() {
+        let mut b = vec![Bot::login(&ep, &prefix).await?];
+        step(&mut b, 1500).await?;
+        b[0].ss.out.cheat("~cwready");
+        step(&mut b, 1500).await?;
+        b[0].ss.out.cheat("~cwstate");
+        step(&mut b, 1500).await?;
+        for (_, m) in b[0].w.recent.iter() { println!("{m}"); }
+        println!("npcs in view: {:?}", b[0].w.npcs.list.iter().map(|n| n.ntype).collect::<Vec<_>>());
+        return Ok(());
+    }
     if std::env::var("CW_PROBE").is_ok() {
         let names = vec![format!("{prefix}p1")];
         let mut b = setup(&ep, &names, &[("attack", 70)]).await?;
@@ -457,8 +468,11 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
     let mut last_log = Instant::now();
     let mut final_line = String::new();
     let mut doing: Vec<String> = vec![String::new(); total];
+    let mut seen_state = 0u64;
     loop {
         anyhow::ensure!(start.elapsed() < Duration::from_secs(40 * 60), "FAIL: the game didn't finish in 40 minutes");
+        for (_, m) in b[0].w.recent.iter().filter(|(s, m)| *s > seen_state && m.starts_with("cw phase")) { println!("    controller: {m}"); }
+        seen_state = b[0].w.msg_seq;
         for i in 0..total {
             let bt = &mut b[i]; let (w, out) = (&bt.w, &mut bt.ss.out);
             if let Some(d) = brains[i].tick(w, out, i as u32) { doing[i] = d; } else { doing[i] = "waiting".into(); }
@@ -473,6 +487,12 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
         if !started && waiting == total { println!("all {total} waiting ({} Saradomin, {} Zamorak)", b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::SARA).count(), b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::ZAM).count()); started = true; }
         if last_log.elapsed() > Duration::from_secs(30) {
             last_log = Instant::now();
+            // the raw overlay texts of two bots (one a side) and when they last changed, and the controller's own view
+            for x in b.iter().take(2) {
+                let tx = |c: u16| format!("{:?}@{}", x.w.texts.get(&c).cloned().unwrap_or_default(), x.w.text_frame.get(&c).copied().unwrap_or(0));
+                println!("    {} frame {} title {} sara {} time {}", x.name, x.w.frames, tx(cw::COM_TITLE), tx(cw::COM_SARA), tx(cw::COM_TIME));
+            }
+            b[0].ss.out.cheat("~cwstate");
             let v = b.iter().map(|x| x.view()).find(|v| v.team != 0).unwrap_or_default();
             let mut roles: std::collections::BTreeMap<String, usize> = Default::default();
             for (i, br) in brains.iter().enumerate() { if b[i].view().team != 0 { *roles.entry(format!("{:?}", br.role)).or_default() += 1; } }
