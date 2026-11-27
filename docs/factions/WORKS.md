@@ -58,7 +58,8 @@ are in the estimate.
 | Blast Furnace, under Falador (option b) | 10–13 agent-days | 46 | Open |
 | Abyss + pouches, Season 1 subset (Enter the Abyss + small pouch) | 4.5 agent-days | 18 | Open |
 | Farming | 7–9 agent-days | | pending: the user's decision on patches |
-| Slayer, Castle Wars | | | specs pending |
+| Slayer, Season 1 subset (Vannaka, 10 spawned tasks, gem, stat 18) | ~8 agent-days | 32 | Open |
+| Castle Wars | | | spec pending |
 
 ## Example: build times for illustration only, not yet from the specs
 Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`works.py plan --dry-run --hours ...`):

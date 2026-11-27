@@ -110,35 +110,39 @@
   "feature": "slayer",
   "owner": "iron-oath",
   "tier": 0,
-  "buildHours": null,
+  "buildHours": 32.0,
   "aspects": [
    {
     "house": "iron-oath",
     "aspect": "the first tasks: proof of the kills",
     "item": "bones",
     "share": 0.2,
-    "rate": 1300
+    "rate": 1300,
+    "qty": 8400
    },
    {
     "house": "falador-charter",
     "aspect": "iron for the slayer kit",
     "item": "iron_ore",
     "share": 0.05,
-    "rate": 3570
+    "rate": 3570,
+    "qty": 5800
    },
    {
     "house": "greenwardens",
     "aspect": "shafts for the ranged tasks",
     "item": "logs",
     "share": 0.05,
-    "rate": 14760
+    "rate": 14760,
+    "qty": 24000
    },
    {
     "house": "ninth-altar",
     "aspect": "the masters' enchanted gems",
     "item": "bodyrune",
     "share": 0.05,
-    "rate": 20500
+    "rate": 20500,
+    "qty": 33000
    }
   ]
  }
