@@ -48,7 +48,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
     // --kit (the density run): the tools by cheat too, so 25 bots don't empty Sarah's 10-stock shelves first
     let mut setup = setup;
     // --thief: no seeds by cheat; Thieving 45, so the bot's own seed step pickpockets the Draynor Master Farmer
-    if thief { setup.retain(|c| !c.starts_with("give obj377_5318") && !c.starts_with("give obj377_5096") && !c.starts_with("give obj377_5291")); setup.insert(0, "setstat thieving 45".into()); }
+    if thief { setup.retain(|c| !c.starts_with("give obj377_5318") && !c.starts_with("give obj377_5096") && !c.starts_with("give obj377_5291")); setup.insert(0, "setstat thieving 45".into()); setup.insert(0, "setstat hitpoints 40".into()); }
     if kit { for t in ["obj377_5341", "obj377_5343", "spade", "obj377_5340"] { setup.insert(0, format!("give {t} 1")); } }
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
@@ -91,7 +91,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
             match ex.tick(&w, &mut ss.out) {
                 Status::Failed(f) => {
                     t.fails += 1;
-                    println!("{name}: FAIL {f} (farming {})", fst.on_run);
+                    println!("{name}: FAIL {f} (farming {}; last msgs {:?})", fst.on_run, w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect::<Vec<_>>());
                     if fst.on_run { farming::on_fail(&mut fst); } else { let _ = gather::on_fail(&name, &f, &mut gst); }
                 }
                 Status::Done => { if !fst.on_run { gather::on_done(&w, &mut gst); } }

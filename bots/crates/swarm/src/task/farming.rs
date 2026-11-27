@@ -125,6 +125,8 @@ pub struct State {
     /// the action last planned and its patch (for on_done)
     last: Option<(usize, &'static str)>,
     picks: u32,
+    /// the frame of the last pickpocket sent (a stun is waited out before the next)
+    pick_frame: u64,
     /// the patches are done: noting and storing (no more withdrawals this run)
     stowing: bool,
     /// a patch whose op failed: Inspect it next (op2 makes the server re-send its view; a stale view was seen once in
@@ -200,10 +202,13 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
         if short {
             if let Some(mf) = d.master_farmers.iter().min_by_key(|m| (m[0] - lx).abs().max((m[1] - lz).abs())) {
                 if w.dist(mf[0], mf[1]) > 8 { return Some(vec![Action::Travel(Goal::near(0, mf[0], mf[1], 4))]); }
-                if w.npcs.list.iter().any(|n| n.ntype == d.npcs.master_farmer) {
-                    st.picks += 1; st.last = Some((usize::MAX, "pick"));
+                // stunned (thieving.rs2: a few ticks, and an op meanwhile reads "I can't reach that!"): wait it out
+                let stunned = w.recent.back().is_some_and(|(_, m)| m.contains("stunned")) && w.frames.saturating_sub(st.pick_frame) < 12;
+                if stunned { return Some(vec![Action::Wait { until: Cond::Any(vec![]), timeout: 3 }]); }
+                if let Some(nid) = w.npcs.list.iter().filter(|n| n.ntype == d.npcs.master_farmer).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid) {
+                    st.picks += 1; st.last = Some((usize::MAX, "pick")); st.pick_frame = w.frames;
                     // done on thieving.rs2's own message: a pick (the seed came with it), a miss or a stun (the next think picks again)
-                    return Some(vec![Action::OpNpc { op: 3, ntype: d.npcs.master_farmer, until: Cond::Any(vec![Cond::Msg("You pick the"), Cond::Msg("You fail to pick"), Cond::Msg("been stunned")]), timeout: 20 }]);
+                    return Some(vec![Action::OpNpcId { op: 3, nid, until: Cond::Any(vec![Cond::Msg("You pick the"), Cond::Msg("You fail to pick"), Cond::Msg("been stunned")]), timeout: 20 }]);
                 }
             }
         }
