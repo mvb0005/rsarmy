@@ -36,8 +36,13 @@ importer (`cache-import`), not from stand-ins. Stand-ins are the fallback only w
 - Weeds, compost and supercompost, disease, watering, plant cure, death and clearing, harvest lives [VY],
   protection payments, tree checking and chopping the gardener's way (200 coins).
 - **NPCs:** the gardeners at each site, the farming shops at Falador, Catherby and Ardougne, the **tool leprechaun**
-  at each site (tool store, noting produce), the Master Farmers (Draynor, Ardougne, Varrock: Thieving 38), and
-  Olivia's Draynor Seed Market. Seed drops on the existing monsters by today's tables.
+  at each site (tool store, noting produce), and the Master Farmers (Draynor, Ardougne, Varrock: Thieving 38).
+  Seed drops on the existing monsters by today's tables.
+- **Seeds, the older way (user, 2026-11-27: "I prefer the older school way of getting seeds"):** seeds come only
+  from monster drops, pickpocketing Master Farmers, and other era sources that need no shop (bird nests if built;
+  picking is optional). **No seed shop of any kind**: no Olivia, no Draynor Seed Market. The farming shops sell
+  tools, compost, sacks and the like, never seeds. Seed scarcity between houses is intended (the Iron Oath kills,
+  the Greenwardens thieve and farm); the bots' seed supply is drops, thieving and trades (section 5, "Seed flow").
 - **Bots:** a farm-run cycle inside the Greenwardens' Woodcutter job (section 5, bots), reading patches as a player
   does. Patch state is not sent to bots any other way.
 
@@ -46,13 +51,14 @@ importer (`cache-import`), not from stand-ins. Stand-ins are the fallback only w
   Hosidius, the Farming Guild, Prifddinas, Harmony, Weiss, Troll Stronghold, Varlamore, Fossil Island.
 - Special patches: spirit trees, calquat, cactus, belladonna, mushrooms, seaweed, grapes, hespori, celastrus,
   redwood, crystal and anima patches. Tithe Farm, farming contracts, seed packs, the seed vault.
+- Every seed shop (Olivia's Draynor Seed Market and the rest): struck by the user, 2026-11-27, not deferred.
 - Ultracompost and the bottomless bucket (no volcanic ash), magic secateurs (Fairytale I), the Gricoller's can,
   amulets of nature and bounty, the farmer's outfit, the skill cape, Fertile Soil and other Lunar spells.
 
 ### Order of work (one owner; each slice testable on `tw-farming`)
 1. **F0, engine:** the overlay and soft timer with tests, on top of `stats-18-19`.
 2. **F1, the release set:** the three allotment/flower/herb/compost sites, their gardeners, shops and leprechauns,
-   seeds (drops, Master Farmers, Olivia), tools, disease, compost, payments. **This is the slice the unlock ships.**
+   seeds (drops and Master Farmers; no seed shop), tools, disease, compost, payments. **This is the slice the unlock ships.**
 3. **F2:** hops, bushes, trees and fruit trees at their sites. It follows in a second content deploy window.
 4. **Bots:** the farm run for F1 first (allotment, flower, herb), then tree and fruit-tree runs.
 
