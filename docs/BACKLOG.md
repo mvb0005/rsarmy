@@ -38,6 +38,14 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
     from a Steel in swarm to a Woodcutter in swarm-wood by `handover`; the Woodcutter fletches its own banked shafts (`fleet::headless_step`).
     Exit: Fletching xp/h measured live, route in the fleet skill.
 
+13. **Troll food from the Falador west desk; one `west_side`** (quest/troll.rs supply, fleet.rs west_side). Burthorpe-side
+   Steels plan troll food trips to Edgeville/Lumbridge across White Wolf Mountain, then the guard sends them to Yanille to
+   earn a fare (b77ba91, 470b110 patched two of five `west_side` call sites one by one). Route the supply to the nearest
+   stocked desk (Falador west), and give the mountain boundary one definition. Exit: no `mountain guard refused` for
+   troll-quest Steels in 2 h.
+14. **Shift food check on resume** (farm.rs, from 95b9ea2). A bot resuming a shift after a reload skips the
+   "stocked food source" check. Exit: no shift death with food 0 in 24 h.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
