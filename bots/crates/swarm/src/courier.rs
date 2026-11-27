@@ -1202,6 +1202,13 @@ pub mod food {
     pub fn server(i: usize) -> Option<(String, u16)> { let b = BOOKS.lock().unwrap(); Some((b[i].courier.clone()?, b[i].kind?)) }
     /// some food courier's think ran lately: a Steel waits for the desks rather than falling back to its bank
     pub fn known() -> bool { BOOKS.lock().unwrap().iter().any(|b| fresh(b, KNOWN)) }
+    /// a known desk's book holds at least STEEL_MAX fish (a shift may start on the desks' word: no food, no shift)
+    pub fn stocked() -> bool { BOOKS.lock().unwrap().iter().any(|b| fresh(b, KNOWN) && b.stock() >= STEEL_MAX) }
+    /// the courier `name`'s whole stock of `obj` (pack, notes, bank as the book last saw them: survives a reload's unseen bank)
+    pub fn book_stock(name: &str, obj: u16) -> u32 {
+        let Some(k) = KINDS.iter().position(|o| *o == obj) else { return 0 };
+        BOOKS.lock().unwrap().iter().find(|b| b.courier.as_deref() == Some(name)).map_or(0, |b| b.loose[k] + b.notes[k] + b.bank[k])
+    }
     /// rises whenever a desk serves anyone (a Steel in a desk's line isn't waiting on a silent desk)
     pub fn progress() -> u64 { BOOKS.lock().unwrap().iter().map(|b| b.served + b.answers).sum() }
     /// The central courier takes a PM meet now: at its desk, open, nobody in line, and the Edgeville desk open (one desk
