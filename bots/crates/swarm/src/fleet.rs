@@ -1878,6 +1878,13 @@ pub fn xp_lead(s: &Shared) -> Option<String> {
         .filter_map(|m| s.fleet.stats.get(&m.name).filter(|x| x.0[5] < top).map(|x| (x.1[5], &m.name)))
         .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1))).map(|(_, n)| n.clone())
 }
+/// An anvil Smith's pack holds bars it can smith now (a piece's worth of any kind its level uses, the biggest piece 5): it smiths on
+/// instead of queuing at the bar desk for another kind. With a full pack (27 bars and the hammer) the courier's notes of a second kind
+/// had no slot, so the lead stood at the desk 5 min with 27 mithril bars and a courier holding 398 mithril notes (2026-11-26).
+pub fn holds_bars_to_smith(w: &World) -> bool {
+    let lvl = w.stats.get(&STAT_SMITHING).map(|x| x.1);
+    BARS.iter().filter(|b| smiths_bar(lvl, **b)).map(|b| w.inv.count(*b)).sum::<u32>() >= 5
+}
 /// an anvil Smith wants the courier's `bar` now: fewer than ANVIL_BUF of that bar in the pack (unnoted or noted) and the bank
 /// (any type counted against a steel run kept the Smiths "full" of iron while the book waited for steel)
 pub fn anvil_wants_bars(w: &World, bar: u16) -> bool {
@@ -3013,7 +3020,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && !ware_turn && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
         let s = sh.lock().unwrap();
         // (in a window with the courier, see it through: the notes are in our pack a frame before the window closes)
-        crate::supply::station_courier(&s).filter(|c| s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
+        crate::supply::station_courier(&s).filter(|c| !holds_bars_to_smith(w) && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
             || (window_recent && crate::desk::in_line_locked(&s, &abar_spec, name)))
     } else { None };
     if abar.is_some() && !exec.busy() { at_desk = true; }
@@ -3435,6 +3442,21 @@ mod bar_desk_tests {
         s.fleet.bar_keeper = Some("Nia Fisher".into());
         s.fleet.bar_dry.insert("Nia Fisher".into(), Instant::now());
         assert_eq!(bar_keeper(&s).as_deref(), Some("Zed Sawyer"));
+    }
+
+    /// a Smith holding a piece's worth of bars smiths on instead of queuing at the bar desk for another kind (full pack: no slot for the notes)
+    #[test]
+    fn a_smith_with_bars_skips_the_bar_desk() {
+        let mut w = World::default();
+        w.stats.insert(STAT_SMITHING, (1_300_000, 76));
+        assert!(!holds_bars_to_smith(&w));
+        w.inv.slots = vec![Some((MITHRIL_BAR, 1)); 4];
+        assert!(!holds_bars_to_smith(&w), "4 bars: not a body's worth");
+        w.inv.slots = vec![Some((MITHRIL_BAR, 1)); 27];
+        assert!(holds_bars_to_smith(&w));
+        w.inv.slots = vec![Some((ADAMANT_BAR, 1)); 27];
+        w.stats.insert(STAT_SMITHING, (1_000_000, 72));
+        assert!(!holds_bars_to_smith(&w), "adamant is no bar a 72 can use");
     }
 
     /// backlog 13: every stock piece at its raised target, the lead anvil Smith (most xp, online, under the top piece's level) is the only one
