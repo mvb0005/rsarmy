@@ -1594,13 +1594,15 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
 fn smith_ui(name: &str, w: &World, out: &mut Out, last: &mut Option<Instant>) {
     if last.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) { return; }
     if w.chat == Some(IF_SMELTING) { out.if_button(COM_SMELT_BRONZE_10); *last = Some(Instant::now()); }
+    // (the stock's piece first: a Smith that still holds a claim's wares and smiths for the stock, the xp lead's "Make 10", must not
+    // get the claim's "Make 1" menu click: one piece a minute, 2026-11-26)
+    else if let Some((g, sm)) = crate::stock::making(name).filter(|_| w.main_if == Some(IF_SMITHING)).and_then(|g| Some((g, g.smith.as_ref()?))).filter(|(_, sm)| sm.col > 0 && w.has(sm.bar.unwrap_or(0))) {
+        out.inv_button(3, g.obj, sm.slot, COM_SMITH_COLS[(sm.col as usize).clamp(1, 5) - 1]); *last = Some(Instant::now());
+    }
     else if w.main_if == Some(IF_SMITHING) && crate::supply::making(name).is_some_and(|g| g.smith.as_ref().is_some_and(|sm| sm.col > 0 && w.has(sm.bar.unwrap_or(0)))) {
         // a book item: "Make 1" of the claimed ware, at its menu column and slot (gear.json, from smithing.inv)
         let g = crate::supply::making(name).unwrap(); let sm = g.smith.as_ref().unwrap();
         out.inv_button(1, g.obj, sm.slot, COM_SMITH_COLS[(sm.col as usize).clamp(1, 5) - 1]); *last = Some(Instant::now());
-    }
-    else if let Some((g, sm)) = crate::stock::making(name).filter(|_| w.main_if == Some(IF_SMITHING)).and_then(|g| Some((g, g.smith.as_ref()?))).filter(|(_, sm)| sm.col > 0 && w.has(sm.bar.unwrap_or(0))) {
-        out.inv_button(3, g.obj, sm.slot, COM_SMITH_COLS[(sm.col as usize).clamp(1, 5) - 1]); *last = Some(Instant::now());
     }
 }
 
