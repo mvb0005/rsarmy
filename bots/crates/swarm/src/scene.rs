@@ -117,8 +117,14 @@ fn mark_said(k: String) {
 
 fn log_every(sh: &std::sync::Arc<Mutex<crate::army::Shared>>, name: &str, what: &str, every: Duration, line: String) {
     let k = format!("{name}|{what}");
-    let mut l = LOGGED.lock().unwrap();
-    if l.get(&k).is_none_or(|t| t.elapsed() > every) { l.insert(k, Instant::now()); drop(l); sh.lock().unwrap().event(line); }
+    // (no Shared lock while LOGGED's guard lives: the lock-order rule, bots/tools/lock-order.py)
+    let due = {
+        let mut l = LOGGED.lock().unwrap();
+        let due = l.get(&k).is_none_or(|t| t.elapsed() > every);
+        if due { l.insert(k, Instant::now()); }
+        due
+    };
+    if due { sh.lock().unwrap().event(line); }
 }
 
 /// is `name` cast in a scene that holds it now (gather to end)? (for gates that must stay quiet)
