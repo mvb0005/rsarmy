@@ -10,9 +10,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
-0. **Webwalk counts overlapping aggressive npcs per tile** (webwalk/graph.rs Danger). **doing 2026-11-26**. A tile in reach of 5 thrower
-   trolls (1130-1134) scored like 1; Ivo Steel died on the plateau, likely also Feeders in the Karamja jungle nests.
-   Exit: Trollheim routes avoid the plateau without hand boxes; golden/route tests pass; common-route ETAs within a few %.
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
@@ -65,6 +62,8 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
 
 ## Done
+
+- **Webwalk counts overlapping aggressive npcs** (2026-11-26, efeb8e8, render v14): sturdy bots already summed per-spawn weights (risk 188 hp 60 over the plateau, refused at hp 30-38); the gap was fragile bots (hp<25), whose spawns all weighed 1 (plateau risk 94 < cap 330, jungle nests 90). Now a fragile bot weighs each spawn 16*maxhit/hp (min 1): plateau refused at hp 10 (1504) and 20 (752 > 330); hand boxes kept. ETA hp10 before>after: Lumb>Varrock 127>127, Varrock>Falador 128>128, Edgeville>Lumb 191>191, Falador>Edgeville 111>111, Varrock>air altar 29>29, Falador>Lumb 250>260 (risk 8>0), Ardougne>Karamja nature 199>227 (+14%, risk 90>184, still resolves); hp30 all unchanged. Deployed webwalk + swarm (0 LOGOUTs); swarm-rc needs the new image for its own certification graph (renders come from the service already).
 - 2026-11-26 Digger shift uptake (e49208a): guild Diggers start at work underground (`start_place`), shift food asks the food desks via `questsupply::trip` (cooks' desk only after its fall back; `steel_tick` + `meet_tick` for shift fighters), postpone 20 -> 5 min, bones buried on shift (Prayer boosts), `farm.shifts` gains `open_non_hub` / `fighting_non_hub` / `idle[{name, why}]`. Measured before: 5 of 6 open non-hub windows fighting (83%, one instant snapshot; the 40% in the old note counted hub windows and earlier no-food postpones); after the deploy: 7 of 7, idle []. Digger shift xp/h: 2.3-4.4k per fighter in the first 3 min (noisy; not yet a settled >= 2.5k mean). Ledger job:Digger.
 - 2026-11-26 Troll country in the webwalk graph (a42dc02, gen 14): 53 curated transports (Tenzing's doors, the stile, Harold's door out, troll rocks, ledges, arena, pass, stronghold stairs, prison doors) gated by Agility 15, worn boots (Req.worn) and %death_map/%troll_quest learned from the journal (quest::troll::learn). Routes from Burthorpe resolve to Dunstan 23t, Tenzing 59t, Saba 27t, Dad 148t; the stronghold/prison resolve per leg (a whole trip at t=20-30 is over a Steel's risk cap, 584 > 542). Live: Ned walked out of Harold's room (16 fails before), Ivo learned death_map 5; ledger quest:troll.
 - 2026-11-26 Shift Fisher never unnoted its lobsters (f4d7f37): the first supply visit found no food and set `banked`; the pantry trade then paid notes, the bank step was skipped and the Fisher walked to the pen with notes. Now notes in the pack reopen one bank visit (deposit unnotes, withdraw food; log "SHIFT food: unnoted N"), plus a legacy banked-note path. Unit-tested (supply_ops); verify live by that log line.
