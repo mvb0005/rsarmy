@@ -21,7 +21,7 @@ game state. All of it runs on one world (world-0) with the client API frozen, an
 - One world, no realms. The client API is frozen: existing packets only. Cache additions are fine.
 - The performance contract: a new job costs no more per bot-tick than the job it replaces. Personal state over
   world-visible state, sparse sites, timers over clicks, and subtracting features first. Every claim quotes tick time
-  (`scripts/ticks.sh 300`). Baseline: `docs/bench/2026-11-26-pre-tablets.json` (498 players, 138.9 ms mean, 252.6 ms
+  (`scripts/ticks.sh 300`). Baseline: `docs/bench/2026-11-26-baseline.json` (498 players, 138.9 ms mean, 252.6 ms
   p99). The ceiling is a 300 ms mean.
 - Growth is earned: recruits, treasury grants, petitions and claims, awarded for verified accomplishments. Don't add
   bots by hand.
@@ -43,13 +43,15 @@ file is missing, produce it the same way: a fresh agent with a full brief, read-
 ## State at handoff
 - Root branch `factions`, pushed, not merged to main. Commits: the Faction CRD and labels (`bots/tools/factions.py
   sync`, `bots-import.py` labels new Bots), the Unbanked, backstories and houses, the charter page, lore and outfits,
-  and the tablets pin plus `tablettest`.
+  and the Tele Other content pin plus `teleothertest`.
 - Live in the cluster: CRD `factions.rsarmy.dev` and five Faction objects (members 124 / 239 / 105 / 22 / 0).
   `kubectl get factions -o wide`.
-- **Teleport tablets** are committed on `server/content` branch `rsarmy` (pushed to `mvb0005/rsarmy-content`) and
-  pinned in `pins.lock` (content_rsarmy). The Dockerfile packs with BUILD_VERIFY=false. They pass locally
-  (`bots/target/release/tablettest`: make, break and land at Varrock, plus the spell regression). **They are not
-  deployed.** Deploying restarts world-0. No bot uses tablets yet: that needs webwalk transport edges and a maker job.
+- **Tele Other** (it replaced teleport tablets, which were deleted) is committed on `server/content` branch `rsarmy`
+  (pushed to `mvb0005/rsarmy-content`) and pinned in `pins.lock` (content_rsarmy). The Dockerfile packs with
+  BUILD_VERIFY=false. It passes locally for all three spells (`bots/target/release/teleothertest --spell ...`).
+  **It is not deployed.** Deploying restarts world-0. No bot casts it yet: that needs a Magic 74+ caster job in the Ninth Altar.
+- **Season 1 = the existing map, no augments** (user). The houses, waystones and Wilderness work are Season 2+.
+  Rewards score volume of existing content and supply ("no one went without"). See `docs/FACTIONS.md`.
 - Another Claude session, **"lore engine council meeting"**, is building in-game council scenes (`swarm::scene`, a
   control key) and the llama.cpp Chronicler pod plus `bots/tools/council.py`, in worktree `lore-council`. That
   workstream is theirs. Coordinate with them through `ListAgents` / `SendMessage`; don't duplicate their work.
@@ -63,12 +65,12 @@ file is missing, produce it the same way: a fresh agent with a full brief, read-
    (charter rates).
 3. **Recruitment.** Rewards become new Bot CRs in a faction's curriculum, with staggered logins, gated by the 300 ms
    headroom. Create the Oathbreaker account and his job: the clan bank.
-4. **Houses and swearing in.** Map-edit tooling for Wilderness locs; steward, `%faction` varp, door, chest; the
+4. **Houses and swearing in (Season 2; plan only in Season 1).** Map-edit tooling for Wilderness locs; steward, `%faction` varp, door, chest; the
    Ditch Exchange neutral square; the Unbanked bank rule. Then waystones and richer ground.
 5. **Meter and headroom.** Per-job per-bot tick cost in the engine (TickRing), write batching (engine branch
    `write-batching`), client-routed waypoints. This is what pays for recruits.
-6. **Tablets adoption.** Deploy in a batched window; webwalk transport edges (skill `webwalk`); a Ninth Altar
-   tablet-maker job; then a measured before/after.
+6. **Tele Other adoption.** Deploy in a batched window; a Ninth Altar caster job (train Magic toward 74); a
+   "teleport me" request between houses; then a measured before/after on trip ticks and tick time.
 7. **Outfits.** `spec.outfit` on Factions; "wear kit" as a planner goal; house outfitter desks. Sworn kits first.
 
 ## How to run it

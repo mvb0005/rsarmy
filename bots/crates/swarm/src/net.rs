@@ -124,6 +124,8 @@ impl Out {
     pub fn op_npc_u(&mut self, nid: u16, obj: u16, slot: usize) {
         self.send(prot::client::OPNPCU, prot::client_len::OPNPCU, &Self::p2s(&[nid as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
     }
+    /// OPPLAYERT: cast spell component `com` on player `pid` (Tele Other, docs/FACTIONS.md)
+    pub fn op_player_t(&mut self, pid: u16, com: u16) { self.send(prot::client::OPPLAYERT, prot::client_len::OPPLAYERT, &Self::p2s(&[pid as i32, com as i32])); }
     pub fn op_player_trade(&mut self, pid: u16) { self.send(prot::client::OPPLAYER4, prot::client_len::OPPLAYER4, &Self::p2s(&[pid as i32])); }
     /// public chat (colour 0, effect 0). One per tick: the server drops a second in the same tick (socialProtect)
     pub fn say(&mut self, text: &str) {

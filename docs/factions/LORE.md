@@ -18,6 +18,12 @@ and that is the point: each leader chose to build a house past the ditch, where 
 houses can only be held by people willing to hold them. The Architect allowed it on one condition: the Ditch Exchange
 stays neutral ground.
 
+## Season 1
+Season 1 is told on the map as it stands. The houses past the ditch are oaths and plans: each leader has chosen the
+ground and speaks of it, but nobody stands in a Wilderness hall yet. Building them is Season 2. Until then each house
+works from its old seat. It proves itself by volume, meaning how much of its craft it does, and by supply, meaning
+whether every house that needed something got it. The Architect's first edict reads: *no one goes without.*
+
 ## The houses and their leaders
 **The Ninth Altar · Runelord · The Ninth Sanctum.** Runelord was a Wizards' Tower apprentice, failed for asking
 where essence comes from. The maps show eight altars. He swears a ninth lies sealed under the Wilderness, buried when
@@ -35,10 +41,12 @@ sold the yews. He walked north with a knife and a sack of shafts, and found the 
 Every log cut in the south pays for a sapling in the north. The Wardens owe no one, buy as little as they can, and
 quietly arm every archer in the other houses.
 
-**The Iron Oath · Ada Steel · The Oathkeep.** She swore the first Oath on a cold anvil in Edgeville: *never retreat,
-never leave a sworn behind.* Twenty-one have sworn after her. She learned to flick prayers by losing, one tick at a
-time, and teaches it the same way. The Oathkeep is where the Oath is sworn and where its dead are counted. One name on
-its wall is struck through.
+**The Iron Oath · Ned Steel (leader), Ada Steel (founder) · The Oathkeep.** Ada Steel swore the first Oath on a cold
+anvil in Edgeville: *never retreat, never leave a sworn behind.* Twenty-one have sworn after her. She learned to flick
+prayers by losing, one tick at a time, and teaches it the same way. The Oath's own law is that **its strongest sworn
+leads it**, and that is now Ned Steel (combat 73, the highest of the twenty). Ada swore him in herself, and she still
+swears every recruit. If anyone passes Ned, the Oath changes hands. The Oathkeep is where the Oath is sworn and where
+its dead are counted. One name on its wall is struck through.
 
 **The Unbanked · Oathbreaker · Rogues' Hold.** The second to swear the Oath and the first to break it. He left a
 sworn behind to carry out a chest no one else could lift, and the Oath struck his name. The Wilderness took him in.
@@ -95,7 +103,7 @@ The dyes come from Aggie in Draynor, and the Charter gathers the dye ingredients
 |---|---|---|---|
 | Sworn | red cape, steel full helm, steel kiteshield, steel scimitar | cape dyed red; steel from Charter smiths (supply group already delivers scimitars) | Charter |
 | Proven | black platebody, black platelegs, holy symbol | black armour *verify* (shop); holy symbol crafted from silver | Charter: coin and silver bars |
-| Regalia (Ada Steel) | rune platebody, anti-dragon shield, red cape, dragon longsword | rune platebody from Oziach after Dragon Slayer (`quest_dragon`); anti-dragon shield from Dragon Slayer; dragon longsword from the Lost City quest (`quest_zanaris`, *verify* the shop) | Charter funds; the whole Oath runs Dragon Slayer with her |
+| Regalia (the leader, now Ned Steel) | rune platebody, anti-dragon shield, red cape, dragon longsword | rune platebody from Oziach after Dragon Slayer (`quest_dragon`); anti-dragon shield from Dragon Slayer; dragon longsword from the Lost City quest (`quest_zanaris`, *verify* the shop) | Charter funds; the whole Oath runs Dragon Slayer with her |
 
 ### The Unbanked: black
 | tier | pieces | source | who supplies |

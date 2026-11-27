@@ -166,10 +166,11 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
     </svg>
     <div>
       <div class="eyebrow">rsarmy · design proposal · draft for review</div>
-      <div class="byline">2026-11-26 · rev 6: five houses, Wilderness seats · status: proposal, nothing built</div>
+      <div class="byline">2026-11-26 · rev 7: Tele Other, Season 1 on the existing map · status: proposal, nothing built</div>
     </div>
   </div>
   <h1>The Architect's Charter</h1>
+  <p class="callout" style="max-width:40rem"><b>Season 1 (user):</b> the existing map only, with no map changes. The Wilderness houses below are Season 2. Season 1 rewards volume of existing content and supply: no one goes without.</p>
   <p class="thesis">The 490 bots become five factions, and they grow from there toward thousands on one world. Each one has a seat, a creed and a ledger of what it produced. The Architect rewards what they accomplish with recruits, resources and features from the game's later years. Every approved feature ships as real content in our private server. A local model writes the chronicle that ties it together.</p>
   <div class="facts">
     <span>live bots <b>490</b> → target <b>2,047+</b></span>
@@ -277,7 +278,7 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
         <dt>Creed</dt><dd>Runecraft mystics. Essence is scripture, and the Runelord keeps the altar.</dd>
         <dt>Seat</dt><dd>Edgeville bank and the body ruins</dd>
         <dt>Signature</dt><dd>Runecraft, Mining (essence), Magic</dd>
-        <dt>Covets</dt><dd>Teleport tablets, an essence satchel, a shortcut to the altars</dd>
+        <dt>Covets</dt><dd>Tele Other, an essence satchel, a shortcut to the altars</dd>
       </dl>
       <p class="motto">“Every trip shortened is a prayer answered.”</p>
     </article>
@@ -483,7 +484,7 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
     <thead><tr><th>Feature</th><th>Who</th><th>What it is, within the client API</th><th>Lives on</th><th>World-0 effect</th></tr></thead>
     <tbody>
       <tr class="tierhead"><td colspan="5"><span class="tier t1">subtract</span> Makes world-0 cheaper. These ship first.</td></tr>
-      <tr><td>Teleport tablets</td><td><span class="who" style="--c:var(--t-ninth)"></span><span class="who" style="--c:var(--t-charter)"></span></td><td>Objs with a break op that teleports. Made from runes at a lectern. Also a webwalk transport edge.</td><td>personal</td><td class="num">negative · fewer walk clicks</td></tr>
+      <tr><td>Tele Other</td><td><span class="who" style="--c:var(--t-ninth)"></span><span class="who" style="--c:var(--t-charter)"></span></td><td>A spell cast on another player (Magic 74/82/90; soul and law runes), who Accepts or Declines. Ninth Altar mages teleport the other houses' bots home, so those bots skip long walks. <b>Built; passes locally.</b></td><td>personal</td><td class="num">negative · fewer walk clicks</td></tr>
       <tr><td>Deposit boxes</td><td><span class="who" style="--c:var(--t-charter)"></span><span class="who" style="--c:var(--t-green)"></span></td><td>Locs at resource sites that reuse the bank deposit interface.</td><td>personal</td><td class="num">negative · shorter loops</td></tr>
       <tr><td>Satchel (replaces beast of burden)</td><td><span class="who" style="--c:var(--t-ninth)"></span></td><td>An item backed by varps, with a storage interface. It holds about one extra load, so there's no follower NPC.</td><td>personal</td><td class="num">negative · fewer trips</td></tr>
       <tr><td>Central exchange</td><td><span class="who" style="--c:var(--t-charter)"></span></td><td>An offer interface at a clerk NPC. A separate exchange service matches orders and the world delivers to the bank. It replaces most desk trades.</td><td>off-tick service</td><td class="num">negative · fewer 2-player trades</td></tr>
@@ -553,7 +554,7 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
     <ul><li>A llama.cpp pod on CPU, with a JSON grammar, a validator and a chapter file.</li></ul>
     <p class="exit"><b>Exit:</b> 24 hourly chapters with no invalid directive executed. Quote seconds per chapter and the pod's CPU, taken from the cluster's 10-CPU budget.</p></div></div>
   <div class="phase"><div class="id">F4</div><div><h3>First subtracting unlock</h3>
-    <ul><li>Teleport tablets through the whole petition, charter quest and measure loop.</li></ul>
+    <ul><li>Tele Other through the whole petition, charter quest and measure loop.</li></ul>
     <p class="exit"><b>Exit:</b> fewer trip ticks and a lower world-0 tick, both measured with the feature on and off.</p></div></div>
   <div class="phase"><div class="id">F5</div><div><h3>Replacing content, then rivalry</h3>
     <ul><li>Slayer, Hunter and the wave arena on sparse sites. Then faction war under a measured cap.</li></ul>

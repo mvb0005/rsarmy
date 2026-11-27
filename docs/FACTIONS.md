@@ -19,6 +19,20 @@ and the parts that are being built.
 - **Houses are in the Wilderness.** Each leader controls their faction's house. The Wilderness gets a set of
   improvements to make that worth it (below).
 
+## Season 1: the existing map (user, 2026-11-26)
+"The first season of lore will be just on the existing map without any augments. We should ensure the factions are
+incentivised to do their content in droves. Always able to provide resources for all who need."
+- **No map changes in Season 1.** The Wilderness houses, waystones, richer ground, shrines and the neutral square
+  are **Season 2+**. In Season 1 the houses exist in the story and in the leaders' speeches. Each faction works from
+  the seat it already has (Edgeville, Falador west, Seers'/Draynor, the Steels' sites).
+- **Tele Other** is a new spell, not a map change, so it stays in Season 1. The user asked for it on 2026-11-26.
+- **Rewards in Season 1 score volume and supply:**
+  - *volume:* existing content done in droves, meaning xp, quests completed, and goods gathered and made;
+  - *supply:* no one went without, meaning desk stock never empty, kits delivered, food needs met, and requests
+    filled between houses.
+
+  A house that hoards scores less than one that supplies. Slice C's `accomplish.py` counts these first.
+
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
   (hand-written: title, creed, motto, seat, colour, leader, groups, covets, house, bankers, backstory).
@@ -34,7 +48,7 @@ and the parts that are being built.
 | The Ninth Altar | Runelord | The Ninth Sanctum, ruined chaos chapel (~lvl 12) | rc | 124 |
 | The Falador Charter | Ada Smith | The Ditch Exchange, just past the ditch (~lvl 2) | fleet, supply | 239 |
 | The Greenwardens | Lux Carter | The Ashgrove, the dead woods (~lvl 15) | wood | 105 |
-| The Iron Oath | Ada Steel | The Oathkeep, the reclaimed dark fortress (~lvl 14) | steels | 22 |
+| The Iron Oath | Ned Steel (strongest; Ada Steel founded it) | The Oathkeep, the reclaimed dark fortress (~lvl 14) | steels | 22 |
 | The Unbanked | Oathbreaker | Rogues' Hold, the rogues' castle (~lvl 52) | none yet | 0 |
 
 The house sites are planned and still need to be confirmed on the map. The backstories live in each Faction's
@@ -46,7 +60,8 @@ The house sites are planned and still need to be confirmed on the map. The backs
   ledger and wrote the Charter on its back pages. The Ditch Exchange is the only neutral floor in the north.
 - **Lux Carter.** The last hand-cutting fletcher in Seers' when the guild sold the yews. He walked north and found
   the Wilderness forests dead but not gone; every log cut in the south pays for a sapling in the north.
-- **Ada Steel.** Swore the first Oath on a cold anvil in Edgeville: never retreat, never leave a sworn behind. She
+- **Ned Steel** leads the Oath because he is its strongest sworn, by the Oath's own law (user, 2026-11-26).
+  **Ada Steel**, the founder, swore the first Oath on a cold anvil in Edgeville: never retreat, never leave a sworn behind. She
   learned to flick prayers by losing, one tick at a time. One name on the Oathkeep's wall is struck through.
 - **Oathbreaker.** The second to swear the Oath and the first to break it. He left a sworn behind to carry out a
   chest no one else could lift. Now he holds the Unbanked's only bank key, notes their plunder, and trades for them
@@ -77,9 +92,14 @@ sparse sites, timers instead of clicks.
 
 ## Build order
 - [x] Slice A: Faction CRD, five factions, labels, bots-import, status sync.
-- [ ] Slice B: teleport tablets (the first expansion). Break op on a stackable tablet obj, made by using a law rune
-  on soft clay. No charter quest in v1. Webwalk transport edges so the bots use them. Measured against
-  `docs/bench/2026-11-26-pre-tablets.json` (498 players, 138.9 ms mean, 252.6 ms p99).
+- [ ] Slice B: **Tele Other** (the first expansion; user, 2026-11-26: it replaces teleport tablets, which were deleted).
+  Tele Other Lumbridge, Falador and Camelot (Magic 74/82/90, soul and law runes), cast on a player who Accepts or
+  Declines. Their teleport passes the same checks as their own (`~teleport_gate`). Content:
+  `scripts/skill_magic/scripts/spells/teleother.rs2`, three new spellbook buttons in the free bottom-row slots.
+  **Local test passes for all three** (`bots/target/release/teleothertest --spell lumbridge|falador|camelot`: the
+  target lands at the square 3.0 s after the cast, with the right runes used). Not deployed yet; that needs a world
+  restart. Bot use comes next: a Ninth Altar caster job (Magic 74+), so the other houses' bots skip long walks. The
+  baseline is `docs/bench/2026-11-26-baseline.json` (498 players, 138.9 ms mean, 252.6 ms p99).
 - [ ] Slice C: `accomplish.py` (what the DB actually holds first), and the reward ledger.
 - [ ] Slice D: swearing in, a first house (the Ditch Exchange) and the Unbanked bank rule. Create the Oathbreaker account.
 - [ ] Slice E: waystones and richer ground.
