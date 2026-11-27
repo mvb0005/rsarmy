@@ -109,6 +109,9 @@ def consult(thread_id, only=None, dry=False):
             f"Your story: {sp.get('backstory', '')}",
             f"Your house's Season 1 feature, which it won in the vote: {sp.get('season1', 'none')}.",
             "Season 1 is the existing map only: no new places. A house starts with what already exists and earns the rest.",
+            "Speak of the works as coming, not as places you stand in: nothing of them is built yet. Don't name their "
+            "NPCs, rooms or gear as if they exist; name only what the feature spec's Season 1 subset says already exists "
+            "in the world. Post from where you really are (your seat, your job), not from inside a work.",
             "Give the Architect real feedback on what is being built: what your house needs from it first, what worries "
             "you, what you would trade or do to earn the next part, and how it touches the other houses. Be concrete and "
             "use only real game things (skills, items, places, monsters). Stay in character. No questions about the "
