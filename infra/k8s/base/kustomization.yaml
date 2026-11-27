@@ -15,6 +15,7 @@ resources:
   - bot-crd.yaml
   - bot-rbac.yaml
   - faction-crd.yaml
+  - work-crd.yaml
 configMapGenerator:
   - name: engine-env
     envs: [engine.env]

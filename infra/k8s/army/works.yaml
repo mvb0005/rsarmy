@@ -1,0 +1,241 @@
+# Season 1 works (docs/factions/WORKS.md). What the Architect asks of each house to unlock each feature.
+# qty is filled by `bots/tools/works.py plan` from rate x buildHours x share. buildHours comes from each feature's
+# research spec (docs/factions/features/*.md); until it's set, the Work is Pending.
+# Apply: kubectl --context rsarmy -n rsarmy apply -f infra/k8s/army/works.yaml
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "blast-furnace",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "The Blast Furnace",
+  "feature": "blast-furnace",
+  "owner": "falador-charter",
+  "tier": 0,
+  "buildHours": null,
+  "aspects": [
+   {
+    "house": "falador-charter",
+    "aspect": "the charge: ore to prove the furnace",
+    "item": "iron_ore",
+    "share": 0.2,
+    "rate": 3570
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "the belt-house timbers",
+    "item": "willow_logs",
+    "share": 0.05,
+    "rate": 9730
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the furnace wards",
+    "item": "bodyrune",
+    "share": 0.05,
+    "rate": 20500
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "clearing the road below",
+    "item": "bones",
+    "share": 0.05,
+    "rate": 1300
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "farming",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "Farming",
+  "feature": "farming",
+  "owner": "greenwardens",
+  "tier": 0,
+  "buildHours": null,
+  "aspects": [
+   {
+    "house": "greenwardens",
+    "aspect": "the first fences and orchards",
+    "item": "oak_logs",
+    "share": 0.2,
+    "rate": 11070
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "feeding the farm hands",
+    "item": "raw_lobster",
+    "share": 0.05,
+    "rate": 4550
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the growing wards",
+    "item": "bodyrune",
+    "share": 0.05,
+    "rate": 20500
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "guarding the patches",
+    "item": "bones",
+    "share": 0.05,
+    "rate": 1300
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "slayer",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "Slayer",
+  "feature": "slayer",
+  "owner": "iron-oath",
+  "tier": 0,
+  "buildHours": null,
+  "aspects": [
+   {
+    "house": "iron-oath",
+    "aspect": "the first tasks: proof of the kills",
+    "item": "bones",
+    "share": 0.2,
+    "rate": 1300
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "iron for the slayer kit",
+    "item": "iron_ore",
+    "share": 0.05,
+    "rate": 3570
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "shafts for the ranged tasks",
+    "item": "logs",
+    "share": 0.05,
+    "rate": 14760
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the masters' enchanted gems",
+    "item": "bodyrune",
+    "share": 0.05,
+    "rate": 20500
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "abyss-essence-pouches",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "The Abyss and essence pouches",
+  "feature": "abyss-essence-pouches",
+  "owner": "ninth-altar",
+  "tier": 0,
+  "buildHours": null,
+  "aspects": [
+   {
+    "house": "ninth-altar",
+    "aspect": "the rift wards",
+    "item": "bodyrune",
+    "share": 0.2,
+    "rate": 20500
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "the miners' passage",
+    "item": "coal",
+    "share": 0.05,
+    "rate": 2470
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "timber for the scrying frames",
+    "item": "willow_logs",
+    "share": 0.05,
+    "rate": 9730
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "guarding the Mage of Zamorak's road",
+    "item": "bones",
+    "share": 0.05,
+    "rate": 1300
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "castle-wars",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "Castle Wars",
+  "feature": "castle-wars",
+  "owner": "unbanked",
+  "tier": 0,
+  "buildHours": null,
+  "aspects": [
+   {
+    "house": "unbanked",
+    "aspect": "the Zamorak side (waived until the Unbanked have members)",
+    "item": "castle_wars_ticket (new obj, Season 1)",
+    "share": 0.0,
+    "rate": 0,
+    "note": "the Unbanked have 0 members; their part is waived, the other four houses cover the owner share"
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "the Saradomin side",
+    "item": "bones",
+    "share": 0.1,
+    "rate": 1300
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "iron for the barricades",
+    "item": "iron_ore",
+    "share": 0.075,
+    "rate": 3570
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "catapult timber",
+    "item": "willow_logs",
+    "share": 0.075,
+    "rate": 9730
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the portals' runes",
+    "item": "bodyrune",
+    "share": 0.075,
+    "rate": 20500
+   }
+  ]
+ }
+}
