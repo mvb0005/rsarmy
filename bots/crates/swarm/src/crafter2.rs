@@ -170,10 +170,26 @@ fn couriers_notes(s: &Shared) -> u32 {
 static FOOD_BOOK: LazyLock<Mutex<std::collections::BTreeMap<String, u32>>> = LazyLock::new(Default::default);
 /// eats on the line since this process started (eat_tick)
 static EATS: AtomicU64 = AtomicU64::new(0);
+/// each line member's coins, pack + bank (as last seen at a bank): the status's fare_want names who can't pay a round trip
+static FARE_BOOK: LazyLock<Mutex<std::collections::BTreeMap<String, u32>>> = LazyLock::new(Default::default);
+/// line members standing at a bank now: only they are served by `food_auto` (a hand-over pulled two loaded haulers off
+/// their trip back to Falador, 2026-11-27); an errand once started runs to its end
+static AT_BANK: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(Default::default);
 fn note_food(name: &str, w: &World) {
+    let at_bank = w.region() == Region::Surface && crate::fleet::BANKS.iter().any(|b| w.dist(b.1, b.2) <= 4);
+    { let mut a = AT_BANK.lock().unwrap(); if at_bank { a.insert(name.to_string()); } else { a.remove(name); } }
     if !w.bank_seen { return; }
     let n = food_count(w) + bank_food_count(w);
     FOOD_BOOK.lock().unwrap().insert(name.to_string(), n);
+    FARE_BOOK.lock().unwrap().insert(name.to_string(), w.inv.count(COINS) + w.bank.count(COINS));
+}
+/// the nature line's online members whose coins (pack + bank, last seen) can't pay a round trip: control `food_auto`'s
+/// `"want": "fare"` templates (handover.rs; 8 new Feeders waited broke at a bank and were retired as stranded, 2026-11-27)
+pub fn fare_want(s: &Shared) -> Vec<String> {
+    if !nature() { return vec![]; }
+    let b = FARE_BOOK.lock().unwrap();
+    let a = AT_BANK.lock().unwrap();
+    line_members(s).into_iter().filter(|n| b.get(n).is_some_and(|c| *c < FARE) && a.contains(n) && s.live.get(n).is_some_and(|l| l.online)).collect()
 }
 /// line members (by name, among `live`) with less than FOOD_LOW food
 pub fn food_short(live: &[String]) -> Vec<String> {
@@ -184,7 +200,8 @@ pub fn food_short(live: &[String]) -> Vec<String> {
 /// Online only: the giver serves entries in order and waits up to 20 min on each
 pub fn food_want(s: &Shared) -> Vec<String> {
     if !nature() { return vec![]; }
-    food_short(&line_members(s)).into_iter().filter(|n| s.live.get(n).is_some_and(|l| l.online)).collect()
+    let a = AT_BANK.lock().unwrap();
+    food_short(&line_members(s)).into_iter().filter(|n| a.contains(n) && s.live.get(n).is_some_and(|l| l.online)).collect()
 }
 fn line_members(s: &Shared) -> Vec<String> { s.roster.iter().filter(|m| matches!(m.job, Job::Feeder | Job::Crafter2) && !m.retired).map(|m| m.name.clone()).collect() }
 
@@ -238,7 +255,7 @@ pub fn split_json(s: &Shared) -> serde_json::Value {
         "feeders": feeders, "feeders_online": FEEDERS_ONLINE.load(Ordering::Relaxed), "feeders_target": feeder_target(),
         "courier_notes": couriers_notes(s), "stock_floor": STOCK_FLOOR,
         "line": line().name, "ferries": ferries(), "line_control": if pinned_air() { "air" } else { "auto" }, "load": load(),
-        "food_short": food_short(&line_members(s)), "food_want": food_want(s), "food": FOOD_BOOK.lock().unwrap().clone(), "eats": EATS.load(Ordering::Relaxed),
+        "food_short": food_short(&line_members(s)), "food_want": food_want(s), "fare_want": fare_want(s), "food": FOOD_BOOK.lock().unwrap().clone(), "eats": EATS.load(Ordering::Relaxed),
     })
 }
 
@@ -927,6 +944,27 @@ mod tests {
         assert_eq!(ferry_for("Hal"), None);
         set_nature(false);
         FEEDERS_ONLINE.store(0, Ordering::Relaxed);
+    }
+
+    /// food_auto's wants: online nature-line members short of coins (or food), only while they stand at a bank
+    #[test]
+    fn fare_and_food_wants_at_a_bank() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        set_nature(true);
+        let mut s = Shared::default();
+        s.roster = vec![crate::army::Member { name: "Fa".into(), job: Job::Feeder, stage: crate::army::stage::DONE, retired: false, site: None, anvil: None }];
+        s.live.insert("Fa".into(), crate::army::Live { online: true, ..Default::default() });
+        let mut w = world(0);
+        w.me.pos = Some((2655, 3283, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((379, 50))];
+        w.inv.slots[0] = Some((COINS, 20));
+        note_food("Fa", &w);
+        assert_eq!(fare_want(&s), vec!["Fa".to_string()]);
+        assert!(food_want(&s).is_empty(), "52 food: not short");
+        w.me.pos = Some((2800, 3100, 0)); note_food("Fa", &w);
+        assert!(fare_want(&s).is_empty(), "on the way: never pulled off its trip");
+        w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 600)); note_food("Fa", &w);
+        assert!(fare_want(&s).is_empty());
+        set_nature(false);
     }
 
     #[test]

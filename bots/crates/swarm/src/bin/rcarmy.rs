@@ -424,7 +424,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if job != Job::Crafter && job != Job::Buyer && !questing && help_hold.is_none() /* holding for help (army::hold): not stranded */ && w.region() == swarm::world::Region::Surface && !work && anchor.is_some_and(|a| a.2.elapsed() > Duration::from_secs(600)) {
                         // a ferry carries a body talisman the duelists fought for: retiring it threw 12 of 39 away
                         // (2026-11-17). Re-plan instead.
-                        if job == Job::BankFerry { sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning (ferries aren't retired)")); exec.set(vec![]); }
+                        // and crafter 2's line waits at a bank for its food / fare hand-over (handover.rs): 8 Feeders waiting at
+                        // Falador west for coins were recycled as stranded, 21 of the line's 27 so far (2026-11-27)
+                        if job == Job::BankFerry || matches!(job, Job::Feeder | Job::Crafter2) || swarm::handover::pending(name) || swarm::handover::busy(name) {
+                            sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning ({job:?}s and hand-overs aren't retired)")); exec.set(vec![]); }
                         else { sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}")); }
                         anchor = Some((x, z, Instant::now())); // once per 10 min, not every think (44k "would retire" lines, 2026-11-15)
                     }
@@ -1190,13 +1193,16 @@ async fn main() -> Result<()> {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 let peers = swarm::handover::peers();
                 if peers.is_empty() { continue; }
-                let mut names: Vec<String> = vec![];
+                let mut names: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
                 let mut ok = false;
                 for p in &peers {
                     if let Some(v) = peer_status(p).await { ok = true;
-                        for n in v["split"]["food_want"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) { if !names.iter().any(|x| x == n) { names.push(n.to_string()); } } }
+                        for want in swarm::handover::WANTS {
+                            let l = names.entry(want).or_default();
+                            for n in v["split"][format!("{want}_want")].as_array().into_iter().flatten().filter_map(|n| n.as_str()) { if !l.iter().any(|x| x == n) { l.push(n.to_string()); } }
+                        } }
                 }
-                if ok { swarm::handover::want_remote(names); }
+                if ok { for (want, l) in names { swarm::handover::want_remote(want, l); } }
             }
         });
         let sh = sh.clone();
@@ -1212,7 +1218,7 @@ async fn main() -> Result<()> {
                 // split) the default 0 sent ~60 miners to Edgeville with their notes (2026-11-19)
                 { let s = sh.lock().unwrap(); let mode = if s.job_count(Job::Courier) == 0 { 0 } else if s.var_owner.is_some() { 2 } else { 1 };
                   army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
-                { let s = sh.lock().unwrap(); swarm::handover::want_local(swarm::crafter2::food_want(&s)); }
+                { let s = sh.lock().unwrap(); swarm::handover::want_local("food", swarm::crafter2::food_want(&s)); swarm::handover::want_local("fare", swarm::crafter2::fare_want(&s)); }
                 let j = sh.lock().unwrap().status_json();
                 let tmp = format!("{status}.tmp");
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &status); }
