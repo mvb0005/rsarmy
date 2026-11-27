@@ -28,6 +28,8 @@ pub mod quest;
 pub mod questsupply;
 pub mod line;
 pub mod desk;
+pub mod architect;
+pub mod deliver;
 pub mod dispatch;
 pub mod net;
 pub mod prof;

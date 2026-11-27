@@ -36,7 +36,8 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
     /** supplies (supply.rs, docs/COMBAT.md): buys what the demand book wants at shops and hands it out at its desk */ Buyer,
     /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler,
     /** the second runecrafter (crafter2.rs, user 2026-11-26): crafts what its own ferry line (Feeder) trades it */ Crafter2,
-    /** crafter 2's ferry (crafter2.rs): a new account's air talisman, its own bank → the crafter-2 desk in the altar; never Runelord's */ Feeder }
+    /** crafter 2's ferry (crafter2.rs): a new account's air talisman, its own bank → the crafter-2 desk in the altar; never Runelord's */ Feeder,
+    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -790,6 +791,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     }
     if let Some(r) = crate::recovery::exit_route(&m.name, w, rt) { return vec![Action::Route(r.into())]; }
     if m.job == Job::Mule { return crate::mule::plan(w, rt); }
+    // the Architect walks to its stand and banks inside architect::tick
+    if m.job == Job::Architect { return vec![]; }
     // ahead of the wrong-altar exit: crafter 2 crafts air while the army's site is body
     if m.job == Job::Crafter2 { return crate::crafter2::plan(w, rt); }
     if m.job == Job::Feeder { return crate::crafter2::feeder_plan(&m.name, w, rt); }
@@ -877,7 +880,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN)
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Miner | Job::BankFerry | Job::Courier => {
