@@ -92,9 +92,9 @@ pub const BRONZE_BAR: u16 = 2349;
 const IF_SMELTING: u16 = 2400;
 const COM_SMELT_BRONZE_10: u16 = 2807;
 /// the anvil menu (smithing.if, main; inv_button1 = Make 1, inv_button3 = Make 10)
-const IF_SMITHING: u16 = 994;
+pub(crate) const IF_SMITHING: u16 = 994;
 /// every anvil menu column (smithing:column1..5, pack/interface.pack)
-const COM_SMITH_COLS: [u16; 5] = [1119, 1120, 1121, 1122, 1123];
+pub(crate) const COM_SMITH_COLS: [u16; 5] = [1119, 1120, 1121, 1122, 1123];
 pub const IRON_BAR: u16 = 2351;
 pub const STEEL_BAR: u16 = 2353;
 pub const MITHRIL_BAR: u16 = 2359;
@@ -102,7 +102,7 @@ pub const ADAMANT_BAR: u16 = 2361;
 /// Falador's furnace (26 tiles from the west bank, where the Quartermaster holds the iron notes)
 const FAL_FURNACE: [i32; 3] = [2781, 2975, 3368];
 /// Varrock west bank booth and its anvils' bank side
-const VAR_W_BOOTH: (u16, i32, i32) = (2213, 3186, 3436);
+pub(crate) const VAR_W_BOOTH: (u16, i32, i32) = (2213, 3186, 3436);
 /// never dropped or banked by the jobs
 /// every pickaxe tier (iron 1267 … rune 1275): a better one rides in the inventory (bots can't wield steel+ at Attack 1;
 /// mining.rs2's pickaxe_checker takes the best held or worn), so it must never be dropped or banked as junk
@@ -819,6 +819,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "gather_xp_total": xp, "deaths": f.deaths, "bots": bots,
         "desks": { "qm_iron": crate::desk::status(s, &qm_iron_desk()), "qm_in": crate::desk::status(s, &qm_in_desk()), "coin_in": crate::desk::status(s, &coin_in_desk()), "coin_out": crate::desk::status(s, &coin_out_desk()), "bar_out": crate::desk::status(s, &bar_out_desk()), "bar_note": crate::desk::status(s, &bar_note_desk()), "bar_anvil": crate::desk::status(s, &crate::supply::anvil_bar_desk()), "cook_food": crate::desk::status(s, &cook_food_desk()) },
         "carriers": carriers,
+        "forge": crate::forge::status(s),
         "armour_flow": armour_flow,
         "stock": crate::stock::status(s),
         "fletching": fletch_status(s),
@@ -1539,6 +1540,14 @@ fn iron_bank_trip(site: &Site, w: &World, rt: &Routes) -> Option<Vec<Action>> {
 // ---------------------------------------------------------------- bronze smithing (Job::Smith)
 /// a smith's anvil: smiths in name order, dealt round the Varrock west anvils
 fn smith_anvil(s: &Shared, sm: &Smithy, name: &str) -> [i32; 3] {
+    // (the funnel's lead works forge::ANVIL with his haulers beside him: everyone else gets the other anvils)
+    if crate::forge::lead(s).is_some() {
+        let rest: Vec<[i32; 3]> = sm.anvils.iter().copied().filter(|a| (a[1], a[2]) != (crate::forge::ANVIL.1, crate::forge::ANVIL.2)).collect();
+        if !rest.is_empty() && rest.len() < sm.anvils.len() {
+            let v: Vec<&String> = { let mut v: Vec<&String> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).map(|m| &m.name).collect(); v.sort(); v };
+            return rest[v.iter().position(|n| *n == name).unwrap_or(0) % rest.len()];
+        }
+    }
     let mut v: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired).map(|m| m.name.as_str()).collect();
     v.sort();
     sm.anvils[v.iter().position(|n| *n == name).unwrap_or(0) % sm.anvils.len().max(1)]
@@ -1881,9 +1890,13 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     // the furnace side can fill comes first below: an open adamant order waiting on 4 of 8 bars held the lead's steel back for 4 min
     if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
         let made = bar_counts(s);
-        for x in short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0)), &[lead]) {
-            if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); }
-        }
+        let xp = crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0));
+        // the funnel (forge.rs): the haulers hold the lead's bars, all of them together under forge::LOW
+        let hs = crate::forge::haulers(s);
+        let xs: Vec<(u16, u32)> = if hs.is_empty() { short_of(xp, &[lead]) } else {
+            xp.into_iter().filter(|(b, _)| crate::forge::haulers_hold(s, *b) < crate::forge::LOW).map(|(b, _)| (b, bar_keeper_for(s, Some(b)).map_or(0, |k| bars_all_of(s, &k, b)))).collect()
+        };
+        for x in xs { if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); } }
     }
     // (one the furnace side can fill first: a bar it lacks must not hold up the next)
     short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
@@ -1925,7 +1938,10 @@ pub fn station_wants_bars(s: &Shared, has: &dyn Fn(u16) -> bool) -> bool {
     s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).any(|m| {
         let here = s.live.get(&m.name).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - sx).abs().max((z - sz).abs()) <= r));
         let Some(bank) = s.fleet.bar_bank.get(&m.name).filter(|_| here) else { return false };
-        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < ANVIL_BUF)
+        // (the funnel: the lead takes no bars here; a hauler keeps HAUL_BUF ahead)
+        if crate::forge::is_lead(s, &m.name) { return false; }
+        let buf = if crate::forge::is_hauler(s, &m.name) { crate::forge::HAUL_BUF } else { ANVIL_BUF };
+        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < buf)
     })
 }
 /// the bars an anvil Smith keeps ahead (pack + bank): the ferry takes 2.5 min a way, and a Smith that waited for the courier at 0 bars
@@ -2372,6 +2388,12 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // Falador, the anvil smiths at Varrock from the bars a courier brings
     let anvil = m.anvil == Some(true);
     if m.anvil.is_none() { return Some(vec![]); } // (assigned within 10 s)
+    // the Smith funnel (forge.rs): the xp lead stays at his anvil while haulers feed him; the haulers carry loads from the bank
+    if anvil {
+        let (lead, hauler) = { let s = sh.lock().unwrap(); (crate::forge::is_lead(&s, &m.name), crate::forge::is_hauler(&s, &m.name)) };
+        if lead { return crate::forge::lead_plan(w, rt); }
+        if hauler { return crate::forge::hauler_plan(m, w, rt, sh); }
+    }
     // (trade_mine keeps the last offer after the window closes: counted outside a trade it was a phantom ware, so six Smiths held claims
     // of 1 "made" for good and never smithed, 2026-11-23)
     let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &bars_at) } else { None };
@@ -2693,6 +2715,8 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     food_drops: Vec<(usize, Instant)>,
     /// last furnace/anvil menu click (smith_ui)
     smith_click: Option<Instant>,
+    /// the funnel lead's frame clock, and a hauler's last step in line (forge.rs)
+    forge: crate::forge::LeadState, forge_moved: Option<Instant>,
     /// the shared trade engine's per-session control (swarm::desk)
     dctl: crate::desk::DeskCtl,
     /// a Smith's trade control as a book deliverer (supply::deliver_serve)
@@ -2701,7 +2725,7 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     meet: crate::desk::DeskCtl }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None, qm_stock: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default(), give: Default::default(), meet: Default::default() } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, forge: Default::default(), forge_moved: None, dctl: Default::default(), give: Default::default(), meet: Default::default() } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -2873,6 +2897,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
     if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);
+    // the Smith funnel (forge.rs): the lead at his spot, a hauler with a load beside him (or in its window): their desk hooks own the think
+    let forge_role = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage {
+        let s = sh.lock().unwrap(); if crate::forge::is_lead(&s, name) { Some(true) } else if crate::forge::is_hauler(&s, name) { Some(false) } else { None }
+    } else { None };
+    let forge_lead = forge_role == Some(true) && (in_trade(w) || (crate::forge::lead_ready(w) && !exec.busy()));
+    let forge_haul = forge_role == Some(false) && (in_trade(w) && crate::desk::in_line(sh, &crate::forge::desk(), name)
+        || !exec.busy() && BARS.iter().any(|b| w.inv.count(*b) >= crate::forge::LOAD) && w.pos().is_some_and(|(x, z, l)| l == 0 && (x - crate::forge::SPOT.0).abs().max((z - crate::forge::SPOT.1).abs()) <= crate::forge::desk().radius));
+    if forge_lead || forge_haul { at_desk = true; }
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock().unwrap(); desk_site_of(&s, name) } else { None };
     let fish_desk = match (m.job, my_desk) {
@@ -3036,10 +3068,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // (our ware_in turn with the courier is under way: see it through before asking for bars. The bar desk took over mid-window, the
     // Smith stopped accepting its own offer of stock notes, and the window sat 20 s to the watchdog: Zed Sawyer, 2026-11-25)
     let ware_turn = m.job == Job::Smith && crate::desk::current(sh, &crate::supply::ware_desk()).as_deref() == Some(name);
-    let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && !ware_turn && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
+    let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && !ware_turn && !forge_lead && !forge_haul && forge_role != Some(true) && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
         let s = sh.lock().unwrap();
+        // (a funnel hauler keeps HAUL_BUF bars ahead, not ANVIL_BUF: forge.rs)
+        let wants = |b: u16| if forge_role == Some(false) { crate::forge::hauler_wants(w, b) } else { anvil_wants_bars(w, b) };
         // (in a window with the courier, see it through: the notes are in our pack a frame before the window closes)
-        crate::supply::station_courier(&s).filter(|c| !holds_bars_to_smith(w) && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
+        crate::supply::station_courier(&s).filter(|c| !holds_bars_to_smith(w) && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| wants(b))))
             || (window_recent && crate::desk::in_line_locked(&s, &abar_spec, name)))
     } else { None };
     if abar.is_some() && !exec.busy() { at_desk = true; }
@@ -3051,7 +3085,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let ware_spec = crate::supply::ware_desk();
     // (stock notes first, on both sides of ware_in: the courier's load_for does the same. Book wares first here while the courier
     // expected the notes left a window open 20 s to the watchdog, again and again: Zed Cooper / Wren Chandl, 2026-11-25)
-    let handing = if m.job == Job::Smith && !on_stage { (if m.anvil == Some(true) { crate::stock::handover(name, w, sh) } else { None }).or_else(|| crate::supply::handover(name, w, sh)) } else { None };
+    let handing = if m.job == Job::Smith && !on_stage && forge_role.is_none() { (if m.anvil == Some(true) { crate::stock::handover(name, w, sh) } else { None }).or_else(|| crate::supply::handover(name, w, sh)) } else { None };
     if handing.is_some() && !exec.busy() { at_desk = true; }
     else if m.job == Job::Smith && !window_recent && crate::desk::in_line(sh, &ware_spec, name) { crate::desk::leave(sh, &ware_spec, name); }
     // the cooks' food desk: a gatherer or courier short of food at the cooks (it waits FOOD_WAIT, then goes back to work);
@@ -3162,7 +3196,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if crate::farm::shift_job(m.job) && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
     // a shift fighter at a food desk (questsupply::trip from farm::fight_plan): ask for the food and take the trade
     if crate::farm::shift_job(m.job) && !on_stage && crate::farm::on_shift(name) { { crate::questsupply::steel_tick(name, w, out, sh, &mut ss.dctl, exec.busy()); crate::chatmarket::meet_tick(name, w, out, exec, sh, &mut ss.meet, false); } }
-    if m.job == Job::Smith && !on_stage && !in_trade(w) { smith_ui(name, w, out, &mut ss.smith_click); }
+    if m.job == Job::Smith && !on_stage && !in_trade(w) && forge_role.is_none() { smith_ui(name, w, out, &mut ss.smith_click); }
     match if on_stage { Status::Running } else { exec.tick(w, out) } {
         // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
         Status::Failed(why) if why.kind == crate::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
@@ -3241,7 +3275,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if w.chat.is_some() && !on_stage && !exec.busy() && !in_trade(w) && ss.last_dismiss.elapsed() >= Duration::from_millis(1200) {
         out.resume(); out.close_modal(); w.chat = None; ss.last_dismiss = Instant::now();
     }
-    if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 {
+    if forge_lead { crate::forge::lead_tick(name, w, out, sh, &mut ss.forge, &mut ss.dctl); }
+    else if forge_haul { crate::forge::hauler_tick(name, w, out, sh, &mut ss.dctl, &mut ss.forge_moved); }
+    else if m.job == Job::Quartermaster && !exec.busy() && w.dist(sites().qm_spot[0], sites().qm_spot[1]) <= 8 {
         // the iron desk (to smelters) before the notes desk (from Diggers and carriers): one partner at a time
         let (iron, notes) = (qm_iron_desk(), qm_in_desk());
         // the stock is what it holds; a rise between two thinks outside a trade is a delivery (ore_in). The first look after a

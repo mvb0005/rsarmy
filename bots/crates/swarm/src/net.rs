@@ -112,6 +112,11 @@ impl Out {
         self.send(prot::client::MOVE_OPCLICK, prot::client_len::MOVE_OPCLICK, &rs_proto::local::move_click_body(approach.0, approach.1, run));
         self.send(prot::client::OPLOCU, prot::client_len::OPLOCU, &Self::p2s(&[x, z, id as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
     }
+    /// OPLOCU alone, no move click: for a bot standing beside the loc (forge.rs: the lead's anvil op can share a packet batch with a
+    /// trade confirm; a move click there would be one more packet to reason about)
+    pub fn op_loc_u_here(&mut self, id: u16, x: i32, z: i32, obj: u16, slot: usize) {
+        self.send(prot::client::OPLOCU, prot::client_len::OPLOCU, &Self::p2s(&[x, z, id as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
+    }
     pub fn op_npc(&mut self, op: u8, nid: u16) {
         let opcode = match op { 1 => prot::client::OPNPC1, 2 => prot::client::OPNPC2, 3 => prot::client::OPNPC3, 4 => prot::client::OPNPC4, _ => prot::client::OPNPC5 };
         self.send(opcode, 2, &Self::p2s(&[nid as i32]));

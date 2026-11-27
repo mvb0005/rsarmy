@@ -16,6 +16,7 @@ pub mod events;
 pub mod farm;
 pub mod exec;
 pub mod fleet;
+pub mod forge;
 pub mod handover;
 pub mod gear;
 pub mod ids;

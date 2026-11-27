@@ -615,7 +615,9 @@ pub fn anvil_bar_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
         .max_by_key(|(o, n)| (crate::fleet::bar_type(*o) != Some(*o), *n))?;
     let noted = crate::fleet::bar_type(obj) != Some(obj);
     let room = if noted { if used < 28 || count(&p.inv, obj) > 0 { u32::MAX } else { 0 } } else { 28usize.saturating_sub(used).saturating_sub(2) as u32 };
-    let n = have.min(room).min(if noted { BAR_GIVE } else { 20 });
+    // (a funnel hauler takes the whole stack: forge.rs feeds the lead 5,000 bars an hour at the ceiling)
+    let cap = if crate::forge::is_hauler(s, partner) { u32::MAX } else if noted { BAR_GIVE } else { 20 };
+    let n = have.min(room).min(cap);
     if n == 0 { return None; }
     Some(vec![(obj, if n == have { 0 } else { n })])
 }

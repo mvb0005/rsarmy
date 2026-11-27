@@ -110,9 +110,41 @@ pub struct DeskCtl {
     mismatch_since: Option<u64>,
     /// partner: last move click toward the owner (it walks over before asking)
     walked: Option<Instant>,
+    /// swap mode (`Swap`): our frame at the main screen's accept, the other side's offer as we accepted it, the blind confirm sent
+    f_acc: Option<u64>, acc_sig: u64, blind_conf: bool,
+}
+
+/// The tick-exact two-way trade (the Smith funnel, forge.rs; ported from the RC crafter's desk, army.rs `desk_tick` / acb388f). Both
+/// sides offer and accept in one packet batch at window open; the second side read resets the first one's accept, so on the next
+/// frame both send accept + confirm in one batch: the accept read second opens the confirm screen, and its confirm and the other
+/// side's are read after it in the same tick. The trade closes 2 ticks after the window opens in either login order. A button for a
+/// screen not open is dropped harmlessly (IfButtonHandler: not visible). The slow 3 s re-accepts stay as the fallback.
+/// `back`: what the owner hands the partner in the same trade (offer-all of each obj it holds); the load still moves to the owner.
+/// `cue`: the caller's frame clock says the other side is free on the tick this frame's packets are read (the owner: its own delay
+/// is over; the partner: the owner's). In swap mode a side asks only on its cue; the owner asks too (whichever op runs second opens
+/// the window) and only an adjacent partner (an op on a player further off walks the owner).
+#[derive(Default, Clone)]
+pub struct Swap { pub back: Load, pub cue: bool }
+fn sig(inv: &rs_proto::inv::Inv) -> u64 { inv.slots.iter().flatten().map(|(o, n)| *o as u64 * 1_000_003 + *n as u64).sum() }
+/// the swap accept on the main screen. `ready`: the confirm may go (the owner sees the load offered; the partner's own offer is in)
+fn swap_accept(w: &World, out: &mut Out, ctl: &mut DeskCtl, ready: bool) {
+    let other = sig(&w.trade_other);
+    match ctl.f_acc {
+        // the window's first frame: accept in the batch with our offer
+        None => { out.if_button(COM_TRADEMAIN_ACCEPT); ctl.f_acc = Some(w.frames); ctl.acc_sig = other; ctl.acc_main = Some(Instant::now()); }
+        Some(f) => {
+            let changed = other != ctl.acc_sig;
+            if ready && (changed || (!ctl.blind_conf && w.frames > f)) {
+                out.if_button(COM_TRADEMAIN_ACCEPT); out.if_button(COM_TRADECONFIRM_ACCEPT);
+                ctl.f_acc = Some(w.frames); ctl.acc_sig = other; ctl.blind_conf = true; ctl.acc_main = Some(Instant::now());
+            } else if ctl.acc_main.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADEMAIN_ACCEPT); ctl.acc_main = Some(Instant::now()); }
+        }
+    }
 }
 
 impl DeskCtl {
+    /// swap mode: the frame our blind accept + confirm went out, if it did (forge.rs batches its anvil op with it)
+    pub fn blind_frame(&self) -> Option<u64> { if self.blind_conf { self.f_acc } else { None } }
     /// the last think a trade window was up (the caller's own "no other op within 3 s of a window" guards read it)
     pub fn seen(&self) -> Option<Instant> { self.seen }
 }
@@ -195,6 +227,16 @@ fn other_has(w: &World, load: &Load) -> bool { load.iter().all(|(o, n)| { let c 
 /// (nothing to give it, it no longer qualifies). Returns whether a trade is in progress.
 pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl,
                   load_for: &dyn Fn(&Shared, &DeskSpec, &str) -> Option<Load>) -> bool {
+    owner_impl(owner, specs, w, out, sh, ctl, load_for, None)
+}
+/// `owner_tick` in swap mode (`Swap`): one desk, a to-owner load, the owner's `back` items handed over in the same trade
+pub fn owner_tick_swap(owner: &str, spec: &DeskSpec, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl,
+                       load_for: &dyn Fn(&Shared, &DeskSpec, &str) -> Option<Load>, swap: &Swap) -> bool {
+    owner_impl(owner, &[spec], w, out, sh, ctl, load_for, Some(swap))
+}
+#[allow(clippy::too_many_arguments)]
+fn owner_impl(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl,
+              load_for: &dyn Fn(&Shared, &DeskSpec, &str) -> Option<Load>, swap: Option<&Swap>) -> bool {
     let mut s = sh.lock().unwrap();
     // the desk with a partner, else pick the next partner from the first desk (in priority order) that has one here
     let mut active = specs.iter().find(|spec| s.desks.get(spec.name).is_some_and(|d| d.current.is_some())).copied();
@@ -359,6 +401,8 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         state(&mut s, spec).current = None; return false;
     }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
+    // (swap mode asks only an adjacent partner: an op on a player further off walks us to it)
+    let adjacent = s.live.get(&partner).and_then(|l| l.pos).zip(w.pos()).is_some_and(|((x, z, a), (mx, mz, b))| a == b && (x - mx).abs() + (z - mz).abs() == 1);
     let d = state(&mut s, spec);
     let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
     let load = d.load.clone();
@@ -369,6 +413,14 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     drop(s);
     if open { ctl.seen = Some(Instant::now()); }
     match w.main_if {
+        Some(IF_TRADEMAIN) if swap.is_some() => {
+            // our give-back first, in the same batch as the accept (offer-all: one packet a kind; once a window)
+            if ctl.offered.is_none() {
+                for (o, _) in &swap.unwrap().back { if w.trade_mine.count(*o) == 0 { if let Some(slot) = w.inv.first_slot(*o) { out.trade_offer_all(*o, slot); } } }
+                ctl.offered = Some(Instant::now());
+            }
+            swap_accept(w, out, ctl, other_has(w, &load));
+        }
         Some(IF_TRADEMAIN) => {
             let ready = match spec.flow {
                 // ours all offered (the partner gives nothing back)
@@ -381,8 +433,16 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         }
         Some(IF_TRADECONFIRM) => { if ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now()); } }
         _ => {
-            ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None;
+            ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None; ctl.f_acc = None; ctl.blind_conf = false;
             let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+            // swap: we ask too, on our own cue, once per 4 s (whichever op runs second opens the window); never a second op on top
+            if let (Some(sw), Some(pid)) = (swap, pid) {
+                if sw.cue && adjacent && !gap && w.chat.is_none() && ctl.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+                    out.op_player_trade(pid); ctl.requested = Some(Instant::now());
+                    let mut s = sh.lock().unwrap(); let d = state(&mut s, spec); if d.f_req.is_none() { d.f_req = Some(w.frames); }
+                }
+                return true;
+            }
             if let (Some((who, at, f)), Some(pid)) = (req, pid) {
                 if who.eq_ignore_ascii_case(&partner) && at.elapsed() < Duration::from_secs(4) && ctl.answered != Some(at) && w.chat.is_none() && !gap {
                     out.op_player_trade(pid); ctl.answered = Some(at);
@@ -400,6 +460,15 @@ fn d_holds(l: &Live, load: &Load) -> bool { load.iter().any(|(o, _)| l.inv.iter(
 /// load) or take (`Flow::ToPartner`: accept once the owner's offer shows the load) and confirm.
 /// `owner` is the desk's owner (resolved by the caller). Returns whether we're in line.
 pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) -> bool {
+    partner_impl(name, owner, spec, load, w, out, sh, ctl, None)
+}
+/// `partner_tick` in swap mode (`Swap`; `back` unused): we give the load and take whatever the owner hands back
+#[allow(clippy::too_many_arguments)]
+pub fn partner_tick_swap(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, swap: &Swap) -> bool {
+    partner_impl(name, owner, spec, load, w, out, sh, ctl, Some(swap))
+}
+#[allow(clippy::too_many_arguments)]
+fn partner_impl(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, swap: Option<&Swap>) -> bool {
     let agreed: Load;
     let (owner_pid, pick, owner_at) = {
         let mut s = sh.lock().unwrap();
@@ -435,6 +504,11 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
     if ctl.turn != Some(pick) { *ctl = DeskCtl { turn: Some(pick), seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
     if in_trade(w) { ctl.seen = Some(Instant::now()); }
     match w.main_if {
+        Some(IF_TRADEMAIN) if swap.is_some() => {
+            // offer + accept in one batch at open; then accept + confirm (swap_accept)
+            let all = load.iter().map(|(o, n)| offer(w, out, ctl, *o, *n)).collect::<Vec<_>>().iter().all(|b| *b);
+            swap_accept(w, out, ctl, all);
+        }
         Some(IF_TRADEMAIN) => {
             let ready = match spec.flow {
                 Flow::ToOwner => load.iter().map(|(o, n)| offer(w, out, ctl, *o, *n)).collect::<Vec<_>>().iter().all(|b| *b),
@@ -444,10 +518,12 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
         }
         Some(IF_TRADECONFIRM) => { if ctl.acc_conf.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { out.if_button(COM_TRADECONFIRM_ACCEPT); ctl.acc_conf = Some(Instant::now()); } }
         _ => {
-            ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None;
+            ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None; ctl.f_acc = None; ctl.blind_conf = false;
             let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
             let busy = w.msg_since(ctl.req_seq, "is busy at the moment");
-            let due = match ctl.requested { None => true, Some(t) => t.elapsed() > if busy { Duration::from_millis(1200) } else { Duration::from_secs(4) } };
+            // (swap: on the owner's cue only; a "busy" bounce (the cue was a tick early) asks again a tick later, else every 4 s)
+            let due = match ctl.requested { None => true, Some(t) => t.elapsed() > if busy { Duration::from_millis(if swap.is_some() { 500 } else { 1200 }) } else { Duration::from_secs(4) } }
+                && swap.is_none_or(|sw| sw.cue);
             if due && !gap && w.chat.is_none() {
                 out.op_player_trade(pid); ctl.requested = Some(Instant::now()); ctl.req_seq = w.msg_seq;
                 let mut s = sh.lock().unwrap(); state(&mut s, spec).asked.insert(name.to_string(), (Instant::now(), pick));

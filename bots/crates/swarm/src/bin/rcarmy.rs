@@ -1049,6 +1049,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "carriers": generic couriers (courier.rs, docs/COURIER.md; user 2026-11-18: "3ish"), drafted from the best Thieves
     let fca = f["carriers"].as_u64().unwrap_or(3) as usize;
     if fca != s.fleet.carriers { s.event(format!("control: fleet carriers {fca}")); s.fleet.carriers = fca; }
+    // "funnel": the Smith funnel's haulers (forge.rs; user 2026-11-26: feed one Smith nonstop like Runelord), 0 = off
+    let ffu = f["funnel"].as_u64().unwrap_or(3) as usize;
+    if swarm::forge::HAULERS.swap(ffu, std::sync::atomic::Ordering::Relaxed) != ffu { s.event(format!("control: fleet funnel haulers {ffu}")); }
     // "cutlers": the knife collector(s) on the Varrock spawn (fletching, user 2026-11-20)
     let fcu = f["cutlers"].as_u64().unwrap_or(1) as usize;
     if fcu != s.fleet.cutlers { s.event(format!("control: fleet cutlers {fcu}")); s.fleet.cutlers = fcu; }

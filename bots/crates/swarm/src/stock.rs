@@ -125,25 +125,39 @@ pub const XP_RESERVE: [(u16, u32); 3] = [(crate::fleet::ADAMANT_BAR, 300), (crat
 pub fn top_level() -> u8 {
     STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().map(|sm| sm.level)).max().unwrap_or(99)
 }
-/// the stock piece of the best xp a Smith of `level` makes from `bars`: the bar worth most per bar, then the piece with the most bars
-/// (fewest actions for the xp), then STOCK order
-pub fn xp_piece(level: u8, bars: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
+/// Every action at the anvil takes 5 ticks whatever the piece (smithing.rs2 `smithing_anvil`: p_delay(1), the xp, p_delay(2)), and
+/// pays bars x xpperbar. So xp per tick is the piece's bars times the bar's xp: a platebody (5 bars) is the only piece worth making
+/// for xp, and a dear bar on a small piece loses to a cheap bar on a big one (adamant at 77: the full helm, 2 x 62.5 = 125 an action,
+/// against a steel body's 187.5). The best piece of `bar` a Smith of `level` makes: (piece, xp an action in tenths)
+pub fn xp_action(level: u8, bar: u16) -> Option<(&'static Gear, u32)> {
     STOCK.iter().enumerate().filter_map(|(i, (o, _, _))| {
         let g = gear::get(*o)?;
         let sm = g.smith.as_ref()?;
-        let bar = sm.bar?;
-        (sm.col > 0 && sm.level <= level && bars(bar) >= sm.bars && bar_xp(bar) > 0).then_some(((bar_xp(bar), sm.bars, std::cmp::Reverse(i)), g))
-    }).max_by_key(|(k, _)| *k).map(|(_, g)| g)
+        (sm.col > 0 && sm.level <= level && sm.bar == Some(bar) && bar_xp(bar) > 0).then_some(((sm.bars, std::cmp::Reverse(i)), g, sm.bars * bar_xp(bar)))
+    }).max_by_key(|(k, _, _)| *k).map(|(_, g, x)| (g, x))
 }
-/// The bars the lead Smith's xp work wants from the courier (anvil_short), best xp first: each bar with `made` (bars the Smiths hold
-/// and bank, all of them) over its XP_RESERVE by a pack-full, with the bars of its biggest piece at `level`.
-pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
-    let mut v: Vec<(u16, u32)> = XP_RESERVE.iter().filter(|(b, keep)| made(*b) >= keep + 28).filter_map(|(b, _)| {
-        let per = STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().filter(|sm| sm.bar == Some(*b) && sm.col > 0 && sm.level <= level).map(|sm| sm.bars)).max()?;
-        Some((*b, per))
-    }).collect();
-    v.sort_by_key(|(b, _)| std::cmp::Reverse(bar_xp(*b)));
+/// xp an action of a bar's best piece within this share of the best bar's counts as "near": the cheaper bar is smithed (user,
+/// 2026-11-26: don't burn scarce adamant if mithril or steel gives near the xp a tick). A small call: 90%.
+pub const NEAR_PCT: u32 = 90;
+/// The bars ranked for xp, best first: xp an action (`xp_action`), except that a cheaper bar within NEAR_PCT of the best goes ahead of
+/// it. Only bars `ok` passes.
+pub fn xp_rank(level: u8, ok: &dyn Fn(u16, u32) -> bool) -> Vec<(u16, &'static Gear, u32)> {
+    let mut v: Vec<(u16, &'static Gear, u32)> = [crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR, crate::fleet::IRON_BAR].into_iter()
+        .filter_map(|b| xp_action(level, b).map(|(g, x)| (b, g, x))).filter(|(b, g, _)| ok(*b, g.smith.as_ref().map_or(0, |sm| sm.bars))).collect();
+    let best = v.iter().map(|(_, _, x)| *x).max().unwrap_or(0);
+    let near = |x: u32| x * 100 >= best * NEAR_PCT;
+    v.sort_by_key(|(b, _, x)| (!near(*x), if near(*x) { bar_xp(*b) } else { 0 }, std::cmp::Reverse(*x)));
     v
+}
+/// the stock piece of the best xp a tick a Smith of `level` makes from `bars` (xp_rank); None: no bar for a piece
+pub fn xp_piece(level: u8, bars: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
+    xp_rank(level, &|b, per| bars(b) >= per).first().map(|(_, g, _)| *g)
+}
+/// The bars the lead Smith's xp work wants from the courier (anvil_short), best first (xp_rank): each bar with `made` (bars the Smiths
+/// hold and bank, all of them) over its XP_RESERVE by a pack-full, with the bars of its biggest piece at `level`.
+pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
+    let over = |b: u16| XP_RESERVE.iter().find(|(x, _)| *x == b).is_some_and(|(_, keep)| made(b) >= keep + 28);
+    xp_rank(level, &|b, _| over(b)).into_iter().map(|(b, g, _)| (b, g.smith.as_ref().map_or(1, |sm| sm.bars))).collect()
 }
 /// The Quartermaster's bank wants more of `obj` than it holds: below the raised targets (the xp pieces stay with the Smith otherwise)
 pub fn wanted(s: &Shared, obj: u16) -> bool {
@@ -521,28 +535,44 @@ mod tests {
         assert!(pick(76, &steel_only, &full, false).is_none(), "everyone else idles at the raised targets");
         assert_eq!(pick(76, &steel_only, &full, true).unwrap().key, "steel_platebody", "5 bars an action");
         assert!(pick(76, &steel_only, &full, true).unwrap().smith.as_ref().unwrap().bars == 5);
-        // a mithril bar is worth more than a steel bar: the mithril body (68) over the steel one
+        // xp a tick, not a bar: the mithril body (250 an action) over the steel one (187.5)
         assert_eq!(pick(76, &|b| if b == steel || b == mith { 99 } else { 0 }, &full, true).unwrap().key, "mithril_platebody");
-        // adamant (62.5 an bar) is the dearest: at 76 the biggest adamant piece is the scimitar (2 bars) or the med helm (1): the scimitar
-        assert_eq!(pick(76, &|_| 99, &full, true).unwrap().key, "adamant_scimitar");
+        // adamant at 76 makes 2-bar pieces at most (125 an action): the mithril body beats it, and so does steel alone (no adamant burnt)
+        assert_eq!(pick(76, &|_| 99, &full, true).unwrap().key, "mithril_platebody");
+        assert_eq!(pick(76, &|b| if b == mith { 0 } else { 99 }, &full, true).unwrap().key, "steel_platebody");
+        assert_eq!(pick(76, &|b| if b == addy { 99 } else { 0 }, &full, true).unwrap().key, "adamant_scimitar", "adamant alone still smiths");
+        // at 88 the adamant body (312.5) is 25% over mithril's 250: not near, so adamant
         assert_eq!(pick(88, &|_| 99, &full, true).unwrap().key, "adamant_platebody");
-        // too few bars of the dear kind: the next kind
-        assert_eq!(pick(76, &|b| if b == addy { 1 } else { 99 }, &full, true).unwrap().key, "adamant_med_helm");
-        assert_eq!(pick(76, &|b| if b == addy { 0 } else { 99 }, &full, true).unwrap().key, "mithril_platebody");
+        // too few bars of a kind: the next kind
+        assert_eq!(pick(76, &|b| if b == mith { 4 } else { 99 }, &full, true).unwrap().key, "steel_platebody");
         // the targets still come first: an under-target piece beats the xp piece
         assert_eq!(pick(76, &steel_only, &|o| if o == 1325 { 0 } else { full(o) }, true).unwrap().key, "steel_scimitar");
         assert!(top_level() == 88);
     }
 
-    /// the courier's bars for xp: only what the fleet holds over the reserve (a pack-full over), the dearest bar first
+    /// the courier's bars for xp: only what the fleet holds over the reserve (a pack-full over), the best xp a tick first
     #[test]
     fn xp_bars_keep_the_reserve() {
         let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
         let n = |s: u32, m: u32, a: u32| move |b: u16| if b == steel { s } else if b == mith { m } else if b == addy { a } else { 0 };
         assert_eq!(xp_bars(76, &n(33_000, 2_300, 150)), vec![(mith, 5), (steel, 5)], "mithril 1000 kept, adamant 300 kept");
         assert_eq!(xp_bars(76, &n(4_020, 1_020, 0)), vec![], "a pack-full over the reserve, not less");
-        assert_eq!(xp_bars(76, &n(4_028, 0, 400)), vec![(addy, 2), (steel, 5)], "adamant at 76: the scimitar (2 bars)");
+        assert_eq!(xp_bars(76, &n(4_028, 0, 400)), vec![(steel, 5), (addy, 2)], "adamant at 76 (the scimitar, 2 bars) after the steel body");
         assert_eq!(xp_bars(72, &n(0, 0, 400)), vec![], "no adamant piece under 73");
+    }
+
+    /// xp an action and the near rule
+    #[test]
+    fn xp_rank_prefers_the_cheap_bar_when_near() {
+        let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
+        assert_eq!(xp_action(77, steel).map(|(g, x)| (g.key.as_str(), x)), Some(("steel_platebody", 1875)));
+        assert_eq!(xp_action(77, mith).map(|(g, x)| (g.key.as_str(), x)), Some(("mithril_platebody", 2500)));
+        assert_eq!(xp_action(77, addy).map(|(g, x)| (g.key.as_str(), x)), Some(("adamant_scimitar", 1250)));
+        let r: Vec<u16> = xp_rank(77, &|_, _| true).into_iter().map(|(b, _, _)| b).collect();
+        assert_eq!(&r[..3], &[mith, steel, addy]);
+        // at 82 the adamant kite (3 bars, 187.5) ties the steel body: near, so the cheaper steel goes first
+        let r: Vec<u16> = xp_rank(82, &|b, _| b != mith).into_iter().map(|(b, _, _)| b).collect();
+        assert_eq!(&r[..2], &[steel, addy]);
     }
 
     /// stock pieces only go to the Quartermaster while its bank is under the raised targets (the xp pieces stay in the Smith's bank)
