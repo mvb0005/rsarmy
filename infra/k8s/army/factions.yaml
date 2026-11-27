@@ -1,0 +1,51 @@
+# The four factions under the Architect (docs/FACTIONS.md). Hand-written identity; status is written by
+# bots/tools/factions.py. Apply: kubectl --context rsarmy -n rsarmy apply -f infra/k8s/army/factions.yaml
+apiVersion: rsarmy.dev/v1
+kind: Faction
+metadata: {name: ninth-altar, namespace: rsarmy}
+spec:
+  title: The Ninth Altar
+  creed: Runecraft mystics. Essence is scripture, and the Runelord keeps the altar.
+  motto: Every trip shortened is a prayer answered.
+  seat: Edgeville bank and the body ruins
+  colour: "#5a3fa0"
+  leader: Runelord
+  groups: [rc]
+  covets: [teleport-tablets, satchel, altar-shortcut]
+---
+apiVersion: rsarmy.dev/v1
+kind: Faction
+metadata: {name: falador-charter, namespace: rsarmy}
+spec:
+  title: The Falador Charter
+  creed: Merchant guild and quartermasters. Ledgers, kits and coin.
+  motto: No kit unissued, no order unfilled.
+  seat: Falador west bank
+  colour: "#1f6a5a"
+  leader: Ada Smith
+  groups: [fleet, supply]
+  covets: [exchange, deposit-boxes, guild-channel]
+---
+apiVersion: rsarmy.dev/v1
+kind: Faction
+metadata: {name: greenwardens, namespace: rsarmy}
+spec:
+  title: The Greenwardens
+  creed: Foresters and fletchers who live off the land and owe no one.
+  motto: The forest keeps its own bank.
+  seat: Seers' Village and Draynor
+  colour: "#3f6b24"
+  groups: [wood]
+  covets: [hunter, faction-halls, deposit-boxes]
+---
+apiVersion: rsarmy.dev/v1
+kind: Faction
+metadata: {name: iron-oath, namespace: rsarmy}
+spec:
+  title: The Iron Oath
+  creed: Sworn fighters and questers. Prayer flicked to the tick.
+  motto: Fed by the Charter, feared by the rest.
+  seat: Edgeville and the Wilderness
+  colour: "#8a3324"
+  groups: [steels]
+  covets: [slayer, wave-arena, faction-war]

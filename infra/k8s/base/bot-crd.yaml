@@ -17,6 +17,7 @@ spec:
       additionalPrinterColumns:
         - {name: Account, type: string, jsonPath: .spec.account}
         - {name: Group, type: string, jsonPath: .spec.group}
+        - {name: Faction, type: string, jsonPath: ".metadata.labels.rsarmy\\.dev/faction", priority: 1}
         - {name: Job, type: string, jsonPath: .spec.job}
         - {name: Running, type: string, jsonPath: .status.job}
         - {name: Paused, type: boolean, jsonPath: .spec.paused}
