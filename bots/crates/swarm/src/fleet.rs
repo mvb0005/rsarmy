@@ -1484,10 +1484,11 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
     // Lumbridge when we can get there; past White Wolf Mountain without the two boat fares we can't (the mountain's
     // exposure is over MAX_RISK), so the nearest reachable men and women west of it (Yanille). Rhea Hewer, 14 coins at
+    // (the mountain box's own x 2850..2870 counts as west, like army::mountain_fragile: Wyn Steel at 2855,3439 had no mark, held 28 min, 2026-11-26)
     // Yanille, retried the Lumbridge trip once a minute and relogged on the failures (2026-11-17).
     let c = std::iter::once((site.center[0], site.center[1])).chain(WEST_MARKS.iter().copied())
         .filter(|c| { let k = Goal::near(0, c.0, c.1, 3).key(); !BAD_GOALS.lock().unwrap().iter().any(|(g, t)| *g == k && t.elapsed() < BAD_GOAL_FOR) })
-        .filter(|c| w.pos().map_or(true, |p| west_side(p.0) == west_side(c.0)) || w.inv.count(COINS) >= 2 * BOAT_FARE + 10)
+        .filter(|c| w.pos().map_or(true, |p| (west_side(p.0) || p.0 <= crate::routes::MOUNTAIN.0.1) == west_side(c.0)) || w.inv.count(COINS) >= 2 * BOAT_FARE + 10)
         .filter(|c| w.dist(c.0, c.1) <= 25 || reachable(w, *c, 3)).min_by_key(|c| w.dist(c.0, c.1))?;
     let v = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3)?;
     if !v.is_empty() && w.dist(c.0, c.1) > 25 { return Some(v); }
