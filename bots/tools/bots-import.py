@@ -21,7 +21,7 @@ GROUP = {
     **{j: "rc" for j in ["Crafter", "Runner", "Miner", "BankFerry", "Courier", "Mule", "HideRunner"]},
     **{j: "fleet" for j in ["Quartermaster", "Woodcutter", "Digger", "Fisher", "Thief", "Cook",
                             "Smith", "Treasurer", "Carrier"]},
-    "Duelist": "steels", "Buyer": "supply",
+    "Duelist": "steels", "Buyer": "supply", "Architect": "architect",
 }
 
 def dns(name):

@@ -37,7 +37,7 @@ spec:
               properties:
                 account: {type: string, description: "the in-game account name (Ada Steel)"}
                 job: {type: string, description: "army::Job (Crafter, Runner, Duelist, Fisher, Buyer, ...)"}
-                group: {type: string, enum: [rc, fleet, steels, supply, wood], description: "the process (pod) that runs it"}
+                group: {type: string, enum: [rc, fleet, steels, supply, wood, architect], description: "the process (pod) that runs it"}
                 site: {type: string, nullable: true, description: "fleet work site (bots/data/fleet-sites.json)"}
                 stage: {type: integer, description: "army stage (RC progression); carried from the roster"}
                 paused: {type: boolean, default: false}

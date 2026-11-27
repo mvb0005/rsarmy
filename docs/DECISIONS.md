@@ -1079,3 +1079,45 @@ generated (154 ms quiet, on a noisy host). The user asked whether Claude would b
 - Validator: each line is a whole sentence of 80 characters or fewer in the WordPack charset, and every proper noun is in the
   canon (LORE.md + Faction specs). A failed script is regenerated, never trimmed.
 - Season 1 frame (user): the existing map only, content in volume, and the edict "no one goes without".
+
+## 2026-11-27: the Unbanked's founding band, and the oath kept, not enforced (swarm::oath, infra/k8s/army/unbanked-bots.yaml)
+**Decision:**
+- The user seeded the Unbanked directly with 13 accounts: Oathbreaker and twelve sworn. That is a headcount no other
+  house has (239 / 124 / 105 / 22). It is a founding cohort, not a reward, and it doesn't reopen "growth is earned":
+  later Unbanked recruits still come from accomplishments.
+- The Unbanked oath is not enforced. This supersedes the planned server rule "banks refuse `%faction=unbanked`" in
+  docs/FACTIONS.md. A sworn member (label `rsarmy.dev/oath=unbanked`) whose bank interface opens, by any path, is
+  shunned. The swarm drops its faction and oath labels and records `rsarmy.dev/shunned`, and `factions.py sync` then
+  places it by its group (fleet → the Falador Charter).
+- Membership comes from Bot labels, read by the swarm's kube controller. There is no new `Job`. Every swarm binary
+  parses the roster file, and an unknown job would make an older binary drop the whole roster. So the Unbanked are
+  `Thief` in the roster, and the labels change what a Thief does:
+  - The sworn drop non-coin items instead of banking them.
+  - `bank_first` is off for the sworn.
+  - No Unbanked member uses the Charter's treasury desks.
+  - The fleet never re-jobs or rebalances an Unbanked member, and they don't count toward a site's load.
+- New Bots annotated `rsarmy.dev/recruit` join the roster of the process that owns their group, one per control poll.
+  This is the general path for recruits (the recruitment workstream), and the Unbanked are its first use.
+
+**Why:** the user: "they should avoid the bank. we don't need to enforce anything as its an oath and if they use their
+bank they will be shunned to join one of the other factions." and "It shouldn't have the same numbers as other factions."
+
+**Small calls:**
+- They thieve at the Lumbridge marks, because a thief's death is its heal and the respawn is next door. This fits Season
+  1's existing map. A Wilderness site comes with Rogues' Hold.
+- Oathbreaker is a Thief for now. He carries no oath label, so he banks his own junk. The clan-bank desk is not built yet.
+- Names follow "<Given> <rogue's epithet>", all 12 characters or fewer, and none were in the roster or the DB.
+
+## 2026-11-27: The Architect's delivery desk (architect-desk)
+- **One ANY desk, no queue sharing.** The houses run in other pods, so `swarm::desk`'s in-process queues can't hold them:
+  the desk takes a new `ANY` load (whatever the partner offers; success = the owner's inventory rose after "Accepted
+  trade."), enqueues whoever asks and is in view, and answers one request per turn. Deliveries are real trades; no server
+  change.
+- **The tally is what the Architect's client saw** (a line per trade in `.tui/architect-tally.jsonl`), never what a giver
+  claims. A giver may name its Work by PM (`for slayer`); the claim is stamped on its next trade. The partner's faction is
+  read from its Bot label at first sight and remembered, so a later shunning doesn't move paid items.
+- **Banks are per account**, so "bank to bank" is a withdraw at the Edgeville booth and a walk of 8 tiles; no carrying or
+  teleport. The swarm's first-time cost: a giver that already holds the notes skips the bank.
+- **`paid`** is the mean over aspects (with a qty) of min(1, delivered/qty); allocation is named Work first, then build
+  order; surplus is a gift. Tested live on tw-castle-wars: 5,000 steel notes 5 ticks, three kinds 15 ticks, 700 runes 11 ticks, a
+  gift 5 ticks.

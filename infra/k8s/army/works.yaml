@@ -1,0 +1,383 @@
+# Season 1 works (docs/factions/WORKS.md). What the Architect asks of each house to unlock each feature.
+# Every toll is a stretch (user, 2026-11-27): items the house does not make today, sized by effort (the house's xp
+# or throughput per hour turned into the stretch item); see each aspect's note.
+# qty is filled by `bots/tools/works.py plan` from rate x buildHours x share. buildHours comes from each feature's
+# research spec (docs/factions/features/*.md); until it's set, the Work is Pending.
+# Apply: kubectl --context rsarmy -n rsarmy apply -f infra/k8s/army/works.yaml
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "blast-furnace",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "The Blast Furnace (under Falador, for now)",
+  "feature": "blast-furnace",
+  "owner": "falador-charter",
+  "tier": 0,
+  "buildHours": 46,
+  "aspects": [
+   {
+    "house": "falador-charter",
+    "aspect": "the furnace itself: steel to line the shaft",
+    "item": "steel_bar",
+    "share": 0.15,
+    "rate": 1235,
+    "note": "basis: coal 2,470/h \u00f7 2 coal per bar; needs a smelting line the Charter does not run today",
+    "qty": 8600
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "the furnace itself: mithril for the dispenser",
+    "item": "mithril_ore",
+    "share": 0.1,
+    "rate": 3362,
+    "note": "basis: Charter mining xp/h \u00f7 80; mithril yields ~0 today",
+    "qty": 16000
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "yew timber for the belt house",
+    "item": "yew_logs",
+    "share": 0.03,
+    "rate": 8234,
+    "note": "basis: Wardens woodcutting xp/h \u00f7 175; no bot cuts yews today",
+    "qty": 12000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "earth runes to ward the stove",
+    "item": "earthrune",
+    "share": 0.03,
+    "rate": 23646,
+    "note": "basis: Altar runecraft xp/h \u00f7 6.5; the Altar crafts only body today",
+    "qty": 33000
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "big bones: clearing the chamber of giants",
+    "item": "big_bones",
+    "share": 0.03,
+    "rate": 1300,
+    "note": "basis: Oath bones/h; giants are not on the Oath's rota today",
+    "qty": 1800
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "farming",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "Farming",
+  "feature": "farming",
+  "owner": "greenwardens",
+  "tier": 0,
+  "buildHours": 60,
+  "aspects": [
+   {
+    "house": "greenwardens",
+    "aspect": "the patches themselves: yew frames",
+    "item": "yew_logs",
+    "share": 0.15,
+    "rate": 8234,
+    "note": "basis: woodcutting xp/h \u00f7 175",
+    "qty": 75000
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "the patches themselves: maple fencing",
+    "item": "maple_logs",
+    "share": 0.1,
+    "rate": 14410,
+    "note": "basis: woodcutting xp/h \u00f7 100; no bot cuts maples today",
+    "qty": 87000
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "cooked swordfish for the farm hands",
+    "item": "swordfish",
+    "share": 0.03,
+    "rate": 4550,
+    "note": "basis: Charter fish/h; needs harpooning and a cook line",
+    "qty": 8200
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "water runes for the soil",
+    "item": "waterrune",
+    "share": 0.03,
+    "rate": 25617,
+    "note": "basis: runecraft xp/h \u00f7 6",
+    "qty": 47000
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "big bones: guarding the patches",
+    "item": "big_bones",
+    "share": 0.03,
+    "rate": 1300,
+    "note": "basis: Oath bones/h",
+    "qty": 2400
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "slayer",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "Slayer",
+  "feature": "slayer",
+  "owner": "iron-oath",
+  "tier": 0,
+  "buildHours": 40,
+  "aspects": [
+   {
+    "house": "iron-oath",
+    "aspect": "the masters' halls: big bones as proof of the kills",
+    "item": "big_bones",
+    "share": 0.25,
+    "rate": 1300,
+    "note": "basis: Oath bones/h, spent on giants instead of today's rota",
+    "qty": 13000
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "steel for the slayer kit",
+    "item": "steel_bar",
+    "share": 0.03,
+    "rate": 1235,
+    "note": "basis: coal/2",
+    "qty": 1500
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "willow longbows for the ranged tasks",
+    "item": "willow_longbow",
+    "share": 0.03,
+    "rate": 9730,
+    "note": "basis: willow logs/h; needs a fletching line (Fletching 40)",
+    "qty": 12000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "chaos runes for the masters",
+    "item": "chaosrune",
+    "share": 0.03,
+    "rate": 18082,
+    "note": "basis: runecraft xp/h \u00f7 8.5; chaos altar is in the Wilderness",
+    "qty": 22000
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "abyss-essence-pouches",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "The Abyss and essence pouches",
+  "feature": "abyss-essence-pouches",
+  "owner": "ninth-altar",
+  "tier": 0,
+  "buildHours": 50,
+  "aspects": [
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: air runes for the air rift",
+    "item": "airrune",
+    "share": 0.025,
+    "rate": 30740,
+    "note": "basis: runecraft xp/h \u00f7 5; one tenth of the Altar's quarter",
+    "qty": 39000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: mind runes for the mind rift",
+    "item": "mindrune",
+    "share": 0.025,
+    "rate": 27945,
+    "note": "basis: runecraft xp/h \u00f7 5.5; one tenth of the Altar's quarter",
+    "qty": 35000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: water runes for the water rift",
+    "item": "waterrune",
+    "share": 0.025,
+    "rate": 25617,
+    "note": "basis: runecraft xp/h \u00f7 6; one tenth of the Altar's quarter",
+    "qty": 33000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: earth runes for the earth rift",
+    "item": "earthrune",
+    "share": 0.025,
+    "rate": 23646,
+    "note": "basis: runecraft xp/h \u00f7 6.5; one tenth of the Altar's quarter",
+    "qty": 30000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: fire runes for the fire rift",
+    "item": "firerune",
+    "share": 0.025,
+    "rate": 21957,
+    "note": "basis: runecraft xp/h \u00f7 7; one tenth of the Altar's quarter",
+    "qty": 28000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: body runes for the body rift",
+    "item": "bodyrune",
+    "share": 0.025,
+    "rate": 20493,
+    "note": "basis: runecraft xp/h \u00f7 7.5; one tenth of the Altar's quarter",
+    "qty": 26000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: cosmic runes for the cosmic rift",
+    "item": "cosmicrune",
+    "share": 0.025,
+    "rate": 19212,
+    "note": "basis: runecraft xp/h \u00f7 8; one tenth of the Altar's quarter",
+    "qty": 25000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: chaos runes for the chaos rift",
+    "item": "chaosrune",
+    "share": 0.025,
+    "rate": 18082,
+    "note": "basis: runecraft xp/h \u00f7 8.5; one tenth of the Altar's quarter",
+    "qty": 23000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: nature runes for the nature rift",
+    "item": "naturerune",
+    "share": 0.025,
+    "rate": 17078,
+    "note": "basis: runecraft xp/h \u00f7 9; one tenth of the Altar's quarter",
+    "qty": 22000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "the rifts: law runes for the law rift",
+    "item": "lawrune",
+    "share": 0.025,
+    "rate": 16179,
+    "note": "basis: runecraft xp/h \u00f7 9.5; one tenth of the Altar's quarter",
+    "qty": 21000
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "mithril for the miners' passage",
+    "item": "mithril_ore",
+    "share": 0.03,
+    "rate": 3362,
+    "note": "basis: mining xp/h \u00f7 80",
+    "qty": 5100
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "yew for the scrying frames",
+    "item": "yew_logs",
+    "share": 0.03,
+    "rate": 8234,
+    "note": "basis: woodcutting xp/h \u00f7 175",
+    "qty": 13000
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "big bones: guarding the Mage of Zamorak's road",
+    "item": "big_bones",
+    "share": 0.03,
+    "rate": 1300,
+    "note": "basis: Oath bones/h",
+    "qty": 2000
+   }
+  ]
+ }
+}
+---
+{
+ "apiVersion": "rsarmy.dev/v1",
+ "kind": "Work",
+ "metadata": {
+  "name": "castle-wars",
+  "namespace": "rsarmy"
+ },
+ "spec": {
+  "title": "Castle Wars",
+  "feature": "castle-wars",
+  "owner": "unbanked",
+  "tier": 0,
+  "buildHours": 40,
+  "aspects": [
+   {
+    "house": "unbanked",
+    "aspect": "the Zamorak side: the Unbanked train",
+    "item": "castle_wars_ticket (new obj, Season 1)",
+    "share": 0.0,
+    "rate": 0,
+    "note": "Castle Wars ignores factions (user): the four houses with members build it equally; the Unbanked train, Oathbreaker arms them by trade",
+    "qty": 0
+   },
+   {
+    "house": "iron-oath",
+    "aspect": "big bones: the Saradomin keep",
+    "item": "big_bones",
+    "share": 0.06,
+    "rate": 1300,
+    "note": "basis: Oath bones/h",
+    "qty": 3200
+   },
+   {
+    "house": "falador-charter",
+    "aspect": "steel for the barricades and gates",
+    "item": "steel_bar",
+    "share": 0.06,
+    "rate": 1235,
+    "note": "basis: coal/2",
+    "qty": 3000
+   },
+   {
+    "house": "greenwardens",
+    "aspect": "willow shortbows for the walls",
+    "item": "willow_shortbow",
+    "share": 0.06,
+    "rate": 9730,
+    "note": "basis: willow logs/h; Fletching 35",
+    "qty": 24000
+   },
+   {
+    "house": "ninth-altar",
+    "aspect": "fire runes for the portals",
+    "item": "firerune",
+    "share": 0.06,
+    "rate": 21957,
+    "note": "basis: runecraft xp/h \u00f7 7",
+    "qty": 53000
+   }
+  ]
+ }
+}

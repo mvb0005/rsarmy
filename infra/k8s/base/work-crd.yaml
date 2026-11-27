@@ -1,0 +1,61 @@
+# Work: one per Season 1 feature (docs/factions/WORKS.md). Spec = what the Architect asks for it: each house's aspect
+# of the build, the item it delivers, and the build time the toll is sized from. Status = what has been delivered to
+# the Architect, written by bots/tools/works.py. Objects live in infra/k8s/army/works.yaml.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: works.rsarmy.dev
+spec:
+  group: rsarmy.dev
+  scope: Namespaced
+  names: {kind: Work, plural: works, singular: work, shortNames: [wk]}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Feature, type: string, jsonPath: .spec.title}
+        - {name: Owner, type: string, jsonPath: .spec.owner}
+        - {name: BuildHours, type: number, jsonPath: .spec.buildHours}
+        - {name: Paid, type: string, jsonPath: .status.paid}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Stages, type: string, jsonPath: .status.stagesPosted, priority: 1}
+        - {name: Updated, type: date, jsonPath: .status.updated, priority: 1}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [title, owner, aspects]
+              properties:
+                title: {type: string}
+                feature: {type: string, description: "the Faction spec.season1 id"}
+                owner: {type: string, description: "the Faction that owns the feature"}
+                tier: {type: integer, default: 0, description: "0 = the Season 1 subset; 1+ = earned expansions"}
+                buildHours: {type: number, nullable: true, description: "estimated wall-clock hours to build (from the feature spec); null until estimated"}
+                aspects:
+                  type: array
+                  items:
+                    type: object
+                    required: [house, aspect, item]
+                    properties:
+                      house: {type: string}
+                      aspect: {type: string, description: "the part of the build this house answers for"}
+                      item: {type: string, description: "content obj name delivered to the Architect"}
+                      share: {type: number, description: "fraction of the house's output of item over buildHours"}
+                      rate: {type: number, description: "the house's measured output of item per hour"}
+                      qty: {type: integer, description: "= ceil(rate x buildHours x share), set by works.py plan"}
+                      note: {type: string}
+            status:
+              type: object
+              properties:
+                phase: {type: string, description: "Pending (no estimate) / Open (collecting) / Paid / Built / Unlocked. works.py sync sets Pending/Open/Paid only; Built and Unlocked are set by the orchestrator."}
+                paid: {type: string, description: "the mean over the aspects (those with a qty) of min(1, delivered/qty), as a whole-number percentage string"}
+                paidPercent: {type: number, description: "the same, unrounded (two decimals)"}
+                delivered: {type: object, additionalProperties: {type: integer}, description: "aspect key 'house/item' -> qty delivered to the Architect (capped at the aspect's qty)"}
+                gifts: {type: object, additionalProperties: {type: integer}, description: "item -> qty the Architect received beyond every Work's need or off every list (tally-wide, the same on each Work)"}
+                stagesPosted: {type: array, items: {type: integer}, description: "the 25/50/75/100 stage posts already made in the Work's Muster Hall thread"}
+                ledgerRows: {type: integer, description: "tally rows read by the last sync"}
+                updated: {type: string, format: date-time}

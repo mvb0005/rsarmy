@@ -15,6 +15,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::army::{Job, Shared};
+use crate::oath;
 
 /// the only kube context this code may use (the current context is the user's MTG cluster)
 pub const CONTEXT: &str = "rsarmy";
@@ -191,12 +192,38 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                         // itself; level-triggered, the controller flipped Eli Delver Fisher↔Cook every few seconds)
                         if first { k.seen = k.jobs.clone(); }
                         k.accounts = bots.keys().cloned().collect();
+                        // factions (oath.rs): a shun this process made holds until the relist shows its labels gone
+                        let label = |b: &Bot, l: &str| b.metadata.labels.as_ref().and_then(|m| m.get(l)).cloned();
+                        k.shunned.retain(|a| bots.get(a).is_some_and(|b| label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION)
+                            || label(b, oath::LABEL_OATH).is_some()));
+                        k.unbanked = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION))
+                            .map(|(a, _)| a.clone()).collect();
+                        k.sworn = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_OATH).as_deref() == Some(oath::FACTION))
+                            .map(|(a, _)| a.clone()).collect();
+                        // recruits (a Bot made for an account this process has never run, annotated rsarmy.dev/recruit):
+                        // rcarmy's control poll adds them to the roster. Unannotated Bots stay as before, roster-only.
+                        k.recruits = bots.values().filter(|b| b.metadata.annotations.as_ref().is_some_and(|a| a.contains_key(RECRUIT)))
+                            .filter_map(|b| Some(Recruit { account: b.spec.account.clone(), job: job_of(&b.spec.job)?, site: b.spec.site.clone(), stage: b.spec.stage }))
+                            .collect();
                         let npaused = k.paused.len();
                         names = bots.iter().map(|(a, b)| (a.clone(), b.metadata.name.clone().unwrap_or_default())).collect();
                         let (gs, nforeign) = (k.groups.clone(), k.foreign.len());
                         if first { s.event(format!("kube: controller for groups {gs:?}: {} Bots ({npaused} paused), {nforeign} foreign (other groups: never logged in here), owner {owner}", bots.len())); }
                     }
                     Err(e) => eprintln!("[rcarmy] kube: {e:#}"),
+                }
+            }
+            // shuns (oath.rs): the labels dropped on the Bot, the reason kept in an annotation
+            let shun: Vec<(String, String)> = { let mut s = sh.lock().unwrap(); s.kube.as_mut().map(|k| std::mem::take(&mut k.shun)).unwrap_or_default() };
+            for (acct, why) in shun {
+                let Some(name) = names.get(&acct) else { continue };
+                let p = oath::shun_patch(&why, &rfc3339(crate::army::epoch()));
+                if let Err(e) = api.patch(name, &PatchParams::default(), &Patch::Merge(&p)).await {
+                    eprintln!("[rcarmy] kube: shun {name}: {e}");
+                    let mut s = sh.lock().unwrap();
+                    s.event(format!("{acct}: kube: shun patch failed ({e}); retrying"));
+                    if let Some(k) = s.kube.as_mut() { k.shun.push((acct, why)); }
+                    break;
                 }
             }
             // status: the changed ones first, throttled
@@ -251,7 +278,24 @@ pub struct KubeView {
     pub group_of: HashMap<String, String>,
     /// accounts whose Bot is in another group: logged out and never logged in here (one owner per account)
     pub foreign: HashSet<String>,
+    /// the Unbanked (label rsarmy.dev/faction=unbanked), Oathbreaker included (oath.rs)
+    pub unbanked: HashSet<String>,
+    /// sworn to the Unbanked's oath (label rsarmy.dev/oath=unbanked): they never bank or note
+    pub sworn: HashSet<String>,
+    /// shunned by this process; kept out of `unbanked`/`sworn` until the relist shows the labels gone
+    pub shunned: HashSet<String>,
+    /// shuns waiting for the controller's label patch: (account, reason)
+    pub shun: Vec<(String, String)>,
+    /// annotated recruit Bots of our groups (the roster adds the ones it lacks)
+    pub recruits: Vec<Recruit>,
 }
+
+/// The annotation that makes a new Bot a recruit: its value says who awarded it and why (docs/FACTIONS.md, growth).
+pub const RECRUIT: &str = "rsarmy.dev/recruit";
+
+/// A Bot for an account the roster may not have yet: rcarmy's control poll adds it as a fresh member.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recruit { pub account: String, pub job: Job, pub site: Option<String>, pub stage: u8 }
 
 #[cfg(test)]
 mod tests {

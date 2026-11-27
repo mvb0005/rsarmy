@@ -30,6 +30,10 @@ where essence comes from. The maps show eight altars. He swears a ninth lies sea
 the old wars ended, and he treats every rune the Altar crafts as one more step of the dig. The Sanctum sits on the
 ruined chaos chapel where he first felt the pull. *Open thread for the Chronicler:* the Altar keeps finding hints:
 strange talismans and a rune that won't stack. None of it is proven.
+*His oath.* Runelord is **sworn to continue crafting**. He doesn't leave the altar, not even for a council. Two of
+his bank ferries, **Mae Grit and Ike Bloodstn, the Voices of the Altar**, attend in his stead. He weighs in at most
+once per council, a single short line said from the altar, and a Voice repeats it: *"From the altar, Runelord says:
+..."* Because he almost never speaks, when he does it matters.
 
 **The Falador Charter · Ada Smith · The Ditch Exchange.** A clerk at the Falador bank who noticed the vault only
 balanced on the days she worked. She left with the ledger and wrote the Charter on its back pages: *no kit unissued, no

@@ -33,6 +33,7 @@ kubectl config use-context rsarmy                   # the default (2026-11-21); 
 | world | StatefulSet `world-N` | Ordinal → `NODE_ID=10+N`, `NODE_PORT`, `WEB_PORT`. Env from a ConfigMap (bot-friendly settings in ROADMAP phase 0). |
 | cache build | init Job or image build step | `npm run build` packs `content/` into the cache. Don't run it on every pod start. |
 | swarm | Deployment | Rust bot swarm (phase 3). Scale via replicas × bots-per-pod. |
+| test worlds `tw-<feature>` | Deployment ×5 (`infra/k8s/testworlds/`) | One minimal standalone world per Season 1 feature (2026-11-27): no login/friend/logger and no DB, cheats on, saves in an emptyDir, 100m/512Mi requested. ClusterIP only. `scripts/testworld.sh up / image <f> <content-dir> / forward <f> / down`. Not in the main kustomization, so `up.sh` never touches them. |
 | overseer bridge | Service (in the world pod or separate) | Exposed to the host for the MCP server and the MBP. |
 | metrics | (later) Prometheus + Grafana | The engine already uses `prom-client`. |
 

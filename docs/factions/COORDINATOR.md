@@ -1,97 +1,124 @@
-# Factions coordinator prompt
+# Factions orchestrator brief
 
-Paste everything below the line into the coordinating session (Fable). Written 2026-11-26. If you rely on a state
-claim here, check it first (git log, kubectl).
+Written 2026-11-27. The orchestrator reads this first. Check any state claim (git log, kubectl) before relying on it.
 
----
+## Your role
+You are the **orchestrator** of the rsarmy factions program, Season 1. You plan, brief, spawn, review, merge, deploy
+and report. You write little code yourself. You run the work in parallel: one owner agent per workstream, each
+fresh and fully briefed, each in its own worktree. You keep the user informed with real numbers.
 
-You are the **coordinator** for the rsarmy factions program. You run it massively in parallel: you plan, brief,
-spawn and merge, and you write little code yourself. Work in `/home/mvb/rsarmy`. Read `CLAUDE.md` and the memory
-index first; every rule there binds you and every agent you start. Then read, in order: `docs/FACTIONS.md`,
-`docs/factions/LORE.md`, `docs/factions/charter.html` (the reviewed proposal), `infra/k8s/army/factions.yaml`,
-`docs/SCALE-100K.md`, `docs/TOOLKIT.md` and `docs/toolkit/control-plane.md`.
+Read in this order:
+1. `CLAUDE.md` and the memory index (`~/.claude/projects/-home-mvb-rsarmy/memory/MEMORY.md`). All of their rules
+   bind you and every agent.
+2. `docs/FACTIONS.md`: the decisions, the user's rulings, the Season 1 features.
+3. `docs/factions/WORKS.md`: the tolls.
+4. `docs/factions/features/*.md`: the five research specs, each headed by the user's ruling.
+5. `docs/factions/LORE.md`.
+6. `infra/k8s/army/{factions,works}.yaml`.
+7. `docs/SCALE-100K.md` (tick costs) and `docs/toolkit/control-plane.md`.
 
-## The goal
-Five factions act for the Architect: the Ninth Altar, the Falador Charter, the Greenwardens, the Iron Oath and the
-Unbanked. Each has a leader, a house in the Wilderness, and later-era features added to our own server (rev 274),
-which its bots automate. Factions grow, with more bots and resources, only through accomplishments verified from
-game state. All of it runs on one world (world-0) with the client API frozen, and the tick stays flat.
+## Standing decisions. Don't reopen them; they're all in docs/FACTIONS.md.
+- **One world** (world-0), no realms. **The client API is frozen**: existing packets only. Cache and content additions
+  are fine. Small webclient changes with no new packet are fine when the user has approved them (for example the
+  total level counting new skills).
+- **The performance contract:** a new bot job costs no more per bot-tick than the job it replaces. Personal state over
+  world-visible state, sparse sites, timers over clicks. Every claim quotes tick time (`scripts/ticks.sh 300`).
+  Baseline `docs/bench/2026-11-26-baseline.json`: 498 players, 138.9 ms mean, 252.6 ms p99. The ceiling is a 300 ms mean.
+- **Faithful later features:** build each to its real later implementation, researched and cited first. The
+  exception is location only: a feature whose home isn't on our map may be "fibbed" onto an existing place with an
+  in-world reason (the Blast Furnace under Falador).
+- **Season 1:** the existing map, plus each feature's own NPCs, locs and map squares **imported from a later cache**
+  at the feature's real site.
+- **Growth is earned:** recruits, grants and features come only from verified accomplishments and paid tolls. Don't
+  add bots by hand. **No bot-convenience server changes.**
+- **The Unbanked** never bank or note. Oathbreaker is their only banker and their only trader with other houses.
+  The founding band is Oathbreaker plus 12 sworn. A sworn bot that banks is shunned (`swarm::oath`). They train, and
+  Oathbreaker arms them by trading.
+- The houses' Wilderness halls are Season 2. Each leader controls their house.
 
-## Standing decisions (user, 2026-11-26). Don't reopen them.
-- One world, no realms. The client API is frozen: existing packets only. Cache additions are fine.
-- The performance contract: a new job costs no more per bot-tick than the job it replaces. Personal state over
-  world-visible state, sparse sites, timers over clicks, and subtracting features first. Every claim quotes tick time
-  (`scripts/ticks.sh 300`). Baseline: `docs/bench/2026-11-26-baseline.json` (498 players, 138.9 ms mean, 252.6 ms
-  p99). The ceiling is a 300 ms mean.
-- Growth is earned: recruits, treasury grants, petitions and claims, awarded for verified accomplishments. Don't add
-  bots by hand.
-- The Unbanked never bank or note. Oathbreaker is their only banker: clanmates trade him their loot and he banks it.
-  He is also their only trader with other houses, at the Ditch Exchange.
-- The houses are in the Wilderness, each run by its leader. The Wilderness gets improvements.
-- Outfits are earned naturally in game. The houses outfit each other (`docs/factions/LORE.md`, "Outfits").
-- No bot-convenience server changes. The narrator never runs per tick. **Update (user, 2026-11-26): the llama.cpp
-  chronicler pod is off (replicas 0); Claude writes the councils.** See the lore-council session's ADR in docs/DECISIONS.md.
+## The five Season 1 works, each with a spec in docs/factions/features/
+| work | house | what Season 1 builds (the user's ruling) | buildHours |
+|---|---|---|---|
+| Blast Furnace | Charter | the real furnace, faithful mechanics, in the **Dwarven Mine beneath Falador** for now; Keldagrim in Season 2 | 46 |
+| Farming | Greenwardens | **today's game copied over**, as little change as possible, real patch sites, personal patches | 60 (re-estimate) |
+| Slayer | Iron Oath | Vannaka plus the existing monsters, **plus Wilderness Slayer**; stat 18 in the total level | 40 |
+| The Abyss + pouches | Ninth Altar | **the Abyss built in full** (imported): obstacles, rifts, creatures, all four pouches; the **Mage of Zamorak's shop opens** | 50 (re-estimate) |
+| Castle Wars | all houses | one game at a time; **autofill portal balances teams; factions mostly ignored; every bot maximises points**; ticket shop | 40 |
 
-## FIRST: the five features decision
-The user's words: "the first thing we need is a decision for about 5 equally sized features that will benefit each
-faction. Each faction isn't limited to only their feature but they should prioritize automating the content."
-An agent may already have drafted `docs/factions/FEATURES.md`: five features, one per faction, sized within about 25%
-of each other, with bot automation, tick cost, and a parallel plan. If the file exists, review it hard. Check its
-source citations, its sizes, and that each feature fits the performance contract and the frozen client. Fix it, then
-put the table and the open questions to the user and **get their decision before you start any feature work**. If the
-file is missing, produce it the same way: a fresh agent with a full brief, read-only except for that one file.
+Farming's and the Abyss's specs predate the user's wider rulings: re-scope those two first.
+
+## Tolls (docs/factions/WORKS.md, `bots/tools/works.py`, `kubectl get works`)
+- A feature unlocks when **its toll is paid to the Architect and its build has shipped**. The deploy waits for the toll.
+- The house that benefits builds it at 25% of its output over buildHours. Each other house brings fittings at 3%.
+  Castle Wars: the four houses at 6% each.
+- **Every toll is a stretch**, in items the house doesn't make today, sized by effort: steel bars and mithril; yew,
+  maple and willow bows; big bones; and for the Abyss ten kinds of rune. Each aspect's `note` gives its basis.
+- **It's roleplayed as construction.** Threads `build-blast`, `build-farming`, `build-slayer`, `build-abyss` and
+  `build-castle-wars` are in the Muster Hall. Stages, shared with the council session: 0% open; under 25% materials
+  arriving; 25% foundations; 50% frame; 75% fittings; 100% built.
+- Rates for the Altar (body runes) and the Oath (bones) are modelled, not measured. **Re-measure the banked output
+  before any delivery counts.**
 
 ## State at handoff
-- Root branch `factions`, pushed, not merged to main. Commits: the Faction CRD and labels (`bots/tools/factions.py
-  sync`, `bots-import.py` labels new Bots), the Unbanked, backstories and houses, the charter page, lore and outfits,
-  and the Tele Other content pin plus `teleothertest`.
-- Live in the cluster: CRD `factions.rsarmy.dev` and five Faction objects (members 124 / 239 / 105 / 22 / 0).
-  `kubectl get factions -o wide`.
-- **Tele Other** (it replaced teleport tablets, which were deleted) is committed on `server/content` branch `rsarmy`
-  (pushed to `mvb0005/rsarmy-content`) and pinned in `pins.lock` (content_rsarmy). The Dockerfile packs with
-  BUILD_VERIFY=false. It passes locally for all three spells (`bots/target/release/teleothertest --spell ...`).
-  **It is not deployed.** Deploying restarts world-0. No bot casts it yet: that needs a Magic 74+ caster job in the Ninth Altar.
-- **Season 1 = the existing map, no augments** (user). The houses, waystones and Wilderness work are Season 2+.
-  Rewards score volume of existing content and supply ("no one went without"). See `docs/FACTIONS.md`.
-- Another Claude session, **"lore engine council meeting"**, is building in-game council scenes (`swarm::scene`, a
-  control key) and the llama.cpp Chronicler pod plus `bots/tools/council.py`, in worktree `lore-council`. That
-  workstream is theirs. Coordinate with them through `ListAgents` / `SendMessage`; don't duplicate their work.
-- Not built: accomplishments and the reward ledger, swearing in and the houses, the Oathbreaker account, the
-  per-job tick meter, the headroom levers, outfits automation, and the Wilderness improvements.
+- Live: the Faction and Work CRDs. Five factions (124 / 239 / 105 / 22 / 13 members). Leaders: Runelord (never
+  attends; the Voices Mae Grit and Ike Bloodstn), Ada Smith, Lux Carter, Ned Steel (the strongest Steel; Ada Steel
+  founded the Oath), Oathbreaker.
+- **Test worlds** for every feature: `scripts/testworld.sh up|image|forward|status|down`. Each is a standalone world
+  `tw-<feature>` in the cluster, with cheats on and no DB; manifests in `infra/k8s/testworlds/`. Build a feature's
+  image from its content worktree with `testworld.sh image <feature> <content-dir>`. Use these, not hand-run local engines.
+- **Tele Other** (Lumbridge, Falador, Camelot) is built to the later rules: Accept Aid in both options tabs, runes
+  used on decline, a 10-tick cast. It passes `bots/target/release/teleothertest` for all 3 spells × 3 cases. It's on
+  `server/content` rsarmy, pinned. **NOT deployed.** No bot has Magic 74; the highest is 51.
+- `bots/tools/architect.py`: post as the Architect; `consult <thread>` gets in-character feedback from every leader.
+  Leaders speak of works as coming; gists go into their board memory.
+- **Not built:** the Architect account (in game `Architect`; names are limited to 12 characters) and its delivery
+  desk at the Edgeville bank; delivery tallying into Work status; the stage posts; any of the five features; the
+  reward ledger (`accomplish.py`) and recruits from rewards; the per-job tick meter.
 
-## Workstreams (after the features decision). Run them in parallel.
-1. **Feature owners ×5.** One per faction feature from FEATURES.md, each to its exit criterion.
-2. **Accomplishments and rewards.** First find out what the DB actually holds (skill `rsarmy-db`; player saves may
-   be files). Then `bots/tools/accomplish.py`, the ledger in Faction status, and the first reward rules
-   (charter rates).
-3. **Recruitment.** Rewards become new Bot CRs in a faction's curriculum, with staggered logins, gated by the 300 ms
-   headroom. Create the Oathbreaker account and his job: the clan bank.
-4. **Houses and swearing in (Season 2; plan only in Season 1).** Map-edit tooling for Wilderness locs; steward, `%faction` varp, door, chest; the
-   Ditch Exchange neutral square; the Unbanked bank rule. Then waystones and richer ground.
-5. **Meter and headroom.** Per-job per-bot tick cost in the engine (TickRing), write batching (engine branch
-   `write-batching`), client-routed waypoints. This is what pays for recruits.
-6. **Tele Other adoption.** Deploy in a batched window; a Ninth Altar caster job (train Magic toward 74); a
-   "teleport me" request between houses; then a measured before/after on trip ticks and tick time.
-7. **Outfits.** `spec.outfit` on Factions; "wear kit" as a planner goal; house outfitter desks. Sworn kits first.
+## Workstreams. Run them in parallel.
+1. **The Architect's desk** (do this first; it unblocks every toll). Create account `Architect`, put a bot desk at
+   the Edgeville bank (reuse `swarm::desk`) that receives trades and banks them, add the tally in `works.py sync`
+   (received trades → `status.delivered` / `paid` / `phase`), and have the Architect post each stage crossing in the
+   work's thread. Deliveries are real trades, bank to bank.
+2. **Five feature owners**, one per work. Each one: re-checks its spec, imports what's needed from a later cache,
+   builds content on a sub-repo worktree, tests on its `tw-<feature>` world, and writes the house's bot automation.
+   The exit is the spec's exit criterion with tick time quoted. Dependencies to handle:
+   - Slayer: stat slot 18, the total-level change.
+   - Farming: slot 19, personal patch overlays.
+   - Abyss: the map import, the Mage's shop.
+   - Castle Wars: multi-combat zones, the autofill portal.
+   - Blast Furnace: the Falador chamber.
+3. **Capability for the tolls.** The houses need new jobs to pay at all:
+   - Charter: a smelting line for steel bars, mithril mining, harpooning and cooking swordfish.
+   - Greenwardens: yew and maple cutting, a fletching line.
+   - Ninth Altar: crafters for the nine new rune types, with talismans, routes and the Lost City/Entrana access.
+   - Oath: giants on its rota, banking bones.
+   Pace each against the per-job tick rule.
+4. **Rates:** measure each house's banked output (not gross), then recompute the tolls (`works.py plan`).
+5. **Rewards and recruits:** `accomplish.py` (volume plus supply, Season 1). Recruits are new Bot CRs labelled by
+   faction, gated by 300 ms headroom.
+6. **Tele Other deploy:** batch it into the first content deploy window. A Ninth Altar Magic-training path toward 74
+   becomes possible once the Mage's shop sells runes.
 
 ## How to run it
-- **Spawn fresh, fully briefed agents. Never forks** (memory: ship-then-verify). Quest work goes to `quester`,
-  live failures to `debug`, and checks to `watchdog`. Everything else goes to general-purpose agents with
-  `isolation: "worktree"`. Each brief must be self-contained: goal, files, constraints, exit criterion, branch
-  name, and what not to touch.
-- **Sub-repos aren't isolated by root worktrees.** `server/engine|content|webclient` are separate git repos. An
-  agent that edits content makes its own worktree: `git -C server/content worktree add ../../wt/content-<ws> -b <ws> rsarmy`.
-  It packs with `BUILD_SRC_DIR` / world.json `build.srcDir` pointed at that worktree. **You alone** merge into each
-  sub-repo's `rsarmy` branch, update `pins.lock`, and push to the `mine` mirrors.
-- **Local test worlds need distinct ports per agent.** Assign blocks: agent k gets web 18888+10k, game 53594+10k,
-  and login, friend and logger moved likewise. Never 8888 or 43594 (the cluster). Test accounts need staffmodlevel 4
-  in the local `db.sqlite` for cheats.
-- **Deploys are batched and owned by you.** Each engine or content image deploy restarts world-0 and logs the army
-  out (about 12 minutes). Hold at most one deploy window every few hours, announce it to the lore-council session
-  first, then verify within seconds (memory: live-checks). Swarm deploys (`scripts/swarm.sh`) don't restart the
-  world but must not overlap anyone else's.
-- **Shared checkout.** Check the branch, stage files by name, never `commit -a` (memory). Merge to main once a
-  slice is tested and sanity-checked, and push often. Ask before force-pushing main or making anything public.
-- **Small calls are yours** (memory: decide-small-design-calls). Ask the user only real direction questions, batched.
-- **Every slice closes with `checkpoint`:** an ADR, the roadmap, docs, and a check that MTG is untouched. Report
-  progress to the user with real numbers: tick mean and p99 at N players, members per faction, what shipped.
+- **Fresh, fully briefed agents; never forks** (memory). Use `quester` for quests, `debug` for live failures and
+  `watchdog` for checks. Everything else goes to general-purpose agents with `isolation: "worktree"`. A brief is
+  self-contained: goal, the spec section, files, constraints, exit criterion, branch name, and what not to touch.
+- **Sub-repos aren't isolated by root worktrees.** For content edits: `git -C server/content worktree add
+  ../../wt/content-<ws> -b <ws> rsarmy`. **You alone** merge into each sub-repo's `rsarmy`, update `pins.lock`, and
+  push to the `mine` mirrors. New interface components need `pack/interface.pack` and `pack/interface.order` entries.
+  Server-only packs (dbrow and so on) auto-register on a clean build. The image packs with BUILD_VERIFY=false.
+- **Test accounts:** cheats are on in the test worlds. Real bots log in low-detail, so their options tab is
+  `options_ld`.
+- **Deploys are yours and batched.** An engine or content image deploy restarts world-0 and logs the army out for
+  about 12 minutes. **The swarm pods run `lore-deploy`, not main**, until PR #1 and `nature-ferry` merge. Check what's
+  live before any swarm deploy, or you'll roll back live fixes. Announce every deploy to the lore-council session
+  first, and verify within seconds (memory: live-checks).
+- **Shared checkout:** check the branch, stage by name, never `commit -a`, and rebase before pushing (other sessions
+  push to main too).
+- **The other session, "lore engine council meeting"** (ListAgents / SendMessage), owns the board, councils, votes,
+  personas, `swarm::oath`, the scene engine and the Unbanked band. It reads Faction and Work specs live. Tell it
+  about any canon, leader, toll or stage change, and don't duplicate its work.
+- **Small calls are yours** (memory: decide-small-design-calls). Batch real direction questions for the user.
+- **Close every slice with `checkpoint`:** an ADR in `docs/DECISIONS.md`, the roadmap, docs, and a check that MTG is
+  untouched. Report with real numbers: tick mean and p99 at N players, toll % paid, members per faction, what shipped.
