@@ -49,6 +49,10 @@ CLASSES = [
     ("relog-loop",     4,   r"session ended: too many failures"),
     ("wedged",         4,   r"FAIL wedged"),
     ("quest-stuck",    3,   r"QUEST \S+ STUCK"),
+    # a Slayer Steel holding a task it can neither work nor hand to Turael, or one Turael refused (slayer.rs: none by
+    # construction, so any is a bug); and a task's pen with no safe route (the bot then swaps it at Turael)
+    ("slayer-stuck",   4,   r"^SLAYER (.* )?STUCK"),
+    ("slayer-unsafe",  2,   r"^SLAYER UNSAFE"),
     ("livelock",       3,   r"livelock"),
     ("trade-watchdog", 3,   r"watchdog: trade window open"),
     ("ui-stuck",       2,   r"watchdog: interface"),

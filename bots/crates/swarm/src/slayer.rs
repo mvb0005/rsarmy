@@ -5,11 +5,15 @@
 //! Check ("You're assigned to kill X[ in the Wilderness]; only N more to go."), and the completion message ("...;
 //! return to a Slayer master."). It never reads a varp (the Slayer varps aren't transmitted anyway).
 //!
+//! A task it can't work (no proven pen, two deaths on it, or no safe route) goes to Turael in Burthorpe, who replaces
+//! another master's task with one of his own as the real one does (resetting that master's streak), unless it is a task
+//! he would give himself. Every task that can't go to him has a proven pen (`tests::every_task_has_a_way_out`), so a
+//! Slayer Steel never holds a task it can neither work nor hand back.
 //! Control (rcarmy control file): "slayer": ["Ned Steel", ...] or "slayer": N (the first N fighters by name).
-//! "slayer_test": true is for TEST WORLDS ONLY (cheats; refused on port 43594): after each assignment the harness
-//! (1) asks again (`::setvar slayer_task 0`) when the task has no pen here or repeats the last finished one, standing
-//! in for Turael's reassignment (tier 1), and (2) shrinks the count to 3 (`::setvar slayer_count 3`) so three tasks fit
-//! in a test run. The bot still reads both from the game (the gem's Check).
+//! TEST WORLDS ONLY (cheats; refused on port 43594): "slayer_test": true shrinks each new task's count to 3
+//! (`::setvar slayer_count 3`) so several tasks fit in a test run; "slayer_probe": {"Name": [task ids]} pins those
+//! tasks one after another (`::setvar slayer_task`, count 3) to prove their pens. The bot still reads every task and
+//! count from the game (the master's line, the gem's Check), never from a varp.
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -23,9 +27,21 @@ use crate::world::World;
 pub const VANNAKA: u16 = 1361; // npc377_1597, imported
 pub const KRYSTILIA: u16 = 1360;
 pub const GEM: u16 = 3894; // obj377_4155, imported
+pub const TURAEL: u16 = 1362; // npc377_70, imported
 /// where a bot stands to talk: Vannaka at 3146,9913 (Edgeville Dungeon), Krystilia at 3110,3512 (Edgeville guardhouse)
 pub const VANNAKA_AT: (i32, i32) = (3146, 9912);
 pub const KRYSTILIA_AT: (i32, i32) = (3110, 3513);
+/// Turael stands at 2931,3536 in his Burthorpe house (door at 2929,3536); a bot talks from inside
+pub const TURAEL_AT: (i32, i32) = (2931, 3537);
+
+/// Turael's Season 1 table (content slayer.dbrow, master 3): the tasks he can give, so the tasks he won't change [T]
+pub const TURAEL_TASKS: &[&str] = &["bats", "bears", "birds", "cows", "dogs", "dwarves", "ghosts", "goblins", "monkeys", "rats",
+    "scorpions", "skeletons", "spiders", "wolves", "zombies"];
+/// Vannaka's and Krystilia's Season 1 tables (content slayer.dbrow, masters 1 and 2)
+pub const VANNAKA_TASKS: &[&str] = &["hill giants", "hobgoblins", "ice warriors", "ice giants", "moss giants", "ogres", "lesser demons", "trolls", "fire giants"];
+pub const KRYSTILIA_TASKS: &[&str] = &["bandits", "bears", "black demons", "black dragons", "black knights", "chaos druids", "dark warriors",
+    "earth warriors", "fire giants", "greater demons", "green dragons", "hill giants", "ice giants", "ice warriors", "lesser demons",
+    "magic axes", "moss giants", "pirates", "rogues", "scorpions", "skeletons", "spiders", "zombies"];
 
 /// Krystilia's low-Wilderness pens near Edgeville (spawn clusters from the content's jm2 NPC sections; webwalk from
 /// Edgeville bank 23-58 s, risk 0, 2026-11-27). No food: their monsters are level 13-25 and a Slayer Steel is 60+.
@@ -38,10 +54,12 @@ pub const WILD_SCORPIONS: Pen = Pen { name: "wild scorpions", npcs: &[107], zone
 const _: u16 = BIG_BONES;
 
 /// The other task sites: generated from the content's jm2 NPC spawns (the largest cluster a bot can walk to; webwalk
-/// from Edgeville bank, 2026-11-27, in the report). Not run end to end yet, unlike the five above. Cut for now: fire
-/// giants (no safe path), earth warriors, magic axes, pirates, black dragons (no path: locked doors, the deep
-/// dungeon), chaos druids and black demons (underground, outside farm's dungeon box), greater demons (no surface
-/// cluster), green dragons (no anti-dragon shield yet), scorpions' king, kalphite.
+/// from Edgeville bank, 2026-11-27), each run by a pinned probe (PROVEN). No pen, so a bot hands the task to Turael (none
+/// is on his list): fire giants (Krystilia's only in the deep-Wilderness dungeon, risk over the cap; Vannaka's
+/// Waterfall dungeon has no route), earth warriors, magic axes, pirates, black dragons (no route: locked doors, the
+/// pirates' and axe huts, the deep dungeon), black demons (Edgeville Dungeon, level 172: route risk 210), greater
+/// demons (no reachable Wilderness spawn), green dragons (no anti-dragon shield), trolls (Death Plateau: Steel-stat
+/// probes died 3 times unarmoured and again in adamant before 3 kills), kalphite (not on the tables: no lair route).
 /// ice giants (Vannaka): 9 spawns of icegiant
 pub const V_ICE_GIANTS: Pen = Pen { name: "slayer ice giants", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// ice warriors (Vannaka): 26 spawns of icewarrior
@@ -52,14 +70,12 @@ pub const V_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons", npcs: &[82]
 pub const V_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants", npcs: &[112], zone: (2547, 3399, 2558, 3411), camp: (2554, 3407), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// ogres (Vannaka): 5 spawns of ogre
 pub const V_OGRES: Pen = Pen { name: "slayer ogres", npcs: &[114], zone: (2494, 3087, 2505, 3099), camp: (2500, 3092), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
-/// trolls (Vannaka): 15 spawns of death_troll_melee1, death_troll_melee2, death_troll_melee3...
-pub const V_TROLLS: Pen = Pen { name: "slayer trolls", npcs: &[1106, 1107, 1108, 1109, 1110, 1111, 1112], zone: (2850, 3582, 2878, 3597), camp: (2868, 3591), loot: 0, cap: 7, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// bandits (Krystilia): 10 spawns of brawling_bandit, guard_bandit
 pub const K_BANDITS: Pen = Pen { name: "slayer bandits wild", npcs: &[195, 196], zone: (3027, 3658, 3042, 3707), camp: (3036, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// bears (Krystilia): 3 spawns of brownbear
 pub const K_BEARS: Pen = Pen { name: "slayer bears wild", npcs: &[105], zone: (3097, 3592, 3109, 3610), camp: (3100, 3602), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
 /// black knights (Krystilia): 5 spawns of aggressive_black_knight
-pub const K_BLACK_KNIGHTS: Pen = Pen { name: "slayer black knights wild", npcs: &[179], zone: (3021, 3847, 3044, 3858), camp: (3032, 3852), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_BLACK_KNIGHTS: Pen = Pen { name: "slayer black knights wild", npcs: &[179], zone: (3021, 3840, 3060, 3858), camp: (3030, 3845), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// dark warriors (Krystilia): 7 spawns of dark_warrior
 pub const K_DARK_WARRIORS: Pen = Pen { name: "slayer dark warriors wild", npcs: &[192], zone: (3020, 3622, 3038, 3641), camp: (3030, 3632), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// hill giants (Krystilia): 2 spawns of giant
@@ -68,8 +84,6 @@ pub const K_HILL_GIANTS: Pen = Pen { name: "slayer hill giants wild", npcs: &[11
 pub const K_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants wild", npcs: &[112], zone: (3137, 3803, 3143, 3828), camp: (3140, 3818), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// rogues (Krystilia): 10 spawns of rogue
 pub const K_ROGUES: Pen = Pen { name: "slayer rogues wild", npcs: &[187], zone: (3274, 3922, 3294, 3941), camp: (3284, 3931), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
-/// spiders (Krystilia): 12 spawns of giantspider2
-pub const K_SPIDERS: Pen = Pen { name: "slayer spiders wild", npcs: &[60], zone: (3160, 3875, 3183, 3897), camp: (3168, 3887), loot: 0, cap: 6, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// ice giants (Krystilia): 9 spawns of icegiant
 pub const K_ICE_GIANTS: Pen = Pen { name: "slayer ice giants wild", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 /// ice warriors (Krystilia): 26 spawns of icewarrior
@@ -77,8 +91,43 @@ pub const K_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors wild", npcs: &[
 /// lesser demons (Krystilia): 4 spawns of lesser_demon
 pub const K_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons wild", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 
-/// the pens a Slayer Steel has worked end to end on tw-slayer (slayertest, 2026-11-27)
-pub const PROVEN: [&str; 5] = ["giants", "hobgoblins", "wild skeletons", "wild zombies", "wild scorpions"];
+/// Turael's task sites (his Season 1 table; spawn clusters from the content's jm2 NPC sections, routed from Edgeville
+/// bank with a Steel's caps, 2026-11-27). Any master but Krystilia counts a kill anywhere, so his skeletons, zombies,
+/// scorpions and bears use the Wilderness pens above, his birds and goblins farm.rs's pens.
+/// spiders (Turael and Krystilia): 11 spawns of giantspider1/spider at Wilderness level 20-22 (96 ticks, risk 0)
+pub const LOW_WILD_SPIDERS: Pen = Pen { name: "slayer spiders low wild", npcs: &[59, 61], zone: (2979, 3674, 2996, 3695), camp: (2989, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// cows (Turael): the Lumbridge east field inside its fence (7 spawns; farm::COWS's zone also takes the strip west of the
+/// fence, where a Slayer Steel stood "I can't reach that!" at every cow, 2026-11-27; x 3254+ keeps the strip 5+ tiles out, so a
+/// bot there takes a webwalk trip through the gate, not farm's plain walk to the camp)
+pub const T_COWS: Pen = Pen { name: "slayer cows", npcs: &[81, 397], zone: (3254, 3255, 3266, 3300), camp: (3257, 3284), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// bats (Turael): 8 spawns of small_bat north-east of Varrock (140 ticks, risk 0)
+pub const T_BATS: Pen = Pen { name: "slayer bats", npcs: &[412], zone: (3338, 3475, 3373, 3500), camp: (3353, 3489), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// dogs (Turael): 4 spawns of guarddog in East Ardougne (457 ticks, 60 coins of fares, risk 9)
+pub const T_DOGS: Pen = Pen { name: "slayer guard dogs", npcs: &[99], zone: (2620, 3312, 2649, 3330), camp: (2641, 3320), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// dwarves (Turael): 6 spawns of dwarf_normal at Ice Mountain, north of Falador (78 ticks, risk 0)
+pub const T_DWARVES: Pen = Pen { name: "slayer dwarves", npcs: &[118], zone: (2995, 3432, 3032, 3456), camp: (3015, 3445), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// ghosts (Turael): 6 spawns at the Wilderness ruins, level 17-18 (112 ticks, risk 0)
+pub const T_GHOSTS: Pen = Pen { name: "slayer ghosts wild", npcs: &[103], zone: (3269, 3647, 3293, 3667), camp: (3282, 3662), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// monkeys (Turael): 7 spawns on Karamja by the Musa Point dock (538 ticks, 30 coins: the boat; risk 12)
+pub const T_MONKEYS: Pen = Pen { name: "slayer monkeys", npcs: &[132], zone: (2890, 3070, 2912, 3087), camp: (2902, 3080), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// rats (Turael): 23 spawns of rat/giantrat in the Lumbridge swamp (204 ticks, risk 0)
+pub const T_RATS: Pen = Pen { name: "slayer rats", npcs: &[47, 86, 87], zone: (3188, 3169, 3218, 3212), camp: (3205, 3203), loot: 0, cap: 8, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// wolves (Turael): 11 spawns on White Wolf Mountain (290 ticks, risk 37)
+pub const T_WOLVES: Pen = Pen { name: "slayer white wolves", npcs: &[96, 97, 142], zone: (2828, 3492, 2868, 3518), camp: (2839, 3507), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+
+/// chaos druids (Krystilia): 11 spawns in the Edgeville Dungeon's Wilderness part, past the gate (69 ticks, risk 0)
+/// (farm::in_dungeon covers it, so recovery doesn't read the bot as lost)
+pub const K_CHAOS_DRUIDS: Pen = Pen { name: "slayer chaos druids wild", npcs: &[181], zone: (3100, 9922, 3118, 9946), camp: (3110, 9936), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+
+/// the pens a Slayer Steel has worked end to end on tw-slayer: the first five by slayertest's unattended run, the rest by
+/// pinned probes (rcarmy "slayer_probe", 3 kills each, a Steel-stat account with adamant, 2026-11-27; times and deaths
+/// in docs/factions/features/slayer.md, "Pens")
+pub const PROVEN: &[&str] = &["giants", "hobgoblins", "wild skeletons", "wild zombies", "wild scorpions",
+    "slayer bears wild", "slayer dark warriors wild", "slayer chaos druids wild", "slayer bandits wild", "slayer spiders low wild",
+    "slayer black knights wild", "slayer hill giants wild", "slayer ogres", "slayer moss giants",
+    "slayer rogues wild", "slayer ice warriors wild", "slayer ice giants", "slayer ice giants wild",
+    "slayer bats", "chickens", "slayer dwarves", "slayer ghosts wild", "slayer white wolves", "slayer cows", "goblins",
+    "slayer rats", "slayer guard dogs", "slayer monkeys"];
 /// (task name as the game prints it, Krystilia's task?, the pen). Tasks without a row are worked from the fighter's
 /// usual pen (no credit) until a pen is added.
 pub const PENS: &[(&str, bool, &Pen)] = &[
@@ -92,7 +141,6 @@ pub const PENS: &[(&str, bool, &Pen)] = &[
     ("lesser demons", false, &V_LESSER_DEMONS),
     ("moss giants", false, &V_MOSS_GIANTS),
     ("ogres", false, &V_OGRES),
-    ("trolls", false, &V_TROLLS),
     ("bandits", true, &K_BANDITS),
     ("bears", true, &K_BEARS),
     ("black knights", true, &K_BLACK_KNIGHTS),
@@ -100,36 +148,76 @@ pub const PENS: &[(&str, bool, &Pen)] = &[
     ("hill giants", true, &K_HILL_GIANTS),
     ("moss giants", true, &K_MOSS_GIANTS),
     ("rogues", true, &K_ROGUES),
-    ("spiders", true, &K_SPIDERS),
+    ("spiders", true, &LOW_WILD_SPIDERS),
     ("ice giants", true, &K_ICE_GIANTS),
     ("ice warriors", true, &K_ICE_WARRIORS),
     ("lesser demons", true, &K_LESSER_DEMONS),
+    ("chaos druids", true, &K_CHAOS_DRUIDS),
+    ("bats", false, &T_BATS),
+    ("bears", false, &K_BEARS),
+    ("birds", false, &crate::farm::CHICKENS),
+    ("cows", false, &T_COWS),
+    ("dogs", false, &T_DOGS),
+    ("dwarves", false, &T_DWARVES),
+    ("ghosts", false, &T_GHOSTS),
+    ("goblins", false, &crate::farm::GOBLINS),
+    ("monkeys", false, &T_MONKEYS),
+    ("rats", false, &T_RATS),
+    ("scorpions", false, &WILD_SCORPIONS),
+    ("skeletons", false, &WILD_SKELETONS),
+    ("spiders", false, &LOW_WILD_SPIDERS),
+    ("wolves", false, &T_WOLVES),
+    ("zombies", false, &WILD_ZOMBIES),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task { pub name: String, pub left: u32, pub wild: bool }
 
+/// deaths on one task before the bot hands it to Turael (when he takes it); deaths are fine, a third is a pattern
+pub const SWAP_DEATHS: u32 = 2;
+
 #[derive(Default)]
 struct St { task: Option<Task>, asked: u16, check_due: bool, seq: u64, chat_seen: u64, done: Vec<(String, bool, Instant)>,
-    probed: bool, last_check: Option<Instant>, xp0: Option<(u32, Instant)>, status_at: Option<Instant>, shrunk: bool, test_seq: u32 }
+    probed: bool, last_check: Option<Instant>, xp0: Option<(u32, Instant)>, status_at: Option<Instant>, shrunk: bool,
+    /// on the current task: when it was read, deaths, a "no safe path" to its pen, and whether the keep-it note was logged
+    since: Option<Instant>, deaths: u32, unsafe_route: bool, kept_noted: bool,
+    /// Turael visits that swapped a task, and his refusals (none by construction; STUCK if one happens)
+    swaps: u32, refused: Option<Instant>, probe_at: usize }
 
 static ST: LazyLock<Mutex<HashMap<String, St>>> = LazyLock::new(Default::default);
 static NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 static COUNT: LazyLock<Mutex<Option<usize>>> = LazyLock::new(Default::default);
 static FIGHTERS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(Default::default);
+/// event lines for rcarmy's metrics stream (triage reads that, not stderr): "Name: SLAYER ..."
+static EVENTS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
+/// the log line, and for the lines triage and the reports need, the event too
+fn say(name: &str, msg: String, event: bool) {
+    eprintln!("[rcarmy] SLAYER {name}: {msg}");
+    if event { EVENTS.lock().unwrap().push(format!("{name}: SLAYER {msg}")); }
+}
+/// rcarmy drains these into its event stream every frame (bots/tools/triage.py classes "slayer-stuck", "slayer-unsafe")
+pub fn drain_events() -> Vec<String> { std::mem::take(&mut *EVENTS.lock().unwrap()) }
+static PROBE: LazyLock<Mutex<HashMap<String, Vec<u32>>>> = LazyLock::new(Default::default);
 static TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
 /// rcarmy's world port (the test cheats refuse 43594, world-0)
 pub fn set_port(p: u16) { PORT.store(p, std::sync::atomic::Ordering::Relaxed); }
-/// the control file's "slayer" (names or a count) and "slayer_test"
-pub fn set_control(v: &serde_json::Value, test: &serde_json::Value) {
+/// the control file's "slayer" (names or a count), "slayer_test" and "slayer_probe"
+pub fn set_control(v: &serde_json::Value, test: &serde_json::Value, probe: &serde_json::Value) {
     if let Some(a) = v.as_array() { *NAMES.lock().unwrap() = a.iter().filter_map(|x| x.as_str().map(String::from)).collect(); *COUNT.lock().unwrap() = None; }
     else if let Some(n) = v.as_u64() { NAMES.lock().unwrap().clear(); *COUNT.lock().unwrap() = Some(n as usize); }
     else { NAMES.lock().unwrap().clear(); *COUNT.lock().unwrap() = None; }
-    TEST.store(*test == true && PORT.load(std::sync::atomic::Ordering::Relaxed) != 43594, std::sync::atomic::Ordering::Relaxed);
+    let world0 = PORT.load(std::sync::atomic::Ordering::Relaxed) == 43594;
+    TEST.store(*test == true && !world0, std::sync::atomic::Ordering::Relaxed);
+    let mut pr = PROBE.lock().unwrap();
+    pr.clear();
+    if !world0 { if let Some(m) = probe.as_object() {
+        for (k, ids) in m { pr.insert(k.clone(), ids.as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()).unwrap_or_default()); }
+    } }
 }
 fn test_mode() -> bool { TEST.load(std::sync::atomic::Ordering::Relaxed) }
+fn probing(name: &str) -> bool { PROBE.lock().unwrap().contains_key(name) }
 
 pub fn enabled(name: &str) -> bool {
     if NAMES.lock().unwrap().contains(name) { return true; }
@@ -137,14 +225,31 @@ pub fn enabled(name: &str) -> bool {
     FIGHTERS.lock().unwrap().iter().take(n).any(|f| f == name)
 }
 
+/// the pen serving a task, proven or not
+pub fn pen_for_task(t: &Task) -> Option<&'static Pen> { PENS.iter().find(|(n, wild, _)| *n == t.name && *wild == t.wild).map(|(_, _, p)| *p) }
+/// a task a Slayer Steel works: its pen is proven end to end
+pub fn served(t: &Task) -> bool { pen_for_task(t).is_some_and(|p| PROVEN.contains(&p.name)) }
+/// Turael won't change it: his own, or one he could give himself [T]
+pub fn turael_keeps(t: &Task) -> bool { TURAEL_TASKS.contains(&t.name.as_str()) }
+
 /// the pen serving this fighter's task (farm::pen_of asks this first, ahead of its deal and re-deals)
 pub fn pen(name: &str) -> Option<&'static Pen> {
     if !enabled(name) { return None; }
     let st = ST.lock().unwrap();
     let t = st.get(name)?.task.as_ref()?;
-    PENS.iter().find(|(n, wild, _)| *n == t.name && *wild == t.wild).map(|(_, _, p)| *p)
+    pen_for_task(t)
 }
 pub fn task(name: &str) -> Option<Task> { ST.lock().unwrap().get(name).and_then(|s| s.task.clone()) }
+
+/// rcarmy's failed action: a "no safe path" or "no path" while on a task marks its route unsafe (a reason to see Turael)
+pub fn failed(name: &str, why: &str) {
+    if !enabled(name) || !(why.contains("no safe path") || why.contains("webwalk: no path")) { return; }
+    let mut all = ST.lock().unwrap();
+    if let Some(st) = all.get_mut(name).filter(|s| s.task.is_some() && !s.unsafe_route) {
+        st.unsafe_route = true;
+        say(name, format!("UNSAFE route for {:?}: {why}", st.task.as_ref().map(|t| &t.name)), true);
+    }
+}
 
 /// "Your new task is to kill 52 hill giants." → (52, "hill giants")
 pub fn parse_assignment(text: &str) -> Option<(u32, String)> {
@@ -163,16 +268,19 @@ pub fn parse_check(m: &str) -> Option<Task> {
     Some(Task { name: name.to_string(), left, wild })
 }
 
-/// "You're still hunting X; you have N to go." (Vannaka) / "You're still meant to be slaying X in the Wilderness;
-/// you have N to go." (Krystilia) → task
-pub fn parse_still(text: &str) -> Option<Task> {
-    let (what, wild) = if let Some(i) = text.find("You're still hunting ") { (&text[i + "You're still hunting ".len()..], false) }
-        else if let Some(i) = text.find("You're still meant to be slaying ") { (&text[i + "You're still meant to be slaying ".len()..], true) } else { return None };
-    let (name, rest) = what.split_once("; you have ")?;
+/// "You're still hunting X; you have N to go." (Vannaka) / "You're still hunting X, you have N to go." (Turael) /
+/// "You're still meant to be slaying X in the Wilderness; you have N to go..." (Krystilia) → (name, left, Krystilia's?)
+/// Vannaka's and Turael's lines don't say whose task it is: `wild` is then None (keep what the bot knew).
+pub fn parse_still(text: &str) -> Option<(String, u32, Option<bool>)> {
+    let (what, wild) = if let Some(i) = text.rfind("You're still hunting ") { (&text[i + "You're still hunting ".len()..], None) }
+        else if let Some(i) = text.rfind("You're still meant to be slaying ") { (&text[i + "You're still meant to be slaying ".len()..], Some(true)) } else { return None };
+    let (name, rest) = what.split_once("; you have ").or_else(|| what.split_once(", you have "))?;
     let left = rest.split_whitespace().next()?.parse().ok()?;
     let name = name.strip_suffix(" in the Wilderness").unwrap_or(name);
-    Some(Task { name: name.to_string(), left, wild })
+    Some((name.to_string(), left, wild))
 }
+
+fn master_name(m: u16) -> &'static str { match m { KRYSTILIA => "Krystilia", TURAEL => "Turael", _ => "Vannaka" } }
 
 /// Every frame, for every fighter: read the game's Slayer lines (messages by sequence number, so rcarmy's per-frame
 /// drain of `w.messages` doesn't hide them, and the master's chat page while the dialogue runs).
@@ -187,15 +295,26 @@ pub fn observe(name: &str, w: &World) {
         if *seq <= st.seq { continue; }
         st.seq = *seq;
         if let Some(t) = parse_check(m) {
-            if st.task.as_ref() != Some(&t) { eprintln!("[rcarmy] SLAYER {name}: gem says {} {}{} left", t.left, t.name, if t.wild { " (Wilderness)" } else { "" }); }
+            if st.task.as_ref() != Some(&t) {
+                say(name, format!("gem says {} {}{} left", t.left, t.name, if t.wild { " (Wilderness)" } else { "" }), false);
+                if st.task.as_ref().is_none_or(|o| o.name != t.name || o.wild != t.wild) { st.since = Some(Instant::now()); st.deaths = 0; st.unsafe_route = false; st.kept_noted = false; }
+            }
             st.task = Some(t);
         } else if m.contains("You need something new to hunt.") {
             st.task = None;
+        } else if m.contains("Oh dear you are dead") {
+            if let Some(t) = st.task.as_ref() {
+                st.deaths += 1;
+                say(name, format!("DIED on {} {} (death {} on this task)", t.left, t.name, st.deaths), true);
+            }
         } else if m.contains("You've completed") && m.contains("return to a Slayer master") {
             st.probed = true;
             if let Some(t) = st.task.take() {
-                eprintln!("[rcarmy] SLAYER {name}: TASK COMPLETE {} ({}): {m}", t.name, if t.wild { "Krystilia, Wilderness" } else { "Vannaka" });
+                let secs = st.since.map(|s| s.elapsed().as_secs()).unwrap_or(0);
+                let who = if t.wild { "Krystilia, Wilderness" } else if turael_keeps(&t) && !VANNAKA_TASKS.contains(&t.name.as_str()) { "Turael" } else { "Vannaka" };
+                say(name, format!("TASK COMPLETE {} ({who}) in {secs} s, {} deaths: {m}", t.name, st.deaths), true);
                 st.done.push((t.name, t.wild, Instant::now()));
+                st.deaths = 0; st.unsafe_route = false; st.kept_noted = false;
             }
         }
     }
@@ -204,43 +323,62 @@ pub fn observe(name: &str, w: &World) {
         if let Some((n, t)) = parse_assignment(&txt) {
             st.chat_seen = w.chat_seq;
             let wild = st.asked == KRYSTILIA;
-            eprintln!("[rcarmy] SLAYER {name}: ASSIGNED {n} {t} by {}", if wild { "Krystilia" } else { "Vannaka" });
+            say(name, format!("ASSIGNED {n} {t} by {}", master_name(st.asked)), true);
+            if st.asked == TURAEL && st.task.is_some() { st.swaps += 1; say(name, format!("TURAEL swapped {:?} for {t} (swap {})", st.task.as_ref().map(|t| &t.name), st.swaps), true); }
             st.task = Some(Task { name: t, left: n, wild });
             st.check_due = true; st.shrunk = false;
-        } else if let Some(t) = parse_still(&txt) {
+            st.since = Some(Instant::now()); st.deaths = 0; st.unsafe_route = false; st.kept_noted = false;
+        } else if txt.contains("That's a task I'd give out myself") {
             st.chat_seen = w.chat_seq;
-            eprintln!("[rcarmy] SLAYER {name}: master says still {} {} left", t.left, t.name);
-            st.task = Some(t); st.probed = true;
+            st.refused = Some(Instant::now());
+            say(name, format!("STUCK Turael won't change {:?}", st.task.as_ref().map(|t| &t.name)), true);
+        } else if txt.contains("Although, it's not an assignment") || txt.contains("you will reset your") {
+            st.chat_seen = w.chat_seq; // Turael's offer: the dialog answers "Yes, please."
+        } else if let Some((nm, left, wild)) = parse_still(&txt) {
+            st.chat_seen = w.chat_seq;
+            say(name, format!("master says still {left} {nm} left"), false);
+            let wild = wild.unwrap_or_else(|| st.task.as_ref().filter(|o| o.name == nm).map(|o| o.wild).unwrap_or(false));
+            st.task = Some(Task { name: nm, left, wild }); st.probed = true;
         } else if txt.contains("too weak to take on my tasks") || txt.contains("not experienced enough for my tasks") {
             st.chat_seen = w.chat_seq;
-            eprintln!("[rcarmy] SLAYER {name}: refused: {}", txt.chars().take(140).collect::<String>());
+            say(name, format!("refused: {}", txt.chars().take(140).collect::<String>()), false);
         }
     }
-    // the 5-minute status line: task, kills left, tasks done, Slayer xp/h
+    // the 5-minute status line: task, kills left, tasks done, Turael swaps, Slayer xp/h
     let xp = w.stats.get(&18).map(|s| s.0).unwrap_or(0);
     let (x0, t0) = *st.xp0.get_or_insert((xp, Instant::now()));
     if st.status_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
         st.status_at = Some(Instant::now());
         let h = t0.elapsed().as_secs_f64() / 3600.0;
         let rate = if h > 0.01 { (xp.saturating_sub(x0)) as f64 / h } else { 0.0 };
-        eprintln!("[rcarmy] SLAYER {name}: task {:?}, done {}, Slayer xp {xp} ({rate:.0}/h)", st.task.as_ref().map(|t| (t.name.clone(), t.left, t.wild)), st.done.len());
-        // a task no pen serves: the bot keeps it (no Turael, no points to skip with) and earns no credit; triage sees this
-        if let Some(t) = st.task.as_ref().filter(|t| !PENS.iter().any(|(n, wild, _)| *n == t.name && *wild == t.wild)) {
-            eprintln!("[rcarmy] SLAYER {name}: STUCK {} {}{} (no pen)", t.left, t.name, if t.wild { " (Wilderness)" } else { "" });
+        eprintln!("[rcarmy] SLAYER {name}: task {:?}, done {}, swaps {}, deaths on task {}, Slayer xp {xp} ({rate:.0}/h)",
+            st.task.as_ref().map(|t| (t.name.clone(), t.left, t.wild)), st.done.len(), st.swaps, st.deaths);
+        // a task the bot can neither work nor hand to Turael: none by construction (tests::every_task_has_a_way_out)
+        if let Some(t) = st.task.as_ref().filter(|t| !served(t) && turael_keeps(t) && !probing(name)) {
+            say(name, format!("STUCK {} {}{} (no proven pen, and Turael won't change it)", t.left, t.name, if t.wild { " (Wilderness)" } else { "" }), true);
         }
     }
 }
 
-/// The master for the next task. Ours: Krystilia (her list is all low-to-mid Wilderness monsters with no combat
-/// gate) once the bot has Slayer 2 (she refuses Slayer 1), combat 60 and 50 hitpoints; Vannaka otherwise.
+/// The master for the next task: Turael under combat 40 (Vannaka's gate); Krystilia (her list is all low-to-mid
+/// Wilderness monsters with no combat gate) once the bot has Slayer 2 (she refuses Slayer 1), combat 60 and 50
+/// hitpoints (ours); Vannaka otherwise. Turael gives 0 points, so a Steel strong enough for Vannaka sees him only to swap.
 pub fn master_for(w: &World) -> u16 {
     let slayer = w.stats.get(&18).map(|s| s.1).unwrap_or(1);
     let hp = w.stats.get(&3).map(|s| crate::duel::base_level(s.0)).unwrap_or(10);
-    if slayer >= 2 && w.combat_level() >= 60 && hp >= 50 { KRYSTILIA } else { VANNAKA }
+    if w.combat_level() < 40 { TURAEL } else if slayer >= 2 && w.combat_level() >= 60 && hp >= 50 { KRYSTILIA } else { VANNAKA }
 }
 
-/// The Slayer part of the fighter plan (farm::fighter_plan asks first): buy a gem, get a task, check it with the gem.
-/// None: fight (farm's pen logic, with `pen` serving the task).
+fn talk_to(m: u16) -> Vec<Action> {
+    let at = match m { KRYSTILIA => KRYSTILIA_AT, TURAEL => TURAEL_AT, _ => VANNAKA_AT };
+    vec![Action::Travel(Goal::near(0, at.0, at.1, if m == TURAEL { 1 } else { 2 })),
+        Action::OpNpc { op: 1, ntype: m, until: Cond::ChatOpen, timeout: 20 },
+        Action::Dialog { choices: vec!["another assignment", "I understand I must kill it", "Yes, please", "okay, great"], until: Cond::All(vec![]), timeout: 60 }]
+}
+fn gem_check() -> Vec<Action> { vec![Action::Wield { obj: GEM, until: Cond::Any(vec![Cond::Msg("more to go"), Cond::Msg("something new to hunt")]), timeout: 10 }] }
+
+/// The Slayer part of the fighter plan (farm::fighter_plan asks first): buy a gem, get a task, check it with the gem,
+/// hand a task it can't work to Turael. None: fight (farm's pen logic, with `pen` serving the task).
 pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
     if !enabled(name) || w.region() == crate::world::Region::TutorialIsland { return None; }
     let mut all = ST.lock().unwrap();
@@ -252,41 +390,57 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
     }
     let Some(t) = st.task.clone() else {
         // task unknown (a new session): the gem says, before any trip to a master
-        if !st.probed && w.has(GEM) {
-            st.probed = true;
-            return Some(vec![Action::Wield { obj: GEM, until: Cond::Any(vec![Cond::Msg("more to go"), Cond::Msg("something new to hunt")]), timeout: 10 }]);
+        if !st.probed && w.has(GEM) { st.probed = true; return Some(gem_check()); }
+        // just logged in: the inventory isn't in yet (no gem seen), so a probe or a master trip would come before the
+        // gem's Check (a relog re-pinned two probe tasks over live ones, 2026-11-27)
+        if !st.probed && w.inv.slots.iter().all(|s| s.is_none()) { return Some(vec![Action::Wait { until: Cond::Has(GEM), timeout: 3 }]); }
+        // TEST: pin the next probe task (proving its pen); the bot reads it back from the gem
+        if test_mode() || probing(name) {
+            let next = PROBE.lock().unwrap().get(name).and_then(|ids| ids.get(st.probe_at).copied());
+            if let Some(id) = next {
+                st.probe_at += 1; st.shrunk = true; st.check_due = false;
+                say(name, format!("PROBE task {id} ({} of the list)", st.probe_at), true);
+                let mut v = vec![Action::Cheat { cmd: format!("setvar slayer_task {id}"), until: Cond::Msg("set slayer_task"), timeout: 10 },
+                    Action::Cheat { cmd: "setvar slayer_count 3".into(), until: Cond::Msg("set slayer_count"), timeout: 10 }];
+                v.extend(gem_check());
+                return Some(v);
+            }
         }
         let m = master_for(w);
         st.asked = m;
-        let at = if m == KRYSTILIA { KRYSTILIA_AT } else { VANNAKA_AT };
-        return Some(vec![Action::Travel(Goal::near(0, at.0, at.1, 2)),
-            Action::OpNpc { op: 1, ntype: m, until: Cond::ChatOpen, timeout: 20 },
-            Action::Dialog { choices: vec!["another assignment", "I understand I must kill it", "okay, great"], until: Cond::All(vec![]), timeout: 60 }]);
+        return Some(talk_to(m));
     };
-    let served = PENS.iter().any(|(n, wild, p)| *n == t.name && *wild == t.wild && PROVEN.contains(&p.name));
-    if test_mode() && (st.check_due || !served) {
-        let repeat = st.check_due && st.done.last().is_some_and(|(n, wild, _)| *n == t.name && *wild == t.wild);
-        // (the test asks again for tasks outside the five pens proven end to end: the generated ones aren't yet)
-        if repeat || !served {
-            eprintln!("[rcarmy] SLAYER {name}: TEST asks again ({} {}: {})", t.left, t.name, if repeat { "same as the last task" } else { "no pen here" });
-            st.task = None; st.check_due = false; st.test_seq += 1;
-            return Some(vec![Action::Cheat { cmd: "setvar slayer_task 0".into(), until: Cond::Msg("set slayer_task"), timeout: 10 }]);
+    // a task it can't work goes to Turael, unless he would keep it [T]
+    let why = if !served(&t) && !probing(name) { Some("no proven pen") } else if st.deaths >= SWAP_DEATHS { Some("died twice on it") }
+        else if st.unsafe_route { Some("no safe route") } else { None };
+    if let Some(why) = why {
+        if !turael_keeps(&t) && st.refused.is_none_or(|r| r.elapsed() > Duration::from_secs(1800)) {
+            say(name, format!("to TURAEL to swap {} {} ({why})", t.left, t.name), true);
+            st.asked = TURAEL;
+            return Some(talk_to(TURAEL));
         }
-        if !st.shrunk {
-            st.shrunk = true;
-            eprintln!("[rcarmy] SLAYER {name}: TEST shrinks {} {} to 3", t.left, t.name);
-            return Some(vec![Action::Cheat { cmd: "setvar slayer_count 3".into(), until: Cond::Msg("set slayer_count"), timeout: 10 },
-                Action::Wield { obj: GEM, until: Cond::Any(vec![Cond::Msg("more to go"), Cond::Msg("something new to hunt")]), timeout: 10 }]);
+        if !st.kept_noted && why != "no proven pen" {
+            st.kept_noted = true;
+            say(name, format!("keeps {} {} ({why}; Turael won't change it, deaths are fine)", t.left, t.name), true);
         }
+    }
+    if test_mode() && !st.shrunk {
+        st.shrunk = true;
+        say(name, format!("TEST shrinks {} {} to 3", t.left, t.name), false);
+        let mut v = vec![Action::Cheat { cmd: "setvar slayer_count 3".into(), until: Cond::Msg("set slayer_count"), timeout: 10 }];
+        v.extend(gem_check());
+        return Some(v);
     }
     // the gem's Check after an assignment and every 5 minutes on the task (the bot's own count of truth)
     if st.check_due || st.last_check.is_none_or(|c| c.elapsed() > Duration::from_secs(300)) {
         st.check_due = false; st.last_check = Some(Instant::now());
-        return Some(vec![Action::Wield { obj: GEM, until: Cond::Any(vec![Cond::Msg("more to go"), Cond::Msg("something new to hunt")]), timeout: 10 }]);
+        return Some(gem_check());
     }
     None
 }
 
+/// Turael swaps so far
+pub fn swaps(name: &str) -> u32 { ST.lock().unwrap().get(name).map(|s| s.swaps).unwrap_or(0) }
 /// completed tasks so far: (task, Krystilia's?)
 pub fn done(name: &str) -> Vec<(String, bool)> { ST.lock().unwrap().get(name).map(|s| s.done.iter().map(|(n, w, _)| (n.clone(), *w)).collect()).unwrap_or_default() }
 
@@ -299,7 +453,20 @@ mod tests {
         assert_eq!(parse_check("You're assigned to kill hill giants; only 37 more to go."), Some(Task { name: "hill giants".into(), left: 37, wild: false }));
         assert_eq!(parse_check("You're assigned to kill skeletons in the Wilderness; only 3 more to go."), Some(Task { name: "skeletons".into(), left: 3, wild: true }));
         assert_eq!(parse_check("You need something new to hunt."), None);
-        assert_eq!(parse_still("Vannaka You're still hunting ogres; you have 12 to go. Come back when you've finished your task."), Some(Task { name: "ogres".into(), left: 12, wild: false }));
-        assert_eq!(parse_still("Krystilia You're still meant to be slaying rogues in the Wilderness; you have 3 to go. Come back"), Some(Task { name: "rogues".into(), left: 3, wild: true }));
+        assert_eq!(parse_still("Vannaka You're still hunting ogres; you have 12 to go. Come back when you've finished your task."), Some(("ogres".into(), 12, None)));
+        assert_eq!(parse_still("Krystilia You're still meant to be slaying rogues in the Wilderness; you have 3 to go. Come back"), Some(("rogues".into(), 3, Some(true))));
+        assert_eq!(parse_still("Turael You're still hunting ghosts, you have 22 to go."), Some(("ghosts".into(), 22, None)));
+        assert_eq!(parse_still("Turael You're still hunting hill giants. Although, it's not an assignment that I'd normally give..."), None);
+    }
+    /// Every task a Slayer Steel can hold has a way out: a proven pen, or Turael takes it (not on his list). And every
+    /// Turael task has a proven pen (he won't change his own). So no bot holds a task it can neither work nor hand back.
+    #[test]
+    fn every_task_has_a_way_out() {
+        let mut bad = vec![];
+        for n in TURAEL_TASKS { let t = Task { name: n.to_string(), left: 1, wild: false }; if !served(&t) { bad.push(format!("Turael {n}")); } }
+        for (list, wild) in [(VANNAKA_TASKS, false), (KRYSTILIA_TASKS, true)] {
+            for n in list { let t = Task { name: n.to_string(), left: 1, wild }; if !served(&t) && turael_keeps(&t) { bad.push(format!("{} {n}", if wild { "Krystilia" } else { "Vannaka" })); } }
+        }
+        assert!(bad.is_empty(), "tasks with no proven pen that Turael won't change: {bad:?}");
     }
 }

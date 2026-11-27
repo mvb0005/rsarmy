@@ -125,8 +125,9 @@ pub const RECRUIT_MAX: u8 = 20;
 /// chickens (they keep their half of the old split)
 /// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
 pub const PENS: [&Pen; 6] = [&HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
-/// the Edgeville dungeon around the giants and the way in (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
-pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9925).contains(&z)) }
+/// the Edgeville dungeon around the giants and the way in, and its Wilderness part to the chaos druids (a Slayer pen,
+/// slayer.rs) (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
+pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9950).contains(&z)) }
 
 /// Draynor bank: stand tile and a booth (pack/loc.pack 2213 at 3091,3242-3245)
 pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);

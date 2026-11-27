@@ -107,19 +107,20 @@ async fn main() -> Result<()> {
     let mut key = format!("{root}/keys/login-rsa.json");
     let mut name = format!("sl{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 100_000_000);
     let (mut prep, mut watch, mut minutes) = (false, None::<String>, 90u64);
+    let mut stats = "60,60,55,60,43".to_string();
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?,
             "--key" => key = v()?, "--name" => name = v()?,
-            "--prep" => prep = true, "--watch" => watch = Some(v()?), "--minutes" => minutes = v()?.parse()?, _ => anyhow::bail!("unknown arg {k}"),
+            "--prep" => prep = true, "--watch" => watch = Some(v()?), "--minutes" => minutes = v()?.parse()?, "--stats" => stats = v()?, _ => anyhow::bail!("unknown arg {k}"),
         }
     }
     anyhow::ensure!(port != 43594, "refusing to run against the cluster's world port (43594): slayertest uses cheats");
     if let Some(log) = watch { return watch_log(&log, minutes).await; }
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
-    if prep { return prep_steel(&ep, &name).await; }
+    if prep { return prep_steel(&ep, &name, &stats).await; }
     let mut b = Bot::login(&ep, &name).await?;
     b.pump(2500).await?;
     let mut fails = vec![];
@@ -268,18 +269,27 @@ async fn main() -> Result<()> {
     if fails.is_empty() { println!("PASS slayertest (content)"); Ok(()) } else { anyhow::bail!("FAIL slayertest: {} check(s): {fails:?}", fails.len()) }
 }
 
-/// Part 2 setup: a test account with a Steel's stats (Ned Steel is combat 73), out of the tutorial, at Edgeville, with
-/// coins for the gem, a mithril scimitar and food. Then run rcarmy on it (control "slayer": [name], "slayer_test": true).
-async fn prep_steel(ep: &Endpoint, name: &str) -> Result<()> {
+/// Part 2 setup: a test account with a Steel's stats (`--stats att,str,def,hp,prayer`; default 60,60,55,60,43, combat
+/// 73 like Ned Steel), out of the tutorial, at Edgeville, with coins for the gem and the boats, a mithril scimitar and
+/// food (10 held, 300 in the bank: ::~slayerfood, as no food desk runs on a test world). Then run rcarmy on it (control "slayer": [name]; "slayer_test": true only to shrink counts).
+async fn prep_steel(ep: &Endpoint, name: &str, stats: &str) -> Result<()> {
+    let s: Vec<u32> = stats.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>().context("--stats att,str,def,hp,prayer")?;
+    anyhow::ensure!(s.len() == 5, "--stats needs 5 numbers");
     let mut b = Bot::login(ep, name).await?;
     b.pump(2500).await?;
-    for c in ["setvar tutorial 1000", "tele 0,48,54,22,37", "setstat attack 60", "setstat strength 60", "setstat defence 55", "setstat hitpoints 60",
-              "setstat prayer 43", "give coins 200", "give mithril_scimitar 1", "give lobster 10"] { b.cheat(c).await?; }
+    let mut cmds = vec!["setvar tutorial 1000".to_string(), "tele 0,48,54,22,37".into()];
+    for (st, v) in ["attack", "strength", "defence", "hitpoints", "prayer"].iter().zip(&s) { cmds.push(format!("setstat {st} {v}")); }
+    // a Steel's kit (their SUPPLY orders at Attack 60 / Defence 55: adamant helm, chainbody, legs, mithril sq shield)
+    cmds.extend(["give coins 200", "give mithril_scimitar 1", "give adamant_full_helm 1", "give adamant_chainbody 1", "give adamant_platelegs 1",
+        "give mithril_sq_shield 1", "give lobster 10", "~slayerfood"].map(String::from));
+    for c in &cmds { b.cheat(c).await?; }
+    anyhow::ensure!(b.w.messages.iter().any(|m| m.contains("Added 300 lobsters")), "~slayerfood did not run: {:?}", b.w.messages.iter().rev().take(4).collect::<Vec<_>>());
     b.ss.out.logout(); b.ss.flush().await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut b = Bot::login(ep, name).await?; b.pump(2500).await?;
-    let slot = b.slot(1329).or_else(|| b.w.inv.slots.iter().position(|s| s.is_some_and(|(o, _)| o != 995 && o != 379)));
-    if let Some(s) = slot { if let Some(Some((o, _))) = b.w.inv.slots.get(s).copied() { b.ss.out.wield_slot(o, s); b.ss.flush().await?; b.pump(1200).await?; } }
+    for o in [1329u16, 1161, 1111, 1073, 1181] {
+        if let Some(s) = b.slot(o) { b.ss.out.wield_slot(o, s); b.ss.flush().await?; b.pump(900).await?; }
+    }
     println!("{name}: combat {}, at {:?}, inv {:?}, worn {:?}", b.w.combat_level(), b.w.pos(), b.w.inv.slots.iter().flatten().collect::<Vec<_>>(), b.w.worn.slots.iter().flatten().collect::<Vec<_>>());
     b.ss.out.logout(); b.ss.flush().await?;
     Ok(())

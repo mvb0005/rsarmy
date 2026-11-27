@@ -12,7 +12,8 @@ and exit criterion, and the open questions in section 6**, which the rulings clo
 Slayer counts in the client's Total Lvl, later-cache imports are allowed). Sections 1 and 2 (the research and the rev
 274 inventory) stand.
 
-**Two masters, both in Edgeville, the Oath's seat.**
+**Three masters: two in Edgeville, the Oath's seat, and Turael in Burthorpe** (Turael added by the second shift,
+2026-11-27, as the faithful way out of a task; see "Turael" below).
 - **Vannaka** (Edgeville Dungeon, 3146,9913, imported from rev 377 npc 1597): his real task table [V], filtered to
   monsters rev 274 spawns: hill giants, hobgoblins, ice warriors, ice giants, moss giants, ogres, lesser demons,
   trolls, fire giants (combat gates as [V]; amounts and weights current OSRS). Kalphite is off (no webwalk route into
@@ -36,14 +37,14 @@ creatures, and the Wilderness bosses.
 task, x5/x15/x25/x35/x50 on every 10th/50th/100th/250th/1000th. A normal streak and a Wilderness streak. **Cut:** the
 reward shop, blocking and skipping (nothing in Season 1 to spend points on that rev 274 has; points accrue for the
 tiers), Larran's keys, Slayer's enchantment, emblems, extended tasks, and Krystilia's "go and see Aya" line (no Aya).
-Turael's reassignment stays tier 1.
+Turael's reassignment is in Season 1 (below); the points-based skip and block stay out (an open question with the user).
 
 **Words.** Verbatim from the transcripts: Vannaka's "Excellent, you're doing great. Your new task is to kill N X.",
 "You're still hunting X; you have N to go. Come back when you've finished your task.", "Good luck! Don't forget to
 come back when you need a new assignment."; Krystilia's "Yeah? What do you want?", her four-line Wilderness warning,
 "Yes, I understand I must kill it in the Wilderness.", "You're still meant to be slaying X in the Wilderness; you have
 N to go...", "You've already been assigned something." **Ours** (no transcript has them): Vannaka's greeting and
-combat-40 refusal, Krystilia's Slayer-1 refusal (she sends players to Vannaka, as Turael isn't on our map), the tips,
+combat-40 refusal, Krystilia's Slayer-1 refusal wording (she sends players to Turael in Burthorpe, as the wiki says she does [KRW]), the tips,
 the gem's Activate talk, the gem's Check line ("You're assigned to kill X[ in the Wilderness]; only N more to go."),
 and the completion line ("You've completed N tasks[ and received P points, giving you a total of T]; return to a
 Slayer master."), all after the later game's wording.
@@ -54,8 +55,28 @@ only); the skill-tab cell, level-up and a two-page skill guide (Masters, Equipme
 (`slayer_task`, `slayer_count`, `slayer_streak`, `slayer_wild_streak`, `slayer_points`, `slayer_tasks_done`), never
 transmitted.
 
-**Tiers (section 4) still stand**, with Krystilia added to Season 1 and the Slayer Tower, Turael and Mazchna as tier 1
-and 2. Rev 377 has every master and Slayer monster (`docs/factions/CACHE-IMPORT.md`), so the tiers need no stand-ins.
+**Turael [T][U2][PT][KRW]** (Burthorpe, in his house south of the general store: 2929-2934,3534-3539 in our rev 274
+square m45_55, door `loc_1530` at 2929,3536; he stands at 2931,3536; imported from rev 377 npc 70; the spawn line is ours).
+- **No requirement** to get a task ("There are no level requirements to receive Slayer tasks from him" [T]); his
+  tasks' combat gates apply as the others' do. His tasks give **0 points but count in the standard streak** [PT].
+- **The swap** [T][U2]: he replaces another master's task with one of his own, warning first ("Although, it's not an
+  assignment that I'd normally give... I guess I could give you a new assignment, if you'd like." / "If you do get a
+  new one, you will reset your standard task streak of N."), and on "Yes, please." resets that master's streak: the
+  standard one for Vannaka's, **only the Wilderness one** for Krystilia's [PT]. He "will refuse to change his own
+  tasks", and a task "that Turael could assign himself" can't be swapped [T]. Ours: "could assign himself" means
+  his Season 1 table below, matched by task name (so Krystilia's skeletons, zombies, scorpions, spiders and bears stay);
+  the wording of that refusal and of "Wilderness task streak" is ours.
+- **His table = his real one [T] ∩ what rev 274 spawns and the bots can reach** (15 tasks, weight 103): bats, bears,
+  birds, cows, dogs, dwarves, ghosts, goblins, monkeys, rats, scorpions, skeletons, spiders, wolves, zombies. **Cut:**
+  banshees, cave bugs, cave crawlers, cave slimes, crawling hands, icefiends, lizards, minotaurs (no such npc in rev
+  274), kalphite (no webwalk route into the lair), seabirds from birds (no Attack op).
+- Krystilia's Slayer-1 refusal sends players to him [KRW]; the gem's Activate reaches him for his tasks.
+- [T] https://oldschool.runescape.wiki/w/Turael and Transcript:Turael; [U2] Update:Ghosts Ahoy and Slayer Update;
+  [PT] Slayer reward point; [KRW] https://oldschool.runescape.wiki/w/Krystilia (Slayer 1: "insisting that they first
+  need to speak to the Burthorpe Slayer Master Turael").
+
+**Tiers (section 4) still stand**, with Krystilia and Turael added to Season 1 and the Slayer Tower and Mazchna as tier
+2. Rev 377 has every master and Slayer monster (`docs/factions/CACHE-IMPORT.md`), so the tiers need no stand-ins.
 
 **Size (re-estimated): 10 agent-days = 40 buildHours (unchanged).** Wilderness Slayer adds about 1.5 days (her table,
 the census, the Wilderness rule, points); the importer saves the model work.
