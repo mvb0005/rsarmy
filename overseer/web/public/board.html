@@ -180,6 +180,8 @@ function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<"
 function bb(src) {
   let h = esc(src);
   h = h.replace(/\[b\]([\s\S]*?)\[\/b\]/g, "<b>$1</b>").replace(/\[i\]([\s\S]*?)\[\/i\]/g, "<i>$1</i>");
+  /* a link to another thread: [t=thread-id]its title[/t] (ids are plain slugs, so nothing escapes) */
+  h = h.replace(/\[t=([A-Za-z0-9_\-.~]{1,80})\]([\s\S]*?)\[\/t\]/g, '<a href="#t-$1">$2</a>');
   for (let n = 0; n < 4; n++) {
     const before = h;
     h = h.replace(/\[quote=([^\]]{1,40})\]((?:(?!\[quote=)[\s\S])*?)\[\/quote\]/g, (_, who, body) => `<div class="q"><div class="qh">${who} wrote:</div>${body.trim()}</div>`);

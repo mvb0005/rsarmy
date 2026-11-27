@@ -81,6 +81,22 @@ def factions():
     return json.loads(r.stdout)["items"]
 
 
+def works():
+    """each house's Season 1 Work (the Work CRs): {owner faction: (title, stage words)}. Deliveries are roleplayed as
+    construction: 0% paid is open for deliveries, then foundations, frame and fittings by thirds, 100% built"""
+    r = sh(K + ["get", "works", "-o", "json"])
+    if r.returncode != 0: return {}
+    out = {}
+    for w in json.loads(r.stdout)["items"]:
+        st = w.get("status", {})
+        try: paid = float(str(st.get("paid", "0")).rstrip("%"))
+        except ValueError: paid = 0.0
+        stage = ("built" if paid >= 100 else "under construction: fittings" if paid >= 67 else "under construction: the frame" if paid >= 34
+                 else "under construction: foundations" if paid > 0 else "open for deliveries, nothing built yet")
+        out[w["spec"]["owner"]] = (w["spec"]["title"], f"{stage} ({paid:.0f}% delivered, phase {st.get('phase', '?')})")
+    return out
+
+
 def leader_state(names):
     r = sh(K + ["get", "bots", "-o", "json"])
     out = {}
@@ -161,13 +177,14 @@ def schema():
 
 def prompt(lore, facs, state, tension, absent):
     houses = []
+    wk = works()
     for f in facs:
         s, st = f["spec"], f.get("status", {})
         houses.append(f"- {s.get('title')} (leader {s.get('leader')}, seat {s.get('seat')}, planned Season 2 house {s.get('house')}): "
                       f"creed \"{s.get('creed')}\", motto \"{s.get('motto')}\"; members {st.get('members', 0)}, online {st.get('online', 0)}, "
-                      # a won feature is coming, never built or dated; one under review ("pending") isn't quoted at all
-                      # (the Blast Furnace needs Keldagrim, which rev 274 lacks: the Charter's is with the user, 2026-11-27)
-                      + (f"Season 1 feature won in the world's vote (coming, not built; promise no date): {s['season1'].replace('-', ' ')}; "
+                      # its Season 1 work, as far as the deliveries have built it (the Work CR); never promise a date
+                      + (f"Season 1 work: {wk[f['metadata']['name']][0]}, {wk[f['metadata']['name']][1]}; " if f["metadata"]["name"] in wk
+                         else f"Season 1 work won in the world's vote (coming, not built): {s['season1'].replace('-', ' ')}; "
                          if s.get("season1") and s["season1"] != "pending" else "")
                       + f"by job {json.dumps(st.get('byJob', {}))}")
     now = "\n".join(f"- {n}: job {v['job']}, hp {v['hp']}, doing {v['state']}" for n, v in state.items() if n in CAST)
