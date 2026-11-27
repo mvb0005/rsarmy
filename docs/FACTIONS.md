@@ -56,7 +56,7 @@ absence from rev 274 confirmed. These are the `covets` in `infra/k8s/army/factio
 
 | house | Season 1 feature | score | runners-up | RS2 release |
 |---|---|---|---|---|
-| Falador Charter | **Blast Furnace** (the user's pick after striking the Grand Exchange: "it rewards having coins a bit too much") | | Construction, Clan Chat | Aug 2005 |
+| Falador Charter | **Blast Furnace**, the user's pick after striking the Grand Exchange ("it rewards having coins a bit too much"). Keldagrim isn't in rev 274, so the user's ruling is "a little fibbing": it sits in the **Dwarven Mine beneath Falador** for now, with faithful mechanics | | Construction, Clan Chat | Aug 2005 |
 | Greenwardens | **Farming** | 1596 | Fairy rings 1447, Hunter 1096 | Jul 2005 |
 | Iron Oath | **Slayer** | 1101 | Barrows 884, TzHaar Fight Cave 793 | Jan 2005 |
 | Ninth Altar | **the Abyss + essence pouches** | 1528 | Death altar 1133, Astral altar 1041 | Jun 2005 |

@@ -188,7 +188,25 @@ Checked on `server/content` (branch `rsarmy`, `64d0d08`).
 
 ---
 
-## 3. Season 1 subset
+## 3. Season 1 subset: RULING (user, 2026-11-27)
+**"Could we do a little fibbing and put it under falador for now?"** The Blast Furnace stays the Charter's Season 1
+work, with its mechanics faithful and only its location fibbed.
+
+- **Site: the Dwarven Mine beneath Falador**, in an unused chamber near the Charter's coal face
+  (`coal_falador_underground`, centre 3041,9738 in `bots/data/fleet-sites.json`). It's on the rev-274 map, the dwarves
+  are already there, the Charter's 35 coal Diggers already work it, and it's one ladder from the Falador west bank seat.
+  The exact squares are picked at build time from the collision map, in a dead-end chamber away from the ore rocks and
+  the routes through. The furnace's locs and NPCs are added there. That's the one sanctioned map change; nothing else
+  on the map moves.
+- **The story:** a Keldagrim foreman has set up a blast furnace in the mine until the road to Keldagrim opens. The
+  Giant Dwarf access requirement is dropped while it sits under Falador, and restored when it moves to Keldagrim
+  (Season 2).
+- **Faithful as at release:** the conveyor belt, the bar dispenser, the stove with coke, the pumps and the drive belt
+  (with breakdowns and repair), half coal, buckets of water to cool the bars, the foreman's fee below Smithing 60,
+  and the release xp. The details are in sections 1 and 5.
+- The section below was written before the ruling; it explains why no unmodified Season 1 subset exists.
+
+### (before the ruling) Season 1 subset
 
 **The honest answer:** with no map changes, the buildable faithful Blast Furnace is **nothing**. There is no room to
 put it in, and no Keldagrim, Giant Dwarf or boatman to reach it by. Every part of the mechanism (locs, NPCs, coke,
