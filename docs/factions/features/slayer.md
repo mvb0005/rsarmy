@@ -34,9 +34,46 @@ aviansies, bloodveld, dust devils, ents, hellhounds, jellies, lava dragons, mamm
 creatures, and the Wilderness bosses.
 
 **Points and streaks [PT]: in.** Nothing for the first four tasks of a streak, then Vannaka 8 and Krystilia 25 per
-task, x5/x15/x25/x35/x50 on every 10th/50th/100th/250th/1000th. A normal streak and a Wilderness streak. **Cut:** the
-reward shop, blocking and skipping (nothing in Season 1 to spend points on that rev 274 has; points accrue for the
-tiers), Larran's keys, Slayer's enchantment, emblems, extended tasks, and Krystilia's "go and see Aya" line (no Aya).
+task (Turael 0, but his count in the standard streak), x5/x15/x25/x35/x50 on every 10th/50th/100th/250th/1000th. A
+normal streak and a Wilderness streak. **Cut:** blocking (not asked for), Slayer's enchantment, emblems, and
+Krystilia's "go and see Aya" line (no Aya).
+
+**Rewards (user rulings 2026-11-27: "add the 30 point skip and the reward shop too").** Each master's "Have you any
+rewards for me, or anything to trade?" (Turael's transcript option [T]) leads to "Rewards." or the equipment shop.
+Rev 377 has no Rewards interface (the points system is 2008 in RS2, 2013 in OSRS), so ours is a dialogue menu with the
+points shown. Source [SR] https://oldschool.runescape.wiki/w/Slayer_Rewards (prices as listed there).
+- **Cancel task, 30 points: in.** "Cancels the player's current assignment without penalties" [SR]: the streaks stay.
+  Refused with no task or under 30 points. ([SR] lists the price as "30-100"; the user's ruling is the 30-point skip.)
+- **Block: out** (not asked for).
+- **Buy:** broad arrows x250, 35 points: **in** (imported rev 377 obj 4160 and its stack models; Ranged strength +28,
+  magic bows or stronger, equip needs Slayer 55 and Ranged 50, untradeable [BA]
+  https://oldschool.runescape.wiki/w/Broad_arrows; projectiles reuse mithril's, ours). Out: Slayer ring (75; not in
+  rev 377, its teleports go to places we lack), broad bolts (35; not in rev 377), herb sack (750), rune pouch (750) and
+  looting bag (10) (none in rev 377).
+- **Extend: in** where the monster is on a Season 1 table (the new amounts apply to every master that assigns it [SR]):
+  Fire & Darkness 50 (black dragons 40-60), It's Dark in Here 100 (black demons 200-250), Greater Challenge 100
+  (greater demons 200-250). Out (the monster isn't on any Season 1 table): Need More Darkness, Ankou Very Much,
+  Suq-a-nother One, Pedal to the Metals, Spiritual Fervour, Augment my Abbies, Bleed Me Dry, Smell Ya Later, Birds of a
+  Feather, Horrorific, To Dust You Shall Return, Wyver-nother One/Two, Get Smashed, Nechs Please, Krack On, Get
+  Scabaright on It, Basilonger, More at Stake, Revenenenenants, More eyes than sense, Un-restraining Order, Let's Stay
+  All Aquanite, Can of Wyrms, Gryphon and on, I see Dragons.
+- **Unlock: out**, each because what it unlocks isn't in our build: Gargoyle Smasher, Slug Salter, Reptile Freezer,
+  'Shroom Sprayer (their monsters), Malevolent Masquerade (no Slayer helmet), Ring Bling (no Slayer ring), Broader
+  Fletching (no broad arrowtips or bolts), Seeing Red, Watch the Birdie, Hot Stuff, Like a Boss, Reptile Got Ripped,
+  Bigger and Badder, Duly Noted, Stop the Wyvern, Double Trouble, Basilocked, Actual Vampyre Slayer, I Wildy More
+  Slayer, Warped Reality, Lured In, Wings Spread, Chance of Heavy Frost (their monsters or masters). **Task Storage
+  (500)** is a generic mechanic with nothing missing: left out for now and listed as a question.
+- State: `slayer_points` (existing), `slayer_unlocks` (varp 437, perm: the Extend bits).
+
+**Larran's keys (user ruling 2026-11-27: "the key drops for now (we can add the chest later)"): keys in, chests out.**
+[LK] https://oldschool.runescape.wiki/w/Larran%27s_key: dropped by monsters killed inside the Wilderness while on a
+Krystilia task for them, at 1/(floor(3/10 x (80 - L)^2) + 100) for combat level L in (0,80], 1/(floor(-5/27 x L) + 115)
+for (80,350], 1/50 above (the +20% for Slayer monsters and +15% in the Wilderness Slayer Cave don't apply: neither
+exists here). Stackable, tradeable, 90 coins, weight 0, Drop only, examine "Opens Larran's chests in the Wilderness."
+A ground drop to the killer, rolled in `~slayer_npc_death` (no drop table touched). The model is our `inv_key`
+recoloured (ours: OSRS-only item). **Always lost on death** [LK] is not built: our death keeps the 3 priciest items and
+the key's 90 coins keeps it out of them for any armed player (a shared death.rs2 edit would make it exact). No
+Larran's chests, so the key has no use yet. Test cheat: `%slayer_key_test` (varp 436, temp) = 1 forces 1 in 1.
 Turael's reassignment is in Season 1 (below); the points-based skip and block stay out (an open question with the user).
 
 **Words.** Verbatim from the transcripts: Vannaka's "Excellent, you're doing great. Your new task is to kill N X.",
@@ -74,6 +111,34 @@ square m45_55, door `loc_1530` at 2929,3536; he stands at 2931,3536; imported fr
 - [T] https://oldschool.runescape.wiki/w/Turael and Transcript:Turael; [U2] Update:Ghosts Ahoy and Slayer Update;
   [PT] Slayer reward point; [KRW] https://oldschool.runescape.wiki/w/Krystilia (Slayer 1: "insisting that they first
   need to speak to the Burthorpe Slayer Master Turael").
+
+**Pens (the bots' task sites, `bots/crates/swarm/src/slayer.rs` `PENS`/`PROVEN`).** Every pen was run end to end on
+`tw-slayer` (2026-11-27) by a pinned probe: rcarmy's test-only `"slayer_probe"` sets the task (`::setvar`, 3 kills) and
+the bot reads it from the gem, travels from wherever it is, and kills. Steel-stat accounts (60/60/55/60, prayer 43,
+mithril scimitar; the third batch in adamant). Time = from reading the task to the completion message.
+
+| task (master) | pen | 3 kills in | deaths | result |
+|---|---|---|---|---|
+| hill giants, hobgoblins (V); skeletons, zombies, scorpions (K) | farm's giants/hobgoblins, the low-Wilderness pens | first shift | 0 | proven (slayertest unattended run) |
+| ogres (V) | 2494-2505,3087-3099 | 382 s | 0 | proven |
+| moss giants (V) | 2547-2558,3399-3411 | 528 s | 0 | proven |
+| ice giants (V) / (K) | frozen waste | 375 / 183 s | 0 | proven |
+| ice warriors (K) | frozen waste | 355 s | 0 | proven |
+| bandits, bears, black knights, chaos druids, dark warriors, hill giants, rogues, spiders (K) | Wilderness | 122, 130, 266, 227, 171, 311, 279, 57 s | 0 | proven (black knights' camp moved to 3030,3845: the old one had no path; chaos druids new, past the Edgeville Dungeon's gate) |
+| Turael's 15: bats, bears, birds, cows, dogs, dwarves, ghosts, goblins, monkeys, rats, scorpions, skeletons, spiders, wolves, zombies | see `slayer.rs` (Karamja by boat for monkeys, East Ardougne for dogs) | 97, 203, 304, 179, 480, 198, 178, 79, 210, 76, 285, 54, 159, 352, 114 s | 0 | proven (cows: a zone inside the fence, fixed) |
+| trolls (V) | Death Plateau | - | 3 (unarmoured), 2 (adamant) | **cut**: a Steel dies before 3 kills |
+| ice warriors, lesser demons (V); lesser demons, moss giants (K) | frozen waste / Wilderness | see the report | | not yet proven: a bot hands them to Turael |
+
+**Tasks no pen serves** (each goes to Turael, none is on his list, so `tests::every_task_has_a_way_out` holds): fire
+giants (Krystilia's only spawn is the deep-Wilderness dungeon, route risk over the cap; Vannaka's Waterfall dungeon has
+no route), earth warriors, magic axes, pirates, black dragons (no route: locked doors, the pirates' and axe huts, the
+deep dungeon), black demons (level 172 in the Edgeville Dungeon: route risk 210), greater demons (no reachable
+Wilderness spawn), green dragons (no anti-dragon shield), trolls (deadly, above).
+
+**The bots' way out** (`slayer.rs`): a task with no proven pen, two deaths on it, or no route ("no safe path" / "no
+path") goes to Turael for a swap, unless it is on his list; then the bot keeps it (deaths are fine) and the invariant
+test guarantees it has a proven pen. Master choice: Turael under combat 40, Krystilia at Slayer 2+, combat 60+ and 50
+hitpoints, else Vannaka (ours). Triage: `slayer-stuck` (4) and `slayer-unsafe` (2) in `bots/tools/triage.py`.
 
 **Tiers (section 4) still stand**, with Krystilia and Turael added to Season 1 and the Slayer Tower and Mazchna as tier
 2. Rev 377 has every master and Slayer monster (`docs/factions/CACHE-IMPORT.md`), so the tiers need no stand-ins.

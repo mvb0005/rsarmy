@@ -28,6 +28,10 @@ pub const VANNAKA: u16 = 1361; // npc377_1597, imported
 pub const KRYSTILIA: u16 = 1360;
 pub const GEM: u16 = 3894; // obj377_4155, imported
 pub const TURAEL: u16 = 1362; // npc377_70, imported
+pub const LARRANS_KEY: u16 = 3900; // ours (OSRS-only): Krystilia's Wilderness task drop; picked up and banked (farm.rs)
+pub const BROAD_ARROWS: u16 = 3895; // obj377_4160, imported: the reward shop's (bots don't buy yet)
+/// the reward shop's Cancel price [SR]
+pub const SKIP_POINTS: u32 = 30;
 /// where a bot stands to talk: Vannaka at 3146,9913 (Edgeville Dungeon), Krystilia at 3110,3512 (Edgeville guardhouse)
 pub const VANNAKA_AT: (i32, i32) = (3146, 9912);
 pub const KRYSTILIA_AT: (i32, i32) = (3110, 3513);
@@ -182,7 +186,10 @@ struct St { task: Option<Task>, asked: u16, check_due: bool, seq: u64, chat_seen
     /// on the current task: when it was read, deaths, a "no safe path" to its pen, and whether the keep-it note was logged
     since: Option<Instant>, deaths: u32, unsafe_route: bool, kept_noted: bool,
     /// Turael visits that swapped a task, and his refusals (none by construction; STUCK if one happens)
-    swaps: u32, refused: Option<Instant>, probe_at: usize }
+    swaps: u32, refused: Option<Instant>, probe_at: usize,
+    /// Slayer points as the game last said ("giving you a total of T", the rewards menu's "You have N Slayer points"),
+    /// and 30-point skips spent
+    points: Option<u32>, skips: u32 }
 
 static ST: LazyLock<Mutex<HashMap<String, St>>> = LazyLock::new(Default::default);
 static NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
@@ -294,6 +301,8 @@ pub fn observe(name: &str, w: &World) {
     for (seq, m) in w.recent.iter() {
         if *seq <= st.seq { continue; }
         st.seq = *seq;
+        // the points total, from a completion's "giving you a total of T;" (the bot's own count for the 30-point skip)
+        if let Some(p) = m.split("giving you a total of ").nth(1).and_then(|r| r.split(';').next()).and_then(|n| n.trim().parse().ok()) { st.points = Some(p); }
         if let Some(t) = parse_check(m) {
             if st.task.as_ref() != Some(&t) {
                 say(name, format!("gem says {} {}{} left", t.left, t.name, if t.wild { " (Wilderness)" } else { "" }), false);
@@ -328,6 +337,14 @@ pub fn observe(name: &str, w: &World) {
             st.task = Some(Task { name: t, left: n, wild });
             st.check_due = true; st.shrunk = false;
             st.since = Some(Instant::now()); st.deaths = 0; st.unsafe_route = false; st.kept_noted = false;
+        } else if txt.contains("Your task has been cancelled.") {
+            st.chat_seen = w.chat_seq;
+            st.points = txt.split("You have ").nth(1).and_then(|r| r.split_whitespace().next()).and_then(|n| n.parse().ok()).or(st.points);
+            st.skips += 1;
+            say(name, format!("SKIPPED {:?} for {SKIP_POINTS} points (skip {}, {:?} points left; streak kept)", st.task.as_ref().map(|t| &t.name), st.skips, st.points), true);
+            st.task = None; st.probed = true;
+        } else if let Some(p) = txt.split("You have ").nth(1).filter(|r| r.contains(" Slayer points")).and_then(|r| r.split_whitespace().next()).and_then(|n| n.parse().ok()) {
+            st.chat_seen = w.chat_seq; st.points = Some(p);
         } else if txt.contains("That's a task I'd give out myself") {
             st.chat_seen = w.chat_seq;
             st.refused = Some(Instant::now());
@@ -375,6 +392,13 @@ fn talk_to(m: u16) -> Vec<Action> {
         Action::OpNpc { op: 1, ntype: m, until: Cond::ChatOpen, timeout: 20 },
         Action::Dialog { choices: vec!["another assignment", "I understand I must kill it", "Yes, please", "okay, great"], until: Cond::All(vec![]), timeout: 60 }]
 }
+/// the master's Rewards (Turael's transcript option, "Rewards.") and Cancel
+fn skip_at(m: u16) -> Vec<Action> {
+    let at = match m { KRYSTILIA => KRYSTILIA_AT, TURAEL => TURAEL_AT, _ => VANNAKA_AT };
+    vec![Action::Travel(Goal::near(0, at.0, at.1, if m == TURAEL { 1 } else { 2 })),
+        Action::OpNpc { op: 1, ntype: m, until: Cond::ChatOpen, timeout: 20 },
+        Action::Dialog { choices: vec!["rewards for me", "Rewards.", "Cancel my task"], until: Cond::All(vec![]), timeout: 60 }]
+}
 fn gem_check() -> Vec<Action> { vec![Action::Wield { obj: GEM, until: Cond::Any(vec![Cond::Msg("more to go"), Cond::Msg("something new to hunt")]), timeout: 10 }] }
 
 /// The Slayer part of the fighter plan (farm::fighter_plan asks first): buy a gem, get a task, check it with the gem,
@@ -414,6 +438,15 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
     let why = if !served(&t) && !probing(name) { Some("no proven pen") } else if st.deaths >= SWAP_DEATHS { Some("died twice on it") }
         else if st.unsafe_route { Some("no safe route") } else { None };
     if let Some(why) = why {
+        // the 30-point skip at the task's own master keeps the streak [SR]: taken when that master is no farther than
+        // Turael (tiles, Chebyshev: ours, standing in for ticks) or Turael won't take the task
+        let own = if t.wild { KRYSTILIA } else if turael_keeps(&t) { TURAEL } else { VANNAKA };
+        let at = |m: u16| match m { KRYSTILIA => KRYSTILIA_AT, TURAEL => TURAEL_AT, _ => VANNAKA_AT };
+        if st.points.is_some_and(|p| p >= SKIP_POINTS) && (turael_keeps(&t) || w.dist(at(own).0, at(own).1) <= w.dist(TURAEL_AT.0, TURAEL_AT.1)) {
+            say(name, format!("to {} to SKIP {} {} for {SKIP_POINTS} points ({why})", master_name(own), t.left, t.name), true);
+            st.asked = own;
+            return Some(skip_at(own));
+        }
         if !turael_keeps(&t) && st.refused.is_none_or(|r| r.elapsed() > Duration::from_secs(1800)) {
             say(name, format!("to TURAEL to swap {} {} ({why})", t.left, t.name), true);
             st.asked = TURAEL;
@@ -439,6 +472,8 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
     None
 }
 
+/// 30-point skips so far
+pub fn skips(name: &str) -> u32 { ST.lock().unwrap().get(name).map(|s| s.skips).unwrap_or(0) }
 /// Turael swaps so far
 pub fn swaps(name: &str) -> u32 { ST.lock().unwrap().get(name).map(|s| s.swaps).unwrap_or(0) }
 /// completed tasks so far: (task, Krystilia's?)

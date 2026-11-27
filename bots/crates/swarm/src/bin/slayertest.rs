@@ -14,6 +14,8 @@ use tokio::io::AsyncReadExt;
 const VANNAKA: u16 = 1361; // npc377_1597 (imported)
 const KRYSTILIA: u16 = 1360;
 const TURAEL: u16 = 1362; // npc377_70 (imported)
+const KEY: u16 = 3900; // larrans_key (ours)
+const BROAD: u16 = 3895; // obj377_4160 (imported)
 const GEM: u16 = 3894; // obj377_4155 (imported)
 const GIANT: u16 = 117;
 const AT_VANNAKA: &str = "tele 0,49,154,10,55";
@@ -69,6 +71,13 @@ impl Bot {
             } else { idle += 1; if idle >= 3 { break; } }
         }
         Ok(self.seen.join(" | "))
+    }
+    /// a Larran's key on the ground near the bot: take it (true if one was there)
+    async fn take_key(&mut self) -> Result<bool> {
+        let at = self.w.objs.iter().find(|(_, v)| v.iter().any(|(o, _)| *o == KEY)).map(|(k, _)| *k);
+        let Some((x, z)) = at else { return Ok(false) };
+        self.ss.out.take_obj_walk(x, z, KEY, true); self.ss.flush().await?; self.pump(3000).await?;
+        Ok(true)
     }
     fn slot(&self, obj: u16) -> Option<usize> { self.w.inv.slots.iter().position(|s| matches!(s, Some((o, _)) if *o == obj)) }
     async fn gem_check(&mut self) -> Result<String> {
@@ -264,6 +273,64 @@ async fn main() -> Result<()> {
     if let Some(s) = skel { b.kill(s).await?; }
     let m = b.w.messages[n0..].join(" / ");
     check!(m.contains("You've completed 5 tasks; return to a Slayer master."), "Turael's 5th task, 0 points (skeleton {skel:?}): {m}");
+
+    // 10. Larran's key [LK]: only a Krystilia task's kill inside the Wilderness rolls (rate forced to 1 in 1 by the
+    // test-only %slayer_key_test); it drops to the killer and stacks
+    b.cheat("setvar slayer_key_test 1").await?;
+    for (pins, at, what) in [(["setvar slayer_task 101", "setvar slayer_count 5"], AT_WILD_GIANTS, "Vannaka's hill giants in the Wilderness"),
+                             (["setvar slayer_task 222", "setvar slayer_count 5"], AT_WILD_GIANTS, "a hill giant on Krystilia's spiders (off-task)"),
+                             (["setvar slayer_task 212", "setvar slayer_count 5"], AT_PEN, "Krystilia's hill giants outside the Wilderness")] {
+        for c in pins.iter().copied().chain([at]) { b.cheat(c).await?; }
+        b.pump(1500).await?;
+        b.kill(GIANT).await?;
+        let got = b.take_key().await?;
+        check!(!got, "no key: {what}");
+    }
+    for c in ["setvar slayer_task 312", "setvar slayer_count 5", "tele 0,47,56,8,9"] { b.cheat(c).await?; }
+    b.pump(2000).await?;
+    let (x, z, _) = b.w.pos().unwrap_or((0, 0, 0));
+    let skel = b.w.npcs.list.iter().filter(|n| [90u16, 91, 92].contains(&n.ntype)).min_by_key(|n| (n.x - x).abs() + (n.z - z).abs()).map(|n| n.ntype);
+    if let Some(s) = skel { b.kill(s).await?; }
+    let got = b.take_key().await?;
+    check!(!got, "no key: Turael's skeletons in the Wilderness");
+    for c in ["setvar slayer_task 212", "setvar slayer_count 5", AT_WILD_GIANTS] { b.cheat(c).await?; }
+    b.pump(1500).await?;
+    b.kill(GIANT).await?;
+    let k1 = b.take_key().await?;
+    b.kill(GIANT).await?;
+    let k2 = b.take_key().await?;
+    let slots = b.w.inv.slots.iter().filter(|s| matches!(s, Some((o, _)) if *o == KEY)).count();
+    check!(k1 && k2 && b.w.inv.count(KEY) == 2 && slots == 1, "Krystilia's hill giants in the Wilderness drop a key each, stacked: {} keys in {slots} slot(s)", b.w.inv.count(KEY));
+    b.cheat("setvar slayer_key_test 0").await?;
+
+    // 11. the masters' rewards [SR]: the 30-point skip and the reward shop
+    b.cheat(AT_VANNAKA).await?; b.pump(1500).await?;
+    for c in ["setvar slayer_points 29", "setvar slayer_task 101", "setvar slayer_count 5"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Cancel my task"]).await?;
+    check!(t.contains("You need 30 Slayer points to cancel a task; you have 29."), "skip refused at 29 points: {t}");
+    for c in ["setvar slayer_points 40", "setvar slayer_task 0", "setvar slayer_count 0"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Cancel my task"]).await?;
+    check!(t.contains("You don't have a task to cancel."), "skip refused with no task: {t}");
+    for c in ["setvar slayer_points 30", "setvar slayer_task 101", "setvar slayer_count 5", "setvar slayer_streak 7"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Cancel my task"]).await?;
+    let g = b.gem_check().await?;
+    check!(t.contains("Your task has been cancelled. You have 0 Slayer points left") && g.contains("You need something new to hunt."), "skip at 30 points: {t} / gem: {g}");
+    b.cheat(AT_TURAEL).await?; b.pump(1500).await?;
+    for c in ["setvar slayer_task 101", "setvar slayer_count 5"] { b.cheat(c).await?; }
+    let t = b.talk(TURAEL, &["another assignment", "No, thanks"]).await?;
+    check!(t.contains("standard task streak of 7"), "the skip kept the streak (7): {t}");
+    b.cheat(AT_VANNAKA).await?; b.pump(1500).await?;
+    b.cheat("setvar slayer_points 34").await?;
+    let t = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Buy broad arrows"]).await?;
+    check!(t.contains("You need 35 Slayer points for those; you have 34.") && b.w.inv.count(BROAD) == 0, "broad arrows refused at 34 points: {t}");
+    b.cheat("setvar slayer_points 40").await?;
+    let t = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Buy broad arrows"]).await?;
+    b.pump(900).await?;
+    check!(t.contains("You have 5 Slayer points left.") && b.w.inv.count(BROAD) == 250, "broad arrows x250 for 35 points: {} held ({t})", b.w.inv.count(BROAD));
+    b.cheat("setvar slayer_points 100").await?;
+    let t = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Extend a task", "It's Dark in Here"]).await?;
+    let t2 = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Extend a task", "It's Dark in Here"]).await?;
+    check!(t.contains("You have 0 Slayer points left.") && t2.contains("You've already got that one."), "It's Dark in Here for 100 points, once: {t} / {t2}");
 
     b.ss.out.logout(); b.ss.flush().await?;
     if fails.is_empty() { println!("PASS slayertest (content)"); Ok(()) } else { anyhow::bail!("FAIL slayertest: {} check(s): {fails:?}", fails.len()) }

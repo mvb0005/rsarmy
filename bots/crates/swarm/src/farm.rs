@@ -848,7 +848,7 @@ fn high_gear(o: u16) -> bool { crate::gear::get(o).is_some_and(|g| g.key.starts_
 /// (iron and steel weapons and armour, beer, goblin mail) stays there. Bones: always (buried, or loot at PROTECT_PRAYER).
 pub fn is_loot(o: u16, pen: &Pen) -> bool {
     (pen.loot != 0 && o == pen.loot) || talisman(o).is_some() || is_bones(o) || o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN
-        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o)
+        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o) || o == crate::slayer::LARRANS_KEY
 }
 /// What a Steel hands its pen's loot runner (courier.rs loot): every kind in the pack it doesn't keep (keeps_loot; a quest's
 /// own items stay). Coins stay with the Steel: one slot, and they fund its own rune gear (supply.rs guild_plan: Ada Steel
@@ -961,7 +961,8 @@ fn bankable_loot(name: &str, w: &World, pen: &Pen) -> Vec<u16> {
     let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.name);
     let mut junk: Vec<u16> = if w.free_slots() > 2 || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
         else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
-    junk.extend([LAW_TALISMAN, NATURE_TALISMAN].into_iter().filter(|t| w.has(*t)));
+    // (and Larran's keys: always lost on death [LK], so banked at once like the rare talismans; slayer.rs)
+    junk.extend([LAW_TALISMAN, NATURE_TALISMAN, crate::slayer::LARRANS_KEY].into_iter().filter(|t| w.has(*t)));
     junk.sort(); junk.dedup();
     junk
 }
