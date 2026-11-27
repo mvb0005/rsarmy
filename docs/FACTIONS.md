@@ -13,8 +13,9 @@ and the parts that are being built.
   measured headroom under a 300 ms mean tick.
 - **Many more bots, earned.** Factions are rewarded with recruits, treasury grants, petitions and site claims for
   accomplishments that can be verified from game state. Bot count is not raised by hand.
-- **The Unbanked** are a real faction. Its members never bank or note, and drop everything when they die. Its one
-  representative, **Oathbreaker**, may bank, note and trade with the other factions.
+- **The Unbanked** are a real faction. Its members never bank or note, and drop whatever they carry when they die.
+  Its one representative, **Oathbreaker**, may bank and note. His clanmates trade him their loot and he banks it for
+  them, so he is the clan's bank. He is also the only Unbanked who trades with the other factions.
 - **Houses are in the Wilderness.** Each leader controls their faction's house. The Wilderness gets a set of
   improvements to make that worth it (below).
 
@@ -59,7 +60,9 @@ Faction membership becomes a game fact, not only a kube label, so it works for h
   chest takes, raise a banner, and name a champion.
 - **House chest.** A members-only deposit chest. The Unbanked's chest answers only to Oathbreaker.
 - **The Unbanked rule in game.** Banks and note-exchange NPCs refuse `%faction=unbanked` unless the player holds the
-  banker rank. Oathbreaker is the only one who does.
+  banker rank, and Oathbreaker is the only one who does. Unbanked members may trade Oathbreaker, and no one outside the
+  clan. He banks what they hand him and gives it back on request. The bots follow the bank-to-bank pattern, with
+  Oathbreaker standing in for the bank.
 
 ## Wilderness improvements (planned)
 Each one is content only, within the frozen client, and has to follow the performance contract: personal state,

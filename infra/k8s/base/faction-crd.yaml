@@ -54,7 +54,7 @@ spec:
                 bankers:
                   type: array
                   items: {type: string}
-                  description: "accounts allowed to bank, note and trade across factions; empty = every member (the Unbanked: Oathbreaker only)"
+                  description: "accounts allowed to bank, note and trade across factions; empty = every member. The Unbanked: Oathbreaker only, and members trade him their items to bank"
             status:
               type: object
               properties:
