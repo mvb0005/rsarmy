@@ -288,6 +288,8 @@ impl Brain {
     pub fn tick(&mut self, w: &World, out: &mut Out, slot: u32) -> Option<String> {
         let (x, z, level) = w.pos()?;
         let v = View::read(w);
+        // a level-up box (kills give xp) or a message box: click through it; a choice box is the role's business
+        if w.chat.is_some() && w.choice_options().is_none() { if self.click(w, "continue") { out.resume(); } return Some("continue".into()); }
         if v.team == 0 {
             if self.in_game_before { self.in_game_before = false; self.games += 1; }
             if in_waiting(x, z) != 0 { return None; } // waiting costs nothing: no clicks
@@ -493,7 +495,7 @@ impl Brain {
         let team = self.team;
         if w.inv.count(OBJ_ROCK) == 0 {
             if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
-            if level == 1 && self.on_battlements(x, z) {
+            if level == 0 && self.on_battlements(x, z) {
                 // no way down from the battlements but a death or the game's end (content: ours): fight from here
                 if self.fight(w, out) { return "fighting from the battlements".into(); }
                 return "on the battlements, out of rocks".into();
@@ -503,15 +505,14 @@ impl Brain {
             if self.click(w, "rocks") { out.op_loc(1, LOC_TABLE_ROCKS, t.0, t.1, true); }
             return "rocks from the table".into();
         }
-        if level == 0 {
+        // the battlements are bridged tiles: server level 0, reached by the linked stair inside the castle
+        if !self.on_battlements(x, z) {
             if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
-            let linked = tc(team, (2417, 3074));
-            let loc = if team == SARA { 4419 } else { 4420 };
-            let at = if team == SARA { linked } else { (2382, 3131) };
+            if level > 0 { return self.descend(w, out, team, level); }
+            let (loc, at) = if team == SARA { (4419, (2417, 3074)) } else { (4420, (2382, 3131)) };
             if self.click(w, "to battlements") { out.op_loc(1, loc, at.0, at.1, true); }
             return "up to the battlements".into();
         }
-        if !self.on_battlements(x, z) { return self.descend(w, out, team, level); }
         if w.count_dialog_seq > self.dialog_seq && self.last_what.starts_with("aim") {
             // the two prompts: X then Y (the field's middle, 13 by 15 from our catapult)
             let n = if self.last_what == "aim" { 13 } else { 15 };
@@ -528,7 +529,7 @@ impl Brain {
         if self.click(w, "catapult") { out.op_loc_from(1, loc, c.0, c.1, from, true); self.last_what = "aim".into(); self.dialog_seq = w.count_dialog_seq; }
         "firing the catapult".into()
     }
-    fn on_battlements(&self, x: i32, z: i32) -> bool { let (x, z) = tc(self.team, (x, z)); (2411..=2420).contains(&x) && (3072..=3091).contains(&z) }
+    fn on_battlements(&self, x: i32, z: i32) -> bool { let (x, z) = tc(self.team, (x, z)); ((2411..=2416).contains(&x) && (3072..=3091).contains(&z)) || ((2411..=2425).contains(&x) && (3087..=3091).contains(&z)) }
 }
 
 // ---------------------------------------------------------------- the rcarmy job (Job::CastleWars)

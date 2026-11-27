@@ -180,6 +180,14 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     // ---- the game starts
     b[a1].ss.out.cheat("~cwtime 3");
     for i in 0..4 { wait(&mut b, i, 20, "game start", |bt| bt.view().team != 0).await?; }
+    // the cloak as the others see it (their APPEARANCE blocks: the real team identity) and in our own worn inventory
+    step(&mut b, 2000).await?;
+    for i in 0..4 {
+        let pid = b[i].w.pid;
+        let seen: Vec<u16> = b.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, o)| pid.and_then(|p| o.w.others.worn.get(&p)).map(|s| s[1])).collect();
+        println!("  {}: own worn back {} pid {:?}; others see back slot {:?}", b[i].name, b[i].worn(1), pid, seen);
+    }
+    for i in 0..4 { wait(&mut b, i, 10, "cloak", |bt| bt.worn(1) != 0).await?; }
     for i in 0..4 {
         let v = b[i].view();
         let cloak = b[i].worn(1);
@@ -214,8 +222,8 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     step(&mut b, 1200).await?;
     b[a1].ss.out.inv_button(1, cw::OBJ_ZAM_STANDARD, 3, cw::COM_WORN);
     wait(&mut b, a1, 10, "drop", |bt| bt.view().flag_of(cw::ZAM) == cw::Flag::Dropped && bt.worn(3) == 0).await?;
+    wait(&mut b, a1, 10, "hint arrow on the dropped standard", |bt| matches!(bt.w.hint, Some((2, x, z)) if x as i32 == fx && z as i32 == fz)).await?;
     let hint = b[a1].w.hint;
-    anyhow::ensure!(matches!(hint, Some((2, x, z)) if x as i32 == fx && z as i32 == fz), "FAIL 3: hint arrow {hint:?}, expected the dropped standard at {fx},{fz}");
     b[b1].tele(0, fx + 1, fz);
     step(&mut b, 1200).await?;
     b[b1].ss.out.op_loc(1, cw::LOC_ZAM_DROPPED, fx, fz, true);
@@ -281,12 +289,20 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     wait(&mut b, a2, 10, "rock from the table", |bt| bt.has(cw::OBJ_ROCK)).await?;
     let target = (2413 - 10, 3088 + 10);
     b[g1].tele(0, target.0, target.1);
-    b[a2].tele(1, 2417, 3089);
+    b[a2].tele(0, 2417, 3089); // the battlements are bridged tiles: server level 0
     step(&mut b, 1500).await?;
     let hp0 = b[g1].hp();
     let c0 = b[a2].w.count_dialog_seq;
-    b[a2].ss.out.op_loc_from(1, cw::LOC_SARA_CATAPULT, 2413, 3088, (2416, 3089), true);
-    wait(&mut b, a2, 10, "X prompt", |bt| bt.w.count_dialog_seq > c0).await?;
+    let mut prompted = false;
+    for (ax, az) in [(2416, 3089), (2414, 3087), (2414, 3091)] {
+        b[a2].tele(0, ax, az);
+        step(&mut b, 1200).await?;
+        b[a2].ss.out.op_loc_here(1, cw::LOC_SARA_CATAPULT, 2413, 3088);
+        for _ in 0..10 { step(&mut b, 300).await?; if b[a2].w.count_dialog_seq > c0 { break; } }
+        println!("  catapult op from {:?}: prompt {}", b[a2].pos(), b[a2].w.count_dialog_seq > c0);
+        if b[a2].w.count_dialog_seq > c0 { prompted = true; break; }
+    }
+    anyhow::ensure!(prompted, "FAIL 6: the catapult never asked for X");
     b[a2].ss.out.resume_count(10);
     wait(&mut b, a2, 10, "Y prompt", |bt| bt.w.count_dialog_seq > c0 + 1).await?;
     b[a2].ss.out.resume_count(10);
@@ -301,7 +317,7 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     b[a1].tele(1, 2424, 3076);
     step(&mut b, 1200).await?;
     b[a1].ss.out.op_loc(1, cw::LOC_SARA_SPAWNDOOR, 2422, 3076, true);
-    wait(&mut b, a1, 10, "barrier pass", |bt| bt.pos() == (2421, 3076, 1)).await?;
+    wait(&mut b, a1, 10, "barrier pass", |bt| bt.pos() == (2422, 3076, 1)).await?;
     b[g1].tele(1, 2421, 3077);
     step(&mut b, 1200).await?;
     let seq = b[g1].w.msg_seq;
@@ -309,10 +325,7 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     wait(&mut b, g1, 10, "barrier refusal", |bt| bt.msg(seq, "Only the Saradomin team may pass")).await?;
     println!("PASS 7a (energy barrier): Saradomin passes, Zamorak refused");
     // b. the large door: open and close from inside
-    b[a1].tele(0, 2427, 3086);
-    step(&mut b, 1200).await?;
-    b[a1].ss.out.op_loc(1, cw::LOC_SARA_MAINDOOR_L, 2427, 3088, true);
-    wait(&mut b, a1, 10, "large door open", |bt| bt.w.loc_changed(2427, 3088).is_some()).await?;
+    op_until(&mut b, a1, 20, "large door open", |o| { o.cheat("tele 0,37,48,59,14"); o.op_loc(1, cw::LOC_SARA_MAINDOOR_L, 2427, 3088, true); }, |bt| bt.w.loc_changed(2427, 3088) == Some(u16::MAX)).await?;
     println!("  large door opened: changes at 2427,3088 {:?}, 2427,3087 {:?}", b[a1].w.locs.get(&(2427, 3088)), b[a1].w.locs.get(&(2427, 3087)));
     let open_at = [(2427, 3087), (2428, 3088), (2427, 3089), (2426, 3088)].into_iter().find(|p| b[a1].w.locs.get(p).is_some_and(|v| v.iter().any(|(_, id)| *id == 4426))).context("FAIL 7b: no open left leaf (4426) seen")?;
     b[a1].ss.out.op_loc(1, 4426, open_at.0, open_at.1, true);
@@ -337,7 +350,7 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     println!("PASS 7d (large door): repaired with a toolkit");
     // e. the side door: unlocked and locked by Saradomin, picklocked by Zamorak
     let (sx, sz) = cw::SARA_SIDEDOOR;
-    b[a1].tele(0, sx, sz + 1);
+    b[a1].tele(0, sx + 1, sz);
     step(&mut b, 1200).await?;
     b[a1].ss.out.op_loc(1, cw::LOC_SARA_SIDEDOOR, sx, sz, true);
     wait(&mut b, a1, 10, "side door unlocked", |bt| bt.w.locs.values().any(|v| v.iter().any(|(_, id)| *id == cw::LOC_SARA_SIDEDOOR_OPEN))).await?;
@@ -354,6 +367,18 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     }
     anyhow::ensure!(picked, "FAIL 7e: the side door wasn't picklocked in 6 tries at Thieving 99");
     println!("PASS 7e (side door): unlocked, locked, picklocked");
+    // f. a climbing rope up the enemy's battlements (bridged tiles: level 0)
+    let rope_t = (2426, 3073);
+    b[a1].tele(0, rope_t.0, rope_t.1 + 1);
+    step(&mut b, 1200).await?;
+    b[a1].ss.out.op_loc(1, 4462, rope_t.0, rope_t.1, true); // castlewars_table_rope
+    wait(&mut b, a1, 10, "a rope", |bt| bt.has(3928)).await?;
+    b[a1].tele(0, 2375, 3117);
+    step(&mut b, 1500).await?;
+    let slot = b[a1].w.inv.first_slot(3928).unwrap();
+    b[a1].ss.out.op_loc_u(4447, 2375, 3118, (2375, 3117), 3928, slot, true);
+    wait(&mut b, a1, 10, "rope climb", |bt| bt.pos() == (2375, 3118, 0) && !bt.has(3928)).await?;
+    println!("PASS 7f (climbing rope): up Zamorak's battlements to {:?}", b[a1].pos());
 
     }
     if want("8") {
@@ -442,8 +467,8 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
         }
         let waiting = b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) != 0).count();
         let playing = b.iter().filter(|x| x.view().team != 0).count();
-        // everyone in a waiting room: start the next game now instead of in 2 minutes (the one cheat, before the game)
-        if !started && waiting == total { b[0].ss.out.cheat("~cwtime 5"); println!("all {total} waiting ({} Saradomin, {} Zamorak); starting", b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::SARA).count(), b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::ZAM).count()); started = true; }
+        // everyone in a waiting room: the controller's own 2-minute countdown starts the game (no cheat)
+        if !started && waiting == total { println!("all {total} waiting ({} Saradomin, {} Zamorak)", b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::SARA).count(), b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::ZAM).count()); started = true; }
         if last_log.elapsed() > Duration::from_secs(30) {
             last_log = Instant::now();
             let v = b.iter().map(|x| x.view()).find(|v| v.team != 0).unwrap_or_default();

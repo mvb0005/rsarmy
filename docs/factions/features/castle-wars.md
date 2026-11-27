@@ -68,8 +68,8 @@ chosen and labelled **ours** in the scripts.
   (text), the scoreboard (a message box), the ticket exchange (Lanthus's dialogue).
 - **The team cloak:** 377's *hooded* cloak (one item, cape slot), not today's split hood and cloak (2 Apr 2025):
   the asset decides it; the split hood and cloak are sold by Lanthus.
-- **Climbing ropes:** the climbable battlements are on bridged level-1 tiles that a level-0 click can't reach in the
-  274 client's loc lookup; ropes are on the table but have no use yet.
+- **Climbing ropes:** built: the climbable battlements stand on bridged tiles (server level 0), so a rope used on them
+  from outside the wall climbs you up (one way); no rope loc is left behind (ours).
 - **Later-era extras left out:** plaudits and supply crates (dedicated worlds, 2025), the cloak's Surrender option
   (2025), the Castle Wars bracelet, the 500-total-skill barricade rule, dedicated-world barricade limits (10 + 7),
   halos, hybrid helms. The god-item transforms (sheep, imp, rabbit) are last in the order.
