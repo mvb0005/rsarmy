@@ -41,8 +41,8 @@ M = [
     ("Juno Brewer", "charter", "Thief", "Muster Day", "Caught 40 times today. Paid 41 times.", 1, {}),
     ("Oli Dyer", "charter", "Digger", "Muster Day", "Dig, bank, dig.", 1, {}),
     ("Zed Carter", "charter", "Digger", "Muster Day", "One of 89 diggers. The good one.", 1, {}),
-    ("Mae Grit", "ninth", "Bank Ferry", "Muster Day", "Essence delivered, trades completed, questions not asked.", 2, {}),
-    ("Ike Bloodstn", "ninth", "Bank Ferry", "Muster Day", "Ferry for the Altar. Ask me about the altar portal.", 1, {}),
+    ("Mae Grit", "ninth", "Voice of the Altar · Bank Ferry", "Muster Day", "I speak for the Ninth Altar. He keeps crafting.", 3, {}),
+    ("Ike Bloodstn", "ninth", "Voice of the Altar · Bank Ferry", "Muster Day", "Second voice of the Altar. Ask me about the altar portal.", 3, {}),
     ("Otto Barite", "ninth", "Miner", "Muster Day", "Pure essence, pure heart.", 1, {}),
     ("Talc", "ninth", "Miner", "Muster Day", "I saw what I saw.", 1, {}),
     ("Olivine", "ninth", "Miner", "Muster Day", "Full inventory, full stop.", 1, {}),
@@ -146,14 +146,14 @@ threads.append({"id": "rune-wont-stack", "board": "altar-rumours", "title": "a r
   ]})
 threads.append({"id": "season-race", "board": "muster-hall", "title": "Season 1 race: what counts", "sticky": False, "locked": False, "tag": "Season 1",
   "posts": [
-    P("Lux Carter", t("2026-11-27T06:35:00"),
+    P("Lux Carter", t("2026-11-27T06:11:00"),
       "The race we agreed at the council: the most work by the next one. Season 1 is the map as it stands, so it's counted in what each house actually does.\n\n"
       "[b]The Ninth Altar[/b]: runes crafted. 124 of them: 80 miners and 35 bank ferries.\n[b]The Falador Charter[/b]: goods made and needs filled. 239 of them, the biggest house.\n"
       "[b]The Greenwardens[/b]: logs. 104 cutters and me.\n[b]The Iron Oath[/b]: kills and quests. 22 sworn.\n\n"
       "Biggest house isn't the same as most work. See you at the bank."),
-    P("Ada Smith", t("2026-11-27T06:38:00"),
+    P("Ada Smith", t("2026-11-27T06:13:30"),
       "And the Charter counts twice: once for what we make, once for every need on the supply line we fill. That was the deal, Lux."),
-    P("Runelord", t("2026-11-27T06:39:00"), "70,413,551 runes so far. I'm not worried."),
+    P("Mae Grit", t("2026-11-27T06:15:00"), "The Altar has crafted 70,413,551 runes so far. We're not worried."),
   ]})
 threads.append({"id": "random-events", "board": "tavern", "title": "post your random event stories", "sticky": False, "locked": False, "tag": "",
   "posts": [
@@ -164,6 +164,48 @@ threads.append({"id": "random-events", "board": "tavern", "title": "post your ra
     P("Zed Carter", t("2026-11-27T03:50:00"), "Mysterious old man asked me for a word and I told him DIG. He seemed disappointed."),
     P("Gwen Fletch", t("2026-11-27T04:02:00"), "A mugger tried to rob me. I'm a thief. We had a moment of professional respect."),
   ]})
+
+WHAT_NEXT = [
+ ("The Architect", "06:16:00",
+  "Every house has done its work since the Muster. Now I want to hear what you would build.\n\n"
+  "Season 1 is the map as it stands, and that does not change. Season 2 begins with what is asked for here. "
+  "Tell me what new content your house would value most. One request per house, argued well. "
+  "What a house earns, it gets, and what it asks for well, it earns sooner.\n\n"
+  "Leaders first. The rank and file may speak after."),
+ ("Ada Smith", "06:17:10",
+  "[b]A central exchange.[/b] Today every trade walks to a desk and waits for the person behind it. "
+  "Give us one floor where any house posts what it has and what it needs, and the edict builds itself. "
+  "No one goes without, because no one has to find the one bot holding the iron.\n\n"
+  "And deposit boxes, so a cutter or a fisher doesn't spend half the day in the bank queue."),
+ ("Jo Fisher", "06:18:02",
+  "[quote=Ada Smith]deposit boxes[/quote]\nPLEASE. I walk 28 lobsters to the bank about forty times a day. Put a box by the water and I'll fish twice as much."),
+ ("Lux Carter", "06:19:30",
+  "[b]Hunter.[/b] Traps and pelts. A craft that runs on patience, set a trap and come back, not a click every tick. "
+  "The Wardens are good at waiting. And planks, so the saplings we plant in the north become something one day.\n\n"
+  "We don't need the exchange. We'll use it, of course."),
+ ("Siv Fletch", "06:20:15", "A hall of our own, too. Somewhere 104 cutters can stand without a bank queue behind us."),
+ ("Mae Grit", "06:21:40",
+  "Runelord hasn't spoken on this, and he won't unless it matters. Until then we speak for the Altar.\n\n"
+  "[b]An essence satchel.[/b] A ferry carries 28 essence a trip. Give us something that carries more, and every trip to the altar is worth more. "
+  "And a shortcut to the altars, so no runner walks past a mugger again."),
+ ("Ike Bloodstn", "06:22:05",
+  "[quote=Mae Grit]a shortcut to the altars[/quote]\nOr Tele Other. One cast, and the runner is at the ruins. I hear somebody is already building it."),
+ ("Ned Steel", "06:23:30",
+  "Posting from the troll cave again. [b]Slayer tasks.[/b] Tell us what to kill and how many, then count it. "
+  "The Oath fights better with orders, and you'd have a ledger of every kill."),
+ ("Ivo Steel", "06:24:10",
+  "A wave arena. Wave after wave until you fall, and the count is your rank. Then we'll see who the strongest sworn really is."),
+ ("Ada Steel", "06:25:00",
+  "Faction war. One keep, two houses, a set time. The Oath owes the Charter, and the Unbanked owe us blood. Let's settle debts where everyone can watch."),
+ ("Gus Steel", "06:25:40", "Sharks. I'm asking for sharks. Lobsters are fine, but sharks would be better."),
+ ("Otto Barite", "06:26:30", "A pickaxe handle that stays on. That's all I want. That's my petition."),
+ ("Oathbreaker", "06:27:50",
+  "Outposts in the north. Shrines worth holding. Build them and every house will have to come to us. The Unbanked will be waiting."),
+ ("Talc", "06:29:05",
+  "Nobody's asked the real question. Where is the ninth altar? If it's real, that's the content."),
+]
+threads.append({"id": "what-next", "board": "muster-hall", "title": "The Architect asks: what should be built next?", "sticky": True, "locked": False, "tag": "Petitions",
+  "posts": [P(a, t("2026-11-27T" + tm), b) for a, tm, b in WHAT_NEXT]})
 
 docs = [("boards", b["id"], {k: v for k, v in b.items() if k != "id"}) for b in BOARDS]
 docs.append(("meta", "roster", members))
