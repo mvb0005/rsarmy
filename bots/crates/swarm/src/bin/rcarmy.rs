@@ -369,6 +369,15 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     let safe = !army::in_trade(&w) && (job != Job::Duelist || duel.g_target.is_none())
                         && !(job == Job::Crafter && sh.lock().unwrap().trade.current.is_some());
                     if swarm::scene::tick(name, &w, &mut ss.out, &mut exec, sh, safe) {
+                        // the live status is written at the end of a think, which this skips: keep it current here, or the
+                        // dashboard and Bot status freeze where the bot was called (council 1, 2026-11-26)
+                        {
+                            let mut s = sh.lock().unwrap();
+                            let l = s.live.entry(name.into()).or_default();
+                            let state = format!("scene: {}", if exec.busy() { exec.label() } else { "holding".to_string() });
+                            if state != l.state || l.since == 0 { l.since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0); }
+                            l.online = true; l.state = state; l.pos = w.pos(); l.region = format!("{:?}", w.region());
+                        }
                         if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                         continue;
                     }
