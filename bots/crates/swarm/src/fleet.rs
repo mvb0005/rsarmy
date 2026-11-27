@@ -1851,10 +1851,29 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     // no open order: the bars the stock wants (stock.rs; never iron for xp)
     if bars.is_empty() { bars = crate::stock::bars_wanted(lvl, &|o| crate::stock::have(s, o)); }
     // (the first bar of the book some anvil Smith is short of; what the keeper holds and banks pays the courier at the bar desk)
-    let short: Vec<(u16, u32)> = bars.into_iter().filter(|(bar, per)| anvils.iter().any(|m| smiths_bar(smith_level(s, &m.name), *bar) && bars_all_of(s, &m.name, *bar) < (*per).max(ANVIL_BUF)))
-        .map(|(bar, _)| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar)))).collect();
+    let short_of = |bars: Vec<(u16, u32)>, who: &[&Member]| -> Vec<(u16, u32)> {
+        bars.into_iter().filter(|(bar, per)| who.iter().any(|m| smiths_bar(smith_level(s, &m.name), *bar) && bars_all_of(s, &m.name, *bar) < (*per).max(ANVIL_BUF)))
+            .map(|(bar, _)| (bar, bar_keeper_for(s, Some(bar)).map_or(0, |k| bars_all_of(s, &k, bar)))).collect()
+    };
+    let mut short = short_of(bars, &anvils.iter().copied().collect::<Vec<_>>());
+    // nothing short for the book or the stock: the xp lead's bars (stock.rs xp mode), from what the Smiths hold over the reserve
+    if short.is_empty() {
+        if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
+            let made = bar_counts(s);
+            short = short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0)), &[lead]);
+        }
+    }
     // (one the furnace side can fill first: a bar it lacks must not hold up the next)
     short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
+}
+/// The xp lead (stock.rs xp mode): the online anvil Smith with the most Smithing xp that is still under the stock's top piece. Only the
+/// lead smiths for xp once every stock piece is at its raised target: the xp is bar-limited, so one Smith climbs to 77-88 instead of four
+/// sharing the bars. A level 88 Smith has nothing more to gain; the next one leads.
+pub fn xp_lead(s: &Shared) -> Option<String> {
+    let top = crate::stock::top_level();
+    s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online))
+        .filter_map(|m| s.fleet.stats.get(&m.name).filter(|x| x.0[5] < top).map(|x| (x.1[5], &m.name)))
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1))).map(|(_, n)| n.clone())
 }
 /// an anvil Smith wants the courier's `bar` now: fewer than ANVIL_BUF of that bar in the pack (unnoted or noted) and the bank
 /// (any type counted against a steel run kept the Smiths "full" of iron while the book waited for steel)
@@ -2330,7 +2349,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let make = book.as_ref().filter(|mk| mk.left > 0);
     // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Never iron for xp
     // (45,123 iron platebodies sat unused, 2026-11-25): with nothing under target the Smith waits for bars at the anvils
-    let stock = if anvil && make.is_none() { let s = sh.lock().unwrap(); crate::stock::pick(w.level(STAT_SMITHING), &bars_at, &|o| crate::stock::have(&s, o)) } else { None };
+    let stock = if anvil && make.is_none() { let s = sh.lock().unwrap(); crate::stock::pick(w.level(STAT_SMITHING), &bars_at, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str())) } else { None };
     if anvil { crate::stock::set_making(&m.name, stock.map(|g| g.obj)); }
     let target = make.map(|mk| mk.gear).or(stock);
     let (bar, per) = match target.and_then(|g| g.smith.as_ref()) {
@@ -2378,14 +2397,14 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops: vec![], timeout: 30 }]);
     }
     // the stock pieces banked here go to the courier at the anvils as notes (stock.rs): out noted once HAND_MIN are in
-    if anvil && crate::stock::hand_due(&m.name, w, { let s = sh.lock().unwrap(); crate::supply::station_courier(&s).is_some() }) {
+    if anvil && crate::stock::hand_due(&m.name, w, { let s = sh.lock().unwrap(); crate::supply::station_courier(&s).is_some() }, &|o| crate::stock::wanted(&sh.lock().unwrap(), o)) {
         let (bid, bx, bz) = VAR_W_BOOTH;
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
         // (the bars go in too: a pack of 27 bars and a hammer has no slot for the notes, and every withdraw timed out at op 0; live
         // 2026-11-25, once RAISE kept the anvils smithing. The next smithing bank step takes them out again)
         let mut ops = junk_ops(&[HAMMER]);
-        ops.extend(crate::stock::hand_ops(&m.name, w));
+        ops.extend(crate::stock::hand_ops(&m.name, w, &|o| crate::stock::wanted(&sh.lock().unwrap(), o)));
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
     if anvil && !smithing {
@@ -3413,6 +3432,37 @@ mod bar_desk_tests {
         s.fleet.bar_keeper = Some("Nia Fisher".into());
         s.fleet.bar_dry.insert("Nia Fisher".into(), Instant::now());
         assert_eq!(bar_keeper(&s).as_deref(), Some("Zed Sawyer"));
+    }
+
+    /// backlog 13: every stock piece at its raised target, the lead anvil Smith (most xp, online, under the top piece's level) is the only one
+    /// the courier brings steel for, and only while the Smiths hold steel over the reserve
+    #[test]
+    fn xp_lead_gets_the_bars_over_the_reserve() {
+        let mut s = Shared::default();
+        for (n, anvil, lvl, xp) in [("Zed Cooper", true, 76u8, 1_359_526u32), ("Nia Fisher", true, 73, 1_047_293), ("Cy Chandl", false, 69, 684_735)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(anvil) });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, lvl], [0, 0, 0, 0, 0, xp]));
+            s.live.insert(n.into(), Live { online: true, ..Default::default() });
+        }
+        assert_eq!(xp_lead(&s).as_deref(), Some("Zed Cooper"));
+        s.live.get_mut("Zed Cooper").unwrap().online = false;
+        assert_eq!(xp_lead(&s).as_deref(), Some("Nia Fisher"), "the lead is the best Smith online");
+        s.live.get_mut("Zed Cooper").unwrap().online = true;
+        s.fleet.stats.get_mut("Zed Cooper").unwrap().0[5] = 88;
+        assert_eq!(xp_lead(&s).as_deref(), Some("Nia Fisher"), "an 88 has nothing more to gain");
+        s.fleet.stats.get_mut("Zed Cooper").unwrap().0[5] = 76;
+        // every stock piece at twice its target in the Smiths' banks: the stock wants no bar
+        s.fleet.stock_seen.insert("Cy Chandl".into(), crate::stock::STOCK.iter().map(|(o, _, t)| (*o, t * 3)).collect());
+        // the furnace Smith banks 30k steel
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 30_000)].into_iter().collect());
+        assert_eq!(anvil_short(&s), Some((STEEL_BAR, 30_000)), "the lead has none: a bar run");
+        // the lead holds a pack-full: no run; the other anvil Smith holding none does not ask for xp bars
+        s.live.get_mut("Zed Cooper").unwrap().inv = vec![(STEEL_BAR, 27)];
+        assert_eq!(anvil_short(&s), None);
+        // the reserve: the steel the Smiths hold is under it, so none goes to xp
+        s.live.get_mut("Zed Cooper").unwrap().inv.clear();
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 3_000)].into_iter().collect());
+        assert_eq!(anvil_short(&s), None);
     }
 }
 

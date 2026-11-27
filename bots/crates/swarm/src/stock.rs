@@ -100,12 +100,54 @@ fn under(level: u8, have: &dyn Fn(u16) -> u32, mult: u32) -> Vec<(u32, usize, &'
 }
 /// The stock's next piece for a Smith of `level`: of the pieces under target that it can smith from the bars it holds or
 /// banks (`bars`), the one furthest below its target (ties: STOCK order, so axes first). With none, the same against the raised
-/// targets (RAISE). None: nothing to make.
-pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
+/// targets (RAISE). With none of those and `xp` (the xp lead, fleet.rs xp_lead): the best-xp piece its bars make (`xp_piece`). None: nothing to make.
+pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool) -> Option<&'static Gear> {
     RAISE.iter().find_map(|m| {
         under(level, have, *m).into_iter().filter(|(_, _, g)| g.smith.as_ref().is_some_and(|sm| sm.bar.is_some_and(|b| bars(b) >= sm.bars)))
             .min_by_key(|(r, i, _)| (*r, *i)).map(|(_, _, g)| g)
-    })
+    }).or_else(|| if xp { xp_piece(level, bars) } else { None })
+}
+
+// ---------------------------------------------------------------- xp mode (2026-11-26, backlog 13)
+// The Smiths sat at 73-76 with every stock piece above its raised target: 8 of 12 gained nothing (measured 1.5k xp/h a Smith). Smithing
+// xp is per bar (the content's xpperbar: steel 37.5, mithril 50, adamant 62.5), the same for every piece of a bar, so the xp is bar-limited
+// and the one lead Smith (the anvil Smith with the most xp, under the top piece's level) smiths the best-xp piece its bars make, from the
+// bars the fleet holds above XP_RESERVE. The pieces are stock pieces (one note slot a kind); they stay in the Smith's bank unless the
+// Quartermaster's bank is short of them (`wanted`).
+/// real xp a bar of each kind is worth at the anvil, in tenths (content smithing.struct xpperbar)
+pub fn bar_xp(bar: u16) -> u32 {
+    use crate::fleet::{ADAMANT_BAR, IRON_BAR, MITHRIL_BAR, STEEL_BAR};
+    match bar { IRON_BAR => 250, STEEL_BAR => 375, MITHRIL_BAR => 500, ADAMANT_BAR => 625, _ => 0 }
+}
+/// bars the fleet keeps for the stock and the book before any goes to xp (steel kits are 12 bars, an adamant set 260)
+pub const XP_RESERVE: [(u16, u32); 3] = [(crate::fleet::ADAMANT_BAR, 300), (crate::fleet::MITHRIL_BAR, 1000), (crate::fleet::STEEL_BAR, 4000)];
+/// the level of the stock's top piece: a Smith at it has nothing more to gain here
+pub fn top_level() -> u8 {
+    STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().map(|sm| sm.level)).max().unwrap_or(99)
+}
+/// the stock piece of the best xp a Smith of `level` makes from `bars`: the bar worth most per bar, then the piece with the most bars
+/// (fewest actions for the xp), then STOCK order
+pub fn xp_piece(level: u8, bars: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
+    STOCK.iter().enumerate().filter_map(|(i, (o, _, _))| {
+        let g = gear::get(*o)?;
+        let sm = g.smith.as_ref()?;
+        let bar = sm.bar?;
+        (sm.col > 0 && sm.level <= level && bars(bar) >= sm.bars && bar_xp(bar) > 0).then_some(((bar_xp(bar), sm.bars, std::cmp::Reverse(i)), g))
+    }).max_by_key(|(k, _)| *k).map(|(_, g)| g)
+}
+/// The bars the lead Smith's xp work wants from the courier (anvil_short), best xp first: each bar with `made` (bars the Smiths hold
+/// and bank, all of them) over its XP_RESERVE by a pack-full, with the bars of its biggest piece at `level`.
+pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
+    let mut v: Vec<(u16, u32)> = XP_RESERVE.iter().filter(|(b, keep)| made(*b) >= keep + 28).filter_map(|(b, _)| {
+        let per = STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().filter(|sm| sm.bar == Some(*b) && sm.col > 0 && sm.level <= level).map(|sm| sm.bars)).max()?;
+        Some((*b, per))
+    }).collect();
+    v.sort_by_key(|(b, _)| std::cmp::Reverse(bar_xp(*b)));
+    v
+}
+/// The Quartermaster's bank wants more of `obj` than it holds: below the raised targets (the xp pieces stay with the Smith otherwise)
+pub fn wanted(s: &Shared, obj: u16) -> bool {
+    STOCK.iter().find(|(o, _, _)| *o == obj).is_some_and(|(_, _, t)| in_bank(s, obj) < t * RAISE[RAISE.len() - 1])
 }
 /// The bars the stock wants at the anvils (the courier's bar runs, fleet.rs anvil_short): the bar of every piece under target
 /// a Smith of `level` can make, furthest below target first, with its cost per piece (one entry per bar); then those of the
@@ -136,15 +178,15 @@ pub fn making(smith: &str) -> Option<&'static Gear> { MAKING.lock().unwrap().get
 static HANDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// The Smith holds notes it withdrew for the courier recently: its bank steps keep them in the pack.
 pub fn keep_certs(smith: &str) -> bool { HANDING.lock().unwrap().get(smith).is_some_and(|t| t.elapsed() < HAND_HOLD) }
-/// A hand-over is due: HAND_MIN pieces or more banked, none held as notes, a courier stationed at the anvils, and no
+/// A hand-over is due: HAND_MIN pieces or more banked that the Quartermaster wants (`wanted`), none held as notes, a courier stationed at the anvils, and no
 /// withdraw in the last HAND_HOLD.
-pub fn hand_due(smith: &str, w: &World, courier_here: bool) -> bool {
-    w.bank_seen && courier_here && !has_certs(w) && !keep_certs(smith) && STOCK.iter().map(|s| w.bank.count(s.0)).sum::<u32>() >= HAND_MIN
+pub fn hand_due(smith: &str, w: &World, courier_here: bool, wanted: &dyn Fn(u16) -> bool) -> bool {
+    w.bank_seen && courier_here && !has_certs(w) && !keep_certs(smith) && STOCK.iter().filter(|s| wanted(s.0)).map(|s| w.bank.count(s.0)).sum::<u32>() >= HAND_MIN
 }
 /// The withdraw step of a hand-over (at the booth): every banked piece out noted; starts the HAND_HOLD clock.
-pub fn hand_ops(smith: &str, w: &World) -> Vec<BankOp> {
+pub fn hand_ops(smith: &str, w: &World, wanted: &dyn Fn(u16) -> bool) -> Vec<BankOp> {
     HANDING.lock().unwrap().insert(smith.to_string(), Instant::now());
-    STOCK.iter().filter(|s| w.bank.count(s.0) > 0).map(|s| BankOp::Withdraw { obj: s.0, got: s.1, noted: true, min: 1 }).collect()
+    STOCK.iter().filter(|s| wanted(s.0) && w.bank.count(s.0) > 0).map(|s| BankOp::Withdraw { obj: s.0, got: s.1, noted: true, min: 1 }).collect()
 }
 /// A Smith holding stock notes at the anvils with a courier stationed there: (the courier, the load). The think runs the
 /// ware_in desk with it (`desk::partner_tick`), as for the book's wares.
@@ -317,23 +359,23 @@ mod tests {
         let steel = crate::fleet::STEEL_BAR; let mith = crate::fleet::MITHRIL_BAR;
         let none = |_: u16| 0u32;
         // steel only: the first steel piece under target (all at 0: STOCK order)
-        let g = pick(70, &|b| if b == steel { 50 } else { 0 }, &none).unwrap();
+        let g = pick(70, &|b| if b == steel { 50 } else { 0 }, &none, false).unwrap();
         assert_eq!(g.key, "steel_scimitar");
         // both bars: the axe first (tools beat armour)
-        assert_eq!(pick(70, &|_| 50, &none).unwrap().key, "mithril_axe");
+        assert_eq!(pick(70, &|_| 50, &none, false).unwrap().key, "mithril_axe");
         // the axe at target: the next furthest below
         let have = |o: u16| if o == 1355 { 20 } else if o == 1325 { 30 } else { 0 };
-        assert_eq!(pick(70, &|_| 50, &have).unwrap().key, "steel_full_helm");
+        assert_eq!(pick(70, &|_| 50, &have, false).unwrap().key, "steel_full_helm");
         // too few bars for a platebody (5) when only platebodies are left
         let full = |o: u16| if o == 1119 { 0 } else { 999 };
-        assert!(pick(70, &|_| 4, &full).is_none());
-        assert_eq!(pick(70, &|_| 5, &full).unwrap().key, "steel_platebody");
+        assert!(pick(70, &|_| 4, &full, false).is_none());
+        assert_eq!(pick(70, &|_| 5, &full, false).unwrap().key, "steel_platebody");
         // a Smith under 68 never makes a mithril platebody
         let only_mith_body = |o: u16| if o == 1121 { 0 } else { 999 };
-        assert!(pick(66, &|b| if b == mith { 50 } else { 0 }, &only_mith_body).is_none());
-        assert_eq!(pick(68, &|b| if b == mith { 50 } else { 0 }, &only_mith_body).unwrap().key, "mithril_platebody");
+        assert!(pick(66, &|b| if b == mith { 50 } else { 0 }, &only_mith_body, false).is_none());
+        assert_eq!(pick(68, &|b| if b == mith { 50 } else { 0 }, &only_mith_body, false).unwrap().key, "mithril_platebody");
         // everything at target: nothing (no iron for xp)
-        assert!(pick(99, &|_| 999, &|_| 999).is_none());
+        assert!(pick(99, &|_| 999, &|_| 999, false).is_none());
     }
 
     /// slice 4: adamant pieces by level (med helm 73, scimitar 75; the armour waits for 77-88), from adamant bars only
@@ -342,12 +384,12 @@ mod tests {
         let addy = crate::fleet::ADAMANT_BAR;
         let only_addy = |b: u16| if b == addy { 10 } else { 0 };
         let none = |_: u16| 0u32;
-        assert!(pick(72, &only_addy, &none).is_none(), "no adamant piece under 73");
-        assert_eq!(pick(73, &only_addy, &none).unwrap().key, "adamant_med_helm");
-        assert_eq!(pick(75, &only_addy, &none).unwrap().key, "adamant_scimitar", "STOCK order at a tie");
+        assert!(pick(72, &only_addy, &none, false).is_none(), "no adamant piece under 73");
+        assert_eq!(pick(73, &only_addy, &none, false).unwrap().key, "adamant_med_helm");
+        assert_eq!(pick(75, &only_addy, &none, false).unwrap().key, "adamant_scimitar", "STOCK order at a tie");
         let scims = |o: u16| if o == 1331 { 15 } else { 0 };
-        assert_eq!(pick(75, &only_addy, &scims).unwrap().key, "adamant_med_helm", "the scimitars half way: the helm is further below");
-        assert_eq!(pick(99, &only_addy, &|o| if [1331u16, 1145].contains(&o) { 999 } else { 0 }).unwrap().key, "adamant_full_helm");
+        assert_eq!(pick(75, &only_addy, &scims, false).unwrap().key, "adamant_med_helm", "the scimitars half way: the helm is further below");
+        assert_eq!(pick(99, &only_addy, &|o| if [1331u16, 1145].contains(&o) { 999 } else { 0 }, false).unwrap().key, "adamant_full_helm");
         assert_eq!(bar_level(addy), 73);
         assert_eq!(bar_level(crate::fleet::IRON_BAR), 1, "no iron piece in the stock");
         assert!(bars_wanted(75, &|o| if is_piece(o) && gear::get(o).unwrap().key.starts_with("adamant") { 0 } else { 999 })[0] == (addy, 2));
@@ -360,15 +402,15 @@ mod tests {
         let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
         let at_target = |o: u16| STOCK.iter().find(|s| s.0 == o).map_or(0, |s| s.2);
         // every target met: the furthest below double (all at half of it: STOCK order, the axe)
-        assert_eq!(pick(70, &|_| 50, &at_target).unwrap().key, "mithril_axe");
+        assert_eq!(pick(70, &|_| 50, &at_target, false).unwrap().key, "mithril_axe");
         let steel_only = |b: u16| if b == steel { 50 } else { 0 };
-        assert_eq!(pick(70, &steel_only, &at_target).unwrap().key, "steel_scimitar");
+        assert_eq!(pick(70, &steel_only, &at_target, false).unwrap().key, "steel_scimitar");
         // the adamant scimitar short but no adamant bar: the 75 smiths steel toward the raised targets meanwhile
         let addy_short = |o: u16| if o == 1331 { 0 } else { at_target(o) };
-        assert_eq!(pick(75, &steel_only, &addy_short).unwrap().key, "steel_scimitar");
+        assert_eq!(pick(75, &steel_only, &addy_short, false).unwrap().key, "steel_scimitar");
         assert_eq!(bars_wanted(75, &addy_short), vec![(addy, 2), (mith, 1), (steel, 2)]);
         // double met: nothing (no iron for xp)
-        assert!(pick(99, &|_| 999, &|o| 2 * at_target(o)).is_none());
+        assert!(pick(99, &|_| 999, &|o| 2 * at_target(o), false).is_none());
         assert!(bars_wanted(99, &|o| 2 * at_target(o)).is_empty());
     }
 
@@ -456,16 +498,65 @@ mod tests {
         let mut w = World::default();
         w.bank_seen = true;
         w.bank.slots = vec![Some((1119, 6)), Some((1325, 3))];
-        assert!(!hand_due("Zz Test1", &w, true), "9 banked");
+        assert!(!hand_due("Zz Test1", &w, true, &|_| true), "9 banked");
         w.bank.slots.push(Some((1157, 1)));
-        assert!(!hand_due("Zz Test1", &w, false), "no courier at the anvils");
-        assert!(hand_due("Zz Test1", &w, true));
-        let ops = hand_ops("Zz Test1", &w);
+        assert!(!hand_due("Zz Test1", &w, false, &|_| true), "no courier at the anvils");
+        assert!(hand_due("Zz Test1", &w, true, &|_| true));
+        let ops = hand_ops("Zz Test1", &w, &|_| true);
         assert_eq!(ops.len(), 3);
         assert!(matches!(ops[0], BankOp::Withdraw { obj: 1325, got: 1326, noted: true, .. }));
         assert!(keep_certs("Zz Test1"));
-        assert!(!hand_due("Zz Test1", &w, true), "once per HAND_HOLD");
+        assert!(!hand_due("Zz Test1", &w, true, &|_| true), "once per HAND_HOLD");
         w.inv.slots = vec![Some((1120, 6))];
         assert_eq!(certs_held(&w), vec![(1120, 0)]);
+    }
+
+    /// backlog 13: with every piece at its raised target the lead Smith smiths the best-xp piece its bars make (the dearest bar, then the
+    /// biggest piece); anyone else makes nothing
+    #[test]
+    fn xp_mode_picks_the_best_xp_per_bar_then_the_biggest_piece() {
+        let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
+        let full = |o: u16| 2 * STOCK.iter().find(|s| s.0 == o).unwrap().2;
+        let steel_only = |b: u16| if b == steel { 99 } else { 0 };
+        assert!(pick(76, &steel_only, &full, false).is_none(), "everyone else idles at the raised targets");
+        assert_eq!(pick(76, &steel_only, &full, true).unwrap().key, "steel_platebody", "5 bars an action");
+        assert!(pick(76, &steel_only, &full, true).unwrap().smith.as_ref().unwrap().bars == 5);
+        // a mithril bar is worth more than a steel bar: the mithril body (68) over the steel one
+        assert_eq!(pick(76, &|b| if b == steel || b == mith { 99 } else { 0 }, &full, true).unwrap().key, "mithril_platebody");
+        // adamant (62.5 an bar) is the dearest: at 76 the biggest adamant piece is the scimitar (2 bars) or the med helm (1): the scimitar
+        assert_eq!(pick(76, &|_| 99, &full, true).unwrap().key, "adamant_scimitar");
+        assert_eq!(pick(88, &|_| 99, &full, true).unwrap().key, "adamant_platebody");
+        // too few bars of the dear kind: the next kind
+        assert_eq!(pick(76, &|b| if b == addy { 1 } else { 99 }, &full, true).unwrap().key, "adamant_med_helm");
+        assert_eq!(pick(76, &|b| if b == addy { 0 } else { 99 }, &full, true).unwrap().key, "mithril_platebody");
+        // the targets still come first: an under-target piece beats the xp piece
+        assert_eq!(pick(76, &steel_only, &|o| if o == 1325 { 0 } else { full(o) }, true).unwrap().key, "steel_scimitar");
+        assert!(top_level() == 88);
+    }
+
+    /// the courier's bars for xp: only what the fleet holds over the reserve (a pack-full over), the dearest bar first
+    #[test]
+    fn xp_bars_keep_the_reserve() {
+        let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
+        let n = |s: u32, m: u32, a: u32| move |b: u16| if b == steel { s } else if b == mith { m } else if b == addy { a } else { 0 };
+        assert_eq!(xp_bars(76, &n(33_000, 2_300, 150)), vec![(mith, 5), (steel, 5)], "mithril 1000 kept, adamant 300 kept");
+        assert_eq!(xp_bars(76, &n(4_020, 1_020, 0)), vec![], "a pack-full over the reserve, not less");
+        assert_eq!(xp_bars(76, &n(4_028, 0, 400)), vec![(addy, 2), (steel, 5)], "adamant at 76: the scimitar (2 bars)");
+        assert_eq!(xp_bars(72, &n(0, 0, 400)), vec![], "no adamant piece under 73");
+    }
+
+    /// stock pieces only go to the Quartermaster while its bank is under the raised targets (the xp pieces stay in the Smith's bank)
+    #[test]
+    fn hand_over_counts_only_wanted_pieces() {
+        let mut w = World::default();
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((1119, 500))]; // 500 steel platebodies from xp
+        assert!(!hand_due("Zz Test9", &w, true, &|o| o != 1119), "the Quartermaster has enough of them");
+        assert!(hand_due("Zz Test9", &w, true, &|_| true));
+        w.bank.slots.push(Some((1325, 12)));
+        assert!(hand_due("Zz Test9", &w, true, &|o| o != 1119));
+        let ops = hand_ops("Zz Test9", &w, &|o| o != 1119);
+        assert_eq!(ops.len(), 1);
+        assert!(matches!(ops[0], BankOp::Withdraw { obj: 1325, .. }));
     }
 }
