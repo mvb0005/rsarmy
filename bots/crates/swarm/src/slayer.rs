@@ -394,6 +394,14 @@ pub fn master_for(w: &World) -> u16 {
     if w.combat_level() < 40 { TURAEL } else if slayer >= 2 && w.combat_level() >= 60 && hp >= 50 { KRYSTILIA } else { VANNAKA }
 }
 
+/// How far a master is, in tiles (ours, standing in for the trip's ticks): Vannaka's post is underground, so from the
+/// surface it is the Edgeville Dungeon trapdoor (3097,3468) plus the ~60 tiles under it
+fn master_dist(w: &World, m: u16) -> i32 {
+    let underground = w.pos().is_some_and(|(_, z, _)| z >= 6400);
+    match m { KRYSTILIA => w.dist(KRYSTILIA_AT.0, KRYSTILIA_AT.1), TURAEL => w.dist(TURAEL_AT.0, TURAEL_AT.1),
+        _ if underground => w.dist(VANNAKA_AT.0, VANNAKA_AT.1), _ => w.dist(3097, 3468) + 60 }
+}
+
 fn talk_to(m: u16) -> Vec<Action> {
     let at = match m { KRYSTILIA => KRYSTILIA_AT, TURAEL => TURAEL_AT, _ => VANNAKA_AT };
     vec![Action::Travel(Goal::near(0, at.0, at.1, if m == TURAEL { 1 } else { 2 })),
@@ -449,9 +457,8 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
         // the 30-point skip at the task's own master keeps the streak [SR]: taken when that master is no farther than
         // Turael (tiles, Chebyshev: ours, standing in for ticks) or Turael won't take the task
         let own = if t.wild { KRYSTILIA } else if turael_keeps(&t) { TURAEL } else { VANNAKA };
-        let at = |m: u16| match m { KRYSTILIA => KRYSTILIA_AT, TURAEL => TURAEL_AT, _ => VANNAKA_AT };
         // (points unknown: the master's Rewards menu says, and refuses under 30, which the bot then knows)
-        if st.points.is_none_or(|p| p >= SKIP_POINTS) && (turael_keeps(&t) || w.dist(at(own).0, at(own).1) <= w.dist(TURAEL_AT.0, TURAEL_AT.1)) {
+        if st.points.is_none_or(|p| p >= SKIP_POINTS) && (turael_keeps(&t) || master_dist(w, own) <= master_dist(w, TURAEL)) {
             say(name, format!("to {} to SKIP {} {} for {SKIP_POINTS} points ({why})", master_name(own), t.left, t.name), true);
             st.asked = own; st.skip_pending = true;
             return Some(skip_at(own));
