@@ -141,6 +141,9 @@ async fn main() -> Result<()> {
         pass(&format!("restart: the crop kept its stage (shown {s:?}, was later loc {expect})"));
         return Ok(());
     }
+    if phase == "sites" {
+        return sites(&ep, &ids, &content, a, &a_name).await;
+    }
     for c in ["setvar tutorial 1000", "tele 0,47,51,45,45", "setstat farming 99", "setstat thieving 99"] { a.cheat(c).await?; }
     // relog: the login script opens the side tabs (the inventory included) only once the tutorial is done
     a.ss.out.logout(); a.send().await?;
@@ -234,6 +237,10 @@ async fn main() -> Result<()> {
     pass("clear: the dead crop dug up, patch clear");
 
     // ---- protect by payment (Elstan, Pay (north-west): 2 buckets of compost for potatoes), grow, harvest ----
+    // compost again first: clearing the dead crop reset the soil, and the harvest below counts on 3 + 1 lives
+    a.cheat("give obj377_6032 1").await?;
+    let seq = a.use_on(ax, az, abase, compost).await?;
+    a.wait_msg(seq, "with compost", 20).await?;
     let seq = a.use_on(ax, az, abase, potato_seed).await?;
     a.wait_msg(seq, "You plant 3", 20).await?;
     a.cheat("give obj377_6032 2").await?;
@@ -431,5 +438,79 @@ async fn main() -> Result<()> {
     anyhow::ensure!(xp1 > xp0, "FAIL stat: no Farming xp gained in UPDATE_STAT slot 19 ({xp0} -> {xp1})");
     pass(&format!("stat: Farming xp in stat slot 19 rose {xp0} -> {xp1} (x10)"));
     println!("ALL PASS");
+    Ok(())
+}
+
+/// `--phase sites`: a fresh account at Catherby and Ardougne (and Falador) sees its own fresh patch on every tile the
+/// generated table lists; the gardeners' Pay ops answer for their own allotments; the leprechauns are there; a Master
+/// Farmer's pocket holds a seed; Sarah's and a gardener's Trade open.
+async fn sites(ep: &Endpoint, ids: &Ids, content: &str, mut a: Bot, name: &str) -> Result<()> {
+    for c in ["setvar tutorial 1000", "setstat thieving 99", "tele 0,41,52,39,45"] { a.cheat(c).await?; }
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut a = Bot::login(ep, name).await?;
+    a.pump(2500).await?;
+    // every patch's tiles, from the generated rows: (patch, type, [(x, z)])
+    let gen = std::fs::read_to_string(format!("{content}/scripts/skill_farming/configs/_gen/farming_gen.dbrow"))?;
+    let mut patches: Vec<(u32, u32, Vec<(i32, i32)>)> = vec![];
+    for line in gen.lines() {
+        if let Some(v) = line.strip_prefix("data=patch,") { patches.push((v.parse()?, 0, vec![])); }
+        else if let Some(v) = line.strip_prefix("data=type,") { if let Some(p) = patches.last_mut() { if p.1 == 0 && p.2.is_empty() { p.1 = v.parse()?; } } }
+        else if let Some(v) = line.strip_prefix("data=tile,") {
+            let n: Vec<i32> = v.split('_').map(|x| x.parse().unwrap()).collect();
+            if let Some(p) = patches.last_mut() { p.2.push((n[1] * 64 + n[3], n[2] * 64 + n[4])); }
+        }
+    }
+    let fresh = |t: u32| ids.l(match t { 1 => "loc377_8576", 2 => "loc377_7843", 3 => "loc377_8135", _ => "loc377_7808" });
+    let sites = [("falador", "tele 0,47,51,45,45", 0..5, None, None), ("catherby", "tele 0,43,54,53,7", 5..10, Some(("npc377_2324", 5, 6)), None),
+                 ("ardougne", "tele 0,41,52,39,45", 10..15, Some(("npc377_2325", 10, 11)), Some("npc377_2234"))];
+    for (site, tele, range, gardener, farmer) in sites {
+        a.cheat(tele).await?; a.pump(1500).await?;
+        for (pid, t, tiles) in patches.iter().filter(|p| range.contains(&p.0)) {
+            let bad: Vec<_> = tiles.iter().filter(|&&(x, z)| a.shown(x, z) != Some(fresh(*t))).collect();
+            anyhow::ensure!(bad.is_empty(), "FAIL {site}: patch {pid} tiles {bad:?} don't show the fresh child {}", fresh(*t));
+        }
+        let lep = ids.n("npc377_3021");
+        anyhow::ensure!(a.w.npcs.list.iter().any(|n| n.ntype == lep), "FAIL {site}: no tool leprechaun in view");
+        if let Some((g, p1, p2)) = gardener {
+            let gid = ids.n(g);
+            let nid = a.w.npcs.list.iter().find(|n| n.ntype == gid).map(|n| n.nid).with_context(|| format!("{site}: gardener not in view"))?;
+            for op in [2u8, 3] {
+                a.ss.out.op_npc(op, nid); a.send().await?;
+                a.wait("the gardener's answer", 15, |b| b.w.chat.is_some()).await?;
+                a.ss.out.resume(); a.send().await?; a.pump(1200).await?;
+            }
+            a.ss.out.op_npc(4, nid); a.send().await?;
+            a.wait("the gardener's shop", 15, |b| b.w.main_if == Some(ids.c("shop_template"))).await?;
+            a.ss.out.close_modal(); a.send().await?; a.pump(600).await?;
+            println!("{site}: gardener Pay (patches {p1}, {p2}) answered, Trade opened");
+        }
+        if let Some(f) = farmer {
+            let fid = ids.n(f);
+            let nid = a.w.npcs.list.iter().find(|n| n.ntype == fid).map(|n| n.nid).with_context(|| format!("{site}: Master Farmer not in view"))?;
+            let used0 = a.w.inv.used();
+            let seq = a.w.msg_seq;
+            for _ in 0..8 {
+                a.ss.out.op_npc(3, nid); a.send().await?;
+                a.pump(6000).await?;
+                if a.w.msg_since(seq, "You pick the master farmer's pocket") { break; }
+            }
+            anyhow::ensure!(a.w.msg_since(seq, "You pick the master farmer's pocket"), "FAIL {site}: no successful pickpocket in 8 tries");
+            let got: Vec<_> = a.w.inv.slots.iter().flatten().collect();
+            println!("{site}: Master Farmer pickpocketed, inventory {} -> {} slots: {got:?}", used0, a.w.inv.used());
+            anyhow::ensure!(a.w.inv.used() > used0, "FAIL {site}: the Master Farmer's pocket held no seed");
+        }
+        pass(&format!("{site}: every patch tile shows the fresh child; leprechaun in view"));
+    }
+    // Sarah, Falador
+    a.cheat("tele 0,47,51,23,22").await?; a.pump(1500).await?;
+    let sid = ids.n("npc377_2304");
+    let nid = a.w.npcs.list.iter().find(|n| n.ntype == sid).map(|n| n.nid).context("Sarah not in view")?;
+    a.ss.out.op_npc(3, nid); a.send().await?;
+    a.wait("Sarah's shop", 15, |b| b.w.main_if == Some(ids.c("shop_template"))).await?;
+    pass("Sarah's Farming Shop opens");
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    println!("SITES PASS");
     Ok(())
 }
