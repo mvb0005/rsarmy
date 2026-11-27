@@ -126,6 +126,9 @@ pub struct State {
     picks: u32,
     /// the patches are done: noting and storing (no more withdrawals this run)
     stowing: bool,
+    /// a patch whose op failed: Inspect it next (op2 makes the server re-send its view; a stale view was seen once in
+    /// 75 runs: the bot saw clear soil, the server said "This patch needs weeding first.")
+    pub inspect: Option<usize>,
     /// it has looked at its patches once (a fresh bot goes once to see them)
     pub looked: bool,
     /// a skipped run (no tools, no coins) is not tried again before this minute
@@ -239,6 +242,11 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     // 3. the patches, nearest first
     let mut order: Vec<usize> = (0..site.patches.len()).collect();
     order.sort_by_key(|i| { let t = nearest_tile(w, &site.patches[*i]); w.dist(t[0], t[1]) });
+    if let Some(i) = st.inspect.take().filter(|i| *i < site.patches.len()) {
+        let p = &site.patches[i];
+        let t = nearest_tile(w, p);
+        return Some(vec![Action::PatchOp { op: 2, obj: None, base: p.base, x: t[0], z: t[1], until: Cond::Msg("This is"), timeout: 20 }]);
+    }
     for i in order {
         let p = &site.patches[i];
         let Some(id) = shown(w, p) else {
@@ -375,6 +383,7 @@ fn buy_tools(d: &Data, w: &World, st: &mut State, now: i64) -> Option<Option<Vec
 pub fn on_fail(st: &mut State) {
     // a plant that failed keeps nothing: the next look at the patch decides again
     if let Some((i, "plant")) = st.last { if let Some(m) = st.mem.get_mut(i) { m.crop = None; m.due = None; } }
+    if let Some((i, _)) = st.last.filter(|(i, _)| *i != usize::MAX) { st.inspect = Some(i); }
     st.last = None;
 }
 
@@ -465,6 +474,22 @@ mod tests {
                       Mem { crop: Some("marigold".into()), due: Some(1020), composted: false }, Mem { crop: Some("onion".into()), due: Some(1040), composted: false }];
         assert!(step(d, &spec(1050), &w, &mut st).is_none());
         assert!(step(d, &spec(1080), &w, &mut st).is_some());
+    }
+
+    /// a failed op on a patch (a stale view): the next step Inspects that patch (the server re-sends its view)
+    #[test]
+    fn failed_op_inspects() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let mut st = State { on_run: true, looked: true, ..Default::default() };
+        let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
+        kit(d, &mut w);
+        give(&mut w, d.crop("potato").unwrap().seed, 6);
+        let empty = child(d, "allotment", "empty", None);
+        show_all(d, &mut w, |p| if p.ptype == "allotment" { empty } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { obj: Some(_), .. }]));
+        on_fail(&mut st);
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 2, obj: None, .. }]));
     }
 
     /// no tools held, none stored: Sarah's shop (with the coins), else the run is skipped
