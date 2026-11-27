@@ -21,25 +21,39 @@ sys.path.insert(0, os.path.dirname(__file__))
 import board  # noqa: E402
 import council  # noqa: E402
 
-ELECTION = "season1"
+ELECTION = "season1-v2"   # season1 (the first vote) was voided by the user: its candidates weren't real RuneScape features
 DIR = os.path.join(council.ROOT, "bots", "data", "elections", ELECTION)
 BALLOTS = os.path.join(DIR, "ballots.jsonl")
 RESULTS = os.path.join(DIR, "results.json")
 FACTION_OF = {"ninth-altar": "ninth", "falador-charter": "charter", "greenwardens": "green", "iron-oath": "oath", "unbanked": "unbanked"}
+# The candidates: real RuneScape features released after our rev-274 snapshot (2004) and absent from its content (checked:
+# PlayerStat has no Slayer/Farming/Construction/Hunter, no essence pouches, no Abyss, Barrows, Fight Cave or exchange).
+# Dates and mechanics from the OSRS wiki (2026-11-27); each is added faithfully to its real later implementation.
+# Castle Wars (Dec 2004) is in (user, 2026-11-27): its arena and locs are already in our cache, only the minigame is missing,
+# so it is likely the lowest lift of all.
+CANDIDATES = {
+    "ninth-altar": ["abyss", "astral-altar", "death-altar"],
+    "falador-charter": ["grand-exchange", "construction", "clan-chat"],
+    "greenwardens": ["farming", "hunter", "fairy-rings"],
+    "iron-oath": ["slayer", "barrows", "fight-cave"],
+    "unbanked": ["bounty-hunter", "clan-wars", "castle-wars"],
+}
 FEATURES = {
-    "exchange": "A central exchange: any house posts what it has and what it needs, and trades meet without hunting for the one holder.",
-    "deposit-boxes": "Deposit boxes beside work sites (docks, mines, woods): bank in place, no walk, no bank queue.",
-    "guild-channel": "A guild chat channel for the house: every member hears every other, anywhere on the map.",
-    "tele-other": "Tele Other: a caster sends a runner straight to a city, skipping the walk. Already in testing.",
-    "satchel": "An essence satchel: a ferry or runner carries more essence on every trip.",
-    "altar-shortcut": "A shortcut to the altars: a shorter, safer path past the muggers.",
-    "hunter": "Hunter: traps and pelts on timers; set a trap, come back later.",
-    "faction-halls": "A hall of the house's own (a Season 2 build): one seat, one chest, room for the whole house.",
-    "slayer": "Slayer tasks: a master names what to kill and how many, and the kills are counted.",
-    "wave-arena": "A wave arena: wave after wave until you fall; your wave count is your rank.",
-    "faction-war": "Faction war: two houses hold a keep for a set time, under a measured cap.",
-    "wilderness-outposts": "Wilderness outposts: footholds in the north (Season 2 builds).",
-    "contested-shrines": "Contested shrines: capture points that score for the house holding them.",
+    "abyss": "The Abyss and essence pouches (June 2005, Enter the Abyss): the Mage of Zamorak in the Wilderness teleports you to the Abyss, whose inner ring has rifts to every runic altar; pouches carry extra essence and degrade with use.",
+    "astral-altar": "The Astral altar (July 2006, Lunar Diplomacy): a runic altar on Lunar Isle; astral runes need 40 Runecraft and the quest, and the altar switches you to the Lunar spellbook.",
+    "death-altar": "The Death altar (October 2005, Mourning's End Part II): a runic altar in the Temple of Light; death runes need 65 Runecraft and the quest.",
+    "grand-exchange": "The Grand Exchange (2007): a trading post in Varrock where players place buy and sell offers in a few slots, and offers match without the two players meeting.",
+    "construction": "Construction (May 2006): a skill; buy a player-owned house from an estate agent and build rooms and furniture from planks and materials with a hammer and saw.",
+    "clan-chat": "Clan Chat (August 2007): a clan-only chat channel with ranks, heard by every member wherever they are.",
+    "farming": "Farming (July 2005): a skill; plant seeds in farming patches, crops grow in real time even offline, and you harvest them for produce and XP, protecting them from disease.",
+    "hunter": "Hunter (November 2006): a skill; catch creatures with traps, nets and snares, each creature needing a Hunter level.",
+    "fairy-rings": "Fairy rings (July 2006, Fairytale Part II): a network of teleport rings reached by three-letter codes, with a dramen or lunar staff.",
+    "slayer": "Slayer (January 2005): a skill; a Slayer Master assigns a task by combat level, kills on task give Slayer XP, and some monsters need a Slayer level or special gear.",
+    "barrows": "Barrows (May 2005): crypts in Morytania (after Priest in Peril); fight the six brothers and loot the chest for Barrows equipment.",
+    "fight-cave": "The TzHaar Fight Cave (October 2005): a minigame of 63 waves of TzHaar monsters ending with TzTok-Jad; tokkul per wave and the fire cape for killing Jad.",
+    "bounty-hunter": "Bounty Hunter (December 2007): a PvP minigame in a Wilderness crater; you are given a target, earn points for killing it, and risk your items when you die.",
+    "clan-wars": "Clan Wars (December 2007): clan-chat channels challenge each other to battles in arenas under set rules (kill counts, last team standing); a safe PvP activity.",
+    "castle-wars": "Castle Wars (December 2004): two teams, Saradomin and Zamorak, try to steal the enemy flag and bring it back to their own castle in 20-minute games; dying loses no items. The arena already stands on our map; only the game is missing.",
 }
 lock = threading.Lock()
 
@@ -66,7 +80,7 @@ def board_kget(kind):
 def ballot_of(facs):
     return [{"faction": f["metadata"]["name"], "title": f["spec"]["title"], "leader": f["spec"].get("leader"),
              "members": f.get("status", {}).get("members", 0),
-             "features": [{"id": c, "what": FEATURES.get(c, c)} for c in f["spec"].get("covets", [])]} for f in facs]
+             "features": [{"id": c, "what": FEATURES[c]} for c in CANDIDATES.get(f["metadata"]["name"], [])]} for f in facs]
 
 
 def system_prompt(lore, ballot):
@@ -178,19 +192,17 @@ def remember():
     print(f"{n} accounts now remember their vote; e.g. {items[0]['name']}: {items[0]['entry']['text'][:220]}")
 
 
-NAMES = {"exchange": "the central exchange", "deposit-boxes": "deposit boxes", "guild-channel": "a guild channel", "tele-other": "Tele Other",
-         "satchel": "the essence satchel", "altar-shortcut": "the altar shortcut", "hunter": "Hunter", "faction-halls": "a hall of their own",
-         "slayer": "Slayer tasks", "wave-arena": "the wave arena", "faction-war": "faction war", "wilderness-outposts": "Wilderness outposts",
-         "contested-shrines": "contested shrines"}
-
-
-# the poll's labels
-LABEL = {"exchange": "Central exchange", "deposit-boxes": "Deposit boxes", "guild-channel": "Guild channel", "tele-other": "Tele Other",
-         "satchel": "Essence satchel", "altar-shortcut": "Altar shortcut", "hunter": "Hunter", "faction-halls": "House hall",
-         "slayer": "Slayer tasks", "wave-arena": "Wave arena", "faction-war": "Faction war", "wilderness-outposts": "Wilderness outposts",
-         "contested-shrines": "Contested shrines"}
-POLL = "season1-features"   # the forum poll (board.mjs)
-THREAD = "the-vote"          # its thread in the Muster Hall
+# the poll's labels, and the same names as they read inside a sentence
+LABEL = {"abyss": "The Abyss & essence pouches", "astral-altar": "Astral altar", "death-altar": "Death altar",
+         "grand-exchange": "Grand Exchange", "construction": "Construction", "clan-chat": "Clan Chat",
+         "farming": "Farming", "hunter": "Hunter", "fairy-rings": "Fairy rings",
+         "slayer": "Slayer", "barrows": "Barrows", "fight-cave": "TzHaar Fight Cave",
+         "bounty-hunter": "Bounty Hunter", "clan-wars": "Clan Wars", "castle-wars": "Castle Wars"}
+NAMES = {k: ({"abyss": "the Abyss and essence pouches", "astral-altar": "the Astral altar", "death-altar": "the Death altar",
+              "grand-exchange": "the Grand Exchange", "fight-cave": "the TzHaar Fight Cave"}).get(k, v) for k, v in LABEL.items()}
+POLL = "season1-v2"          # the forum poll (board.mjs)
+THREAD = "the-vote-2"        # its thread in the Muster Hall
+VOID = ("season1-features", "the-vote")  # the first vote, voided
 
 
 def poll_factions(ballot):
@@ -206,17 +218,47 @@ def poll_open():
 
 
 def open_poll():
-    ballot = json.load(open(os.path.join(DIR, "ballot.json")))["ballot"]
+    os.makedirs(DIR, exist_ok=True)
+    ballot = ballot_of(council.factions())
+    json.dump({"election": ELECTION, "ballot": ballot}, open(os.path.join(DIR, "ballot.json"), "w"), indent=1)
     st = board.state()
     if not any(t["id"] == THREAD for t in st["threads"]):
-        board.api("thread", {"id": THREAD, "board": "muster-hall", "title": "The Vote: one feature for each house", "author": "The Chronicler", "sticky": True, "tag": "Poll",
+        board.api("thread", {"id": THREAD, "board": "muster-hall", "title": "The Vote: one real feature for each house", "author": "The Chronicler", "sticky": True, "tag": "Poll",
                              "body": "The Architect has called a vote. Every account in the world scores every candidate feature for every house, 0 to 5, "
-                                     "so that no house chooses its own reward alone. Each house's candidates are the ones it asked for. "
+                                     "so that no house chooses its own reward alone. The candidates are real features from the years after our world's snapshot, "
+                                     "each built the way it really was. "
                                      "The highest total wins; ties go to the most fives. The poll above fills as the ballots come in, "
                                      "and anyone can look up how any account voted, and why."})
-    board.api("poll", {"id": POLL, "thread": THREAD, "title": "Season 1: one feature for each house", "status": "open", "factions": poll_factions(ballot),
+    board.api("poll", {"id": POLL, "thread": THREAD, "title": "Season 1: one real feature for each house", "status": "open", "factions": poll_factions(ballot),
                        "about": "Every account scores every feature for every house, 0-5. Highest total wins, then the most fives."})
     print(f"poll {POLL} open on thread {THREAD}: http://mvb-desktop:8899/board#t-{THREAD}")
+
+
+def void():
+    """the first vote: a Chronicler post saying why, the poll and thread marked void and unpinned, and the vote dropped
+    from every account's memory (its ballots stay on file in bots/data/elections/season1/)"""
+    vpoll, vthread = VOID
+    st = board.state()
+    t = next((t for t in st["threads"] if t["id"] == vthread), None)
+    if t and not t["title"].startswith("[VOID]"):
+        board.api("post", {"thread": vthread, "author": "The Chronicler",
+                           "body": "The Architect has voided this vote. Its candidates were not things the world could really build. "
+                                   "A new vote, on real features from the years after our snapshot, is open in the Muster Hall: "
+                                   "[b]The Vote: one real feature for each house[/b]. Everyone votes again."})
+        t = next(t for t in board.state()["threads"] if t["id"] == vthread)
+        board.api("import", {"docs": [{"col": "threads", "id": vthread, "data": {**{k: v for k, v in t.items() if k != "id"}, "title": "[VOID] " + t["title"], "sticky": False, "locked": True}}]})
+    p = next((p for p in st.get("polls", []) if p["id"] == vpoll), None)
+    if p and "(void)" not in p["title"]:
+        board.api("poll", {**{k: p[k] for k in ("id", "thread", "about", "factions")}, "title": p["title"] + " (void)", "status": "closed"})
+    old = os.path.join(council.ROOT, "bots", "data", "elections", "season1", "ballots.jsonl")
+    names = sorted({json.loads(l)["name"] for l in open(old) if l.strip()}) if os.path.exists(old) else []
+    mem = board.memory_get(names)
+    docs = []
+    for n, entries in mem.items():
+        keep = [e for e in entries if not (e.get("kind") == "vote" and e.get("text", "").startswith("In the Season 1 vote"))]
+        if len(keep) != len(entries): docs.append({"col": "memory", "id": board.slug(n), "data": {"name": n, "entries": keep}})
+    for i in range(0, len(docs), 200): board.api("import", {"docs": docs[i:i + 200]})
+    print(f"voided {vpoll} on {vthread}; forgot the old vote for {len(docs)} accounts")
 
 
 def push(rows):
@@ -270,9 +312,9 @@ def close():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["run", "open", "upload", "close", "remember"]); ap.add_argument("--limit", type=int, default=0); ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("cmd", choices=["void", "open", "run", "upload", "close", "remember"]); ap.add_argument("--limit", type=int, default=0); ap.add_argument("--jobs", type=int, default=8)
     a = ap.parse_args()
-    {"run": lambda: run(a), "open": open_poll, "upload": upload, "close": close, "remember": remember}[a.cmd]()
+    {"void": void, "run": lambda: run(a), "open": open_poll, "upload": upload, "close": close, "remember": remember}[a.cmd]()
 
 
 if __name__ == "__main__":

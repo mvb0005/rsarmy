@@ -1,0 +1,198 @@
+{
+ "poll": "season1-v2",
+ "at": "2026-11-27T07:34:46+00:00",
+ "ballots": 490,
+ "by_house": {
+  "falador-charter": 239,
+  "greenwardens": 105,
+  "iron-oath": 22,
+  "ninth-altar": 124
+ },
+ "factions": [
+  {
+   "faction": "falador-charter",
+   "winner": "grand-exchange",
+   "totals": {
+    "grand-exchange": 1950,
+    "construction": 1422,
+    "clan-chat": 1348
+   },
+   "fives": {
+    "grand-exchange": 203,
+    "construction": 9,
+    "clan-chat": 2
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "grand-exchange": 4.82,
+     "construction": 3.19,
+     "clan-chat": 3.49
+    },
+    "greenwardens": {
+     "grand-exchange": 2.36,
+     "construction": 3.52,
+     "clan-chat": 1.57
+    },
+    "iron-oath": {
+     "grand-exchange": 2.82,
+     "construction": 1.5,
+     "clan-chat": 2.27
+    },
+    "ninth-altar": {
+     "grand-exchange": 3.94,
+     "construction": 2.07,
+     "clan-chat": 2.42
+    }
+   },
+   "own_house_pick": "grand-exchange"
+  },
+  {
+   "faction": "greenwardens",
+   "winner": "farming",
+   "totals": {
+    "farming": 1596,
+    "hunter": 1096,
+    "fairy-rings": 1447
+   },
+   "fives": {
+    "farming": 105,
+    "hunter": 8,
+    "fairy-rings": 4
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "farming": 3,
+     "hunter": 2.09,
+     "fairy-rings": 2.69
+    },
+    "greenwardens": {
+     "farming": 4.92,
+     "hunter": 3.75,
+     "fairy-rings": 3.77
+    },
+    "iron-oath": {
+     "farming": 2.68,
+     "hunter": 2.45,
+     "fairy-rings": 2.86
+    },
+    "ninth-altar": {
+     "farming": 2.44,
+     "hunter": 1.19,
+     "fairy-rings": 2.77
+    }
+   },
+   "own_house_pick": "farming"
+  },
+  {
+   "faction": "iron-oath",
+   "winner": "slayer",
+   "totals": {
+    "slayer": 1101,
+    "barrows": 884,
+    "fight-cave": 793
+   },
+   "fives": {
+    "slayer": 22,
+    "barrows": 3,
+    "fight-cave": 10
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "slayer": 2.17,
+     "barrows": 1.91,
+     "fight-cave": 1.63
+    },
+    "greenwardens": {
+     "slayer": 1.86,
+     "barrows": 1.09,
+     "fight-cave": 1.05
+    },
+    "iron-oath": {
+     "slayer": 4.95,
+     "barrows": 4.05,
+     "fight-cave": 4.41
+    },
+    "ninth-altar": {
+     "slayer": 2.25,
+     "barrows": 1.81,
+     "fight-cave": 1.59
+    }
+   },
+   "own_house_pick": "slayer"
+  },
+  {
+   "faction": "ninth-altar",
+   "winner": "abyss",
+   "totals": {
+    "abyss": 1528,
+    "astral-altar": 1041,
+    "death-altar": 1133
+   },
+   "fives": {
+    "abyss": 123,
+    "astral-altar": 0,
+    "death-altar": 2
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "abyss": 3.06,
+     "astral-altar": 2.09,
+     "death-altar": 2.23
+    },
+    "greenwardens": {
+     "abyss": 1.2,
+     "astral-altar": 0.64,
+     "death-altar": 0.78
+    },
+    "iron-oath": {
+     "abyss": 2.32,
+     "astral-altar": 1.32,
+     "death-altar": 1.55
+    },
+    "ninth-altar": {
+     "abyss": 4.99,
+     "astral-altar": 3.59,
+     "death-altar": 3.9
+    }
+   },
+   "own_house_pick": "abyss"
+  },
+  {
+   "faction": "unbanked",
+   "winner": "castle-wars",
+   "totals": {
+    "bounty-hunter": 144,
+    "clan-wars": 652,
+    "castle-wars": 935
+   },
+   "fives": {
+    "bounty-hunter": 0,
+    "clan-wars": 0,
+    "castle-wars": 0
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "bounty-hunter": 0.51,
+     "clan-wars": 1.5,
+     "castle-wars": 2.32
+    },
+    "greenwardens": {
+     "bounty-hunter": 0,
+     "clan-wars": 0.87,
+     "castle-wars": 1.34
+    },
+    "iron-oath": {
+     "bounty-hunter": 0.05,
+     "clan-wars": 1.09,
+     "castle-wars": 1.23
+    },
+    "ninth-altar": {
+     "bounty-hunter": 0.16,
+     "clan-wars": 1.44,
+     "castle-wars": 1.72
+    }
+   },
+   "own_house_pick": null
+  }
+ ]
+}

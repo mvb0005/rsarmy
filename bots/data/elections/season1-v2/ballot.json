@@ -1,0 +1,106 @@
+{
+ "election": "season1-v2",
+ "ballot": [
+  {
+   "faction": "falador-charter",
+   "title": "The Falador Charter",
+   "leader": "Ada Smith",
+   "members": 239,
+   "features": [
+    {
+     "id": "grand-exchange",
+     "what": "The Grand Exchange (2007): a trading post in Varrock where players place buy and sell offers in a few slots, and offers match without the two players meeting."
+    },
+    {
+     "id": "construction",
+     "what": "Construction (May 2006): a skill; buy a player-owned house from an estate agent and build rooms and furniture from planks and materials with a hammer and saw."
+    },
+    {
+     "id": "clan-chat",
+     "what": "Clan Chat (August 2007): a clan-only chat channel with ranks, heard by every member wherever they are."
+    }
+   ]
+  },
+  {
+   "faction": "greenwardens",
+   "title": "The Greenwardens",
+   "leader": "Lux Carter",
+   "members": 105,
+   "features": [
+    {
+     "id": "farming",
+     "what": "Farming (July 2005): a skill; plant seeds in farming patches, crops grow in real time even offline, and you harvest them for produce and XP, protecting them from disease."
+    },
+    {
+     "id": "hunter",
+     "what": "Hunter (November 2006): a skill; catch creatures with traps, nets and snares, each creature needing a Hunter level."
+    },
+    {
+     "id": "fairy-rings",
+     "what": "Fairy rings (July 2006, Fairytale Part II): a network of teleport rings reached by three-letter codes, with a dramen or lunar staff."
+    }
+   ]
+  },
+  {
+   "faction": "iron-oath",
+   "title": "The Iron Oath",
+   "leader": "Ned Steel",
+   "members": 22,
+   "features": [
+    {
+     "id": "slayer",
+     "what": "Slayer (January 2005): a skill; a Slayer Master assigns a task by combat level, kills on task give Slayer XP, and some monsters need a Slayer level or special gear."
+    },
+    {
+     "id": "barrows",
+     "what": "Barrows (May 2005): crypts in Morytania (after Priest in Peril); fight the six brothers and loot the chest for Barrows equipment."
+    },
+    {
+     "id": "fight-cave",
+     "what": "The TzHaar Fight Cave (October 2005): a minigame of 63 waves of TzHaar monsters ending with TzTok-Jad; tokkul per wave and the fire cape for killing Jad."
+    }
+   ]
+  },
+  {
+   "faction": "ninth-altar",
+   "title": "The Ninth Altar",
+   "leader": "Runelord",
+   "members": 124,
+   "features": [
+    {
+     "id": "abyss",
+     "what": "The Abyss and essence pouches (June 2005, Enter the Abyss): the Mage of Zamorak in the Wilderness teleports you to the Abyss, whose inner ring has rifts to every runic altar; pouches carry extra essence and degrade with use."
+    },
+    {
+     "id": "astral-altar",
+     "what": "The Astral altar (July 2006, Lunar Diplomacy): a runic altar on Lunar Isle; astral runes need 40 Runecraft and the quest, and the altar switches you to the Lunar spellbook."
+    },
+    {
+     "id": "death-altar",
+     "what": "The Death altar (October 2005, Mourning's End Part II): a runic altar in the Temple of Light; death runes need 65 Runecraft and the quest."
+    }
+   ]
+  },
+  {
+   "faction": "unbanked",
+   "title": "The Unbanked",
+   "leader": "Oathbreaker",
+   "members": 0,
+   "features": [
+    {
+     "id": "bounty-hunter",
+     "what": "Bounty Hunter (December 2007): a PvP minigame in a Wilderness crater; you are given a target, earn points for killing it, and risk your items when you die."
+    },
+    {
+     "id": "clan-wars",
+     "what": "Clan Wars (December 2007): clan-chat channels challenge each other to battles in arenas under set rules (kill counts, last team standing); a safe PvP activity."
+    },
+    {
+     "id": "castle-wars",
+     "what": "Castle Wars (December 2004): two teams, Saradomin and Zamorak, try to steal the enemy flag and bring it back to their own castle in 20-minute games; dying loses no items. The arena already stands on our map; only the game is missing."
+    }
+   ]
+  }
+ ],
+ "system_prompt_chars": 9218
+}
