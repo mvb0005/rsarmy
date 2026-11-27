@@ -366,6 +366,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                     _ => {}
                 }
+                // Castle Wars (swarm::castlewars): its own planner, the game's player and the trip to the lobby
+                if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job == Job::CastleWars) {
+                    swarm::castlewars::think(name, &mut w, &mut ss.out, &mut exec, sh);
+                    if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
+                    continue;
+                }
                 // the curriculum fleet (swarm::fleet) plans its own jobs; none of the RC planner and role loops below apply
                 if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) {
                     job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(job);

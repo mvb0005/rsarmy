@@ -713,6 +713,15 @@ const games = [3853, 3855, 3857, 3859, 3861, 3863, 3865, 3867];
     transports.push({ id: 'games:Burthorpe', kind: 'item', name: 'games necklace → Burthorpe', level: -1, edges: [[0, 0, to[0], to[1], to[2]]], ticks: 6, radius: 2, anywhere: true,
         opheld: [games, 4], choices: ['Burthorpe Games Rooms.'], req: { anyOf: games }, src: 'general/scripts/enchanted_jewellry/necklace_of_minigames.rs2' });
 }
+// the ring of dueling (ring_of_dueling.rs2): rub, p_delay(1), pick the place; the Castle Wars option (rsarmy content,
+// castle-wars) lands in the lobby by map_findsquare radius 3 (~cw_lobby_square). The lobby has no way in on foot.
+const duel = [2552, 2554, 2556, 2558, 2560, 2562, 2564, 2566].filter(o => ObjType.get(o));
+for (const [choice, c, r] of [['Al Kharid Duel Arena.', '0_51_50_51_35', 2], ['Castle Wars Arena.', '0_38_48_10_14', 3]] as const) {
+    const to = coordOf(c);
+    if (choice.startsWith('Castle') && !fs.readFileSync(path.join(scriptsDir, 'general/scripts/enchanted_jewellry/ring_of_dueling.rs2'), 'utf8').includes(choice)) continue;
+    transports.push({ id: `duel:${choice}`, kind: 'item', name: `ring of dueling → ${choice.replace('.', '')}`, level: -1, edges: [[0, 0, to[0], to[1], to[2]]], ticks: 6, radius: r, anywhere: true,
+        opheld: [duel, 4], choices: [choice], req: { anyOf: duel }, src: 'general/scripts/enchanted_jewellry/ring_of_dueling.rs2' });
+}
 const byKind: Record<string, number> = {};
 for (const t of transports) byKind[t.kind] = (byKind[t.kind] ?? 0) + 1;
 const gated = transports.filter(t => t.req.stat?.length || t.req.varp?.length || t.req.items?.length || t.req.worn?.length).length;
@@ -727,7 +736,7 @@ fs.writeFileSync(path.join(outDir, 'transports-skipped.json'), JSON.stringify(sk
 // ---------------------------------------------------------------- stamp
 const git = (dir: string) => { try { return execSync(`git -C ${dir} rev-parse HEAD`, { encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 // bump when this generator's output changes for the same engine/content (the bots' render cache keys on it)
-const GEN_VERSION = 14; // 14: troll country (curated: Tenzing's doors, the stile, Harold's door out, the rocks and climbs, the arena, the pass, the stronghold stairs, the prison doors; Req.worn); // 13: closed trapdoors (transport `pre`: op the closed loc, then the climb op); // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
+const GEN_VERSION = 15; // 15: the ring of dueling (Duel Arena, Castle Wars); // 14: troll country (curated: Tenzing's doors, the stile, Harold's door out, the rocks and climbs, the arena, the pass, the stronghold stairs, the prison doors; Req.worn); // 13: closed trapdoors (transport `pre`: op the closed loc, then the climb op); // 12: the Tree Gnome Stronghold's south gate (CURATED); 11: the Witch's shed door out (shed key); 10: Witch's House exits (front door and back door, DOOR_RULES); 9: doors.json [10] = the open variant [id, x, z]
 // was 8; // 8: Biohazard doors and gates, the stew fence, the sheep pen exit, Hazeel rafts back, gated door directions (DOOR_RULES)
 // was 7; // 7: the Waterfall dungeon's way out (raised room, key door, dungeon door, ledge barrel)
 // was 6; // 6: walk-through edges straight across only // 5: locs.json (loc reach) // 4: one-way Draynor Manor doors (ONE_WAY)

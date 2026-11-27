@@ -1,0 +1,575 @@
+//! Castle Wars (docs/factions/features/castle-wars.md, content `scripts/minigames/game_castlewars/`). Every house's
+//! bot can be sent on it: bank what isn't allowed in, travel to the lobby (Ring of Duelling), enter through the Guthix
+//! (autofill) portal, and play for its own points. The bot reads only what a client is sent: the score overlay's
+//! text (IF_SETTEXT), the hint arrow, its own inventory and worn items, the other players' worn items (their team
+//! cloak, a carried standard) from their APPEARANCE blocks, the npcs and locs in view, and chat messages.
+//!
+//! The rules live in the content; this file is the player. `Brain::tick` is called every frame (the test harness
+//! `bin/castlewarstest.rs --game` and rcarmy's `Job::CastleWars` both drive it).
+use crate::net::Out;
+use crate::world::World;
+
+// ---- ids (server/content pack files; the castle-wars content branch)
+pub const COM_TITLE: u16 = 11402; // castlewars_overlay:title "Castle Wars: Saradomin" / "Castle Wars: waiting (Guthix)"
+pub const COM_SARA: u16 = 11403; // "Saradomin: N" (score in a game, players while waiting)
+pub const COM_SARA_FLAG: u16 = 11404; // "Flag: Safe|Taken|Dropped"
+pub const COM_ZAM: u16 = 11405;
+pub const COM_ZAM_FLAG: u16 = 11406;
+pub const COM_TIME: u16 = 11407; // "Time left: N min" / "Next game: N min" / "Game on: N min left"
+pub const COM_WORN: u16 = 1688; // wornitems:wear
+
+pub const LOC_SARA_PORTAL: u16 = 4387;
+pub const LOC_ZAM_PORTAL: u16 = 4388;
+pub const LOC_GUTHIX_PORTAL: u16 = 4408;
+pub const LOC_SARA_QUIT: u16 = 4406;
+pub const LOC_ZAM_QUIT: u16 = 4407;
+pub const LOC_SARA_STAND: u16 = 4377; // the empty stand ("Return")
+pub const LOC_ZAM_STAND: u16 = 4378;
+pub const LOC_SARA_STANDARD: u16 = 4882; // loc377_4902: the stand holding its standard ("Capture")
+pub const LOC_ZAM_STANDARD: u16 = 4883;
+pub const LOC_SARA_DROPPED: u16 = 4880; // loc377_4900: a dropped standard ("Take")
+pub const LOC_ZAM_DROPPED: u16 = 4881;
+pub const LOC_SARA_WAIT_EXIT: u16 = 4389;
+pub const LOC_ZAM_WAIT_EXIT: u16 = 4390;
+pub const LOC_ROCKS: u16 = 4437;
+pub const LOC_ROCKS_CRACKED: u16 = 4438;
+pub const LOC_CAVEWALL: u16 = 4448;
+pub const LOC_SARA_SPAWN_LADDER: u16 = 4897; // loc377_6280
+pub const LOC_ZAM_SPAWN_LADDER: u16 = 4898;
+pub const LOC_SARA_SPAWNDOOR: u16 = 4891; // loc377_4469 Energy Barrier
+pub const LOC_ZAM_SPAWNDOOR: u16 = 4892;
+pub const LOC_SARA_MAINDOOR_L: u16 = 4424;
+pub const LOC_SARA_MAINDOOR_R: u16 = 4423;
+pub const LOC_ZAM_MAINDOOR_L: u16 = 4428;
+pub const LOC_ZAM_MAINDOOR_R: u16 = 4427;
+pub const LOC_SARA_BROKEN_L: u16 = 4431;
+pub const LOC_ZAM_BROKEN_L: u16 = 4433;
+pub const LOC_SARA_SIDEDOOR: u16 = 4465;
+pub const LOC_SARA_SIDEDOOR_OPEN: u16 = 4466;
+pub const LOC_ZAM_SIDEDOOR: u16 = 4890; // loc377_4467
+pub const LOC_ZAM_SIDEDOOR_OPEN: u16 = 4468;
+pub const LOC_SARA_CATAPULT: u16 = 4382;
+pub const LOC_ZAM_CATAPULT: u16 = 4381;
+pub const LOC_SARA_CATAPULT_BROKEN: u16 = 4386;
+pub const LOC_TABLE_BANDAGES: u16 = 4458;
+pub const LOC_TABLE_TOOLBOX: u16 = 4459;
+pub const LOC_TABLE_ROCKS: u16 = 4460;
+pub const LOC_TABLE_BARRICADES: u16 = 4461;
+pub const LOC_TABLE_POTION: u16 = 4463;
+pub const LOC_TAP: u16 = 4482;
+pub const LOC_BANKCHEST: u16 = 4483;
+pub const LOC_STAIRS_UP: u16 = 4417; // castlewars_outsidestairs_saradomin (and 4418 zamorak)
+pub const LOC_TOPSTAIR: u16 = 4415;
+
+pub const OBJ_SARA_STANDARD: u16 = 3922; // obj377_4037 Saradomin banner
+pub const OBJ_ZAM_STANDARD: u16 = 3923;
+pub const OBJ_SARA_CLOAK: u16 = 3924; // obj377_4041 hooded cloak
+pub const OBJ_ZAM_CLOAK: u16 = 3925;
+pub const OBJ_BANDAGES: u16 = 3929;
+pub const OBJ_TOOLKIT: u16 = 3930;
+pub const OBJ_BARRICADE: u16 = 3931;
+pub const OBJ_EXPLOSIVE: u16 = 3927;
+pub const OBJ_TICKET: u16 = 3933;
+pub const OBJ_RED_HELM: u16 = 3937; // obj377_4071
+pub const OBJ_TINDERBOX: u16 = 590;
+pub const OBJ_ROCK: u16 = 3926; // obj377_4043 catapult rock
+pub const OBJ_BUCKET: u16 = 1925;
+pub const OBJ_BUCKET_WATER: u16 = 1929;
+pub const OBJ_COINS: u16 = 995;
+
+pub const NPC_LANTHUS: u16 = 1360;
+pub const NPC_BARRICADE_SARA: u16 = 1361;
+pub const NPC_BARRICADE_ZAM: u16 = 1363;
+pub const NPC_BARRICADE_SARA_BURNING: u16 = 1362;
+pub const NPC_BARRICADE_ZAM_BURNING: u16 = 1364;
+
+pub const SARA: u8 = 1;
+pub const ZAM: u8 = 2;
+
+// ---- places (Saradomin's; Zamorak's are the mirror: x' = 4799 - x, z' = 6207 - z)
+pub fn mirror((x, z): (i32, i32)) -> (i32, i32) { (4799 - x, 6207 - z) }
+pub fn tc(team: u8, sara: (i32, i32)) -> (i32, i32) { if team == ZAM { mirror(sara) } else { sara } }
+pub fn other(team: u8) -> u8 { if team == SARA { ZAM } else { SARA } }
+/// the lobby (Ring of Duelling landing, the portals' row, Lanthus, the bank chest)
+pub const LOBBY: (i32, i32) = (2442, 3086);
+pub const GUTHIX_PORTAL: (i32, i32) = (2436, 3089);
+pub const SARA_PORTAL: (i32, i32) = (2436, 3096);
+pub const ZAM_PORTAL: (i32, i32) = (2436, 3082);
+pub const BANKCHEST: (i32, i32) = (2444, 3083);
+/// Saradomin's standard on the tower roof (level 3)
+pub const SARA_STAND: (i32, i32) = (2429, 3074);
+/// the spawn room (level 1): 2423..2431 × 3072..3080; its west barrier and the trapdoor ladder up
+pub const SARA_SPAWN_BARRIER: (i32, i32) = (2422, 3076);
+pub const SARA_SPAWN_LADDER: (i32, i32) = (2429, 3074);
+/// the large door (level 0) and its outer side; the side door (level 0, west wall)
+pub const SARA_MAINDOOR: (i32, i32) = (2427, 3088);
+pub const SARA_MAINDOOR_OUT: (i32, i32) = (2427, 3089);
+pub const SARA_SIDEDOOR: (i32, i32) = (2415, 3073);
+/// the stairs, ground → roof: (level, x, z, loc) to op on the way up
+pub const SARA_STAIRS_UP: [(u8, i32, i32, u16); 3] = [(0, 2419, 3078, 4417), (1, 2428, 3081, 4417), (2, 2425, 3074, 4417)];
+pub const ZAM_STAIRS_UP: [(u8, i32, i32, u16); 3] = [(0, 2380, 3127, 4418), (1, 2369, 3126, 4418), (2, 2374, 3131, 4418)];
+/// the middle of the battlefield
+pub const FIELD: (i32, i32) = (2400, 3103);
+
+pub fn in_arena(x: i32, z: i32) -> bool { (2368..=2434).contains(&x) && (3072..=3135).contains(&z) }
+pub fn in_lobby(x: i32, z: i32) -> bool { (2435..=2452).contains(&x) && (3076..=3106).contains(&z) }
+/// the waiting rooms under the arena (rev 377): Saradomin's south-west, Zamorak's north-east
+pub fn in_waiting(x: i32, z: i32) -> u8 {
+    if (2370..=2390).contains(&x) && (9481..=9497).contains(&z) { SARA } else if (2410..=2431).contains(&x) && (9513..=9534).contains(&z) { ZAM } else { 0 }
+}
+pub const SARA_WAIT_EXIT: (i32, i32) = (2374, 9486);
+pub const ZAM_WAIT_EXIT: (i32, i32) = (2424, 9529);
+pub fn in_spawn_room(team: u8, x: i32, z: i32, level: u8) -> bool {
+    let (x, z) = tc(team, (x, z)); // the mirror is its own inverse
+    level == 1 && (2423..=2431).contains(&x) && (3072..=3080).contains(&z)
+}
+/// a team's castle, any floor (content ~cw_in_castle)
+pub fn in_castle(team: u8, x: i32, z: i32, level: u8) -> bool {
+    let (x, z) = tc(team, (x, z));
+    if level == 0 { (2414..=2431).contains(&x) && (3072..=3087).contains(&z) } else { (2411..=2433).contains(&x) && (3072..=3091).contains(&z) }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub enum Flag { #[default] Safe, Taken, Dropped }
+
+/// the game as the overlay shows it
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct View {
+    /// our team in a game (from the overlay title), 0 = not in a game
+    pub team: u8,
+    /// waiting in the lobby: the side we picked (1, 2, 3 = Guthix)
+    pub waiting: u8,
+    pub score: [u32; 2],
+    pub flag: [Flag; 2],
+    pub minutes: u32,
+}
+
+fn num_after(s: &str, key: &str) -> Option<u32> {
+    let i = s.find(key)? + key.len();
+    s[i..].trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+impl View {
+    pub fn read(w: &World) -> View {
+        let t = |c: u16| w.texts.get(&c).map(String::as_str).unwrap_or("");
+        let title = t(COM_TITLE);
+        let mut v = View::default();
+        if let Some(rest) = title.strip_prefix("Castle Wars: ") {
+            if let Some(side) = rest.strip_prefix("waiting (") {
+                v.waiting = if side.starts_with("Saradomin") { SARA } else if side.starts_with("Zamorak") { ZAM } else { 3 };
+            } else if rest.starts_with("Saradomin") { v.team = SARA; } else if rest.starts_with("Zamorak") { v.team = ZAM; }
+        }
+        let flag = |s: &str| if s.contains("Taken") { Flag::Taken } else if s.contains("Dropped") { Flag::Dropped } else { Flag::Safe };
+        v.score = [num_after(t(COM_SARA), "Saradomin:").unwrap_or(0), num_after(t(COM_ZAM), "Zamorak:").unwrap_or(0)];
+        v.flag = [flag(t(COM_SARA_FLAG)), flag(t(COM_ZAM_FLAG))];
+        v.minutes = num_after(t(COM_TIME), ":").unwrap_or(0);
+        v
+    }
+    pub fn flag_of(&self, team: u8) -> Flag { self.flag[(team.max(1) - 1) as usize] }
+    pub fn score_of(&self, team: u8) -> u32 { self.score[(team.max(1) - 1) as usize] }
+}
+
+/// the team another player is on, from the cloak it wears (its APPEARANCE block)
+pub fn team_of(w: &World, pid: u16) -> u8 {
+    match w.others.worn.get(&pid).map(|s| s[1]) { Some(OBJ_SARA_CLOAK) => SARA, Some(OBJ_ZAM_CLOAK) => ZAM, _ => 0 }
+}
+/// the standard another player carries (its APPEARANCE block's weapon slot)
+pub fn standard_of(w: &World, pid: u16) -> u8 {
+    match w.others.worn.get(&pid).map(|s| s[3]) { Some(OBJ_SARA_STANDARD) => SARA, Some(OBJ_ZAM_STANDARD) => ZAM, _ => 0 }
+}
+/// the standard we carry
+pub fn my_standard(w: &World) -> u8 {
+    if w.worn.count(OBJ_SARA_STANDARD) > 0 { SARA } else if w.worn.count(OBJ_ZAM_STANDARD) > 0 { ZAM } else { 0 }
+}
+/// the pids in view on a team
+pub fn players_on(w: &World, team: u8) -> Vec<u16> {
+    w.others.order.iter().copied().filter(|p| team_of(w, *p) == team).collect()
+}
+
+/// what may go in ([OSW] via the content's ~cw_allowed_item): potions, runes, worn/wielded combat gear (no capes),
+/// a tinderbox, tickets. Everything else (coins, food, tools, ore) is banked at the lobby chest first; a sworn
+/// Unbanked never opens a bank, so it hands such things to Oathbreaker before the trip (or drops what is junk).
+/// Potions are allowed but this list can't tell them (no potion table in the bots): they are banked, which only costs
+/// the bot its boost.
+pub fn allowed_in(obj: u16) -> bool {
+    (554..=566).contains(&obj) || obj == OBJ_TINDERBOX || obj == OBJ_TICKET || obj == OBJ_SARA_CLOAK || obj == OBJ_ZAM_CLOAK
+        || crate::gear::get(obj).is_some_and(|g| g.slot != "back")
+}
+
+// ---------------------------------------------------------------- the player
+/// what a bot does in the game, chosen from its combat stats and what the overlay shows (`Brain::pick_role`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum Role {
+    /// takes the enemy standard and carries it home (fast, sturdy fighters: the points)
+    Runner,
+    /// holds the stand room and hunts carriers of our standard
+    Defender,
+    /// sets barricades on the approach to our standard, burns the enemy's
+    Barricader,
+    /// loads and fires our catapult at the enemy's crowd
+    Gunner,
+    /// fights whoever is in reach (kills; the default)
+    Killer,
+}
+
+/// a stair to op on a castle floor, with where it lands (Saradomin's; `stairs` mirrors them for Zamorak). The 3-long
+/// stairs are anchored at the other end once mirrored (content castlewars_doors.rs2), so Zamorak's are listed.
+#[derive(Debug, Clone, Copy)]
+struct Stair { level: u8, at: (i32, i32), loc: u16 }
+fn stairs_up(team: u8) -> [Stair; 3] {
+    if team == ZAM {
+        [Stair { level: 0, at: (2380, 3127), loc: 4418 }, Stair { level: 1, at: (2369, 3126), loc: 4418 }, Stair { level: 2, at: (2374, 3131), loc: 4418 }]
+    } else {
+        [Stair { level: 0, at: (2419, 3078), loc: 4417 }, Stair { level: 1, at: (2428, 3081), loc: 4417 }, Stair { level: 2, at: (2425, 3074), loc: 4417 }]
+    }
+}
+/// the 1-tile top stairs going down from levels 1, 2, 3 (they mirror exactly)
+fn stairs_down(team: u8) -> [Stair; 3] {
+    let s = [Stair { level: 1, at: (2419, 3080), loc: LOC_TOPSTAIR }, Stair { level: 2, at: (2430, 3081), loc: LOC_TOPSTAIR }, Stair { level: 3, at: (2425, 3074), loc: LOC_TOPSTAIR }];
+    s.map(|st| Stair { at: tc(team, st.at), ..st })
+}
+/// the supply tables (2 wide, so their anchors don't mirror): (loc, Saradomin's, Zamorak's); bandages are on level 1
+pub fn table(team: u8, loc: u16) -> (i32, i32) {
+    let (s, z) = match loc {
+        LOC_TABLE_BANDAGES => ((2423, 3078), (2376, 3128)), LOC_TABLE_TOOLBOX => ((2429, 3075), (2370, 3131)),
+        LOC_TABLE_ROCKS => ((2423, 3075), (2376, 3131)), LOC_TABLE_BARRICADES => ((2429, 3073), (2370, 3133)),
+        LOC_TABLE_POTION => ((2426, 3075), (2373, 3131)), _ => ((2423, 3073), (2376, 3133)), // pickaxes
+    };
+    if team == ZAM { z } else { s }
+}
+fn standard_loc(team: u8) -> u16 { if team == SARA { LOC_SARA_STANDARD } else { LOC_ZAM_STANDARD } }
+fn dropped_loc(team: u8) -> u16 { if team == SARA { LOC_SARA_DROPPED } else { LOC_ZAM_DROPPED } }
+fn stand_loc(team: u8) -> u16 { if team == SARA { LOC_SARA_STAND } else { LOC_ZAM_STAND } }
+fn maindoor_l(team: u8) -> u16 { if team == SARA { LOC_SARA_MAINDOOR_L } else { LOC_ZAM_MAINDOOR_L } }
+fn barrier(team: u8) -> u16 { if team == SARA { LOC_SARA_SPAWNDOOR } else { LOC_ZAM_SPAWNDOOR } }
+fn standard_obj(team: u8) -> u16 { if team == SARA { OBJ_SARA_STANDARD } else { OBJ_ZAM_STANDARD } }
+
+/// One bot's Castle Wars play. It reads the game from what its client is sent and sends ordinary clicks.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Brain {
+    pub role: Role,
+    pub team: u8,
+    /// frames of the last click and what it was (a click is resent only after `RESEND` frames without progress)
+    last: u64,
+    last_what: String,
+    target: Option<u16>,
+    pub captures: u32,
+    pub deaths: u32,
+    pub games: u32,
+    seen_score: [u32; 2],
+    in_game_before: bool,
+    dialog_seq: u64,
+}
+
+/// frames (≈ ticks) before an unanswered click is sent again
+const RESEND: u64 = 5;
+
+impl Default for Brain { fn default() -> Self { Brain { role: Role::Killer, team: 0, last: 0, last_what: String::new(), target: None, captures: 0, deaths: 0, games: 0, seen_score: [0; 2], in_game_before: false, dialog_seq: 0 } } }
+
+impl Brain {
+    /// The role that maximises this bot's own expected points, from its stats and its side: the standard is the
+    /// points (a capture scores for the team, which wins tickets), so the sturdiest bots run; fighters kill (and stop
+    /// carriers); the weakest set barricades or work the catapult, where a death costs little. `slot` spreads equal
+    /// bots over the roles (the bot's index among its side's arrivals: it reads the overlay's head count).
+    pub fn pick_role(combat: u8, hp: u8, slot: u32) -> Role {
+        if combat >= 60 && hp >= 50 { return if slot % 3 == 0 { Role::Runner } else if slot % 3 == 1 { Role::Killer } else { Role::Defender }; }
+        if combat >= 35 { return if slot % 2 == 0 { Role::Killer } else { Role::Runner }; }
+        if slot % 2 == 0 { Role::Barricader } else { Role::Gunner }
+    }
+
+    fn click(&mut self, w: &World, what: &str) -> bool {
+        if self.last_what == what && w.frames < self.last + RESEND { return false; }
+        self.last = w.frames;
+        self.last_what = what.to_string();
+        true
+    }
+
+    /// One frame. Returns a short line of what it's doing (for logs), or None when it's waiting.
+    pub fn tick(&mut self, w: &World, out: &mut Out, slot: u32) -> Option<String> {
+        let (x, z, level) = w.pos()?;
+        let v = View::read(w);
+        if v.team == 0 {
+            if self.in_game_before { self.in_game_before = false; self.games += 1; }
+            if in_waiting(x, z) != 0 { return None; } // waiting costs nothing: no clicks
+            if in_lobby(x, z) {
+                if self.click(w, "guthix") { out.op_loc(1, LOC_GUTHIX_PORTAL, GUTHIX_PORTAL.0, GUTHIX_PORTAL.1, true); }
+                return Some("to the Guthix portal".into());
+            }
+            return Some("not at Castle Wars".into());
+        }
+        if !self.in_game_before || self.team != v.team {
+            self.in_game_before = true;
+            self.team = v.team;
+            self.role = Brain::pick_role(w.combat_level(), w.base_level(3), slot);
+            self.seen_score = v.score;
+        }
+        let team = self.team;
+        let enemy = other(team);
+        if v.score_of(team) > self.seen_score[(team - 1) as usize] && my_standard(w) == 0 && self.last_what == "score" { self.captures += 1; }
+        self.seen_score = v.score;
+        // heal: bandages under half hp
+        if w.level(3) * 2 < w.base_level(3) { if let Some(s) = w.inv.first_slot(OBJ_BANDAGES) { if self.click(w, "heal") { out.op_held1(OBJ_BANDAGES, s); } } }
+        // out of the spawn room first (whatever the role): the energy barrier
+        if in_spawn_room(team, x, z, level) {
+            if w.inv.count(OBJ_BANDAGES) < 2 && w.free_slots() > 2 {
+                let t = table(team, LOC_TABLE_BANDAGES);
+                if self.click(w, "bandages") { out.op_loc(1, LOC_TABLE_BANDAGES, t.0, t.1, true); }
+                return Some("bandages".into());
+            }
+            let b = tc(team, SARA_SPAWN_BARRIER);
+            if self.click(w, "barrier") { out.op_loc(1, barrier(team), b.0, b.1, true); }
+            return Some("leaving the spawn room".into());
+        }
+        let carrying = my_standard(w);
+        if carrying == enemy { return Some(self.carry_home(w, out, x, z, level)); }
+        if carrying == team { return Some(self.carry_home(w, out, x, z, level)); } // our own: home returns it
+        // a dropped enemy standard in view (the hint arrow): anyone picks it up
+        if v.flag_of(enemy) == Flag::Dropped { if let Some((2..=6, hx, hz)) = w.hint { if w.dist(hx as i32, hz as i32) <= 15 && level == 0 {
+            if self.click(w, "dropped") { out.op_loc(1, dropped_loc(enemy), hx as i32, hz as i32, true); }
+            return Some("picking up the dropped standard".into());
+        } } }
+        // our standard carried by an enemy in view: everyone near goes for the carrier
+        if let Some(c) = w.others.order.iter().copied().find(|p| team_of(w, *p) == enemy && standard_of(w, *p) == team) {
+            if self.click(w, &format!("attack {c}")) { out.op_player(2, c); }
+            return Some(format!("attacking our standard's carrier {c}"));
+        }
+        match self.role {
+            Role::Runner => Some(self.run_for_flag(w, out, &v, x, z, level)),
+            Role::Defender => Some(self.defend(w, out, x, z, level)),
+            Role::Barricader => Some(self.barricade(w, out, x, z, level)),
+            Role::Gunner => Some(self.gunner(w, out, x, z, level)),
+            Role::Killer => Some(self.kill(w, out, x, z, level)),
+        }
+    }
+
+    /// attack the nearest-in-list enemy in view (retargets when it leaves view)
+    fn fight(&mut self, w: &World, out: &mut Out) -> bool {
+        let enemies = players_on(w, other(self.team));
+        if enemies.is_empty() { self.target = None; return false; }
+        let t = match self.target { Some(t) if enemies.contains(&t) => t, _ => enemies[0] };
+        self.target = Some(t);
+        if self.click(w, &format!("attack {t}")) { out.op_player(2, t); }
+        true
+    }
+
+    /// down a castle we're inside, to its ground floor
+    fn descend(&mut self, w: &World, out: &mut Out, castle: u8, level: u8) -> String {
+        let s = stairs_down(castle)[(level - 1) as usize];
+        if self.click(w, &format!("down {level}")) { out.op_loc(1, s.loc, s.at.0, s.at.1, true); }
+        format!("down from floor {level}")
+    }
+    /// up a castle from floor `level` (0..2)
+    fn ascend(&mut self, w: &World, out: &mut Out, castle: u8, level: u8) -> String {
+        let s = stairs_up(castle)[level as usize];
+        if self.click(w, &format!("up {level}")) { out.op_loc(1, s.loc, s.at.0, s.at.1, true); }
+        format!("up from floor {level}")
+    }
+    /// a castle's large door from outside: walk in if it's open or broken; our own we open, the enemy's we attack
+    fn through_door(&mut self, w: &World, out: &mut Out, castle: u8) -> String {
+        let door = tc(castle, SARA_MAINDOOR);
+        let outside = tc(castle, SARA_MAINDOOR_OUT);
+        let inside = tc(castle, (2427, 3086));
+        let open = w.loc_changed(door.0, door.1) == Some(u16::MAX);
+        if open {
+            if self.click(w, "in") { out.move_click(inside.0, inside.1, true); }
+            return "through the large door".into();
+        }
+        if w.dist(outside.0, outside.1) > 2 {
+            if self.click(w, "to door") { out.move_click(outside.0, outside.1, true); }
+            return "to the large door".into();
+        }
+        if castle == self.team {
+            if self.click(w, "open door") { out.op_loc(1, maindoor_l(castle), door.0, door.1, true); }
+            "opening our door".into()
+        } else {
+            if self.click(w, "attack door") { out.op_loc(2, maindoor_l(castle), door.0, door.1, true); }
+            "breaking the enemy's door".into()
+        }
+    }
+    fn leave_castle(&mut self, w: &World, out: &mut Out, castle: u8) -> String {
+        let door = tc(castle, SARA_MAINDOOR);
+        let outside = tc(castle, SARA_MAINDOOR_OUT);
+        let open = w.loc_changed(door.0, door.1) == Some(u16::MAX);
+        if open || castle != self.team {
+            if self.click(w, "out") { out.move_click(outside.0, outside.1 + if castle == ZAM { -1 } else { 1 }, true); }
+            return "out of the castle".into();
+        }
+        let inside = tc(castle, (2427, 3086));
+        if w.dist(inside.0, inside.1) > 2 { if self.click(w, "to door in") { out.move_click(inside.0, inside.1, true); } return "to our door".into(); }
+        if self.click(w, "open door") { out.op_loc(1, maindoor_l(castle), door.0, door.1, true); }
+        "opening our door".into()
+    }
+
+    fn carry_home(&mut self, w: &World, out: &mut Out, x: i32, z: i32, level: u8) -> String {
+        let (team, enemy) = (self.team, other(self.team));
+        if in_castle(enemy, x, z, level) {
+            if level > 0 { return self.descend(w, out, enemy, level); }
+            return self.leave_castle(w, out, enemy);
+        }
+        if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
+        if level < 3 { return self.ascend(w, out, team, level); }
+        let st = tc(team, SARA_STAND);
+        // our standard on its stand, or the empty stand: both score ([C15]: our own isn't needed)
+        let on_stand = w.loc_changed(st.0, st.1);
+        let loc = if on_stand == Some(stand_loc(team)) { stand_loc(team) } else { standard_loc(team) };
+        if self.click(w, "score") { out.op_loc(1, loc, st.0, st.1, true); }
+        "scoring".into()
+    }
+
+    fn run_for_flag(&mut self, w: &World, out: &mut Out, v: &View, x: i32, z: i32, level: u8) -> String {
+        let (team, enemy) = (self.team, other(self.team));
+        if in_castle(team, x, z, level) {
+            if level > 0 { return self.descend(w, out, team, level); }
+            return self.leave_castle(w, out, team);
+        }
+        if v.flag_of(enemy) != Flag::Safe {
+            // a teammate has it: escort (fight whoever is near), else head for the field's middle
+            if self.fight(w, out) { return "escorting".into(); }
+            if self.click(w, "field") { out.move_click(FIELD.0, FIELD.1, true); }
+            return "to the field".into();
+        }
+        if !in_castle(enemy, x, z, level) { return self.through_door(w, out, enemy); }
+        if level < 3 { return self.ascend(w, out, enemy, level); }
+        let st = tc(enemy, SARA_STAND);
+        if self.click(w, "take") { out.op_loc(1, standard_loc(enemy), st.0, st.1, true); }
+        "taking their standard".into()
+    }
+
+    fn defend(&mut self, w: &World, out: &mut Out, x: i32, z: i32, level: u8) -> String {
+        let team = self.team;
+        if self.fight(w, out) { return "defending".into(); }
+        if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
+        if level < 3 { return self.ascend(w, out, team, level); }
+        "on our roof".into()
+    }
+
+    fn kill(&mut self, w: &World, out: &mut Out, x: i32, z: i32, level: u8) -> String {
+        let team = self.team;
+        if in_castle(team, x, z, level) {
+            if level > 0 { return self.descend(w, out, team, level); }
+            return self.leave_castle(w, out, team);
+        }
+        if self.fight(w, out) { return "fighting".into(); }
+        if w.dist(FIELD.0, FIELD.1) > 6 && self.click(w, "field") { out.move_click(FIELD.0 + (self.team as i32) * 2 - 3, FIELD.1, true); }
+        "to the field".into()
+    }
+
+    /// barricades on the field in front of our door; burns enemy barricades in view with a tinderbox
+    fn barricade(&mut self, w: &World, out: &mut Out, x: i32, z: i32, level: u8) -> String {
+        let team = self.team;
+        let enemy_barricade = if team == SARA { NPC_BARRICADE_ZAM } else { NPC_BARRICADE_SARA };
+        if let (Some(n), Some(s)) = (w.npcs.list.iter().find(|n| n.ntype == enemy_barricade), w.inv.first_slot(OBJ_TINDERBOX)) {
+            if self.click(w, "burn") { out.op_npc_u(n.nid, OBJ_TINDERBOX, s); }
+            return "burning their barricade".into();
+        }
+        if let Some(s) = w.inv.first_slot(OBJ_BARRICADE) {
+            if in_castle(team, x, z, level) {
+                if level > 0 { return self.descend(w, out, team, level); }
+                return self.leave_castle(w, out, team);
+            }
+            let spot = tc(team, (2427 - (self.last as i32 % 5) + 2, 3092));
+            if w.dist(spot.0, spot.1) > 1 { if self.click(w, "to spot") { out.move_click(spot.0, spot.1, true); } return "to a barricade spot".into(); }
+            if self.click(w, "set up") { out.op_held1(OBJ_BARRICADE, s); }
+            return "setting up a barricade".into();
+        }
+        // stock up in our castle: a barricade from the table (and a tinderbox once)
+        if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
+        if level > 0 { return self.descend(w, out, team, level); }
+        if w.inv.count(OBJ_TINDERBOX) == 0 && w.chat.is_some() {
+            if let Some(opts) = w.choice_options() { if let Some((c, _)) = opts.iter().find(|(_, t)| t.contains("tinderbox")) { out.if_button(*c); return "a tinderbox".into(); } }
+        }
+        if w.inv.count(OBJ_TINDERBOX) == 0 {
+            let t = table(team, LOC_TABLE_TOOLBOX);
+            if self.click(w, "toolbox") { out.op_loc(1, LOC_TABLE_TOOLBOX, t.0, t.1, true); }
+            return "to the toolbox table".into();
+        }
+        let t = table(team, LOC_TABLE_BARRICADES);
+        if self.click(w, "barricade table") { out.op_loc(1, LOC_TABLE_BARRICADES, t.0, t.1, true); }
+        "a barricade from the table".into()
+    }
+
+    /// rocks from the table, then the catapult on the battlements, aimed at the field's middle
+    fn gunner(&mut self, w: &World, out: &mut Out, x: i32, z: i32, level: u8) -> String {
+        let team = self.team;
+        if w.inv.count(OBJ_ROCK) == 0 {
+            if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
+            if level == 1 && self.on_battlements(x, z) {
+                // no way down from the battlements but a death or the game's end (content: ours): fight from here
+                if self.fight(w, out) { return "fighting from the battlements".into(); }
+                return "on the battlements, out of rocks".into();
+            }
+            if level > 0 { return self.descend(w, out, team, level); }
+            let t = table(team, LOC_TABLE_ROCKS);
+            if self.click(w, "rocks") { out.op_loc(1, LOC_TABLE_ROCKS, t.0, t.1, true); }
+            return "rocks from the table".into();
+        }
+        if level == 0 {
+            if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
+            let linked = tc(team, (2417, 3074));
+            let loc = if team == SARA { 4419 } else { 4420 };
+            let at = if team == SARA { linked } else { (2382, 3131) };
+            if self.click(w, "to battlements") { out.op_loc(1, loc, at.0, at.1, true); }
+            return "up to the battlements".into();
+        }
+        if !self.on_battlements(x, z) { return self.descend(w, out, team, level); }
+        if w.count_dialog_seq > self.dialog_seq && self.last_what.starts_with("aim") {
+            // the two prompts: X then Y (the field's middle, 13 by 15 from our catapult)
+            let n = if self.last_what == "aim" { 13 } else { 15 };
+            out.resume_count(n);
+            self.dialog_seq = w.count_dialog_seq;
+            self.last_what = if n == 13 { "aim y".into() } else { "aimed".into() };
+            self.last = w.frames;
+            return "aiming".into();
+        }
+        if self.last_what.starts_with("aim") && w.frames < self.last + 8 { return "aiming".into(); }
+        let c = tc(team, (2413, 3088));
+        let (c, loc) = if team == SARA { (c, LOC_SARA_CATAPULT) } else { ((2384, 3117), LOC_ZAM_CATAPULT) };
+        let from = tc(team, (2416, 3089));
+        if self.click(w, "catapult") { out.op_loc_from(1, loc, c.0, c.1, from, true); self.last_what = "aim".into(); self.dialog_seq = w.count_dialog_seq; }
+        "firing the catapult".into()
+    }
+    fn on_battlements(&self, x: i32, z: i32) -> bool { let (x, z) = tc(self.team, (x, z)); (2411..=2420).contains(&x) && (3072..=3091).contains(&z) }
+}
+
+// ---------------------------------------------------------------- the rcarmy job (Job::CastleWars)
+static BRAINS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Brain>>> = std::sync::LazyLock::new(Default::default);
+
+/// where this bot stands: playing or waiting (the brain's business), in the lobby, or elsewhere (travel)
+pub fn at_castle_wars(x: i32, z: i32) -> bool { in_lobby(x, z) || in_waiting(x, z) != 0 || in_arena(x, z) || ((2368..=2431).contains(&x) && (9472..=9535).contains(&z)) }
+
+/// one think of a bot on `Job::CastleWars`. Away from the arena it travels to the lobby (webwalk: the Ring of
+/// Duelling's Castle Wars teleport is the way in; the lobby can't be reached on foot). In the lobby it banks what may
+/// not go in at the bank chest, then the brain plays. A sworn Unbanked never opens the chest (its oath,
+/// swarm::oath): it goes in only carrying what's allowed, so it hands its coins and loot to Oathbreaker first; until
+/// then it waits in the lobby and says so once.
+pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &std::sync::Arc<std::sync::Mutex<crate::army::Shared>>) {
+    use crate::exec::{Action, BankOp};
+    let Some((x, z, _)) = w.pos() else { return };
+    if exec.busy() { let _ = exec.tick(w, out); return; }
+    if !at_castle_wars(x, z) {
+        exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, LOBBY.0, LOBBY.1, 3))]);
+        let _ = exec.tick(w, out);
+        return;
+    }
+    if in_lobby(x, z) && View::read(w).team == 0 {
+        let banned: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !allowed_in(*o)).collect();
+        if !banned.is_empty() {
+            let sworn = crate::oath::member(&sh.lock().unwrap(), name);
+            if sworn {
+                let mut b = BRAINS.lock().unwrap();
+                let br = b.entry(name.to_string()).or_default();
+                if br.last_what != "oath" { br.last_what = "oath".into(); sh.lock().unwrap().event(format!("{name}: Castle Wars: sworn Unbanked carrying {banned:?}: hand it to Oathbreaker first (no bank)")); }
+                return;
+            }
+            let mut ops: Vec<BankOp> = banned.iter().map(|o| BankOp::DepositAll(*o)).collect();
+            ops.dedup();
+            exec.set(vec![Action::BankOps { booth: (LOC_BANKCHEST, BANKCHEST.0, BANKCHEST.1), ops, timeout: 30 }]);
+            let _ = exec.tick(w, out);
+            return;
+        }
+    }
+    let slot = name.bytes().fold(0u32, |a, c| a.wrapping_mul(31).wrapping_add(c as u32));
+    let mut b = BRAINS.lock().unwrap();
+    let br = b.entry(name.to_string()).or_default();
+    let _ = br.tick(w, out, slot);
+}

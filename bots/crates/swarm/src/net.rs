@@ -127,6 +127,15 @@ impl Out {
     /// OPPLAYERT: cast spell component `com` on player `pid` (Tele Other, docs/FACTIONS.md)
     pub fn op_player_t(&mut self, pid: u16, com: u16) { self.send(prot::client::OPPLAYERT, prot::client_len::OPPLAYERT, &Self::p2s(&[pid as i32, com as i32])); }
     pub fn op_player_trade(&mut self, pid: u16) { self.send(prot::client::OPPLAYER4, prot::client_len::OPPLAYER4, &Self::p2s(&[pid as i32])); }
+    /// OPPLAYER1-5 on player `pid` (Castle Wars: 2 = Attack, 5 = Take-from)
+    pub fn op_player(&mut self, op: u8, pid: u16) {
+        let opcode = match op { 1 => prot::client::OPPLAYER1, 2 => prot::client::OPPLAYER2, 3 => prot::client::OPPLAYER3, 4 => prot::client::OPPLAYER4, _ => prot::client::OPPLAYER5 };
+        self.send(opcode, 2, &Self::p2s(&[pid as i32]));
+    }
+    /// OPPLAYERU: use a held item on player `pid` (pid, obj, slot, com): bandages on a teammate
+    pub fn op_player_u(&mut self, pid: u16, obj: u16, slot: usize) {
+        self.send(prot::client::OPPLAYERU, prot::client_len::OPPLAYERU, &Self::p2s(&[pid as i32, obj as i32, slot as i32, crate::ids::COM_INVENTORY as i32]));
+    }
     /// public chat (colour 0, effect 0). One per tick: the server drops a second in the same tick (socialProtect)
     pub fn say(&mut self, text: &str) {
         self.send(prot::client::MESSAGE_PUBLIC, prot::client_len::MESSAGE_PUBLIC, &rs_proto::chat::message_public(0, 0, text));

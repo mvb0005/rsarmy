@@ -123,6 +123,9 @@ pub struct World {
     /// private messages received, newest last, at most HEARD_CAP
     #[serde(skip)]
     pub pms: std::collections::VecDeque<(String, String, u64)>,
+    /// the hint arrow (HINT_ARROW): (type, a, b): type 1 npc a, 2-6 a tile (a = x, b = z), 10 player slot a; None = off
+    #[serde(skip)]
+    pub hint: Option<(u8, u16, u16)>,
 }
 
 pub const HEARD_CAP: usize = 50;
@@ -281,6 +284,7 @@ impl World {
             prot::server::VARP_LARGE => { let mut b = b(); let id = b.g2(); let v = b.g4() as i32; self.varps.insert(id, v); }
             prot::server::UPDATE_RUNENERGY => { self.run_energy = b().g1(); }
             prot::server::IF_SETTEXT => { let mut b = b(); let com = b.g2(); let t = b.gjstr(); self.texts.insert(com, t); self.text_frame.insert(com, self.frames); }
+            prot::server::HINT_ARROW => { let mut b = b(); let ty = b.g1(); let a = b.g2(); let c = b.g2(); self.hint = if ty == 255 { None } else { Some((ty, a, c)) }; }
             prot::server::IF_SETCOLOUR => { let mut b = b(); let com = b.g2(); let c = b.g2(); self.if_colours.insert(com, c); }
             prot::server::IF_SETOBJECT => { let mut b = b(); let com = b.g2(); let obj = b.g2(); self.if_objects.insert(com, obj); }
             prot::server::P_COUNTDIALOG => { self.count_dialog_seq += 1; }

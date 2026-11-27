@@ -39,6 +39,30 @@ pub struct Others {
     /// our own anim in the last packet decoded (the local player's block): a melee swing plays it in the swing's tick
     #[serde(skip)]
     pub my_anim: Option<u16>,
+    /// each player's worn objs by wear slot (0..12, 0 = nothing or body kit), from the APPEARANCE block: what a client
+    /// draws (a Castle Wars team cloak, a carried standard). Kept like the names: the block comes only on a change.
+    #[serde(skip)]
+    pub worn: HashMap<u16, [u16; 12]>,
+    /// combat level from the APPEARANCE block
+    #[serde(skip)]
+    pub combat: HashMap<u16, u8>,
+}
+
+/// worn obj ids by slot from an APPEARANCE block body (server: Player.generateAppearance): gender, headicons, then per
+/// slot 0 (empty), or a u16: 0x200 + obj id, or an idk; a transmogrified player sends 0xFFFF + npc id and stops
+pub fn appearance_worn(a: &[u8]) -> [u16; 12] {
+    let mut out = [0u16; 12];
+    let mut p = 2;
+    for slot in 0..12 {
+        let Some(&hi) = a.get(p) else { break };
+        if hi == 0 { p += 1; continue; }
+        let Some(&lo) = a.get(p + 1) else { break };
+        let v = ((hi as u16) << 8) | lo as u16;
+        p += 2;
+        if v == 0xFFFF { break; }
+        if v >= 0x200 { out[slot] = v - 0x200; }
+    }
+    out
 }
 
 impl Others {
@@ -112,7 +136,9 @@ impl Others {
                 if n >= 11 {
                     let name = u64::from_be_bytes(a[n - 11..n - 3].try_into().unwrap());
                     if let Some(nm) = chat::from_base37(name) { self.names.insert(pid, nm); }
+                    self.combat.insert(pid, a[n - 3]);
                 }
+                self.worn.insert(pid, appearance_worn(a));
                 p += 1 + n;
             }
             let mut skip = 0;
