@@ -1105,3 +1105,30 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 - **`paid`** is the mean over aspects (with a qty) of min(1, delivered/qty); allocation is named Work first, then build
   order; surplus is a gift. Tested live on tw-castle-wars: 5,000 steel notes 5 ticks, three kinds 15 ticks, 700 runes 11 ticks, a
   gift 5 ticks.
+
+## 2026-11-27: Castle Wars, Season 1 (castle-wars)
+- **Today's game where the ruling is silent**, on a regular (not dedicated) world: tickets 3/1 for a shut-out win,
+  2/1 a win, 1 each for 0–0, 2 each for a scoring draw, 15 minutes in the game to earn any; only potions, runes and
+  combat gear go in (no food, coins or capes); bandages heal 10% of max hp and 30% energy; 2 minutes between games.
+- **The autofill portal** (ruling): Guthix puts you on the side with fewer players (then the lower combat total, or
+  mid-game the lower score); at the start, sides more than one apart are evened by moving autofill players (ours).
+  Red/blue picks are refused while that side is ahead.
+- **One controller, on Lanthus**: his varns hold the one game and his 5-tick `ai_timer` runs it (the Fishing Trawler's
+  pattern). Counts and flag holders are recomputed from the world on every timer. Overlay text is sent only when a
+  version number moves (a score, a flag state, a minute), so waiting players cost an idle player's tick.
+- **Rev 377 imports, not stand-ins**: the underground (waiting rooms, tunnels), the 377 surface square (energy
+  barriers, bandages in the spawn rooms), Lanthus, the barricades (NPCs, as in OSRS), standards (locs on the stand
+  and when dropped, as in 377), hooded cloaks, every supply and reward obj. The team cloak is 377's *hooded* cloak:
+  the asset decides it, so today's split hood and cloak are rewards only.
+- **Team cap 20 a side (ours)**: the real rules give none; the spec's arithmetic puts 20v20 at about 7 ms worst case.
+- **The battlements are bridged tiles** (map flag 2 on level 1): the server holds them on level 0, which is where the
+  catapults, the linked stair's landing and the climbing ropes work.
+- **Shared-file edits** (one line each, a carve-out like the Duel Arena's): `pvp_combat.rs2` (both attack checks),
+  `pk_skull.rs2`, `death.rs2`, `login.rs2`, `logout.rs2`, `equip.rs2` (equip and unequip), `teleport.rs2`
+  (no teleporting out: ours), `ring_of_dueling.rs2` (the Castle Wars option), `multiway.csv` (two appended blocks:
+  m37_48 all floors, the tunnels m37_148), and one NPC spawn line in `m38_48.jm2`.
+- **Bots** read only the client's view: the overlay text, the hint arrow, worn cloaks and carried standards in other
+  players' APPEARANCE blocks, npcs and locs in view. `swarm::castlewars::Brain` picks a role by combat level
+  (runner, defender, killer, barricader, gunner); `Job::CastleWars` in rcarmy travels by the Ring of Duelling
+  (a new webwalk transport, gen 15) and banks at the lobby chest; a sworn Unbanked never banks, so it must hand its
+  coins and loot to Oathbreaker before it goes.
