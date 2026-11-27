@@ -104,16 +104,20 @@ async fn main() -> Result<()> {
     let (mut host, mut port, mut web_port) = ("127.0.0.1".to_string(), 53644u16, 18938u16);
     let mut key = format!("{root}/keys/login-rsa.json");
     let mut name = format!("sl{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 100_000_000);
+    let (mut prep, mut watch, mut minutes) = (false, None::<String>, 90u64);
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?,
-            "--key" => key = v()?, "--name" => name = v()?, _ => anyhow::bail!("unknown arg {k}"),
+            "--key" => key = v()?, "--name" => name = v()?,
+            "--prep" => prep = true, "--watch" => watch = Some(v()?), "--minutes" => minutes = v()?.parse()?, _ => anyhow::bail!("unknown arg {k}"),
         }
     }
     anyhow::ensure!(port != 43594, "refusing to run against the cluster's world port (43594): slayertest uses cheats");
+    if let Some(log) = watch { return watch_log(&log, minutes).await; }
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    if prep { return prep_steel(&ep, &name).await; }
     let mut b = Bot::login(&ep, &name).await?;
     b.pump(2500).await?;
     let mut fails = vec![];
@@ -186,4 +190,44 @@ async fn main() -> Result<()> {
 
     b.ss.out.logout(); b.ss.flush().await?;
     if fails.is_empty() { println!("PASS slayertest (content)"); Ok(()) } else { anyhow::bail!("FAIL slayertest: {} check(s): {fails:?}", fails.len()) }
+}
+
+/// Part 2 setup: a test account with a Steel's stats (Ned Steel is combat 73), out of the tutorial, at Edgeville, with
+/// coins for the gem, a mithril scimitar and food. Then run rcarmy on it (control "slayer": [name], "slayer_test": true).
+async fn prep_steel(ep: &Endpoint, name: &str) -> Result<()> {
+    let mut b = Bot::login(ep, name).await?;
+    b.pump(2500).await?;
+    for c in ["setvar tutorial 1000", "tele 0,48,54,22,37", "setstat attack 60", "setstat strength 60", "setstat defence 55", "setstat hitpoints 60",
+              "setstat prayer 43", "give coins 200", "give mithril_scimitar 1", "give lobster 10"] { b.cheat(c).await?; }
+    b.ss.out.logout(); b.ss.flush().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut b = Bot::login(ep, name).await?; b.pump(2500).await?;
+    let slot = b.slot(1329).or_else(|| b.w.inv.slots.iter().position(|s| s.is_some_and(|(o, _)| o != 995 && o != 379)));
+    if let Some(s) = slot { if let Some(Some((o, _))) = b.w.inv.slots.get(s).copied() { b.ss.out.wield_slot(o, s); b.ss.flush().await?; b.pump(1200).await?; } }
+    println!("{name}: combat {}, at {:?}, inv {:?}, worn {:?}", b.w.combat_level(), b.w.pos(), b.w.inv.slots.iter().flatten().collect::<Vec<_>>(), b.w.worn.slots.iter().flatten().collect::<Vec<_>>());
+    b.ss.out.logout(); b.ss.flush().await?;
+    Ok(())
+}
+
+/// Part 2 check: follow rcarmy's log until the bot has completed three different tasks, one of them Krystilia's.
+async fn watch_log(path: &str, minutes: u64) -> Result<()> {
+    let t0 = std::time::Instant::now();
+    loop {
+        let txt = std::fs::read_to_string(path).unwrap_or_default();
+        let done: Vec<&str> = txt.lines().filter(|l| l.contains("SLAYER") && l.contains("TASK COMPLETE")).collect();
+        let mut kinds: Vec<String> = done.iter().filter_map(|l| l.split("TASK COMPLETE ").nth(1)).map(|r| r.split(':').next().unwrap_or("").to_string()).collect();
+        kinds.dedup();
+        let distinct: std::collections::HashSet<&String> = kinds.iter().collect();
+        let wild = kinds.iter().any(|k| k.contains("Krystilia"));
+        if distinct.len() >= 3 && wild {
+            for l in &done { println!("{l}"); }
+            println!("PASS slayertest (bot): {} tasks completed, {} different, Krystilia's included, in {:.0} min", done.len(), distinct.len(), t0.elapsed().as_secs_f64() / 60.0);
+            return Ok(());
+        }
+        if t0.elapsed() > Duration::from_secs(minutes * 60) {
+            for l in &done { println!("{l}"); }
+            anyhow::bail!("FAIL slayertest (bot): after {minutes} min, {} completed ({} different, Krystilia's {wild})", done.len(), distinct.len());
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
 }

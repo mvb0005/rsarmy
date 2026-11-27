@@ -109,7 +109,7 @@ pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064,
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
 /// Wilderness pen, Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
-    if pen.name == HOBGOBLINS.name { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
+    if pen.name == HOBGOBLINS.name || pen.name.starts_with("wild ") { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
 }
 /// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user
 /// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
@@ -247,6 +247,8 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
     out
 }
 pub fn pen_of(name: &str) -> Option<&'static Pen> {
+    // a Slayer Steel's task pen comes first, ahead of re-deals (slayer.rs)
+    if let Some(p) = crate::slayer::pen(name) { return Some(p); }
     if let Some((p, until)) = MOVED.lock().unwrap().get(name) { if Instant::now() < *until { return Some(p); } }
     ASSIGN.lock().unwrap().get(name).copied()
 }
@@ -262,6 +264,7 @@ pub fn redeal_pick(cur: &Pen, lvl: u8, load: &dyn Fn(&Pen) -> usize) -> Option<&
 }
 /// after IDLE_REDEAL with no target, moves the fighter to another pen for REDEAL_FOR
 fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
+    if crate::slayer::pen(name).is_some() { return; } // a Slayer task's pen is not re-dealt
     let mut t = IDLE.lock().unwrap();
     if !idle { t.remove(name); return; }
     let since = *t.entry(name.to_string()).or_insert_with(Instant::now);
@@ -720,6 +723,8 @@ fn altar_plan(name: &str, w: &World, pen: &Pen) -> Option<Vec<Action>> {
 /// loot at the Falador west bank (iron daggers, bones: up to 23 slots, 2026-11-17); after that, only its pen's item is
 /// ever picked up.
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
+    // Slayer: a gem, a task, the gem's Check (slayer.rs); then the fight below, in the task's pen
+    if let Some(v) = crate::slayer::plan(name, w) { return v; }
     let Some(pen) = pen_for(name, w) else { return vec![] };
     note_talismans(name, w);
     let (fbank, fbooth) = food_bank(pen);
@@ -780,7 +785,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
         return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
     }
-    let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD;
+    let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == crate::slayer::GEM || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD;
     let near_fal = w.dist(crate::ids::FAL_WEST_BANK.0, crate::ids::FAL_WEST_BANK.1) <= 25;
     if near_fal {
         let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep(*o)).collect();

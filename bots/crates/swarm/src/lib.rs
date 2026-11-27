@@ -37,6 +37,7 @@ pub mod routes;
 pub mod sched;
 pub mod task;
 pub mod site;
+pub mod slayer;
 pub mod stock;
 pub mod supply;
 pub mod travel;

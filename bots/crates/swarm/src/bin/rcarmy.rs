@@ -754,6 +754,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // hide trade, "I can't reach that!", 2026-11-17)
                 if job == Job::Duelist && !questing && !on_stage && rec.is_none() && !meeting { swarm::farm::cook_tick(name, &w, &mut ss.out, sh, &mut qfood, exec.busy()); }
                 if job == Job::Duelist { swarm::duel::publish_levels(name, &w, sh); }
+                if job == Job::Duelist { swarm::slayer::observe(name, &w); }
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !hide_job && !loot_job && !trade_recent && !meeting && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
@@ -942,6 +943,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "handover": [{from, to, obj, n, bank}] → cross-pod hand-overs; the same list goes into both pods' files (handover.rs)
     swarm::handover::set_control(&v["handover"]);
     swarm::deliver::set_control(&v["deliver"]);
+    // "slayer": [names] or N → those Steels run Slayer; "slayer_test": true → test-world harness cheats (slayer.rs)
+    swarm::slayer::set_control(&v["slayer"], &v["slayer_test"]);
     // "meet_test": "<Steel>" → that Steel wants 300 feathers by PM meet, once per new value (chatmarket.rs)
     if let Some(n) = v["meet_test"].as_str().filter(|n| !n.is_empty()) { if swarm::chatmarket::test_want(n) { s.event(format!("control: meet_test → {n}")); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);
@@ -1120,6 +1123,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
     let mut a = args()?;
+    swarm::slayer::set_port(a.port);
     // sessions the keeper holds for us (the previous container handed them over on a deploy): resume them
     if let (Some(kp), None) = (swarm::keeper::path(), &a.resume) {
         match swarm::keeper::take(&kp) {
