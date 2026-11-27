@@ -33,7 +33,7 @@ incentivised to do their content in droves. Always able to provide resources for
 
   A house that hoards scores less than one that supplies. Slice C's `accomplish.py` counts these first.
 
-## Season 1 features: re-vote pending (2026-11-26)
+## Season 1 features: chosen by re-vote (2026-11-26)
 The user **voided the first vote**: "We should redo the voting but make the features actual runescape features we
 would add. slayer and I guess rune pouches would count but other things are more ambiguous. Deposit boxes are not a
 feature we should be looking for." Later: "castle wars sounds fun... the place exists it is just not implemented (may
@@ -51,8 +51,21 @@ absence from rev 274 confirmed. These are the `covets` in `infra/k8s/army/factio
 | Iron Oath | Slayer (Jan 2005), Barrows (May 2005), TzHaar Fight Cave (Oct 2005) |
 | Unbanked | Bounty Hunter (Dec 2007), Clan Wars (Dec 2007), Castle Wars (Dec 2004; its arena locs are already in our cache) |
 
-**Winners: pending.** They go here when the poll closes. Each winner is built to its real later implementation
-(memory: faithful-later-features).
+**Winners (re-vote closed 2026-11-26: 490 of 490 ballots; data `bots/data/elections/season1-v2/` on
+`worktree-lore-council`).** Each house's own members agreed with the world.
+
+| house | Season 1 feature | score | runners-up | RS2 release |
+|---|---|---|---|---|
+| Falador Charter | **Grand Exchange** | 1950 | Construction 1422, Clan Chat 1348 | 2007 |
+| Greenwardens | **Farming** | 1596 | Fairy rings 1447, Hunter 1096 | Jul 2005 |
+| Iron Oath | **Slayer** | 1101 | Barrows 884, TzHaar Fight Cave 793 | Jan 2005 |
+| Ninth Altar | **the Abyss + essence pouches** | 1528 | Death altar 1133, Astral altar 1041 | Jun 2005 |
+| Unbanked | **Castle Wars** | 935 | Clan Wars 652, Bounty Hunter 144 | Dec 2004 (the arena locs are already in our cache) |
+
+Each one is built to its real later implementation (memory: faithful-later-features): research and cite the
+mechanics first, then build, and the owning house's bots automate it. They are not equal in size. The Grand Exchange
+(engine order book, offer interfaces) and Farming (a new skill, growth timers, patches across the map) are the big
+ones. Castle Wars has its map already. Slayer and the Abyss are mid-sized. Plan the parallel work with that in mind.
 
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`

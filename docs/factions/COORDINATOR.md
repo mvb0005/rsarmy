@@ -32,13 +32,12 @@ game state. All of it runs on one world (world-0) with the client API frozen, an
 - No bot-convenience server changes. The narrator never runs per tick. **Update (user, 2026-11-26): the llama.cpp
   chronicler pod is off (replicas 0); Claude writes the councils.** See the lore-council session's ADR in docs/DECISIONS.md.
 
-## FIRST: the five features decision. A RE-VOTE IS RUNNING (2026-11-26).
-The user voided the first vote ("make the features actual runescape features we would add ... Deposit boxes are not
-a feature we should be looking for"). The re-vote's candidates are real later RS2 features, three per house (Faction
-`spec.covets`, `docs/FACTIONS.md` "Season 1 features"). Castle Wars is on the list for the Unbanked; its arena is
-already in our cache. Wait for the lore-council session to report the winners, then confirm them with the user. Build
-each winner to its **real later implementation**: research and cite the mechanics first (memory:
-faithful-later-features), as Tele Other was.
+## FIRST: the five features are decided (re-vote, 2026-11-26)
+The Grand Exchange (Charter), Farming (Greenwardens), Slayer (Iron Oath), the Abyss + essence pouches (Ninth Altar),
+and Castle Wars (Unbanked). See `docs/FACTIONS.md`, "Season 1 features". For each one, a fresh agent first writes a
+**sourced mechanics spec** (wiki and update posts, every rule cited, unknowns marked). Then it maps the spec onto
+rev-274 content and the frozen client, then builds, then the owning house's bots automate it. Run the five in
+parallel. The Grand Exchange and Farming are the big ones; Castle Wars already has its arena in our cache.
 
 ## State at handoff
 - Root branch `factions`, pushed, not merged to main. Commits: the Faction CRD and labels (`bots/tools/factions.py

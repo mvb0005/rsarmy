@@ -6,6 +6,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: ninth-altar, namespace: rsarmy}
 spec:
+  season1: abyss-essence-pouches   # won the Season 1 re-vote (docs/FACTIONS.md)
   title: The Ninth Altar
   creed: Runecraft mystics. Essence is scripture, and the Runelord keeps the altar.
   motto: Every trip shortened is a prayer answered.
@@ -28,6 +29,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: falador-charter, namespace: rsarmy}
 spec:
+  season1: grand-exchange   # won the Season 1 re-vote (docs/FACTIONS.md)
   title: The Falador Charter
   creed: Merchant guild and quartermasters. Ledgers, kits and coin.
   motto: No kit unissued, no order unfilled.
@@ -47,6 +49,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: greenwardens, namespace: rsarmy}
 spec:
+  season1: farming   # won the Season 1 re-vote (docs/FACTIONS.md)
   title: The Greenwardens
   creed: Foresters and fletchers who live off the land and owe no one.
   motto: The forest keeps its own bank.
@@ -66,6 +69,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: iron-oath, namespace: rsarmy}
 spec:
+  season1: slayer   # won the Season 1 re-vote (docs/FACTIONS.md)
   title: The Iron Oath
   creed: Sworn fighters and questers. Prayer flicked to the tick.
   motto: Fed by the Charter, feared by the rest.
@@ -86,6 +90,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: unbanked, namespace: rsarmy}
 spec:
+  season1: castle-wars   # won the Season 1 re-vote (docs/FACTIONS.md)
   title: The Unbanked
   creed: Deserters and raiders. They carry everything they own, and lose it when they fall.
   motto: Your bank is just a place we haven't been.

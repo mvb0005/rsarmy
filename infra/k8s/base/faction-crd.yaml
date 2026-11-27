@@ -22,6 +22,7 @@ spec:
         - {name: Recruits, type: integer, jsonPath: .status.recruitsAwarded}
         - {name: Unlocks, type: string, jsonPath: .status.unlocks}
         - {name: Leader, type: string, jsonPath: .spec.leader}
+        - {name: Season1, type: string, jsonPath: .spec.season1}
         - {name: House, type: string, jsonPath: .spec.house.name, priority: 1}
         - {name: Synced, type: date, jsonPath: .status.updated}
       schema:
@@ -43,6 +44,7 @@ spec:
                   items: {type: string, enum: [rc, fleet, steels, supply, wood]}
                   description: "swarm groups whose Bots belong to this faction by default (bots-import labels new Bots)"
                 covets: {type: array, items: {type: string}, description: "feature ids from the menu it wants, in order"}
+                season1: {type: string, description: "the feature this faction won in the Season 1 vote (docs/FACTIONS.md)"}
                 backstory: {type: string, description: "the leader's story (docs/FACTIONS.md)"}
                 house:
                   type: object
