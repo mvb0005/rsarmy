@@ -121,6 +121,29 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
 - **Freshness while nearby** is content's job: Farming arms a soft timer at the next 5-minute farming tick while the
   player is within 32 tiles of a patch site (`[softtimer,farming_refresh]`).
 
+## Build state (2026-11-27, the Farming owner)
+
+**F0 (engine) built and proven:** the per-player loc views above. **F1 (content) built and proven on `tw-farming`**
+with `bots/crates/swarm/src/bin/farmingtest.rs`. **F2 and the bots: not built.** Content layout:
+`server/content/scripts/skill_farming/` (patch logic `farming_patch.rs2`, bins, NPCs, leprechaun, sacks; data in
+`configs/_gen/` from `bots/tools/gen-farming.py`, which reads the importer's output). The patch state is the rev 377
+varbit encoding itself (the importer's children table), so a stage is exactly the child the 2006 client showed.
+
+### Bots: the farm run (design, not built)
+- A cycle inside the Woodcutter job (`fleet.rs` Job::Woodcutter), as `task::farm` beside `task::gather`; per bot in
+  the roster: its site (Catherby, next to the Seers' trees), crop, planting minute.
+- **Due time** is an upper bound the bot computes from what it did: planting minute + growth ticks x cycle + 31
+  minutes (the unknown per-account offset), refined once it has seen one stage change. On arrival it reads the real
+  state from the loc it is sent and acts on that (rake / compost / plant / water / cure / clear / harvest), never
+  from server data a client wouldn't get.
+- **Ids:** gen-farming.py should emit `bots/data/farming.json` (child loc id -> patch type, crop, stage, state)
+  after the orchestrator's merge fixes the ids (the importer's `rebase-ids` moves them).
+- **Supply:** tools from Sarah or a gardener (`Action::Shop`), stored with the leprechaun; seeds by pickpocketing the
+  Master Farmers (Thieving 38) and by trade with the Iron Oath (desk pattern); produce noted at the leprechaun and
+  banked (bank-non-essentials).
+- **Testing it on tw-farming** needs a short revisit interval in test mode: real growth makes ten runs with herbs
+  take over 13 hours, and the bot may not age its own patches.
+
 Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
 Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote
 with 1596 points (docs/FACTIONS.md, "Season 1 features").
