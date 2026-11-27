@@ -35,6 +35,10 @@ pub struct Scene {
     /// each cast member's mark (x, z) on level 0
     pub cast: BTreeMap<String, (i32, i32)>,
     pub lines: Vec<Line>,
+    /// remote voices: they say their lines where they stand and never leave their job (Runelord, sworn to keep crafting,
+    /// speaks from the altar while his representatives attend; user 2026-11-26)
+    #[serde(default)]
+    pub remote: Vec<String>,
 }
 
 /// a line is said only within this many tiles of the speaker's mark (others in the council can see it)
@@ -94,6 +98,7 @@ fn cheb(a: (i32, i32), b: (i32, i32)) -> i32 { (a.0 - b.0).abs().max((a.1 - b.1)
 
 /// what `name` does now. Pure: the clock, the position and the said set come in.
 pub fn step(sc: &Scene, name: &str, now: u64, pos: Option<(i32, i32)>, said: &HashSet<String>) -> Do {
+    if sc.remote.iter().any(|r| r == name) { return remote_step(sc, name, now, said); }
     let Some(&mark) = sc.cast.get(name) else { return Do::Off };
     if now < sc.gather_at { return Do::Off; }
     if now >= sc.end_at { return Do::Release; }
@@ -107,6 +112,16 @@ pub fn step(sc: &Scene, name: &str, now: u64, pos: Option<(i32, i32)>, said: &Ha
         }
     }
     if d > 1 { Do::Gather(mark.0, mark.1) } else { Do::Hold }
+}
+
+/// a remote voice: only Say (due, on time), Skip (over LATE late) or Off; never Gather, Hold or Release
+fn remote_step(sc: &Scene, name: &str, now: u64, said: &HashSet<String>) -> Do {
+    if now < sc.start_at || now >= sc.end_at { return Do::Off; }
+    let next = sc.lines.iter().enumerate().find(|(i, l)| l.who == name && !said.contains(&key(sc, *i)));
+    match next {
+        Some((i, l)) if now >= sc.start_at + l.at => if now - (sc.start_at + l.at) > LATE { Do::Skip(i) } else { Do::Say(i) },
+        _ => Do::Off,
+    }
 }
 
 fn mark_said(k: String) {
@@ -142,6 +157,23 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     let pos = w.pos().map(|(x, z, _)| (x, z));
     let d = { let said = SAID.lock().unwrap(); step(&sc, name, now_unix(), pos, &said) };
     let tag = format!("SCENE {}", sc.id);
+    // a remote voice speaks where it stands and keeps its job: never owns the bot
+    if sc.remote.iter().any(|r| r == name) {
+        match d {
+            Do::Say(i) => {
+                let due = { let mut ls = LAST_SAY.lock().unwrap(); let due = ls.get(name).is_none_or(|t| t.elapsed() >= SPACING); if due { ls.insert(name.to_string(), Instant::now()); } due };
+                if due {
+                    let text = &sc.lines[i].say;
+                    out.say(text);
+                    mark_said(key(&sc, i));
+                    sh.lock().unwrap().event(format!("{name}: {tag}: speaks from where it stands [{i}] \"{text}\" at {pos:?} ({:?})", w.region()));
+                }
+            }
+            Do::Skip(i) => { mark_said(key(&sc, i)); sh.lock().unwrap().event(format!("{name}: {tag}: skipped [{i}] (over {LATE} s late)")); }
+            _ => {}
+        }
+        return false;
+    }
     match d {
         Do::Off => {
             if active { ACTIVE.lock().unwrap().remove(name); exec.set(vec![]); sh.lock().unwrap().event(format!("{name}: {tag}: released (not cast)")); }
@@ -257,6 +289,21 @@ mod tests {
         let s = scene(); let none = HashSet::new();
         assert_eq!(step(&s, "Runelord", 421, Some((3000, 3400)), &none), Do::Skip(0));
         assert_eq!(step(&s, "Runelord", 421, AT, &none), Do::Skip(0));
+    }
+
+    #[test]
+    fn a_remote_voice_speaks_where_it_stands_and_never_gathers() {
+        let mut s = scene();
+        s.remote = vec!["Runelord".into()];
+        s.cast.remove("Runelord");
+        let mut said = HashSet::new();
+        let altar = Some((2523, 4833));
+        assert_eq!(step(&s, "Runelord", 300, altar, &said), Do::Off, "no gathering before the start");
+        assert_eq!(step(&s, "Runelord", 400, altar, &said), Do::Say(0), "says it at the altar");
+        said.insert(key(&s, 0));
+        assert_eq!(step(&s, "Runelord", 405, altar, &said), Do::Off, "between lines: its job runs");
+        assert_eq!(step(&s, "Runelord", 431, altar, &said), Do::Skip(2), "late: skipped, not said");
+        assert_eq!(step(&s, "Runelord", 600, altar, &said), Do::Off, "never a Release: it never left");
     }
 
     #[test]

@@ -21,6 +21,16 @@ K = ["kubectl", "--context", "rsarmy", "-n", "rsarmy"]
 PODS = {"swarm": "swarm-0", "swarm-rc": "swarm-rc-0", "swarm-wood": "swarm-wood-0"}
 # the cast: each Faction's spec.leader that has a Bot (Oathbreaker has no account yet, FACTIONS.md slice D). Set in main.
 CAST = []
+# leaders who stay at their work and speak from where they stand (scene.rs `remote`); set in main
+REMOTE = []
+# a leader sworn to his work names voices who attend in his stead (user, 2026-11-26: Runelord keeps crafting). A Faction's
+# spec.representatives wins over this default. He weighs in at most once a council, briefly, and only when it matters;
+# a voice repeats his word at the council (the RELAY prefix), so his line is short enough for the relay to fit in 80.
+REPRESENTATIVES = {"Runelord": ["Mae Grit", "Ike Bloodstn"]}
+RELAY = {"Runelord": "From the altar, Runelord says: "}
+REMOTE_MAX_LINES = 1
+MIN_LINES = [8]  # a full council; a small ceremony (--only) needs 4
+VOICES = {}  # voice -> the leader it speaks for; set in main
 # the council stands outside the Edgeville bank, where the Muster was held (LORE.md). Marks checked walkable by webwalk.
 VENUE = (3094, 3496)
 MARKS = [(3092, 3497), (3094, 3498), (3096, 3497), (3094, 3495), (3092, 3495), (3096, 3495)]
@@ -106,13 +116,20 @@ def validate(scene, known):
     """errors for a candidate scene (empty: accepted). Never trims: a bad script is regenerated."""
     errs = []
     lines = scene.get("lines")
-    if not isinstance(lines, list) or not (8 <= len(lines) <= 16): return [f"need 8-16 lines, got {len(lines) if isinstance(lines, list) else 'none'}"]
+    if not isinstance(lines, list) or not (MIN_LINES[0] <= len(lines) <= 16): return [f"need {MIN_LINES[0]}-16 lines, got {len(lines) if isinstance(lines, list) else 'none'}"]
     for who in CAST:
         n = sum(1 for l in lines if l.get("who") == who)
-        if n < 2: errs.append(f"{who} speaks {n} times; every leader speaks at least twice")
+        need = 1 if who in VOICES else 2
+        if n < need: errs.append(f"{who} speaks {n} times; " + ("each voice speaks at least once" if who in VOICES else "every leader speaks at least twice"))
+    for who in REMOTE:
+        said = [norm(l.get("say", "")) for l in lines if l.get("who") == who]
+        if len(said) > REMOTE_MAX_LINES: errs.append(f"{who} weighs in {len(said)} times; at most {REMOTE_MAX_LINES}, and only when it really matters")
+        lim = MAX_LEN - len(RELAY.get(who, ""))
+        for t in said:
+            if len(t) > lim: errs.append(f"{who}'s word is {len(t)} chars; at most {lim}, so his voice can repeat it at the council: {t!r}")
     for i, l in enumerate(lines):
         who, say = l.get("who"), norm(l.get("say", ""))
-        if who not in CAST: errs.append(f"line {i}: speaker {who!r} is not at the council ({', '.join(CAST)})")
+        if who not in CAST and who not in REMOTE: errs.append(f"line {i}: speaker {who!r} is not at the council ({', '.join(CAST + REMOTE)})")
         if not say: errs.append(f"line {i}: empty"); continue
         # a whole sentence per line: the 80-character cap made the model split one across lines and speakers
         if say[-1] not in ".!?": errs.append(f"line {i}: ends mid-sentence (end each line with . ! or ?): {say!r}")
@@ -136,7 +153,7 @@ def schema():
             "prose": {"type": "string", "maxLength": 600},
             "lines": {"type": "array", "minItems": 8, "maxItems": 16, "items": {
                 "type": "object",
-                "properties": {"who": {"type": "string", "enum": list(CAST)}, "say": {"type": "string", "maxLength": MAX_LEN}},
+                "properties": {"who": {"type": "string", "enum": list(CAST) + list(REMOTE)}, "say": {"type": "string", "maxLength": MAX_LEN}},
                 "required": ["who", "say"]}},
         },
         "required": ["title", "prose", "lines"],
@@ -159,7 +176,10 @@ def prompt(lore, facs, state, tension, absent):
                "things (logs, runes, bars, kits, food, quests, the dead), not words like productive or efficiency.\n\nCANON\n" + lore)
     user = (f"The Architect has called the first council since the Muster, outside the Edgeville bank where the Muster was "
             f"held. Present: {', '.join(CAST)}. Not there: {', '.join(absent)} (their names may be spoken, they say nothing). Use only the present leaders as speakers; what the canon says of a house's leader applies to whoever leads it now.\n\n"
-            f"The houses today:\n" + "\n".join(houses) + f"\n\nThe leaders right now:\n{now}\n\n"
+            + "".join(f"{l} is sworn to his work and does not attend: {', '.join(r for r, ll in VOICES.items() if ll == l)} speak for him as his voices. "
+                      f"{l} may weigh in ONCE at most, in under {MAX_LEN - len(RELAY.get(l, ''))} characters, from where he works, and only if it really "
+                      f"matters (a decision only he can make, or a word that changes the council). Most councils he says nothing.\n\n" for l in REMOTE)
+            + "The houses today:\n" + "\n".join(houses) + f"\n\nThe leaders right now:\n{now}\n\n"
             f"The council's matter: {tension}. Write 10 to 14 lines. Every leader speaks at least twice, each in their own "
             f"voice from the canon. Open with why they are here, argue, and end on a decision or a threat that can become "
             f"the next chapter. Also give a title and 2-3 sentences of prose for the chronicle. Reply with JSON only.")
@@ -204,11 +224,19 @@ def eta_ticks(pos):
 
 
 def timeline(lines):
-    """offsets in seconds from start_at: a pause for reading, longer for longer lines"""
-    at, out = 0, []
+    """offsets in seconds from start_at: a pause for reading, longer for longer lines. A remote leader's word is said where
+    he stands, then a voice repeats it at the council 5 s later (the voices take turns)."""
+    at, out, turn = 0, [], {}
     for l in lines:
-        out.append({"who": l["who"], "at": at, "say": norm(l["say"])})
-        at += max(5, 3 + len(l["say"]) // 14)
+        say = norm(l["say"])
+        out.append({"who": l["who"], "at": at, "say": say})
+        if l["who"] in REMOTE:
+            voices = [v for v, ll in VOICES.items() if ll == l["who"] and v in CAST]
+            if voices:
+                v = voices[turn.get(l["who"], 0) % len(voices)]; turn[l["who"]] = turn.get(l["who"], 0) + 1
+                at += 5
+                out.append({"who": v, "at": at, "say": RELAY.get(l["who"], f"{l['who']} says: ") + say})
+        at += max(5, 3 + len(say) // 14)
     return out, at
 
 
@@ -238,6 +266,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print the staged scene, don't write it to the pods")
     ap.add_argument("--tries", type=int, default=4)
     ap.add_argument("--lead", type=int, default=0, help="seconds from now to the first line (default: slowest ETA + 90 s)")
+    ap.add_argument("--only", help="comma-separated: stage only these of the cast (a small ceremony; remote voices stay remote)")
     ap.add_argument("--status", action="store_true"); ap.add_argument("--clear", action="store_true")
     a = ap.parse_args()
     if a.status: return status()
@@ -246,9 +275,14 @@ def main():
     lore, facs = lore_text(), factions()
     known = known_words(lore, facs)
     leaders = [f["spec"].get("leader") for f in facs if f["spec"].get("leader")]
-    state = leader_state(leaders)
-    CAST[:] = [n for n in leaders if n in state]
+    reps = {f["spec"]["leader"]: (f["spec"].get("representatives") or REPRESENTATIVES.get(f["spec"]["leader"], []))
+            for f in facs if f["spec"].get("leader")}
+    state = leader_state(leaders + [v for vs in reps.values() for v in vs])
     absent = [n for n in leaders if n not in state]
+    REMOTE[:] = [n for n in leaders if n in state and reps.get(n) and any(v in state for v in reps[n])]
+    VOICES.clear(); VOICES.update({v: l for l in REMOTE for v in reps[l] if v in state})
+    CAST[:] = [n for n in leaders if n in state and n not in REMOTE] + list(VOICES)
+    if REMOTE: print(f"remote (keep working, may weigh in once): {', '.join(REMOTE)}; their voices: {', '.join(VOICES)}")
     print(f"cast: {', '.join(CAST)}" + (f" (no Bot, not present: {', '.join(absent)})" if absent else ""))
     etas = {n: eta_ticks(state[n]["position"]) for n in CAST}
     away = [n for n in CAST if etas[n] is None]
@@ -256,6 +290,13 @@ def main():
         print(f"away (no way to the bank from where they are now, e.g. a dungeon): " + ", ".join(f"{n} at {state[n]['position']}" for n in away))
         CAST[:] = [n for n in CAST if n not in away]
     absent += away
+    if a.only:
+        MIN_LINES[0] = 4
+        keep =[n.strip() for n in a.only.split(",")]
+        CAST[:] = [n for n in CAST if n in keep]
+        REMOTE[:] = [n for n in REMOTE if n in keep or any(v in keep for v, l in VOICES.items() if l == n)]
+    # the people present are canon by being there: their names may be spoken
+    known |= {w for n in CAST + REMOTE + absent for w in n.split()}
     if len(CAST) < 2: sys.exit("fewer than two leaders can attend")
     if len(CAST) > len(MARKS): sys.exit("more leaders than marks")
     chapter = sum(1 for _ in open(CHRONICLE)) + 1 if os.path.exists(CHRONICLE) else 1
@@ -285,7 +326,7 @@ def main():
     lines, span = timeline(scene["lines"])
     now = int(time.time())
     staged = {"id": f"council-{chapter}-{now}", "gather_at": now, "start_at": now + lead, "end_at": now + lead + span + 25,
-              "cast": {n: list(MARKS[i]) for i, n in enumerate(CAST)}, "lines": lines}
+              "cast": {n: list(MARKS[i]) for i, n in enumerate(CAST)}, "lines": lines, "remote": list(REMOTE)}
     print(f"\n== {scene.get('title', 'Council')} ==\n{scene.get('prose', '')}\n")
     for l in lines: print(f"  +{l['at']:>3}s  {l['who']:>10}: {l['say']}")
     print(f"\nETA to the bank (ticks): {etas}; first line in {lead} s "
