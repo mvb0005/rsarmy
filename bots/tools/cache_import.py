@@ -149,9 +149,9 @@ class Jag:
 
 
 class Cache:
-    def __init__(self, rev):
+    def __init__(self, rev, d=None):
         self.rev = rev
-        self.dir = os.path.join(CACHE_ROOT, str(rev), 'cache')
+        self.dir = d or os.path.join(CACHE_ROOT, str(rev), 'cache')
         dat = os.path.join(self.dir, 'main_file_cache.dat')
         if not os.path.exists(dat):
             die(f'no rev {rev} cache at {self.dir}; run: cache_import.py fetch --rev {rev}')
@@ -688,9 +688,9 @@ SEQUENTIAL = {'seq': 'seq.dat', 'spotanim': 'spotanim.dat', 'flo': 'flo.dat', 'i
 class Later:
     """Decoded view of the later cache."""
 
-    def __init__(self, rev):
+    def __init__(self, rev, d=None):
         self.rev = rev
-        self.cache = Cache(rev)
+        self.cache = Cache(rev, d)
         self._all = {}
         self._frames = None
 
@@ -1038,19 +1038,1279 @@ def animset_info(d):
     return {'frames': ids, 'base_groups': bn, 'ok': ok, 'bytes': len(d), 'max_group_type': max(types) if types else 0}
 
 
+# ---------------------------------------------------------------- interfaces (274 layout; rev 377 decodes with it)
+def read_interfaces(later):
+    """{component id: dict}.  The 274 IfType layout; the decoder must consume the archive exactly."""
+    if getattr(later, '_ifs', None) is not None:
+        return later._ifs
+    b = Buf(later.cache.jag('interface').read('data'))
+    b.g2()
+    layer = -1
+    out = {}
+    graphics = set()
+    while b.left() > 0:
+        cid = b.g2()
+        if cid == 65535:
+            layer = b.g2()
+            cid = b.g2()
+        c = {'id': cid, 'layer': layer}
+        t = c['type'] = b.g1()
+        bt = c['button'] = b.g1()
+        c['clientcode'] = b.g2()
+        c['width'], c['height'] = b.g2(), b.g2()
+        b.g1()
+        if b.g1():
+            b.g1()
+        for _ in range(b.g1()):
+            b.g1()
+            b.g2()
+        for _ in range(b.g1()):
+            b.p += 2 * b.g2()
+        if t == 0:
+            b.g2()
+            b.g1()
+            c['children'] = []
+            for _ in range(b.g2()):
+                c['children'].append(b.g2())
+                b.g2()
+                b.g2()
+        if t == 1:
+            b.p += 3
+        if t == 2:
+            b.p += 6
+            for _ in range(20):
+                if b.g1() == 1:
+                    b.g2()
+                    b.g2()
+                    g = b.gjstr()
+                    if g:
+                        graphics.add(g)
+            c['iops'] = [b.gjstr() for _ in range(5)]
+        if t == 3:
+            b.g1()
+        if t in (1, 4):
+            b.p += 3
+        if t == 4:
+            c['text'] = b.gjstr()
+            c['text2'] = b.gjstr()
+        if t in (1, 3, 4):
+            b.g4()
+        if t in (3, 4):
+            b.p += 12
+        if t == 5:
+            c['graphic'] = b.gjstr()
+            c['graphic2'] = b.gjstr()
+            graphics.update(x for x in (c['graphic'], c['graphic2']) if x)
+        if t == 6:
+            for k in ('model', 'model2', 'anim', 'anim2'):
+                v = b.g1()
+                c[k] = ((v - 1) << 8) + b.g1() if v else None
+            c['zoom'], c['xan'], c['yan'] = b.g2(), b.g2(), b.g2()
+        if t == 7:
+            b.p += 3
+            b.g4()
+            b.g2()
+            b.g2()
+            b.g1()
+            c['iops'] = [b.gjstr() for _ in range(5)]
+        if bt == 2 or t == 2:
+            c['targetverb'] = b.gjstr()
+            b.gjstr()
+            b.g2()
+        if bt in (1, 4, 5, 6):
+            c['buttontext'] = b.gjstr()
+        if t > 7:
+            die(f'interface {cid}: component type {t} is not in the 274 layout; extend read_interfaces')
+        out[cid] = c
+    later._ifs = out
+    later._if_graphics = graphics
+    return out
+
+
+# ---------------------------------------------------------------- sprites (media.jag)
+KNOWN_SPRITES = ['invback', 'chatback', 'mapback', 'backbase1', 'backbase2', 'backhmid1', 'backhmid2', 'backleft1',
+                 'backleft2', 'backright1', 'backright2', 'backtop1', 'backtop2', 'backvmid1', 'backvmid2', 'backvmid3',
+                 'backhmid3', 'redstone1', 'redstone2', 'redstone3', 'sideicons', 'sideicons2', 'compass', 'mapedge',
+                 'mapscene', 'mapfunction', 'hitmarks', 'headicons', 'headicons_pk', 'headicons_prayer',
+                 'headicons_hint', 'overlay_multiway', 'mapmarker', 'cross', 'mapdots', 'scrollbar', 'mod_icons',
+                 'staticons', 'staticons2', 'miscgraphics', 'miscgraphics2', 'miscgraphics3', 'combaticons',
+                 'combaticons2', 'combaticons3', 'combatboxes', 'magicon', 'magicoff', 'magicon2', 'magicoff2',
+                 'prayeron', 'prayeroff', 'prayerglow', 'leftarrow', 'rightarrow', 'steelborder', 'steelborder2',
+                 'wornicons', 'tradebacking', 'number_button', 'keys', 'key', 'button_brown', 'button_red',
+                 'gnomeball_buttons', 'sworddecor', 'titlebox', 'titlebutton', 'runes', 'logo', 'chest',
+                 'coins', 'tex_brown', 'tex_red', 'leftarrow_small', 'rightarrow_small', 'blackmark', 'button_brown_big',
+                 'headicons_hint', 'mapmarker', 'staticons', 'skillicons', 'shopicons', 'clanchat', 'tabs']
+
+
+def sprite_names(later):
+    """{hash: name} for every media.jag file whose name we can recover (our names, interface refs, known list)."""
+    if getattr(later, '_sprite_names', None) is not None:
+        return later._sprite_names
+    names = set(KNOWN_SPRITES)
+    try:
+        read_interfaces(later)
+        names.update(g.split(',')[0] for g in later._if_graphics)
+    except SystemExit:
+        pass
+    jag = later.cache.jag('media')
+    out = {}
+    for n in names:
+        h = jag_hash(n + '.dat')
+        if h in jag.files:
+            out[h] = n
+    later._sprite_names = out
+    return out
+
+
+def sprite_read(later, name):
+    """(tile w, tile h, palette, [(xoff, yoff, w, h, pixels row-major)])"""
+    jag = later.cache.jag('media')
+    dat, idx = jag.read(name + '.dat'), jag.read('index.dat')
+    if dat is None:
+        die(f'sprite {name}: not in the rev {later.rev} media archive (list sprite shows the names)')
+    d = Buf(dat)
+    i = Buf(idx, d.g2())
+    cw, ch = i.g2(), i.g2()
+    n = i.g1()
+    pal = [0xff00ff] + [i.g3() for _ in range(n - 1)]
+    frames = []
+    while d.left() > 0:
+        xo, yo, w, h, order = i.g1(), i.g1(), i.g2(), i.g2(), i.g1()
+        raw = d.d[d.p:d.p + w * h]
+        d.p += w * h
+        if order == 1:
+            px = bytearray(w * h)
+            for x in range(w):
+                for y in range(h):
+                    px[y * w + x] = raw[x * h + y]
+            raw = bytes(px)
+        frames.append((xo, yo, w, h, raw))
+    return cw, ch, pal, frames
+
+
 def list_sprites(later):
-    return {}
+    jag = later.cache.jag('media')
+    names = sprite_names(later)
+    out = {}
+    for h in jag.files:
+        if h == jag_hash('index.dat'):
+            continue
+        n = names.get(h)
+        if n is None:
+            out[f'#{h:08x}'] = 'name unknown'
+            continue
+        cw, ch, _, fr = sprite_read(later, n)
+        out[n] = f'{len(fr)} frame(s), tile {cw}x{ch}'
+    return out
+
+
+def png_write(path, w, h, rgb):
+    """rgb: bytes of w*h*3"""
+    raw = b''.join(b'\x00' + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
+
+    def chunk(t, d):
+        c = t + d
+        return struct.pack('>I', len(d)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
 
 def read_textures(later):
-    return []
+    jag = later.cache.jag('textures')
+    out = []
+    for i in range(256):
+        d = jag.read(f'{i}.dat')
+        if d is None:
+            break
+        out.append({'w': 128, 'h': 128, 'bytes': len(d), 'data': d})
+    return out
 
 
-def read_interfaces(later):
-    return {}
+# ---------------------------------------------------------------- colours: loc recol source is rgb15 (LocConfig.ts)
+def _hsl24to16(h, s, l):
+    if l > 243:
+        s >>= 4
+    elif l > 217:
+        s >>= 3
+    elif l > 192:
+        s >>= 2
+    elif l > 179:
+        s >>= 1
+    return (((h & 0xff) >> 2) << 10) + ((s >> 5) << 7) + (l >> 1)
+
+
+def rgb15_to_hsl16(rgb):
+    """ColorConversion.rgb15toHsl16, float for float."""
+    r, g, b = ((rgb >> 10) & 31) / 31.0, ((rgb >> 5) & 31) / 31.0, (rgb & 31) / 31.0
+    mn, mx = min(r, g, b), max(r, g, b)
+    hn = sn = 0.0
+    ln = (mn + mx) / 2.0
+    if mn != mx:
+        sn = (mx - mn) / (mx + mn) if ln < 0.5 else (mx - mn) / (2.0 - mx - mn)
+        if r == mx:
+            hn = (g - b) / (mx - mn)
+        elif g == mx:
+            hn = (b - r) / (mx - mn) + 2.0
+        else:
+            hn = (r - g) / (mx - mn) + 4.0
+    hn /= 6.0
+
+    def trunc(v):
+        return int(v)  # JS `| 0` truncates toward zero
+    h, s, l = trunc(hn * 256.0), trunc(sn * 256.0), trunc(ln * 256.0)
+    s = max(0, min(255, s))
+    l = max(0, min(255, l))
+    return _hsl24to16(h, s, l)
+
+
+_HSL_INV = None
+
+
+def hsl16_to_rgb15(hsl):
+    """(rgb15, exact) such that LocConfig's rgb15->hsl16 gives back hsl (or the nearest one when none does)."""
+    global _HSL_INV
+    if _HSL_INV is None:
+        _HSL_INV = {}
+        for rgb in range(32768):
+            _HSL_INV.setdefault(rgb15_to_hsl16(rgb) & 0xffff, rgb)
+    if hsl in _HSL_INV:
+        return _HSL_INV[hsl], True
+
+    def dist(a):
+        ha, sa, la = a >> 10, (a >> 7) & 7, a & 127
+        hb, sb, lb = hsl >> 10, (hsl >> 7) & 7, hsl & 127
+        dh = min(abs(ha - hb), 64 - abs(ha - hb))
+        return dh * dh * 4 + (sa - sb) ** 2 * 16 + (la - lb) ** 2
+    best = min(_HSL_INV, key=dist)
+    return _HSL_INV[best], False
+
+
+# ---------------------------------------------------------------- our content checkout
+class Pack:
+    """pack/<kind>.pack: id=name lines.  Additions are appended; existing lines are never rewritten."""
+
+    def __init__(self, path):
+        self.path = path
+        self.by_name, self.by_id = {}, {}
+        self.added = []
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                for line in f:
+                    m = re.match(r'^(\d+)=(.*)$', line.rstrip('\n'))
+                    if m:
+                        i, n = int(m.group(1)), m.group(2)
+                        self.by_id[i] = n
+                        self.by_name[n] = i
+
+    def max(self):
+        return max(self.by_id) + 1 if self.by_id else 0
+
+    def add(self, name, want=None):
+        if name in self.by_name:
+            return self.by_name[name]
+        i = want if want is not None and want not in self.by_id else self.max()
+        self.by_id[i] = name
+        self.by_name[name] = i
+        self.added.append((i, name))
+        return i
+
+    def save(self):
+        if not self.added:
+            return
+        with open(self.path, 'rb') as f:
+            ends_nl = f.read().endswith(b'\n')
+        with open(self.path, 'a', encoding='utf-8') as f:
+            if not ends_nl:
+                f.write('\n')
+            for i, n in sorted(self.added):
+                f.write(f'{i}={n}\n')
+        self.added = []
+
+
+PACK_KINDS = ('loc', 'npc', 'obj', 'seq', 'spotanim', 'flo', 'idk', 'model', 'anim', 'animset', 'midi', 'map')
+
+
+class Content:
+    def __init__(self, d, rev):
+        if not os.path.isdir(os.path.join(d, 'pack')) or not os.path.isdir(os.path.join(d, 'scripts')):
+            die(f'{d} is not a content checkout (no pack/ and scripts/)')
+        self.dir = d
+        self.rev = rev
+        self.packs = {}
+
+    def pack(self, kind):
+        if kind not in self.packs:
+            self.packs[kind] = Pack(os.path.join(self.dir, 'pack', f'{kind}.pack'))
+        return self.packs[kind]
+
+    def path(self, *parts):
+        p = os.path.join(self.dir, *parts)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        return p
+
+    def cfg_path(self, kind, name):
+        return self.path('scripts', '_import', f'r{self.rev}', 'configs', kind, f'{name}.{kind}')
+
+    def model_path(self, name):
+        return self.path('models', '_import', f'r{self.rev}', f'{name}.ob2')
+
+    def anim_path(self, name):
+        return self.path('models', '_import', f'r{self.rev}', f'{name}.anim')
+
+    def meta_path(self, name):
+        return self.path('scripts', '_import', f'r{self.rev}', 'meta', f'{name}.json')
+
+    def save(self):
+        for p in self.packs.values():
+            p.save()
+
+
+# ---------------------------------------------------------------- the importer
+LOC_SUFFIX = {0: '_1', 1: '_2', 2: '_3', 3: '_4', 4: '_q', 9: '_5', 5: '_w', 6: '_r', 7: '_e', 8: '_t', 10: '',
+              11: '_9', 22: '_0', 12: '_a', 13: '_s', 14: '_d', 15: '_f', 16: '_g', 17: '_h', 18: '_z', 19: '_x',
+              20: '_c', 21: '_v'}
+IDK_TYPES = ['man_hair', 'man_jaw', 'man_torso', 'man_arms', 'man_hands', 'man_legs', 'man_feet', 'woman_hair',
+             'woman_jaw', 'woman_torso', 'woman_arms', 'woman_hands', 'woman_legs', 'woman_feet']
+FORCEAPPROACH = {14: 'north', 13: 'east', 11: 'south', 7: 'west'}
+OURS_DEFAULT = '/home/mvb/rsarmy/server/engine/data/pack'
+CONFIG_KINDS = ('loc', 'npc', 'obj', 'seq', 'spotanim', 'flo', 'idk')
+PREFIX = {'loc': 'loc', 'npc': 'npc', 'obj': 'obj', 'seq': 'seq', 'spotanim': 'spot', 'flo': 'flo', 'idk': 'idk'}
+
+
+def yn(v):
+    return 'yes' if v else 'no'
+
+
+def strip(o):
+    return {k: v for k, v in o.items() if not k.startswith('_')}
+
+
+class Importer:
+    def __init__(self, later, content, ours_dir=None, reuse=True, force=False, multi='child0'):
+        self.later = later
+        self.c = content
+        self.rev = later.rev
+        self.force = force
+        self.multi_mode = multi
+        self.done = {}
+        self.log = []      # (action, kind, later id, our name, note)
+        self.warnings = []
+        self.ours = None
+        d = ours_dir or OURS_DEFAULT
+        if reuse:
+            if os.path.exists(os.path.join(d, 'main_file_cache.dat')):
+                self.ours = Later(274, d)
+            else:
+                self.warn(f'no built 274 cache at {d}: every asset is imported, none reused (pass --ours)')
+        self._tex_count = None
+
+    def warn(self, msg):
+        self.warnings.append(msg)
+        warn(msg)
+
+    def name(self, kind, i):
+        return f'{PREFIX[kind]}{self.rev}_{i}'
+
+    # --- reuse: a later id whose 274 config is identical keeps our 274 id (and our server scripts)
+    def reusable(self, kind, i):
+        if self.ours is None:
+            return None
+        ours = self.ours.all(kind)
+        if i >= len(ours):
+            return None
+        a, b = strip(ours[i]), strip(self.later.get(kind, i))
+        if kind == 'seq':
+            a.pop('delays', None)
+            b.pop('delays', None)
+        if a != b:
+            return None
+        return self.c.pack(kind).by_id.get(i)
+
+    def begin(self, kind, i):
+        """(our name, True if the caller must write the config)"""
+        key = (kind, i)
+        if key in self.done:
+            return self.done[key], False
+        r = self.reusable(kind, i)
+        if r is not None:
+            self.done[key] = r
+            self.log.append(('reuse', kind, i, r, ''))
+            return r, False
+        n = self.name(kind, i)
+        self.done[key] = n
+        exists = n in self.c.pack(kind).by_name and os.path.exists(self.c.cfg_path(kind, n))
+        if exists and not self.force:
+            self.log.append(('have', kind, i, n, ''))
+            return n, False
+        self.c.pack(kind).add(n)
+        self.log.append(('import', kind, i, n, self.later.get(kind, i).get('name', '') or ''))
+        return n, True
+
+    def write_cfg(self, kind, i, n, lines):
+        o = self.later.get(kind, i)
+        head = [f'[{n}]', f'// imported from rev {self.rev} {kind} {i}' + (f' "{o["name"]}"' if o.get('name') else '')
+                + ' by bots/tools/cache_import.py']
+        with open(self.c.cfg_path(kind, n), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(head + lines) + '\n')
+
+    # --- models
+    def tex_count(self):
+        if self._tex_count is None:
+            self._tex_count = self.c.pack('texture').max() if os.path.exists(os.path.join(self.c.dir, 'pack', 'texture.pack')) else 50
+        return self._tex_count
+
+    def model_check(self, mid, d, who):
+        if d is None:
+            die(f'{who}: model {mid} is not in the rev {self.rev} cache')
+        info = model_info(d)
+        if not info['ok']:
+            die(f'{who}: model {mid} does not parse in the 274 layout ({info.get("why")}); not importable')
+        bad = [t for t in info.get('textures', []) if t >= self.tex_count()]
+        if bad:
+            die(f'{who}: model {mid} uses texture(s) {bad}; our client has {self.tex_count()} textures')
+        return info
+
+    def model(self, mid, who):
+        """A model referenced by an npc/obj/idk/spotanim: reuse ours when byte-identical, else import."""
+        key = ('model', mid)
+        if key in self.done:
+            return self.done[key]
+        d = self.later.model(mid)
+        self.model_check(mid, d, who)
+        mp = self.c.pack('model')
+        if self.ours is not None and mid in mp.by_id and self.ours.model(mid) == d:
+            self.done[key] = mp.by_id[mid]
+            return mp.by_id[mid]
+        n = f'mdl{self.rev}_{mid}'
+        self.write_model(n, d)
+        self.done[key] = n
+        return n
+
+    def write_model(self, n, d):
+        p = self.c.model_path(n)
+        if n not in self.c.pack('model').by_name or not os.path.exists(p) or self.force:
+            with open(p, 'wb') as f:
+                f.write(d)
+            self.c.pack('model').add(n)
+
+    # --- anims
+    def frame(self, f, who):
+        key = ('frame', f)
+        if key in self.done:
+            return self.done[key]
+        ap = self.c.pack('anim')
+        if self.ours is not None:
+            ofi = self.ours.frame_index()
+            if f < len(ofi) and ofi[f] >= 0 and ap.by_id.get(f) == f'anim_{f}':
+                self.done[key] = f'anim_{f}'
+                return self.done[key]
+        lfi = self.later.frame_index()
+        if f >= len(lfi) or lfi[f] < 0:
+            die(f'{who}: frame {f} is in no rev {self.rev} animset')
+        self.animset(lfi[f], who)
+        return self.done[key]
+
+    def animset(self, file, who):
+        key = ('animset', file)
+        if key in self.done:
+            return
+        self.done[key] = True
+        d = self.later.animset(file)
+        if d is None:
+            die(f'{who}: animset {file} is not in the rev {self.rev} cache')
+        info = animset_info(d)
+        if not info['ok']:
+            die(f'{who}: animset {file} does not parse in the 274 layout')
+        ap = self.c.pack('anim')
+        n = f'animset{self.rev}_{file}'
+        out = bytearray(d)
+        # header: g2 count, then per frame g2 id + g1 group count
+        p = 2
+        for fid in info['frames']:
+            fname = f'anim_{fid}'
+            if ap.by_name.get(fname) is not None and ap.by_name[fname] != fid:
+                fname = f'anim{self.rev}_{fid}'
+            if fname in ap.by_name:
+                our = ap.by_name[fname]
+            elif fid not in ap.by_id:
+                our = ap.add(fname, fid)
+            else:
+                # the later frame id is one of our 274 frames (a re-exported animset): give it a fresh id
+                fname = f'anim{self.rev}_{fid}'
+                our = ap.add(fname)
+            out[p:p + 2] = struct.pack('>H', our)
+            p += 3
+            self.done[('frame', fid)] = fname
+        if our > 65535:
+            die('frame ids overflow')
+        if n not in self.c.pack('animset').by_name or self.force or not os.path.exists(self.c.anim_path(n)):
+            with open(self.c.anim_path(n), 'wb') as f:
+                f.write(bytes(out))
+            self.c.pack('animset').add(n)
+            self.log.append(('import', 'animset', file, n, f'{len(info["frames"])} frames'))
+
+    # --- configs
+    def seq(self, i, who=None):
+        if i is None or i == 65535:
+            return None
+        n, write = self.begin('seq', i)
+        if not write:
+            return n
+        o = self.later.get('seq', i)
+        L = []
+        for k, f in enumerate(o.get('frames', []), 1):
+            L.append(f'frame{k}={self.frame(f, f"seq {i}")}')
+        for k, f in enumerate(o.get('iframes', []), 1):
+            if f is not None:
+                L.append(f'iframe{k}={self.frame(f, f"seq {i}")}')
+        for k, dl in enumerate(o.get('delays', []), 1):
+            L.append(f'delay{k}={dl}')
+        if 'loops' in o and o['loops'] != 65535:
+            L.append(f'loops={o["loops"]}')
+        if 'walkmerge' in o:
+            L.append('walkmerge=' + ','.join(f'label_{x}' for x in o['walkmerge']))
+        if o.get('reachforward'):
+            L.append('reachforward=yes')
+        if 'priority' in o:
+            L.append(f'priority={o["priority"]}')
+        for k in ('replaceheldleft', 'replaceheldright'):
+            if k in o:
+                v = o[k]
+                if v == 0:
+                    L.append(f'{k}=hide')
+                elif v >= 512 and v != 65535:
+                    L.append(f'{k}={self.obj(v - 512)}')
+                elif v != 65535:
+                    self.warn(f'seq {i}: {k}={v} is not an obj; dropped')
+        if 'maxloops' in o:
+            L.append(f'maxloops={o["maxloops"]}')
+        for k, names in (('preanim_move', ('delaymove', 'delayanim', 'merge')), ('postanim_move', ('delaymove', 'abortanim', 'merge')),
+                         ('duplicatebehaviour', ('0', 'reset', 'reset_loop'))):
+            if k in o:
+                if o[k] < len(names):
+                    L.append(f'{k}={names[o[k]]}')
+                else:
+                    self.warn(f'seq {i}: {k}={o[k]} has no 274 name; dropped')
+        if '+code12' in o:
+            self.warn(f'seq {i}: opcode 12 ({o["+code12"]}) is unknown to the 274 client; dropped')
+        self.write_cfg('seq', i, n, L)
+        return n
+
+    def recol(self, kind, i, o, L, rgb15=False):
+        for k, (s, d) in enumerate(o.get('recol', []), 1):
+            if rgb15:
+                rs, es = hsl16_to_rgb15(s)
+                rd, ed = hsl16_to_rgb15(d)
+                if not (es and ed):
+                    self.warn(f'{kind} {i}: recol {s}->{d} has no exact rgb15 source value; nearest used')
+                s, d = rs, rd
+            L.append(f'recol{k}s={s}')
+            L.append(f'recol{k}d={d}')
+
+    def ops(self, o, L, key='ops', prefix='op'):
+        for k, v in sorted(o.get(key, {}).items()):
+            if k > 5:
+                continue
+            L.append(f'{prefix}{k}={v}')
+
+    def loc(self, i, multi_children=True):
+        n, write = self.begin('loc', i)
+        o = self.later.get('loc', i)
+        if '+multi' in o and multi_children:
+            for k in o['+multi']['children']:
+                if k is not None:
+                    self.loc(k)
+        if not write:
+            return n
+        L = []
+        for k in ('name', 'desc'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        # our source names a loc's models <base><shape suffix> (LocConfig.ts LocShapeSuffix), so every imported loc
+        # gets its own base name = the loc's name; extra shape-10 models (opcode 5 lists) become model2=<base>_m2...
+        models = o.get('models', [])
+        if models:
+            seen = set()
+            extra = []
+            for mid, shape in models:
+                if shape not in LOC_SUFFIX:
+                    die(f'loc {i}: model shape {shape} is unknown')
+                d = self.later.model(mid)
+                self.model_check(mid, d, f'loc {i}')
+                if shape in seen:
+                    if shape != 10:
+                        self.warn(f'loc {i}: second model for shape {shape} dropped (the client uses the first)')
+                        continue
+                    base = f'{n}_m{len(extra) + 2}'
+                    self.write_model(base, d)
+                    extra.append(base)
+                    continue
+                seen.add(shape)
+                self.write_model(n + LOC_SUFFIX[shape], d)
+            L.append(f'model={n}')
+            L.extend(f'model{k}={b}' for k, b in enumerate(extra, 2))
+        for k in ('width', 'length', 'wallwidth', 'ambient', 'contrast', 'resizex', 'resizey', 'resizez', 'offsetx', 'offsety', 'offsetz'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        if o.get('blockwalk') is False:
+            L.append('blockwalk=no')
+        if o.get('blockrange') is False:
+            L.append('blockrange=no')
+        if 'active' in o:
+            L.append(f'active={yn(o["active"])}')
+        for k in ('hillskew', 'sharelight', 'occlude', 'mirror', 'forcedecor', 'breakroutefinding'):
+            if o.get(k):
+                L.append(f'{k}=yes')
+        if o.get('shadow') is False:
+            L.append('shadow=no')
+        if 'raiseobject' in o:
+            L.append(f'raiseobject={yn(o["raiseobject"])}')
+        if 'anim' in o:
+            L.append(f'anim={self.seq(o["anim"])}')
+        self.ops(o, L)
+        for k, lim in (('mapfunction', self.sprite_frames('mapfunction')), ('mapscene', self.sprite_frames('mapscene'))):
+            if k in o:
+                if lim is not None and o[k] >= lim:
+                    self.warn(f'loc {i}: {k}={o[k]} but our client has {lim} {k} icons; dropped (import the icon to use it)')
+                else:
+                    L.append(f'{k}={o[k]}')
+        if 'forceapproach' in o:
+            v = o['forceapproach']
+            if v in FORCEAPPROACH:
+                L.append(f'forceapproach={FORCEAPPROACH[v]}')
+            elif v != 15:
+                self.warn(f'loc {i}: forceapproach flags {v:04b} cannot be written in our source (one side only); dropped')
+        self.recol('loc', i, o, L, rgb15=True)
+        if '+multi' in o:
+            m = o['+multi']
+            L.append(f'// rev {self.rev} multiloc (opcode 77, the 274 client cannot decode it): varbit={m["varbit"]} varp={m["varp"]}')
+            L.append('// children by value: ' + ' '.join(f'{v}={self.done.get(("loc", k), "-") if k is not None else "-"}'
+                                                       for v, k in enumerate(m['children'])))
+        self.write_cfg('loc', i, n, L)
+        return n
+
+    def sprite_frames(self, name):
+        if self.ours is None:
+            return None
+        if not hasattr(self, '_sf'):
+            self._sf = {}
+        if name not in self._sf:
+            try:
+                self._sf[name] = len(sprite_read(self.ours, name)[3])
+            except SystemExit:
+                self._sf[name] = None
+        return self._sf[name]
+
+    def npc(self, i, multi_children=True):
+        n, write = self.begin('npc', i)
+        o = self.later.get('npc', i)
+        if '+multi' in o and multi_children:
+            for k in o['+multi']['children']:
+                if k is not None:
+                    self.npc(k)
+        if not write:
+            return n
+        L = []
+        for k in ('name', 'desc'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        for k, m in enumerate(o.get('models', []), 1):
+            L.append(f'model{k}={self.model(m, f"npc {i}")}')
+        for k, m in enumerate(o.get('heads', []), 1):
+            L.append(f'head{k}={self.model(m, f"npc {i}")}')
+        for k in ('size', 'resizex', 'resizey', 'resizez', 'resizeh', 'resizev', 'ambient', 'contrast', 'headicon', 'turnspeed'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        if 'readyanim' in o:
+            s = self.seq(o['readyanim'])
+            if s:
+                L.append(f'readyanim={s}')
+        if 'walkanims' in o:
+            w = [self.seq(x) for x in o['walkanims']]
+            if all(w):
+                L.append('walkanim=' + ','.join(w))
+            elif w[0]:
+                self.warn(f'npc {i}: walkanims {o["walkanims"]} has an empty entry; only the walk anim kept')
+                L.append(f'walkanim={w[0]}')
+        elif 'walkanim' in o:
+            s = self.seq(o['walkanim'])
+            if s:
+                L.append(f'walkanim={s}')
+        self.ops(o, L)
+        self.recol('npc', i, o, L)
+        if o.get('minimap') is False:
+            L.append('minimap=no')
+        if 'vislevel' in o:
+            L.append(f'vislevel={o["vislevel"]}')
+        if o.get('alwaysontop'):
+            L.append('alwaysontop=yes')
+        if '+active' in o:
+            self.warn(f'npc {i}: opcode 107 (not clickable) is unknown to the 274 client; dropped')
+        if '+multi' in o:
+            m = o['+multi']
+            L.append(f'// rev {self.rev} multinpc (opcode 106, the 274 client cannot decode it): varbit={m["varbit"]} varp={m["varp"]}')
+            L.append('// children by value: ' + ' '.join(f'{v}={self.done.get(("npc", k), "-") if k is not None else "-"}'
+                                                       for v, k in enumerate(m['children'])))
+        L.append('// server-side stats (hitpoints, attack, ..., params) are not in any client cache: add them by hand')
+        self.write_cfg('npc', i, n, L)
+        return n
+
+    def obj(self, i):
+        o = self.later.get('obj', i)
+        if 'certtemplate' in o and 'certlink' in o:
+            base = self.obj(o['certlink'])
+            cert = f'cert_{base}'
+            self.c.pack('obj').add(cert)
+            self.done[('obj', i)] = cert
+            return cert
+        n, write = self.begin('obj', i)
+        if not write:
+            return n
+        L = []
+        for k in ('name', 'desc'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        if 'model' in o:
+            L.append(f'model={self.model(o["model"], f"obj {i}")}')
+        for k in ('2dzoom', '2dxan', '2dyan', '2dzan', '2dxof', '2dyof', 'cost', 'resizex', 'resizey', 'resizez', 'ambient', 'contrast'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        if 'code10' in o:
+            L.append(f'code10={self.seq(o["code10"])}')
+        if o.get('stackable'):
+            L.append('stackable=yes')
+        if o.get('members'):
+            L.append('members=yes')
+        for k in ('manwear', 'womanwear'):
+            if k in o:
+                L.append(f'{k}={self.model(o[k][0], f"obj {i}")},{o[k][1]}')
+        for k in ('manwear2', 'womanwear2', 'manwear3', 'womanwear3', 'manhead', 'womanhead', 'manhead2', 'womanhead2'):
+            if k in o and o[k] != 65535:
+                L.append(f'{k}={self.model(o[k], f"obj {i}")}')
+        self.ops(o, L)
+        self.ops(o, L, 'iops', 'iop')
+        self.recol('obj', i, o, L)
+        for k, (oi, cnt) in sorted(o.get('count', {}).items()):
+            if oi:
+                L.append(f'count{k}={self.obj(oi)},{cnt}')
+        if 'certlink' in o and 'certtemplate' not in o:
+            pass
+        if '+team' in o:
+            self.warn(f'obj {i}: team={o["+team"]} (opcode 115) is unknown to the 274 client; dropped')
+        L.append('// server-side fields (weight, wearpos, tradeable, params) are not in any client cache: add them by hand')
+        self.write_cfg('obj', i, n, L)
+        # a later cert of this obj gets our auto-generated cert_<name>
+        return n
+
+    def spotanim(self, i):
+        n, write = self.begin('spotanim', i)
+        if not write:
+            return n
+        o = self.later.get('spotanim', i)
+        L = []
+        if 'model' in o:
+            L.append(f'model={self.model(o["model"], f"spotanim {i}")}')
+        if 'anim' in o:
+            s = self.seq(o['anim'])
+            if s:
+                L.append(f'anim={s}')
+        for k in ('resizeh', 'resizev', 'angle', 'ambient', 'contrast'):
+            if k in o:
+                L.append(f'{k}={o[k]}')
+        for k in sorted(o.get('recol_s', {})):
+            L.append(f'recol{k}s={o["recol_s"][k]}')
+            L.append(f'recol{k}d={o["recol_d"].get(k, 0)}')
+        self.write_cfg('spotanim', i, n, L)
+        return n
+
+    def idk(self, i):
+        n, write = self.begin('idk', i)
+        if not write:
+            return n
+        o = self.later.get('idk', i)
+        L = []
+        if 'type' in o:
+            L.append(f'type={IDK_TYPES[o["type"]]}')
+        for k, m in enumerate(o.get('models', []), 1):
+            L.append(f'model{k}={self.model(m, f"idk {i}")}')
+        for k in sorted(o.get('heads', {})):
+            if o['heads'][k] != 65535:
+                L.append(f'head{k}={self.model(o["heads"][k], f"idk {i}")}')
+        if o.get('disable'):
+            L.append('disable=yes')
+        for k in sorted(o.get('recol_s', {})):
+            L.append(f'recol{k}s={o["recol_s"][k]}')
+            L.append(f'recol{k}d={o["recol_d"].get(k, 0)}')
+        self.write_cfg('idk', i, n, L)
+        return n
+
+    def flo(self, i):
+        n, write = self.begin('flo', i)
+        if not write:
+            return n
+        o = self.later.get('flo', i)
+        L = []
+        if 'colour' in o:
+            L.append(f'colour=0x{o["colour"]:06X}')
+        if 'texture' in o:
+            tp = self.c.pack('texture')
+            if o['texture'] not in tp.by_id:
+                die(f'flo {i}: texture {o["texture"]} is not one of our {tp.max()} textures')
+            L.append(f'texture={tp.by_id[o["texture"]]}')
+        if o.get('overlay'):
+            L.append('overlay=yes')
+        if o.get('occlude') is False:
+            L.append('occlude=no')
+        if '+mapcolour' in o:
+            self.warn(f'flo {i}: minimap colour 0x{o["+mapcolour"]:06X} (opcode 7) is unknown to the 274 client; dropped')
+        self.write_cfg('flo', i, n, L)
+        return n
+
+    def midi(self, i, jingle=False, name=None):
+        d = self.later.cache.gz(3, i)
+        if d is None:
+            die(f'midi {i}: not in the rev {self.rev} cache')
+        if not d.startswith(b'MThd'):
+            die(f'midi {i}: not a MIDI file')
+        n = name or f'midi{self.rev}_{i}'
+        mp = self.c.pack('midi')
+        folder = 'jingles' if jingle else 'songs'
+        p = self.c.path(folder, f'{n}.mid')
+        with open(p, 'wb') as f:
+            f.write(d)
+        mp.add(n)
+        self.log.append(('import', 'midi', i, n, f'{folder}/, {len(d)} bytes'))
+        return n
+
+    def sprite(self, lname, name=None, frames=None):
+        cw, ch, pal, fr = sprite_read(self.later, lname)
+        sel = list(range(len(fr))) if frames is None else frames
+        n = name or f'{lname}{self.rev}'
+        w, h = cw * len(sel), ch
+        rgb = bytearray(b'\xff\x00\xff' * (w * h))
+        for t, fi in enumerate(sel):
+            if fi >= len(fr):
+                die(f'sprite {lname}: frame {fi} out of range ({len(fr)})')
+            xo, yo, fw, fh, px = fr[fi]
+            for y in range(fh):
+                for x in range(fw):
+                    c = px[y * fw + x]
+                    if c == 0:
+                        continue
+                    v = pal[c]
+                    if v == 0xff00ff:
+                        v = 0xfe00fe
+                    q = ((yo + y) * w + t * cw + xo + x) * 3
+                    rgb[q:q + 3] = bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255))
+        png_write(self.c.path('sprites', f'{n}.png'), w, h, bytes(rgb))
+        if len(sel) > 1:
+            with open(self.c.path('sprites', 'meta', f'{n}.opt'), 'w') as f:
+                f.write(f'{cw}x{ch}\n')
+        self.log.append(('import', 'sprite', lname, n, f'frames {sel} -> sprites/{n}.png ({cw}x{ch} tiles)'))
+        return n
+
+    # --- maps
+    def floor(self, raw):
+        """raw map value (flo id + 1) -> our raw value"""
+        key = ('floraw', raw)
+        if key not in self.done:
+            n = self.flo(raw - 1)
+            self.done[key] = self.c.pack('flo').by_name[n] + 1
+        return self.done[key]
+
+    def place_loc(self, lid):
+        """the loc id to write into a map for a later loc placement (multilocs: their value-0 child by default)"""
+        o = self.later.get('loc', lid)
+        if '+multi' in o and self.multi_mode == 'child0':
+            kid = o['+multi']['children'][0]
+            self.loc(lid)
+            if kid is None:
+                return None, lid
+            return self.c.pack('loc').by_name[self.loc(kid)], lid
+        return self.c.pack('loc').by_name[self.loc(lid)], None
+
+    def map_square(self, mx, mz, force=False):
+        land = self.later.land(mx, mz)
+        locs = self.later.locs(mx, mz)
+        if land is None or locs is None:
+            die(f'map {mx},{mz}: not in the rev {self.rev} cache')
+        path = os.path.join(self.c.dir, 'maps', f'm{mx}_{mz}.jm2')
+        keep = []
+        if os.path.exists(path):
+            if not force:
+                die(f'{path} exists (our 274 square); pass --force to replace its terrain and locs')
+            with open(path, encoding='utf-8') as f:
+                sec = None
+                for line in f:
+                    line = line.rstrip('\n')
+                    if line.startswith('===='):
+                        sec = line
+                    elif sec in ('==== NPC ====', '==== OBJ ====') and line:
+                        keep.append((sec, line))
+        out = ['==== MAP ====']
+        hz = 0
+        for level in range(4):
+            for x in range(64):
+                for z in range(64):
+                    t = land.get((level, x, z))
+                    if not t:
+                        continue
+                    tok = []
+                    if 'h' in t:
+                        if t['h'] == 0:
+                            hz += 1
+                        else:
+                            tok.append(f'h{t["h"]}')
+                    if 'o' in t:
+                        o = self.floor(t['o'])
+                        tok.append(f'o{o}' if t['shape'] == 0 and t['rot'] == 0 else f'o{o};{t["shape"]};{t["rot"]}')
+                    if 'f' in t:
+                        tok.append(f'f{t["f"]}')
+                    if 'u' in t:
+                        tok.append(f'u{self.floor(t["u"])}')
+                    if tok:
+                        out.append(f'{level} {x} {z}: ' + ' '.join(tok))
+        if hz:
+            self.warn(f'map {mx},{mz}: {hz} tiles have an explicit height 0, which our .jm2 cannot say (they get perlin height)')
+        out.append('==== LOC ====')
+        placed = []
+        rows = []
+        for (level, x, z, lid, shape, angle) in locs:
+            our, parent = self.place_loc(lid)
+            if parent is not None:
+                placed.append({'level': level, 'x': x, 'z': z, 'shape': shape, 'angle': angle, 'parent': lid,
+                               'parent_name': self.done[('loc', lid)], 'placed': None if our is None else self.c.pack('loc').by_id[our]})
+            if our is None:
+                continue
+            rows.append((level, x, z, our, shape, angle))
+        for level, x, z, our, shape, angle in sorted(rows):
+            out.append(f'{level} {x} {z}: ' + loc_tail(our, shape, angle))
+        for sec in ('==== NPC ====', '==== OBJ ===='):
+            lines = [l for s, l in keep if s == sec]
+            if lines or sec == '==== NPC ====' or True:
+                out.append(sec)
+                out.extend(lines)
+        with open(self.c.path('maps', f'm{mx}_{mz}.jm2'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out) + '\n')
+        mp = self.c.pack('map')
+        mp.add(f'm{mx}_{mz}')
+        mp.add(f'l{mx}_{mz}')
+        meta = {'square': [mx, mz], 'rev': self.rev, 'tiles': len(land), 'locs': len(rows),
+                'kept_our_spawns': len(keep), 'multiloc_placements': placed}
+        with open(self.c.meta_path(f'map_{mx}_{mz}'), 'w') as f:
+            json.dump(meta, f, indent=1, sort_keys=True)
+            f.write('\n')
+        self.log.append(('import', 'map', f'{mx},{mz}', f'maps/m{mx}_{mz}.jm2',
+                         f'{len(land)} tiles, {len(rows)} locs, {len(placed)} multiloc placements, kept {len(keep)} of our spawn lines'))
+
+
+def loc_tail(our, shape, angle):
+    if angle:
+        return f'{our} {shape} {angle}'
+    if shape != 10:
+        return f'{our} {shape}'
+    return f'{our}'
+
+
+# ---------------------------------------------------------------- the mapping file (derived; regenerate after merges)
+NAME_RE = re.compile(r'^(loc|npc|obj|seq|spot|flo|idk|mdl|animset|midi)(\d+)_(\d+)$')
+PACK_OF = {'loc': 'loc', 'npc': 'npc', 'obj': 'obj', 'seq': 'seq', 'spot': 'spotanim', 'flo': 'flo', 'idk': 'idk',
+           'mdl': 'model', 'animset': 'animset', 'midi': 'midi'}
+
+
+def reindex(later, content):
+    """scripts/_import/import-map.json: every imported asset (later id -> our name + id), the multiloc/multinpc
+    child tables, and the map squares.  It is derived from pack/*.pack names and the meta files, so after a merge
+    conflict just run `cache_import.py reindex --into <dir>`."""
+    rev = later.rev
+    out = {'about': 'generated by bots/tools/cache_import.py reindex; do not hand-edit, do not merge by hand',
+           'source': {'rev': rev, 'openrs2_id': SOURCES.get(rev)}}
+    for short, kind in PACK_OF.items():
+        p = content.pack(kind)
+        sect = {}
+        for name, i in p.by_name.items():
+            m = NAME_RE.match(name)
+            if m and m.group(1) == short and int(m.group(2)) == rev:
+                lid = int(m.group(3))
+                e = {'name': name, 'id': i}
+                if kind in CONFIG_KINDS:
+                    ln = later.get(kind, lid).get('name')
+                    if ln:
+                        e['later_name'] = ln
+                sect[str(lid)] = e
+        if sect:
+            out[kind] = dict(sorted(sect.items(), key=lambda kv: int(kv[0])))
+    vb = later.all('varbit')
+    for kind in ('loc', 'npc'):
+        multi = {}
+        for lid, e in out.get(kind, {}).items():
+            o = later.get(kind, int(lid))
+            if '+multi' not in o:
+                continue
+            m = o['+multi']
+            kids = []
+            for v, k in enumerate(m['children']):
+                ours = out.get(kind, {}).get(str(k)) if k is not None else None
+                kids.append({'value': v, 'later': k, 'name': ours['name'] if ours else None, 'id': ours['id'] if ours else None})
+            ent = {'parent': e['name'], 'parent_id': e['id'], 'varbit': m['varbit'], 'varp': m['varp'], 'children': kids}
+            if m['varbit'] is not None and m['varbit'] < len(vb):
+                b = vb[m['varbit']]
+                ent['varbit_def'] = {'basevar': b.get('basevar'), 'startbit': b.get('startbit'), 'endbit': b.get('endbit')}
+            multi[lid] = ent
+        if multi:
+            out[f'multi{kind}'] = multi
+    meta = os.path.join(content.dir, 'scripts', '_import', f'r{rev}', 'meta')
+    if os.path.isdir(meta):
+        maps = {}
+        for f in sorted(os.listdir(meta)):
+            if f.startswith('map_') and f.endswith('.json'):
+                with open(os.path.join(meta, f)) as fh:
+                    maps[f[4:-5]] = json.load(fh)
+        if maps:
+            out['maps'] = maps
+    p = content.path('scripts', '_import', 'import-map.json')
+    with open(p, 'w') as f:
+        json.dump(out, f, indent=1)
+        f.write('\n')
+    return p
+
+
+# ---------------------------------------------------------------- loc boxes onto our squares
+def box_locs(imp, mx, mz, box, level, apply):
+    later = imp.later
+    locs = later.locs(mx, mz)
+    if locs is None:
+        die(f'map {mx},{mz}: not in the rev {later.rev} cache')
+    sel = [l for l in locs if box[0] <= l[1] <= box[2] and box[1] <= l[2] <= box[3] and (level is None or l[0] == level)]
+    rows = []
+    for (lv, x, z, lid, shape, angle) in sel:
+        our, parent = imp.place_loc(lid)
+        rows.append({'level': lv, 'x': x, 'z': z, 'absx': mx * 64 + x, 'absz': mz * 64 + z, 'later': lid,
+                     'later_name': later.get('loc', lid).get('name'), 'shape': shape, 'angle': angle,
+                     'id': our, 'name': None if our is None else imp.c.pack('loc').by_id[our],
+                     'multi_parent': None if parent is None else imp.done[('loc', parent)]})
+    if apply:
+        path = os.path.join(imp.c.dir, 'maps', f'm{mx}_{mz}.jm2')
+        if not os.path.exists(path):
+            die(f'--apply: {path} does not exist (use import map for a whole new square)')
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().split('\n')
+        out, sec, dropped = [], None, 0
+        levels = {r['level'] for r in rows} if level is None else {level}
+        for line in lines:
+            if line.startswith('===='):
+                if sec == '==== LOC ====':
+                    out.extend(f'{r["level"]} {r["x"]} {r["z"]}: ' + loc_tail(r['id'], r['shape'], r['angle'])
+                               for r in rows if r['id'] is not None)
+                sec = line
+                out.append(line)
+                continue
+            if sec == '==== LOC ====' and line:
+                lv, x, z = line.split(':')[0].split()
+                if int(lv) in levels and box[0] <= int(x) <= box[2] and box[1] <= int(z) <= box[3]:
+                    dropped += 1
+                    continue
+            out.append(line)
+        # keep the LOC section sorted the way the editor writes it
+        body = '\n'.join(out)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(sort_jm2(body))
+        imp.log.append(('apply', 'map', f'{mx},{mz}', f'maps/m{mx}_{mz}.jm2', f'replaced {dropped} of our locs in the box with {len(rows)}'))
+    return rows
+
+
+def sort_jm2(text):
+    secs, cur = [], None
+    for line in text.split('\n'):
+        if line.startswith('===='):
+            cur = [line, []]
+            secs.append(cur)
+        elif line and cur is not None:
+            cur[1].append(line)
+
+    def key(l):
+        a = l.split(':')[0].split()
+        return (int(a[0]), int(a[1]), int(a[2]))
+    out = []
+    for name, lines in secs:
+        out.append(name)
+        out.extend(sorted(lines, key=key) if name == '==== LOC ====' else lines)
+    return '\n'.join(out) + '\n'
+
+
+# ---------------------------------------------------------------- verify: does everything we imported parse?
+def cmd_verify(later, content):
+    """Re-reads every imported model/animset file and checks each imported config references existing pack names."""
+    bad = 0
+    mdir = os.path.join(content.dir, 'models', '_import', f'r{later.rev}')
+    n_m = n_a = 0
+    if os.path.isdir(mdir):
+        for f in sorted(os.listdir(mdir)):
+            with open(os.path.join(mdir, f), 'rb') as fh:
+                d = fh.read()
+            if f.endswith('.ob2'):
+                n_m += 1
+                if not model_info(d)['ok']:
+                    print(f'BAD model {f}')
+                    bad += 1
+                if f[:-4] not in content.pack('model').by_name:
+                    print(f'BAD model {f}: no model.pack line')
+                    bad += 1
+            elif f.endswith('.anim'):
+                n_a += 1
+                info = animset_info(d)
+                ap = content.pack('anim')
+                if not info['ok']:
+                    print(f'BAD animset {f}')
+                    bad += 1
+                for fid in info['frames']:
+                    if fid not in ap.by_id:
+                        print(f'BAD animset {f}: frame id {fid} has no anim.pack line')
+                        bad += 1
+    print(f'verify: {n_m} models, {n_a} animsets checked, {bad} problems')
+    return bad
+
+
+# ---------------------------------------------------------------- rebase-ids: replay a branch's imports on top of another
+def git_show(d, ref, path):
+    r = subprocess.run(['git', '-C', d, 'show', f'{ref}:{path}'], capture_output=True)
+    return r.stdout.decode('utf-8') if r.returncode == 0 else None
+
+
+def parse_pack_text(t):
+    out = {}
+    for line in (t or '').split('\n'):
+        m = re.match(r'^(\d+)=(.*)$', line)
+        if m:
+            out[int(m.group(1))] = m.group(2)
+    return out
+
+
+def cmd_rebase(later, content, onto):
+    """Run in the INCOMING branch's checkout (clean tree), before merging it into <onto>.
+
+    For every pack the branch added lines to (since its merge base with <onto>), rewrite pack/<kind>.pack as
+    <onto>'s file plus this branch's additions, keeping an addition's id when <onto> has it free and moving it to
+    the next free id otherwise.  Names that both sides added keep <onto>'s id.  Map squares (.jm2) on this branch
+    are rewritten for moved loc/npc/obj/flo ids, and imported .anim headers for moved frame ids.  Afterwards
+    `git merge` into <onto> conflicts only on files that are now supersets: resolve every pack/*.pack and the
+    import map with the branch's side, then run `cache_import.py reindex`."""
+    d = content.dir
+    r = subprocess.run(['git', '-C', d, 'merge-base', 'HEAD', onto], capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f'no merge base between HEAD and {onto}')
+    base = r.stdout.strip()
+    moved = {}
+    for kind in sorted(os.listdir(os.path.join(d, 'pack'))):
+        if not kind.endswith('.pack'):
+            continue
+        kind = kind[:-5]
+        rel = f'pack/{kind}.pack'
+        mine = parse_pack_text(open(os.path.join(d, rel), encoding='utf-8').read())
+        b = parse_pack_text(git_show(d, base, rel))
+        o = parse_pack_text(git_show(d, onto, rel))
+        added = {i: n for i, n in mine.items() if b.get(i) != n}
+        if not added or kind == 'interface':
+            continue
+        o_by_name = {n: i for i, n in o.items()}
+        new = dict(o)
+        nxt = max(list(o) + list(mine) + [-1]) + 1
+        mv = {}
+        for i, n in sorted(added.items()):
+            if n in o_by_name:
+                j = o_by_name[n]
+            elif i not in new:
+                j = i
+            else:
+                j = nxt
+                nxt += 1
+            new[j] = n
+            if j != i:
+                mv[i] = j
+        with open(os.path.join(d, rel), 'w', encoding='utf-8') as f:
+            for i in sorted(new):
+                f.write(f'{i}={new[i]}\n')
+        if mv:
+            moved[kind] = mv
+            print(f'{kind}: {len(added)} added lines, {len(mv)} moved: ' + ', '.join(f'{a}->{b}' for a, b in sorted(mv.items())[:12])
+                  + (' ...' if len(mv) > 12 else ''))
+        else:
+            print(f'{kind}: {len(added)} added lines, none moved')
+    # maps this branch touched
+    r = subprocess.run(['git', '-C', d, 'diff', '--name-only', base, 'HEAD', '--', 'maps'], capture_output=True, text=True)
+    for rel in r.stdout.split():
+        if not rel.endswith('.jm2') or not os.path.exists(os.path.join(d, rel)):
+            continue
+        rewrite_jm2(os.path.join(d, rel), moved)
+    if 'anim' in moved:
+        for root, _, files in os.walk(os.path.join(d, 'models', '_import')):
+            for f in files:
+                if f.endswith('.anim'):
+                    p = os.path.join(root, f)
+                    data = bytearray(open(p, 'rb').read())
+                    n = struct.unpack_from('>H', data, 0)[0]
+                    for k in range(n):
+                        fid = struct.unpack_from('>H', data, 2 + 3 * k)[0]
+                        if fid in moved['anim']:
+                            struct.pack_into('>H', data, 2 + 3 * k, moved['anim'][fid])
+                    open(p, 'wb').write(bytes(data))
+    for kind in ('model', 'animset', 'midi', 'seq', 'spotanim', 'idk', 'varp', 'varbit'):
+        pass  # referenced by name only: nothing else to rewrite
+    print('rebase-ids: done; review `git diff`, commit, then merge (see docs/factions/CACHE-IMPORT.md)')
+
+
+def rewrite_jm2(path, moved):
+    loc, npc, obj, flo = (moved.get(k, {}) for k in ('loc', 'npc', 'obj', 'flo'))
+    if not (loc or npc or obj or flo):
+        return
+    out, sec, n = [], None, 0
+    for line in open(path, encoding='utf-8').read().split('\n'):
+        if line.startswith('===='):
+            sec = line
+            out.append(line)
+            continue
+        if not line:
+            out.append(line)
+            continue
+        head, data = line.split(': ', 1)
+        parts = data.split(' ')
+        if sec == '==== LOC ====' and int(parts[0]) in loc:
+            parts[0] = str(loc[int(parts[0])])
+            n += 1
+        elif sec == '==== NPC ====' and int(parts[0]) in npc:
+            parts[0] = str(npc[int(parts[0])])
+            n += 1
+        elif sec == '==== OBJ ====' and int(parts[0]) in obj:
+            parts[0] = str(obj[int(parts[0])])
+            n += 1
+        elif sec == '==== MAP ====' and flo:
+            # raw values are flo id + 1
+            for k, t in enumerate(parts):
+                if t[0] in 'ou':
+                    v = t[1:].split(';')
+                    raw = int(v[0])
+                    if raw - 1 in flo:
+                        v[0] = str(flo[raw - 1] + 1)
+                        parts[k] = t[0] + ';'.join(v)
+                        n += 1
+        out.append(f'{head}: ' + ' '.join(parts))
+    open(path, 'w', encoding='utf-8').write('\n'.join(out))
+    print(f'{path}: {n} ids rewritten')
 
 
 # ---------------------------------------------------------------- main
+def print_log(imp):
+    counts = {}
+    for act, kind, lid, ours, note in imp.log:
+        counts[(act, kind)] = counts.get((act, kind), 0) + 1
+        if act != 'reuse' or len(imp.log) < 60:
+            print(f'{act:7} {kind:8} {lid!s:>8} -> {ours}' + (f'  ({note})' if note else ''))
+    print('summary: ' + ', '.join(f'{a} {k} x{n}' for (a, k), n in sorted(counts.items())))
+    if imp.warnings:
+        print(f'{len(imp.warnings)} warning(s), listed above on stderr')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--rev', type=int, default=DEFAULT_REV)
@@ -1069,6 +2329,28 @@ def main():
     p.add_argument('--json', action='store_true')
     p = sub.add_parser('find-loc')
     p.add_argument('ids', nargs='+')
+    p = sub.add_parser('import')
+    p.add_argument('kind', help='obj loc npc seq spotanim idk flo model map locs sprite midi jingle')
+    p.add_argument('ids', nargs='+', help='later ids; map/locs: <mx> <mz>; sprite: <later sprite name>')
+    p.add_argument('--into', required=True, help='content checkout, e.g. /home/mvb/rsarmy/wt/content-<ws>')
+    p.add_argument('--name', help='our name (sprite, midi, model only)')
+    p.add_argument('--frames', help='sprite: frame indexes to take, e.g. 0,3-5')
+    p.add_argument('--box', help='locs: x1,z1,x2,z2 local tiles in the later square')
+    p.add_argument('--level', type=int)
+    p.add_argument('--apply', action='store_true', help='locs: write them into our existing square, replacing our locs in the box')
+    p.add_argument('--json', action='store_true')
+    p.add_argument('--force', action='store_true', help='rewrite files that exist (map: replace our square)')
+    p.add_argument('--no-reuse', action='store_true', help='import even when our 274 asset with that id is identical')
+    p.add_argument('--multi', choices=('child0', 'parent'), default='child0',
+                   help='maps: place a multiloc as its value-0 child (what a fresh 377 client shows) or as the parent')
+    p.add_argument('--ours', help=f'built 274 cache to compare against for reuse (default {OURS_DEFAULT})')
+    p = sub.add_parser('reindex')
+    p.add_argument('--into', required=True)
+    p = sub.add_parser('verify')
+    p.add_argument('--into', required=True)
+    p = sub.add_parser('rebase-ids')
+    p.add_argument('--into', required=True)
+    p.add_argument('--onto', required=True, help='git ref the branch will merge into, e.g. rsarmy')
     a = ap.parse_args()
     if a.cmd == 'fetch':
         return fetch(a.rev)
@@ -1079,6 +2361,55 @@ def main():
         cmd_show(later, a)
     elif a.cmd == 'find-loc':
         cmd_find_loc(later, a)
+    elif a.cmd == 'reindex':
+        print(reindex(later, Content(a.into, a.rev)))
+    elif a.cmd == 'verify':
+        sys.exit(1 if cmd_verify(later, Content(a.into, a.rev)) else 0)
+    elif a.cmd == 'rebase-ids':
+        cmd_rebase(later, Content(a.into, a.rev), a.onto)
+        reindex(later, Content(a.into, a.rev))
+    elif a.cmd == 'import':
+        c = Content(a.into, a.rev)
+        imp = Importer(later, c, a.ours, reuse=not a.no_reuse, force=a.force, multi=a.multi)
+        k = a.kind
+        if k in ('map', 'locs'):
+            mx, mz = int(a.ids[0]), int(a.ids[1])
+            if k == 'map':
+                imp.map_square(mx, mz, a.force)
+            else:
+                rows = box_locs(imp, mx, mz, parse_box(a.box) if a.box else (0, 0, 63, 63), a.level, a.apply)
+                if a.json:
+                    print(json.dumps(rows, indent=1))
+                else:
+                    print(f'// {len(rows)} locs from rev {a.rev} square {mx},{mz}; .jm2 LOC lines (our ids):')
+                    for r in rows:
+                        if r['id'] is not None:
+                            print(f'{r["level"]} {r["x"]} {r["z"]}: {loc_tail(r["id"], r["shape"], r["angle"])}'
+                                  f'\t// {r["name"]} = later {r["later"]} {r["later_name"] or ""}'
+                                  + (f' (multiloc {r["multi_parent"]}, value-0 child)' if r['multi_parent'] else ''))
+        elif k == 'sprite':
+            imp.sprite(a.ids[0], a.name, parse_ids(a.frames) if a.frames else None)
+        elif k in ('midi', 'jingle'):
+            for i in a.ids:
+                imp.midi(int(i), k == 'jingle', a.name)
+        elif k == 'model':
+            for i in a.ids:
+                d = later.model(int(i))
+                imp.model_check(int(i), d, 'import model')
+                n = a.name or f'mdl{a.rev}_{i}'
+                imp.write_model(n, d)
+                imp.log.append(('import', 'model', int(i), n, ''))
+        elif k in CONFIG_KINDS:
+            fn = getattr(imp, k)
+            for i in a.ids:
+                fn(int(i))
+        else:
+            die(f'import: unknown kind {k}')
+        c.save()
+        print_log(imp)
+        print(f'mapping: {reindex(later, c)}')
+    else:
+        die(f'unknown command {a.cmd}')
 
 
 if __name__ == '__main__':
