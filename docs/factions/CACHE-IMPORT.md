@@ -10,8 +10,11 @@ Abyss, Farming, Slayer, Blast Furnace and Castle Wars) may import what 274 lacks
 - **Engine dependency:** engine branch `cache-import` (`/home/mvb/rsarmy/wt/engine-cache-import`, commit `04a05c4d`).
   The world-map packer (`tools/pack/map/Worldmap.ts`) had a hard-coded colour table for exactly 274's 103 floor types.
   Any imported flo crashed the pack, so every map or box import needs this fix. Until the orchestrator merges it into
-  engine `rsarmy`, build test worlds with
-  `scripts/testworld.sh image <feature> /home/mvb/rsarmy/wt/content-<ws> /home/mvb/rsarmy/wt/engine-cache-import`.
+  engine `rsarmy`:
+  - If you have no engine branch, build test worlds with
+    `scripts/testworld.sh image <feature> /home/mvb/rsarmy/wt/content-<ws> /home/mvb/rsarmy/wt/engine-cache-import`.
+  - If you have your own engine branch (Farming, and Slayer from `stats-18-19`), merge engine `cache-import`
+    (`04a05c4d`) into it and keep passing your own engine dir.
 - Proof imports are on content branch `cache-import`: the Abyss square, the abyssal leech, the Falador allotment
   with its 141 stage locs, the Blast Furnace conveyor belt, the Slayer and Farming skill icons, and one jingle.
   Owners may merge that branch as a shared base. It already holds the Abyss square and the allotment, so later
@@ -80,9 +83,14 @@ Rules the tool applies:
   `idk377_<id>`, `flo377_<id>`, `mdl377_<id>`, `animset377_<file>`, `midi377_<id>`. The same later asset gets the
   same name on every branch. Scripts refer to configs by name, so ids can move at merge time and scripts don't
   change. Only `.jm2` files and pack files carry ids.
-- **Reuse:** when a later id's config is identical to our 274 config with the same id, the tool uses ours and keeps
-  its server scripts. Examples are trees, doors and floors. This applies to 3795 locs, 1029 NPCs, 3103 objs and
-  102 flos. A model is reused when its bytes are identical. The comparison reads the built 274 cache
+- **Reuse:** when a later id is the same thing as our 274 config with that id, the tool uses ours and keeps its
+  server scripts. Examples are trees, doors, floors and Castle Wars' `castlewars_*` locs.
+  - "The same thing" means equal on identity fields: for a loc, name, models, ops, size, blocking, active, anim and
+    multi (`Importer.IDENTITY` lists them per kind).
+  - Cosmetic later edits, such as a desc's capitals, recolours or lighting, don't block reuse. Our 274 version wins,
+    and the import prints a `note:` line naming what differs.
+  - This reuses 4179 of 4671 locs, 1166 of 1359 NPCs, 3426 of 3894 objs and 102 of 103 flos.
+  - A model is reused when its bytes are identical. The comparison reads the built 274 cache
   `/home/mvb/rsarmy/server/engine/data/pack` (`--ours <dir>` to change it). The tool refuses to run without it,
   unless you pass `--no-reuse`, because names would then differ from other owners' imports.
 - **Frames keep their later ids.** An imported animset's frame `f` becomes `anim_<f>` at id `f` in `anim.pack`.
@@ -177,7 +185,11 @@ branch in turn:
    it by hand.
 3. Commit, pack and run the check, as in "Proving an import".
 
-Rebase immediately before merging: if the target moves on in between, the superset property is lost. Don't
+Rebase immediately before merging: if the target moves on in between, the superset property is lost.
+
+**Not covered by the tool:** `interface.pack`, `interface.order` and `synth.order`. Hand-made interfaces are being built
+in parallel (the Castle Wars overlay, the Blast Furnace gauge, the tool leprechaun store), so their component ids
+will collide too. `rebase-ids` and `resolve-merge` leave them alone, and the orchestrator resolves them by hand. Don't
 hand-edit `import-map.json`. It's derived from pack names and the meta files (`cache_import.py reindex --into ...`).
 
 **Id budgets (hard limits of the frozen 274 client):**
@@ -236,7 +248,7 @@ it, don't import a duplicate.
 | | locs | 9085–9087 stoves, 9088 coke, 9089 gauge, 9090 pump, 9092 dispenser (multiloc on varbit 936) → 9093–9096, 9097 pedals, 9098 melting pot, 9100/9101 conveyor belt (9100 on proof branch), 9102/9103 drive belt, 9104/9105 cogs, 9116/9117 and 9120/9121 pipes; floor details 9126–9137 use mapscene 56–63 (`import sprite mapscene --frames 56-63 --append-to mapscene`) |
 | | NPCs / objs | 2553 Blast Furnace Foreman (2564 Ordan, 2565 Jorzik); 6448 spadeful of coke; the conveyor belt's anim is seq 2437 |
 | | interfaces | 14578 Blast Furnace plan, 14594 temperature gauge (inspect with `show interface`; rebuild as our `.if`) |
-| **Castle Wars** | in 274 already | the surface squares (36–38, 47–49) and 86 `castlewars_*` locs (4377 onward); reuse keeps them |
+| **Castle Wars** | in 274 already | the surface squares (36–38, 47–49) and 86 `castlewars_*` locs (4377 onward). Reuse keeps them: tested with `import map 37 148`, 26 locs and 5 floors were reused, including the two exit portals, whose rev 377 desc differs only in capitals |
 | | underground | squares **37,148** (4790 locs in 377 against our 576), 38,148 (922), 36,148 (768): the tunnels and waiting rooms; `import map ... --force` replaces ours |
 | | NPCs | 1526 Lanthus, 1532–1535 Barricade |
 | | objs | 4041/4042 hooded cloak (team 1/2: the team opcode is dropped), 4045 explosive potion, 4047 climbing rope, 4049 bandages, 4051 toolbox, 4053 barricade, 4055 manual, 4067 ticket, 4068–4072 / 4503–4512 decorative armour, 4513–4516 Castlewars hood/cloak |

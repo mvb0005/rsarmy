@@ -1503,6 +1503,7 @@ class Importer:
         self.done = {}
         self.log = []      # (action, kind, later id, our name, note)
         self.warnings = []
+        self.notes = []    # reuse despite cosmetic differences
         self.ours = None
         d = ours_dir or OURS_DEFAULT
         if reuse:
@@ -1520,19 +1521,28 @@ class Importer:
     def name(self, kind, i):
         return f'{PREFIX[kind]}{self.rev}_{i}'
 
-    # --- reuse: a later id whose 274 config is identical keeps our 274 id (and our server scripts)
+    # --- reuse: a later id that is the same thing as our 274 config with that id keeps our id (and our scripts).
+    # "The same thing" = equal on the identity fields below; other differences (a desc's capitals, recolours,
+    # lighting) are cosmetic later edits, logged, and our 274 version wins.
+    IDENTITY = {'loc': ('name', 'models', 'ops', 'width', 'length', 'blockwalk', 'blockrange', 'active', 'anim', '+multi'),
+                'npc': ('name', 'models', 'ops', 'size', '+multi'),
+                'obj': ('name', 'model', 'iops', 'ops', 'stackable', 'certlink', 'certtemplate', 'manwear', 'womanwear'),
+                'seq': ('frames', 'iframes', 'walkmerge', 'replaceheldleft', 'replaceheldright'),
+                'spotanim': ('model', 'anim'), 'idk': ('type', 'models', 'heads'),
+                'flo': ('colour', 'texture', 'overlay', 'occlude')}
+
     def reusable(self, kind, i):
         if self.ours is None:
             return None
         ours = self.ours.all(kind)
-        if i >= len(ours):
+        if i >= len(ours) or i not in self.c.pack(kind).by_id:
             return None
         a, b = strip(ours[i]), strip(self.later.get(kind, i))
-        if kind == 'seq':
-            a.pop('delays', None)
-            b.pop('delays', None)
-        if a != b:
+        if any(a.get(k) != b.get(k) for k in self.IDENTITY[kind]):
             return None
+        diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k) and not (kind == 'seq' and k == 'delays'))
+        if diff:
+            self.notes.append(f'{kind} {i}: reused our {self.c.pack(kind).by_id[i]}; rev {self.rev} differs only in {", ".join(diff)}')
         return self.c.pack(kind).by_id.get(i)
 
     def begin(self, kind, i):
@@ -2541,6 +2551,8 @@ def print_log(imp):
         counts[(act, kind)] = counts.get((act, kind), 0) + 1
         if act != 'reuse' or len(imp.log) < 60:
             print(f'{act:7} {kind:8} {lid!s:>8} -> {ours}' + (f'  ({note})' if note else ''))
+    for n in imp.notes:
+        print(f'note: {n}')
     print('summary: ' + ', '.join(f'{a} {k} x{n}' for (a, k), n in sorted(counts.items())))
     if imp.warnings:
         print(f'{len(imp.warnings)} warning(s), listed above on stderr')
