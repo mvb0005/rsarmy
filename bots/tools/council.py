@@ -83,7 +83,9 @@ def factions():
 
 def works():
     """each house's Season 1 Work (the Work CRs): {owner faction: (title, stage words)}. Deliveries are roleplayed as
-    construction: 0% paid is open for deliveries, then foundations, frame and fittings by thirds, 100% built"""
+    construction, with the same crossings as the Architect's threads and docs/factions/WORKS.md: materials arriving,
+    foundations at a quarter, the frame at half, fittings at three quarters; at 100% the phase says where it is
+    (Paid: being finished, Built: built, Unlocked: open)"""
     r = sh(K + ["get", "works", "-o", "json"])
     if r.returncode != 0: return {}
     out = {}
@@ -91,8 +93,13 @@ def works():
         st = w.get("status", {})
         try: paid = float(str(st.get("paid", "0")).rstrip("%"))
         except ValueError: paid = 0.0
-        stage = ("built" if paid >= 100 else "under construction: fittings" if paid >= 67 else "under construction: the frame" if paid >= 34
-                 else "under construction: foundations" if paid > 0 else "open for deliveries, nothing built yet")
+        phase = st.get("phase", "")
+        if paid >= 100:
+            stage = {"Unlocked": "built and open", "Built": "built, about to open"}.get(phase, "fully delivered; the builders are finishing it")
+        else:
+            stage = ("under construction: fittings" if paid >= 75 else "under construction: the frame is up" if paid >= 50
+                     else "under construction: foundations laid" if paid >= 25 else "materials arriving" if paid > 0
+                     else "open for deliveries, nothing built yet")
         out[w["spec"]["owner"]] = (w["spec"]["title"], f"{stage} ({paid:.0f}% delivered, phase {st.get('phase', '?')})")
     return out
 
