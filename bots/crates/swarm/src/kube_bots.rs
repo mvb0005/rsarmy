@@ -176,7 +176,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             if last_list.elapsed() >= Duration::from_secs(10) {
                 last_list = Instant::now();
                 // every group's Bots: ours drive paused/job/status; the others' accounts are foreign (never logged in here)
-                let all = ["rc", "fleet", "steels", "supply", "wood"].map(String::from).to_vec();
+                let all = ["rc", "fleet", "steels", "supply", "wood", "architect"].map(String::from).to_vec();
                 match list(&c, &all).await {
                     Ok(every) => {
                         let mut s = sh.lock().unwrap();
