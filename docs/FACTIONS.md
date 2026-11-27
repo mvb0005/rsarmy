@@ -33,22 +33,26 @@ incentivised to do their content in droves. Always able to provide resources for
 
   A house that hoards scores less than one that supplies. Slice C's `accomplish.py` counts these first.
 
-## Season 1 features: chosen by vote (2026-11-26)
-The user asked for a fair vote: all 490 accounts scored every faction's `covets` 0–5, each account as its own agent
-(run by the lore-council session; data `bots/data/elections/season1/` on branch `worktree-lore-council`; poll at the
-spectate board `#t-the-vote`). The highest total wins for each house:
+## Season 1 features: re-vote pending (2026-11-26)
+The user **voided the first vote**: "We should redo the voting but make the features actual runescape features we
+would add. slayer and I guess rune pouches would count but other things are more ambiguous. Deposit boxes are not a
+feature we should be looking for." Later: "castle wars sounds fun... the place exists it is just not implemented (may
+be lower lift to build)."
 
-| house | winner | score | runner-up | the real later feature it maps to |
-|---|---|---|---|---|
-| Falador Charter | deposit boxes | 2002 | central exchange 1945 | bank deposit boxes (deposit-only booths away from banks) |
-| Greenwardens | deposit boxes | 1603 | | the same feature as the Charter's, so one build serves both |
-| Iron Oath | Slayer | 929 | | Slayer (2005): masters, tasks, the skill in stat slot 18, which the client already names `slayer` |
-| Ninth Altar | essence satchel | 1546 | altar shortcut 1526, Tele Other 1382 | **essence pouches** (small, medium, large, giant) with their real capacities and decay |
-| Unbanked | Wilderness outposts | 362 | faction war 361 | no real later feature, and it needs map work, which Season 1 rules out: **open question for the user** |
+A second vote of all 490 accounts is running (the lore-council session's `election.py`; poll at the spectate board
+`#t-the-vote-2`). Every candidate is a real later RS2 feature, with its release date checked on the OSRS wiki and its
+absence from rev 274 confirmed. These are the `covets` in `infra/k8s/army/factions.yaml`:
 
-Every one is built to its real later implementation (memory: faithful-later-features), with the rules researched and
-cited before any content is written. None of them exists in rev 274 (checked: no pouch objs, no Slayer content, no
-deposit-box locs). Deposit boxes winning twice leaves room for a fifth build.
+| house | candidates |
+|---|---|
+| Ninth Altar | the Abyss + essence pouches (Jun 2005), Astral altar / Lunar Diplomacy (Jul 2006), Death altar / Mourning's End II (Oct 2005) |
+| Falador Charter | Grand Exchange (2007), Construction (May 2006), Clan Chat (Aug 2007) |
+| Greenwardens | Farming (Jul 2005), Hunter (Nov 2006), Fairy rings (Jul 2006) |
+| Iron Oath | Slayer (Jan 2005), Barrows (May 2005), TzHaar Fight Cave (Oct 2005) |
+| Unbanked | Bounty Hunter (Dec 2007), Clan Wars (Dec 2007), Castle Wars (Dec 2004; its arena locs are already in our cache) |
+
+**Winners: pending.** They go here when the poll closes. Each winner is built to its real later implementation
+(memory: faithful-later-features).
 
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
