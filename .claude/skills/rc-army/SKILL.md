@@ -93,6 +93,17 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
     - pinfo names outlive the view, so pids are taken only from `others.order`.
     - A giver's "gave" once counted any drop. A talisman that went to another Steel read as given. It now needs a
       window with the receiver (else `LOST`).
+- **Food (BACKLOG 12, 2026-11-26, f7d9f11):** the line's food comes from a fleet food desk by a **noted** hand-over:
+  `{"from":"Ada Chandl","to":"<member>","obj":379,"n":100,"bank":"falador west","noted":true}` in BOTH ctl files. Banks hold
+  items unnoted, so `noted` counts bank + pack (both forms), withdraws the stack as notes and offers n notes (key ends
+  `:noted`). The food couriers run `handover::tick` from `fleet::think` only at their own booth with no desk work; their
+  desk waits meanwhile. List only **online** receivers: the giver serves entries in order and waits up to 20 min on each.
+  - Nature line: crafter 2, Ferries and haulers carry FOOD_NATURE (2) and tick-eat (`crafter2::eat_tick`, log
+    `CRAFTER2 FOOD ate`); the load is **23** there (`crafter2::load()`; crafter 2 holds talisman, fare, runes, 2 food). No
+    food anywhere: wait at the bank (never leave the mainland without it). Air carries none; the old 30-min waiver is gone.
+  - Status `split.food_short` (pack + bank < 10), `split.food`, `split.eats`; the CRAFTER2 line shows `food short`.
+    A new Feeder has no food until you add its entry.
+  - Control `crafter2_line`: `"air"` pins the line on air (status `line_control`), `"auto"` (default) moves to nature at 44.
 - **Nature-line pitfalls (2026-11-26):**
   - recovery's "lost on Karamja" shipped Feeders and crafter 2 home, and the 10-min stranded rule retired 4 haulers
     waiting at the landing. Both exempt the line now.
