@@ -33,6 +33,23 @@ incentivised to do their content in droves. Always able to provide resources for
 
   A house that hoards scores less than one that supplies. Slice C's `accomplish.py` counts these first.
 
+## Season 1 features: chosen by vote (2026-11-26)
+The user asked for a fair vote: all 490 accounts scored every faction's `covets` 0–5, each account as its own agent
+(run by the lore-council session; data `bots/data/elections/season1/` on branch `worktree-lore-council`; poll at the
+spectate board `#t-the-vote`). The highest total wins for each house:
+
+| house | winner | score | runner-up | the real later feature it maps to |
+|---|---|---|---|---|
+| Falador Charter | deposit boxes | 2002 | central exchange 1945 | bank deposit boxes (deposit-only booths away from banks) |
+| Greenwardens | deposit boxes | 1603 | | the same feature as the Charter's, so one build serves both |
+| Iron Oath | Slayer | 929 | | Slayer (2005): masters, tasks, the skill in stat slot 18, which the client already names `slayer` |
+| Ninth Altar | essence satchel | 1546 | altar shortcut 1526, Tele Other 1382 | **essence pouches** (small, medium, large, giant) with their real capacities and decay |
+| Unbanked | Wilderness outposts | 362 | faction war 361 | no real later feature, and it needs map work, which Season 1 rules out: **open question for the user** |
+
+Every one is built to its real later implementation (memory: faithful-later-features), with the rules researched and
+cited before any content is written. None of them exists in rev 274 (checked: no pouch objs, no Slayer content, no
+deposit-box locs). Deposit boxes winning twice leaves room for a fifth build.
+
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
   (hand-written: title, creed, motto, seat, colour, leader, groups, covets, house, bankers, backstory).
@@ -93,13 +110,20 @@ sparse sites, timers instead of clicks.
 ## Build order
 - [x] Slice A: Faction CRD, five factions, labels, bots-import, status sync.
 - [ ] Slice B: **Tele Other** (the first expansion; user, 2026-11-26: it replaces teleport tablets, which were deleted).
-  Tele Other Lumbridge, Falador and Camelot (Magic 74/82/90, soul and law runes), cast on a player who Accepts or
-  Declines. Their teleport passes the same checks as their own (`~teleport_gate`). Content:
-  `scripts/skill_magic/scripts/spells/teleother.rs2`, three new spellbook buttons in the free bottom-row slots.
-  **Local test passes for all three** (`bots/target/release/teleothertest --spell lumbridge|falador|camelot`: the
-  target lands at the square 3.0 s after the cast, with the right runes used). Not deployed yet; that needs a world
-  restart. Bot use comes next: a Ninth Altar caster job (Magic 74+), so the other houses' bots skip long walks. The
-  baseline is `docs/bench/2026-11-26-baseline.json` (498 players, 138.9 ms mean, 252.6 ms p99).
+  It follows the later game's rules (memory: faithful-later-features). Sources: the 14 March 2005 update "Magic and
+  Wilderness Updates" and the OSRS/RS wiki Teleother pages, cited in `teleother.rs2`.
+  - Tele Other Lumbridge, Falador and Camelot: Magic 74/82/90, members, soul and law runes, 84/92/100 xp.
+  - The target must have **Accept Aid** on. It's a new On/Off pair in the options tab, high and low detail (bots log
+    in low-detail, so their tab is `options_ld`), and off by default. While it's off the target gets no offer.
+  - The target's window says who cast it and where it goes, with Accept or Decline. **Runes and xp are used even when
+    declined.** Casting speed is 10 ticks. The target's teleport passes the same checks as their own (`~teleport_gate`).
+  - Not in the sources, so ours: the caster's message when Accept Aid is off, the caster's Wilderness rule, and the
+    landing squares (we use the standard teleports' squares). The spell anims are stand-ins from the 274 cache.
+  - **Local test passes** for all three spells and all three cases (`teleothertest --spell ...`): Accept Aid off
+    means no offer and runes kept; declined means runes used and the target stays; accepted means the target lands.
+  - Not deployed yet; that needs a world restart. Bot use: a target bot must turn Accept Aid on and meet the caster.
+    It lands only in Lumbridge, Falador or Camelot and walks on from there. It's a meet-up service between houses,
+    not a teleport to anywhere. The baseline is `docs/bench/2026-11-26-baseline.json`.
 - [ ] Slice C: `accomplish.py` (what the DB actually holds first), and the reward ledger.
 - [ ] Slice D: swearing in, a first house (the Ditch Exchange) and the Unbanked bank rule. Create the Oathbreaker account.
 - [ ] Slice E: waystones and richer ground.
