@@ -122,10 +122,16 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
   - Pinned to air while in the nature temple, crafter 2 dropped its nature talisman and food (the Drop kept only the line's
     talisman), then looped on a Drop that kept its coins: 20 min idle (ab0f650 keeps both talismans, coins and off-line food).
     Its talisman came back by hand-over from Fen Steel's bank.
-  - **food_auto** (control, both pods): `{"from":"Ada Chandl","obj":379,"n":100,"bank":"falador west","noted":true,
-    "peers":["swarm-rc-status:9300"]}`. The RC pod's status `split.food_want` lists online nature-line members under
-    FOOD_LOW. Both pods turn each name into the hand-written entry (same key, so nobody is fed twice); swarm-0 reads the
-    names from `peers` every 30 s. No more per-Feeder entries.
+  - **food_auto** (control): a template or a list of them. swarm-0's file:
+    `{"from":"Ada Chandl","obj":379,"n":100,"bank":"falador west","noted":true,"peers":["swarm-rc-status:9300"]}`; swarm-rc's:
+    that plus `{"want":"fare","from":"Ula Pumice","obj":995,"n":600,"bank":"falador west"}` (giver and receivers both
+    there). The RC pod's status `split.food_want` / `split.fare_want` lists online nature-line members **standing at a
+    bank** under FOOD_LOW food / one round trip's coins (a hand-over once pulled two loaded haulers off their trip). Each name
+    becomes the hand-written entry (same key, so nobody is served twice); swarm-0 reads the names from `peers` every 30 s.
+  - **Stranded recycling ate the line** (fb94a05): 21 of 27 Feeders, both Ferries and the coin giver Ula Pumice were
+    recycled as "stranded" while waiting 10 min at a bank for a food or coin hand-over. Line members and anyone with a
+    hand-over pending now re-plan instead. `unretire` brings a Feeder back as a Feeder (f3dfd26); check
+    `.tui/rcarmy-roster.json` for `site: feeder, retired: true` when the line has no Ferries.
 - **Nature-line pitfalls (2026-11-26):**
   - recovery's "lost on Karamja" shipped Feeders and crafter 2 home, and the 10-min stranded rule retired 4 haulers
     waiting at the landing. Both exempt the line now.
