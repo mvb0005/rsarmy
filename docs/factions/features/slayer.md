@@ -5,8 +5,69 @@
 > Wilderness tasks; the houses are Wilderness people). Missing models and NPCs may be **imported from a later cache**.
 > Slayer counts toward the total level (a webclient change, no new packet).
 
+## Season 1 scope (re-scoped by the owner, 2026-11-27)
 
-Status (2026-11-26): research spec, not built. Owner: **The Iron Oath** (Ned Steel; group `steels`, 22 bots: 20 fighters
+This section **replaces section 3 ("Season 1 subset"), section 4's tier 1 master list, section 5's build plan, size
+and exit criterion, and the open questions in section 6**, which the rulings closed (NPC spawn lines are allowed,
+Slayer counts in the client's Total Lvl, later-cache imports are allowed). Sections 1 and 2 (the research and the rev
+274 inventory) stand.
+
+**Two masters, both in Edgeville, the Oath's seat.**
+- **Vannaka** (Edgeville Dungeon, 3146,9913, imported from rev 377 npc 1597): his real task table [V], filtered to
+  monsters rev 274 spawns: hill giants, hobgoblins, ice warriors, ice giants, moss giants, ogres, lesser demons,
+  trolls, fire giants (combat gates as [V]; amounts and weights current OSRS). Kalphite is off (no webwalk route into
+  the lair). Combat 40 to get a task.
+- **Krystilia, the Wilderness Slayer master** (Edgeville guardhouse, 3110,3512: the jail north-east of the bank) [KR].
+  Rules as the real thing has them: kills count **only inside the Wilderness** (our `wilderness_zones` test at the
+  npc's square), **no combat check**, refuses Slayer level 1, one task at a time across both masters, **her own task
+  streak**, 25 points a task. Her release date per the wiki infobox is 11 July 2013 (OSRS; "Update:Patch Notes (11 July
+  2013)"), so no RS2 cache has her: her appearance is a stand-in from existing kits (ours).
+
+**Krystilia's list = her real table ∩ our Wilderness.** Every jm2 NPC spawn was tested against `wilderness_zones`
+(surface x 2944–3391, z 3520–6399; underground z 9920–12799). Kept, with her amounts and weights [KR]: bandits (the
+bandit camp), bears, black demons, black dragons (Dragon Slayer started), black knights, chaos druids, dark warriors,
+earth warriors, fire giants, greater demons, green dragons (Dragon Slayer started), hill giants, ice giants, ice
+warriors, lesser demons, magic axes (Thieving 23), moss giants, pirates (Thieving 39), rogues, scorpions, skeletons,
+spiders, zombies (23 tasks). **Cut, because no such monster spawns in our Wilderness:** abyssal demons, ankou,
+aviansies, bloodveld, dust devils, ents, hellhounds, jellies, lava dragons, mammoths, nechryael, revenants, spiritual
+creatures, and the Wilderness bosses.
+
+**Points and streaks [PT]: in.** Nothing for the first four tasks of a streak, then Vannaka 8 and Krystilia 25 per
+task, x5/x15/x25/x35/x50 on every 10th/50th/100th/250th/1000th. A normal streak and a Wilderness streak. **Cut:** the
+reward shop, blocking and skipping (nothing in Season 1 to spend points on that rev 274 has; points accrue for the
+tiers), Larran's keys, Slayer's enchantment, emblems, extended tasks, and Krystilia's "go and see Aya" line (no Aya).
+Turael's reassignment stays tier 1.
+
+**Words.** Verbatim from the transcripts: Vannaka's "Excellent, you're doing great. Your new task is to kill N X.",
+"You're still hunting X; you have N to go. Come back when you've finished your task.", "Good luck! Don't forget to
+come back when you need a new assignment."; Krystilia's "Yeah? What do you want?", her four-line Wilderness warning,
+"Yes, I understand I must kill it in the Wilderness.", "You're still meant to be slaying X in the Wilderness; you have
+N to go...", "You've already been assigned something." **Ours** (no transcript has them): Vannaka's greeting and
+combat-40 refusal, Krystilia's Slayer-1 refusal (she sends players to Vannaka, as Turael isn't on our map), the tips,
+the gem's Activate talk, the gem's Check line ("You're assigned to kill X[ in the Wilderness]; only N more to go."),
+and the completion line ("You've completed N tasks[ and received P points, giving you a total of T]; return to a
+Slayer master."), all after the later game's wording.
+
+**Also built:** Slayer xp per kill = the npc's hitpoints [S], credited to the hero (`npc_findhero`, the drop owner);
+the enchanted gem (imported rev 377 obj 4155, 1 coin, Activate and Check); the masters' Slayer Equipment shop (gem
+only); the skill-tab cell, level-up and a two-page skill guide (Masters, Equipment). State is server-side varps
+(`slayer_task`, `slayer_count`, `slayer_streak`, `slayer_wild_streak`, `slayer_points`, `slayer_tasks_done`), never
+transmitted.
+
+**Tiers (section 4) still stand**, with Krystilia added to Season 1 and the Slayer Tower, Turael and Mazchna as tier 1
+and 2. Rev 377 has every master and Slayer monster (`docs/factions/CACHE-IMPORT.md`), so the tiers need no stand-ins.
+
+**Size (re-estimated): 10 agent-days = 40 buildHours (unchanged).** Wilderness Slayer adds about 1.5 days (her table,
+the census, the Wilderness rule, points); the importer saves the model work.
+
+**Exit criterion (amended).** (1) `slayertest` passes on `tw-slayer`: the refusals, an assignment read from dialogue,
+the gem's Check, off-task 0 xp, on-task hp xp, completion, Krystilia's assignment and her Wilderness-only rule.
+(2) One Steel-stat test bot under rcarmy completes three different tasks back to back unattended on `tw-slayer`, one
+of them Krystilia's. (3) The live hour on world-0 and the `scripts/ticks.sh 300` number are the orchestrator's, after
+the deploy (tick is not a gate, ruling 8).
+
+
+Status (2026-11-27): Season 1 built on branches `slayer` (see the scope section). Research spec below. Owner: **The Iron Oath** (Ned Steel; group `steels`, 22 bots: 20 fighters
 on `Job::Duelist` and 2 HideRunners, per `kubectl --context rsarmy -n rsarmy get bots -l rsarmy.dev/faction=iron-oath`).
 Slayer won the Oath's Season 1 vote with 1101 points (docs/FACTIONS.md, "Season 1 features").
 
