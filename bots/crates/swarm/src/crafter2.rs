@@ -56,6 +56,8 @@ pub const FARE: u32 = 60;
 /// coins a nature-line bank visit tops the pack up to: one round trip, so a death in the jungle (spiders killed 4 haulers
 /// in the first 10 min, 2026-11-26) costs at most that and the bank still pays the next one
 pub const FARE_KEEP: u32 = FARE;
+/// a hauler within this of the portal landing trades its Ferry (the planner walks no closer, the tick stops the walk)
+pub const LANDING_R: i32 = 4;
 /// at most this many Feeders holding a nature talisman ferry (the rest haul)
 pub const MAX_FERRIES: usize = 2;
 /// notes one desk trade deals a Feeder (or a solo crafter 2): ~11 h of a Feeder's trips
@@ -410,7 +412,8 @@ pub fn nature_feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         if !junk && ess >= ld { return to_altar(w, rt, 4); }
         if !junk && ess == 0 && trip_ok { return if w.dist(landing.0, landing.1) > 0 { let mut v = go(w, rt, landing, 0, "the ferry landing"); v.push(Action::WalkTo(landing.0, landing.1)); v } else { vec![] }; }
     } else if !ferry && !junk && ess >= ld && trip_ok {
-        return if w.dist(landing.0, landing.1) > 3 { go(w, rt, landing, 2, "the ferry landing") } else { vec![] };
+        // (LANDING_R: the tick trades from there; a walk still running when the Ferry's window opened declined it, 2026-11-27)
+        return if w.dist(landing.0, landing.1) > LANDING_R { go(w, rt, landing, 2, "the ferry landing") } else { vec![] };
     }
     if !ferry && !junk && ess == 0 && w.bank_lacks(ESSENCE) { return for_notes(w, rt); }
     let (bank, booth) = bank_here(w);
@@ -563,7 +566,7 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
     if nature() {
         let ess = w.inv.count(ESSENCE);
         let landing = site::NATURE.outside;
-        let at_landing = w.region() == Region::Surface && w.dist(landing.0, landing.1) <= 4;
+        let at_landing = w.region() == Region::Surface && w.dist(landing.0, landing.1) <= LANDING_R;
         if let Some(i) = ferry_index(name) {
             // made a Ferry on the island while a hauler's trip to the bank runs: drop it, the planner takes it in
             if on_karamja(w) && w.has(NATURE_TALISMAN) && exec.traveling() && !army::in_trade(w) && exec.label().contains(&format!("{},{}", line().bank.0, line().bank.1)) { exec.set(vec![]); }
@@ -578,6 +581,9 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
             }
             return;
         }
+        // at the landing with a load: the walk there stops now (any step while the Ferry's window is open declines it: 43
+        // "closed without the load" in 30 min, 2026-11-27)
+        if at_landing && ess >= NATURE_LOAD && exec.traveling() && !army::in_trade(w) { exec.set(vec![]); }
         if at_landing && (ess >= NATURE_LOAD || army::in_trade(w)) && (!exec.busy() || army::in_trade(w)) {
             if let Some((i, f)) = ferry_for(name) { crate::desk::partner_tick(name, &f, &FERRY_DESKS[i], &vec![(ESSENCE, NATURE_LOAD)], w, out, sh, dc); }
             return;
@@ -874,6 +880,9 @@ mod tests {
         w.inv.slots[25] = None; w.inv.slots[26] = None; w.inv.slots[27] = None;
         w.me.pos = Some((landing.0 + 1, landing.1, 0));
         assert!(feeder_plan("Hal", &w, &rt).is_empty(), "at the landing: its Ferry's desk");
+        w.me.pos = Some((landing.0 + LANDING_R, landing.1, 0));
+        assert!(feeder_plan("Hal", &w, &rt).is_empty(), "within LANDING_R: no walk while the tick trades");
+        w.me.pos = Some((landing.0 + 1, landing.1, 0));
         w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 25)); w.bank.slots = vec![Some((ESSENCE, 500))];
         assert!(matches!(feeder_plan("Hal", &w, &rt).as_slice(), [Action::Wait { .. }]), "no fare: wait at the bank");
         // off the island without a fare (respawned at Lumbridge after the spiders): the nearest bank pays it, never Ardougne
