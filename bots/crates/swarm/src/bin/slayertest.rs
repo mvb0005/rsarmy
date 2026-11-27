@@ -13,12 +13,14 @@ use tokio::io::AsyncReadExt;
 
 const VANNAKA: u16 = 1361; // npc377_1597 (imported)
 const KRYSTILIA: u16 = 1360;
+const TURAEL: u16 = 1362; // npc377_70 (imported)
 const GEM: u16 = 3894; // obj377_4155 (imported)
 const GIANT: u16 = 117;
 const AT_VANNAKA: &str = "tele 0,49,154,10,55";
 const AT_KRYSTILIA: &str = "tele 0,48,54,38,58";
 const AT_PEN: &str = "tele 0,48,153,38,48"; // Edgeville dungeon hill giants (outside the Wilderness)
 const AT_WILD_GIANTS: &str = "tele 0,51,57,36,2"; // hill giants at Wilderness level 17
+const AT_TURAEL: &str = "tele 0,45,55,51,17"; // inside his Burthorpe house (he stands at 2931,3536)
 
 struct Bot { ss: Session, w: World, rbuf: Vec<u8>, seen: Vec<String> }
 impl Bot {
@@ -136,7 +138,7 @@ async fn main() -> Result<()> {
     b.cheat(AT_KRYSTILIA).await?; b.pump(1200).await?;
     println!("at {:?}; Krystilia {:?}", b.w.pos(), b.w.npcs.list.iter().filter(|n| n.ntype == KRYSTILIA).map(|n| (n.nid, n.x, n.z)).collect::<Vec<_>>());
     let t = b.talk(KRYSTILIA, &["another assignment"]).await?;
-    check!(t.contains("not experienced enough"), "Slayer 1 refused by Krystilia: {t} (messages {:?}, at {:?})", b.w.messages.iter().rev().take(3).collect::<Vec<_>>(), b.w.pos());
+    check!(t.contains("not experienced enough") && t.contains("Turael in Burthorpe"), "Slayer 1 refused by Krystilia: {t} (messages {:?}, at {:?})", b.w.messages.iter().rev().take(3).collect::<Vec<_>>(), b.w.pos());
 
     // 3. a fighter's stats: Vannaka assigns; the task is read from his line
     for c in ["setstat attack 90", "setstat strength 90", "setstat defence 90", "setstat hitpoints 90", "setstat prayer 43", "give obj377_4155 1", AT_VANNAKA] { b.cheat(c).await?; }
@@ -187,6 +189,80 @@ async fn main() -> Result<()> {
     check!(xp == 35, "Krystilia's hill giant killed at Wilderness level 17: Slayer xp +{xp}");
     let g = b.gem_check().await?;
     check!(g.contains("only 1 more to go"), "gem Check: {g}");
+
+    // 7. points from the 5th task of each streak [PT]: Vannaka 8, Krystilia 25; the 10th is x5
+    for c in ["setvar slayer_streak 4", "setvar slayer_task 101", "setvar slayer_count 1", AT_PEN] { b.cheat(c).await?; }
+    b.pump(1500).await?;
+    let n0 = b.w.messages.len(); b.kill(GIANT).await?;
+    let m = b.w.messages[n0..].join(" / ");
+    check!(m.contains("You've completed 5 tasks and received 8 points, giving you a total of 8;"), "5th Vannaka task: {m}");
+    for c in ["setvar slayer_wild_streak 4", "setvar slayer_task 212", "setvar slayer_count 1", AT_WILD_GIANTS] { b.cheat(c).await?; }
+    b.pump(1500).await?;
+    let n0 = b.w.messages.len(); b.kill(GIANT).await?;
+    let m = b.w.messages[n0..].join(" / ");
+    check!(m.contains("You've completed 5 tasks and received 25 points, giving you a total of 33;"), "5th Krystilia task (her own streak): {m}");
+    for c in ["setvar slayer_streak 9", "setvar slayer_task 101", "setvar slayer_count 1", AT_PEN] { b.cheat(c).await?; }
+    b.pump(1500).await?;
+    let n0 = b.w.messages.len(); b.kill(GIANT).await?;
+    let m = b.w.messages[n0..].join(" / ");
+    check!(m.contains("You've completed 10 tasks and received 40 points, giving you a total of 73;"), "10th Vannaka task (x5): {m}");
+
+    // 8. the gem's Activate: talk to the task's master through the gem
+    for c in ["setvar slayer_task 101", "setvar slayer_count 7"] { b.cheat(c).await?; }
+    let slot = b.slot(GEM).context("no gem")?;
+    b.w.chat = None; b.ss.out.op_held1(GEM, slot); b.ss.flush().await?;
+    let mut seen = vec![];
+    for _ in 0..12 {
+        b.pump(900).await?;
+        if let Some(opts) = b.w.choice_options() {
+            let Some((com, t)) = opts.iter().find(|(_, t)| t.contains("How many monsters")).cloned() else { break };
+            seen.push(format!("> {t}")); b.w.chat = None; b.ss.out.if_button(com); b.ss.flush().await?;
+        } else if b.w.chat.is_some() { seen.push(b.w.chat_text()); b.w.chat = None; b.ss.out.resume(); b.ss.flush().await?; } else if !seen.is_empty() { break; }
+    }
+    let t = seen.join(" | ");
+    check!(t.contains("Vannaka") && t.contains("You're assigned to kill hill giants; only 7 more to go."), "gem Activate: {t}");
+
+    // 9. Turael [T]: no requirement, his own task he won't change, another master's task he swaps (streak reset), one he
+    // could give himself he won't
+    b.cheat(AT_TURAEL).await?; b.pump(1500).await?;
+    println!("at {:?}; Turael {:?}", b.w.pos(), b.w.npcs.list.iter().filter(|n| n.ntype == TURAEL).map(|n| (n.nid, n.x, n.z)).collect::<Vec<_>>());
+    // a Vannaka task (hill giants, not on his list) with the standard streak at 10: he offers to swap and warns
+    let t = b.talk(TURAEL, &["another assignment", "Yes, please", "okay, great"]).await?;
+    let tt = parse_task(&t);
+    check!(t.contains("not an assignment that I'd normally give") && t.contains("reset your standard task streak of 10") && tt.is_some(),
+        "Turael swaps Vannaka's hill giants: {tt:?} ({t})");
+    let g = b.gem_check().await?;
+    check!(tt.as_ref().is_some_and(|(n, m)| g.contains(&format!("kill {m}; only {n} more to go"))), "gem Check (Turael's task): {g}");
+    let t = b.talk(TURAEL, &["another assignment"]).await?;
+    check!(tt.as_ref().is_some_and(|(n, m)| t.contains(&format!("You're still hunting {m}, you have {n} to go."))), "Turael won't change his own task: {t}");
+    // the streak was reset: the next swap warns of 0
+    for c in ["setvar slayer_task 101", "setvar slayer_count 7"] { b.cheat(c).await?; }
+    let t = b.talk(TURAEL, &["another assignment", "No, thanks"]).await?;
+    check!(t.contains("reset your standard task streak of 0") && t.contains("Good luck with that."), "standard streak reset by the swap; declined: {t}");
+    // Krystilia's skeletons: on his own list, so he won't change it
+    for c in ["setvar slayer_task 221", "setvar slayer_count 9"] { b.cheat(c).await?; }
+    let t = b.talk(TURAEL, &["another assignment"]).await?;
+    check!(t.contains("You're still hunting skeletons, you have 9 to go. That's a task I'd give out myself"), "Turael won't change a task he could give (Krystilia's skeletons): {t}");
+    // Krystilia's bandits: swapped, and only the Wilderness streak (5) resets; the standard streak (0) is untouched
+    for c in ["setvar slayer_streak 3", "setvar slayer_task 201", "setvar slayer_count 9"] { b.cheat(c).await?; }
+    let t = b.talk(TURAEL, &["another assignment", "Yes, please", "okay, great"]).await?;
+    check!(t.contains("reset your Wilderness task streak of 5") && parse_task(&t).is_some(), "Turael swaps Krystilia's bandits: {t}");
+    for c in ["setvar slayer_task 201", "setvar slayer_count 9"] { b.cheat(c).await?; }
+    let t = b.talk(TURAEL, &["another assignment", "No, thanks"]).await?;
+    check!(t.contains("Wilderness task streak of 0"), "Wilderness streak reset: {t}");
+    for c in ["setvar slayer_task 101", "setvar slayer_count 9"] { b.cheat(c).await?; }
+    let t = b.talk(TURAEL, &["another assignment", "No, thanks"]).await?;
+    check!(t.contains("standard task streak of 3"), "standard streak kept by a Wilderness swap: {t}");
+    // Turael's 5th task: 0 points, but it counts in the standard streak [PT] (his skeletons, at the low Wilderness ruins: any
+    // master but Krystilia counts kills anywhere)
+    for c in ["setvar slayer_streak 4", "setvar slayer_task 312", "setvar slayer_count 1", "tele 0,47,56,8,9"] { b.cheat(c).await?; }
+    b.pump(2000).await?;
+    let (x, z, _) = b.w.pos().unwrap_or((0, 0, 0));
+    let skel = b.w.npcs.list.iter().filter(|n| [90u16, 91, 92].contains(&n.ntype)).min_by_key(|n| (n.x - x).abs() + (n.z - z).abs()).map(|n| n.ntype);
+    let n0 = b.w.messages.len();
+    if let Some(s) = skel { b.kill(s).await?; }
+    let m = b.w.messages[n0..].join(" / ");
+    check!(m.contains("You've completed 5 tasks; return to a Slayer master."), "Turael's 5th task, 0 points (skeleton {skel:?}): {m}");
 
     b.ss.out.logout(); b.ss.flush().await?;
     if fails.is_empty() { println!("PASS slayertest (content)"); Ok(()) } else { anyhow::bail!("FAIL slayertest: {} check(s): {fails:?}", fails.len()) }
