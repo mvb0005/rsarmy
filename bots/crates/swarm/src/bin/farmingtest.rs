@@ -388,11 +388,21 @@ async fn main() -> Result<()> {
     let slot = a.w.inv.first_slot(rake).context("no rake")?;
     a.ss.out.op_npc_u(nid, rake, slot); a.send().await?;
     a.wait("the rake stored", 20, move |b| b.count(rake) == 0).await?;
+    // Exchange: the store interface (rebuilt from rev 377 interface 15614) beside the inventory
     a.ss.out.op_npc(3, nid); a.send().await?;
-    a.wait("the exchange menu", 15, |b| b.w.chat == Some(ids.c("multi5"))).await?;
-    a.ss.out.if_button(ids.c("multi5:com_2")); a.send().await?;
+    let (store_if, store_grid, side_grid) = (ids.c("farming_tools"), ids.c("farming_tools:tools"), ids.c("farming_tools_side:inv"));
+    a.wait("the store interface", 15, move |b| b.w.main_if == Some(store_if)).await?;
+    // Remove 1 on the grid's rake (slot 0)
+    a.ss.out.inv_button(1, rake, 0, store_grid); a.send().await?;
     a.wait("the rake back", 20, move |b| b.count(rake) == 1).await?;
-    pass("leprechaun: rake stored and withdrawn");
+    // Store All from the side panel: the spade goes in, then Remove 1 on the grid's spade (slot 2) brings it back
+    let slot = a.w.inv.first_slot(spade).context("no spade")?;
+    a.ss.out.inv_button(3, spade, slot, side_grid); a.send().await?;
+    a.wait("the spade stored", 20, move |b| b.count(spade) == 0).await?;
+    a.ss.out.inv_button(1, spade, 2, store_grid); a.send().await?;
+    a.wait("the spade back", 20, move |b| b.count(spade) == 1).await?;
+    a.ss.out.close_modal(); a.send().await?; a.pump(700).await?;
+    pass("leprechaun: store interface: rake used on him and withdrawn, spade stored from the side and withdrawn");
     let _ = (dibber, supercompost);
 
     // ---- compost bin: 15 weeds, close, rot 60 min, open, take 15 buckets ----
@@ -408,6 +418,8 @@ async fn main() -> Result<()> {
     a.wait("the full bin", 10, |b| b.shown(bx, bz) == Some(child(7810))).await?;
     let seq = a.op_from(1, bx, bz, (bx, bz - 1), bbase).await?;
     a.wait_msg(seq, "close the compost bin", 20).await?;
+    // an op on the stale (full) type is dropped: wait for the closed bin's view (child 31 = the 377 closed bin)
+    a.wait("the closed bin", 10, |b| b.shown(bx, bz) == Some(child(7813))).await?;
     let seq = a.op_from(1, bx, bz, (bx, bz - 1), bbase).await?;
     a.wait_msg(seq, "hasn't finished rotting", 20).await?;
     a.cheat("~farmadvance 60").await?;
@@ -418,6 +430,8 @@ async fn main() -> Result<()> {
     let c0 = a.count(compost);
     let seq = a.use_on_from(bx, bz, (bx, bz - 1), bbase, bucket).await?;
     a.wait_msg(seq, "now empty", 90).await?;
+    // the last bucket's inventory update can trail the message within the tick's output
+    a.pump(700).await?;
     anyhow::ensure!(a.count(compost) == c0 + 15, "FAIL bin: got {} compost", a.count(compost) - c0);
     pass("bin: 15 weeds in, closed, rotted 60 minutes, opened, 15 buckets of compost out");
 

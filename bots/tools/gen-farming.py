@@ -9,6 +9,10 @@ tiles the importer placed in maps/*.jm2. Writes scripts/skill_farming/configs/_g
   farming_gen.varp    two perm varps per patch (state, minute of the last growth tick applied)
   ../scripts/_gen/farming_gen.rs2  per-patch varp get/set switches (RuneScript has no indirect varp access)
   (plus the Master Farmer and allotment seed tables as procs)
+and, for the bots (they read patches as a client does: the loc type they are sent), bots/data/farming.json:
+  every child loc id -> what it shows (patch type, weeds / growing / grown / watered / diseased / dead, stage, the
+  crops it can be), the sites (patch tiles, leprechaun, gardener, water), crops, tools and interface ids. Our ids:
+  rerun after `cache_import.py rebase-ids` moves them (the orchestrator's merge).
 
   bots/tools/gen-farming.py /home/mvb/rsarmy/wt/content-farming
 """
@@ -18,6 +22,7 @@ import re
 import sys
 
 CONTENT = sys.argv[1] if len(sys.argv) > 1 else '/home/mvb/rsarmy/wt/content-farming'
+BOTS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'farming.json')
 IMP = os.path.join(CONTENT, 'scripts/_import/r377/configs/loc')
 OUT = os.path.join(CONTENT, 'scripts/skill_farming/configs/_gen')
 OUT_RS = os.path.join(CONTENT, 'scripts/skill_farming/scripts/_gen')
@@ -241,7 +246,129 @@ def main():
     rs.append('return(null, 0);\n')
     os.makedirs(OUT_RS, exist_ok=True)
     open(os.path.join(OUT_RS, 'farming_gen.rs2'), 'w').write('\n'.join(rs))
-    print(f'wrote {OUT}: {len(PATCHES)} patches, {len(CROPS)} crops')
+    bots_json()
+    print(f'wrote {OUT}: {len(PATCHES)} patches, {len(CROPS)} crops; {BOTS_JSON}')
+
+
+# growth cycle in minutes per patch type (Farming_tick): allotments 10, flowers 5, herbs 20
+CYCLE = {ALLOT: 10, FLOWER: 5, HERB: 20}
+GARDENER = {'falador': 2323, 'catherby': 2324, 'ardougne': 2325}
+WATER = ('sink', 'sink2', 'fountain', 'goldfountain')   # category=watersource (general_use/configs/water_sources.loc)
+
+
+def spawns(square, npc_id):
+    mx, mz = square
+    out, sec = [], None
+    for line in open(os.path.join(CONTENT, f'maps/m{mx}_{mz}.jm2')):
+        line = line.rstrip('\n')
+        if line.startswith('===='):
+            sec = line
+            continue
+        if sec == '==== NPC ====' and line:
+            a, b = line.split(':', 1)
+            lv, x, z = map(int, a.split())
+            if int(b) == npc_id:
+                out.append((mx * 64 + x, mz * 64 + z))
+    return out
+
+
+def all_locs(ids):
+    """every level-0 placement of these loc ids: (id, x, z)"""
+    out = []
+    for f in os.listdir(os.path.join(CONTENT, 'maps')):
+        m = re.match(r'm(\d+)_(\d+)\.jm2$', f)
+        if not m:
+            continue
+        mx, mz, sec = int(m[1]), int(m[2]), None
+        for line in open(os.path.join(CONTENT, 'maps', f)):
+            line = line.rstrip('\n')
+            if line.startswith('===='):
+                sec = line
+                continue
+            if sec == '==== LOC ====' and line:
+                a, b = line.split(':', 1)
+                lv, x, z = map(int, a.split())
+                lid = int(b.split()[0])
+                if lv == 0 and lid in ids:
+                    out.append((lid, mx * 64 + x, mz * 64 + z))
+    return out
+
+
+def bots_json():
+    objs, locs, npcs, coms = pack('obj'), pack('loc'), pack('npc'), pack('interface')
+    o = lambda later: objs[later_name('obj', later)]
+    cname = lambda c: c[0]
+    # what each child shows, by evaluating farming_value's encoding (farming_patch.rs2) over every state
+    kids_by_type = {t: children(next(p[4] for p in PATCHES if p[3] == t)) for t in (ALLOT, FLOWER, HERB, BIN)}
+    shows = {}
+
+    def put(t, value, kind, stage=None, crop=None):
+        child = kids_by_type[t].get(value)
+        if not child:
+            return
+        e = shows.setdefault(locs[child], {'type': TYPE_NAME[t], 'kind': kind, 'stage': stage, 'crops': []})
+        if (e['kind'], e['stage']) != (kind, stage):
+            sys.exit(f'child {child} shows two states: {e} and {kind} {stage}')
+        if crop and crop not in e['crops']:
+            e['crops'].append(crop)
+    for t in (ALLOT, FLOWER, HERB):
+        for w in range(4):
+            put(t, w, 'weeds' if w < 3 else 'empty', stage=w)
+        for c in CROPS:
+            if c[1] != t:
+                continue
+            base, ticks = c[7], c[8]
+            for st in range(ticks + 1):
+                put(t, base + st, 'grown' if st == ticks else 'growing', st, cname(c))
+                if st < ticks and t != HERB:
+                    put(t, base + st + 64, 'watered', st, cname(c))
+                if 0 < st < ticks:
+                    put(t, base + st + (123 if t == HERB else 128), 'diseased', st, cname(c))
+                    put(t, base + st + (165 if t == HERB else 192), 'dead', st, cname(c))
+    sites = {}
+    water_ids = {locs[n]: n for n in WATER if n in locs}
+    water = all_locs(set(water_ids))
+    for (pid, site, label, t, base, sq) in PATCHES:
+        s = sites.setdefault(site, {'patches': []})
+        if t == BIN:
+            s['bin'] = {'patch': pid, 'base': locs[later_name('loc', base)], 'tiles': [[x + mx * 64, z + mz * 64] for (_, mx, mz, x, z) in tiles(later_name('loc', base), sq)]}
+            continue
+        s['patches'].append({'patch': pid, 'type': TYPE_NAME[t], 'label': label, 'base': locs[later_name('loc', base)],
+                             'tiles': [[x + mx * 64, z + mz * 64] for (_, mx, mz, x, z) in tiles(later_name('loc', base), sq)]})
+        if 'leprechaun' not in s:
+            lep = spawns(sq, npcs[later_name('npc', 3021)])
+            gar = spawns(sq, npcs[later_name('npc', GARDENER[site])])
+            s['leprechaun'] = list(lep[0])
+            s['gardener'] = {'npc': npcs[later_name('npc', GARDENER[site])], 'at': list(gar[0])}
+            lx, lz = lep[0]
+            near = sorted(water, key=lambda w: max(abs(w[1] - lx), abs(w[2] - lz)))[:3]
+            s['water'] = [list(w) for w in near]
+    mf = npcs[later_name('npc', 2234)]
+    mfs = []
+    for f in os.listdir(os.path.join(CONTENT, 'maps')):
+        m = re.match(r'm(\d+)_(\d+)\.jm2$', f)
+        if m:
+            mfs += [list(p) for p in spawns((int(m[1]), int(m[2])), mf)]
+    crops = []
+    for c in CROPS:
+        (name, t, seed, prod, lvl, pxp, hxp, base, ticks, seeds, *_r) = c
+        prod_n = prod if isinstance(prod, str) else later_name('obj', prod)
+        crops.append({'name': name, 'type': TYPE_NAME[t], 'seed': o(seed), 'product': objs[prod_n],
+                      'note': objs.get(f'cert_{prod_n}'), 'level': lvl, 'ticks': ticks, 'cycle': CYCLE[t], 'seeds': seeds})
+    out = {
+        '_': 'GENERATED by bots/tools/gen-farming.py from the content checkout; our ids (rerun after rebase-ids)',
+        'children': {str(k): v for k, v in sorted(shows.items())},
+        'sites': sites, 'crops': crops, 'master_farmers': sorted(mfs),
+        'npcs': {'leprechaun': npcs[later_name('npc', 3021)], 'master_farmer': mf, 'sarah': npcs[later_name('npc', 2304)]},
+        'sarah_at': [list(p) for p in spawns((47, 51), npcs[later_name('npc', 2304)])][0],
+        'objs': {'rake': o(5341), 'dibber': o(5343), 'spade': objs['spade'], 'secateurs': o(5329), 'trowel': o(5325),
+                 'cans': [o(5331)] + [o(i) for i in range(5333, 5341)], 'compost': o(6032), 'supercompost': o(6034),
+                 'cure': o(6036), 'bucket': objs['bucket_empty'], 'weeds': o(6055), 'vial': objs['vial_empty']},
+        'coms': {'store': coms['farming_tools'], 'store_grid': coms['farming_tools:tools'], 'store_side': coms['farming_tools_side:inv']},
+        # the store grid's slots (farming_leprechaun.rs2 farming_lep_grid_slot)
+        'store_grid': ['rake', 'dibber', 'spade', 'secateurs', 'can', 'trowel', 'bucket', 'compost', 'supercompost'],
+    }
+    json.dump(out, open(BOTS_JSON, 'w'), indent=1)
 
 
 if __name__ == '__main__':
