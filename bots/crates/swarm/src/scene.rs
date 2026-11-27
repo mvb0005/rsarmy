@@ -55,6 +55,11 @@ static SAID: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
 static ACTIVE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 static LAST_SAY: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static LOGGED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// failed trips per "scene|bot", and the bots that gave up on a scene ("away")
+static FAILS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+static AWAY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// this many failed trips and the bot is away for the scene
+pub const MAX_FAILS: u32 = 3;
 
 /// parse the control key; a malformed scene (or one longer than MAX_SPAN) is dropped
 pub fn parse(v: &serde_json::Value) -> Option<Scene> {
@@ -143,8 +148,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         _ => {}
     }
     if !active {
+        // a bot whose trips kept failing (a dungeon webwalk has no way out of: Ned Steel in a troll cave at 2835,10085,2,
+        // 2026-11-26) is away for this scene: its job resumes and knows its own way out
+        if AWAY.lock().unwrap().contains(&format!("{}|{name}", sc.id)) { return false; }
         if !safe || crate::army::in_trade(w) {
-            log_every(sh, name, "notsafe", Duration::from_secs(20), format!("{name}: {tag}: called, not now (safe {safe}, trading {})", crate::army::in_trade(w)));
+            log_every(sh, name, "notsafe", Duration::from_secs(20), format!("{name}: {tag}: called, not now (safe {safe}, region {:?}, trading {})", w.region(), crate::army::in_trade(w)));
             return false;
         }
         ACTIVE.lock().unwrap().insert(name.to_string());
@@ -177,9 +185,21 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             Do::Off | Do::Release => unreachable!(),
         }
     }
-    match exec.tick(w, out) {
-        Status::Failed(why) => log_every(sh, name, "fail", Duration::from_secs(15), format!("{name}: {tag}: {why}; retrying")),
-        _ => {}
+    if let Status::Failed(why) = exec.tick(w, out) {
+        let k = format!("{}|{name}", sc.id);
+        let mut f = FAILS.lock().unwrap();
+        let n = f.entry(k.clone()).or_insert(0);
+        *n += 1;
+        let n = *n;
+        drop(f);
+        if n >= MAX_FAILS {
+            AWAY.lock().unwrap().insert(k);
+            ACTIVE.lock().unwrap().remove(name);
+            exec.set(vec![]);
+            sh.lock().unwrap().event(format!("{name}: {tag}: away ({MAX_FAILS} failed trips, last: {why}); back to work"));
+            return false;
+        }
+        sh.lock().unwrap().event(format!("{name}: {tag}: {why}; retrying ({n}/{MAX_FAILS})"));
     }
     true
 }

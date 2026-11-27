@@ -28,12 +28,21 @@ CHRONICLE = os.path.join(ROOT, "bots", "data", "chronicle.jsonl")
 # WordPack (bots/crates/rs-proto/src/chat.rs CHAR_LOOKUP): anything else becomes a space in game
 CHARSET = set(" etaoihnsrdlumwcyfgpbvkxjqz0123456789!?.,:;()-&*\\'@#+=£$%\"[]")
 MAX_LEN = 80
+# Season 1 (user, 2026-11-26): the existing map only, no augments. The houses push their members to do their content in
+# droves, and every house keeps everyone who needs resources supplied. The Wilderness houses are plans, spoken of only.
+SEASON = ("SEASON 1. The world is the existing map, with nothing new built. The houses in the Wilderness are still plans "
+          "and promises: nobody lives there yet, and no new place may be described as existing. The season is about work "
+          "in volume: each house drives its members to do its content in droves (quests, crafting, smithing, cutting, "
+          "fighting), and no house lets another go without the resources it needs. Every council ends with what each house "
+          "will do more of, or what it will supply to whom.")
 TENSIONS = [
+    "the season's race: which house does the most of its own work before the next council",
+    "who goes without: which house is short of what it needs, and who will supply it",
     "the Iron Oath's debt to the Charter",
-    "the Iron Oath's blood feud with Oathbreaker",
-    "the Unbanked raiding the Ninth Altar's runners",
     "the Greenwardens' refusal to pay the Charter's tithe",
     "the secret of the ninth altar",
+    "the Iron Oath's blood feud with Oathbreaker",
+    "the Unbanked raiding the Ninth Altar's runners",
 ]
 
 
@@ -127,20 +136,20 @@ def schema():
     }
 
 
-def prompt(lore, facs, state, tension):
+def prompt(lore, facs, state, tension, absent):
     houses = []
     for f in facs:
         s, st = f["spec"], f.get("status", {})
         houses.append(f"- {s.get('title')} (leader {s.get('leader')}, seat {s.get('seat')}, house {s.get('house')}): "
                       f"creed \"{s.get('creed')}\", motto \"{s.get('motto')}\"; members {st.get('members', 0)}, online {st.get('online', 0)}, "
                       f"by job {json.dumps(st.get('byJob', {}))}")
-    now = "\n".join(f"- {n}: job {v['job']}, hp {v['hp']}, doing {v['state']}" for n, v in state.items())
-    sys_msg = ("You are the Chronicler of a RuneScape world. You write short council scenes that the faction leaders act "
+    now = "\n".join(f"- {n}: job {v['job']}, hp {v['hp']}, doing {v['state']}" for n, v in state.items() if n in CAST)
+    sys_msg = (SEASON + "\n\nYou are the Chronicler of a RuneScape world. You write short council scenes that the faction leaders act "
                "out in public chat. Stay inside the canon below: add to it, never contradict it, and use no person, place "
                "or thing it doesn't name. Plain spoken lines, in character, under 80 characters each, no emoji, no "
                "stage directions, no quotation marks inside a line.\n\nCANON\n" + lore)
     user = (f"The Architect has called the first council since the Muster, outside the Edgeville bank where the Muster was "
-            f"held. Present: {', '.join(CAST)}. Oathbreaker is not there (his name may be spoken). Use only the present leaders as speakers; what the canon says of a house's leader applies to whoever leads it now.\n\n"
+            f"held. Present: {', '.join(CAST)}. Not there: {', '.join(absent)} (their names may be spoken, they say nothing). Use only the present leaders as speakers; what the canon says of a house's leader applies to whoever leads it now.\n\n"
             f"The houses today:\n" + "\n".join(houses) + f"\n\nThe leaders right now:\n{now}\n\n"
             f"The council's matter: {tension}. Write 10 to 14 lines. Every leader speaks at least twice, each in their own "
             f"voice from the canon. Open with why they are here, argue, and end on a decision or a threat that can become "
@@ -179,7 +188,7 @@ def eta_ticks(pos):
     ww = os.path.join(base, "bots", "target", "release", "webwalk")
     if not os.path.exists(ww): return None
     x, z, lvl = pos
-    if z >= 6400: z -= 6400  # an altar or dungeon: count from the ground above
+    # webwalk renders from the real tile (upstairs and the dungeons it knows); no path → that leader is away
     r = sh([ww, "route", f"{lvl},{x},{z}", f"0,{VENUE[0]},{VENUE[1]},2"], cwd=base, timeout=120)
     m = re.search(r"ETA (\d+) ticks", r.stdout)
     return int(m.group(1)) if m else None
@@ -215,7 +224,7 @@ def status():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tension", type=int, help="1-5: which standing tension the council argues (default: next in turn)")
+    ap.add_argument("--tension", type=int, help="1-7: which standing tension the council argues (default: next in turn)")
     ap.add_argument("--script", help="a hand-written scene JSON instead of the LLM")
     ap.add_argument("--dry-run", action="store_true", help="print the staged scene, don't write it to the pods")
     ap.add_argument("--tries", type=int, default=4)
@@ -232,7 +241,13 @@ def main():
     CAST[:] = [n for n in leaders if n in state]
     absent = [n for n in leaders if n not in state]
     print(f"cast: {', '.join(CAST)}" + (f" (no Bot, not present: {', '.join(absent)})" if absent else ""))
-    if len(CAST) < 2: sys.exit("fewer than two leaders have Bots")
+    etas = {n: eta_ticks(state[n]["position"]) for n in CAST}
+    away = [n for n in CAST if etas[n] is None]
+    if away:
+        print(f"away (no way to the bank from where they are now, e.g. a dungeon): " + ", ".join(f"{n} at {state[n]['position']}" for n in away))
+        CAST[:] = [n for n in CAST if n not in away]
+    absent += away
+    if len(CAST) < 2: sys.exit("fewer than two leaders can attend")
     if len(CAST) > len(MARKS): sys.exit("more leaders than marks")
     chapter = sum(1 for _ in open(CHRONICLE)) + 1 if os.path.exists(CHRONICLE) else 1
     tension = TENSIONS[(a.tension - 1) if a.tension else (chapter - 1) % len(TENSIONS)]
@@ -243,7 +258,7 @@ def main():
         if errs: sys.exit("script rejected:\n  " + "\n  ".join(errs))
     else:
         print(f"chapter {chapter}: the council on {tension}", flush=True)
-        msgs = prompt(lore, facs, state, tension)
+        msgs = prompt(lore, facs, state, tension, absent)
         with PortForward() as pf:
             for t in range(1, a.tries + 1):
                 scene, dt, usage = generate(msgs, pf.port)
@@ -256,7 +271,6 @@ def main():
             else:
                 sys.exit(f"no valid scene in {a.tries} tries")
 
-    etas = {n: eta_ticks(state[n]["position"]) for n in CAST}
     slowest = max((e for e in etas.values() if e is not None), default=300) * 0.6
     lead = a.lead or int(slowest + 90)
     lines, span = timeline(scene["lines"])
