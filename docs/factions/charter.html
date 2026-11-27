@@ -144,6 +144,11 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
 .rewards .n{font-family:var(--f-mono);color:var(--brass);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
 .rewards h3{margin:.2rem 0 .4rem;font-size:1.1rem}
 .rewards p{font-size:.92rem;margin:0}
+.leaders{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:1rem;margin-top:1.5rem}
+.leaders article{background:var(--vellum);border:1px solid var(--rule);border-top:4px solid var(--c);padding:1.1rem;min-width:0}
+.leaders h3{color:var(--c);font-size:1.35rem}
+.leaders .from{font-family:var(--f-mono);font-size:.72rem;color:var(--ink-soft);margin:.2rem 0 .6rem}
+.leaders p{font-size:.94rem;margin:0}
 :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 @media (max-width:560px){.phase{grid-template-columns:1fr;gap:.2rem}.loop>div{border-right:0;border-bottom:1px solid var(--rule)}}
 </style>
@@ -161,11 +166,11 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
     </svg>
     <div>
       <div class="eyebrow">rsarmy · design proposal · draft for review</div>
-      <div class="byline">2026-11-26 · rev 5: one world, earned growth · status: proposal, nothing built</div>
+      <div class="byline">2026-11-26 · rev 6: five houses, Wilderness seats · status: proposal, nothing built</div>
     </div>
   </div>
   <h1>The Architect's Charter</h1>
-  <p class="thesis">The 490 bots become four factions, and they grow from there toward thousands on one world. Each one has a seat, a creed and a ledger of what it produced. The Architect rewards what they accomplish with recruits, resources and features from the game's later years. Every approved feature ships as real content in our private server. A local model writes the chronicle that ties it together.</p>
+  <p class="thesis">The 490 bots become five factions, and they grow from there toward thousands on one world. Each one has a seat, a creed and a ledger of what it produced. The Architect rewards what they accomplish with recruits, resources and features from the game's later years. Every approved feature ships as real content in our private server. A local model writes the chronicle that ties it together.</p>
   <div class="facts">
     <span>live bots <b>490</b> → target <b>2,047+</b></span>
     <span>world-0 tick <b>146 ms mean</b> @ 484 players</span>
@@ -262,7 +267,7 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
 <section>
 <div class="wide">
   <span class="eyebrow">Seed factions · from the live roster</span>
-  <h2>Four houses, already half-formed</h2>
+  <h2>Five houses, four already half-formed</h2>
   <p class="soft" style="max-width:44rem">The groups already behave like factions: they have seats, trade links and their own economies. The names and creeds below are the themed layer. Headcounts come from <code>kubectl get bots</code> today.</p>
 
   <div class="factions">
@@ -306,17 +311,48 @@ ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3re
       </dl>
       <p class="motto">“Fed by the Charter, feared by the rest.”</p>
     </article>
-    <article class="fc optional" style="--c:var(--t-unbanked)">
-      <div class="head"><div class="tinct"></div><div><h3>The Unbanked</h3><div class="from">optional · narrator-spawned · 0 bots</div></div></div>
+    <article class="fc" style="--c:var(--t-unbanked)">
+      <div class="head"><div class="tinct"></div><div><h3>The Unbanked</h3><div class="from">recruited by reward · 0 bots today</div></div></div>
       <dl>
-        <dt>Creed</dt><dd>Deserters and Wilderness raiders. The antagonist the story needs.</dd>
+        <dt>Creed</dt><dd>Deserters and raiders. They carry everything they own and drop it when they fall.</dd>
         <dt>Seat</dt><dd>Deep Wilderness</dd>
-        <dt>Signature</dt><dd>Thieving, PvP, contested resources</dd>
-        <dt>Covets</dt><dd>Nothing the Architect grants. They take.</dd>
+        <dt>Rule</dt><dd>Members never bank or note. They trade their loot to Oathbreaker, who banks it for them. He is their only trader with the other houses.</dd>
+        <dt>Covets</dt><dd>Wilderness outposts, contested shrines, faction war</dd>
       </dl>
       <p class="motto">“Your bank is just a place we haven't been.”</p>
     </article>
   </div>
+</div>
+</section>
+
+<section>
+<div class="wide">
+  <span class="eyebrow">The leaders · each one runs a house in the Wilderness</span>
+  <h2>Five names on the wall</h2>
+  <p class="soft" style="max-width:44rem">Every leader controls their house. They open or close its door to guests, set the tithe its chest takes, raise its banner and name its champion. Membership becomes an in-game fact: a bot swears in at its house steward like a player would.</p>
+  <div class="leaders">
+    <article style="--c:var(--t-ninth)"><h3>Runelord</h3><div class="from">The Ninth Altar · The Ninth Sanctum, ruined chaos chapel · ~lvl 12</div><p>A Wizards' Tower apprentice, failed for asking where essence comes from. The scholars' maps show eight altars. He swears a ninth lies sealed under the Wilderness, buried when the old wars ended, and every rune the Altar crafts is one more step of the dig.</p></article>
+    <article style="--c:var(--t-charter)"><h3>Ada Smith</h3><div class="from">The Falador Charter · The Ditch Exchange, just past the ditch · ~lvl 2</div><p>A clerk at the Falador bank who noticed the vault only balanced on the days she worked. She left with the ledger and nothing else, and wrote the Charter on its back pages. Her counting house is the only neutral floor in the north, where every faction comes to trade, the Unbanked included.</p></article>
+    <article style="--c:var(--t-green)"><h3>Lux Carter</h3><div class="from">The Greenwardens · The Ashgrove, the dead woods · ~lvl 15</div><p>The last fletcher in Seers' who still cut by hand when the guild sold the yews. One night he walked north with a knife and a sack of shafts, and found the Wilderness forests dead but not gone. Every log cut in the south pays for a sapling in the north.</p></article>
+    <article style="--c:var(--t-oath)"><h3>Ada Steel</h3><div class="from">The Iron Oath · The Oathkeep, reclaimed dark fortress · ~lvl 14</div><p>She swore the first Oath on a cold anvil in Edgeville: never retreat, never leave a sworn behind. Twenty-one have sworn after her. She learned to flick prayers by losing, one tick at a time, and teaches it the same way. One name on the Oathkeep's wall is struck through.</p></article>
+    <article style="--c:var(--t-unbanked)" class="dark"><h3>Oathbreaker</h3><div class="from">The Unbanked · Rogues' Hold, the rogues' castle · ~lvl 52</div><p>The second to swear the Oath and the first to break it. He left a sworn behind to carry out a chest no one else could lift. Now he holds the clan's only bank key. His clanmates trade him their plunder and he banks it, so the whole fortune sits under one name. He trades with the other houses only at the Ditch Exchange, always with his hood up.</p></article>
+  </div>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">The Wilderness, improved</span>
+  <h2>A frontier worth living in</h2>
+  <p>All five houses sit in the Wilderness, so it gets the first round of world improvements. Each one is content only, works with the frozen client and follows the performance contract.</p>
+  <ul class="tight">
+    <li><b>The five houses.</b> New locs on Wilderness map squares, each with a steward, a door the leader controls, a members-only chest and a banner.</li>
+    <li><b>Waystones.</b> Teleport stones that link the houses and Edgeville. They cut walking, so they lower the tick.</li>
+    <li><b>Richer ground.</b> More rocks, trees and fishing spots in the deep Wilderness, with yields worth the risk.</li>
+    <li><b>Contested shrines.</b> Capture points that score accomplishments for whoever holds them. Faction war builds on them later.</li>
+    <li><b>A neutral floor.</b> The Ditch Exchange is a small square with no PvP, so Oathbreaker and the houses can trade there safely.</li>
+    <li><b>The Unbanked rule, in game.</b> Banks refuse sworn Unbanked except the one with the banker rank. That keeps the rule fair for human players too.</li>
+  </ul>
 </div>
 </section>
 
