@@ -1,7 +1,6 @@
 # Works: what the Architect asks to unlock each feature
 
-Status (2026-11-26): the design and the planner are in place. The five Works are **Pending** until each feature's
-research spec (`docs/factions/features/*.md`) gives a build time. Delivery to the Architect is not built yet.
+Status (2026-11-27): the planner and the delivery side are in place (see Delivery). The orchestrator deploys them.
 
 ## The rule
 - User, 2026-11-26: "Each of these features should require giving the architect certain things to unlock. Each house
@@ -74,16 +73,33 @@ Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`wo
 - Slayer: 13,000 bones (Oath), 8,600 iron ore, 36,000 logs, 50,000 body runes.
 - Farming: 160,000 oak logs (Wardens), 17,000 lobster, 74,000 body runes, 4,700 bones.
 
-## Delivery (to build)
-- **The Architect's account** is `Architect`; "The Architect" is 13 characters, over the 12-character name limit. It
-  stands at a desk at the Edgeville bank, where the Muster was held. When the user isn't playing it, a bot desk
-  (`swarm::desk`) receives the trades and banks everything.
-- Houses deliver **bank to bank**: withdraw at their seat, trade the Architect at Edgeville, and the Architect banks it.
-- `works.py` tallies the Architect's received trades into each Work's `status.delivered` and `paid`. A Work moves
-  Pending → Open → Paid → Built → Unlocked.
-- Every delivery is a real trade, so no server change is needed.
+## Delivery (built 2026-11-27, branch `architect-desk`)
+- **The Architect's account** is `Architect` ("The Architect" is 13 characters, over the 12-character limit). Bot CR:
+  `infra/k8s/army/architect-bot.yaml`, group `architect` (no Faction claims it, so `factions.py sync` gives it none, and
+  no fleet job plans it). It runs in a pod whose groups include `architect` (swarm-wood suggested) as `Job::Architect`.
+- **The desk** (`swarm::architect`, on `swarm::desk` with the `ANY` load): it stands at (3092, 3497), the north end of the
+  Edgeville bank room, 6 tiles from the RC army's desk at (3094, 3491). It answers whoever asks, takes any items, noted or
+  not, any quantity, several kinds in one trade, banks the lot when idle, and walks back. An item on no toll list is
+  accepted and tallied as a gift. If the user logs in on the account, the bot's login fails and retries slowly.
+- **Houses deliver** with `swarm::deliver` (`deliver::request(Delivery{from, items: [("steel_bar", 5000)], work, tag})`, or
+  the control key `"deliver"` in the giver's pod): withdraw as notes at the Edgeville booth (banks are per account, so
+  every house's bank is that bank: bank to bank needs no carrying), walk to the stand, PM `for <work words>` if a Work is
+  named, request the trade, offer exactly the counts, confirm, deposit leftovers. Names are the content obj names of
+  works.yaml (`obj995` names any obj as a gift).
+- **The tally** is the Architect's own client's view: after "Accepted trade." the per-item rise of its inventory, one JSON
+  line per trade in `.tui/architect-tally.jsonl` on its pod's volume.
+- **`works.py sync`** (every 10 min from the host crontab: `scripts/works-sync.sh`) reads it and writes each Work's status:
+  - aspect `house/item` is delivered up to its qty, the Work named by the deliverer first, then the Works that ask that
+    house that item in build order (blast-furnace, farming, slayer, abyss-essence-pouches, castle-wars). The surplus,
+    an item off the list, or a trade from a non-faction account is a gift (`status.gifts`).
+  - **`paid` = the mean over the Work's aspects (those with a qty; the Unbanked's waived share has none) of
+    min(1, delivered / qty)**, as a percentage.
+  - `phase`: Pending (no buildHours) -> Open -> Paid at 100%. Built and Unlocked are never set by sync.
+  - stage posts at 25 / 50 / 75 / 100 % (recorded in `status.stagesPosted`, rolled back if the post fails), naming the
+    house whose delivery tipped it. `sync --dry-run` prints the patch and the posts.
 
 ## Commands
 - `bots/tools/works.py plan --hours slayer=48,...`: set build times, compute the tolls, and apply.
 - `bots/tools/works.py show`: the tolls, and what each house owes.
+- `bots/tools/works.py sync [--dry-run] [--tally FILE]`: tally -> status and stage posts
 - `kubectl --context rsarmy -n rsarmy get works`

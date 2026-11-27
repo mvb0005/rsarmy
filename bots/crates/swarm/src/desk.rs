@@ -598,6 +598,24 @@ mod tests {
         assert!(!owner_tick("Q", &[&sp], &accepted(60), &mut out, &sh, &mut ctl, &any));
         assert_eq!(sh.lock().unwrap().desks["test"].moved, 50);
     }
+
+    /// the ANY load (the Architect): whatever the partner offered is the load; each kind that rose is recorded
+    #[test]
+    fn any_load_records_what_rose() {
+        let (sp, sh) = (spec(Flow::ToOwner), shared((3199, 3201)));
+        sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(ANY, 0)]) };
+        assert!(owner_tick("Q", &[&sp], &owner_world(10), &mut out, &sh, &mut ctl, &any), "picked with no inventory view of the partner");
+        // the stack landed but the server has not said "Accepted trade.": not done
+        assert!(owner_tick("Q", &[&sp], &owner_world(5010), &mut out, &sh, &mut ctl, &any));
+        let mut w = accepted(5010); w.inv.slots.push(Some((2354, 5000)));
+        assert!(!owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
+        let mut s = sh.lock().unwrap(); let d = &mut s.desks.get_mut("test").unwrap();
+        let got = d.delivered.pop_front().unwrap();
+        assert_eq!(got.partner, "P"); assert_eq!(d.done, 1);
+        assert!(got.items.contains(&(441, 5000)) && got.items.contains(&(2354, 5000)), "{:?}", got.items);
+    }
 }
 
 #[cfg(test)]

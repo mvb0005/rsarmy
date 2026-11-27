@@ -39,7 +39,7 @@ pub const ACCOUNT: &str = "Architect";
 pub const STAND: (i32, i32) = (3092, 3497);
 /// the booth it banks at (fleet::BANKS[3], Edgeville)
 pub const BOOTH: (u16, i32, i32) = (2213, 3095, 3489);
-pub static DESK: DeskSpec = DeskSpec { name: "architect", flow: Flow::ToOwner, at: STAND, level: 0, radius: 14, timeout: Duration::from_secs(25), requeue: Requeue::Never };
+pub static DESK: DeskSpec = DeskSpec { name: "architect", flow: Flow::ToOwner, at: STAND, level: 0, radius: 14, timeout: Duration::from_secs(10), requeue: Requeue::Never };
 /// a Work claim by PM is good this long
 pub const CLAIM_TTL: Duration = Duration::from_secs(15 * 60);
 
@@ -51,13 +51,14 @@ pub const ITEMS: &[(&str, u16, bool)] = &[
     ("airrune", 556, false), ("mindrune", 558, false), ("waterrune", 555, false), ("earthrune", 557, false), ("firerune", 554, false),
     ("bodyrune", 559, false), ("cosmicrune", 564, false), ("chaosrune", 562, false), ("naturerune", 561, false), ("lawrune", 563, false),
 ];
-pub fn obj_of(item: &str) -> Option<u16> { ITEMS.iter().find(|i| i.0 == item).map(|i| i.1) }
+/// `obj995` names any obj as itself (a gift: the Architect takes whatever it is given)
+pub fn obj_of(item: &str) -> Option<u16> { ITEMS.iter().find(|i| i.0 == item).map(|i| i.1).or_else(|| item.strip_prefix("obj").and_then(|n| n.parse().ok())) }
 /// an obj the Architect received → (item name, noted); None = not on any toll list (a gift)
 pub fn classify(obj: u16) -> Option<(&'static str, bool)> {
     ITEMS.iter().find_map(|(n, o, notable)| if *o == obj { Some((*n, false)) } else if *notable && o + 1 == obj { Some((*n, true)) } else { None })
 }
 /// the obj that goes into a trade for `item` held as notes (or as itself for runes)
-pub fn give_obj(item: &str, noted: bool) -> Option<u16> { ITEMS.iter().find(|i| i.0 == item).map(|i| if noted && i.2 { i.1 + 1 } else { i.1 }) }
+pub fn give_obj(item: &str, noted: bool) -> Option<u16> { ITEMS.iter().find(|i| i.0 == item).map(|i| if noted && i.2 { i.1 + 1 } else { i.1 }).or_else(|| obj_of(item)) }
 
 /// one ledger line for a completed trade
 pub fn record(partner: &str, items: &[(u16, u32)], ticks: u64, at: u64, work: Option<&str>) -> serde_json::Value {
@@ -76,6 +77,8 @@ fn append(v: &serde_json::Value) {
 
 /// the Work words a giver PMed: partner (normalized) → (work slug, when)
 static CLAIMS: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Default::default);
+/// private messages already read (the World keeps the last 50: each is read once)
+static SEEN_PMS: LazyLock<Mutex<std::collections::HashSet<(String, String, u64)>>> = LazyLock::new(Default::default);
 /// `for slayer`, `for abyss essence pouches` → the slug (`abyss-essence-pouches`)
 pub fn parse_claim(text: &str) -> Option<String> {
     let t = text.trim().to_lowercase();
@@ -92,7 +95,10 @@ fn pid_of(w: &World, who: &str) -> Option<u16> {
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
     let trading = crate::army::in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
     // Work claims by PM
-    for (from, text, _) in w.pms.iter() { if let Some(slug) = parse_claim(text) { CLAIMS.lock().unwrap().insert(norm_name(from), (slug, Instant::now())); } }
+    for (from, text, at) in w.pms.iter() {
+        let key = (norm_name(from), text.clone(), *at);
+        if let Some(slug) = parse_claim(text) { if SEEN_PMS.lock().unwrap().insert(key.clone()) { CLAIMS.lock().unwrap().insert(key.0, (slug, Instant::now())); } }
+    }
     // requests heard: whoever is in view joins the line (foreign names: mirrored into live, never a roster member)
     {
         let mut s = sh.lock().unwrap();
@@ -112,7 +118,6 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             if let Some(l) = s.live.get_mut(&n) { l.online = pid.is_some(); if pid.is_some() { l.pid = pid; l.pos = w.pos(); } }
         }
     }
-    for who in w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:")) { desk::heard_request(sh, &[&DESK], who, w.frames); }
     if exec.busy() && !exec.traveling() { return; }
     if !trading {
         // the stand
@@ -131,6 +136,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     if exec.busy() { return; }
     let owner = name.to_string();
     desk::owner_tick(&owner, &[&DESK], w, out, sh, ctl, &|_, _, _| Some(vec![(ANY, 0)]));
+    // (after the pick: a request heard before it is not that turn's, and answering it would be a second op; the pick of
+    // a giver that asked this very frame therefore answers on the next think, one tick later)
+    for who in w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:")) { desk::heard_request(sh, &[&DESK], who, w.frames); }
     // book completed trades
     let done: Vec<desk::Delivered> = { let mut s = sh.lock().unwrap(); s.desks.get_mut(DESK.name).map(|d| d.delivered.drain(..).collect()).unwrap_or_default() };
     for d in done {

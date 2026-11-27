@@ -113,6 +113,11 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, busy_exec: bool) -> Do {
     let at_stand = w.pos().is_some_and(|p| p.2 == 0) && w.dist(STAND.0, STAND.1) <= 3;
     match h.phase {
         Phase::Fetch => {
+            // already carrying all of it (a house job that holds the notes): no bank visit
+            if h.rows.iter().all(|r| r.n > 0 && w.inv.count(r.give) >= r.n) {
+                for r in h.rows.iter_mut() { r.before = Some(w.inv.count(r.give)); }
+                h.phase = Phase::Trade; return Do::Wait;
+            }
             if busy_exec { h.why = "exec busy"; return Do::Wait; }
             if !at_bank { return Do::Travel(BOOTH.1, BOOTH.2); }
             // the bank view is fresh once opened this errand; before that: open it (a deposit of nothing opens it)
