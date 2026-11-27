@@ -29,7 +29,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: falador-charter, namespace: rsarmy}
 spec:
-  season1: pending   # the user struck the Grand Exchange; Charter re-vote: blast-furnace, construction, clan-chat
+  season1: blast-furnace   # the user chose it after striking the Grand Exchange (docs/FACTIONS.md)
   title: The Falador Charter
   creed: Merchant guild and quartermasters. Ledgers, kits and coin.
   motto: No kit unissued, no order unfilled.

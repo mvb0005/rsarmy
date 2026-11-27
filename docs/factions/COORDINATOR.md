@@ -33,7 +33,7 @@ game state. All of it runs on one world (world-0) with the client API frozen, an
   chronicler pod is off (replicas 0); Claude writes the councils.** See the lore-council session's ADR in docs/DECISIONS.md.
 
 ## FIRST: the five features are decided (re-vote, 2026-11-26)
-The Charter's feature is pending a re-vote (the user struck the Grand Exchange), then Farming (Greenwardens), Slayer (Iron Oath), the Abyss + essence pouches (Ninth Altar),
+Blast Furnace (Charter; the user struck the Grand Exchange), Farming (Greenwardens), Slayer (Iron Oath), the Abyss + essence pouches (Ninth Altar),
 and Castle Wars (Unbanked). See `docs/FACTIONS.md`, "Season 1 features". For each one, a fresh agent first writes a
 **sourced mechanics spec** (wiki and update posts, every rule cited, unknowns marked). Then it maps the spec onto
 rev-274 content and the frozen client, then builds, then the owning house's bots automate it. Run the five in
