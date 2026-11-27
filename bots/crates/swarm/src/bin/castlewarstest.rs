@@ -193,6 +193,8 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     // ---- the game starts
     b[a1].ss.out.cheat("~cwtime 3");
     for i in 0..4 { wait(&mut b, i, 20, "game start", |bt| bt.view().team != 0).await?; }
+    // the controller may have started it on its own countdown a moment before our cheat cut the time: give it 20 minutes
+    b[a1].ss.out.cheat("~cwtime 1990");
     // the cloak as the others see it (their APPEARANCE blocks: the real team identity) and in our own worn inventory
     step(&mut b, 2000).await?;
     for i in 0..4 {
