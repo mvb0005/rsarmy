@@ -979,7 +979,11 @@ pub struct Rot { pub fails: u32, pub gather: gather::State }
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     let sworn = crate::oath::sworn(&sh.lock().unwrap(), &m.name);
+    // (tokio tasks share worker threads: the flag lives only for this plan, reset on every return)
+    struct Reset;
+    impl Drop for Reset { fn drop(&mut self) { NO_BANK.with(|c| c.set(false)); } }
     NO_BANK.with(|c| c.set(sworn));
+    let _reset = Reset;
     // under the Dwarven Mine trapdoor (a pickaxe trip): buy, then up the ladder. Before recovery, which would take the
     // mine for a teleport
     if in_dwarf_mine(w) { return dwarf_plan(m, w); }
