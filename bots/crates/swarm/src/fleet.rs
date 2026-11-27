@@ -66,6 +66,8 @@ pub const STAT_FLETCHING: u8 = 9;
 // 15 a log, Fletching 1); oak and willow logs make bows only (oak shortbow 20 / longbow 25, willow 35 / 40)
 pub const KNIFE: u16 = 946;
 pub const ARROW_SHAFT: u16 = 52;
+/// a feather on a shaft (arrows.rs2 make_headless_arrows: 15 a use, 1 xp each, no delay)
+pub const HEADLESS_ARROW: u16 = 53;
 pub const LOGS: u16 = 1511;
 pub const OAK_LOGS: u16 = 1521;
 pub const WILLOW_LOGS: u16 = 1519;
@@ -112,8 +114,8 @@ pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 fn qm_trades() -> Vec<u16> { sites().trades.iter().map(|t| t.cert).collect() }
 /// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
 /// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
-pub const KEEP: [u16; 31] = [LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
-    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315, crate::farm::ANCHOVIES];
+pub const KEEP: [u16; 33] = [LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
+    379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315, crate::farm::ANCHOVIES, crate::farm::FEATHER, HEADLESS_ARROW];
 
 /// Food a gatherer carries against poison (survive::poison_cure eats it; d89c4ee): a triffid's poison deals 15 over
 /// 180 s and a 10-hp gatherer regenerates ~3 of it, so two shrimps (3 each) carry it through (world.rs
@@ -1175,6 +1177,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
             if m.job == Job::Woodcutter {
+                if let Some(v) = headless_step(w, rt) { return v; }
                 if let Some(v) = knife_trip(m, w, &site, sh) { return v; }
                 // shafts stack, but a death drops them: bank them now and then
                 if w.inv.count(ARROW_SHAFT) >= SHAFT_BANK {
@@ -1631,6 +1634,21 @@ pub fn fletch_pick(log: u16, lvl: u8) -> Option<(u16, u16)> {
     }
 }
 /// the fletch step for a full load, if we hold a knife and logs our level can use
+/// Headless arrows (BACKLOG 12): a woodcutter holding feathers (a Steel's hand-over, handover.rs) attaches them to its own banked
+/// shafts: shafts out of the bank, a feather on a shaft until the feathers or the shafts are gone, the headless arrows back in.
+/// None: nothing to do (no feathers and no headless arrows held, or the bank has no shafts to take).
+fn headless_step(w: &World, rt: &Routes) -> Option<Vec<Action>> {
+    let feathers = w.inv.count(crate::farm::FEATHER);
+    let (shafts, arrows) = (w.inv.count(ARROW_SHAFT), w.inv.count(HEADLESS_ARROW));
+    if feathers > 0 && shafts > 0 {
+        return Some(vec![Action::UseOnHeld { obj: crate::farm::FEATHER, onto: ARROW_SHAFT, until: crate::exec::Cond::Any(vec![crate::exec::Cond::Lacks(crate::farm::FEATHER), crate::exec::Cond::Lacks(ARROW_SHAFT)]), timeout: 900 }]);
+    }
+    let withdraw = feathers > 0 && w.bank_seen && w.bank.count(ARROW_SHAFT) > 0;
+    if !withdraw && !(feathers == 0 && arrows > 0) { return None; }
+    let ops = if withdraw { vec![BankOp::Withdraw { obj: ARROW_SHAFT, got: ARROW_SHAFT, noted: false, min: 1 }] } else { vec![BankOp::DepositAll(HEADLESS_ARROW)] };
+    Some(match nearest_bank(rt, w)? { Ok(b) => vec![Action::BankOps { booth: b, ops, timeout: 60 }], Err(trip) => trip })
+}
+
 fn fletch_action(w: &World) -> Option<Action> {
     if !w.has(KNIFE) || !w.stats.contains_key(&STAT_FLETCHING) { return None; }
     let lvl = w.level(STAT_FLETCHING);
@@ -3097,6 +3115,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         _ => false,
     };
     if handing_food { at_desk = true; }
+    // a cross-pod hand-over of feathers from a Steel to this woodcutter, who fletches its own banked shafts (headless_step; handover.rs, plain stack):
+    // not mid-trade, not mid fletch batch (any op closes the make-menu), not at the knife desk
+    let handing_feathers = m.job == Job::Woodcutter && !on_stage && !handing_food && {
+        let safe = !in_trade(w) && !window_recent && !exec.label().starts_with("fletch") && !crate::desk::in_line(sh, &kdesk, name);
+        crate::handover::tick(name, w, out, exec, sh, safe)
+    };
+    if handing_feathers { at_desk = true; }
     let lobster = match food_desk { Some(i) if !on_stage && !delivery_window && !handing_food => crate::courier::food::think(name, i, w, sh, window_recent), _ => None };
     if lobster.is_some() && !exec.busy() { at_desk = true; }
     // the loot runners (courier.rs loot): a desk at the meet spot by the pen
@@ -4343,6 +4368,24 @@ mod fish_tier_tests {
         let mut want = vec![317, 321, 560, KNIFE, AXE, HARPOON, NET, COINS, 315, crate::events::OBJ_TRIFFID_FRUIT]; want.sort(); want.dedup();
         assert_eq!(pantry_junk(&w, g, g.tool), want);
         assert!(pantry_junk(&w, g, Some(HARPOON)).contains(&LOBSTER_POT), "a harpoon Fisher banks the pot");
+    }
+
+    /// headless arrows (BACKLOG 12): feathers and shafts in the pack are used up together; feathers with no shafts and none
+    /// banked, or nothing held, is no step (the woodcutter chops on); the feathers and arrows are never junk
+    #[test]
+    fn woodcutter_attaches_handed_over_feathers_to_shafts() {
+        let w0 = || { let mut w = World::default(); w.inv.slots = vec![None; 28]; w.bank_seen = true; w };
+        let rt = Routes::new();
+        let mut w = w0();
+        assert!(headless_step(&w, &rt).is_none(), "nothing held");
+        w.inv.slots[0] = Some((crate::farm::FEATHER, 5000));
+        assert!(headless_step(&w, &rt).is_none(), "feathers, no shafts held or banked");
+        w.inv.slots[1] = Some((ARROW_SHAFT, 20000));
+        match headless_step(&w, &rt).as_deref() {
+            Some([Action::UseOnHeld { obj, onto, .. }]) => assert_eq!((*obj, *onto), (crate::farm::FEATHER, ARROW_SHAFT)),
+            o => panic!("{o:?}"),
+        }
+        assert!(KEEP.contains(&crate::farm::FEATHER) && KEEP.contains(&HEADLESS_ARROW), "never dropped or banked as junk by the loads");
     }
 
     /// a toolless guild Cook buys its pot with the price plus the two boat fares, from the treasury (never pickpocketed); a Fisher's price is unchanged

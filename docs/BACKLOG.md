@@ -34,6 +34,9 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Feeders. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
 11. **Law runes at Runecraft 54 via Entrana** (after Troll Stronghold gives law talismans). Entrana bans every weapon and
    armour (pickaxes too): crafter and ferries travel bare, bank-to-bank via Port Sarim. Exit: crafter 2 crafts laws.
+12. **Woodcutters' banked arrow shafts -> headless arrows** (Fletching xp). **doing 2026-11-26**. Feathers (stackable, no notes) go
+    from a Steel in swarm to a Woodcutter in swarm-wood by `handover`; the Woodcutter fletches its own banked shafts (`fleet::headless_step`).
+    Exit: Fletching xp/h measured live, route in the fleet skill.
 
 ## Later
 
@@ -49,7 +52,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
   not Cook-bound. Add guild Fishers only if cooked demand (giants, shifts, quests) ever outpaces the 71k stock; otherwise
   move surplus guild Cooks back to fishing.
 
-- Woodcutters' 18.5M banked arrow shafts → headless arrows (Fletching xp) needs a cross-pod route (swarm-wood ↔ swarm).
 - Nature runecrafting (Runecraft 44, Karamja altar) once enough nature talismans are banked (~6/day).
 - Law runecrafting (Runecraft 54, Entrana: no weapons/armour; travel unequipped).
 - Host metrics DB stale since 11-20 (agents can't read hp traces from the host; pods have their own).

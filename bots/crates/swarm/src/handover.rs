@@ -13,6 +13,8 @@
 //! - `"noted": true` moves a bank stack as notes (food, BACKLOG 12: the food desk's lobsters to crafter 2's line). Banks
 //!   hold items unnoted (a deposited note is un-noted), so the giver counts the stack as bank + pack (both forms), withdraws
 //!   it as notes and offers `n` notes; the receiver counts the notes landing (`Entry::give`).
+//! - `"tag": "r2"` is part of the key: the same giver, receiver, item and n run again under a new tag (a repeating route, the
+//!   woodcutters' arrow shafts to a fletching Steel: stackable, so no `noted`).
 //! - Done when the giver's pack + bank fell by `n` (giver) or our pack rose by `n` (receiver). A finished entry is kept in
 //!   `.tui/handover.json` (the volume survives deploys), so a re-read control file never runs it twice. A side with
 //!   nothing to give (pack + bank < n) ends at once. MAX_TIME without a trade: abandoned, retried after RETRY.
@@ -28,9 +30,9 @@ use crate::net::Out;
 use crate::world::{Region, World};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Entry { pub from: String, pub to: String, pub obj: u16, pub n: u32, pub bank: usize, pub noted: bool }
+pub struct Entry { pub from: String, pub to: String, pub obj: u16, pub n: u32, pub bank: usize, pub noted: bool, pub tag: String }
 impl Entry {
-    pub fn key(&self) -> String { format!("{}>{}:{}:{}{}", self.from, self.to, self.obj, self.n, if self.noted { ":noted" } else { "" }) }
+    pub fn key(&self) -> String { format!("{}>{}:{}:{}{}{}", self.from, self.to, self.obj, self.n, if self.noted { ":noted" } else { "" }, if self.tag.is_empty() { String::new() } else { format!("#{}", self.tag) }) }
     /// the obj that changes hands: the note (obj + 1, the cert of every food in survive::FOOD) of a noted entry
     pub fn give(&self) -> u16 { if self.noted { self.obj + 1 } else { self.obj } }
 }
@@ -56,6 +58,7 @@ pub fn parse(v: &serde_json::Value) -> Vec<Entry> {
         obj: e["obj"].as_u64()? as u16, n: e["n"].as_u64().unwrap_or(1) as u32,
         bank: crate::chatmarket::bank_index(e["bank"].as_str().unwrap_or("edgeville"))?,
         noted: e["noted"].as_bool().unwrap_or(false),
+        tag: e["tag"].as_str().unwrap_or("").to_string(),
     })).collect()).unwrap_or_default()
 }
 pub fn set_control(v: &serde_json::Value) { *ENTRIES.lock().unwrap() = parse(v); }
@@ -324,7 +327,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn entry() -> Entry { Entry { from: "Gus Steel".into(), to: "Quartz".into(), obj: NATURE_TALISMAN, n: 1, bank: 3, noted: false } }
+    fn entry() -> Entry { Entry { from: "Gus Steel".into(), to: "Quartz".into(), obj: NATURE_TALISMAN, n: 1, bank: 3, noted: false, tag: String::new() } }
     fn world(at_bank: bool) -> World {
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
@@ -338,6 +341,16 @@ mod tests {
         let v = serde_json::json!([{"from": "Gus Steel", "to": "Quartz", "obj": 1462, "n": 1, "bank": "edgeville"}, {"from": "x"}, {"from": "a", "to": "b", "obj": 1, "bank": "nowhere"}]);
         assert_eq!(parse(&v), vec![entry()]);
         assert_eq!(entry().key(), "Gus Steel>Quartz:1462:1");
+    }
+
+    /// a repeating route (woodcutter shafts to a fletching Steel): a new tag is a new key, so it runs again
+    #[test]
+    fn a_tag_makes_a_repeat_a_new_key() {
+        let v = serde_json::json!([{"from": "Ann Hewer", "to": "Gus Steel", "obj": 52, "n": 20000, "bank": "varrock west", "tag": "r2"}]);
+        let e = &parse(&v)[0];
+        assert_eq!((e.obj, e.give(), e.tag.as_str()), (52, 52, "r2"));
+        assert_eq!(e.key(), "Ann Hewer>Gus Steel:52:20000#r2");
+        assert_ne!(e.key(), Entry { tag: String::new(), ..e.clone() }.key());
     }
 
     /// the giver: to the bank, withdraw, request once the receiver is in view, offer, accept both screens, done when gone
