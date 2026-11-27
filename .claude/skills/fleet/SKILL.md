@@ -120,6 +120,17 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   and web-walks to it when it's over 14 tiles away. Measured right after: normal 7.0k, oak 11.3k, willow 14.1k xp/h per
   bot, none at 0 (the sites before: 0.5-3k normal, 4-12k oak/willow).
 
+### Headless arrows: feathers travel, shafts stay (BACKLOG 12, 2026-11-26)
+- The woodcutters fletch (their Fletching is 55-75, so this is xp, not unlocks). Their banked shafts stay in their own banks: only
+  **feathers** cross pods (a Steel in swarm gives, a Woodcutter in swarm-wood receives; `fleet::think` `handing_feathers`).
+  Shafts and feathers **stack** (no notes: `noted` stays off; the shaft/feather ids have no cert, `give()` would be obj+1 = the headless arrow).
+- Entry in BOTH pods' ctl `handover` list (`ctl` replaces the list: read it, append):
+  `{"from":"<Steel>","to":"<Woodcutter>","obj":314,"n":5000,"bank":"varrock west","tag":"r1"}`. A new `tag` runs the same pair again.
+  One Woodcutter per Steel giver (a giver serves entries in order, 20 min each).
+- `fleet::headless_step` (Woodcutter plan, before the knife trip): feathers held -> shaft stack out of the bank -> `UseOnHeld`
+  feather on shaft (15 a use, 1 xp each, no delay) until a side is gone -> `DepositAll(HEADLESS_ARROW)` (the rest of the shafts
+  go back by the `SHAFT_BANK` rule). Feathers and headless arrows are in `KEEP`.
+
 ## Coal and the stock bank (slice 2, 2026-11-25; docs/toolkit/11-fleet-progression.md)
 - **Coal at the Mining Guild:** `gen-fleet-sites.py` keeps underground rocks (z ≥ 6400) that webwalk reaches from the
   Quartermaster with risk ≤ 120, and sets the site's `min` to the Mining level the way in needs (the guild ladder: 60).
