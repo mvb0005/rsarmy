@@ -69,12 +69,13 @@ impl Bot {
         self.wait(&format!("message '{needle}'"), secs, move |b| b.w.msg_since(seq, &n)).await
     }
     /// use an inventory item on the patch tile (the client sends the type it was shown)
-    async fn use_on(&mut self, x: i32, z: i32, base: u16, obj: u16) -> Result<u64> {
+    async fn use_on(&mut self, x: i32, z: i32, base: u16, obj: u16) -> Result<u64> { self.use_on_from(x, z, (x, z), base, obj).await }
+    async fn use_on_from(&mut self, x: i32, z: i32, approach: (i32, i32), base: u16, obj: u16) -> Result<u64> {
         let slot = self.w.inv.first_slot(obj).with_context(|| format!("{}: no obj {obj} in inventory", self.name))?;
         let id = self.shown(x, z).unwrap_or(base);
         let seq = self.w.msg_seq;
         // walk to the loc's own tile: the server pathfinds to the nearest tile that reaches it
-        self.ss.out.op_loc_u(id, x, z, (x, z), obj, slot, false); self.send().await?;
+        self.ss.out.op_loc_u(id, x, z, approach, obj, slot, false); self.send().await?;
         Ok(seq)
     }
     /// drop every stack of these objs (weeds, empty vials: the test needs the room)
@@ -84,10 +85,11 @@ impl Bot {
             self.ss.out.drop_slot(o, i); self.send().await?; self.pump(700).await?;
         }
     }
-    async fn op(&mut self, op: u8, x: i32, z: i32, base: u16) -> Result<u64> {
+    async fn op(&mut self, op: u8, x: i32, z: i32, base: u16) -> Result<u64> { self.op_from(op, x, z, (x, z), base).await }
+    async fn op_from(&mut self, op: u8, x: i32, z: i32, approach: (i32, i32), base: u16) -> Result<u64> {
         let id = self.shown(x, z).unwrap_or(base);
         let seq = self.w.msg_seq;
-        self.ss.out.op_loc(op, id, x, z, false); self.send().await?;
+        self.ss.out.op_loc_from(op, id, x, z, approach, false); self.send().await?;
         Ok(seq)
     }
 }
@@ -248,10 +250,19 @@ async fn main() -> Result<()> {
     for _ in 0..4 { a.cheat("~farmadvance 10").await?; }
     a.wait("the grown potatoes", 10, |b| b.shown(ax, az) == Some(child(8562))).await?;
     pass("growth: 4 ticks to fully grown (no disease while protected)");
+    a.drop_all(&[weeds, vial]).await?;
     let p0 = a.count(potato);
     let seq = a.op(1, ax, az, abase).await?;
-    a.wait_msg(seq, "now empty", 120).await?;
-    let got = a.count(potato) - p0;
+    a.wait("the harvest to end", 120, move |b| b.w.msg_since(seq, "now empty") || b.w.msg_since(seq, "run out of inventory space")).await?;
+    let mut got = a.count(potato) - p0;
+    if !a.w.msg_since(seq, "now empty") {
+        // a big yield: drop this lot and pick the rest (the lives carry on)
+        println!("harvest: inventory full after {got}; dropping them and picking the rest");
+        a.drop_all(&[potato]).await?;
+        let seq = a.op(1, ax, az, abase).await?;
+        a.wait_msg(seq, "now empty", 120).await?;
+        got += a.count(potato);
+    }
     println!("harvest: {got} potatoes from 4 lives (3 + compost) at Farming 99");
     anyhow::ensure!(got >= 4, "FAIL harvest: {got} potatoes, want at least the 4 lives");
     a.wait("the clear patch", 10, |b| b.shown(ax, az) == Some(child(8573))).await?;
@@ -385,27 +396,28 @@ async fn main() -> Result<()> {
     let need = 15u32.saturating_sub(a.count(weeds));
     if need > 0 { a.cheat(&format!("give obj377_6055 {need}")).await?; }
     println!("bin: {} weeds, inventory used {}", a.count(weeds), a.w.inv.used());
-    let seq = a.use_on(bx, bz, bbase, weeds).await?;
+    let seq = a.use_on_from(bx, bz, (bx, bz - 1), bbase, weeds).await?;
     a.wait_msg(seq, "now full", 20).await?;
     a.wait("the full bin", 10, |b| b.shown(bx, bz) == Some(child(7810))).await?;
-    let seq = a.op(1, bx, bz, bbase).await?;
+    let seq = a.op_from(1, bx, bz, (bx, bz - 1), bbase).await?;
     a.wait_msg(seq, "close the compost bin", 20).await?;
-    let seq = a.op(1, bx, bz, bbase).await?;
+    let seq = a.op_from(1, bx, bz, (bx, bz - 1), bbase).await?;
     a.wait_msg(seq, "hasn't finished rotting", 20).await?;
     a.cheat("~farmadvance 60").await?;
-    let seq = a.op(1, bx, bz, bbase).await?;
+    let seq = a.op_from(1, bx, bz, (bx, bz - 1), bbase).await?;
     a.wait_msg(seq, "open the compost bin", 20).await?;
     a.wait("the bin full of compost", 10, |b| b.shown(bx, bz) == Some(child(7815))).await?;
     a.cheat("give bucket_empty 15").await?;
     let c0 = a.count(compost);
-    let seq = a.use_on(bx, bz, bbase, bucket).await?;
+    let seq = a.use_on_from(bx, bz, (bx, bz - 1), bbase, bucket).await?;
     a.wait_msg(seq, "now empty", 90).await?;
     anyhow::ensure!(a.count(compost) == c0 + 15, "FAIL bin: got {} compost", a.count(compost) - c0);
     pass("bin: 15 weeds in, closed, rotted 60 minutes, opened, 15 buckets of compost out");
 
     // leave a crop growing for the restart check
-    let seq = a.use_on(ax, az, abase, rake).await?; let _ = seq;
-    a.pump(1000).await?;
+    let seq = a.use_on(ax, az, abase, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    pass("weeds: an empty patch regrew its weeds during the hour (5-minute weed ticks), raked again");
     a.cheat("give obj377_5318 3").await?;
     let seq = a.use_on(ax, az, abase, potato_seed).await?;
     a.wait_msg(seq, "You plant 3", 20).await?;
