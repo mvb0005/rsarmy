@@ -132,8 +132,10 @@ varbit encoding itself (the importer's children table), so a stage is exactly th
 ### Bots: the farm run (built 2026-11-27, second shift)
 - **Where:** `bots/crates/swarm/src/task/farming.rs` (pure `step` over World, the bot's own `State`, and
   `bots/data/farming.json`), called by `fleet::plan` for every Woodcutter once the world sends stat 19 (`farm_cycle`,
-  before the knife trip and the trees). Its state lives in the session's `Rot` beside the gather loop's. A hot reload
-  forgets it; the bot then looks at its patches once and rebuilds the due times from the stages it sees.
+  before the knife trip and the trees), **only with `RSARMY_FARMING=1`** in the swarm-wood pod's environment (off by
+  default: `farming.json` holds the Farming content's ids). Its state lives in the session's `Rot` beside the gather
+  loop's. A hot reload forgets it; the bot then looks at its patches and the store's grid (World::grids, from the
+  Exchange interface) before it buys anything, and rebuilds the due times from the stages it sees.
 - **Site:** Falador south for every Greenwarden (the house chops around Falador, Draynor and Varrock; Sarah's shop and
   the Draynor Master Farmer are there). Catherby and Ardougne are in the data; the site is a `Spec` field.
 - **Reading the patch:** the loc the bot is sent on a patch tile (`World::loc_changed`), decoded by the child table that

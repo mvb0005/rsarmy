@@ -115,8 +115,9 @@ pub struct State {
     /// the frame we reached the leprechaun on this run, and what the run did (the RATE line)
     pub arrived: Option<u64>,
     pub did: Vec<String>,
-    /// tools this bot put in the leprechaun's store (exact obj: a can's doses), so it knows what to Remove
-    pub stored: Vec<u16>,
+    /// the leprechaun's store grid as the Exchange interface showed it on this run (None: not looked yet, so it may
+    /// hold anything; a hot reload forgets nothing that matters: the bot looks before it buys)
+    pub store: Option<Vec<Option<(u16, u32)>>>,
     /// minutes the caller's clock is ahead of the wall (test world only)
     pub skew: i64,
     /// the last finished run's report, taken by the caller
@@ -184,7 +185,7 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     st.last = None;
     if !st.on_run {
         if !due(d, sp, w, st) { return None; }
-        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false;
+        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false; st.store = None;
     }
     let o = &d.objs;
     let (lx, lz) = (site.leprechaun[0], site.leprechaun[1]);
@@ -201,13 +202,15 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
                 if w.dist(mf[0], mf[1]) > 8 { return Some(vec![Action::Travel(Goal::near(0, mf[0], mf[1], 4))]); }
                 if w.npcs.list.iter().any(|n| n.ntype == d.npcs.master_farmer) {
                     st.picks += 1; st.last = Some((usize::MAX, "pick"));
-                    // done on the seed landing, a stun, or a miss (the next think picks again)
-                    return Some(vec![Action::OpNpc { op: 3, ntype: d.npcs.master_farmer, until: Cond::Any(vec![Cond::FreeAtMost(w.free_slots() - 1), Cond::Msg("You fail"), Cond::Msg("stunned"), Cond::Msg("seed")]), timeout: 20 }]);
+                    // done on thieving.rs2's own message: a pick (the seed came with it), a miss or a stun (the next think picks again)
+                    return Some(vec![Action::OpNpc { op: 3, ntype: d.npcs.master_farmer, until: Cond::Any(vec![Cond::Msg("You pick the"), Cond::Msg("You fail to pick"), Cond::Msg("been stunned")]), timeout: 20 }]);
                 }
             }
         }
     }
     // tools neither held nor in the store: Sarah's Farming Shop first (one trip; then the store keeps them)
+    // the store's grid, while the Exchange interface shows it
+    if w.main_if == Some(d.coms.store) { if let Some(g) = w.grids.get(&d.coms.store_grid) { st.store = Some(g.slots.clone()); } }
     if !st.stowing { if let Some(v) = buy_tools(d, w, st, sp.now) { return v; } }
     if !st.stowing {
     // an empty can: the site's sink (or fountain)
@@ -227,16 +230,19 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     if !st.stowing {
     let missing: Vec<&str> = TOOLS.iter().copied().filter(|t| !tool_held(d, w, t)).collect();
     if !missing.is_empty() {
-        let in_store: Vec<(usize, u16)> = missing.iter().filter_map(|t| {
+        // not looked in the store yet this run: open it (the grid shows what it holds)
+        if st.store.is_none() { return Some(vec![open_store(d)]); }
+        let found: Option<(usize, u16)> = missing.iter().find_map(|t| {
             let slot = d.grid_slot(t)?;
-            let obj = st.stored.iter().copied().find(|ob| match *t { "can" => o.cans.contains(ob), "rake" => *ob == o.rake, "dibber" => *ob == o.dibber, "spade" => *ob == o.spade, _ => false })?;
+            let (obj, _) = st.store.as_ref()?.get(slot).copied().flatten()?;
             Some((slot, obj))
-        }).collect();
-        if let Some((slot, obj)) = in_store.first().copied() {
+        });
+        if let Some((slot, obj)) = found {
             if !store_open { return Some(vec![open_store(d)]); }
-            st.stored.retain(|s| *s != obj);
             return Some(vec![Action::InvButton { op: 1, obj, slot, com: d.coms.store_grid, until: Cond::Has(obj), timeout: 15 }]);
         }
+        // the store lacks it: Sarah's (or no run)
+        if let Some(v) = buy_tools(d, w, st, sp.now) { return v; }
     }
     if store_open { return Some(vec![close()]); }
     // 3. the patches, nearest first
@@ -333,8 +339,6 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
         let Some(slot) = w.inv.first_slot(obj) else { continue };
         if !store_open { return Some(vec![open_store(d)]); }
         let _ = i;
-        st.stored.retain(|s| match *t { "can" => !o.cans.contains(s), _ => *s != obj });
-        st.stored.push(obj);
         return Some(vec![Action::InvButton { op: 3, obj, slot, com: d.coms.store_side, until: Cond::Lacks(obj), timeout: 15 }]);
     }
     if store_open { return Some(vec![close()]); }
@@ -356,15 +360,17 @@ fn note_action(d: &Data, w: &World) -> Option<Action> {
 fn open_store(d: &Data) -> Action { Action::OpNpc { op: 3, ntype: d.npcs.leprechaun, until: Cond::MainIf(d.coms.store), timeout: 20 } }
 fn close() -> Action { Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 5 } }
 
+/// the store may hold this tool: not looked yet this run, or the grid showed it
 fn in_store(d: &Data, st: &State, tool: &str) -> bool {
-    let o = &d.objs;
-    st.stored.iter().any(|ob| match tool { "can" => o.cans.contains(ob), "rake" => *ob == o.rake, "dibber" => *ob == o.dibber, "spade" => *ob == o.spade, _ => false })
+    match (&st.store, d.grid_slot(tool)) { (None, _) => true, (Some(g), Some(i)) => g.get(i).copied().flatten().is_some(), _ => false }
 }
 
 /// Some(None): no run (no tools and too few coins); Some(Some(actions)): the next step of the shop trip
 fn buy_tools(d: &Data, w: &World, st: &mut State, now: i64) -> Option<Option<Vec<Action>>> {
     let o = &d.objs;
-    let t = *TOOLS.iter().find(|t| !tool_held(d, w, t) && !in_store(d, st, t))?;
+    // anything the store may hold comes out first
+    if TOOLS.iter().any(|t| !tool_held(d, w, t) && in_store(d, st, t)) { return None; }
+    let t = *TOOLS.iter().find(|t| !tool_held(d, w, t))?;
     if w.main_if == Some(d.coms.store) { return Some(Some(vec![close()])); }
     if w.inv.count(crate::ids::COINS) < KIT_COINS {
         st.on_run = false;
@@ -499,9 +505,21 @@ mod tests {
         let site = &d.sites["falador"];
         let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
         let mut st = State::default();
-        assert!(step(d, &spec(0), &w, &mut st).is_none() && st.report.as_deref().unwrap_or("").starts_with("FARM no rake"));
+        // not looked in the store yet: Exchange first (a hot reload forgets nothing it needs)
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::OpNpc { op: 3, .. }]));
+        // the grid shows a rake: Remove 1 on its slot
+        w.main_if = Some(d.coms.store);
+        let mut g = rs_proto::inv::Inv::default(); g.slots = vec![None; 9]; g.slots[0] = Some((d.objs.rake, 1));
+        w.grids.insert(d.coms.store_grid, g);
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::InvButton { op: 1, slot: 0, .. }]));
+        // an empty store and no coins: no run
+        w.grids.get_mut(&d.coms.store_grid).unwrap().slots[0] = None;
+        let _ = step(d, &spec(0), &w, &mut st);
+        w.main_if = None;
+        let v = step(d, &spec(0), &w, &mut st);
+        assert!(v.is_none() && st.report.as_deref().unwrap_or("").starts_with("FARM no rake"), "{v:?} {:?}", st.report);
         give(&mut w, crate::ids::COINS, 100);
-        let mut st = State::default();
+        let mut st = State { store: Some(vec![None; 9]), on_run: true, looked: true, ..Default::default() };
         assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::Travel(_)]));
         w.me.pos = Some((d.sarah_at[0], d.sarah_at[1] + 1, 0));
         assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::Shop { buy: Some((o, 0)), .. }] if *o == d.objs.rake));

@@ -1195,9 +1195,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 return earn_fare(w, rt).unwrap_or_default();
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
-            // the Greenwardens' farm run (task::farming), once the world has Farming (stat 19 is sent): when its crops are
-            // due the Woodcutter leaves the trees, works its Falador patches and comes back
-            if m.job == Job::Woodcutter && w.stats.contains_key(&crate::task::farming::STAT_FARMING) {
+            // the Greenwardens' farm run (task::farming): when its crops are due the Woodcutter leaves the trees, works its
+            // Falador patches and comes back. Off unless RSARMY_FARMING=1: bots/data/farming.json carries the Farming
+            // content's ids, so the switch goes on only after that content is live and gen-farming.py was rerun on it
+            // (stat 19 alone isn't proof: it comes with stats-18-19, which can land first)
+            if m.job == Job::Woodcutter && farming_on() && w.stats.contains_key(&crate::task::farming::STAT_FARMING) {
                 if let Some(v) = farm_cycle(m, w, rot, sh) { return v; }
             }
             if m.job == Job::Woodcutter {
@@ -1472,6 +1474,11 @@ fn keys(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> { locs.iter().map(|l| (l[0
 /// The farm run inside the Woodcutter job (docs/factions/features/farming.md, "Bots: the farm run"): every bot farms the
 /// Falador patches (the house chops around Falador, Draynor and Varrock; Sarah's shop and the Draynor Master Farmer are
 /// there). A finished run's RATE line, or a skipped one, goes to the event log.
+fn farming_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RSARMY_FARMING").is_ok_and(|v| v == "1"))
+}
+
 fn farm_cycle(m: &Member, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let d = crate::task::farming::data()?;
     let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() / 60) as i64 + rot.farm.skew;
