@@ -32,14 +32,12 @@ game state. All of it runs on one world (world-0) with the client API frozen, an
 - No bot-convenience server changes. The narrator never runs per tick. **Update (user, 2026-11-26): the llama.cpp
   chronicler pod is off (replicas 0); Claude writes the councils.** See the lore-council session's ADR in docs/DECISIONS.md.
 
-## FIRST: the five features decision
-The user's words: "the first thing we need is a decision for about 5 equally sized features that will benefit each
-faction. Each faction isn't limited to only their feature but they should prioritize automating the content."
-An agent may already have drafted `docs/factions/FEATURES.md`: five features, one per faction, sized within about 25%
-of each other, with bot automation, tick cost, and a parallel plan. If the file exists, review it hard. Check its
-source citations, its sizes, and that each feature fits the performance contract and the frozen client. Fix it, then
-put the table and the open questions to the user and **get their decision before you start any feature work**. If the
-file is missing, produce it the same way: a fresh agent with a full brief, read-only except for that one file.
+## FIRST: the five features are decided (re-vote, 2026-11-26)
+Blast Furnace (Charter; the user struck the Grand Exchange), Farming (Greenwardens), Slayer (Iron Oath), the Abyss + essence pouches (Ninth Altar),
+and Castle Wars (Unbanked). See `docs/FACTIONS.md`, "Season 1 features". For each one, a fresh agent first writes a
+**sourced mechanics spec** (wiki and update posts, every rule cited, unknowns marked). Then it maps the spec onto
+rev-274 content and the frozen client, then builds, then the owning house's bots automate it. Run the five in
+parallel. Farming is the big one; Castle Wars already has its arena in our cache.
 
 ## State at handoff
 - Root branch `factions`, pushed, not merged to main. Commits: the Faction CRD and labels (`bots/tools/factions.py
@@ -49,13 +47,18 @@ file is missing, produce it the same way: a fresh agent with a full brief, read-
   `kubectl get factions -o wide`.
 - **Tele Other** (it replaced teleport tablets, which were deleted) is committed on `server/content` branch `rsarmy`
   (pushed to `mvb0005/rsarmy-content`) and pinned in `pins.lock` (content_rsarmy). The Dockerfile packs with
-  BUILD_VERIFY=false. It passes locally for all three spells (`bots/target/release/teleothertest --spell ...`).
+  BUILD_VERIFY=false. It follows the later game's rules (Accept Aid, runes used on decline, 10-tick cast) and passes locally for all three
+  spells in all three cases (`bots/target/release/teleothertest --spell ...`).
   **It is not deployed.** Deploying restarts world-0. No bot casts it yet: that needs a Magic 74+ caster job in the Ninth Altar.
 - **Season 1 = the existing map, no augments** (user). The houses, waystones and Wilderness work are Season 2+.
   Rewards score volume of existing content and supply ("no one went without"). See `docs/FACTIONS.md`.
 - Another Claude session, **"lore engine council meeting"**, is building in-game council scenes (`swarm::scene`, a
   control key) and the llama.cpp Chronicler pod plus `bots/tools/council.py`, in worktree `lore-council`. That
   workstream is theirs. Coordinate with them through `ListAgents` / `SendMessage`; don't duplicate their work.
+- **Swarm deploy hazard (2026-11-26).** The swarm pods run `lore-deploy` (4982adc), which is the lore-council branch
+  plus main plus `nature-ferry` (fb94a05), and is NOT main. A swarm deploy from main before PR #1 and `nature-ferry`
+  merge would roll back live nature-line fixes (food_auto, stranded Feeders). Check `git branch --contains` of what's
+  live before any swarm deploy. Engine-image deploys aren't affected.
 - Not built: accomplishments and the reward ledger, swearing in and the houses, the Oathbreaker account, the
   per-job tick meter, the headroom levers, outfits automation, and the Wilderness improvements.
 

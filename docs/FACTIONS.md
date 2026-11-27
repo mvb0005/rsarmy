@@ -16,6 +16,11 @@ and the parts that are being built.
 - **The Unbanked** are a real faction. Its members never bank or note, and drop whatever they carry when they die.
   Its one representative, **Oathbreaker**, may bank and note. His clanmates trade him their loot and he banks it for
   them, so he is the clan's bank. He is also the only Unbanked who trades with the other factions.
+  **It is an oath, not a rule (user, 2026-11-27).** Nothing enforces it: no bank refuses anyone. A sworn member who
+  opens a bank is shunned and joins another faction (`swarm::oath`: its `rsarmy.dev/faction` and `rsarmy.dev/oath`
+  labels are dropped, the annotation `rsarmy.dev/shunned` keeps when and where, and `factions.py sync` labels it by
+  its group). The founding band is 13: Oathbreaker and twelve sworn (`infra/k8s/army/unbanked-bots.yaml`), a headcount
+  that matches no other house.
 - **Houses are in the Wilderness.** Each leader controls their faction's house. The Wilderness gets a set of
   improvements to make that worth it (below).
 
@@ -33,6 +38,57 @@ incentivised to do their content in droves. Always able to provide resources for
 
   A house that hoards scores less than one that supplies. Slice C's `accomplish.py` counts these first.
 
+## Season 1 features: chosen by re-vote (2026-11-26)
+The user **voided the first vote**: "We should redo the voting but make the features actual runescape features we
+would add. slayer and I guess rune pouches would count but other things are more ambiguous. Deposit boxes are not a
+feature we should be looking for." Later: "castle wars sounds fun... the place exists it is just not implemented (may
+be lower lift to build)."
+
+A second vote of all 490 accounts is running (the lore-council session's `election.py`; poll at the spectate board
+`#t-the-vote-2`). Every candidate is a real later RS2 feature, with its release date checked on the OSRS wiki and its
+absence from rev 274 confirmed. These are the `covets` in `infra/k8s/army/factions.yaml`:
+
+| house | candidates |
+|---|---|
+| Ninth Altar | the Abyss + essence pouches (Jun 2005), Astral altar / Lunar Diplomacy (Jul 2006), Death altar / Mourning's End II (Oct 2005) |
+| Falador Charter | Grand Exchange (2007), Construction (May 2006), Clan Chat (Aug 2007) |
+| Greenwardens | Farming (Jul 2005), Hunter (Nov 2006), Fairy rings (Jul 2006) |
+| Iron Oath | Slayer (Jan 2005), Barrows (May 2005), TzHaar Fight Cave (Oct 2005) |
+| Unbanked | Bounty Hunter (Dec 2007), Clan Wars (Dec 2007), Castle Wars (Dec 2004; its arena locs are already in our cache) |
+
+**Winners (re-vote closed 2026-11-26: 490 of 490 ballots; data `bots/data/elections/season1-v2/` on
+`worktree-lore-council`).** Each house's own members agreed with the world.
+
+| house | Season 1 feature | score | runners-up | RS2 release |
+|---|---|---|---|---|
+| Falador Charter | **Blast Furnace**, the user's pick after striking the Grand Exchange ("it rewards having coins a bit too much"). Keldagrim isn't in rev 274, so the user's ruling is "a little fibbing": it sits in the **Dwarven Mine beneath Falador** for now, with faithful mechanics | | Construction, Clan Chat | Aug 2005 |
+| Greenwardens | **Farming** | 1596 | Fairy rings 1447, Hunter 1096 | Jul 2005 |
+| Iron Oath | **Slayer** | 1101 | Barrows 884, TzHaar Fight Cave 793 | Jan 2005 |
+| Ninth Altar | **the Abyss + essence pouches** | 1528 | Death altar 1133, Astral altar 1041 | Jun 2005 |
+| Unbanked | **Castle Wars** | 935 | Clan Wars 652, Bounty Hunter 144 | Dec 2004 (the arena locs are already in our cache) |
+
+Each one is built to its real later implementation (memory: faithful-later-features): research and cite the
+mechanics first, then build, and the owning house's bots automate it.
+**Scope rule (user, 2026-11-26): "We need to focus on what currently exists and what subset of that we should build.
+If an agent wants more content they will have to earn it."** Each feature ships first as the subset buildable from
+what rev 274 already has (cache, map, NPCs, objs). The rest is cut into tiers, each gated by an accomplishment the
+house must reach. The research specs are `docs/factions/features/<feature>.md`. They are not equal in size. Farming (a new
+skill, growth timers, patches across the map) is the big one. Castle Wars has its map already. Slayer and the Abyss are mid-sized. Plan the parallel work with that in mind.
+
+## Rulings on the specs (user, 2026-11-27)
+1. Features may pull in what rev 274 lacks: NPCs, locs, map squares and models **imported from a later cache**, at
+   the feature's real site. The Blast Furnace's fibbed site, under Falador, stands.
+2. **Slayer:** based mostly on what we have, **plus Wilderness Slayer**. **Farming:** copy today's game with as
+   little change as possible. **The Abyss:** build it in Season 1 (import it).
+3. New skills (Slayer, Farming) **count toward the total level**.
+4. **The Mage of Zamorak's rune shop opens.**
+5. **The Unbanked train.** Oathbreaker gets them armour and weapons by trading with the other houses.
+6. **Castle Wars** mostly ignores factions: the autofill (Guthix) portal balances teams at the start, and every bot
+   plays to maximise its points.
+7. **Tolls:** "each feature needs to have a cost reasonable for the house to deliver, with the majority of the cost
+   being from the house that will benefit. Think of it like we are constructing the feature, also roleplay that as
+   well." See docs/factions/WORKS.md.
+
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
   (hand-written: title, creed, motto, seat, colour, leader, groups, covets, house, bankers, backstory).
@@ -49,7 +105,7 @@ incentivised to do their content in droves. Always able to provide resources for
 | The Falador Charter | Ada Smith | The Ditch Exchange, just past the ditch (~lvl 2) | fleet, supply | 239 |
 | The Greenwardens | Lux Carter | The Ashgrove, the dead woods (~lvl 15) | wood | 105 |
 | The Iron Oath | Ned Steel (strongest; Ada Steel founded it) | The Oathkeep, the reclaimed dark fortress (~lvl 14) | steels | 22 |
-| The Unbanked | Oathbreaker | Rogues' Hold, the rogues' castle (~lvl 52) | none yet | 0 |
+| The Unbanked | Oathbreaker | Rogues' Hold, the rogues' castle (~lvl 52) | fleet (by label, not group) | 13 (founding band) |
 
 The house sites are planned and still need to be confirmed on the map. The backstories live in each Faction's
 `spec.backstory`.
@@ -74,10 +130,10 @@ Faction membership becomes a game fact, not only a kube label, so it works for h
 - **Leader powers, through the house's dialogues:** open or close the house door to guests, set the tithe the house
   chest takes, raise a banner, and name a champion.
 - **House chest.** A members-only deposit chest. The Unbanked's chest answers only to Oathbreaker.
-- **The Unbanked rule in game.** Banks and note-exchange NPCs refuse `%faction=unbanked` unless the player holds the
-  banker rank, and Oathbreaker is the only one who does. Unbanked members may trade Oathbreaker, and no one outside the
-  clan. He banks what they hand him and gives it back on request. The bots follow the bank-to-bank pattern, with
-  Oathbreaker standing in for the bank.
+- **The Unbanked oath in game.** ~~Banks and note-exchange NPCs refuse `%faction=unbanked`~~: struck by the user
+  (2026-11-27). The oath is kept, not enforced. A sworn member who banks is shunned (see the top of this page).
+  Unbanked members may trade Oathbreaker, and no one outside the clan. He banks what they hand him and gives it back on
+  request. The bots follow the bank-to-bank pattern, with Oathbreaker standing in for the bank.
 
 ## Wilderness improvements (planned)
 Each one is content only, within the frozen client, and has to follow the performance contract: personal state,
@@ -93,13 +149,25 @@ sparse sites, timers instead of clicks.
 ## Build order
 - [x] Slice A: Faction CRD, five factions, labels, bots-import, status sync.
 - [ ] Slice B: **Tele Other** (the first expansion; user, 2026-11-26: it replaces teleport tablets, which were deleted).
-  Tele Other Lumbridge, Falador and Camelot (Magic 74/82/90, soul and law runes), cast on a player who Accepts or
-  Declines. Their teleport passes the same checks as their own (`~teleport_gate`). Content:
-  `scripts/skill_magic/scripts/spells/teleother.rs2`, three new spellbook buttons in the free bottom-row slots.
-  **Local test passes for all three** (`bots/target/release/teleothertest --spell lumbridge|falador|camelot`: the
-  target lands at the square 3.0 s after the cast, with the right runes used). Not deployed yet; that needs a world
-  restart. Bot use comes next: a Ninth Altar caster job (Magic 74+), so the other houses' bots skip long walks. The
-  baseline is `docs/bench/2026-11-26-baseline.json` (498 players, 138.9 ms mean, 252.6 ms p99).
+  It follows the later game's rules (memory: faithful-later-features). Sources: the 14 March 2005 update "Magic and
+  Wilderness Updates" and the OSRS/RS wiki Teleother pages, cited in `teleother.rs2`.
+  - Tele Other Lumbridge, Falador and Camelot: Magic 74/82/90, members, soul and law runes, 84/92/100 xp.
+  - The target must have **Accept Aid** on. It's a new On/Off pair in the options tab, high and low detail (bots log
+    in low-detail, so their tab is `options_ld`), and off by default. While it's off the target gets no offer.
+  - The target's window says who cast it and where it goes, with Accept or Decline. **Runes and xp are used even when
+    declined.** Casting speed is 10 ticks. The target's teleport passes the same checks as their own (`~teleport_gate`).
+  - Not in the sources, so ours: the caster's message when Accept Aid is off, the caster's Wilderness rule, and the
+    landing squares (we use the standard teleports' squares). The spell anims are stand-ins from the 274 cache.
+  - **Local test passes** for all three spells and all three cases (`teleothertest --spell ...`): Accept Aid off
+    means no offer and runes kept; declined means runes used and the target stays; accepted means the target lands.
+  - Not deployed yet; that needs a world restart. Bot use: a target bot must turn Accept Aid on and meet the caster.
+    It lands only in Lumbridge, Falador or Camelot and walks on from there. It's a meet-up service between houses,
+    not a teleport to anywhere. The baseline is `docs/bench/2026-11-26-baseline.json`.
 - [ ] Slice C: `accomplish.py` (what the DB actually holds first), and the reward ledger.
-- [ ] Slice D: swearing in, a first house (the Ditch Exchange) and the Unbanked bank rule. Create the Oathbreaker account.
+- [ ] Slice D: swearing in, and a first house (the Ditch Exchange).
+  - [x] The Unbanked's founding band (2026-11-27): Oathbreaker and 12 sworn, Thieves at the Lumbridge marks. The sworn
+    drop what isn't coin and keep their coins (they lose them when they fall). No Unbanked member uses the Charter's
+    treasury or is re-jobbed or rebalanced by the fleet. Bank use by a sworn member gets it shunned (`swarm::oath`).
+  - [ ] Oathbreaker's clan bank: clanmates trade him their loot, and he banks it and hands it back on request. Until
+    then the sworn keep their own coins, and he banks his own junk.
 - [ ] Slice E: waystones and richer ground.

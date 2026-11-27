@@ -1,0 +1,74 @@
+# One minimal test world per feature (user, 2026-11-27): rendered by scripts/testworld.sh, which replaces FEATURE, NODE
+# and IMAGE. It is not in the main kustomization, so `scripts/up.sh` never touches it, and it never touches world-0.
+# Standalone: no login, friend or logger server and no DB. With LOGIN_SERVER=false the engine keeps saves as files in
+# data/players (an emptyDir: a restart wipes them, which suits a test). NODE_PRODUCTION=false gives every login staff
+# level 4, so ::cheats work, and accounts are made on the first login.
+# Only in-cluster: a ClusterIP Service (bots and agents reach tw-FEATURE:43594). From the host: `scripts/testworld.sh forward`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tw-FEATURE-env
+  namespace: rsarmy
+  labels: {app: testworld, rsarmy.dev/feature: FEATURE}
+data:
+  EASY_STARTUP: "false"
+  WEBSITE_REGISTRATION: "false"
+  NODE_ID: "NODE"
+  NODE_PRODUCTION: "false"
+  NODE_DEBUG: "true"
+  NODE_CLIENT_ROUTEFINDER: "false"
+  NODE_MAX_CONNECTED: "100"
+  NODE_RATELIMIT_ADDRESS_LOGIN: "0"
+  NODE_RATELIMIT_DEVICE_LOGIN: "0"
+  LOGIN_SERVER: "false"
+  FRIEND_SERVER: "false"
+  LOGGER_SERVER: "false"
+  DB_BACKEND: "sqlite"
+  BUILD_VERIFY: "false"
+  BUILD_LIVE_RELOAD: "false"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tw-FEATURE
+  namespace: rsarmy
+  labels: {app: testworld, rsarmy.dev/feature: FEATURE}
+spec:
+  selector: {app: testworld, rsarmy.dev/feature: FEATURE}
+  ports:
+    - {name: web, port: 8888}
+    - {name: game, port: 43594}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tw-FEATURE
+  namespace: rsarmy
+  labels: {app: testworld, rsarmy.dev/feature: FEATURE}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: testworld, rsarmy.dev/feature: FEATURE}}
+  template:
+    metadata: {labels: {app: testworld, rsarmy.dev/feature: FEATURE}}
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: world
+          image: IMAGE
+          imagePullPolicy: IfNotPresent
+          args: [world]
+          envFrom: [{configMapRef: {name: tw-FEATURE-env}}]
+          ports:
+            - {name: web, containerPort: 8888}
+            - {name: game, containerPort: 43594}
+          volumeMounts: [{name: players, mountPath: /opt/server/engine/data/players}]
+          readinessProbe:
+            httpGet: {path: /rs2.cgi, port: web}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+      volumes: [{name: players, emptyDir: {}}]
