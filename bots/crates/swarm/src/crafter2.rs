@@ -314,7 +314,9 @@ fn fare_ops(w: &World, ops: &mut Vec<BankOp>) {
     // more than the fare in the pack (a hand-over's 1,000): the rest stays banked
     if have > FARE_KEEP { ops.push(BankOp::DepositAll(COINS)); have = 0; }
     let banked = if w.bank_seen { w.bank.count(COINS) + w.inv.count(COINS) - have } else { 0 };
-    if have < FARE && banked > 0 { ops.push(BankOp::WithdrawN { obj: COINS, n: (FARE_KEEP - have).min(banked) }); }
+    // (WithdrawN's n is the count to hold, not to take: "FARE_KEEP - have" with 48 held was done at once, and Quartz and
+    // Jo Bloodstn looped empty bank visits at Ardougne until the livelock relog, 2026-11-27)
+    if have < FARE && banked > 0 { ops.push(BankOp::WithdrawN { obj: COINS, n: FARE_KEEP.min(have + banked) }); }
 }
 
 /// Crafter 2's planner. Empty = stand (the tick runs the desk and crafts what lands).
@@ -839,7 +841,7 @@ mod tests {
         w.me.pos = Some((2655, 3283, 0)); w.bank_seen = true; w.bank.slots = vec![Some((COINS, 10_000)), Some((ESSENCE, 500))];
         w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((SHRIMPS, 1)); w.inv.slots[2] = Some((COINS, 25));
         let v = plan(&w, &rt);
-        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.contains(&BankOp::WithdrawN { obj: COINS, n: FARE_KEEP - 25 }) && !ops.contains(&BankOp::DepositAll(COINS))), "{v:?}");
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.contains(&BankOp::WithdrawN { obj: COINS, n: FARE_KEEP }) && !ops.contains(&BankOp::DepositAll(COINS))), "{v:?}");
         w.inv.slots[2] = Some((COINS, 300));
         assert!(to_altar_plan(&plan(&w, &rt)));
         // a Ferry
@@ -894,6 +896,9 @@ mod tests {
         w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 1000));
         let mut ops = vec![]; fare_ops(&w, &mut ops);
         assert_eq!(ops, vec![BankOp::DepositAll(COINS), BankOp::WithdrawN { obj: COINS, n: FARE_KEEP }]);
+        // 48 held (one fare spent): WithdrawN holds FARE_KEEP, it doesn't take 12
+        w.inv.slots[0] = Some((COINS, 48)); let mut ops = vec![]; fare_ops(&w, &mut ops);
+        assert_eq!(ops, vec![BankOp::WithdrawN { obj: COINS, n: FARE_KEEP }]);
         note_holder("Fer", false);
         assert_eq!(ferry_for("Hal"), None);
         set_nature(false);
