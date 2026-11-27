@@ -154,7 +154,7 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   with the most xp under 88) alone smiths the best-xp stock piece its bars make (`stock::xp_piece`: dearest bar, then the biggest
   piece: platebodies), and the courier brings it bars the Smiths hold over `stock::XP_RESERVE` (adamant 300, mithril 1000, steel 4000;
   `anvil_short`, only when nothing else is short). The pieces stay in the lead's bank; they go to the Quartermaster only while its bank
-  is under 2x target (`stock::wanted`).
+  is under 2x target (`stock::wanted`). Live 99k xp/h for the lead (4 anvil Smiths made ~0 before). Gotchas fixed: `smith_ui` clicks the stock piece's "Make 10" before a held claim's "Make 1"; `anvil_short` appends the xp bars after the book's (an unfillable adamant bar must not hold them back); a Smith holding >= 5 usable bars skips the bar desk (`holds_bars_to_smith`).
 - **Steels:** `duel::WEAPONS` starts with the adamant scimitar (slash style), so the book orders it from a 75 once a Smith
   holds 2 adamant bars. Pickaxes stay Nurmof's (rune for 45 of 79 Diggers); the adamant axe is not in the stock yet (the
   cross-pod axe drop is `MITHRIL_AXE` only).
