@@ -36,8 +36,10 @@ importer (`cache-import`), not from stand-ins. Stand-ins are the fallback only w
 - Weeds, compost and supercompost, disease, watering, plant cure, death and clearing, harvest lives [VY],
   protection payments, tree checking and chopping the gardener's way (200 coins).
 - **NPCs:** the gardeners at each site, the farming shops at Falador, Catherby and Ardougne, the **tool leprechaun**
-  at each site (tool store, noting produce), the Master Farmers (Draynor, Ardougne, Varrock: Thieving 38), and
-  Olivia's Draynor Seed Market. Seed drops on the existing monsters by today's tables.
+  at each site (tool store, noting produce), and the Master Farmers (Draynor, Ardougne, Varrock: Thieving 38).
+  Seed drops on the existing monsters by today's tables.
+- **No seed shop** (user, 2026-11-27: "I prefer the older school way of getting seeds"). Seeds come from drops,
+  Master Farmers' pockets and trade between houses. Olivia's Draynor Seed Market is not built.
 - **Bots:** a farm-run cycle inside the Greenwardens' Woodcutter job (section 5, bots), reading patches as a player
   does. Patch state is not sent to bots any other way.
 

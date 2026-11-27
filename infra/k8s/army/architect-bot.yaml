@@ -1,0 +1,17 @@
+# The Architect's account (docs/factions/WORKS.md "Delivery"): the in-game name is exactly `Architect` ("The Architect"
+# is 13 characters, over the 12 limit). Its own group, `architect`, which no Faction claims (factions.py sync labels a Bot
+# by group, so it gets no faction), and which no fleet job plans: Job::Architect is not a fleet job, and the fleet's
+# kits, re-jobbing, rebalancing and treasury only touch their own jobs' bots. The account is created by the login
+# server on its first login (no password set up by us: bots log in as "rsarmy-rc" like the whole army, net::connect).
+# The Bot is a recruit (rsarmy.dev/recruit): the process that runs group `architect` adds it to its roster.
+# Create once, then edit with kubectl (a re-apply would reset spec edits). The orchestrator applies it:
+#   kubectl --context rsarmy -n rsarmy create -f infra/k8s/army/architect-bot.yaml
+# Run it in swarm-wood: add `architect` to that pod's groups, live: scripts/swarm.sh ctl on swarm-wood-0 (see docs/factions/WORKS.md).
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: architect
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: architect, rsarmy.dev/job: architect}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27: the Architect's delivery desk at the Edgeville bank (Works tolls)"}
+spec: {account: Architect, job: Architect, group: architect, stage: 0, paused: false}

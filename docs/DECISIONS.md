@@ -1091,3 +1091,17 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
   1's existing map. A Wilderness site comes with Rogues' Hold.
 - Oathbreaker is a Thief for now. He carries no oath label, so he banks his own junk. The clan-bank desk is not built yet.
 - Names follow "<Given> <rogue's epithet>", all 12 characters or fewer, and none were in the roster or the DB.
+
+## 2026-11-27: The Architect's delivery desk (architect-desk)
+- **One ANY desk, no queue sharing.** The houses run in other pods, so `swarm::desk`'s in-process queues can't hold them:
+  the desk takes a new `ANY` load (whatever the partner offers; success = the owner's inventory rose after "Accepted
+  trade."), enqueues whoever asks and is in view, and answers one request per turn. Deliveries are real trades; no server
+  change.
+- **The tally is what the Architect's client saw** (a line per trade in `.tui/architect-tally.jsonl`), never what a giver
+  claims. A giver may name its Work by PM (`for slayer`); the claim is stamped on its next trade. The partner's faction is
+  read from its Bot label at first sight and remembered, so a later shunning doesn't move paid items.
+- **Banks are per account**, so "bank to bank" is a withdraw at the Edgeville booth and a walk of 8 tiles; no carrying or
+  teleport. The swarm's first-time cost: a giver that already holds the notes skips the bank.
+- **`paid`** is the mean over aspects (with a qty) of min(1, delivered/qty); allocation is named Work first, then build
+  order; surplus is a gift. Tested live on tw-castle-wars: 5,000 steel notes 5 ticks, three kinds 15 ticks, 700 runes 11 ticks, a
+  gift 5 ticks.

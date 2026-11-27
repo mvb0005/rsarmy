@@ -20,6 +20,8 @@ spec:
         - {name: BuildHours, type: number, jsonPath: .spec.buildHours}
         - {name: Paid, type: string, jsonPath: .status.paid}
         - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Stages, type: string, jsonPath: .status.stagesPosted, priority: 1}
+        - {name: Updated, type: date, jsonPath: .status.updated, priority: 1}
       schema:
         openAPIV3Schema:
           type: object
@@ -49,7 +51,11 @@ spec:
             status:
               type: object
               properties:
-                phase: {type: string, description: "Pending (no estimate) / Open (collecting) / Paid / Built / Unlocked"}
-                paid: {type: string, description: "overall delivered / required, as a percentage"}
-                delivered: {type: object, additionalProperties: {type: integer}, description: "house -> qty delivered"}
+                phase: {type: string, description: "Pending (no estimate) / Open (collecting) / Paid / Built / Unlocked. works.py sync sets Pending/Open/Paid only; Built and Unlocked are set by the orchestrator."}
+                paid: {type: string, description: "the mean over the aspects (those with a qty) of min(1, delivered/qty), as a whole-number percentage string"}
+                paidPercent: {type: number, description: "the same, unrounded (two decimals)"}
+                delivered: {type: object, additionalProperties: {type: integer}, description: "aspect key 'house/item' -> qty delivered to the Architect (capped at the aspect's qty)"}
+                gifts: {type: object, additionalProperties: {type: integer}, description: "item -> qty the Architect received beyond every Work's need or off every list (tally-wide, the same on each Work)"}
+                stagesPosted: {type: array, items: {type: integer}, description: "the 25/50/75/100 stage posts already made in the Work's Muster Hall thread"}
+                ledgerRows: {type: integer, description: "tally rows read by the last sync"}
                 updated: {type: string, format: date-time}
