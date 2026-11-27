@@ -51,6 +51,10 @@ spec:
                     name: {type: string}
                     place: {type: string}
                     wildernessLevel: {type: integer}
+                representatives:
+                  type: array
+                  items: {type: string}
+                  description: "accounts who speak for the leader at councils when the leader doesn't attend (the Ninth Altar: the Voices of the Altar)"
                 bankers:
                   type: array
                   items: {type: string}

@@ -11,6 +11,9 @@ spec:
   seat: Edgeville bank and the body ruins
   colour: "#5a3fa0"
   leader: Runelord
+  # Runelord is sworn to keep crafting and never attends councils. His Voices attend in his stead, and he weighs in
+  # at most once per council (user, 2026-11-26).
+  representatives: [Mae Grit, Ike Bloodstn]
   groups: [rc]
   covets: [tele-other, satchel, altar-shortcut]
   house: {name: The Ninth Sanctum, place: the ruined chaos chapel, west Wilderness, wildernessLevel: 12}
