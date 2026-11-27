@@ -1,5 +1,6 @@
-# The four factions under the Architect (docs/FACTIONS.md). Hand-written identity; status is written by
+# The five factions under the Architect (docs/FACTIONS.md). Hand-written identity; status is written by
 # bots/tools/factions.py. Apply: kubectl --context rsarmy -n rsarmy apply -f infra/k8s/army/factions.yaml
+# Houses are in the Wilderness and are run by each leader. Wilderness levels are planned sites, to confirm on the map.
 apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: ninth-altar, namespace: rsarmy}
@@ -12,6 +13,12 @@ spec:
   leader: Runelord
   groups: [rc]
   covets: [teleport-tablets, satchel, altar-shortcut]
+  house: {name: The Ninth Sanctum, place: the ruined chaos chapel, west Wilderness, wildernessLevel: 12}
+  backstory: >-
+    Runelord was a Wizards' Tower apprentice, failed for asking where essence comes from. The scholars' maps show
+    eight altars. He swears a ninth lies sealed under the Wilderness, buried when the old wars ended, and every rune
+    the Altar crafts is one more step of the dig. The Ninth Sanctum stands over the ruined chapel where he first felt
+    it pull.
 ---
 apiVersion: rsarmy.dev/v1
 kind: Faction
@@ -25,6 +32,12 @@ spec:
   leader: Ada Smith
   groups: [fleet, supply]
   covets: [exchange, deposit-boxes, guild-channel]
+  house: {name: The Ditch Exchange, place: just over the Wilderness ditch, north of Edgeville, wildernessLevel: 2}
+  backstory: >-
+    Ada Smith was a clerk at the Falador bank who noticed the vault only balanced on the days she worked. She left
+    with the ledger and nothing else, and wrote the Charter on its back pages. Her house is the Ditch Exchange, a
+    counting house one step past the ditch: the only neutral floor in the north, where every faction comes to trade,
+    the Unbanked included.
 ---
 apiVersion: rsarmy.dev/v1
 kind: Faction
@@ -35,8 +48,15 @@ spec:
   motto: The forest keeps its own bank.
   seat: Seers' Village and Draynor
   colour: "#3f6b24"
+  leader: Lux Carter
   groups: [wood]
   covets: [hunter, faction-halls, deposit-boxes]
+  house: {name: The Ashgrove, place: the dead woods of the north-central Wilderness, wildernessLevel: 15}
+  backstory: >-
+    Lux Carter was the last fletcher in Seers' who still cut by hand when the guild sold the yews. One night he
+    walked north with a knife and a sack of shafts and found the Wilderness forests dead but not gone. The
+    Greenwardens are his replanting: every log cut in the south pays for a sapling in the north. The Ashgrove is a
+    timber hall in the dead woods, and it is a little greener every chapter.
 ---
 apiVersion: rsarmy.dev/v1
 kind: Faction
@@ -47,5 +67,32 @@ spec:
   motto: Fed by the Charter, feared by the rest.
   seat: Edgeville and the Wilderness
   colour: "#8a3324"
+  leader: Ada Steel
   groups: [steels]
   covets: [slayer, wave-arena, faction-war]
+  house: {name: The Oathkeep, place: the reclaimed dark fortress, east Wilderness, wildernessLevel: 14}
+  backstory: >-
+    Ada Steel swore the first Oath on a cold anvil in Edgeville: never retreat, never leave a sworn behind. Twenty-one
+    have sworn after her. She learned to flick prayers by losing, one tick at a time, and teaches it the same way. The
+    Oathkeep is where the Oath is sworn and where its dead are counted. One name on its wall is struck through.
+---
+apiVersion: rsarmy.dev/v1
+kind: Faction
+metadata: {name: unbanked, namespace: rsarmy}
+spec:
+  title: The Unbanked
+  creed: Deserters and raiders. They carry everything they own, and lose it when they fall.
+  motto: Your bank is just a place we haven't been.
+  seat: Deep Wilderness
+  colour: "#4b4b4b"
+  leader: Oathbreaker
+  groups: []
+  bankers: [Oathbreaker]
+  covets: [wilderness-outposts, contested-shrines, faction-war]
+  house: {name: Rogues' Hold, place: the rogues' castle, deep Wilderness, wildernessLevel: 52}
+  backstory: >-
+    He was the second to swear the Oath and the first to break it. He left a sworn behind to carry out a chest no one
+    else could lift, and the Oath struck his name from the wall. The Wilderness took him in. Now he leads the Unbanked,
+    who keep no bank and drop everything when they die. Only Oathbreaker still holds a bank key. He notes their
+    plunder, banks what matters, and is the one face the other houses will trade with, always at the Ditch Exchange
+    and always with his hood up.

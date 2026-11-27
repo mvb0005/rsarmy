@@ -21,7 +21,8 @@ spec:
         - {name: Online, type: integer, jsonPath: .status.online}
         - {name: Recruits, type: integer, jsonPath: .status.recruitsAwarded}
         - {name: Unlocks, type: string, jsonPath: .status.unlocks}
-        - {name: Leader, type: string, jsonPath: .spec.leader, priority: 1}
+        - {name: Leader, type: string, jsonPath: .spec.leader}
+        - {name: House, type: string, jsonPath: .spec.house.name, priority: 1}
         - {name: Synced, type: date, jsonPath: .status.updated}
       schema:
         openAPIV3Schema:
@@ -42,6 +43,18 @@ spec:
                   items: {type: string, enum: [rc, fleet, steels, supply, wood]}
                   description: "swarm groups whose Bots belong to this faction by default (bots-import labels new Bots)"
                 covets: {type: array, items: {type: string}, description: "feature ids from the menu it wants, in order"}
+                backstory: {type: string, description: "the leader's story (docs/FACTIONS.md)"}
+                house:
+                  type: object
+                  description: "the faction's house in the Wilderness, controlled by its leader"
+                  properties:
+                    name: {type: string}
+                    place: {type: string}
+                    wildernessLevel: {type: integer}
+                bankers:
+                  type: array
+                  items: {type: string}
+                  description: "accounts allowed to bank, note and trade across factions; empty = every member (the Unbanked: Oathbreaker only)"
             status:
               type: object
               properties:
