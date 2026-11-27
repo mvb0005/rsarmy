@@ -33,7 +33,8 @@ MAX_LEN = 80
 SEASON = ("SEASON 1. The world is the existing map, with nothing new built. The houses in the Wilderness are still plans "
           "and promises: nobody lives there yet, and no new place may be described as existing. The season is about work "
           "in volume: each house drives its members to do its content in droves (quests, crafting, smithing, cutting, "
-          "fighting), and no house lets another go without the resources it needs. Every council ends with what each house "
+          "fighting), and no house lets another go without the resources it needs. The Architect's first edict, which "
+          "the council meets under, reads: no one goes without. Every council ends with what each house "
           "will do more of, or what it will supply to whom.")
 TENSIONS = [
     "the season's race: which house does the most of its own work before the next council",
@@ -55,11 +56,14 @@ def lore_text():
     if os.path.exists(p):
         t = open(p).read()
     else:
-        r = sh(["git", "-C", ROOT, "show", "factions:docs/factions/LORE.md"])
-        if r.returncode != 0: sys.exit("no canon: docs/factions/LORE.md is neither here nor on the factions branch")
-        t = r.stdout
+        for ref in ("main", "factions"):
+            r = sh(["git", "-C", ROOT, "show", f"{ref}:docs/factions/LORE.md"])
+            if r.returncode == 0: t = r.stdout; break
+        else: sys.exit("no canon: docs/factions/LORE.md is neither here nor on main or factions")
     # the story parts only: the outfits and the automation plan are plans, not lore
-    return t.split("## Outfits")[0].split("## The world so far", 1)[-1].strip()
+    # (Season 1 sits before "The world so far" in the canon: keep it)
+    head = t.split("## Outfits")[0]
+    return head[head.index("## Season 1"):].strip() if "## Season 1" in head else head.split("## The world so far", 1)[-1].strip()
 
 
 def factions():
@@ -110,6 +114,9 @@ def validate(scene, known):
         who, say = l.get("who"), norm(l.get("say", ""))
         if who not in CAST: errs.append(f"line {i}: speaker {who!r} is not at the council ({', '.join(CAST)})")
         if not say: errs.append(f"line {i}: empty"); continue
+        # a whole sentence per line: the 80-character cap made the model split one across lines and speakers
+        if say[-1] not in ".!?": errs.append(f"line {i}: ends mid-sentence (end each line with . ! or ?): {say!r}")
+        if not (say[0].isupper() or say[0].isdigit()): errs.append(f"line {i}: starts mid-sentence (each line is a whole thought): {say!r}")
         if len(say) > MAX_LEN: errs.append(f"line {i}: {len(say)} chars, the limit is {MAX_LEN}: {say!r}")
         bad = sorted({c for c in say.lower() if c not in CHARSET})
         if bad: errs.append(f"line {i}: characters chat can't show {bad}: {say!r}")
@@ -140,14 +147,16 @@ def prompt(lore, facs, state, tension, absent):
     houses = []
     for f in facs:
         s, st = f["spec"], f.get("status", {})
-        houses.append(f"- {s.get('title')} (leader {s.get('leader')}, seat {s.get('seat')}, house {s.get('house')}): "
+        houses.append(f"- {s.get('title')} (leader {s.get('leader')}, seat {s.get('seat')}, planned Season 2 house {s.get('house')}): "
                       f"creed \"{s.get('creed')}\", motto \"{s.get('motto')}\"; members {st.get('members', 0)}, online {st.get('online', 0)}, "
                       f"by job {json.dumps(st.get('byJob', {}))}")
     now = "\n".join(f"- {n}: job {v['job']}, hp {v['hp']}, doing {v['state']}" for n, v in state.items() if n in CAST)
     sys_msg = (SEASON + "\n\nYou are the Chronicler of a RuneScape world. You write short council scenes that the faction leaders act "
                "out in public chat. Stay inside the canon below: add to it, never contradict it, and use no person, place "
-               "or thing it doesn't name. Plain spoken lines, in character, under 80 characters each, no emoji, no "
-               "stage directions, no quotation marks inside a line.\n\nCANON\n" + lore)
+               "or thing it doesn't name. Plain spoken lines, in character. Each line is ONE complete short sentence or two, "
+               "under 80 characters, ending in . ! or ?, never continued on the next line. No emoji, no stage directions, "
+               "no quotation marks inside a line. Speak like people at a table, not like a press release: concrete "
+               "things (logs, runes, bars, kits, food, quests, the dead), not words like productive or efficiency.\n\nCANON\n" + lore)
     user = (f"The Architect has called the first council since the Muster, outside the Edgeville bank where the Muster was "
             f"held. Present: {', '.join(CAST)}. Not there: {', '.join(absent)} (their names may be spoken, they say nothing). Use only the present leaders as speakers; what the canon says of a house's leader applies to whoever leads it now.\n\n"
             f"The houses today:\n" + "\n".join(houses) + f"\n\nThe leaders right now:\n{now}\n\n"

@@ -16,6 +16,9 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata: {name: chronicler, namespace: rsarmy, labels: {app.kubernetes.io/part-of: rsarmy}}
 spec:
+  # off (user, 2026-11-26): Claude writes the councils instead (better lines, no cluster CPU). The model stays on the
+  # volume: `kubectl --context rsarmy -n rsarmy scale statefulset chronicler --replicas=1` brings it back in seconds.
+  replicas: 0
   serviceName: chronicler
   selector: {matchLabels: {app: chronicler}}
   template:

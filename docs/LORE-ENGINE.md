@@ -6,6 +6,13 @@ lines in public chat on a shared clock, and go back to work. This is phase F3 of
 (`docs/factions/charter.html`). The canon is `docs/factions/LORE.md` plus each Faction's `spec.backstory`, which the
 factions work owns. This engine reads the canon and never edits it.
 
+**Who writes (2026-11-26):** Claude, not the local model. The local Chronicler was measured on the first council: Qwen2.5-7B
+Q4 on 4 CPUs took 108–189 s per attempt (about 2.1–2.5k prompt and 400–460 completion tokens). Its lines were flat and
+split sentences across speakers, and world-0 read 266 ms mean while it ran (154 ms quiet; the host was noisy that day).
+The user had it switched off (`replicas: 0`, model kept on its volume). Councils are written by Claude, in a session for
+now (`bots/data/scenes/`, staged with `council.py --script`), and through the API later if wanted. Claude Opus 5.5 is about
+$0.02–0.05 a council. The validator and the staging are the same either way.
+
 ## Pieces
 - **The Chronicler** (`infra/k8s/base/chronicler.yaml`): llama.cpp's server on CPU in the `rsarmy` cluster, with
   Qwen2.5-7B-Instruct Q4_K_M. Requests 2 CPU / 6 Gi, limits 4 CPU / 7 Gi. The model downloads onto its volume on first
