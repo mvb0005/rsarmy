@@ -381,8 +381,10 @@ fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
     match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], "cook" => l[3], "thieve" => l[4], "smith" => l[5], _ => 1 }
 }
 /// workers at a site, not counting `except` (the bot being placed)
+/// (the Unbanked don't count: they are never dealt a site or rebalanced, and their crew doesn't push the fleet's off one)
 fn site_load(s: &Shared, site: &str, except: &str) -> usize {
-    s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.name != except && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief)).count()
+    s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.name != except && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief)
+        && !crate::oath::member(s, &m.name)).count()
 }
 /// The site a bot should work: one with room first, then the highest level band it qualifies for (oaks over normal
 /// trees), then the emptiest. Caps are what the resource can feed (gen-fleet-sites.py), so a full fleet overflows
@@ -604,7 +606,7 @@ fn rebalance(s: &mut Shared) {
     if mode != FleetMode::Wood {
         // the treasury: one Treasurer, drafted from the thief holding the most coins
         if count(s, Job::Treasurer) == 0 && moves < 4 {
-            let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online))
+            let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && !crate::oath::member(s, &m.name))
                 .max_by_key(|m| (s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == COINS).map(|(_, n)| *n).sum::<u32>()).unwrap_or(0), m.name.clone())).map(|m| m.name.clone());
             if let Some(n) = best { if let Some(mm) = member_mut(s, &n) { mm.job = Job::Treasurer; } s.event(format!("{n}: thief → Treasurer (the coin desks at the thieving spot)")); s.save_roster(); moves += 1; }
         }
@@ -627,7 +629,8 @@ fn rebalance(s: &mut Shared) {
         // the generic couriers (courier.rs, user 2026-11-18: "3ish", a thief): the online Thieves with the best thieving,
         // at least 46 (the Ardougne chaos-druid tower's lock, the couriers' law farm)
         while count(s, Job::Carrier) < s.fleet.carriers && moves < 4 {
-            let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && skill_level(s, &m.name, "thieve") >= 46)
+            let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && skill_level(s, &m.name, "thieve") >= 46
+                && !crate::oath::member(s, &m.name))
                 .max_by_key(|m| (skill_level(s, &m.name, "thieve"), m.name.clone())).map(|m| m.name.clone());
             let Some(n) = best else { break };
             if let Some(mm) = member_mut(s, &n) { mm.job = Job::Carrier; mm.site = None; }
@@ -666,7 +669,7 @@ fn rebalance(s: &mut Shared) {
         tier_cooks(s, &mut moves);
     }
     let workers: Vec<(String, String)> = s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief))
-        .filter(|m| s.live.get(&m.name).is_some_and(|l| l.online)).filter_map(|m| Some((m.name.clone(), m.site.clone()?))).collect();
+        .filter(|m| s.live.get(&m.name).is_some_and(|l| l.online) && !crate::oath::member(s, &m.name)).filter_map(|m| Some((m.name.clone(), m.site.clone()?))).collect();
     for (name, cur) in workers {
         if moves >= 4 { break; }
         let Some(c) = sites().site(&cur) else { continue };
@@ -924,12 +927,19 @@ const RISKY_TRIP: i32 = 120;
 pub(crate) const BANKS: [(u16, i32, i32); 8] = [(2213, 2947, 3367), (2213, 3011, 3354), (2213, 3091, 3243), (2213, 3095, 3489), (2213, 3186, 3436), (2213, 3252, 3419),
     (2213, 2656, 3283), (2213, 2614, 3094)];
 
+thread_local! {
+    /// set by `plan` for a member sworn to the Unbanked's oath (oath.rs): no plan of its banks
+    static NO_BANK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn has_bankables(w: &World) -> bool { w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o) || *o == COINS) }
 
 /// The cheapest bank to reach (by nav cost), then deposit everything but the tools (coins too: they'd drop on a death
 /// next to valuable tools)
 fn bank_first(rt: &Routes, w: &World) -> Option<Vec<Action>> {
-    let b = match nearest_bank(rt, w)? { Ok(b) => b, Err(trip) => return Some(trip) };
+    // a sworn Unbanked (oath.rs) carries what it owns onto the risky road
+    if NO_BANK.with(|c| c.get()) { return None; }
+    let b =match nearest_bank(rt, w)? { Ok(b) => b, Err(trip) => return Some(trip) };
     let mut ops = deposit_junk(w);
     if w.inv.count(COINS) > 0 { ops.push(BankOp::DepositAll(COINS)); }
     Some(vec![Action::BankOps { booth: b, ops, timeout: 60 }])
@@ -968,6 +978,8 @@ fn has_notes(w: &World) -> bool { qm_trades().iter().any(|c| w.has(*c)) }
 pub struct Rot { pub fails: u32, pub gather: gather::State }
 
 pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+    let sworn = crate::oath::sworn(&sh.lock().unwrap(), &m.name);
+    NO_BANK.with(|c| c.set(sworn));
     // under the Dwarven Mine trapdoor (a pickaxe trip): buy, then up the ladder. Before recovery, which would take the
     // mine for a teleport
     if in_dwarf_mine(w) { return dwarf_plan(m, w); }
@@ -1051,6 +1063,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // nothing but coins on a thief (user, 2026-11-17): bank everything else first. Tools stay in the bank for a
             // later job instead of dropping on the next death-heal.
             let other: Vec<u16> = { let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != COINS).collect(); v.sort(); v.dedup(); v };
+            // A sworn Unbanked (oath.rs) never banks: what isn't coin is dropped where it stands, and the coins stay in
+            // its purse until it falls (user, 2026-11-27).
+            if !other.is_empty() && sworn { return vec![Action::Drop { keep: vec![COINS] }]; }
             if !other.is_empty() {
                 let b = match nearest_bank(rt, w) { Some(Ok(b)) => b, Some(Err(trip)) => return trip, None => return lost("a bank") };
                 return vec![Action::BankOps { booth: b, ops: other.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }];
@@ -2770,6 +2785,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a site worker whose site is gone (fleet-sites.json regenerated, e.g. a site moved away from aggressive monsters): deal a new one
     if matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && m.site.as_deref().and_then(|n| sites().site(n)).is_none() {
         let mut s = sh.lock().unwrap();
+        // the Unbanked are never dealt a site by the fleet: a siteless one thieves (oath.rs)
+        if crate::oath::member(&s, name) {
+            let t = sites().sites.iter().find(|x| x.kind == "thieve").map(|x| x.name.clone());
+            if let Some(mm) = member_mut(&mut s, name) { mm.job = Job::Thief; mm.site = t.clone(); }
+            s.event(format!("{name}: Unbanked, site {:?} → {t:?} (thieving)", m.site)); s.save_roster();
+            drop(s); exec.set(vec![]); return None;
+        }
         // the Cutler is saved as a siteless Woodcutter (army.rs save_roster): back to Cutler with its knives, not off to a
         // site (a reload sent Cy Smith fishing with 7 knives and drafted a new Cutler from nothing, 2026-11-20)
         if m.job == Job::Woodcutter && (m.site.as_deref() == Some("cutler") || (m.site.is_none() && w.inv.count(KNIFE) >= 2)) && s.fleet.mode != FleetMode::NoWood
@@ -2991,7 +3013,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         }
         _ => { coin_wait_end(name); coin_target }
     };
+    // the Unbanked never trade the Charter's treasury: only Oathbreaker deals with other houses, and only at the Ditch
+    // Exchange (docs/FACTIONS.md). Their coins stay their own.
+    let unbanked = crate::oath::member(&sh.lock().unwrap(), name);
     let coin_role: Option<(&crate::desk::DeskSpec, crate::desk::Load)> = match m.job {
+        _ if unbanked => None,
         // (in a trade with the Treasurer we see it through, wherever we stand)
         Job::Thief if (at_treasury && w.inv.count(COINS) >= THEFT_BATCH) || (window_recent && thief_in_line) => Some((&cin, vec![(COINS, 0)])),
         _ if m.job != Job::Treasurer && window_recent && buyer_in_line => Some((&cout, vec![(COINS, 0)])),
@@ -4329,6 +4355,29 @@ mod fish_tier_tests {
         assert_eq!(job(&s, "Fish49 Cook"), Job::Cook);
         // nobody short: nobody trains
         let mut m2 = 0; train_cooks(&mut s, &mut m2); assert_eq!(m2, 0);
+    }
+
+    /// a Thief sworn to the Unbanked's oath (oath.rs) drops what isn't coin instead of banking it, and keeps its coins;
+    /// the same Thief unsworn goes to bank. The Unbanked don't load the fleet's site (they never push its thieves off).
+    #[test]
+    fn sworn_thief_drops_instead_of_banking() {
+        load();
+        let site = sites().sites.iter().find(|x| x.kind == "thieve").expect("a thieving site").clone();
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        let m = mem("Hob Cutpurse", Job::Thief, &site.name);
+        let mut w = World::default();
+        w.me.pos = Some((site.center[0], site.center[1], 0));
+        w.inv.slots = vec![Some((COINS, 90)), Some((526, 1))]; // bones
+        sh.lock().unwrap().roster.push(m.clone());
+        let plain = plan(&m, &w, &Routes::default(), &mut Rot::default(), &sh);
+        assert!(!plain.iter().any(|a| matches!(a, Action::Drop { .. })), "unsworn: banks, {plain:?}");
+        let before = site_load(&sh.lock().unwrap(), &site.name, "");
+        sh.lock().unwrap().kube = Some(crate::kube_bots::KubeView {
+            sworn: ["Hob Cutpurse".to_string()].into(), unbanked: ["Hob Cutpurse".to_string()].into(), ..Default::default() });
+        let v = plan(&m, &w, &Routes::default(), &mut Rot::default(), &sh);
+        assert!(!v.iter().any(|a| matches!(a, Action::BankOps { .. } | Action::Bank { .. })), "{v:?}");
+        assert!(matches!(v.first(), Some(Action::Drop { keep }) if keep == &vec![COINS]), "{v:?}");
+        assert_eq!(site_load(&sh.lock().unwrap(), &site.name, ""), before - 1);
     }
 
     /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"

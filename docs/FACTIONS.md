@@ -16,6 +16,11 @@ and the parts that are being built.
 - **The Unbanked** are a real faction. Its members never bank or note, and drop whatever they carry when they die.
   Its one representative, **Oathbreaker**, may bank and note. His clanmates trade him their loot and he banks it for
   them, so he is the clan's bank. He is also the only Unbanked who trades with the other factions.
+  **It is an oath, not a rule (user, 2026-11-27).** Nothing enforces it: no bank refuses anyone. A sworn member who
+  opens a bank is shunned and joins another faction (`swarm::oath`: its `rsarmy.dev/faction` and `rsarmy.dev/oath`
+  labels are dropped, the annotation `rsarmy.dev/shunned` keeps when and where, and `factions.py sync` labels it by
+  its group). The founding band is 13: Oathbreaker and twelve sworn (`infra/k8s/army/unbanked-bots.yaml`), a headcount
+  that matches no other house.
 - **Houses are in the Wilderness.** Each leader controls their faction's house. The Wilderness gets a set of
   improvements to make that worth it (below).
 
@@ -100,7 +105,7 @@ skill, growth timers, patches across the map) is the big one. Castle Wars has it
 | The Falador Charter | Ada Smith | The Ditch Exchange, just past the ditch (~lvl 2) | fleet, supply | 239 |
 | The Greenwardens | Lux Carter | The Ashgrove, the dead woods (~lvl 15) | wood | 105 |
 | The Iron Oath | Ned Steel (strongest; Ada Steel founded it) | The Oathkeep, the reclaimed dark fortress (~lvl 14) | steels | 22 |
-| The Unbanked | Oathbreaker | Rogues' Hold, the rogues' castle (~lvl 52) | none yet | 0 |
+| The Unbanked | Oathbreaker | Rogues' Hold, the rogues' castle (~lvl 52) | fleet (by label, not group) | 13 (founding band) |
 
 The house sites are planned and still need to be confirmed on the map. The backstories live in each Faction's
 `spec.backstory`.
@@ -125,10 +130,10 @@ Faction membership becomes a game fact, not only a kube label, so it works for h
 - **Leader powers, through the house's dialogues:** open or close the house door to guests, set the tithe the house
   chest takes, raise a banner, and name a champion.
 - **House chest.** A members-only deposit chest. The Unbanked's chest answers only to Oathbreaker.
-- **The Unbanked rule in game.** Banks and note-exchange NPCs refuse `%faction=unbanked` unless the player holds the
-  banker rank, and Oathbreaker is the only one who does. Unbanked members may trade Oathbreaker, and no one outside the
-  clan. He banks what they hand him and gives it back on request. The bots follow the bank-to-bank pattern, with
-  Oathbreaker standing in for the bank.
+- **The Unbanked oath in game.** ~~Banks and note-exchange NPCs refuse `%faction=unbanked`~~: struck by the user
+  (2026-11-27). The oath is kept, not enforced. A sworn member who banks is shunned (see the top of this page).
+  Unbanked members may trade Oathbreaker, and no one outside the clan. He banks what they hand him and gives it back on
+  request. The bots follow the bank-to-bank pattern, with Oathbreaker standing in for the bank.
 
 ## Wilderness improvements (planned)
 Each one is content only, within the frozen client, and has to follow the performance contract: personal state,
@@ -159,5 +164,10 @@ sparse sites, timers instead of clicks.
     It lands only in Lumbridge, Falador or Camelot and walks on from there. It's a meet-up service between houses,
     not a teleport to anywhere. The baseline is `docs/bench/2026-11-26-baseline.json`.
 - [ ] Slice C: `accomplish.py` (what the DB actually holds first), and the reward ledger.
-- [ ] Slice D: swearing in, a first house (the Ditch Exchange) and the Unbanked bank rule. Create the Oathbreaker account.
+- [ ] Slice D: swearing in, and a first house (the Ditch Exchange).
+  - [x] The Unbanked's founding band (2026-11-27): Oathbreaker and 12 sworn, Thieves at the Lumbridge marks. The sworn
+    drop what isn't coin and keep their coins (they lose them when they fall). No Unbanked member uses the Charter's
+    treasury or is re-jobbed or rebalanced by the fleet. Bank use by a sworn member gets it shunned (`swarm::oath`).
+  - [ ] Oathbreaker's clan bank: clanmates trade him their loot, and he banks it and hands it back on request. Until
+    then the sworn keep their own coins, and he banks his own junk.
 - [ ] Slice E: waystones and richer ground.

@@ -286,6 +286,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     ss.out.say(&format!("hello from {name}"));
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
+                // the Unbanked's oath (oath.rs): a sworn member in an open bank, by whatever path, is shunned. Nothing stops it.
+                if w.main_if == Some(swarm::ids::IF_BANK) { swarm::oath::bank_opened(name, &w, sh); }
                 if w.heard_seq > heard_mark {
                     let new = (w.heard_seq - heard_mark).min(w.heard.len() as u64) as usize;
                     heard_mark = w.heard_seq;
@@ -978,6 +980,17 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = to; }
             s.event(format!("kube: {n} job {from:?} → {to:?} (Bot spec)"));
         }
+    }
+    // recruits (kube_bots::RECRUIT): an annotated Bot whose account the roster lacks joins as a fresh member with its
+    // spec's job, site and stage. One per poll, like enlisting: first-login bcrypt is slow. The login server creates the
+    // account on its first login.
+    let recruit = s.kube.as_ref().and_then(|k| k.recruits.iter().find(|r| !s.roster.iter().any(|m| m.name == r.account)).cloned());
+    if let Some(r) = recruit {
+        s.roster.push(Member { name: r.account.clone(), job: r.job, stage: r.stage, retired: false, site: r.site.clone(), anvil: None });
+        s.save_roster();
+        s.spawn_q.push(r.account.clone());
+        let faction = if swarm::oath::member(&s, &r.account) { " (the Unbanked)" } else { "" };
+        s.event(format!("kube: recruit {} joins as {:?} at {:?}{faction}", r.account, r.job, r.site));
     }
     for (i, m) in s.roster.iter().filter(|m| m.job != Job::Crafter && m.job != Job::Duelist && m.job != Job::Mule && m.job != Job::Buyer && m.job != Job::Crafter2 && !m.job.is_fleet() && !m.retired).enumerate() { if i >= runners { paused.insert(m.name.clone()); } }
     // "unretire": [names]: bring retired members back (e.g. ferries wrongly retired as stranded with a body talisman in

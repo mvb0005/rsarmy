@@ -1063,3 +1063,31 @@ known.
 - Only the central courier does meets, and only while both desks are open.
 - `STEEL_MAX` is 15, the largest quest ration in one trade.
 - fleet::WOLF_X (2970) counts Falador west as the guild side, so the food module uses its own 2860.
+
+## 2026-11-27: the Unbanked's founding band, and the oath kept, not enforced (swarm::oath, infra/k8s/army/unbanked-bots.yaml)
+**Decision:**
+- The user seeded the Unbanked directly with 13 accounts: Oathbreaker and twelve sworn. That is a headcount no other
+  house has (239 / 124 / 105 / 22). It is a founding cohort, not a reward, and it doesn't reopen "growth is earned":
+  later Unbanked recruits still come from accomplishments.
+- The Unbanked oath is not enforced. This supersedes the planned server rule "banks refuse `%faction=unbanked`" in
+  docs/FACTIONS.md. A sworn member (label `rsarmy.dev/oath=unbanked`) whose bank interface opens, by any path, is
+  shunned. The swarm drops its faction and oath labels and records `rsarmy.dev/shunned`, and `factions.py sync` then
+  places it by its group (fleet → the Falador Charter).
+- Membership comes from Bot labels, read by the swarm's kube controller. There is no new `Job`. Every swarm binary
+  parses the roster file, and an unknown job would make an older binary drop the whole roster. So the Unbanked are
+  `Thief` in the roster, and the labels change what a Thief does:
+  - The sworn drop non-coin items instead of banking them.
+  - `bank_first` is off for the sworn.
+  - No Unbanked member uses the Charter's treasury desks.
+  - The fleet never re-jobs or rebalances an Unbanked member, and they don't count toward a site's load.
+- New Bots annotated `rsarmy.dev/recruit` join the roster of the process that owns their group, one per control poll.
+  This is the general path for recruits (the recruitment workstream), and the Unbanked are its first use.
+
+**Why:** the user: "they should avoid the bank. we don't need to enforce anything as its an oath and if they use their
+bank they will be shunned to join one of the other factions." and "It shouldn't have the same numbers as other factions."
+
+**Small calls:**
+- They thieve at the Lumbridge marks, because a thief's death is its heal and the respawn is next door. This fits Season
+  1's existing map. A Wilderness site comes with Rogues' Hold.
+- Oathbreaker is a Thief for now. He carries no oath label, so he banks his own junk. The clan-bank desk is not built yet.
+- Names follow "<Given> <rogue's epithet>", all 12 characters or fewer, and none were in the roster or the DB.

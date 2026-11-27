@@ -1,0 +1,125 @@
+# The Unbanked's founding band (user, 2026-11-27): Oathbreaker and twelve sworn, 13 in all, a number no other house has.
+# Fresh accounts: the login server creates each on its first login. The swarm (fleet group, pod swarm-0) adds an
+# annotated recruit to its roster (kube_bots::RECRUIT) and runs it as a Thief at the Lumbridge marks.
+# The sworn carry rsarmy.dev/oath=unbanked: they never bank or note, and nothing enforces it. A sworn bot that opens a
+# bank is shunned (swarm::oath): its labels are dropped and factions.py sync gives it a faction by its group.
+# Oathbreaker carries no oath label: he holds the clan's only bank key.
+# Create once, then edit with kubectl (a re-apply would reset spec edits):
+#   kubectl --context rsarmy -n rsarmy create -f infra/k8s/army/unbanked-bots.yaml
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: oathbreaker
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: leader and banker"}
+spec: {account: Oathbreaker, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: hob-cutpurse
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Hob Cutpurse, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: nan-footpad
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Nan Footpad, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: cal-brigand
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Cal Brigand, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: dov-outcast
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Dov Outcast, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: ysa-drifter
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Ysa Drifter, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: bram-rook
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Bram Rook, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: tib-lurker
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Tib Lurker, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: wat-prowler
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Wat Prowler, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: ket-vagrant
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Ket Vagrant, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: rue-turncoat
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Rue Turncoat, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: jag-reaver
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Jag Reaver, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
+---
+apiVersion: rsarmy.dev/v1
+kind: Bot
+metadata:
+  name: ilse-rogue
+  namespace: rsarmy
+  labels: {rsarmy.dev/group: fleet, rsarmy.dev/job: thief, rsarmy.dev/faction: unbanked, rsarmy.dev/oath: unbanked}
+  annotations: {rsarmy.dev/recruit: "user 2026-11-27, founding band: sworn"}
+spec: {account: Ilse Rogue, job: Thief, group: fleet, site: thieve_lumbridge, stage: 0, paused: false}
