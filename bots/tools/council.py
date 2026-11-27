@@ -165,7 +165,8 @@ def prompt(lore, facs, state, tension, absent):
         s, st = f["spec"], f.get("status", {})
         houses.append(f"- {s.get('title')} (leader {s.get('leader')}, seat {s.get('seat')}, planned Season 2 house {s.get('house')}): "
                       f"creed \"{s.get('creed')}\", motto \"{s.get('motto')}\"; members {st.get('members', 0)}, online {st.get('online', 0)}, "
-                      f"by job {json.dumps(st.get('byJob', {}))}")
+                      + (f"Season 1 feature won in the world's vote: {s['season1'].replace('-', ' ')}; " if s.get("season1") else "")
+                      + f"by job {json.dumps(st.get('byJob', {}))}")
     now = "\n".join(f"- {n}: job {v['job']}, hp {v['hp']}, doing {v['state']}" for n, v in state.items() if n in CAST)
     sys_msg = (SEASON + "\n\nYou are the Chronicler of a RuneScape world. You write short council scenes that the faction leaders act "
                "out in public chat. Stay inside the canon below: add to it, never contradict it, and use no person, place "
