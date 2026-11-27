@@ -14,35 +14,39 @@
   "feature": "blast-furnace",
   "owner": "falador-charter",
   "tier": 0,
-  "buildHours": null,
+  "buildHours": 46.0,
   "aspects": [
    {
     "house": "falador-charter",
     "aspect": "the charge: ore to prove the furnace",
     "item": "iron_ore",
     "share": 0.2,
-    "rate": 3570
+    "rate": 3570,
+    "qty": 33000
    },
    {
     "house": "greenwardens",
     "aspect": "the belt-house timbers",
     "item": "willow_logs",
     "share": 0.05,
-    "rate": 9730
+    "rate": 9730,
+    "qty": 23000
    },
    {
     "house": "ninth-altar",
     "aspect": "the furnace wards",
     "item": "bodyrune",
     "share": 0.05,
-    "rate": 20500
+    "rate": 20500,
+    "qty": 48000
    },
    {
     "house": "iron-oath",
     "aspect": "clearing the road below",
     "item": "bones",
     "share": 0.05,
-    "rate": 1300
+    "rate": 1300,
+    "qty": 3000
    }
   ]
  }
@@ -152,35 +156,39 @@
   "feature": "abyss-essence-pouches",
   "owner": "ninth-altar",
   "tier": 0,
-  "buildHours": null,
+  "buildHours": 18.0,
   "aspects": [
    {
     "house": "ninth-altar",
     "aspect": "the rift wards",
     "item": "bodyrune",
     "share": 0.2,
-    "rate": 20500
+    "rate": 20500,
+    "qty": 74000
    },
    {
     "house": "falador-charter",
     "aspect": "the miners' passage",
     "item": "coal",
     "share": 0.05,
-    "rate": 2470
+    "rate": 2470,
+    "qty": 2300
    },
    {
     "house": "greenwardens",
     "aspect": "timber for the scrying frames",
     "item": "willow_logs",
     "share": 0.05,
-    "rate": 9730
+    "rate": 9730,
+    "qty": 8800
    },
    {
     "house": "iron-oath",
     "aspect": "guarding the Mage of Zamorak's road",
     "item": "bones",
     "share": 0.05,
-    "rate": 1300
+    "rate": 1300,
+    "qty": 1200
    }
   ]
  }

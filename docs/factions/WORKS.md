@@ -50,6 +50,16 @@ before setting the first live quantities. The Steels bury their bones today, so 
 The aspects are the story; the items are what each house really makes. The Architect can change an aspect or item by
 editing `infra/k8s/army/works.yaml`.
 
+## Build hours set so far
+**1 agent-day = 4 wall-clock hours.** Agents work in long sessions, several in parallel; the deploys and live checks
+are in the estimate.
+| feature | spec estimate | buildHours | status |
+|---|---|---|---|
+| Blast Furnace, under Falador (option b) | 10–13 agent-days | 46 | Open |
+| Abyss + pouches, Season 1 subset (Enter the Abyss + small pouch) | 4.5 agent-days | 18 | Open |
+| Farming | 7–9 agent-days | | pending: the user's decision on patches |
+| Slayer, Castle Wars | | | specs pending |
+
 ## Example: build times for illustration only, not yet from the specs
 Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`works.py plan --dry-run --hours ...`):
 - Slayer: 13,000 bones (Oath), 8,600 iron ore, 36,000 logs, 50,000 body runes.
