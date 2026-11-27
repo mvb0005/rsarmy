@@ -77,7 +77,7 @@ TRAVEL_RE = re.compile(r"^\d+,(\d+),(\d+)>\d+,(\d+),(\d+)")
 NO_PROGRESS_S = 1200  # online and busy, but no xp and no inventory change for 20 min
 SEV = {k: s for k, s, _ in CLASSES}
 # owners that stand by design (desks, the crafter): never "stalled"
-STANDING = {"Crafter", "Courier", "Cutler", "Quartermaster", "Treasurer", "Mule", "Cook"}
+STANDING = {"Crafter", "Courier", "Cutler", "Quartermaster", "Treasurer", "Mule", "Cook", "Architect"}
 STALL_S = {"thinking": 300}      # idle planner; any other step: STALL_DEFAULT
 STALL_DEFAULT = 900
 CLASS_RE = [(k, s, re.compile(p)) for k, s, p in CLASSES]
