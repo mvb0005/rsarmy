@@ -37,14 +37,71 @@ pub const WILD_SCORPIONS: Pen = Pen { name: "wild scorpions", npcs: &[107], zone
     bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
 const _: u16 = BIG_BONES;
 
+/// The other task sites: generated from the content's jm2 NPC spawns (the largest cluster a bot can walk to; webwalk
+/// from Edgeville bank, 2026-11-27, in the report). Not run end to end yet, unlike the five above. Cut for now: fire
+/// giants (no safe path), earth warriors, magic axes, pirates, black dragons (no path: locked doors, the deep
+/// dungeon), chaos druids and black demons (underground, outside farm's dungeon box), greater demons (no surface
+/// cluster), green dragons (no anti-dragon shield yet), scorpions' king, kalphite.
+/// ice giants (Vannaka): 9 spawns of icegiant
+pub const V_ICE_GIANTS: Pen = Pen { name: "slayer ice giants", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// ice warriors (Vannaka): 26 spawns of icewarrior
+pub const V_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors", npcs: &[125], zone: (2943, 3855, 2986, 3955), camp: (2954, 3900), loot: 0, cap: 13, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// lesser demons (Vannaka): 4 spawns of lesser_demon
+pub const V_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// moss giants (Vannaka): 4 spawns of mossgiant
+pub const V_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants", npcs: &[112], zone: (2547, 3399, 2558, 3411), camp: (2554, 3407), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// ogres (Vannaka): 5 spawns of ogre
+pub const V_OGRES: Pen = Pen { name: "slayer ogres", npcs: &[114], zone: (2494, 3087, 2505, 3099), camp: (2500, 3092), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// trolls (Vannaka): 15 spawns of death_troll_melee1, death_troll_melee2, death_troll_melee3...
+pub const V_TROLLS: Pen = Pen { name: "slayer trolls", npcs: &[1106, 1107, 1108, 1109, 1110, 1111, 1112], zone: (2850, 3582, 2878, 3597), camp: (2868, 3591), loot: 0, cap: 7, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// bandits (Krystilia): 10 spawns of brawling_bandit, guard_bandit
+pub const K_BANDITS: Pen = Pen { name: "slayer bandits wild", npcs: &[195, 196], zone: (3027, 3658, 3042, 3707), camp: (3036, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// bears (Krystilia): 3 spawns of brownbear
+pub const K_BEARS: Pen = Pen { name: "slayer bears wild", npcs: &[105], zone: (3097, 3592, 3109, 3610), camp: (3100, 3602), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+/// black knights (Krystilia): 5 spawns of aggressive_black_knight
+pub const K_BLACK_KNIGHTS: Pen = Pen { name: "slayer black knights wild", npcs: &[179], zone: (3021, 3847, 3044, 3858), camp: (3032, 3852), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// dark warriors (Krystilia): 7 spawns of dark_warrior
+pub const K_DARK_WARRIORS: Pen = Pen { name: "slayer dark warriors wild", npcs: &[192], zone: (3020, 3622, 3038, 3641), camp: (3030, 3632), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// hill giants (Krystilia): 2 spawns of giant
+pub const K_HILL_GIANTS: Pen = Pen { name: "slayer hill giants wild", npcs: &[117], zone: (3298, 3647, 3310, 3663), camp: (3304, 3655), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// moss giants (Krystilia): 3 spawns of mossgiant
+pub const K_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants wild", npcs: &[112], zone: (3137, 3803, 3143, 3828), camp: (3140, 3818), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// rogues (Krystilia): 10 spawns of rogue
+pub const K_ROGUES: Pen = Pen { name: "slayer rogues wild", npcs: &[187], zone: (3274, 3922, 3294, 3941), camp: (3284, 3931), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// spiders (Krystilia): 12 spawns of giantspider2
+pub const K_SPIDERS: Pen = Pen { name: "slayer spiders wild", npcs: &[60], zone: (3160, 3875, 3183, 3897), camp: (3168, 3887), loot: 0, cap: 6, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// ice giants (Krystilia): 9 spawns of icegiant
+pub const K_ICE_GIANTS: Pen = Pen { name: "slayer ice giants wild", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// ice warriors (Krystilia): 26 spawns of icewarrior
+pub const K_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors wild", npcs: &[125], zone: (2943, 3855, 2986, 3955), camp: (2954, 3900), loot: 0, cap: 13, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// lesser demons (Krystilia): 4 spawns of lesser_demon
+pub const K_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons wild", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+
 /// (task name as the game prints it, Krystilia's task?, the pen). Tasks without a row are worked from the fighter's
-/// usual pen until a pen is added (they are listed in the report with their webwalk checks).
-pub const PENS: [(&str, bool, &Pen); 5] = [
+/// usual pen (no credit) until a pen is added.
+pub const PENS: &[(&str, bool, &Pen)] = &[
     ("hill giants", false, &crate::farm::GIANTS),
     ("hobgoblins", false, &crate::farm::HOBGOBLINS),
     ("skeletons", true, &WILD_SKELETONS),
     ("zombies", true, &WILD_ZOMBIES),
     ("scorpions", true, &WILD_SCORPIONS),
+    ("ice giants", false, &V_ICE_GIANTS),
+    ("ice warriors", false, &V_ICE_WARRIORS),
+    ("lesser demons", false, &V_LESSER_DEMONS),
+    ("moss giants", false, &V_MOSS_GIANTS),
+    ("ogres", false, &V_OGRES),
+    ("trolls", false, &V_TROLLS),
+    ("bandits", true, &K_BANDITS),
+    ("bears", true, &K_BEARS),
+    ("black knights", true, &K_BLACK_KNIGHTS),
+    ("dark warriors", true, &K_DARK_WARRIORS),
+    ("hill giants", true, &K_HILL_GIANTS),
+    ("moss giants", true, &K_MOSS_GIANTS),
+    ("rogues", true, &K_ROGUES),
+    ("spiders", true, &K_SPIDERS),
+    ("ice giants", true, &K_ICE_GIANTS),
+    ("ice warriors", true, &K_ICE_WARRIORS),
+    ("lesser demons", true, &K_LESSER_DEMONS),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
