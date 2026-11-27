@@ -1343,6 +1343,10 @@ class Pack:
         if name in self.by_name:
             return self.by_name[name]
         i = want if want is not None and want not in self.by_id else self.max()
+        cap = ID_CAPS.get(os.path.basename(self.path)[:-5])
+        if cap is not None and i >= cap:
+            die(f'{self.path}: {name} would get id {i}, but the 274 protocol carries at most {cap} ids of this kind '
+                f'({ID_CAP_WHY[os.path.basename(self.path)[:-5]]})')
         self.by_id[i] = name
         self.by_name[name] = i
         self.added.append((i, name))
@@ -1360,6 +1364,12 @@ class Pack:
                 f.write(f'{i}={n}\n')
         self.added = []
 
+
+# hard limits of the rev 274 client/protocol on our ids (the client API is frozen)
+ID_CAPS = {'npc': 2048, 'anim': 65536, 'model': 65536, 'obj': 65536 - 512, 'loc': 65536, 'seq': 65536, 'flo': 255}
+ID_CAP_WHY = {'npc': 'NPC_INFO sends the npc type in 11 bits: Client.ts NpcType.list(buf.gBit(11))',
+              'anim': 'frame ids are g2', 'model': 'model ids are g2', 'obj': 'seq replaceheld sends obj id + 512 in g2',
+              'loc': 'loc ids are g2', 'seq': 'seq ids are g2', 'flo': 'a .jm2 floor is one byte'}
 
 PACK_KINDS = ('loc', 'npc', 'obj', 'seq', 'spotanim', 'flo', 'idk', 'model', 'anim', 'animset', 'midi', 'map')
 
@@ -1435,7 +1445,8 @@ class Importer:
             if os.path.exists(os.path.join(d, 'main_file_cache.dat')):
                 self.ours = Later(274, d)
             else:
-                self.warn(f'no built 274 cache at {d}: every asset is imported, none reused (pass --ours)')
+                die(f'no built 274 cache at {d} to decide reuse; pass --ours <data/pack dir>, or --no-reuse to import '
+                    f'everything (only then do names differ from other owners\' imports of the same ids)')
         self._tex_count = None
 
     def warn(self, msg):
@@ -1953,6 +1964,8 @@ class Importer:
         if key not in self.done:
             n = self.flo(raw - 1)
             self.done[key] = self.c.pack('flo').by_name[n] + 1
+            if self.done[key] > 255 - 81:
+                die(f'flo {n}: our id {self.done[key] - 1} is too high for an underlay (the land opcode is underlay + 81 in one byte, max 173)')
         return self.done[key]
 
     def place_loc(self, lid):
@@ -2212,7 +2225,29 @@ def cmd_verify(later, content):
                     if fid not in ap.by_id:
                         print(f'BAD animset {f}: frame id {fid} has no anim.pack line')
                         bad += 1
-    print(f'verify: {n_m} models, {n_a} animsets checked, {bad} problems')
+    for kind in PACK_KINDS:
+        path = os.path.join(content.dir, 'pack', f'{kind}.pack')
+        if not os.path.exists(path):
+            continue
+        ids, names, junk = set(), set(), 0
+        for line in open(path, encoding='utf-8'):
+            m = re.match(r'^(\d+)=(.*)$', line.rstrip('\n'))
+            if not m:
+                junk += line.strip() != ''
+                continue
+            i, n = int(m.group(1)), m.group(2)
+            if i in ids or n in names:
+                print(f'BAD pack/{kind}.pack: id {i} or name {n} appears twice (a bad merge: see resolve-merge)')
+                bad += 1
+            ids.add(i)
+            names.add(n)
+        if junk:
+            print(f'BAD pack/{kind}.pack: {junk} lines that are not id=name (merge conflict markers?)')
+            bad += 1
+        if kind in ID_CAPS and ids and max(ids) >= ID_CAPS[kind]:
+            print(f'BAD pack/{kind}.pack: id {max(ids)} is past the 274 limit {ID_CAPS[kind]} ({ID_CAP_WHY[kind]})')
+            bad += 1
+    print(f'verify: {n_m} models, {n_a} animsets, the pack files checked; {bad} problems')
     return bad
 
 
@@ -2270,6 +2305,9 @@ def cmd_rebase(later, content, onto):
                 j = nxt
                 nxt += 1
             new[j] = n
+            if kind in ID_CAPS and j >= ID_CAPS[kind]:
+                die(f'rebase-ids: {kind} {n} would move to id {j}, past the 274 limit {ID_CAPS[kind]} ({ID_CAP_WHY[kind]}); '
+                    f'drop imports on one side first')
             if j != i:
                 mv[i] = j
         with open(os.path.join(d, rel), 'w', encoding='utf-8') as f:
@@ -2302,6 +2340,26 @@ def cmd_rebase(later, content, onto):
     for kind in ('model', 'animset', 'midi', 'seq', 'spotanim', 'idk', 'varp', 'varbit'):
         pass  # referenced by name only: nothing else to rewrite
     print('rebase-ids: done; review `git diff`, commit, then merge (see docs/factions/CACHE-IMPORT.md)')
+
+
+def cmd_resolve_merge(content, theirs):
+    """Run in the TARGET checkout while `git merge <theirs>` is in progress (or right after it), where <theirs> is
+    a branch that ran rebase-ids onto this target's tip.  Every pack/*.pack that <theirs> changed is a superset of
+    ours, so take it whole (conflicted or auto-merged: git's line merge can duplicate pack lines); the generated
+    import map is rebuilt by reindex.  Packs only we changed keep git's merge."""
+    d = content.dir
+    base = subprocess.run(['git', '-C', d, 'merge-base', 'HEAD', theirs], capture_output=True, text=True).stdout.strip()
+    if not base:
+        die(f'no merge base between HEAD and {theirs}')
+    changed = subprocess.run(['git', '-C', d, 'diff', '--name-only', base, theirs, '--', 'pack'],
+                             capture_output=True, text=True).stdout.split()
+    for rel in changed:
+        if rel.endswith('.pack') and not rel.endswith('interface.pack'):
+            subprocess.run(['git', '-C', d, 'checkout', theirs, '--', rel], check=True)
+            print(f'{rel}: taken from {theirs}')
+    imap = 'scripts/_import/import-map.json'
+    if os.path.exists(os.path.join(d, imap)):
+        subprocess.run(['git', '-C', d, 'checkout', theirs, '--', imap], capture_output=True)
 
 
 def rewrite_jm2(path, moved):
@@ -2392,6 +2450,9 @@ def main():
     p.add_argument('--into', required=True)
     p = sub.add_parser('verify')
     p.add_argument('--into', required=True)
+    p = sub.add_parser('resolve-merge')
+    p.add_argument('--into', required=True)
+    p.add_argument('--theirs', required=True, help='the rebased branch being merged in')
     p = sub.add_parser('rebase-ids')
     p.add_argument('--into', required=True)
     p.add_argument('--onto', required=True, help='git ref the branch will merge into, e.g. rsarmy')
@@ -2408,6 +2469,10 @@ def main():
     elif a.cmd == 'reindex':
         print(reindex(later, Content(a.into, a.rev)))
     elif a.cmd == 'verify':
+        sys.exit(1 if cmd_verify(later, Content(a.into, a.rev)) else 0)
+    elif a.cmd == 'resolve-merge':
+        cmd_resolve_merge(Content(a.into, a.rev), a.theirs)
+        print(reindex(later, Content(a.into, a.rev)))
         sys.exit(1 if cmd_verify(later, Content(a.into, a.rev)) else 0)
     elif a.cmd == 'rebase-ids':
         cmd_rebase(later, Content(a.into, a.rev), a.onto)
