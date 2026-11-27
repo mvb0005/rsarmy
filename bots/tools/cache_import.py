@@ -901,12 +901,29 @@ def cmd_show(later, a):
             for k, v in sorted(o.items()):
                 if v in ({}, [], None) or k.startswith('_'):
                     continue
+                if k == '+multi':
+                    v = f'varbit={v["varbit"]} varp={v["varp"]} (opcode {77 if kind == "loc" else 106}; the 274 client cannot decode it)'
                 print(f'  {k} = {v}')
             if '+multi' in o:
                 names = later.all(kind)
+                kids = {}
                 for n, kid in enumerate(o['+multi']['children']):
-                    if kid is not None:
-                        print(f'    child[{n}] = {kid} {names[kid].get("name", "")!r}')
+                    kids.setdefault(kid, []).append(n)
+                print(f'    {len(o["+multi"]["children"])} values, {len(kids)} distinct children (value list per child):')
+                for kid, vals in kids.items():
+                    nm = names[kid].get('name', '') if kid is not None else '(nothing)'
+                    print(f'    child {kid} {nm!r}: values {compact(vals)}')
+            if kind == 'npc':
+                # attack/defend/death anims are server params, not in the npc config: list the seqs that use the
+                # same animsets as its ready/walk anims, which is where the rest of its anims live
+                fi = later.frame_index()
+                files = set()
+                for s in [o.get('readyanim'), o.get('walkanim')] + list(o.get('walkanims', [])):
+                    if s is not None and s != 65535:
+                        files.update(fi[f] for f in later.get('seq', s).get('frames', []) if 0 <= f < len(fi))
+                rel = [sid for sid, s in enumerate(later.all('seq'))
+                       if s.get('frames') and fi[s['frames'][0]] in files]
+                print(f'  seqs on the same animsets {sorted(files)}: {rel}  (import the ones you need: import seq ...)')
         elif kind == 'model':
             d = later.model(i)
             if d is None:
@@ -922,6 +939,18 @@ def cmd_show(later, a):
                     print(json.dumps(c, sort_keys=True))
         else:
             die(f'show: unknown kind {kind}')
+
+
+def compact(vals):
+    """[1,2,3,7] -> '1-3,7'"""
+    out, i = [], 0
+    while i < len(vals):
+        j = i
+        while j + 1 < len(vals) and vals[j + 1] == vals[j] + 1:
+            j += 1
+        out.append(str(vals[i]) if i == j else f'{vals[i]}-{vals[j]}')
+        i = j + 1
+    return ','.join(out)
 
 
 def parse_box(s):
@@ -1065,7 +1094,8 @@ def read_interfaces(later):
             b.g1()
             b.g2()
         for _ in range(b.g1()):
-            b.p += 2 * b.g2()
+            n = b.g2()
+            b.p += 2 * n
         if t == 0:
             b.g2()
             b.g1()
@@ -1117,9 +1147,12 @@ def read_interfaces(later):
             c['targetverb'] = b.gjstr()
             b.gjstr()
             b.g2()
+        if t == 8:
+            # rev 377 adds type 8 (a hover text box, e.g. the skill tab's xp tooltips); the 274 client has no type 8
+            c['text'] = b.gjstr()
         if bt in (1, 4, 5, 6):
             c['buttontext'] = b.gjstr()
-        if t > 7:
+        if t > 8:
             die(f'interface {cid}: component type {t} is not in the 274 layout; extend read_interfaces')
         out[cid] = c
     later._ifs = out
@@ -1907,6 +1940,9 @@ class Importer:
         if len(sel) > 1:
             with open(self.c.path('sprites', 'meta', f'{n}.opt'), 'w') as f:
                 f.write(f'{cw}x{ch}\n')
+        with open(self.c.meta_path(f'sprite_{n}'), 'w') as f:
+            json.dump({'sprite': n, 'later': lname, 'frames': sel, 'tile': [cw, ch], 'rev': self.rev}, f, sort_keys=True)
+            f.write('\n')
         self.log.append(('import', 'sprite', lname, n, f'frames {sel} -> sprites/{n}.png ({cw}x{ch} tiles)'))
         return n
 
@@ -2069,6 +2105,14 @@ def reindex(later, content):
                     maps[f[4:-5]] = json.load(fh)
         if maps:
             out['maps'] = maps
+        sprites = {}
+        for f in sorted(os.listdir(meta)):
+            if f.startswith('sprite_') and f.endswith('.json'):
+                with open(os.path.join(meta, f)) as fh:
+                    e = json.load(fh)
+                sprites[e['sprite']] = e
+        if sprites:
+            out['sprite'] = sprites
     p = content.path('scripts', '_import', 'import-map.json')
     with open(p, 'w') as f:
         json.dump(out, f, indent=1)

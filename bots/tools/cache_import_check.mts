@@ -204,5 +204,27 @@ for (const key of Object.keys(map.maps ?? {})) {
     }
 }
 
+// ---- sprites: the media archive must hold them, and the client's Pix32 depack must read every frame
+const Pix32 = await imp('graphics/Pix32.ts');
+const media = new JagFile(read(0, 4)!);
+for (const s of Object.values(map.sprite ?? {}) as { sprite: string; frames: number[] }[]) {
+    try {
+        for (let i = 0; i < s.frames.length; i++) {
+            const p = Pix32.depack(media, s.sprite, i);
+            if (!p || !p.wi || !p.data.some((v: number) => v !== 0)) fail(`sprite ${s.sprite},${i}: empty`);
+        }
+        console.log(`sprite ${s.sprite}: ${s.frames.length} frame(s) depack (later frames ${s.frames.join(',')})`);
+    } catch (err) {
+        fail(`sprite ${s.sprite}: ${err}`);
+    }
+}
+
+// ---- midis: in the ondemand archive, gzip'd MIDI
+for (const m of Object.values(map.midi ?? {}) as { name: string; id: number }[]) {
+    const d = ungz(3, m.id);
+    if (!d || String.fromCharCode(...d.subarray(0, 4)) !== 'MThd') fail(`midi ${m.name} (${m.id}): missing or not MIDI`);
+    else console.log(`midi ${m.name} (${m.id}): ${d.length} bytes of MIDI`);
+}
+
 console.log(failures ? `${failures} FAILURE(S)` : 'all imported assets decode with the 274 client');
 process.exit(failures ? 1 : 0);
