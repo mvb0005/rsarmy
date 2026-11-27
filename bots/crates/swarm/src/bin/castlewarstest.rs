@@ -45,7 +45,7 @@ impl Bot {
     fn tele(&mut self, level: u8, x: i32, z: i32) { self.ss.out.cheat(&format!("tele {level},{},{},{},{}", x >> 6, z >> 6, x & 63, z & 63)); }
     fn view(&self) -> View { View::read(&self.w) }
     fn has(&self, obj: u16) -> bool { self.w.inv.count(obj) > 0 }
-    fn worn(&self, slot: usize) -> u16 { self.w.worn.slots.get(slot).copied().flatten().map(|(o, _)| o).unwrap_or(0) }
+    fn worn(&self, slot: usize) -> u16 { cw::my_worn(&self.w, slot) }
     fn hp(&self) -> u8 { self.w.stats.get(&3).map(|s| s.1).unwrap_or(0) }
     fn msg(&self, since: u64, needle: &str) -> bool { self.w.msg_since(since, needle) }
 }
@@ -122,6 +122,12 @@ async fn main() -> Result<()> {
         let names = vec![format!("{prefix}p1")];
         let mut b = setup(&ep, &names, &[("attack", 70)]).await?;
         println!("probe at {:?} inv {:?} worn {:?}", b[0].pos(), b[0].w.inv.slots.iter().flatten().collect::<Vec<_>>(), b[0].w.worn.slots.iter().flatten().collect::<Vec<_>>());
+        b[0].ss.out.cheat("give bronze_sword 1");
+        step(&mut b, 1500).await?;
+        if let Some(s) = b[0].w.inv.first_slot(1277) { b[0].ss.out.wield_slot(1277, s); }
+        step(&mut b, 1500).await?;
+        println!("after wield: inv {:?} worn {:?} (len {})", b[0].w.inv.slots.iter().flatten().collect::<Vec<_>>(), b[0].w.worn.slots.iter().flatten().collect::<Vec<_>>(), b[0].w.worn.slots.len());
+        return Ok(());
         b[0].ss.out.op_loc(1, cw::LOC_ZAM_PORTAL, cw::ZAM_PORTAL.0, cw::ZAM_PORTAL.1, true);
         for _ in 0..20 { step(&mut b, 600).await?; let m: Vec<String> = b[0].w.messages.drain(..).collect(); println!("{:?} {:?} {m:?}", b[0].pos(), b[0].view()); }
         return Ok(());
@@ -134,27 +140,23 @@ async fn setup(ep: &Endpoint, names: &[String], stats: &[(&str, u8)]) -> Result<
     let mut bots = Vec::new();
     for n in names { bots.push(Bot::login(ep, n).await?); }
     step(&mut bots, 1500).await?;
+    // a game left running by an earlier run (its players log back into it): end it first
+    bots[0].ss.out.cheat("~cwtime 1");
+    for _ in 0..12 { step(&mut bots, 500).await?; }
     for b in bots.iter_mut() {
-        b.ss.out.cheat("setvar tutorial 1000");
         for (s, l) in stats { b.ss.out.cheat(&format!("setstat {s} {l}")); }
+        // the test cheat: tutorial done, side tabs (and the inventory and worn transmits) open, into the lobby
+        b.ss.out.cheat("~cwready");
     }
-    step(&mut bots, 1200).await?;
-    for b in bots.iter_mut() { b.ss.out.logout(); b.ss.flush().await?; }
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let mut bots2 = Vec::new();
-    for n in names { bots2.push(Bot::login(ep, n).await?); }
-    step(&mut bots2, 1500).await?;
-    // a game left running by an earlier run (its players relog into it): end it first
-    bots2[0].ss.out.cheat("~cwtime 1");
-    for _ in 0..20 { step(&mut bots2, 500).await?; }
-    for b in bots2.iter_mut() {
-        // a test account starts with nothing that isn't allowed in; anything left over is dropped (cheats only)
+    step(&mut bots, 2000).await?;
+    for b in bots.iter_mut() {
+        // a test account starts with nothing that isn't allowed in; anything left over goes (cheats only)
         b.ss.out.cheat("~clearinv inv");
         let (x, z) = (cw::LOBBY.0 + (b.name.len() as i32 % 3), cw::LOBBY.1);
         b.tele(0, x, z);
     }
-    step(&mut bots2, 1500).await?;
-    Ok(bots2)
+    step(&mut bots, 1500).await?;
+    Ok(bots)
 }
 
 async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {

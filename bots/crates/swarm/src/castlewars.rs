@@ -177,9 +177,15 @@ pub fn team_of(w: &World, pid: u16) -> u8 {
 pub fn standard_of(w: &World, pid: u16) -> u8 {
     match w.others.worn.get(&pid).map(|s| s[3]) { Some(OBJ_SARA_STANDARD) => SARA, Some(OBJ_ZAM_STANDARD) => ZAM, _ => 0 }
 }
+/// what we wear in a slot: our worn inventory, else our own APPEARANCE block (pid 0 in Others: the local player's
+/// block, which the server sends on every change, even when the worn inventory isn't transmitted to us)
+pub fn my_worn(w: &World, slot: usize) -> u16 {
+    if let Some(Some((o, _))) = w.worn.slots.get(slot) { return *o; }
+    w.others.worn.get(&0).map(|s| s[slot]).unwrap_or(0)
+}
 /// the standard we carry
 pub fn my_standard(w: &World) -> u8 {
-    if w.worn.count(OBJ_SARA_STANDARD) > 0 { SARA } else if w.worn.count(OBJ_ZAM_STANDARD) > 0 { ZAM } else { 0 }
+    match my_worn(w, 3) { OBJ_SARA_STANDARD => SARA, OBJ_ZAM_STANDARD => ZAM, _ => 0 }
 }
 /// the pids in view on a team
 pub fn players_on(w: &World, team: u8) -> Vec<u16> {
