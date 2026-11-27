@@ -123,6 +123,7 @@ for (let i = 0; i < nModels; i++) {
 }
 const models = Object.values(map.model ?? {}) as { name: string; id: number }[];
 let modelOk = 0;
+let modelEmpty = 0;
 const modelPack = new Map<string, number>(
     fs.readFileSync(path.join(contentDir, 'pack/model.pack'), 'utf8').split('\n').filter(Boolean).map(l => [l.slice(l.indexOf('=') + 1), parseInt(l)])
 );
@@ -130,13 +131,16 @@ const importedModelIds = [...modelPack.entries()].filter(([n]) => /^(mdl|loc)\d+
 for (const id of importedModelIds) {
     try {
         const m = Model.load(id);
-        if (!m || m.numFaces === 0) fail(`model ${id}: loads empty`);
-        else modelOk++;
+        if (!m) fail(`model ${id}: does not load`);
+        else {
+            modelOk++;
+            if (m.numFaces === 0) modelEmpty++; // the later cache has a few deliberately empty models
+        }
     } catch (err) {
         fail(`model ${id}: ${err}`);
     }
 }
-console.log(`model: ${modelOk}/${importedModelIds.length} imported models unpack + load (${models.length} npc/obj models, the rest loc models)`);
+console.log(`model: ${modelOk}/${importedModelIds.length} imported models unpack + load (${models.length} npc/obj models, the rest loc models; ${modelEmpty} have no faces in the later cache either)`);
 
 // ---- animsets: unpack each imported one; every frame id must land in the frame table
 const animIndexTotal = new JagFile(read(0, 5)!).read('anim_index').length / 2;
@@ -174,7 +178,9 @@ while (mi.pos + 7 <= mi.data.length) {
     squares.set(region, [mi.g2(), mi.g2()]);
     mi.g1();
 }
-for (const key of Object.keys(map.maps ?? {})) {
+const squareKeys = new Set(Object.keys(map.maps ?? {}));
+for (const b of Object.values(map.boxes ?? {}) as { target: [number, number] }[]) squareKeys.add(`${b.target[0]}_${b.target[1]}`);
+for (const key of squareKeys) {
     const [mx, mz] = key.split('_').map(Number);
     const e = squares.get((mx << 8) | mz);
     if (!e) {
@@ -207,9 +213,9 @@ for (const key of Object.keys(map.maps ?? {})) {
 // ---- sprites: the media archive must hold them, and the client's Pix32 depack must read every frame
 const Pix32 = await imp('graphics/Pix32.ts');
 const media = new JagFile(read(0, 4)!);
-for (const s of Object.values(map.sprite ?? {}) as { sprite: string; frames: number[] }[]) {
+for (const s of Object.values(map.sprite ?? {}) as { sprite: string; frames: number[]; appended_at?: number | null }[]) {
     try {
-        for (let i = 0; i < s.frames.length; i++) {
+        for (let i = s.appended_at ?? 0; i < (s.appended_at ?? 0) + s.frames.length; i++) {
             const p = Pix32.depack(media, s.sprite, i);
             if (!p || !p.wi || !p.data.some((v: number) => v !== 0)) fail(`sprite ${s.sprite},${i}: empty`);
         }

@@ -1249,6 +1249,59 @@ def png_write(path, w, h, rgb):
                 + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
 
+def png_read(path):
+    """(w, h, rgb bytes) for 8-bit non-interlaced RGB/RGBA/palette PNGs (what our sprites/ holds); alpha 0 -> ff00ff"""
+    d = open(path, 'rb').read()
+    if d[:8] != b'\x89PNG\r\n\x1a\n':
+        die(f'{path}: not a PNG')
+    p, idat, pal = 8, b'', None
+    while p < len(d):
+        n = struct.unpack_from('>I', d, p)[0]
+        t, body = d[p + 4:p + 8], d[p + 8:p + 8 + n]
+        if t == b'IHDR':
+            w, h, bd, ct, _, _, il = struct.unpack('>IIBBBBB', body)
+        elif t == b'PLTE':
+            pal = body
+        elif t == b'IDAT':
+            idat += body
+        p += 12 + n
+    if bd != 8 or il or ct not in (2, 3, 6):
+        die(f'{path}: unsupported PNG (bit depth {bd}, colour type {ct}, interlace {il})')
+    bpp = {2: 3, 3: 1, 6: 4}[ct]
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    rows, prev, q = [], bytearray(stride), 0
+    for _ in range(h):
+        f = raw[q]
+        line = bytearray(raw[q + 1:q + 1 + stride])
+        q += 1 + stride
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    out = bytearray()
+    for line in rows:
+        for x in range(w):
+            if ct == 3:
+                out += pal[line[x] * 3:line[x] * 3 + 3]
+            elif ct == 2:
+                out += line[x * 3:x * 3 + 3]
+            else:
+                out += line[x * 4:x * 4 + 3] if line[x * 4 + 3] else b'\xff\x00\xff'
+    return w, h, bytes(out)
+
+
 def read_textures(later):
     jag = later.cache.jag('textures')
     out = []
@@ -1735,16 +1788,15 @@ class Importer:
         return n
 
     def sprite_frames(self, name):
-        if self.ours is None:
+        """how many frames our content's sprite sheet has (sprites/<name>.png cut by meta/<name>.opt)"""
+        path = os.path.join(self.c.dir, 'sprites', f'{name}.png')
+        if not os.path.exists(path):
             return None
-        if not hasattr(self, '_sf'):
-            self._sf = {}
-        if name not in self._sf:
-            try:
-                self._sf[name] = len(sprite_read(self.ours, name)[3])
-            except SystemExit:
-                self._sf[name] = None
-        return self._sf[name]
+        with open(path, 'rb') as f:
+            w, h = struct.unpack('>II', f.read(24)[16:24])
+        opt = os.path.join(self.c.dir, 'sprites', 'meta', f'{name}.opt')
+        tw, th = (int(v) for v in open(opt).read().split()[0].split('x')) if os.path.exists(opt) else (w, h)
+        return (w // tw) * (h // th)
 
     def npc(self, i, multi_children=True):
         n, write = self.begin('npc', i)
@@ -1927,13 +1979,34 @@ class Importer:
         self.log.append(('import', 'midi', i, n, f'{folder}/, {len(d)} bytes'))
         return n
 
-    def sprite(self, lname, name=None, frames=None):
+    def sprite(self, lname, name=None, frames=None, append_to=None):
         cw, ch, pal, fr = sprite_read(self.later, lname)
         sel = list(range(len(fr))) if frames is None else frames
         n = name or f'{lname}{self.rev}'
-        w, h = cw * len(sel), ch
+        old = []  # our existing tiles (append mode), each a cw*ch*3 rgb block
+        if append_to:
+            n = append_to
+            path = os.path.join(self.c.dir, 'sprites', f'{n}.png')
+            if not os.path.exists(path):
+                die(f'--append-to: {path} does not exist')
+            ow, oh, orgb = png_read(path)
+            opt = os.path.join(self.c.dir, 'sprites', 'meta', f'{n}.opt')
+            tw, th = (int(v) for v in open(opt).read().split()[0].split('x')) if os.path.exists(opt) else (ow, oh)
+            if (tw, th) != (cw, ch):
+                die(f'--append-to {n}: our tiles are {tw}x{th}, the later sheet\'s are {cw}x{ch}')
+            for ty in range(oh // th):
+                for tx in range(ow // tw):
+                    old.append(b''.join(orgb[((ty * th + y) * ow + tx * tw) * 3:((ty * th + y) * ow + tx * tw + tw) * 3] for y in range(th)))
+            if sel and sel[0] != len(old):
+                self.warn(f'{n}: we have {len(old)} frames, the first appended is later frame {sel[0]}: '
+                          f'indexes will not match the later cache (configs that use them need renumbering)')
+        w, h = cw * (len(old) + len(sel)), ch
         rgb = bytearray(b'\xff\x00\xff' * (w * h))
-        for t, fi in enumerate(sel):
+        for t, tile in enumerate(old):
+            for y in range(ch):
+                q = (y * w + t * cw) * 3
+                rgb[q:q + cw * 3] = tile[y * cw * 3:(y + 1) * cw * 3]
+        for t, fi in enumerate(sel, len(old)):
             if fi >= len(fr):
                 die(f'sprite {lname}: frame {fi} out of range ({len(fr)})')
             xo, yo, fw, fh, px = fr[fi]
@@ -1948,11 +2021,12 @@ class Importer:
                     q = ((yo + y) * w + t * cw + xo + x) * 3
                     rgb[q:q + 3] = bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255))
         png_write(self.c.path('sprites', f'{n}.png'), w, h, bytes(rgb))
-        if len(sel) > 1:
+        if len(sel) + len(old) > 1:
             with open(self.c.path('sprites', 'meta', f'{n}.opt'), 'w') as f:
                 f.write(f'{cw}x{ch}\n')
         with open(self.c.meta_path(f'sprite_{n}'), 'w') as f:
-            json.dump({'sprite': n, 'later': lname, 'frames': sel, 'tile': [cw, ch], 'rev': self.rev}, f, sort_keys=True)
+            json.dump({'sprite': n, 'later': lname, 'frames': sel, 'tile': [cw, ch], 'rev': self.rev,
+                       'appended_at': len(old) if append_to else None}, f, sort_keys=True)
             f.write('\n')
         self.log.append(('import', 'sprite', lname, n, f'frames {sel} -> sprites/{n}.png ({cw}x{ch} tiles)'))
         return n
@@ -2118,6 +2192,13 @@ def reindex(later, content):
                     maps[f[4:-5]] = json.load(fh)
         if maps:
             out['maps'] = maps
+        boxes = {}
+        for f in sorted(os.listdir(meta)):
+            if f.startswith('box_') and f.endswith('.json'):
+                with open(os.path.join(meta, f)) as fh:
+                    boxes[f[4:-5]] = json.load(fh)
+        if boxes:
+            out['boxes'] = boxes
         sprites = {}
         for f in sorted(os.listdir(meta)):
             if f.startswith('sprite_') and f.endswith('.json'):
@@ -2134,46 +2215,87 @@ def reindex(later, content):
 
 
 # ---------------------------------------------------------------- loc boxes onto our squares
-def box_locs(imp, mx, mz, box, level, apply):
+def box_locs(imp, mx, mz, box, level, apply, to=None, terrain=False):
+    """The locs (and with terrain=True the land tiles) in a tile box of a later square, with our ids.
+    to=(tmx, tmz, dx, dz) moves them onto our square tmx,tmz at local (x + dx, z + dz); default: same place.
+    apply=True writes them into our .jm2, replacing what our square has inside the (moved) box on the box's levels
+    (every level unless --level)."""
     later = imp.later
     locs = later.locs(mx, mz)
+    land = later.land(mx, mz) if terrain else None
     if locs is None:
         die(f'map {mx},{mz}: not in the rev {later.rev} cache')
-    sel = [l for l in locs if box[0] <= l[1] <= box[2] and box[1] <= l[2] <= box[3] and (level is None or l[0] == level)]
+    tmx, tmz, dx, dz = to if to else (mx, mz, 0, 0)
+    if not (0 <= box[0] + dx and box[2] + dx <= 63 and 0 <= box[1] + dz and box[3] + dz <= 63):
+        die(f'the box {box} moved by ({dx},{dz}) leaves square {tmx},{tmz} (local tiles 0-63)')
+    levels = set(range(4)) if level is None else {level}
+    inbox = lambda x, z: box[0] <= x <= box[2] and box[1] <= z <= box[3]
+    sel = [l for l in locs if inbox(l[1], l[2]) and l[0] in levels]
     rows = []
     for (lv, x, z, lid, shape, angle) in sel:
         our, parent = imp.place_loc(lid)
-        rows.append({'level': lv, 'x': x, 'z': z, 'absx': mx * 64 + x, 'absz': mz * 64 + z, 'later': lid,
+        rows.append({'level': lv, 'x': x + dx, 'z': z + dz, 'absx': tmx * 64 + x + dx, 'absz': tmz * 64 + z + dz,
+                     'later_square': [mx, mz], 'later_x': x, 'later_z': z, 'later': lid,
                      'later_name': later.get('loc', lid).get('name'), 'shape': shape, 'angle': angle,
                      'id': our, 'name': None if our is None else imp.c.pack('loc').by_id[our],
                      'multi_parent': None if parent is None else imp.done[('loc', parent)]})
+    tiles = {}
+    if terrain:
+        for lv in levels:
+            for x in range(box[0], box[2] + 1):
+                for z in range(box[1], box[3] + 1):
+                    t = land.get((lv, x, z))
+                    tok = []
+                    if t:
+                        if t.get('h'):
+                            tok.append(f'h{t["h"]}')
+                        if 'o' in t:
+                            o = imp.floor(t['o'])
+                            tok.append(f'o{o}' if t['shape'] == 0 and t['rot'] == 0 else f'o{o};{t["shape"]};{t["rot"]}')
+                        if 'f' in t:
+                            tok.append(f'f{t["f"]}')
+                        if 'u' in t:
+                            tok.append(f'u{imp.floor(t["u"])}')
+                    tiles[(lv, x + dx, z + dz)] = ' '.join(tok)
     if apply:
-        path = os.path.join(imp.c.dir, 'maps', f'm{mx}_{mz}.jm2')
+        path = os.path.join(imp.c.dir, 'maps', f'm{tmx}_{tmz}.jm2')
         if not os.path.exists(path):
             die(f'--apply: {path} does not exist (use import map for a whole new square)')
         with open(path, encoding='utf-8') as f:
             lines = f.read().split('\n')
-        out, sec, dropped = [], None, 0
-        levels = {r['level'] for r in rows} if level is None else {level}
+        tbox = (box[0] + dx, box[1] + dz, box[2] + dx, box[3] + dz)
+        out, sec, dropped, replaced = [], None, 0, 0
         for line in lines:
             if line.startswith('===='):
                 if sec == '==== LOC ====':
                     out.extend(f'{r["level"]} {r["x"]} {r["z"]}: ' + loc_tail(r['id'], r['shape'], r['angle'])
                                for r in rows if r['id'] is not None)
+                if sec == '==== MAP ====' and terrain:
+                    out.extend(f'{lv} {x} {z}: {tok}' for (lv, x, z), tok in tiles.items() if tok)
                 sec = line
                 out.append(line)
                 continue
-            if sec == '==== LOC ====' and line:
-                lv, x, z = line.split(':')[0].split()
-                if int(lv) in levels and box[0] <= int(x) <= box[2] and box[1] <= int(z) <= box[3]:
-                    dropped += 1
-                    continue
+            if line and sec in ('==== LOC ====', '==== MAP ===='):
+                lv, x, z = (int(v) for v in line.split(':')[0].split())
+                if lv in levels and tbox[0] <= x <= tbox[2] and tbox[1] <= z <= tbox[3]:
+                    if sec == '==== LOC ====':
+                        dropped += 1
+                        continue
+                    if terrain:
+                        replaced += 1
+                        continue
             out.append(line)
-        # keep the LOC section sorted the way the editor writes it
-        body = '\n'.join(out)
         with open(path, 'w', encoding='utf-8') as f:
-            f.write(sort_jm2(body))
-        imp.log.append(('apply', 'map', f'{mx},{mz}', f'maps/m{mx}_{mz}.jm2', f'replaced {dropped} of our locs in the box with {len(rows)}'))
+            f.write(sort_jm2('\n'.join(out)))
+        with open(imp.c.meta_path(f'box_{tmx}_{tmz}_from_{mx}_{mz}_{box[0]}_{box[1]}'), 'w') as f:
+            json.dump({'target': [tmx, tmz], 'target_box': list(tbox), 'source': [mx, mz], 'box': list(box),
+                       'levels': sorted(levels), 'terrain': terrain, 'rev': imp.rev,
+                       'locs': len([r for r in rows if r['id'] is not None]),
+                       'multiloc_placements': [r for r in rows if r['multi_parent']]}, f, indent=1, sort_keys=True)
+            f.write('\n')
+        imp.log.append(('apply', 'map', f'{mx},{mz}', f'maps/m{tmx}_{tmz}.jm2',
+                        f'box {box} -> local {tbox}: replaced {dropped} of our locs with {len([r for r in rows if r["id"] is not None])}'
+                        + (f', {replaced} of our land tiles with {len([t for t in tiles.values() if t])}' if terrain else '')))
     return rows
 
 
@@ -2192,7 +2314,7 @@ def sort_jm2(text):
     out = []
     for name, lines in secs:
         out.append(name)
-        out.extend(sorted(lines, key=key) if name == '==== LOC ====' else lines)
+        out.extend(sorted(lines, key=key) if name in ('==== LOC ====', '==== MAP ====') else lines)
     return '\n'.join(out) + '\n'
 
 
@@ -2432,14 +2554,18 @@ def main():
     p = sub.add_parser('find-loc')
     p.add_argument('ids', nargs='+')
     p = sub.add_parser('import')
-    p.add_argument('kind', help='obj loc npc seq spotanim idk flo model map locs sprite midi jingle')
-    p.add_argument('ids', nargs='+', help='later ids; map/locs: <mx> <mz>; sprite: <later sprite name>')
+    p.add_argument('kind', help='obj loc npc seq spotanim idk flo model map box sprite midi jingle (locs = box)')
+    p.add_argument('ids', nargs='+', help='later ids; map/box: <mx> <mz>; sprite: <later sprite name>')
     p.add_argument('--into', required=True, help='content checkout, e.g. /home/mvb/rsarmy/wt/content-<ws>')
     p.add_argument('--name', help='our name (sprite, midi, model only)')
     p.add_argument('--frames', help='sprite: frame indexes to take, e.g. 0,3-5')
+    p.add_argument('--append-to', help='sprite: append the frames to our sheet of this name (mapscene, mapfunction) '
+                                       'so later indexes stay valid; the sheet is rewritten as one row')
     p.add_argument('--box', help='locs: x1,z1,x2,z2 local tiles in the later square')
     p.add_argument('--level', type=int)
-    p.add_argument('--apply', action='store_true', help='locs: write them into our existing square, replacing our locs in the box')
+    p.add_argument('--apply', action='store_true', help='box: write them into our existing square, replacing what is in the box')
+    p.add_argument('--to', help='box: TMX,TMZ,DX,DZ = put the box on our square TMX,TMZ at local (x+DX, z+DZ)')
+    p.add_argument('--terrain', action='store_true', help='box: also take the land tiles (heights, floors, flags)')
     p.add_argument('--json', action='store_true')
     p.add_argument('--force', action='store_true', help='rewrite files that exist (map: replace our square)')
     p.add_argument('--no-reuse', action='store_true', help='import even when our 274 asset with that id is identical')
@@ -2481,23 +2607,26 @@ def main():
         c = Content(a.into, a.rev)
         imp = Importer(later, c, a.ours, reuse=not a.no_reuse, force=a.force, multi=a.multi)
         k = a.kind
-        if k in ('map', 'locs'):
+        if k in ('map', 'locs', 'box'):
             mx, mz = int(a.ids[0]), int(a.ids[1])
             if k == 'map':
                 imp.map_square(mx, mz, a.force)
             else:
-                rows = box_locs(imp, mx, mz, parse_box(a.box) if a.box else (0, 0, 63, 63), a.level, a.apply)
+                to = tuple(int(v) for v in a.to.split(',')) if a.to else None
+                if to is not None and len(to) != 4:
+                    die('--to takes TMX,TMZ,DX,DZ')
+                rows = box_locs(imp, mx, mz, parse_box(a.box) if a.box else (0, 0, 63, 63), a.level, a.apply, to, a.terrain)
                 if a.json:
                     print(json.dumps(rows, indent=1))
                 else:
-                    print(f'// {len(rows)} locs from rev {a.rev} square {mx},{mz}; .jm2 LOC lines (our ids):')
+                    print(f'// {len(rows)} locs from rev {a.rev} square {mx},{mz}; .jm2 LOC lines (our ids, target square coords):')
                     for r in rows:
                         if r['id'] is not None:
                             print(f'{r["level"]} {r["x"]} {r["z"]}: {loc_tail(r["id"], r["shape"], r["angle"])}'
                                   f'\t// {r["name"]} = later {r["later"]} {r["later_name"] or ""}'
                                   + (f' (multiloc {r["multi_parent"]}, value-0 child)' if r['multi_parent'] else ''))
         elif k == 'sprite':
-            imp.sprite(a.ids[0], a.name, parse_ids(a.frames) if a.frames else None)
+            imp.sprite(a.ids[0], a.name, parse_ids(a.frames) if a.frames else None, a.append_to)
         elif k in ('midi', 'jingle'):
             for i in a.ids:
                 imp.midi(int(i), k == 'jingle', a.name)
