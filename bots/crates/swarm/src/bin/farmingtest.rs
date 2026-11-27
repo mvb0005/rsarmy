@@ -134,6 +134,10 @@ async fn main() -> Result<()> {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut a = Bot::login(&ep, &a_name).await?;
     a.pump(2500).await?;
+    let xp0 = a.w.stats.get(&19).map_or(0, |s| s.0);
+    // drop the starter kit: the harvests need the room
+    let starter: Vec<(usize, u16)> = a.w.inv.slots.iter().enumerate().filter_map(|(i, s)| s.map(|(o, _)| (i, o))).collect();
+    for (i, o) in starter { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(700).await?; }
     // the cheats' give names are obj debugnames
     for (o, n) in [("obj377_5341", 1), ("obj377_5343", 1), ("spade", 1), ("obj377_5340", 1), ("obj377_6032", 3), ("obj377_6034", 1),
                    ("obj377_6036", 2), ("obj377_5318", 6), ("obj377_5096", 1), ("obj377_5291", 2)] {
@@ -142,7 +146,7 @@ async fn main() -> Result<()> {
     a.pump(1500).await?;
     println!("{a_name} at {:?}, inventory used {}; sees allotment {:?} (weeds {}), flower {:?}, herb {:?}, bin {:?}",
         a.w.pos(), a.w.inv.used(), a.shown(ax, az), child(8576), a.shown(fx, fz), a.shown(hx, hz), a.shown(bx, bz));
-    anyhow::ensure!(a.count(rake) == 1 && a.count(potato_seed) == 6 && a.w.inv.used() <= 20, "setup failed: the give cheats didn't work (is {a_name} staff 4 on the test world?)");
+    anyhow::ensure!(a.count(rake) == 1 && a.count(potato_seed) == 6, "setup failed: the give cheats didn't work (is {a_name} staff 4 on the test world?)");
     anyhow::ensure!(a.shown(ax, az) == Some(child(8576)), "FAIL view: a fresh account should be sent the weedy allotment child");
     pass("view: a fresh account sees its weedy allotment (loc view on login)");
 
@@ -178,17 +182,19 @@ async fn main() -> Result<()> {
 
     // ---- disease, cure, grow; disease again, death, clear ----
     a.cheat("~farmadvance 10").await?;
-    a.wait("growth to stage 2", 10, |b| b.shown(ax, az) == Some(child(8559))).await?;
-    pass("growth: one 10-minute tick -> potato plant stage 2 (watering lasted one cycle)");
+    // one tick, or two when the minute turned during the test: potato plant stage 2 (8559) or 3 (8560)
+    a.wait("growth past the seed stage", 10, |b| b.shown(ax, az) == Some(child(8559)) || b.shown(ax, az) == Some(child(8560))).await?;
+    let stage = if a.shown(ax, az) == Some(child(8559)) { 8559 } else { 8560 };
+    pass(&format!("growth: the 10-minute tick -> potato plant (later loc {stage}); watering lasted one cycle"));
     a.cheat("~farmdisease 0").await?;
-    a.wait("the diseased child", 10, |b| b.shown(ax, az) == Some(child(8567))).await?;
+    a.wait("the diseased child", 10, move |b| b.shown(ax, az) == Some(child(stage + 8))).await?;
     let seq = a.use_on(ax, az, abase, cure).await?;
     a.wait_msg(seq, "restored to health", 20).await?;
-    a.wait("the cured child", 10, |b| b.shown(ax, az) == Some(child(8559))).await?;
-    pass("disease + cure: diseased stage 2 shown, plant cure restores it");
+    a.wait("the cured child", 10, move |b| b.shown(ax, az) == Some(child(stage))).await?;
+    pass("disease + cure: the diseased stage shown, plant cure restores it");
     a.cheat("~farmdisease 0").await?;
     a.cheat("~farmadvance 10").await?;
-    a.wait("the dead child", 10, |b| b.shown(ax, az) == Some(child(8570))).await?;
+    a.wait("the dead child", 10, move |b| b.shown(ax, az) == Some(child(stage + 11))).await?;
     pass("death: a diseased crop dies at its next tick");
     let seq = a.use_on(ax, az, abase, spade).await?;
     a.wait_msg(seq, "cleared this patch", 20).await?;
@@ -226,8 +232,19 @@ async fn main() -> Result<()> {
     a.wait_msg(seq, "successfully clear", 40).await?;
     let seq = a.use_on(fx, fz, fbase, marigold_seed).await?;
     a.wait_msg(seq, "You plant", 20).await?;
-    a.cheat("~farmadvance 25").await?;
-    a.wait("the grown marigold", 10, |b| b.shown(fx, fz) == Some(child(7871))).await?;
+    // a flower can catch disease while it grows (ours: 12/128 a cycle): cure it whenever it does
+    let t = Instant::now();
+    while a.shown(fx, fz) != Some(child(7871)) {
+        anyhow::ensure!(t.elapsed() < Duration::from_secs(60), "FAIL flower: never grew ({:?})", a.shown(fx, fz));
+        let s = a.shown(fx, fz).unwrap_or(0);
+        if [7876, 7877, 7878].iter().any(|&c| child(c) == s) {
+            a.cheat("give obj377_6036 1").await?;
+            let seq = a.use_on(fx, fz, fbase, cure).await?; a.wait_msg(seq, "restored", 20).await?;
+            println!("flower: diseased on the way, cured");
+        } else if [7879, 7880, 7881, 7882].iter().any(|&c| child(c) == s) {
+            bail!("FAIL flower: the marigold died while the test drove it");
+        } else { a.cheat("~farmadvance 5").await?; }
+    }
     let m0 = a.count(marigolds);
     let seq = a.op(1, fx, fz, fbase).await?;
     a.wait_msg(seq, "You harvest", 20).await?;
@@ -242,6 +259,7 @@ async fn main() -> Result<()> {
     a.cheat("~farmadvance 20").await?;
     a.cheat("~farmdisease 3").await?;
     a.wait("the diseased herb", 10, |b| b.shown(hx, hz) == Some(child(8144))).await?;
+    if a.count(cure) == 0 { a.cheat("give obj377_6036 1").await?; }
     let seq = a.use_on(hx, hz, hbase, cure).await?;
     a.wait_msg(seq, "restored to health", 20).await?;
     // a herb can still catch disease while it grows (27/128 a cycle): cure it whenever it does
@@ -252,6 +270,7 @@ async fn main() -> Result<()> {
         if s == child(8145) || s == child(8146) || s == child(8144) {
             a.cheat("give obj377_6036 1").await?;
             let seq = a.use_on(hx, hz, hbase, cure).await?; a.wait_msg(seq, "restored", 20).await?;
+            println!("herb: diseased on the way, cured");
         } else if s == child(8147) || s == child(8148) || s == child(8149) {
             bail!("FAIL herb: the guam died while the test drove it");
         } else { a.cheat("~farmadvance 20").await?; }
@@ -314,6 +333,10 @@ async fn main() -> Result<()> {
     println!("left a potato crop at {:?} for --phase restart-check", a.shown(ax, az));
     a.ss.out.logout(); a.send().await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
+    println!("stat 19 (Farming) on {a_name}'s client: {:?} (xp x10, level)", a.w.stats.get(&19));
+    let xp1 = a.w.stats.get(&19).map_or(0, |s| s.0);
+    anyhow::ensure!(xp1 > xp0, "FAIL stat: no Farming xp gained in UPDATE_STAT slot 19 ({xp0} -> {xp1})");
+    pass(&format!("stat: Farming xp in stat slot 19 rose {xp0} -> {xp1} (x10)"));
     println!("ALL PASS");
     Ok(())
 }
