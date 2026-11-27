@@ -945,7 +945,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     swarm::handover::set_control(&v["handover"]);
     swarm::deliver::set_control(&v["deliver"]);
     // "slayer": [names] or N → those Steels run Slayer; "slayer_test": true → test-world harness cheats (slayer.rs)
-    swarm::slayer::set_control(&v["slayer"], &v["slayer_test"], &v["slayer_probe"]);
+    swarm::slayer::set_control(&v["slayer"], &v["slayer_test"], &v["slayer_probe"], &v["slayer_key_test"]);
     // "meet_test": "<Steel>" → that Steel wants 300 feathers by PM meet, once per new value (chatmarket.rs)
     if let Some(n) = v["meet_test"].as_str().filter(|n| !n.is_empty()) { if swarm::chatmarket::test_want(n) { s.event(format!("control: meet_test → {n}")); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);

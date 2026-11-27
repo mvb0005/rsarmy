@@ -186,7 +186,7 @@ struct St { task: Option<Task>, asked: u16, check_due: bool, seq: u64, chat_seen
     /// on the current task: when it was read, deaths, a "no safe path" to its pen, and whether the keep-it note was logged
     since: Option<Instant>, deaths: u32, unsafe_route: bool, kept_noted: bool,
     /// Turael visits that swapped a task, and his refusals (none by construction; STUCK if one happens)
-    swaps: u32, refused: Option<Instant>, probe_at: usize,
+    swaps: u32, refused: Option<Instant>, probe_at: usize, keytest_sent: bool,
     /// Slayer points as the game last said ("giving you a total of T", the rewards menu's "You have N Slayer points"),
     /// and 30-point skips spent
     points: Option<u32>, skips: u32,
@@ -209,17 +209,20 @@ fn say(name: &str, msg: String, event: bool) {
 pub fn drain_events() -> Vec<String> { std::mem::take(&mut *EVENTS.lock().unwrap()) }
 static PROBE: LazyLock<Mutex<HashMap<String, Vec<u32>>>> = LazyLock::new(Default::default);
 static TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// TEST WORLDS ONLY: "slayer_key_test": true sets the test-only %slayer_key_test each session (Larran's key 1 in 1)
+static KEYTEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
 /// rcarmy's world port (the test cheats refuse 43594, world-0)
 pub fn set_port(p: u16) { PORT.store(p, std::sync::atomic::Ordering::Relaxed); }
 /// the control file's "slayer" (names or a count), "slayer_test" and "slayer_probe"
-pub fn set_control(v: &serde_json::Value, test: &serde_json::Value, probe: &serde_json::Value) {
+pub fn set_control(v: &serde_json::Value, test: &serde_json::Value, probe: &serde_json::Value, keytest: &serde_json::Value) {
     if let Some(a) = v.as_array() { *NAMES.lock().unwrap() = a.iter().filter_map(|x| x.as_str().map(String::from)).collect(); *COUNT.lock().unwrap() = None; }
     else if let Some(n) = v.as_u64() { NAMES.lock().unwrap().clear(); *COUNT.lock().unwrap() = Some(n as usize); }
     else { NAMES.lock().unwrap().clear(); *COUNT.lock().unwrap() = None; }
     let world0 = PORT.load(std::sync::atomic::Ordering::Relaxed) == 43594;
     TEST.store(*test == true && !world0, std::sync::atomic::Ordering::Relaxed);
+    KEYTEST.store(*keytest == true && !world0, std::sync::atomic::Ordering::Relaxed);
     let mut pr = PROBE.lock().unwrap();
     pr.clear();
     if !world0 { if let Some(m) = probe.as_object() {
@@ -300,7 +303,7 @@ pub fn observe(name: &str, w: &World) {
     let mut all = ST.lock().unwrap();
     let st = all.entry(name.to_string()).or_default();
     // a new session (relog, reload) starts the World's counters again: read from the start, and ask the gem first
-    if w.msg_seq < st.seq || w.chat_seq < st.chat_seen { st.seq = 0; st.chat_seen = 0; st.probed = false; }
+    if w.msg_seq < st.seq || w.chat_seq < st.chat_seen { st.seq = 0; st.chat_seen = 0; st.probed = false; st.keytest_sent = false; }
     for (seq, m) in w.recent.iter() {
         if *seq <= st.seq { continue; }
         st.seq = *seq;
@@ -427,6 +430,10 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
     if !w.has(GEM) && w.inv.count(crate::ids::COINS) >= 1 {
         return Some(vec![Action::Travel(Goal::near(0, KRYSTILIA_AT.0, KRYSTILIA_AT.1, 2)),
             Action::Shop { npc: KRYSTILIA, sell: vec![], buy: Some((GEM, 0)), until: Cond::Has(GEM), timeout: 40 }]);
+    }
+    if KEYTEST.load(std::sync::atomic::Ordering::Relaxed) && !st.keytest_sent {
+        st.keytest_sent = true;
+        return Some(vec![Action::Cheat { cmd: "setvar slayer_key_test 1".into(), until: Cond::Msg("set slayer_key_test"), timeout: 10 }]);
     }
     let Some(t) = st.task.clone() else {
         // task unknown (a new session): the gem says, before any trip to a master
