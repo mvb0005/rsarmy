@@ -21,7 +21,7 @@ NAMES = {"abyss": "the Abyss and essence pouches", "astral-altar": "the Astral a
          "construction": "Construction", "clan-chat": "Clan Chat", "farming": "Farming", "hunter": "Hunter", "fairy-rings": "Fairy rings",
          "slayer": "Slayer", "barrows": "Barrows", "fight-cave": "the TzHaar Fight Cave", "bounty-hunter": "Bounty Hunter", "clan-wars": "Clan Wars",
          "castle-wars": "Castle Wars", "blast-furnace": "the Blast Furnace"}
-WHAT = {"blast-furnace": "Team smelting in Keldagrim with half the coal of a normal furnace.",
+WHAT = {"blast-furnace": "Team smelting with half the coal of a normal furnace, set up beneath Falador until the road to Keldagrim opens.",
         "farming": "Seeds in patches that grow in real time.",
         "slayer": "Tasks from a Slayer Master; kills on task are counted.",
         "abyss": "Rifts to every runic altar, and pouches that carry more essence.",
