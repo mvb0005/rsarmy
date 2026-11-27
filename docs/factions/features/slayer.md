@@ -127,7 +127,8 @@ mithril scimitar; the third batch in adamant). Time = from reading the task to t
 | bandits, bears, black knights, chaos druids, dark warriors, hill giants, rogues, spiders (K) | Wilderness | 122, 130, 266, 227, 171, 311, 279, 57 s | 0 | proven (black knights' camp moved to 3030,3845: the old one had no path; chaos druids new, past the Edgeville Dungeon's gate) |
 | Turael's 15: bats, bears, birds, cows, dogs, dwarves, ghosts, goblins, monkeys, rats, scorpions, skeletons, spiders, wolves, zombies | see `slayer.rs` (Karamja by boat for monkeys, East Ardougne for dogs) | 97, 203, 304, 179, 480, 198, 178, 79, 210, 76, 285, 54, 159, 352, 114 s | 0 | proven (cows: a zone inside the fence, fixed) |
 | trolls (V) | Death Plateau | - | 3 (unarmoured), 2 (adamant) | **cut**: a Steel dies before 3 kills |
-| ice warriors, lesser demons (V); lesser demons, moss giants (K) | frozen waste / Wilderness | see the report | | not yet proven: a bot hands them to Turael |
+| ice warriors (V) / lesser demons (V) | frozen waste / Wilderness 3012-3019,3843-3854 | 1471 / 811 s | 0 | proven (slow: food trips on a test world) |
+| lesser demons (K) / moss giants (K) | Wilderness | 1212 / 441 s | 0 | proven |
 
 **Tasks no pen serves** (each goes to Turael, none is on his list, so `tests::every_task_has_a_way_out` holds): fire
 giants (Krystilia's only spawn is the deep-Wilderness dungeon, route risk over the cap; Vannaka's Waterfall dungeon has
@@ -146,8 +147,12 @@ hitpoints, else Vannaka (ours). Triage: `slayer-stuck` (4) and `slayer-unsafe` (
 **Size (re-estimated): 10 agent-days = 40 buildHours (unchanged).** Wilderness Slayer adds about 1.5 days (her table,
 the census, the Wilderness rule, points); the importer saves the model work.
 
-**Exit criterion (amended).** (1) `slayertest` passes on `tw-slayer`: the refusals, an assignment read from dialogue,
-the gem's Check, off-task 0 xp, on-task hp xp, completion, Krystilia's assignment and her Wilderness-only rule.
+**Exit criterion (amended).** (1) `slayertest` passes on `tw-slayer` (41 checks, 2026-11-27): the refusals, an
+assignment read from dialogue, the gem's Check and Activate, off-task 0 xp, on-task hp xp, completion, Krystilia's
+assignment and her Wilderness-only rule, points from the 5th task of both streaks and the 10th's x5, Turael's swap and
+refusals and the streak resets, Larran's key (on-task Wilderness only, stacking), the 30-point skip (refusals, streak
+kept) and the reward shop (a purchase and a refusal, an Extend once). (1b) `slayer.rs`
+`tests::every_task_has_a_way_out`: every task has a proven pen or Turael takes it.
 (2) One Steel-stat test bot under rcarmy completes three different tasks back to back unattended on `tw-slayer`, one
 of them Krystilia's. (3) The live hour on world-0 and the `scripts/ticks.sh 300` number are the orchestrator's, after
 the deploy (tick is not a gate, ruling 8).
