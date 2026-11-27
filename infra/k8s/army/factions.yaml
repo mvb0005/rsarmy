@@ -29,7 +29,7 @@ apiVersion: rsarmy.dev/v1
 kind: Faction
 metadata: {name: falador-charter, namespace: rsarmy}
 spec:
-  season1: grand-exchange   # won the Season 1 re-vote (docs/FACTIONS.md)
+  season1: pending   # the user struck the Grand Exchange; Charter re-vote: blast-furnace, construction, clan-chat
   title: The Falador Charter
   creed: Merchant guild and quartermasters. Ledgers, kits and coin.
   motto: No kit unissued, no order unfilled.
@@ -37,7 +37,7 @@ spec:
   colour: "#1f6a5a"
   leader: Ada Smith
   groups: [fleet, supply]
-  covets: [grand-exchange, construction, clan-chat]
+  covets: [blast-furnace, construction, clan-chat]
   house: {name: The Ditch Exchange, place: just over the Wilderness ditch, north of Edgeville, wildernessLevel: 2}
   backstory: >-
     Ada Smith was a clerk at the Falador bank who noticed the vault only balanced on the days she worked. She left

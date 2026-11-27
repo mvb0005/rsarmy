@@ -56,16 +56,15 @@ absence from rev 274 confirmed. These are the `covets` in `infra/k8s/army/factio
 
 | house | Season 1 feature | score | runners-up | RS2 release |
 |---|---|---|---|---|
-| Falador Charter | **Grand Exchange** | 1950 | Construction 1422, Clan Chat 1348 | 2007 |
+| Falador Charter | **pending: Charter re-vote** (the user struck the Grand Exchange: "it rewards having coins a bit too much") | | candidates: Blast Furnace (Aug 2005), Construction, Clan Chat | |
 | Greenwardens | **Farming** | 1596 | Fairy rings 1447, Hunter 1096 | Jul 2005 |
 | Iron Oath | **Slayer** | 1101 | Barrows 884, TzHaar Fight Cave 793 | Jan 2005 |
 | Ninth Altar | **the Abyss + essence pouches** | 1528 | Death altar 1133, Astral altar 1041 | Jun 2005 |
 | Unbanked | **Castle Wars** | 935 | Clan Wars 652, Bounty Hunter 144 | Dec 2004 (the arena locs are already in our cache) |
 
 Each one is built to its real later implementation (memory: faithful-later-features): research and cite the
-mechanics first, then build, and the owning house's bots automate it. They are not equal in size. The Grand Exchange
-(engine order book, offer interfaces) and Farming (a new skill, growth timers, patches across the map) are the big
-ones. Castle Wars has its map already. Slayer and the Abyss are mid-sized. Plan the parallel work with that in mind.
+mechanics first, then build, and the owning house's bots automate it. They are not equal in size. Farming (a new
+skill, growth timers, patches across the map) is the big one. Castle Wars has its map already. Slayer and the Abyss are mid-sized. Plan the parallel work with that in mind.
 
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
