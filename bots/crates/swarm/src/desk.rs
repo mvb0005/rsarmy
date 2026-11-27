@@ -52,6 +52,25 @@ pub struct DeskSpec {
 /// a load: (obj, count); count 0 = everything the giver holds of it
 pub type Load = Vec<(u16, u32)>;
 
+/// A load of `[(ANY, 0)]` is "whatever the partner offers" (the Architect's desk, architect.rs): the owner is ready when
+/// the partner's offer is not empty, and success is any item of the owner's inventory rising after "Accepted trade."
+pub const ANY: u16 = u16::MAX - 1;
+fn is_any(l: &Load) -> bool { l.iter().any(|(o, _)| *o == ANY) }
+/// the owner's inventory (and its trade offer: it is ours until the trade completes) summed by obj
+fn inv_totals(w: &World) -> Vec<(u16, u32)> {
+    let mut m: std::collections::BTreeMap<u16, u32> = Default::default();
+    for (o, n) in w.inv.slots.iter().flatten().chain(w.trade_mine.slots.iter().flatten()) { *m.entry(*o).or_default() += *n; }
+    m.into_iter().collect()
+}
+/// what rose between two inventory totals: (obj, count)
+pub fn rose(before: &[(u16, u32)], now: &[(u16, u32)]) -> Vec<(u16, u32)> {
+    now.iter().filter_map(|(o, n)| { let b = before.iter().find(|(x, _)| x == o).map_or(0, |(_, b)| *b); (*n > b).then_some((*o, n - b)) }).collect()
+}
+
+/// one completed trade of an ANY desk, as the owner saw it (the Architect's tally source)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Delivered { pub partner: String, pub items: Vec<(u16, u32)>, pub ticks: u64, pub at: u64 }
+
 #[derive(Default)]
 pub struct DeskState {
     /// partner -> (when it last sent the owner a trade request, the pick_id it believed was its turn); read by the stranger-window event
@@ -65,6 +84,10 @@ pub struct DeskState {
     pub load: Load,
     /// the owner's counts of the load's objs at the pick (success = the delta)
     before: Vec<u32>,
+    /// ANY loads: the owner's inventory totals at the pick
+    before_inv: Vec<(u16, u32)>,
+    /// completed ANY trades not yet drained by the tally writer
+    pub delivered: VecDeque<Delivered>,
     picked: Option<Instant>,
     progress: Option<Instant>,
     was_open: bool,
@@ -162,6 +185,10 @@ pub fn heard_request(sh: &Arc<Mutex<Shared>>, specs: &[&DeskSpec], who: &str, fr
 pub fn is_benched(sh: &Arc<Mutex<Shared>>, desk: &str, who: &str) -> bool {
     sh.lock().unwrap().desks.get(desk).is_some_and(|d| d.benched.iter().any(|(n, t)| n.eq_ignore_ascii_case(who) && t.elapsed() < Duration::from_secs(60)))
 }
+/// `is_benched` for a caller already holding Shared
+pub fn is_benched_locked(s: &Shared, desk: &str, who: &str) -> bool {
+    s.desks.get(desk).is_some_and(|d| d.benched.iter().any(|(n, t)| n.eq_ignore_ascii_case(who) && t.elapsed() < Duration::from_secs(60)))
+}
 pub fn enqueue(s: &mut Shared, spec: &DeskSpec, name: &str) {
     let d = state(s, spec);
     if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) { d.queue.push_back(name.to_string()); }
@@ -188,7 +215,7 @@ fn offer(w: &World, out: &mut Out, ctl: &mut DeskCtl, obj: u16, want: u32) -> bo
 }
 
 /// the other side's offer shows the whole load
-fn other_has(w: &World, load: &Load) -> bool { load.iter().all(|(o, n)| { let c = w.trade_other.count(*o); if *n == 0 { c > 0 } else { c >= *n } }) }
+fn other_has(w: &World, load: &Load) -> bool { if is_any(load) { return w.trade_other.used() > 0; } load.iter().all(|(o, n)| { let c = w.trade_other.count(*o); if *n == 0 { c > 0 } else { c >= *n } }) }
 
 /// The owner's think at its desk spot. `specs` in priority order (one owner can run several desks, one partner at a
 /// time across all of them); `load_for` says what the trade with a picked partner moves, or None to skip that partner
@@ -231,9 +258,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                         for other in specs { if let Some(d) = s.desks.get_mut(other.name) { if let Some(c) = d.current.take() { if !is(&c) { d.queue.push_front(c); } } } }
                         // what we hold of the load, counting what's already in our offer (it's ours until the trade completes)
                         let before: Vec<u32> = load.iter().map(|(o, _)| w.inv.count(*o) + w.trade_mine.count(*o)).collect();
+                        let before_inv = inv_totals(w);
                         let d = state(&mut s, sp);
                         d.queue.retain(|q| !is(q));
-                        d.current = Some(n.clone()); d.load = load; d.before = before; d.picked = Some(Instant::now()); d.progress = d.picked;
+                        d.current = Some(n.clone()); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked;
                         d.was_open = true; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = Some(w.frames); d.f_confirm = None;
                         d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq.saturating_sub(1);
                         *ctl = DeskCtl { seen: Some(Instant::now()), ..Default::default() };
@@ -270,8 +298,9 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                     if load.iter().any(|(o, c)| *c == 0 && w.inv.count(*o) == 0) { continue; }
                 }
                 let before = counts(w, &load);
+                let before_inv = inv_totals(w);
                 let d = state(&mut s, spec);
-                d.current = Some(n); d.load = load; d.before = before; d.picked = Some(Instant::now()); d.progress = d.picked;
+                d.current = Some(n); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked;
                 d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None;
                 // a request heard before this pick is not this turn's (answering it would be a second op)
                 d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq;
@@ -288,12 +317,14 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let open = in_trade(w);
     // success: the load moved
     let now_c = counts(w, &d.load);
-    let moved: u32 = d.load.iter().zip(now_c.iter().zip(&d.before)).map(|((_, _), (n, b))| n.abs_diff(*b)).sum();
+    let any = is_any(&d.load);
+    let gained = if any { rose(&d.before_inv, &inv_totals(w)) } else { vec![] };
+    let moved: u32 = if any { gained.iter().map(|(_, n)| *n).sum() } else { d.load.iter().zip(now_c.iter().zip(&d.before)).map(|((_, _), (n, b))| n.abs_diff(*b)).sum() };
     // done = the load moved AND the server said "Accepted trade." since the pick: a declined trade's window closes a
     // tick before the offered items come back, and the delta alone read that gap as a success (2026-11-17: a buyer
     // "paid" 8 times, and the returned coins then booked as a deposit on the next pick)
     let accepted = w.msg_since(d.msg_pick, "Accepted trade");
-    let done = !open && accepted && d.load.iter().zip(now_c.iter().zip(&d.before)).all(|((_, want), (n, b))| match spec.flow {
+    let done = !open && accepted && if any { moved > 0 } else { true } && d.load.iter().zip(now_c.iter().zip(&d.before)).all(|((_, want), (n, b))| any || match spec.flow {
         Flow::ToOwner => if *want == 0 { n > b } else { *n >= b + want },
         Flow::ToPartner => if *want == 0 { *n == 0 && *b > 0 } else { n + want <= *b },
     });
@@ -306,6 +337,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick), trace.join(" "));
         d.done += 1; d.moved += moved as u64; d.fails_row = 0; d.partner_fails.remove(&partner);
         d.rates.push_back((partner.clone(), moved, f.saturating_sub(d.f_pick))); if d.rates.len() > 100 { d.rates.pop_front(); }
+        if any {
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|x| x.as_secs()).unwrap_or(0);
+            d.delivered.push_back(Delivered { partner: partner.clone(), items: gained, ticks: f.saturating_sub(d.f_pick), at });
+        }
         d.current = None; d.load.clear();
         *ctl = DeskCtl::default();
         s.event(line);
@@ -394,7 +429,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     true
 }
 
-fn d_holds(l: &Live, load: &Load) -> bool { load.iter().any(|(o, _)| l.inv.iter().any(|(x, n)| x == o && *n > 0)) }
+fn d_holds(l: &Live, load: &Load) -> bool { is_any(load) || load.iter().any(|(o, _)| l.inv.iter().any(|(x, n)| x == o && *n > 0)) }
 
 /// A partner's think at the desk spot: join the line, and on its turn ask once, then give (`Flow::ToOwner`: offer the
 /// load) or take (`Flow::ToPartner`: accept once the owner's offer shows the load) and confirm.
@@ -562,6 +597,24 @@ mod tests {
         assert!(owner_tick("Q", &[&sp], &owner_world(60), &mut out, &sh, &mut ctl, &any), "coins came back from a declined trade: not a deposit");
         assert!(!owner_tick("Q", &[&sp], &accepted(60), &mut out, &sh, &mut ctl, &any));
         assert_eq!(sh.lock().unwrap().desks["test"].moved, 50);
+    }
+
+    /// the ANY load (the Architect): whatever the partner offered is the load; each kind that rose is recorded
+    #[test]
+    fn any_load_records_what_rose() {
+        let (sp, sh) = (spec(Flow::ToOwner), shared((3199, 3201)));
+        sh.lock().unwrap().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        let any = |_: &Shared, _: &DeskSpec, _: &str| -> Option<Load> { Some(vec![(ANY, 0)]) };
+        assert!(owner_tick("Q", &[&sp], &owner_world(10), &mut out, &sh, &mut ctl, &any), "picked with no inventory view of the partner");
+        // the stack landed but the server has not said "Accepted trade.": not done
+        assert!(owner_tick("Q", &[&sp], &owner_world(5010), &mut out, &sh, &mut ctl, &any));
+        let mut w = accepted(5010); w.inv.slots.push(Some((2354, 5000)));
+        assert!(!owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
+        let mut s = sh.lock().unwrap(); let d = &mut s.desks.get_mut("test").unwrap();
+        let got = d.delivered.pop_front().unwrap();
+        assert_eq!(got.partner, "P"); assert_eq!(d.done, 1);
+        assert!(got.items.contains(&(441, 5000)) && got.items.contains(&(2354, 5000)), "{:?}", got.items);
     }
 }
 
