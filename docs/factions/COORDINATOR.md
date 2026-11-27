@@ -56,6 +56,10 @@ file is missing, produce it the same way: a fresh agent with a full brief, read-
 - Another Claude session, **"lore engine council meeting"**, is building in-game council scenes (`swarm::scene`, a
   control key) and the llama.cpp Chronicler pod plus `bots/tools/council.py`, in worktree `lore-council`. That
   workstream is theirs. Coordinate with them through `ListAgents` / `SendMessage`; don't duplicate their work.
+- **Swarm deploy hazard (2026-11-26).** The swarm pods run `lore-deploy` (4982adc), which is the lore-council branch
+  plus main plus `nature-ferry` (fb94a05), and is NOT main. A swarm deploy from main before PR #1 and `nature-ferry`
+  merge would roll back live nature-line fixes (food_auto, stranded Feeders). Check `git branch --contains` of what's
+  live before any swarm deploy. Engine-image deploys aren't affected.
 - Not built: accomplishments and the reward ledger, swearing in and the houses, the Oathbreaker account, the
   per-job tick meter, the headroom levers, outfits automation, and the Wilderness improvements.
 
