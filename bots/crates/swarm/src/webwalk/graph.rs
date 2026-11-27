@@ -287,7 +287,7 @@ impl Danger {
     }
     /// cache-key part of the danger layer this bot walks over
     pub fn key(&self, c: &Caps) -> u64 {
-        if c.fragile { 1 } else if c.hp == 0 { 0 } else { self.profile_key(c.hp, c.combat) }
+        if c.fragile && c.hp == 0 { 1 } else if c.hp == 0 { 0 } else if c.fragile { self.profile_key(c.hp, 255) ^ 1 << 62 } else { self.profile_key(c.hp, c.combat) }
     }
     /// The danger layer for this bot: fragile → every spawn once and every box; hp 0 → none; else level-relative
     /// (built once per distinct profile)
@@ -296,13 +296,16 @@ impl Danger {
         match key { 1 => return self.fragile.clone(), 0 => return self.none.clone(), _ => {} }
         if let Some(v) = self.views.lock().unwrap().get(&key) { return v.clone(); }
         let mut grid = Grid::new();
-        let mut boxes = vec![false; AVOID.len()];
+        let mut boxes = vec![c.fragile; AVOID.len()];
         for &[sx, sz, r, id] in &self.spawns {
-            let (w, outside) = self.threat(id as u16, c.hp, c.combat);
+            let (mut w, mut outside) = self.threat(id as u16, c.hp, c.combat);
+            // a fragile bot (hp < FRAGILE_HP): every spawn attacks it and costs at least one, a big hitter costs its
+            // share of the bot's hitpoints: overlapping throwers add up (2026-11-26, five thrower trolls weighed one)
+            if c.fragile { w = w.max(1); outside = true; }
             if w == 0 { continue; }
             // the too-strong skip doesn't apply in the wilderness: there it attacks anyone
             add(&mut grid, sx, sz, r, w, if outside { None } else { Some(in_wilderness) });
-            if w >= BOX_WEIGHT && (outside || in_wilderness(sx, sz)) {
+            if !c.fragile && w >= BOX_WEIGHT && (outside || in_wilderness(sx, sz)) {
                 for (b, (x0, z0, x1, z1)) in AVOID.iter().enumerate() {
                     if b != WILD_BOX && sx >= *x0 && sx <= *x1 && sz >= *z0 && sz <= *z1 { boxes[b] = true; }
                 }
@@ -515,6 +518,17 @@ mod danger_tests {
     }
     fn caps(hp: u8, combat: u8) -> Caps { Caps { fragile: hp < FRAGILE_HP, hp, combat, ..Default::default() } }
 
+    /// five thrower trolls (max 10) overlapping weigh five times one, for a fragile bot as for a sturdy one (2026-11-26)
+    #[test]
+    fn overlapping_throwers_add_up() {
+        let npcs = r#"{"1130": ["troll_thrower1", 68, 10, 0, "aggressive_ranged", 8, 1, 0], "9": ["goblin", 2, 1, 1, "cowardly", 1, 1, 0]}"#;
+        let d = danger("[[2890, 3700, 8, 1130], [2891, 3700, 8, 1130], [2892, 3700, 8, 1130], [2893, 3700, 8, 1130], [2894, 3700, 8, 1130], [3100, 3300, 1, 9]]", Some(npcs));
+        let f = d.view(&caps(10, 3));
+        assert_eq!((f.spawns(0, 2890, 3700), f.spawns(0, 2902, 3700), f.spawns(0, 3100, 3300)), (80, 16, 1), "hp 10: 16 per thrower, a goblin 1");
+        let s = d.view(&caps(40, 30));
+        assert_eq!((s.spawns(0, 2890, 3700), s.spawns(0, 2902, 3700)), (20, 4), "hp 40: 4 per thrower");
+    }
+
     #[test]
     fn worn_requirements_read_the_worn_slots_only() {
         // the troll rocks from z 3611 need climbing boots worn; carried boots don't count, and worn items never fill `items`
@@ -574,11 +588,12 @@ mod danger_tests {
     }
 
     #[test]
-    fn fragile_counts_every_spawn_and_box() {
+    fn fragile_counts_every_spawn_and_box_and_weighs_hits() {
         let d = danger(SPAWNS, Some(NPCS));
         let v = d.view(&caps(10, 3));
-        assert_eq!(v.key, 1);
-        assert_eq!(v.spawns(0, 3030, 3510), 1);
+        assert!(v.key > 1, "a fragile profile with hitpoints has its own view");
+        assert_eq!(d.view(&caps(0, 0)).key, 1, "no hitpoints known: every spawn once");
+        assert_eq!(v.spawns(0, 3030, 3510), 6, "hp 10: the knight (max 4) weighs 16*4/10, whatever its level");
         assert_eq!(v.spawns(0, 3100, 3300), 1);
         assert!(v.no_go(0, 3030, 3510) && v.no_go(0, 3100, 3700), "every box, the wilderness included");
     }
