@@ -138,7 +138,10 @@ Wilderness spawn), green dragons (no anti-dragon shield), trolls (deadly, above)
 
 **The bots' way out** (`slayer.rs`): a task with no proven pen, two deaths on it, or no route ("no safe path" / "no
 path") goes to Turael for a swap, unless it is on his list; then the bot keeps it (deaths are fine) and the invariant
-test guarantees it has a proven pen. Master choice: Turael under combat 40, Krystilia at Slayer 2+, combat 60+ and 50
+test guarantees it has a proven pen. **First, the 30-point skip**: with 30+ points (or points unknown: the Rewards menu
+says) it cancels at the task's own master when that master is no nearer than Turael is far (tiles, ours; Vannaka counted
+from the Edgeville Dungeon trapdoor), or when Turael won't take the task; the skip keeps the streak. Bots don't buy
+from the shop. Steels pick up Larran's keys and bank them at once. Master choice: Turael under combat 40, Krystilia at Slayer 2+, combat 60+ and 50
 hitpoints, else Vannaka (ours). Triage: `slayer-stuck` (4) and `slayer-unsafe` (2) in `bots/tools/triage.py`.
 
 **Tiers (section 4) still stand**, with Krystilia and Turael added to Season 1 and the Slayer Tower and Mazchna as tier
