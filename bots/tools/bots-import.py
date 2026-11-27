@@ -36,6 +36,10 @@ def main():
     live = {r["name"]: r for r in json.load(open(TUI / "rcarmy.json"))["roster"]}
     existing = set(subprocess.run(K + ["get", "bots", "-o", "jsonpath={.items[*].metadata.name}"], capture_output=True,
                                   text=True, check=True).stdout.split())
+    # every new Bot joins the faction that holds its group (docs/FACTIONS.md; bots/tools/factions.py)
+    facs = json.loads(subprocess.run(K + ["get", "factions", "-o", "json"], capture_output=True, text=True,
+                                     check=True).stdout)["items"]
+    fmap = {g: f["metadata"]["name"] for f in facs for g in f["spec"].get("groups", [])}
     bots, names = [], {}
     for name, m in roster.items():
         r = live.get(name, {})
@@ -47,8 +51,10 @@ def main():
         if n in existing and not a.force: continue
         spec = {"account": name, "job": job, "group": GROUP[job], "paused": bool(r.get("paused")), "stage": m.get("stage", 0)}
         if m.get("site"): spec["site"] = m["site"]
+        labels = {"rsarmy.dev/group": GROUP[job], "rsarmy.dev/job": job.lower()}
+        if GROUP[job] in fmap: labels["rsarmy.dev/faction"] = fmap[GROUP[job]]
         bots.append({"apiVersion": "rsarmy.dev/v1", "kind": "Bot",
-                     "metadata": {"name": n, "labels": {"rsarmy.dev/group": GROUP[job], "rsarmy.dev/job": job.lower()}},
+                     "metadata": {"name": n, "labels": labels},
                      "spec": spec})
     from collections import Counter
     print(f"{len(roster)} active members, {len(existing)} Bots exist, {len(bots)} to create:",

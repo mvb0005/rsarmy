@@ -1,0 +1,583 @@
+<title>The Architect's Charter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@500;700;800&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a war-table codex. One narrow reading column, with wide "map table" bands for the faction cards, feature ledger and phases. */
+:root{
+  --ink:#1d2127; --ink-soft:#4a525c; --ground:#eceeea; --vellum:#f7f8f4; --rule:#c9cdc4;
+  --brass:#8a6a1f; --brass-soft:#e9dfc4; --seal:#7d2a2a;
+  --t-ninth:#5a3fa0; --t-charter:#1f6a5a; --t-green:#3f6b24; --t-oath:#8a3324; --t-unbanked:#4b4b4b;
+  --ok:#2f6b3a; --warn:#8a5a12; --bad:#8a2a2a;
+  --f-disp:"Alegreya SC", "Palatino Linotype", Palatino, Georgia, serif;
+  --f-body:"Alegreya Sans", "Gill Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --ink:#e3e1d8; --ink-soft:#a3a69f; --ground:#13161b; --vellum:#1b1f26; --rule:#2e343d;
+  --brass:#d4ad55; --brass-soft:#2c2718; --seal:#d06a5e;
+  --t-ninth:#a690f0; --t-charter:#5fc2aa; --t-green:#93c46a; --t-oath:#e08a6c; --t-unbanked:#a7a7a7;
+  --ok:#7cc48a; --warn:#e0b25c; --bad:#e58a80; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --ink:#e3e1d8; --ink-soft:#a3a69f; --ground:#13161b; --vellum:#1b1f26; --rule:#2e343d;
+  --brass:#d4ad55; --brass-soft:#2c2718; --seal:#d06a5e;
+  --t-ninth:#a690f0; --t-charter:#5fc2aa; --t-green:#93c46a; --t-oath:#e08a6c; --t-unbanked:#a7a7a7;
+  --ok:#7cc48a; --warn:#e0b25c; --bad:#e58a80; color-scheme:dark}
+
+body{background:var(--ground);color:var(--ink);font-family:var(--f-body);font-size:17px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 4rem}
+.col{max-width:44rem;margin-inline:auto}
+.wide{max-width:72rem;margin-inline:auto}
+h1,h2,h3{font-family:var(--f-disp);font-weight:700;line-height:1.15;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.4rem,6vw,3.8rem);font-weight:800;letter-spacing:.01em}
+h2{font-size:1.9rem;margin-bottom:.6rem}
+h3{font-size:1.25rem}
+p{margin:0 0 1rem}
+a{color:var(--brass)}
+code,.mono{font-family:var(--f-mono);font-size:.82em}
+.eyebrow{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--brass)}
+section{padding-block:3rem 1rem;border-top:1px solid var(--rule)}
+section>.col>.eyebrow,section>.wide>.eyebrow{display:block;margin-bottom:.4rem}
+.lede{font-size:1.2rem;color:var(--ink)}
+.soft{color:var(--ink-soft)}
+
+/* hero */
+header{padding-block:3.5rem 2.5rem}
+.seal{display:flex;gap:1.25rem;align-items:center;margin-bottom:1.5rem}
+.seal svg{flex:none}
+.byline{font-family:var(--f-mono);font-size:.78rem;color:var(--ink-soft)}
+.thesis{font-size:1.3rem;max-width:40rem;margin-top:1.2rem}
+.facts{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;margin-top:1.5rem;font-family:var(--f-mono);font-size:.8rem;color:var(--ink-soft)}
+.facts b{color:var(--ink);font-weight:600}
+
+/* faction cards */
+.factions{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:1rem;margin-top:1.5rem}
+.fc{background:var(--vellum);border:1px solid var(--rule);padding:1.25rem;display:flex;flex-direction:column;gap:.6rem;min-width:0}
+.fc .head{display:flex;gap:.8rem;align-items:center}
+.fc .tinct{width:2.2rem;height:2.6rem;flex:none;clip-path:polygon(0 0,100% 0,100% 62%,50% 100%,0 62%);background:var(--c)}
+.fc h3{color:var(--c)}
+.fc .from{font-family:var(--f-mono);font-size:.74rem;color:var(--ink-soft)}
+.fc dl{margin:0;display:grid;grid-template-columns:5.5rem 1fr;gap:.25rem .6rem;font-size:.92rem}
+.fc dt{font-family:var(--f-mono);font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);padding-top:.2rem}
+.fc dd{margin:0}
+.fc .motto{font-style:italic;border-top:1px solid var(--rule);padding-top:.6rem;margin-top:auto;color:var(--ink-soft)}
+.fc.optional{border-style:dashed;background:transparent}
+
+/* diagram */
+.diagram{overflow-x:auto;margin-block:1.5rem;background:var(--vellum);border:1px solid var(--rule);padding:1rem}
+.diagram svg{display:block;min-width:640px;width:100%;height:auto}
+.diagram text{font-family:var(--f-mono);font-size:11px;fill:var(--ink)}
+.diagram .lbl{font-family:var(--f-disp);font-size:14px;font-weight:700}
+.diagram .box{fill:var(--ground);stroke:var(--rule);stroke-width:1.2}
+.diagram .arch{fill:var(--brass-soft);stroke:var(--brass);stroke-width:1.5}
+.diagram .ln{stroke:var(--ink-soft);stroke-width:1.2;fill:none}
+.diagram .dash{stroke-dasharray:4 3}
+.diagram .sm{font-size:10px;fill:var(--ink-soft)}
+
+/* code */
+pre{background:var(--vellum);border:1px solid var(--rule);padding:1rem;overflow-x:auto;font-family:var(--f-mono);font-size:.78rem;line-height:1.5;margin:1rem 0}
+.k{color:var(--brass)} .s{color:var(--t-charter)} .c{color:var(--ink-soft)}
+
+/* tables */
+.tbl{overflow-x:auto;margin-block:1rem}
+table{border-collapse:collapse;width:100%;font-size:.92rem;min-width:40rem}
+th{font-family:var(--f-mono);font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);text-align:left;font-weight:600;border-bottom:1px solid var(--ink-soft);padding:.5rem .6rem}
+td{border-bottom:1px solid var(--rule);padding:.6rem;vertical-align:top}
+td.num{font-family:var(--f-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tier{display:inline-block;font-family:var(--f-mono);font-size:.68rem;padding:.1rem .45rem;border:1px solid currentColor;white-space:nowrap}
+.t1{color:var(--ok)} .t2{color:var(--warn)} .t3{color:var(--bad)}
+.who{display:inline-block;width:.7rem;height:.7rem;margin-right:.2rem;background:var(--c);vertical-align:-.05rem}
+.tierhead td{background:var(--vellum);font-family:var(--f-disp);font-weight:700;font-size:1rem}
+
+/* steps */
+.loop{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:0;margin-top:1.25rem;border:1px solid var(--rule)}
+.loop>div{padding:1rem;border-right:1px solid var(--rule);background:var(--vellum);min-width:0}
+.loop>div:last-child{border-right:0}
+.loop .n{font-family:var(--f-mono);color:var(--brass);font-size:.8rem}
+.loop h3{font-size:1.05rem;margin:.2rem 0 .4rem}
+.loop p{font-size:.9rem;margin:0}
+
+/* phases */
+.phase{display:grid;grid-template-columns:5rem 1fr;gap:1rem;padding-block:1rem;border-bottom:1px solid var(--rule)}
+.phase .id{font-family:var(--f-disp);font-size:1.6rem;color:var(--brass);font-weight:800}
+.phase h3{margin-bottom:.3rem}
+.phase ul{margin:.3rem 0 .5rem;padding-left:1.1rem}
+.exit{font-size:.9rem;border-left:2px solid var(--brass);padding-left:.7rem;color:var(--ink-soft)}
+.exit b{color:var(--ink)}
+
+/* decisions */
+.decisions{counter-reset:d;list-style:none;padding:0;margin:1rem 0;display:grid;gap:.8rem}
+.decisions li{background:var(--vellum);border:1px solid var(--rule);padding:1rem 1rem 1rem 3.2rem;position:relative}
+.decisions li::before{counter-increment:d;content:counter(d);position:absolute;left:1rem;top:.85rem;font-family:var(--f-disp);font-weight:800;font-size:1.4rem;color:var(--seal)}
+.decisions b{font-family:var(--f-disp);font-size:1.08rem}
+.rec{display:block;margin-top:.35rem;font-size:.92rem}
+.rec::before{content:"Recommend: ";font-family:var(--f-mono);font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--brass)}
+
+.callout{border:1px solid var(--brass);background:var(--brass-soft);padding:1rem 1.2rem;margin:1.5rem 0}
+.callout b{font-family:var(--f-disp)}
+ul.tight{padding-left:1.1rem;margin:.4rem 0 1rem} ul.tight li{margin-bottom:.3rem}
+.budget{background:var(--vellum);border:1px solid var(--rule);padding:1.25rem;margin-block:1.5rem}
+.budget .bar{display:flex;height:1.6rem;background:var(--ground);border:1px solid var(--rule)}
+.budget .bar span{width:var(--w);background:var(--c)}
+.budget .scale{display:flex;justify-content:space-between;position:relative;font-family:var(--f-mono);font-size:.72rem;color:var(--ink-soft);margin-top:.3rem}
+.budget .scale span:nth-child(2){position:absolute;left:24.3%;border-left:1px solid var(--ink-soft);padding-left:.3rem}
+.legend{list-style:none;padding:0;margin:1rem 0 .5rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:.4rem 1.5rem;font-size:.9rem}
+.legend i{display:inline-block;width:.75rem;height:.75rem;background:var(--c);margin-right:.45rem;vertical-align:-.05rem}
+.legend b{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-weight:600}
+.small{font-size:.8rem;margin:0}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:1rem}
+.rules>div{background:var(--vellum);border:1px solid var(--rule);padding:1.1rem;min-width:0}
+.rules .n{font-family:var(--f-mono);color:var(--brass);font-size:.75rem;letter-spacing:.08em;text-transform:uppercase}
+.rules h3{margin:.2rem 0 .4rem;font-size:1.1rem}
+.rules p{font-size:.92rem;margin:0}
+.ladder{display:grid;gap:.9rem;background:var(--vellum);border:1px solid var(--rule);padding:1.25rem;margin-block:1.5rem}
+.rung{display:grid;grid-template-columns:4.5rem 1fr 5rem;gap:.2rem 1rem;align-items:center}
+.rung .lab{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--brass)}
+.rung .track{height:.9rem;background:var(--ground);border:1px solid var(--rule)}
+.rung .track span{display:block;height:100%;width:var(--w);background:var(--t-charter)}
+.rung.beyond .track span{background:repeating-linear-gradient(90deg,var(--t-ninth) 0 6px,transparent 6px 10px)}
+.rung .val{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.rung p{grid-column:2/4;font-size:.88rem;margin:0;color:var(--ink-soft)}
+@media (max-width:560px){.rung{grid-template-columns:3.8rem 1fr 4.2rem;gap:.2rem .6rem}.rung p{grid-column:1/4}}
+.rewards{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem;margin-block:1.5rem}
+.rewards>div{background:var(--vellum);border:1px solid var(--rule);padding:1.1rem;min-width:0}
+.rewards .n{font-family:var(--f-mono);color:var(--brass);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
+.rewards h3{margin:.2rem 0 .4rem;font-size:1.1rem}
+.rewards p{font-size:.92rem;margin:0}
+.leaders{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:1rem;margin-top:1.5rem}
+.leaders article{background:var(--vellum);border:1px solid var(--rule);border-top:4px solid var(--c);padding:1.1rem;min-width:0}
+.leaders h3{color:var(--c);font-size:1.35rem}
+.leaders .from{font-family:var(--f-mono);font-size:.72rem;color:var(--ink-soft);margin:.2rem 0 .6rem}
+.leaders p{font-size:.94rem;margin:0}
+:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+@media (max-width:560px){.phase{grid-template-columns:1fr;gap:.2rem}.loop>div{border-right:0;border-bottom:1px solid var(--rule)}}
+</style>
+
+<header class="wide">
+  <div class="seal">
+    <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r="30" fill="none" stroke="var(--brass)" stroke-width="2"/>
+      <circle cx="32" cy="32" r="24" fill="none" stroke="var(--brass)" stroke-width="1" stroke-dasharray="2 3"/>
+      <rect x="20" y="20" width="9" height="9" fill="var(--t-ninth)"/>
+      <rect x="35" y="20" width="9" height="9" fill="var(--t-charter)"/>
+      <rect x="20" y="35" width="9" height="9" fill="var(--t-green)"/>
+      <rect x="35" y="35" width="9" height="9" fill="var(--t-oath)"/>
+      <path d="M32 14 L34 30 L32 50 L30 30Z" fill="var(--brass)"/>
+    </svg>
+    <div>
+      <div class="eyebrow">rsarmy · design proposal · draft for review</div>
+      <div class="byline">2026-11-26 · rev 6: five houses, Wilderness seats · status: proposal, nothing built</div>
+    </div>
+  </div>
+  <h1>The Architect's Charter</h1>
+  <p class="thesis">The 490 bots become five factions, and they grow from there toward thousands on one world. Each one has a seat, a creed and a ledger of what it produced. The Architect rewards what they accomplish with recruits, resources and features from the game's later years. Every approved feature ships as real content in our private server. A local model writes the chronicle that ties it together.</p>
+  <div class="facts">
+    <span>live bots <b>490</b> → target <b>2,047+</b></span>
+    <span>world-0 tick <b>146 ms mean</b> @ 484 players</span>
+    <span>engine <b>rev 274</b></span>
+    <span>client stat slots free <b>6 of 25</b></span><span>rule <b>a new job costs no more than the one it replaces</b></span>
+    <span>GPU <b>RTX 3060 · 12 GB</b></span>
+  </div>
+</header>
+
+<section>
+<div class="col">
+  <span class="eyebrow">The idea in one paragraph</span>
+  <h2>A world that grows forward in time</h2>
+  <p class="lede">Rev 274 is a snapshot of the game in 2004. Later years added clan chat, a central exchange, player houses, Hunter, Slayer, familiars, wave arenas and faction minigames. We own the server, so we can add them. In this proposal the army decides which ones come first. That makes progress a story the factions drive, not a roadmap we hand them.</p>
+  <p>Three rules keep this from turning into a parallel system or a cheat engine:</p>
+  <ul class="tight">
+    <li><b>Every unlock is a real game feature.</b> It works in the webclient and over the protocol. Your own account can use it, and so can any player. No faction data reaches a bot by a side channel. This extends the standing no-bot-convenience rule.</li>
+    <li><b>Factions are a layer over what exists.</b> A faction is a label and a control-plane object over the current Bot CRs and groups. It is not a new runtime. It slots into toolkit slice 7 (Role / RoleSet / Site CRs).</li>
+    <li><b>The model narrates and never steers per tick.</b> It writes a chapter on a slow cadence as strict JSON, and every directive in it maps to a job or quest that already exists. Brains stay deterministic.</li>
+  </ul>
+</div>
+</section>
+<section>
+<div class="col">
+  <span class="eyebrow">The performance contract · applies to every feature</span>
+  <h2>New content, flat tick, more bots</h2>
+  <p class="lede">Each player on world-0 costs about 300 µs of the tick on average, and we want many more players. So the tick depends on <b>how many bots there are, times what each one's job makes the server do</b>, for the bot and for everyone who can see it. Cutting that per-bot cost is what pays for growth. Seven rules follow from that. A feature that breaks one doesn't ship.</p>
+</div>
+<div class="wide">
+  <div class="budget" role="img" aria-label="World-0 median tick, measured 2026-11-21: socket writes 40 ms, pathfinding 26 ms, nearby rescans about 18 ms, game logic 55 ms, of a 600 ms budget.">
+    <div class="bar">
+      <span style="--w:6.67%;--c:var(--t-oath)" title="socket writes 40 ms"></span>
+      <span style="--w:4.33%;--c:var(--t-ninth)" title="server pathfinding 26 ms"></span>
+      <span style="--w:3%;--c:var(--t-charter)" title="nearby rescans ~18 ms"></span>
+      <span style="--w:9.17%;--c:var(--t-green)" title="game logic 55 ms"></span>
+    </div>
+    <div class="scale"><span>0</span><span>146 ms mean today</span><span>600 ms tick</span></div>
+    <ul class="legend">
+      <li><i style="--c:var(--t-oath)"></i>socket writes <b>40 ms</b> · lever: write batching</li>
+      <li><i style="--c:var(--t-ninth)"></i>server pathfinding <b>26 ms</b> · lever: client-routed waypoints</li>
+      <li><i style="--c:var(--t-charter)"></i>nearby rescans <b>~18 ms</b> · lever: sparse sites, fewer observers</li>
+      <li><i style="--c:var(--t-green)"></i>game logic <b>55 ms</b> · lever: replace, don't add</li>
+    </ul>
+    <p class="soft small">Medians from a V8 profile of world-0 with 484 players (docs/SCALE-100K.md, 2026-11-21). p99 is 291 ms.</p>
+  </div>
+
+  <div class="rules">
+    <div><span class="n">rule 1</span><h3>One world, every seat priced</h3><p>Everything stays on world-0. A new job costs no more per bot-tick than the job it replaces, so moving the army onto new content leaves the tick flat. Recruits come only out of measured headroom under the 300 ms mean (see the ladder). Content never eats into the recruiting budget.</p></div>
+    <div><span class="n">rule 2</span><h3>Personal, not public</h3><p>Feature state lives in varps, inventory and interfaces, which the server sends to that one player. Anything nearby players have to be told about costs per observer: NPCs, followers, ground items, loc changes, appearance changes and public chat. Those come out of the feature's budget. That's why the beast of burden becomes a satchel item.</p></div>
+    <div><span class="n">rule 3</span><h3>Heavy work runs off-tick</h3><p>Order matching, ledgers, Standing and the chronicle run in separate processes, the way the login and friend servers already do. The world only receives results at a safe point in the cycle. A tick never waits on them.</p></div>
+    <div><span class="n">rule 4</span><h3>Quiet by construction</h3><p>Cheap play is sparse, slow and low-click. That means few observers nearby, long actions that run on server timers (traps, waves, furniture builds) instead of a click every tick, and no long walks to reach it. New sites go on unused map squares away from today's hubs, so each bot there has few others in view.</p></div>
+    <div><span class="n">rule 5</span><h3>Subtract first</h3><p>The first features are the ones that remove work bots do today: walking, server pathfinding, bank trips and two-player trades. They make world-0 cheaper. That pays for later features that do add load.</p></div>
+    <div><span class="n">rule 6</span><h3>Metered</h3><p>Each feature declares a budget in µs per tick. An engine timer tagged by feature (script and handler names) feeds the TickRing, and an on/off comparison proves the number. The engine also books each bot's cost under its current job, so the cost of a job is a measured number. A feature ships only within its budget, and world-0's mean may not rise.</p></div>
+    <div><span class="n">rule 7</span><h3>The client API is frozen</h3><p>Only the server packets that already exist. The cache is ours, because the webclient downloads it from the engine (<code>/crc</code>, <code>/config</code>), so new objs, NPCs, locs, interfaces, maps and varps are fine. New skills fit in the client's 25 stat slots: slot 18 is already named <code>slayer</code>, and slots 19 and 21–24 are free.</p></div>
+  </div>
+</div>
+<div class="col">
+  <h3 style="margin:1.5rem 0 .5rem">Headroom we can buy before any feature</h3>
+  <p>These levers aren't features. They lower every bot's cost on world-0, which leaves room for content that does cost something. None changes the client API.</p>
+  <ul class="tight">
+    <li><b>Write batching</b> sends one <code>socket.write</code> per socket per cycle. It's already on the engine branch <code>write-batching</code> (1 commit, kill switch <code>RSARMY_WRITE_BATCHING=0</code>) and targets the 40 ms of writes.</li>
+    <li><b>Client-routed waypoints.</b> Bots put their webwalk corners into <code>MOVE_GAMECLICK</code>, which is what the real webclient does. With <code>clientRoutefinder=true</code>, <code>MoveClickHandler</code> queues those waypoints and skips <code>findPath</code>. It targets the walk-click part of the 26 ms; paths for clicking on objects and NPCs stay server-side. Still to check: that each step is still validated against collision.</li>
+    <li><b>Later, if the numbers ask for it:</b> incremental "what changed near me" visibility in place of the per-tick rescans (~18 ms), and native player-info encoding (roadmap phase 5). These are engine changes behind the same packets.</li>
+  </ul>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">Population · one world, many more bots</span>
+  <h2>The ladder to high numbers</h2>
+  <p class="lede">The factions grow by earning recruits: fresh accounts that enter the curriculum. The tick sets how many seats exist. We hold the world to a <b>mean tick of 300 ms or less</b>: today p99 runs about twice the mean, so that keeps p99 inside the 600 ms tick. Each rung below says what unlocks it.</p>
+</div>
+<div class="wide">
+  <div class="ladder" role="img" aria-label="Bot population ladder on one world: 490 today, about 1,000 at today's cost, about 1,400 after the headroom levers, 2,047 protocol cap, and beyond with slot remapping and a parallel tick.">
+    <div class="rung"><div class="lab">today</div><div class="track"><span style="--w:4.9%"></span></div><div class="val">490</div><p>Measured: 146 ms mean, about 0.30 ms per bot.</p></div>
+    <div class="rung"><div class="lab">rung 1</div><div class="track"><span style="--w:10%"></span></div><div class="val">~1,000</div><p>At today's per-bot cost, the 300 ms line fits about 510 more recruits. Nothing to build except the meter. <i>Linear projection.</i></p></div>
+    <div class="rung"><div class="lab">rung 2</div><div class="track"><span style="--w:14%"></span></div><div class="val">~1,400</div><p>Write batching plus client-routed waypoints, if they save about 43 ms at 484 players (writes 40 → 10, walk pathing halved). <i>Projection.</i></p></div>
+    <div class="rung"><div class="lab">rung 3</div><div class="track"><span style="--w:20.47%"></span></div><div class="val">2,047</div><p>The protocol cap (11-bit player index). It needs about 0.15 ms per bot: incremental visibility instead of per-tick rescans, native player-info encoding, and sparse sites so nobody watches 250 others.</p></div>
+    <div class="rung beyond"><div class="lab">rung 4</div><div class="track"><span style="--w:100%"></span></div><div class="val">10,000+</div><p>Past the cap on one world, with the client unchanged. Two engine changes, both large and both measurement-gated (roadmap phase 5).</p></div>
+  </div>
+</div>
+<div class="col">
+  <h3 style="margin:1.5rem 0 .5rem">Rung 4: past 2,047 with the client unchanged</h3>
+  <ul class="tight">
+    <li><b>Per-viewer slot remapping.</b> The 11-bit index only has to be unique within what one client can see, and a client sees at most about 250 others. The engine keeps global ids internally and gives each viewer a local slot table, translating back when that client sends an action on a player. Today those handlers look players up by a global slot (<code>OpPlayer*Handler</code> → <code>World.getPlayer(slot)</code>), so the change sits in the player-info encoder and those lookups. Packets stay the same. It still has to be proven against the webclient.</li>
+    <li><b>A tick that uses more than one core.</b> Engine-TS runs a world on one thread, which caps it near 2,000 even at very low per-bot cost. Above that the world needs zone-parallel phases, through native modules or a Rust world server. That was already on the table "after benchmarks", and this ladder is the benchmark plan that would justify it.</li>
+    <li><b>The bots themselves.</b> At about 0.09% of a core per bot, 10,000 bots take about 9 cores, more than the 10-CPU cluster has left. Bot-side decode and timers need to get several times cheaper before rung 4.</li>
+    <li><b>Logins and crowding.</b> bcrypt allows about 10–15 logins a second, so 10,000 logins take about 15 minutes, which is acceptable. Crowding is a content problem: more resource spawns and more sparse sites, in our own content.</li>
+  </ul>
+  <div class="callout"><b>The ladder is a ceiling, not a schedule.</b> Each rung is how many bots the tick <i>can</i> carry. Factions only get bots as rewards for accomplishments (next section). Every µs a feature saves adds seats to the pool they compete for.</div>
+</div>
+</section>
+<section>
+<div class="wide">
+  <span class="eyebrow">Seed factions · from the live roster</span>
+  <h2>Five houses, four already half-formed</h2>
+  <p class="soft" style="max-width:44rem">The groups already behave like factions: they have seats, trade links and their own economies. The names and creeds below are the themed layer. Headcounts come from <code>kubectl get bots</code> today.</p>
+
+  <div class="factions">
+    <article class="fc" style="--c:var(--t-ninth)">
+      <div class="head"><div class="tinct"></div><div><h3>The Ninth Altar</h3><div class="from">from group rc · 124 bots</div></div></div>
+      <dl>
+        <dt>Creed</dt><dd>Runecraft mystics. Essence is scripture, and the Runelord keeps the altar.</dd>
+        <dt>Seat</dt><dd>Edgeville bank and the body ruins</dd>
+        <dt>Signature</dt><dd>Runecraft, Mining (essence), Magic</dd>
+        <dt>Covets</dt><dd>Teleport tablets, an essence satchel, a shortcut to the altars</dd>
+      </dl>
+      <p class="motto">“Every trip shortened is a prayer answered.”</p>
+    </article>
+    <article class="fc" style="--c:var(--t-charter)">
+      <div class="head"><div class="tinct"></div><div><h3>The Falador Charter</h3><div class="from">from group fleet + supply · 239 bots</div></div></div>
+      <dl>
+        <dt>Creed</dt><dd>Merchant guild and quartermasters. Ledgers, kits and coin.</dd>
+        <dt>Seat</dt><dd>Falador west bank (the Quartermaster desk)</dd>
+        <dt>Signature</dt><dd>Gathering, Smithing, Cooking, Thieving</dd>
+        <dt>Covets</dt><dd>A central exchange, deposit boxes, a guild chat channel</dd>
+      </dl>
+      <p class="motto">“No kit unissued, no order unfilled.”</p>
+    </article>
+    <article class="fc" style="--c:var(--t-green)">
+      <div class="head"><div class="tinct"></div><div><h3>The Greenwardens</h3><div class="from">from group wood · 105 bots</div></div></div>
+      <dl>
+        <dt>Creed</dt><dd>Foresters and fletchers who live off the land and owe no one.</dd>
+        <dt>Seat</dt><dd>Seers' Village and Draynor</dd>
+        <dt>Signature</dt><dd>Woodcutting, Fletching, Firemaking</dd>
+        <dt>Covets</dt><dd>Hunter (traps and pelts), planks, and a hall of their own</dd>
+      </dl>
+      <p class="motto">“The forest keeps its own bank.”</p>
+    </article>
+    <article class="fc" style="--c:var(--t-oath)">
+      <div class="head"><div class="tinct"></div><div><h3>The Iron Oath</h3><div class="from">from group steels · 22 bots</div></div></div>
+      <dl>
+        <dt>Creed</dt><dd>Sworn fighters and questers. Prayer flicked to the tick.</dd>
+        <dt>Seat</dt><dd>Edgeville, with the Wilderness as a first-class frontier</dd>
+        <dt>Signature</dt><dd>Melee, Prayer, quests</dd>
+        <dt>Covets</dt><dd>Slayer tasks, a wave arena, a faction war minigame</dd>
+      </dl>
+      <p class="motto">“Fed by the Charter, feared by the rest.”</p>
+    </article>
+    <article class="fc" style="--c:var(--t-unbanked)">
+      <div class="head"><div class="tinct"></div><div><h3>The Unbanked</h3><div class="from">recruited by reward · 0 bots today</div></div></div>
+      <dl>
+        <dt>Creed</dt><dd>Deserters and raiders. They carry everything they own and drop it when they fall.</dd>
+        <dt>Seat</dt><dd>Deep Wilderness</dd>
+        <dt>Rule</dt><dd>Members never bank or note. They trade their loot to Oathbreaker, who banks it for them. He is their only trader with the other houses.</dd>
+        <dt>Covets</dt><dd>Wilderness outposts, contested shrines, faction war</dd>
+      </dl>
+      <p class="motto">“Your bank is just a place we haven't been.”</p>
+    </article>
+  </div>
+</div>
+</section>
+
+<section>
+<div class="wide">
+  <span class="eyebrow">The leaders · each one runs a house in the Wilderness</span>
+  <h2>Five names on the wall</h2>
+  <p class="soft" style="max-width:44rem">Every leader controls their house. They open or close its door to guests, set the tithe its chest takes, raise its banner and name its champion. Membership becomes an in-game fact: a bot swears in at its house steward like a player would.</p>
+  <div class="leaders">
+    <article style="--c:var(--t-ninth)"><h3>Runelord</h3><div class="from">The Ninth Altar · The Ninth Sanctum, ruined chaos chapel · ~lvl 12</div><p>A Wizards' Tower apprentice, failed for asking where essence comes from. The scholars' maps show eight altars. He swears a ninth lies sealed under the Wilderness, buried when the old wars ended, and every rune the Altar crafts is one more step of the dig.</p></article>
+    <article style="--c:var(--t-charter)"><h3>Ada Smith</h3><div class="from">The Falador Charter · The Ditch Exchange, just past the ditch · ~lvl 2</div><p>A clerk at the Falador bank who noticed the vault only balanced on the days she worked. She left with the ledger and nothing else, and wrote the Charter on its back pages. Her counting house is the only neutral floor in the north, where every faction comes to trade, the Unbanked included.</p></article>
+    <article style="--c:var(--t-green)"><h3>Lux Carter</h3><div class="from">The Greenwardens · The Ashgrove, the dead woods · ~lvl 15</div><p>The last fletcher in Seers' who still cut by hand when the guild sold the yews. One night he walked north with a knife and a sack of shafts, and found the Wilderness forests dead but not gone. Every log cut in the south pays for a sapling in the north.</p></article>
+    <article style="--c:var(--t-oath)"><h3>Ada Steel</h3><div class="from">The Iron Oath · The Oathkeep, reclaimed dark fortress · ~lvl 14</div><p>She swore the first Oath on a cold anvil in Edgeville: never retreat, never leave a sworn behind. Twenty-one have sworn after her. She learned to flick prayers by losing, one tick at a time, and teaches it the same way. One name on the Oathkeep's wall is struck through.</p></article>
+    <article style="--c:var(--t-unbanked)" class="dark"><h3>Oathbreaker</h3><div class="from">The Unbanked · Rogues' Hold, the rogues' castle · ~lvl 52</div><p>The second to swear the Oath and the first to break it. He left a sworn behind to carry out a chest no one else could lift. Now he holds the clan's only bank key. His clanmates trade him their plunder and he banks it, so the whole fortune sits under one name. He trades with the other houses only at the Ditch Exchange, always with his hood up.</p></article>
+  </div>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">The Wilderness, improved</span>
+  <h2>A frontier worth living in</h2>
+  <p>All five houses sit in the Wilderness, so it gets the first round of world improvements. Each one is content only, works with the frozen client and follows the performance contract.</p>
+  <ul class="tight">
+    <li><b>The five houses.</b> New locs on Wilderness map squares, each with a steward, a door the leader controls, a members-only chest and a banner.</li>
+    <li><b>Waystones.</b> Teleport stones that link the houses and Edgeville. They cut walking, so they lower the tick.</li>
+    <li><b>Richer ground.</b> More rocks, trees and fishing spots in the deep Wilderness, with yields worth the risk.</li>
+    <li><b>Contested shrines.</b> Capture points that score accomplishments for whoever holds them. Faction war builds on them later.</li>
+    <li><b>A neutral floor.</b> The Ditch Exchange is a small square with no PvP, so Oathbreaker and the houses can trade there safely.</li>
+    <li><b>The Unbanked rule, in game.</b> Banks refuse sworn Unbanked except the one with the banker rank. That keeps the rule fair for human players too.</li>
+  </ul>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">The Architect</span>
+  <h2>One account above the houses</h2>
+  <p>The Architect is a normal player account, seated in a hall the content gives it. It has authority, not cheats. It issues edicts, collects a tithe, approves petitions and names champions. Its staff level stays at 0 so it never touches <code>::</code> commands in play. You can log in as the Architect from the MBP webclient, and Claude can drive the same session through the overseer bridge when you're away.</p>
+</div>
+<div class="wide">
+  <div class="diagram">
+    <svg viewBox="0 0 900 330" role="img" aria-label="Control flow: the Chronicler and Claude or the user feed the Architect, who sends edicts in game to four faction leaders, whose deterministic brains drive their bots; ledgers flow back up.">
+      <rect class="box" x="20" y="20" width="200" height="70"/>
+      <text class="lbl" x="34" y="46">The Chronicler</text>
+      <text x="34" y="66">local LLM · 1 chapter / hr</text>
+      <text class="sm" x="34" y="81">writes Scenario JSON</text>
+
+      <rect class="box" x="680" y="20" width="200" height="70"/>
+      <text class="lbl" x="694" y="46">You / Claude</text>
+      <text x="694" y="66">webclient on MBP</text>
+      <text class="sm" x="694" y="81">overseer bridge · MCP</text>
+
+      <rect class="arch" x="330" y="20" width="240" height="80"/>
+      <text class="lbl" x="350" y="48">The Architect</text>
+      <text x="350" y="68">approves chapters + petitions</text>
+      <text class="sm" x="350" y="86">a real account in game</text>
+
+      <path class="ln" d="M220 55 H330"/><path class="ln" d="M680 55 H570"/>
+      <text class="sm" x="232" y="48">proposes</text><text class="sm" x="600" y="48">plays as</text>
+
+      <path class="ln" d="M450 100 V140 M130 140 H770 M130 140 V170 M343 140 V170 M557 140 V170 M770 140 V170"/>
+      <text class="sm" x="462" y="128">edicts via guild chat / PM (in game)</text>
+
+      <g>
+        <rect class="box" x="40" y="170" width="180" height="58" style="stroke:var(--t-ninth)"/>
+        <text class="lbl" x="52" y="194" style="fill:var(--t-ninth)">Ninth Altar</text><text class="sm" x="52" y="214">leader: Runelord</text>
+        <rect class="box" x="253" y="170" width="180" height="58" style="stroke:var(--t-charter)"/>
+        <text class="lbl" x="265" y="194" style="fill:var(--t-charter)">Falador Charter</text><text class="sm" x="265" y="214">leader: Quartermaster</text>
+        <rect class="box" x="467" y="170" width="180" height="58" style="stroke:var(--t-green)"/>
+        <text class="lbl" x="479" y="194" style="fill:var(--t-green)">Greenwardens</text><text class="sm" x="479" y="214">leader: lead Cutler</text>
+        <rect class="box" x="680" y="170" width="180" height="58" style="stroke:var(--t-oath)"/>
+        <text class="lbl" x="692" y="194" style="fill:var(--t-oath)">Iron Oath</text><text class="sm" x="692" y="214">leader: top Steel</text>
+      </g>
+      <path class="ln" d="M130 228 V258 M343 228 V258 M557 228 V258 M770 228 V258"/>
+      <rect class="box" x="40" y="258" width="820" height="50"/>
+      <text class="lbl" x="56" y="282">Deterministic brains · existing jobs, Action::Travel, quester, desks</text>
+      <text class="sm" x="56" y="299">no LLM per tick · same Bot CRs, labelled rsarmy.dev/faction</text>
+      <path class="ln dash" d="M870 283 H890 V60 H880"/>
+      <text class="sm" x="760" y="250">ledgers flow back up</text>
+    </svg>
+  </div>
+</div>
+<div class="col">
+  <h3 style="margin-bottom:.5rem">Powers</h3>
+  <ul class="tight">
+    <li><b>Edict.</b> A goal for one faction, such as "Charter: 2,000 iron bars to the Oath by next chapter". It reaches the faction leader in game, and the leader's brain turns it into existing job settings.</li>
+    <li><b>Tithe.</b> Each faction banks a share of its output to the Architect, bank to bank. The treasury pays for unlocks and for rewards.</li>
+    <li><b>Charter.</b> Approves a petition. That opens the feature's charter quest (see the unlock loop below).</li>
+    <li><b>Champion.</b> Names one bot per faction for contests and for the chronicle, so the story has recurring characters.</li>
+  </ul>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">Accomplishments and rewards</span>
+  <h2>Factions grow by what they achieve</h2>
+  <p class="lede">No faction gets bots, coin or features by default. The Architect rewards <b>accomplishments</b>: things a faction did in the world that a host tool can verify from game state. A faction that finishes quests, fills contracts and wins contests grows. A faction that stalls doesn't.</p>
+</div>
+<div class="wide">
+  <div class="rewards">
+    <div><span class="n">reward</span><h3>Recruits</h3><p>New bot accounts that join the faction and enter its curriculum. This is the biggest reward, drawn from the seat pool under the 300 ms line.</p></div>
+    <div><span class="n">reward</span><h3>Treasury grants</h3><p>Coins, ore, runes and kits from the Architect's bank, moved bank to bank through real trades. The goods come from tithes, so the world creates nothing out of thin air.</p></div>
+    <div><span class="n">reward</span><h3>Petitions</h3><p>The right to ask for a feature from the menu (the petition loop below).</p></div>
+    <div><span class="n">reward</span><h3>Claims</h3><p>First pick of contested sites (rocks, trees, fishing spots, Wilderness spots) through the existing claims system.</p></div>
+  </div>
+  <div class="tbl">
+  <table>
+    <thead><tr><th>Accomplishment</th><th>Verified by</th><th>Reward (starting rates)</th></tr></thead>
+    <tbody>
+      <tr><td>First member of the faction to finish a quest</td><td>Quest points in the DB save</td><td class="num">+5 recruits · 1 petition every 3 quests</td></tr>
+      <tr><td>Edict fulfilled on time (for example 500 iron bars to the Oath)</td><td>Receiver's bank, plus trade logs</td><td class="num">+2 recruits · grant ≈ 10% of the goods</td></tr>
+      <tr><td>Skill milestone: 10 members reach level 40 in a signature skill</td><td>Hiscores tables</td><td class="num">+3 recruits</td></tr>
+      <tr><td>Production record: highest daily xp or goods per bot</td><td>YIELD lines and xp.py</td><td class="num">grant · claims for a day</td></tr>
+      <tr><td>Contest won (faction war, wave arena record)</td><td>Arena score</td><td class="num">+10 recruits · banner · claims for a week</td></tr>
+      <tr><td>Tick saved: a petitioned feature cuts µs per bot-tick</td><td>The F0 meter, with the feature on and off</td><td class="num">half the freed seats go to the petitioner</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+<div class="col">
+  <ul class="tight">
+    <li><b>Only what the world shows.</b> Accomplishments are read from the DB, the hiscores and logs, by host tools on the Architect's side. Bots never see faction scores, which keeps to the no-bot-convenience rule.</li>
+    <li><b>The pool is real.</b> Recruit rewards come from measured headroom under the 300 ms mean. When the pool is empty, a recruit reward turns into a grant or a claim until headroom is freed. Subtracting features grow the pool for everyone.</li>
+    <li><b>Seats can be lost.</b> A recruit idle for 24 h goes back to the pool, so factions keep what they use.</li>
+    <li><b>The rates are a starting point.</b> The Architect tunes them per chapter, and the Chronicler announces each reward in the story.</li>
+  </ul>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">How factions choose the future</span>
+  <h2>The petition loop</h2>
+  <p>A petition is one of the rewards. A faction earns it through accomplishments, then spends it on the feature it wants most.</p>
+</div>
+<div class="wide">
+  <div class="loop">
+    <div><span class="n">step 1</span><h3>Accomplish</h3><p>Accomplishments earn petitions (see the table above). They are computed by a host tool, not by the engine.</p></div>
+    <div><span class="n">step 2</span><h3>Petition</h3><p>The faction picks a feature from the menu. The pick comes from its creed weights plus what the Chronicler argues for.</p></div>
+    <div><span class="n">step 3</span><h3>Charter</h3><p>The Architect approves it and it becomes a dev ticket. We build the feature through <code>engine-change</code>.</p></div>
+    <div><span class="n">step 4</span><h3>Quest</h3><p>The feature ships behind a short charter quest in content. Any player who finishes it gets access, and the petitioning faction finishes it first.</p></div>
+    <div><span class="n">step 5</span><h3>Measure</h3><p>Before and after numbers: trip ticks, xp/h and server tick time at N. The result goes into the next chapter.</p></div>
+  </div>
+</div>
+<div class="col">
+  <div class="callout"><b>Why a quest gate?</b> A quest is how a feature becomes a fact of the world instead of a toggle. It is fair to human players, our quester can already run it, and it gives the Chronicler a story to tell.</div>
+</div>
+</section>
+
+<section>
+<div class="wide">
+  <span class="eyebrow">The menu · features absent from rev 274, sorted by tick effect</span>
+  <h2>What the factions can ask for</h2>
+  <p class="soft" style="max-width:44rem">"Future" here means absent from our engine and content today. Each feature is reimagined to fit our world and the frozen client. <b>Lives on</b> says where its cost lands. <b>World-0 effect</b> is an estimate until rule 5 measures it.</p>
+  <div class="tbl">
+  <table>
+    <thead><tr><th>Feature</th><th>Who</th><th>What it is, within the client API</th><th>Lives on</th><th>World-0 effect</th></tr></thead>
+    <tbody>
+      <tr class="tierhead"><td colspan="5"><span class="tier t1">subtract</span> Makes world-0 cheaper. These ship first.</td></tr>
+      <tr><td>Teleport tablets</td><td><span class="who" style="--c:var(--t-ninth)"></span><span class="who" style="--c:var(--t-charter)"></span></td><td>Objs with a break op that teleports. Made from runes at a lectern. Also a webwalk transport edge.</td><td>personal</td><td class="num">negative · fewer walk clicks</td></tr>
+      <tr><td>Deposit boxes</td><td><span class="who" style="--c:var(--t-charter)"></span><span class="who" style="--c:var(--t-green)"></span></td><td>Locs at resource sites that reuse the bank deposit interface.</td><td>personal</td><td class="num">negative · shorter loops</td></tr>
+      <tr><td>Satchel (replaces beast of burden)</td><td><span class="who" style="--c:var(--t-ninth)"></span></td><td>An item backed by varps, with a storage interface. It holds about one extra load, so there's no follower NPC.</td><td>personal</td><td class="num">negative · fewer trips</td></tr>
+      <tr><td>Central exchange</td><td><span class="who" style="--c:var(--t-charter)"></span></td><td>An offer interface at a clerk NPC. A separate exchange service matches orders and the world delivers to the bank. It replaces most desk trades.</td><td>off-tick service</td><td class="num">negative · fewer 2-player trades</td></tr>
+      <tr class="tierhead"><td colspan="5"><span class="tier t1">free</span> No measurable cost on any world.</td></tr>
+      <tr><td>Faction tabards and banners</td><td>all</td><td>Recoloured obj and loc configs, packed into the cache.</td><td>cache</td><td class="num">0 · appearance updates only on equip</td></tr>
+      <tr><td>Guild channel</td><td>all · <b>first</b></td><td>Public chat that starts with <code>/</code> goes to the friend server, which sends it to the faction's members on every world as a private or game message. That's cheaper than public chat, which every nearby observer receives.</td><td>friend server</td><td class="num">≤ 0</td></tr>
+      <tr><td>Standing, chronicle, petitions</td><td>all</td><td>Host tools and the Chronicler pod. The world never sees them.</td><td>off-tick</td><td class="num">0</td></tr>
+      <tr class="tierhead"><td colspan="5"><span class="tier t2">replace</span> Costs something, but it's paid by bots leaving a job that costs as much or more.</td></tr>
+      <tr><td>Slayer (stat 18)</td><td><span class="who" style="--c:var(--t-oath)"></span></td><td>A task master who gives tasks through dialogue and tracks them in varps. The client already names slot 18 <code>slayer</code>. Tasks are spread over many monster sites, with no single hotspot.</td><td>sparse sites</td><td class="num">≈ the combat it replaces</td></tr>
+      <tr><td>Hunter (stat 19)</td><td><span class="who" style="--c:var(--t-green)"></span></td><td>Trap locs with catch timers on the player's queue: set a trap, wait, collect. Few clicks, and the skill tab interface needs a cache edit.</td><td>unused map squares</td><td class="num">below woodcutting · fewer clicks</td></tr>
+      <tr><td>Wave arena</td><td><span class="who" style="--c:var(--t-oath)"></span></td><td>A single-player arena on an unused map square, with existing monsters. A few copies on separate squares, never one crowded room.</td><td>unused map squares</td><td class="num">≈ the combat it replaces</td></tr>
+      <tr><td>Faction halls (Construction-lite, stat 21)</td><td><span class="who" style="--c:var(--t-green)"></span></td><td>A fixed hall per faction. Furniture spots are locs that change rarely, and builds are long timed actions.</td><td>unused map squares</td><td class="num">≈ 0</td></tr>
+      <tr class="tierhead"><td colspan="5"><span class="tier t3">capped</span> Dense by nature. It only runs within a participant cap set from measured tick time.</td></tr>
+      <tr><td>Faction war</td><td>all</td><td>Two sides hold a keep for a set time. Its cost is mostly observers seeing each other, so the cap comes from a benchmark (e.g. 40 vs 40), not a guess.</td><td>one arena</td><td class="num">+ measured · capped</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="soft small" style="max-width:44rem">Dropped because they need client changes: dynamic instanced houses, and new chat or offer packets. Unused map squares stand in for instances.</p>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">The Chronicler · local model</span>
+  <h2>A narrator with a short leash</h2>
+  <p>Once an hour the Chronicler reads a compact world summary. It covers faction ledgers, Standing, deaths, triage incident clusters, trades between factions and the last chapter. From that it writes the next chapter: a short piece of prose for flavor, plus directives the Architect can approve. A validator checks every name against our knowledge layer (items, places, jobs, quests). A chapter that cites something unknown is rejected and regenerated.</p>
+<pre><span class="c">// chapter.json (llama.cpp grammar-constrained output)</span>
+{
+  <span class="k">"chapter"</span>: 14,
+  <span class="k">"title"</span>: <span class="s">"The Iron Debt"</span>,
+  <span class="k">"prose"</span>: <span class="s">"The Oath lost three Steels at the giants. The Charter calls it waste. The Oath calls it tuition."</span>,
+  <span class="k">"directives"</span>: [
+    { <span class="k">"faction"</span>: <span class="s">"charter"</span>, <span class="k">"kind"</span>: <span class="s">"deliver"</span>, <span class="k">"item"</span>: <span class="s">"iron_bar"</span>, <span class="k">"qty"</span>: 500, <span class="k">"to"</span>: <span class="s">"oath"</span> },
+    { <span class="k">"faction"</span>: <span class="s">"oath"</span>,    <span class="k">"kind"</span>: <span class="s">"quest"</span>,   <span class="k">"quest"</span>: <span class="s">"waterfall"</span>, <span class="k">"champion"</span>: true }
+  ],
+  <span class="k">"petition"</span>: { <span class="k">"faction"</span>: <span class="s">"oath"</span>, <span class="k">"feature"</span>: <span class="s">"wave_arena"</span>, <span class="k">"argument"</span>: <span class="s">"…"</span> },
+  <span class="k">"chatter"</span>: [ { <span class="k">"bot"</span>: <span class="s">"champion:oath"</span>, <span class="k">"say"</span>: <span class="s">"Tuition is paid in blood."</span> } ]
+}</pre>
+  <ul class="tight">
+    <li><b>Directives</b> map one to one onto existing jobs, ERRAND deliveries and quester specs. A kind the bots can't run yet is a validation error.</li>
+    <li><b>Chatter</b> is a few public-chat lines per chapter, spoken by champions. It is rate-limited and costs nothing measurable on the tick.</li>
+    <li><b>The chronicle</b> is kept as one append-only file. The spectate dashboard can show it as the world's history.</li>
+  </ul>
+  <h3 style="margin:1.5rem 0 .5rem">Hardware and hosting</h3>
+  <p>This host has an RTX 3060 with 12 GB and 46 GB of free RAM. The cluster budget is 10 CPUs and 24 GB. That points to two candidate classes to benchmark: <b>7–8B models at Q4</b> (about 5 GB) and <b>14B at Q4</b> (about 9 GB, GPU only in practice). Run them on llama.cpp's server for its JSON grammar mode, and pick the model by validator pass rate, not by vibes.</p>
+  <div class="callout"><b>Blocker: GPU vs the cluster rule.</b> Everything runs in minikube <code>rsarmy</code>. Giving it the GPU means recreating the cluster with GPU flags and the NVIDIA container toolkit in WSL's Docker, and only you can run <code>rsarmy-recreate</code>. A chapter an hour is a light load, so a 7–8B model on 3–4 cluster CPUs can likely write one in a couple of minutes. That's an estimate; phase F3 measures it.</div>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">Phases · roadmap style, each with an exit</span>
+  <h2>How we'd build it</h2>
+  <div class="phase"><div class="id">F0</div><div><h3>Meter</h3>
+    <ul><li>The engine books per-player tick cost (writes, pathing, visibility, scripts) under the bot's current job and reports it through the TickRing.</li><li>Finish the open phase 1 benchmark: spread-out and active bots, not only clustered idle ones.</li><li>A <code>rsarmy.dev/faction</code> label and a Faction object. Create the Architect account.</li></ul>
+    <p class="exit"><b>Exit:</b> a table of µs per bot-tick for every current job. That table is the price list new features are judged against.</p></div></div>
+  <div class="phase"><div class="id">F1</div><div><h3>Headroom</h3>
+    <ul><li>Merge write batching. Bots send client-routed waypoints.</li></ul>
+    <p class="exit"><b>Exit:</b> the world-0 median falls by a measured amount at the same player count, with zero bot desyncs over 1 h.</p></div></div>
+  <div class="phase"><div class="id">R1</div><div><h3>Rewards go live</h3>
+    <ul><li><code>bots/tools/accomplish.py</code> reads the DB, hiscores and logs into accomplishments. The Architect awards recruits, grants and claims. A recruit becomes a new Bot CR in that faction's curriculum, with logins staggered under the bcrypt limit.</li></ul>
+    <p class="exit"><b>Exit:</b> the first recruits arrive because of a verified accomplishment. Growth toward about 1,000 keeps the mean ≤ 300 ms and p99 &lt; 600 ms, with the bot pods' CPU reported. Reaching 1,000 also closes roadmap phase 3.</p></div></div>
+  <div class="phase"><div class="id">F2</div><div><h3>Voice and tabards</h3>
+    <ul><li>Guild channel through the friend server. Tabards. Leaders turn edicts into job settings.</li></ul>
+    <p class="exit"><b>Exit:</b> an edict typed by the Architect changes the target faction's jobs within one chapter. World-0's change stays within noise.</p></div></div>
+  <div class="phase"><div class="id">F3</div><div><h3>Chronicler</h3>
+    <ul><li>A llama.cpp pod on CPU, with a JSON grammar, a validator and a chapter file.</li></ul>
+    <p class="exit"><b>Exit:</b> 24 hourly chapters with no invalid directive executed. Quote seconds per chapter and the pod's CPU, taken from the cluster's 10-CPU budget.</p></div></div>
+  <div class="phase"><div class="id">F4</div><div><h3>First subtracting unlock</h3>
+    <ul><li>Teleport tablets through the whole petition, charter quest and measure loop.</li></ul>
+    <p class="exit"><b>Exit:</b> fewer trip ticks and a lower world-0 tick, both measured with the feature on and off.</p></div></div>
+  <div class="phase"><div class="id">F5</div><div><h3>Replacing content, then rivalry</h3>
+    <ul><li>Slayer, Hunter and the wave arena on sparse sites. Then faction war under a measured cap.</li></ul>
+    <p class="exit"><b>Exit:</b> each new job's µs per bot-tick is at or below the job its bots left. World-0's mean is no higher than at F1.</p></div></div>
+  <div class="phase"><div class="id">R2</div><div><h3>To the cap, then past it</h3>
+    <ul><li>Incremental visibility and native encoding, then 2,047 bots. Prototype slot remapping and a parallel tick, each decided in DECISIONS.md with numbers.</li></ul>
+    <p class="exit"><b>Exit:</b> 2,047 bots under the 300 ms line. Then a stated rung-4 target is either met or documented as out of reach, with the reason.</p></div></div>
+</div>
+</section>
+
+<section>
+<div class="col">
+  <span class="eyebrow">For you to decide</span>
+  <h2>Eight calls before anything is built</h2>
+  <ol class="decisions">
+    <li><b>Client routefinder on world-0?</b> It removes server BFS for walk clicks, but bots must send correct waypoints, and a bad one walks a bot wrong.<span class="rec">Yes, behind a config flag, after a 1 h desync-free run with a few bots.</span></li>
+    <li><b>Faction war cap?</b> It's the one feature that is dense by design.<span class="rec">Set the cap from an F0 benchmark, so a full war adds no more than 15 ms to the mean.</span></li>
+    <li><b>How high, and by when?</b> Rungs 1–3 fit our current engine path. Rung 4 means a parallel world tick, which is a big engine project.<span class="rec">Commit to rung 3 (2,047) now. Decide on rung 4 when R2's numbers are in.</span></li>
+    <li><b>Who is the Architect?</b><span class="rec">A separate account, so <code>mvb</code> stays your staff and dev identity.</span></li>
+    <li><b>Where does the model run?</b><span class="rec">CPU in the cluster for F3. Fold the GPU into the next recreate you already plan.</span></li>
+    <li><b>Faithful or reimagined features?</b><span class="rec">Reimagined, within the frozen client and in our own lore.</span></li>
+    <li><b>Is the lineup right?</b> Four houses, plus the optional Unbanked.<span class="rec">Four now. Add the Unbanked with faction war.</span></li>
+    <li><b>What tone should the chronicle take?</b><span class="rec">Dry and wry, with short lines.</span></li>
+  </ol>
+  <p class="soft">If this direction holds, the next step is an ADR in <code>docs/DECISIONS.md</code> ("one world; a new job costs no more per bot-tick than the one it replaces; recruits come only from measured headroom under a 300 ms mean") and a "Track: factions" in <code>docs/ROADMAP.md</code>, then F0.</p>
+</div>
+</section>

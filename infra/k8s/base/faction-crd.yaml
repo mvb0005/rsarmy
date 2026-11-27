@@ -1,0 +1,66 @@
+# Faction: one per faction under the Architect (docs/FACTIONS.md). Spec = identity (hand-written, in
+# infra/k8s/army/factions.yaml); status = membership and the reward ledger summary, written by
+# bots/tools/factions.py. Bots join a faction by the label rsarmy.dev/faction=<faction name>.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: factions.rsarmy.dev
+spec:
+  group: rsarmy.dev
+  scope: Namespaced
+  names: {kind: Faction, plural: factions, singular: faction, shortNames: [fac]}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Title, type: string, jsonPath: .spec.title}
+        - {name: Seat, type: string, jsonPath: .spec.seat}
+        - {name: Members, type: integer, jsonPath: .status.members}
+        - {name: Online, type: integer, jsonPath: .status.online}
+        - {name: Recruits, type: integer, jsonPath: .status.recruitsAwarded}
+        - {name: Unlocks, type: string, jsonPath: .status.unlocks}
+        - {name: Leader, type: string, jsonPath: .spec.leader}
+        - {name: House, type: string, jsonPath: .spec.house.name, priority: 1}
+        - {name: Synced, type: date, jsonPath: .status.updated}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [title, groups]
+              properties:
+                title: {type: string, description: "display name (The Ninth Altar)"}
+                creed: {type: string}
+                motto: {type: string}
+                seat: {type: string, description: "home bank / region"}
+                colour: {type: string, description: "heraldic tincture, #rrggbb"}
+                leader: {type: string, description: "account name of the faction leader (receives edicts)"}
+                groups:
+                  type: array
+                  items: {type: string, enum: [rc, fleet, steels, supply, wood]}
+                  description: "swarm groups whose Bots belong to this faction by default (bots-import labels new Bots)"
+                covets: {type: array, items: {type: string}, description: "feature ids from the menu it wants, in order"}
+                backstory: {type: string, description: "the leader's story (docs/FACTIONS.md)"}
+                house:
+                  type: object
+                  description: "the faction's house in the Wilderness, controlled by its leader"
+                  properties:
+                    name: {type: string}
+                    place: {type: string}
+                    wildernessLevel: {type: integer}
+                bankers:
+                  type: array
+                  items: {type: string}
+                  description: "accounts allowed to bank, note and trade across factions; empty = every member. The Unbanked: Oathbreaker only, and members trade him their items to bank"
+            status:
+              type: object
+              properties:
+                members: {type: integer}
+                online: {type: integer, description: "members whose Bot phase is not Offline/Paused"}
+                byJob: {type: object, additionalProperties: {type: integer}}
+                recruitsAwarded: {type: integer, description: "recruit seats granted by the Architect (ledger)"}
+                unlocks: {type: string, description: "comma list of features this faction chartered"}
+                updated: {type: string, format: date-time}
