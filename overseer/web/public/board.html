@@ -117,6 +117,21 @@ button:disabled { color: var(--muted); cursor: default; }
 .login { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .login input { font: 11px var(--body); padding: 3px 5px; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); background: var(--hi); color: var(--ink); width: 150px; }
 .persona { font-size: 11px; color: var(--muted); }
+/* poll box: classic message-board bars */
+.pollbody { padding: 10px 12px; display: grid; gap: 12px; }
+.pf { display: grid; gap: 4px; }
+.pft { font: 700 12px/1.2 var(--pixel); letter-spacing: .4px; border-bottom: 1px dotted var(--rule); padding-bottom: 3px; }
+.pr { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(80px, 1fr) 110px; gap: 2px 10px; align-items: center; font-size: 12px; }
+.pr .pa { grid-column: 1 / -1; font-size: 10px; margin-top: -2px; }
+.pr.win .pn > span { font-weight: bold; }
+.pr .pn b { color: var(--gold); }
+.pb { height: 12px; border: 1px solid var(--lo); background: var(--row-b); }
+.pb i { display: block; height: 100%; background: linear-gradient(180deg, var(--head1), var(--head2)); }
+.pr.win .pb i { background: linear-gradient(180deg, var(--gold), #8a6a10); }
+.pv { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted); text-align: right; }
+.ballot { font-size: 12px; display: grid; gap: 4px; }
+.bgrid { display: grid; gap: 2px; }
+@media (max-width: 560px) { .pr { grid-template-columns: minmax(0, 1fr) 90px; } .pr .pb { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>
@@ -248,6 +263,7 @@ function viewBoard(id) {
     const views = 37 + (fnv(t.id) % 400) + t.posts.length * 23;
     list.append(el("div", { class: "row" }, el("div", {}, icon(t.sticky ? "sticky" : "thread")),
       el("div", {}, t.sticky ? el("span", { class: "tag sticky", text: "Sticky" }) : null, t.tag && !t.sticky ? el("span", { class: "tag", text: t.tag }) : null,
+        (S.polls || []).some(p => p.thread === t.id) ? el("span", { class: "tag", text: "Poll" }) : null,
         el("a", { href: "#t-" + t.id, text: t.title }), el("div", { class: "desc" }, "by ", nameLink(first.author))),
       el("div", { class: "num", "data-l": "Replies:", text: String(t.posts.length - 1) }), el("div", { class: "num", "data-l": "Views:", text: String(views) }),
       el("div", { class: "last" }, when(lp.at), el("br"), "by ", nameLink(lp.author))));
@@ -279,9 +295,65 @@ function viewThread(id) {
       m.sig ? el("div", { class: "sig", text: m.sig }) : (m.guest ? el("div", { class: "sig guest", text: "This poster has no account. The board has no idea how they got in." }) : null));
     box.append(el("article", { class: "post" }, who, msg));
   });
-  const out = [crumbs(el("a", { href: "#b-" + b?.id, text: b?.name || "Board" }), el("span", { text: t.title })), box];
+  const poll = (S.polls || []).find(p => p.thread === t.id);
+  const out = [crumbs(el("a", { href: "#b-" + b?.id, text: b?.name || "Board" }), el("span", { text: t.title })), poll ? pollBox(poll) : null, box].filter(Boolean);
   if (S.key && !t.locked) out.push(replyBox(t));
   return out;
+}
+const HOUSE_SHORT = { "falador-charter": "Charter", "ninth-altar": "Altar", "greenwardens": "Wardens", "iron-oath": "Oath", "unbanked": "Unbanked" };
+const HOUSE_CLASS = { "falador-charter": "charter", "ninth-altar": "ninth", "greenwardens": "green", "iron-oath": "oath", "unbanked": "unbanked" };
+function pollBox(p) {
+  const T = p.tally || { ballots: 0, factions: [] };
+  const box = el("section", { class: "box poll" }, el("div", { class: "cap" }, el("span", { text: "Poll: " + p.title }),
+    el("span", { text: `${p.status === "closed" ? "Closed" : "Open"} · ${T.ballots} ballots` })));
+  const body = el("div", { class: "pollbody" });
+  if (p.about) body.append(el("p", { class: "desc", text: p.about }));
+  const byHouse = Object.entries(T.by_house || {});
+  if (byHouse.length) body.append(el("div", { class: "desc" }, "Who voted: ", ...byHouse.flatMap(([h, n], i) => [i ? " · " : "", el("span", { class: "f-" + (HOUSE_CLASS[h] || "chronicle"), text: `${HOUSE_SHORT[h] || h} ${n}` })])));
+  for (const f of p.factions) {
+    const r = (T.factions || []).find(x => x.faction === f.faction) || { totals: {}, fives: {}, avg_by_house: {} };
+    const max = Math.max(1, ...Object.values(r.totals || {}));
+    const sec = el("div", { class: "pf" }, el("div", { class: "pft f-" + (HOUSE_CLASS[f.faction] || "chronicle"), text: f.title }));
+    const feats = f.features.slice().sort((a, b) => (r.totals[b.id] || 0) - (r.totals[a.id] || 0));
+    for (const x of feats) {
+      const tot = r.totals[x.id] || 0, win = r.winner === x.id && T.ballots > 0;
+      const avg = Object.entries(r.avg_by_house || {}).map(([h, a]) => `${HOUSE_SHORT[h] || h} ${a[x.id]}`).join(" · ");
+      sec.append(el("div", { class: "pr" + (win ? " win" : "") },
+        el("div", { class: "pn" }, win ? el("b", { text: "★ " }) : null, el("span", { text: x.name || x.id }), el("div", { class: "desc", text: x.what || "" })),
+        el("div", { class: "pb" }, el("i", { style: `width:${Math.round(100 * tot / max)}%` })),
+        el("div", { class: "pv", text: `${tot} pts · ${r.fives[x.id] || 0}×5` }),
+        el("div", { class: "pa desc", text: avg ? "avg " + avg : "" })));
+    }
+    if (r.own_house_pick && r.winner && r.own_house_pick !== r.winner) {
+      const own = f.features.find(x => x.id === r.own_house_pick);
+      sec.append(el("div", { class: "desc", text: `Its own members alone would have picked ${own ? own.name : r.own_house_pick}.` }));
+    }
+    body.append(sec);
+  }
+  // look up one voter's ballot
+  const inp = el("input", { id: "ballot-who", list: "ballot-names", placeholder: "Account name", "aria-label": "Account name" });
+  const dl = el("datalist", { id: "ballot-names" });
+  for (const m of S.members || []) dl.append(el("option", { value: m.name }));
+  const go = el("button", { type: "submit", text: "Show ballot" });
+  const out = el("div", { class: "ballot", "aria-live": "polite" });
+  const form = el("form", { class: "login" }, el("span", { text: "How did they vote? " }), inp, dl, go);
+  form.addEventListener("submit", async e => {
+    e.preventDefault(); const name = inp.value.trim(); if (!name) return;
+    out.replaceChildren("Looking…");
+    try {
+      const r = await fetch(`/board/api/ballot?poll=${encodeURIComponent(p.id)}&name=${encodeURIComponent(name)}`);
+      if (!r.ok) { out.replaceChildren(`No ballot from ${name}.`); return; }
+      const bl = await r.json();
+      const grid = el("div", { class: "bgrid" });
+      for (const f of p.factions) grid.append(el("div", {}, el("b", { class: "f-" + (HOUSE_CLASS[f.faction] || "chronicle"), text: f.title + ": " }),
+        f.features.map(x => `${x.name || x.id} ${bl.scores?.[f.faction]?.[x.id] ?? "?"}`).join(" · ")));
+      out.replaceChildren(el("div", {}, el("b", { class: "f-" + (HOUSE_CLASS[bl.house] || "chronicle"), text: bl.name }), ` (${HOUSE_SHORT[bl.house] || bl.house})`),
+        grid, bl.why ? el("div", { class: "q" }, el("div", { class: "qh", text: bl.name + " wrote:" }), bl.why) : null);
+    } catch { out.replaceChildren("The board can't be reached."); }
+  });
+  body.append(form, out);
+  box.append(body);
+  return box;
 }
 function replyBox(t) {
   const ta = el("textarea", { id: "reply-" + t.id, "aria-label": "Your reply as the Architect", placeholder: "Speak, Architect. [b]bold[/b], [i]italic[/i] and [quote=Name]…[/quote] work." });
@@ -376,7 +448,7 @@ async function load() {
     S.failed = false;
     if (d.version === S.version) return;
     const typing = document.activeElement && document.activeElement.tagName === "TEXTAREA" && document.activeElement.value.trim();
-    S.version = d.version; S.boards = d.boards; S.threads = d.threads; S.members = d.members; S.site = d.site;
+    S.version = d.version; S.boards = d.boards; S.threads = d.threads; S.members = d.members; S.site = d.site; S.polls = d.polls || [];
     if (!typing) render();
   } catch { S.failed = true; if (!S.boards) render(); }
 }

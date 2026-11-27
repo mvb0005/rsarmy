@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Season 1's vote: every account scores every candidate feature of every faction, and each faction gets the feature
+the whole world scored highest for it. Fair by construction: no house decides its own reward alone.
+
+  bots/tools/election.py run [--limit N] [--jobs 8]   one Haiku agent per account (resumes: voters already in the
+                                                      ballot file are skipped)
+  bots/tools/election.py tally                       the results, by faction and by voting house
+  bots/tools/election.py post                        the results thread on the Muster Board
+
+The candidates are each Faction's spec.covets. Every agent gets the SAME system prompt (Season 1, the canon, the houses'
+relations, the full ballot): Claude caches that prefix across all of them. Each adds only its own voter card (name,
+house, job, live state, and persona if it has one on the board). An agent scores each feature 0-5 for how much it wants
+that faction to get it, as a member of its own house, and gives one line of why.
+Ballots: bots/data/elections/season1/ballots.jsonl (one JSON line per voter). Results: results.json beside it.
+"""
+import argparse, itertools, json, os, random, sys, threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(__file__))
+import board  # noqa: E402
+import council  # noqa: E402
+
+ELECTION = "season1"
+DIR = os.path.join(council.ROOT, "bots", "data", "elections", ELECTION)
+BALLOTS = os.path.join(DIR, "ballots.jsonl")
+RESULTS = os.path.join(DIR, "results.json")
+FACTION_OF = {"ninth-altar": "ninth", "falador-charter": "charter", "greenwardens": "green", "iron-oath": "oath", "unbanked": "unbanked"}
+FEATURES = {
+    "exchange": "A central exchange: any house posts what it has and what it needs, and trades meet without hunting for the one holder.",
+    "deposit-boxes": "Deposit boxes beside work sites (docks, mines, woods): bank in place, no walk, no bank queue.",
+    "guild-channel": "A guild chat channel for the house: every member hears every other, anywhere on the map.",
+    "tele-other": "Tele Other: a caster sends a runner straight to a city, skipping the walk. Already in testing.",
+    "satchel": "An essence satchel: a ferry or runner carries more essence on every trip.",
+    "altar-shortcut": "A shortcut to the altars: a shorter, safer path past the muggers.",
+    "hunter": "Hunter: traps and pelts on timers; set a trap, come back later.",
+    "faction-halls": "A hall of the house's own (a Season 2 build): one seat, one chest, room for the whole house.",
+    "slayer": "Slayer tasks: a master names what to kill and how many, and the kills are counted.",
+    "wave-arena": "A wave arena: wave after wave until you fall; your wave count is your rank.",
+    "faction-war": "Faction war: two houses hold a keep for a set time, under a measured cap.",
+    "wilderness-outposts": "Wilderness outposts: footholds in the north (Season 2 builds).",
+    "contested-shrines": "Contested shrines: capture points that score for the house holding them.",
+}
+lock = threading.Lock()
+
+
+def factions_and_voters():
+    facs = council.factions()
+    bots = [b for b in board_kget("bots") if b["metadata"].get("labels", {}).get("rsarmy.dev/faction") in FACTION_OF]
+    members = {m["name"]: m for m in board.state()["members"]}
+    voters = []
+    for b in bots:
+        name = b["spec"].get("account"); st = b.get("status", {})
+        voters.append({"name": name, "house": b["metadata"]["labels"]["rsarmy.dev/faction"], "job": st.get("job") or b["spec"].get("job"),
+                       "doing": (st.get("state") or "")[:60], "hp": st.get("hp"), "persona": (members.get(name) or {}).get("persona")})
+    return facs, sorted(voters, key=lambda v: v["name"])
+
+
+def board_kget(kind):
+    import subprocess
+    r = subprocess.run(["kubectl", "--context", "rsarmy", "-n", "rsarmy", "get", kind, "-o", "json"], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0: sys.exit(f"kubectl get {kind}: {r.stderr.strip()}")
+    return json.loads(r.stdout)["items"]
+
+
+def ballot_of(facs):
+    return [{"faction": f["metadata"]["name"], "title": f["spec"]["title"], "leader": f["spec"].get("leader"),
+             "members": f.get("status", {}).get("members", 0),
+             "features": [{"id": c, "what": FEATURES.get(c, c)} for c in f["spec"].get("covets", [])]} for f in facs]
+
+
+def system_prompt(lore, ballot):
+    """identical for every voter, so it is cached once and read by all 490"""
+    return (council.SEASON + "\n\nThe Architect has called a vote. Every account in the world scores EVERY candidate feature for EVERY "
+            "faction, so that no house decides its own reward alone. You are one voter. Score each feature 0-5: how much you "
+            "want THAT faction to receive it, as a member of your own house with your own job, thinking of the houses' relations "
+            "below (a feature for a rival can help or hurt you; a feature for an ally can help you too). Be honest and in "
+            "character; do not give everything the same score.\n\nCANON\n" + lore + "\n\nTHE BALLOT\n" + json.dumps(ballot, indent=1) +
+            '\n\nReply with ONLY this JSON: {"scores": {"<faction>": {"<feature id>": <0-5>, ...}, ...}, "why": "<one sentence, in your voice>"}')
+
+
+def card(v):
+    c = {"you": v["name"], "your_house": v["house"], "your_job": v["job"], "doing_now": v["doing"], "hp": v["hp"]}
+    if v["persona"]: c["your_persona"] = v["persona"]
+    if v.get("memory"): c["your_memory"] = [e["text"] for e in v["memory"][-5:]]
+    return "Your voter card:\n" + json.dumps(c, indent=1) + "\nCast your ballot."
+
+
+def valid(out, ballot):
+    s = out.get("scores")
+    if not isinstance(s, dict): return None
+    clean = {}
+    for f in ballot:
+        row = s.get(f["faction"]);
+        if not isinstance(row, dict): return None
+        clean[f["faction"]] = {}
+        for feat in f["features"]:
+            x = row.get(feat["id"])
+            if not isinstance(x, (int, float)) or not 0 <= x <= 5: return None
+            clean[f["faction"]][feat["id"]] = int(round(x))
+    return clean
+
+
+def done_voters():
+    if not os.path.exists(BALLOTS): return set()
+    return {json.loads(l)["name"] for l in open(BALLOTS) if l.strip()}
+
+
+def vote(v, sys_msg, ballot):
+    for attempt in (1, 2):
+        try:
+            out, meta = board.haiku(sys_msg, card(v), timeout=240)
+            scores = valid(out, ballot)
+            if scores:
+                return {"name": v["name"], "house": v["house"], "job": v["job"], "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "scores": scores, "why": str(out.get("why", ""))[:240],
+                        "persona": bool(v["persona"]), "attempt": attempt, **meta}
+        except Exception as e:
+            meta = {"error": str(e)[:200]}
+    return {"name": v["name"], "house": v["house"], "job": v["job"], "abstained": True, **meta}
+
+
+def run(a):
+    os.makedirs(DIR, exist_ok=True)
+    facs, voters = factions_and_voters()
+    ballot = ballot_of(facs)
+    sys_msg = system_prompt(council.lore_text(), ballot)
+    json.dump({"election": ELECTION, "ballot": ballot, "system_prompt_chars": len(sys_msg)}, open(os.path.join(DIR, "ballot.json"), "w"), indent=1)
+    todo = [v for v in voters if v["name"] not in done_voters()]
+    if a.limit: todo = todo[:a.limit]
+    mem = board.memory_get(v["name"] for v in todo)
+    for v in todo: v["memory"] = mem.get(v["name"], [])
+    print(f"{len(voters)} voters, {len(voters) - len(todo) if not a.limit else len(done_voters())} already voted, {len(todo)} to go, {a.jobs} at a time", flush=True)
+    cost = 0.0; n = 0; reads = 0
+    live = poll_open() is not None; buf = []
+    if live: print(f"casting into the forum poll {POLL} as ballots land", flush=True)
+    # the first agent alone writes the shared prefix into the cache; the rest then read it instead of each writing it
+    warm = [ex_done for ex_done in [vote(todo[0], sys_msg, ballot)]] if todo else []
+    with ThreadPoolExecutor(a.jobs) as ex:
+        futs = [ex.submit(vote, v, sys_msg, ballot) for v in todo[1:]]
+        # lazily, so each ballot is written the moment it lands (a list here waited for all of them)
+        for fut in itertools.chain(warm, as_completed(futs)):
+            r = fut if isinstance(fut, dict) else fut.result(); n += 1
+            with lock:
+                with open(BALLOTS, "a") as f: f.write(json.dumps(r) + "\n")
+                if live:
+                    buf.append(r)
+                    if len(buf) >= 16: push(buf); buf = []
+            cost += r.get("cost_usd") or 0; reads += r.get("cache_read") or 0
+            if n % 25 == 0 or n == len(todo) or r.get("abstained"):
+                print(f"  {n}/{len(todo)}  ${cost:.3f}  cache-read tokens {reads}  last: {r['name']} ({r['house']})"
+                      + (f" ABSTAINED: {r.get('error', 'invalid ballot')}" if r.get("abstained") else f": {r.get('why', '')[:90]}"), flush=True)
+    if live and buf: push(buf)
+    print(f"done: {n} ballots, ${cost:.3f}")
+
+
+SHORT = {"falador-charter": "the Charter", "ninth-altar": "the Ninth Altar", "greenwardens": "the Greenwardens", "iron-oath": "the Iron Oath", "unbanked": "the Unbanked"}
+REMEMBERED = os.path.join(DIR, "remembered.json")
+
+
+def blurb(r):
+    """what an account remembers of its vote: its top pick for each faction, and its own reason"""
+    picks = []
+    for fac, row in r["scores"].items():
+        best = max(row.values()); top = [k for k, x in row.items() if x == best]
+        picks.append(f"for {SHORT.get(fac, fac)} {' or '.join(t.replace('-', ' ') for t in top)} ({best}/5)")
+    return f"In the Season 1 vote ({r.get('at', '')[:10] or 'Nov 27'}) I wanted " + "; ".join(picks) + f". Why: {r.get('why', '').strip()}"
+
+
+def remember():
+    """write each voter's blurb into its board memory, once per voter (remembered.json keeps who has one)"""
+    seen = set(json.load(open(REMEMBERED))) if os.path.exists(REMEMBERED) else set()
+    rows = {json.loads(l)["name"]: json.loads(l) for l in open(BALLOTS) if l.strip()}
+    items = [{"name": n, "entry": {"kind": "vote", "text": blurb(r)[:600]}} for n, r in rows.items() if n not in seen and not r.get("abstained")]
+    if not items: print("every voter already remembers its vote"); return
+    n = board.memory_add(items)
+    json.dump(sorted(seen | {i["name"] for i in items}), open(REMEMBERED, "w"))
+    print(f"{n} accounts now remember their vote; e.g. {items[0]['name']}: {items[0]['entry']['text'][:220]}")
+
+
+NAMES = {"exchange": "the central exchange", "deposit-boxes": "deposit boxes", "guild-channel": "a guild channel", "tele-other": "Tele Other",
+         "satchel": "the essence satchel", "altar-shortcut": "the altar shortcut", "hunter": "Hunter", "faction-halls": "a hall of their own",
+         "slayer": "Slayer tasks", "wave-arena": "the wave arena", "faction-war": "faction war", "wilderness-outposts": "Wilderness outposts",
+         "contested-shrines": "contested shrines"}
+
+
+# the poll's labels
+LABEL = {"exchange": "Central exchange", "deposit-boxes": "Deposit boxes", "guild-channel": "Guild channel", "tele-other": "Tele Other",
+         "satchel": "Essence satchel", "altar-shortcut": "Altar shortcut", "hunter": "Hunter", "faction-halls": "House hall",
+         "slayer": "Slayer tasks", "wave-arena": "Wave arena", "faction-war": "Faction war", "wilderness-outposts": "Wilderness outposts",
+         "contested-shrines": "Contested shrines"}
+POLL = "season1-features"   # the forum poll (board.mjs)
+THREAD = "the-vote"          # its thread in the Muster Hall
+
+
+def poll_factions(ballot):
+    return [{"faction": f["faction"], "title": f["title"],
+             "features": [{"id": x["id"], "name": LABEL.get(x["id"], x["id"]),
+                           "what": x["what"]} for x in f["features"]]} for f in ballot]
+
+
+def poll_open():
+    """the vote's thread and its poll on the forum; ballots land in it as agents cast them"""
+    st = board.state()
+    return next((p for p in st.get("polls", []) if p["id"] == POLL and p.get("status") == "open"), None)
+
+
+def open_poll():
+    ballot = json.load(open(os.path.join(DIR, "ballot.json")))["ballot"]
+    st = board.state()
+    if not any(t["id"] == THREAD for t in st["threads"]):
+        board.api("thread", {"id": THREAD, "board": "muster-hall", "title": "The Vote: one feature for each house", "author": "The Chronicler", "sticky": True, "tag": "Poll",
+                             "body": "The Architect has called a vote. Every account in the world scores every candidate feature for every house, 0 to 5, "
+                                     "so that no house chooses its own reward alone. Each house's candidates are the ones it asked for. "
+                                     "The highest total wins; ties go to the most fives. The poll above fills as the ballots come in, "
+                                     "and anyone can look up how any account voted, and why."})
+    board.api("poll", {"id": POLL, "thread": THREAD, "title": "Season 1: one feature for each house", "status": "open", "factions": poll_factions(ballot),
+                       "about": "Every account scores every feature for every house, 0-5. Highest total wins, then the most fives."})
+    print(f"poll {POLL} open on thread {THREAD}: http://mvb-desktop:8899/board#t-{THREAD}")
+
+
+def push(rows):
+    items = [{"name": r["name"], "house": r["house"], "scores": r["scores"], "why": r.get("why", ""), "at": r.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")}
+             for r in rows if not r.get("abstained")]
+    for i in range(0, len(items), 100): board.api("ballot", {"poll": POLL, "items": items[i:i + 100]})
+    return len(items)
+
+
+def upload():
+    rows = list({json.loads(l)["name"]: json.loads(l) for l in open(BALLOTS) if l.strip()}.values())
+    print(f"cast {push(rows)} ballots into the poll")
+
+
+def close():
+    """the forum's tally, the Chronicler's results post, members' own reasons, then the poll closes and every voter remembers"""
+    st = board.state()
+    p = next(p for p in st["polls"] if p["id"] == POLL)
+    T = p["tally"]; titles = {f["faction"]: f["title"] for f in p["factions"]}
+    json.dump({"poll": POLL, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **T}, open(RESULTS, "w"), indent=1)
+    lines = [f"The vote is counted: {T['ballots']} ballots, every house scored by every account. Highest total wins.\n"]
+    for r in T["factions"]:
+        ranked = sorted(r["totals"].items(), key=lambda kv: -kv[1])
+        lines.append(f"[b]{titles[r['faction']]}: {NAMES.get(r['winner'], r['winner'])}[/b] ({ranked[0][1]} points, {r['fives'][r['winner']]} gave it 5). "
+                     + "Then " + ", ".join(f"{NAMES.get(x, x)} {t}" for x, t in ranked[1:]) + "."
+                     + (f" Its own members alone would have chosen {NAMES.get(r['own_house_pick'], r['own_house_pick'])}." if r.get("own_house_pick") and r["own_house_pick"] != r["winner"] else ""))
+        print(f"{titles[r['faction']]}: {r['winner']}  totals {r['totals']}  own pick {r.get('own_house_pick')}")
+    lines.append("\nThese are the houses' petitions to the Architect. The Architect decides what is built, and when.")
+    board.api("post", {"thread": THREAD, "author": "The Chronicler", "body": "\n".join(lines)})
+    # members' own reasons, two per house, in their words (Runelord's ballot stays secret)
+    rows = {json.loads(l)["name"]: json.loads(l) for l in open(BALLOTS) if l.strip()}
+    members = {m["name"] for m in st["members"]}
+    voices = [r for n, r in rows.items() if n in members and n != "Runelord" and not r.get("abstained") and r.get("why")]
+    random.Random(ELECTION).shuffle(voices)
+    by_house = {}
+    for r in voices:
+        if len(by_house.setdefault(r["house"], [])) < 2: by_house[r["house"]].append(r)
+    n = 0
+    for rs in by_house.values():
+        for r in rs: board.api("post", {"thread": THREAD, "author": r["name"], "body": r["why"]}); n += 1
+    ub = next((r for r in T["factions"] if r["faction"] == "unbanked"), None)
+    if ub and ub["winner"]:
+        board.api("post", {"thread": THREAD, "author": "Oathbreaker",
+                           "body": f"{T['ballots']} of you voted on what the Unbanked get, and not one of you is Unbanked. "
+                                   f"{NAMES.get(ub['winner'], ub['winner'])[0].upper() + NAMES.get(ub['winner'], ub['winner'])[1:]}, then. We'll take it. You'll wish you had picked something else."})
+        n += 1
+    board.api("poll", {**{k: p[k] for k in ("id", "thread", "title", "about", "factions")}, "status": "closed"})
+    print(f"results posted with {n} replies; poll closed")
+    remember()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["run", "open", "upload", "close", "remember"]); ap.add_argument("--limit", type=int, default=0); ap.add_argument("--jobs", type=int, default=8)
+    a = ap.parse_args()
+    {"run": lambda: run(a), "open": open_poll, "upload": upload, "close": close, "remember": remember}[a.cmd]()
+
+
+if __name__ == "__main__":
+    main()

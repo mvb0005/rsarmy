@@ -36,6 +36,48 @@ def api(route, body=None):
 def state(): return api("state")
 
 
+def memory_get(names):
+    """{name: [entries]}: each account's memory (votes, councils), oldest first"""
+    import urllib.parse
+    out = {}
+    names = list(names)
+    for i in range(0, len(names), 100):
+        q = urllib.parse.quote(",".join(names[i:i + 100]))
+        out.update(api(f"memory?names={q}"))
+    return out
+
+
+def memory_add(items):
+    """items: [{name, entry: {kind, text, at?}}], sent in chunks"""
+    n = 0
+    for i in range(0, len(items), 200): n += api("memory", {"items": items[i:i + 200]}).get("n", 0)
+    return n
+
+
+MODEL = "claude-haiku-5-5"
+CLAUDE = os.path.expanduser("~/.local/bin/claude")
+STATE_DIR = os.path.expanduser("~/.local/state/rsarmy")
+
+
+def haiku(sys_msg, user, timeout=300):
+    """one headless Claude Code call on Haiku with no tools; returns (the first JSON object in its answer, {seconds, cost})"""
+    import re, subprocess, time
+    os.makedirs(STATE_DIR, exist_ok=True)
+    t0 = time.time()
+    r = subprocess.run([CLAUDE, "-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                        "--output-format", "json", "--system-prompt", sys_msg, user],
+                       capture_output=True, text=True, timeout=timeout, cwd=STATE_DIR)
+    if r.returncode != 0: raise RuntimeError(f"claude -p failed: {r.stderr.strip()[:300] or r.stdout[:300]}")
+    out = json.loads(r.stdout)
+    txt = out.get("result", "")
+    m = re.search(r"\{.*\}", txt, re.S)
+    if not m: raise RuntimeError(f"no JSON in Haiku's answer: {txt[:200]!r}")
+    u = out.get("usage") or {}
+    return json.loads(m.group(0)), {"seconds": round(time.time() - t0, 1), "cost_usd": out.get("total_cost_usd"),
+                                    "cache_read": u.get("cache_read_input_tokens"), "cache_write": u.get("cache_creation_input_tokens"),
+                                    "input": u.get("input_tokens"), "output": u.get("output_tokens")}
+
+
 def personas():
     try: return json.load(open(PERSONAS))
     except OSError: return {}

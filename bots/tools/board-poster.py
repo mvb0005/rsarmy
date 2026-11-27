@@ -17,9 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import board  # noqa: E402
 import council  # noqa: E402  (canon, factions, known words)
 
-MODEL = "claude-haiku-5-5"
-CLAUDE = os.path.expanduser("~/.local/bin/claude")
-STATE_DIR = os.path.expanduser("~/.local/state/rsarmy")
+STATE_DIR = board.STATE_DIR
 LOG = os.path.join(STATE_DIR, "board-poster.jsonl")
 NEVER = {"Runelord", "The Architect", "The Chronicler"}  # Runelord's word is for councils; the Architect is the user
 FACTION_OF = {"ninth-altar": "ninth", "falador-charter": "charter", "greenwardens": "green", "iron-oath": "oath", "unbanked": "unbanked"}
@@ -73,14 +71,16 @@ def recent(threads, k=6):
     return out
 
 
-def prompt(lore, boards, threads, chosen, newcomer, by_name, facs):
+def prompt(lore, boards, threads, chosen, newcomer, by_name, facs, mem=None):
     houses = "\n".join(f"- {f['spec'].get('title')}: leader {f['spec'].get('leader')}, {f.get('status', {}).get('members', 0)} members, "
                        f"{f.get('status', {}).get('online', 0)} online, jobs {json.dumps(f.get('status', {}).get('byJob', {}))}" for f in facs)
     cast = []
     for m in chosen:
         b = by_name.get(m["name"])
         cast.append({"name": m["name"], "house": HOUSE.get(m["faction"], m["faction"]), "title": m.get("title"),
-                     "persona": m.get("persona") or {}, "live": facts_of(b) if b else "no account; posts as a guest"})
+                     "persona": m.get("persona") or {}, "live": facts_of(b) if b else "no account; posts as a guest",
+                     # what they remember (how they voted and why, councils): they may bring it up, and stay consistent with it
+                     "memory": [e["text"] for e in (mem or {}).get(m["name"], [])[-4:]]})
     sys_msg = (council.SEASON + "\n\nYou write posts for the Muster Board, a retro message board where the people of one RuneScape world post in "
                "character. Every poster is a real bot on this world with a persona; stay in that persona's voice, quirks and typing "
                "style. Ground posts in each poster's live facts (their job and what they are doing right now) and in the threads. "
@@ -100,17 +100,7 @@ def prompt(lore, boards, threads, chosen, newcomer, by_name, facs):
     return sys_msg, json.dumps(user, indent=1) + "\n\n" + task
 
 
-def haiku(sys_msg, user):
-    t0 = time.time()
-    r = subprocess.run([CLAUDE, "-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-                        "--output-format", "json", "--system-prompt", sys_msg, user],
-                       capture_output=True, text=True, timeout=300, cwd=STATE_DIR)
-    if r.returncode != 0: raise RuntimeError(f"claude -p failed: {r.stderr.strip()[:300] or r.stdout[:300]}")
-    out = json.loads(r.stdout)
-    txt = out.get("result", "")
-    m = re.search(r"\{.*\}", txt, re.S)
-    if not m: raise RuntimeError(f"no JSON in Haiku's answer: {txt[:200]!r}")
-    return json.loads(m.group(0)), {"seconds": round(time.time() - t0, 1), "cost_usd": out.get("total_cost_usd")}
+haiku = board.haiku
 
 
 def check(post, authors, threads, boards, known, member_names, new_used):
@@ -132,6 +122,7 @@ def check(post, authors, threads, boards, known, member_names, new_used):
         for j, m in enumerate(re.finditer(r"[A-Za-z][A-Za-z']*", sent)):
             w = m.group(0)
             if j == 0 or not w[0].isupper(): continue  # a sentence's first word, or not a name
+            if len(w) > 1 and w.isupper(): continue    # SHOUTING for emphasis, not a name
             w2 = w[:-2] if w.endswith("'s") else w
             if w not in known and w2 not in known: return f"unknown name {w!r}"
     return None
@@ -161,7 +152,10 @@ def main():
     known = council.known_words(lore, facs) | {w for n in member_names | {b["spec"].get("account", "") for b in bots} for w in n.split()}
     known |= {w for t in st["threads"] for w in re.findall(r"[A-Z][a-zA-Z']+", t["title"])} | {"Muster", "Board", "Season", "Exchange", "Supply", "Line", "Tavern", "Oathkeep", "Hall", "Rumours"}
     known |= game_words()
-    sys_msg, user = prompt(lore, st["boards"], st["threads"], chosen, newcomer, by_name, facs)
+    # the features on the Season 1 ballot (election.py), which everyone now talks about
+    known |= {"Tele", "Other", "Slayer", "Hunter", "Satchel", "Arena", "Wave", "War", "Shrines", "Outposts", "Halls", "Exchange", "Deposit", "Boxes", "Guild", "Channel", "Shortcut"}
+    mem = board.memory_get([m["name"] for m in chosen])
+    sys_msg, user = prompt(lore, st["boards"], st["threads"], chosen, newcomer, by_name, facs, mem)
     out, meta = haiku(sys_msg, user)
     authors = {m["name"] for m in chosen} | ({newcomer["name"]} if newcomer else set())
     ok, rejected, new_used = [], [], [False]
