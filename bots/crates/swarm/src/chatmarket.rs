@@ -532,7 +532,9 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
             events.push(format!("PM {name} → {who}: {} (busy with another meet)", render_no_pm(item)));
         } else if safe && !trading {
             c.pending.pop_front();
-            let stock = if w.bank_seen { w.bank.count(obj) } else { 0 } + w.inv.count(obj);
+            // (a food courier's stock is its book's: banked notes and a bank not yet seen this session read 0 here: Ada Chandl
+            // answered "no lobster (holding 0)" with 15k at her desk, 2026-11-26)
+            let stock = (if w.bank_seen { w.bank.count(obj) } else { 0 } + w.inv.count(obj)).max(crate::courier::food::book_stock(name, obj));
             // a food courier travels, not the Steel: the bank nearest the wanter
             let at = { let s = sh.lock().unwrap(); crate::courier::food::is_courier_name(&s, name).then(|| s.live.get(&who).and_then(|l| l.pos)).flatten() };
             let (text, bank) = holder_answer(item, n, stock, at.map(|(x, z, _)| nearest_bank_to(x, z)).or_else(|| meet_bank(w)));

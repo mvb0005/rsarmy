@@ -1218,7 +1218,7 @@ fn food_source(w: &World, name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
     let s = sh.lock().unwrap();
     let source = match crate::fleet::desk_site_of(&s, name).filter(|d| crate::pantry::is_pantry(d)) {
         Some(d) => crate::pantry::cooked_stock(d).get(&crate::pantry::SHIFT_ASK_OBJ).copied().unwrap_or(0).saturating_sub(crate::pantry::SHIFT_LOBSTERS - 1),
-        None => crate::fleet::cook_food_stock_pub(&s) + if crate::questsupply::food_desk_ok(name) { 1 } else { 0 },
+        None => crate::fleet::cook_food_stock_pub(&s) + if crate::questsupply::food_desk_ok(name) && crate::courier::food::stocked() { 1 } else { 0 },
     };
     food_ok(food_held(w), bank, source)
 }
