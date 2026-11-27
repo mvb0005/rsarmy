@@ -110,7 +110,7 @@ pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064,
 /// Wilderness pen, Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
     // (a pen in the surface Wilderness: Edgeville, as the hobgoblins; the Slayer task pens there too, slayer.rs)
-    let wild = pen.zone.0 >= 2944 && pen.zone.2 <= 3391 && pen.zone.1 >= 3520 && pen.zone.3 < 6400;
+    let wild = pen.zone.0 >= 2940 && pen.zone.2 <= 3395 && pen.zone.1 >= 3520 && pen.zone.3 < 6400;
     if pen.name == HOBGOBLINS.name || wild { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
 }
 /// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user

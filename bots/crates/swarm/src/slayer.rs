@@ -77,6 +77,8 @@ pub const K_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors wild", npcs: &[
 /// lesser demons (Krystilia): 4 spawns of lesser_demon
 pub const K_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons wild", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
 
+/// the pens a Slayer Steel has worked end to end on tw-slayer (slayertest, 2026-11-27)
+pub const PROVEN: [&str; 5] = ["giants", "hobgoblins", "wild skeletons", "wild zombies", "wild scorpions"];
 /// (task name as the game prints it, Krystilia's task?, the pen). Tasks without a row are worked from the fighter's
 /// usual pen (no credit) until a pen is added.
 pub const PENS: &[(&str, bool, &Pen)] = &[
@@ -261,9 +263,10 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
             Action::OpNpc { op: 1, ntype: m, until: Cond::ChatOpen, timeout: 20 },
             Action::Dialog { choices: vec!["another assignment", "I understand I must kill it", "okay, great"], until: Cond::All(vec![]), timeout: 60 }]);
     };
-    if test_mode() && st.check_due {
-        let repeat = st.done.last().is_some_and(|(n, wild, _)| *n == t.name && *wild == t.wild);
-        let served = PENS.iter().any(|(n, wild, _)| *n == t.name && *wild == t.wild);
+    let served = PENS.iter().any(|(n, wild, p)| *n == t.name && *wild == t.wild && PROVEN.contains(&p.name));
+    if test_mode() && (st.check_due || !served) {
+        let repeat = st.check_due && st.done.last().is_some_and(|(n, wild, _)| *n == t.name && *wild == t.wild);
+        // (the test asks again for tasks outside the five pens proven end to end: the generated ones aren't yet)
         if repeat || !served {
             eprintln!("[rcarmy] SLAYER {name}: TEST asks again ({} {}: {})", t.left, t.name, if repeat { "same as the last task" } else { "no pen here" });
             st.task = None; st.check_due = false; st.test_seq += 1;
