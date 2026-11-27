@@ -111,10 +111,11 @@ pub static DESK_NATURE: DeskSpec = DeskSpec { name: "crafter2_nature", flow: Flo
     timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
 pub fn desk() -> &'static DeskSpec { if nature() { &DESK_NATURE } else { &DESK } }
 /// the Ferries' desks at the exit portal's landing by the nature ruins: a hauler (a Feeder without a talisman) gives its
-/// 25, the Ferry takes them in (the army's 2026-11-14 Ferry pattern, on swarm::desk)
+/// 25, the Ferry takes them in (the army's 2026-11-14 Ferry pattern, on swarm::desk). Radius LANDING_R: a hauler is picked
+/// only where it holds still. Both desks share the tile: each answers only its own current partner (desk.rs), proven live
 pub static FERRY_DESKS: [DeskSpec; MAX_FERRIES] = [
-    DeskSpec { name: "c2ferry0", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: 6, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
-    DeskSpec { name: "c2ferry1", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: 6, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
+    DeskSpec { name: "c2ferry0", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: LANDING_R, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
+    DeskSpec { name: "c2ferry1", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: LANDING_R, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
 ];
 /// Feeders holding (or banking) a nature talisman, by name: the first MAX_FERRIES (sorted) ferry
 static HOLDERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -179,6 +180,12 @@ pub fn food_short(live: &[String]) -> Vec<String> {
     let b = FOOD_BOOK.lock().unwrap();
     live.iter().filter(|n| b.get(*n).is_none_or(|k| *k < FOOD_LOW)).cloned().collect()
 }
+/// the nature line's members that are online and short of food: the receivers of control `food_auto` (handover.rs).
+/// Online only: the giver serves entries in order and waits up to 20 min on each
+pub fn food_want(s: &Shared) -> Vec<String> {
+    if !nature() { return vec![]; }
+    food_short(&line_members(s)).into_iter().filter(|n| s.live.get(n).is_some_and(|l| l.online)).collect()
+}
 fn line_members(s: &Shared) -> Vec<String> { s.roster.iter().filter(|m| matches!(m.job, Job::Feeder | Job::Crafter2) && !m.retired).map(|m| m.name.clone()).collect() }
 
 /// Every think of crafter 2 and its Feeders: tick-eat (quest::survive's Eater: on a predicted lethal hit, or hurt to half
@@ -231,7 +238,7 @@ pub fn split_json(s: &Shared) -> serde_json::Value {
         "feeders": feeders, "feeders_online": FEEDERS_ONLINE.load(Ordering::Relaxed), "feeders_target": feeder_target(),
         "courier_notes": couriers_notes(s), "stock_floor": STOCK_FLOOR,
         "line": line().name, "ferries": ferries(), "line_control": if pinned_air() { "air" } else { "auto" }, "load": load(),
-        "food_short": food_short(&line_members(s)), "food": FOOD_BOOK.lock().unwrap().clone(), "eats": EATS.load(Ordering::Relaxed),
+        "food_short": food_short(&line_members(s)), "food_want": food_want(s), "food": FOOD_BOOK.lock().unwrap().clone(), "eats": EATS.load(Ordering::Relaxed),
     })
 }
 
@@ -884,7 +891,14 @@ mod tests {
         assert!(feeder_plan("Hal", &w, &rt).is_empty(), "at the landing: its Ferry's desk");
         w.me.pos = Some((landing.0 + LANDING_R, landing.1, 0));
         assert!(feeder_plan("Hal", &w, &rt).is_empty(), "within LANDING_R: no walk while the tick trades");
-        w.me.pos = Some((landing.0 + 1, landing.1, 0));
+        // the Ferry desks serve exactly the haulers that hold still (a hauler picked at 5-6 tiles kept walking)
+        assert!(FERRY_DESKS.iter().all(|d| d.radius == LANDING_R && d.at == landing));
+        // the gap frame between the two trade screens: the offered 23 read as 0 and the plan is the bank trip. That is why
+        // rcarmy holds the planner while the desk window is recent (DeskCtl::recent): 355 of 355 fails, 2026-11-27
+        let held = w.inv.slots.clone();
+        for s in w.inv.slots.iter_mut() { if s.is_some_and(|(o, _)| o == ESSENCE) { *s = None; } }
+        assert!(!feeder_plan("Hal", &w, &rt).is_empty(), "the gap frame plans the walk back: rcarmy must gate it");
+        w.inv.slots = held;
         w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 25)); w.bank.slots = vec![Some((ESSENCE, 500))];
         assert!(matches!(feeder_plan("Hal", &w, &rt).as_slice(), [Action::Wait { .. }]), "no fare: wait at the bank");
         // off the island without a fare (respawned at Lumbridge after the spiders): the nearest bank pays it, never Ardougne

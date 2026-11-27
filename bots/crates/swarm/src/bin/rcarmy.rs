@@ -560,7 +560,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 };
                 // a bot whose essence sits in an open (or just-closed) offer reads as "empty": don't plan the next leg yet
                 let trade_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) || army::in_trade(&w)
-                    || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || qloot.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                    || hide.desk.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) || qloot.seen().is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+                    // crafter 2's line (qc2): in the frame between the two trade screens a hauler's offered 23 read as 0 and the
+                    // planner sent it to the Ardougne bank; that step closed the confirm screen (355 of 355 Ferry fails, 2026-11-27)
+                    || qc2.recent(Duration::from_secs(3));
                 let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
                     || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || (w.inv.count(swarm::site::site().talisman) >= 2 && army::donor_near(&s)))) };
                 // a farm trip to a pen the Steel is no longer dealt: drop it, the planner sends it to its pen (farm::stale_trip)
@@ -585,7 +588,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // + a drafted Steel resting between quests ("combat meanwhile"): Gus walked from Seers' back to the
                 // combat site over White Wolf Mountain with no eater and died at 2850,3495 (2026-11-19)
                 // crafter 2's line tick-eats the food the nature line carries (crafter2::eat_tick; EventCtl flees)
-                if matches!(job, Job::Crafter2 | Job::Feeder) && !on_stage { swarm::crafter2::eat_tick(name, &w, &mut ss.out, sh); }
+                // (not in the gap between the trade screens: an op there closes the trade)
+                if matches!(job, Job::Crafter2 | Job::Feeder) && !on_stage && !qc2.recent(Duration::from_millis(1500)) { swarm::crafter2::eat_tick(name, &w, &mut ss.out, sh); }
                 if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage && swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec) {
                     duel.g_busy_frame = Some(w.frames); // its p_delay drops the next tick's prayer buttons (flick_frame skips that frame)
                 }
@@ -936,7 +940,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "coin_test": "<Steel>" → that questing Steel asks the treasury for coins once per new value (toolkit 09 phase 2)
     if let Some(n) = v["coin_test"].as_str().filter(|n| !n.is_empty()) { if s.coin_test_seen.as_deref() != Some(n) { s.coin_test_seen = Some(n.to_string()); s.event(format!("control: coin_test → {n}")); swarm::quest::role::coins_want(n); } }
     // "handover": [{from, to, obj, n, bank}] → cross-pod hand-overs; the same list goes into both pods' files (handover.rs)
-    swarm::handover::set_control(&v["handover"]);
+    // "food_auto": {from, obj, n, bank, noted, peers} → a food hand-over for every line member short of food (handover.rs)
+    swarm::handover::set_control(&v["handover"], &v["food_auto"]);
     // "meet_test": "<Steel>" → that Steel wants 300 feathers by PM meet, once per new value (chatmarket.rs)
     if let Some(n) = v["meet_test"].as_str().filter(|n| !n.is_empty()) { if swarm::chatmarket::test_want(n) { s.event(format!("control: meet_test → {n}")); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);
@@ -1177,6 +1182,21 @@ async fn main() -> Result<()> {
                 }
             });
         }
+        // control food_auto's peers: their split.food_want, every 30 s (the giver's pod learns who to feed; handover.rs)
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let peers = swarm::handover::peers();
+                if peers.is_empty() { continue; }
+                let mut names: Vec<String> = vec![];
+                let mut ok = false;
+                for p in &peers {
+                    if let Some(v) = peer_status(p).await { ok = true;
+                        for n in v["split"]["food_want"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) { if !names.iter().any(|x| x == n) { names.push(n.to_string()); } } }
+                }
+                if ok { swarm::handover::want_remote(names); }
+            }
+        });
         let sh = sh.clone();
         let (status, control, runners) = (a.status.clone(), a.control.clone(), a.runners);
         tokio::spawn(async move {
@@ -1190,6 +1210,7 @@ async fn main() -> Result<()> {
                 // split) the default 0 sent ~60 miners to Edgeville with their notes (2026-11-19)
                 { let s = sh.lock().unwrap(); let mode = if s.job_count(Job::Courier) == 0 { 0 } else if s.var_owner.is_some() { 2 } else { 1 };
                   army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
+                { let s = sh.lock().unwrap(); swarm::handover::want_local(swarm::crafter2::food_want(&s)); }
                 let j = sh.lock().unwrap().status_json();
                 let tmp = format!("{status}.tmp");
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &status); }
@@ -1276,4 +1297,18 @@ async fn main() -> Result<()> {
     }
     for h in handles { let _ = h.await; }
     Ok(())
+}
+
+/// GET /status from a peer rcarmy ("host:port", its :9300 status server); None on any failure (3 s budget)
+async fn peer_status(peer: &str) -> Option<serde_json::Value> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let fut = async {
+        let mut c = tokio::net::TcpStream::connect(peer).await.ok()?;
+        c.write_all(b"GET /status HTTP/1.0\r\n\r\n").await.ok()?;
+        let mut buf = vec![];
+        c.read_to_end(&mut buf).await.ok()?;
+        let at = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+        serde_json::from_slice(&buf[at + 4..]).ok()
+    };
+    tokio::time::timeout(Duration::from_secs(3), fut).await.ok().flatten()
 }

@@ -58,7 +58,53 @@ pub fn parse(v: &serde_json::Value) -> Vec<Entry> {
         noted: e["noted"].as_bool().unwrap_or(false),
     })).collect()).unwrap_or_default()
 }
-pub fn set_control(v: &serde_json::Value) { *ENTRIES.lock().unwrap() = parse(v); }
+/// Control `"food_auto"`: one template entry for every line member that is short of food, so a Feeder drafted later is
+/// fed without a hand-written entry (BACKLOG 9 follow-up, 2026-11-27):
+///
+///   `"food_auto": {"from": "Ada Chandl", "obj": 379, "n": 100, "bank": "falador west", "noted": true, "peers": ["swarm-rc-status:9300"]}`
+///
+/// The same object goes into both pods' control files. Who wants food is the receivers' pod's word: its status's
+/// `split.food_want` (crafter2::food_want: online line members under FOOD_LOW, nature line only). That pod reads it
+/// locally (`want_local`); the giver's pod fetches it from `peers` (`want_remote`, rcarmy's poll). An auto entry's key is the
+/// hand-written one's (`from>to:obj:n:noted`), so a member fed by hand is never fed twice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Auto { pub from: String, pub obj: u16, pub n: u32, pub bank: usize, pub noted: bool, pub peers: Vec<String> }
+impl Auto {
+    pub fn entry(&self, to: &str) -> Entry { Entry { from: self.from.clone(), to: to.to_string(), obj: self.obj, n: self.n, bank: self.bank, noted: self.noted } }
+    fn made(&self, e: &Entry) -> bool { e.from == self.from && e.obj == self.obj && e.n == self.n && e.bank == self.bank && e.noted == self.noted }
+}
+static AUTO: Mutex<Option<Auto>> = Mutex::new(None);
+static WANT_LOCAL: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static WANT_REMOTE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+pub fn parse_auto(v: &serde_json::Value) -> Option<Auto> {
+    Some(Auto {
+        from: v["from"].as_str()?.to_string(), obj: v["obj"].as_u64()? as u16, n: v["n"].as_u64().unwrap_or(1) as u32,
+        bank: crate::chatmarket::bank_index(v["bank"].as_str().unwrap_or("edgeville"))?, noted: v["noted"].as_bool().unwrap_or(false),
+        peers: v["peers"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect()).unwrap_or_default(),
+    })
+}
+pub fn set_control(v: &serde_json::Value, auto: &serde_json::Value) { *ENTRIES.lock().unwrap() = parse(v); *AUTO.lock().unwrap() = parse_auto(auto); }
+/// this pod's own line members that want food (every status tick)
+pub fn want_local(names: Vec<String>) { *WANT_LOCAL.lock().unwrap() = names; }
+/// the peers' `split.food_want` (rcarmy's poll; a failed poll keeps the last answer)
+pub fn want_remote(names: Vec<String>) { *WANT_REMOTE.lock().unwrap() = names; }
+/// where `food_auto` reads the wanted names from ("host:port", GET /status)
+pub fn peers() -> Vec<String> { AUTO.lock().unwrap().as_ref().map(|a| a.peers.clone()).unwrap_or_default() }
+/// the hand-written entries, then one auto entry per wanted name (local first) that no hand-written one covers
+fn entries() -> Vec<Entry> {
+    let mut v = ENTRIES.lock().unwrap().clone();
+    if let Some(a) = AUTO.lock().unwrap().as_ref() {
+        let (l, r) = (WANT_LOCAL.lock().unwrap().clone(), WANT_REMOTE.lock().unwrap().clone());
+        for n in l.iter().chain(r.iter()) {
+            let e = a.entry(n);
+            if !v.iter().any(|x| x.key() == e.key()) { v.push(e); }
+        }
+    }
+    v
+}
+/// an errand from the current template: it runs to done or abandoned, whatever the wanted list does meanwhile (a member
+/// that ate up to FOOD_LOW, or one poll that missed it, must not cancel a trade in progress)
+fn from_auto(e: &Entry) -> bool { AUTO.lock().unwrap().as_ref().is_some_and(|a| a.made(e)) }
 
 fn done(key: &str) -> bool { DONE.lock().unwrap().contains(key) }
 fn mark_done(key: &str) {
@@ -70,8 +116,8 @@ fn mark_done(key: &str) {
 /// the next entry this bot has a side in (not done, not inside its retry wait)
 fn next_for(name: &str) -> Option<(Entry, bool)> {
     let ab = ABANDONED.lock().unwrap();
-    ENTRIES.lock().unwrap().iter().filter(|e| !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| t.elapsed() > RETRY))
-        .find_map(|e| if e.from.eq_ignore_ascii_case(name) { Some((e.clone(), true)) } else if e.to.eq_ignore_ascii_case(name) { Some((e.clone(), false)) } else { None })
+    entries().into_iter().filter(|e| !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| t.elapsed() > RETRY))
+        .find_map(|e| if e.from.eq_ignore_ascii_case(name) { Some((e, true)) } else if e.to.eq_ignore_ascii_case(name) { Some((e, false)) } else { None })
 }
 
 /// a hand-over is waiting for this bot (the role leaves an altar for it: tick starts only on the surface)
@@ -262,7 +308,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         active = ACTIVE.lock().unwrap();
     }
     // the entry left the control file (or changed, a new bank): drop the errand
-    if active.get(name).is_some_and(|h| !ENTRIES.lock().unwrap().contains(&h.e)) {
+    if active.get(name).is_some_and(|h| !from_auto(&h.e) && !entries().contains(&h.e)) {
         let h = active.remove(name).unwrap(); drop(active);
         exec.set(vec![]);
         sh.lock().unwrap().event(format!("{name}: HANDOVER {} → {} {} x{}: cancelled (no longer in the control file as it was)", h.e.from, h.e.to, h.e.obj, h.e.n));
@@ -338,6 +384,25 @@ mod tests {
         let v = serde_json::json!([{"from": "Gus Steel", "to": "Quartz", "obj": 1462, "n": 1, "bank": "edgeville"}, {"from": "x"}, {"from": "a", "to": "b", "obj": 1, "bank": "nowhere"}]);
         assert_eq!(parse(&v), vec![entry()]);
         assert_eq!(entry().key(), "Gus Steel>Quartz:1462:1");
+    }
+
+    /// food_auto: one entry per wanted name (this pod's first, then the peers'), with the hand-written key, never twice;
+    /// an errand from the template survives its name leaving the wanted list
+    #[test]
+    fn food_auto_feeds_wanted_members() {
+        let v = serde_json::json!([{"from": "Ada Chandl", "to": "Rhea", "obj": 379, "n": 100, "bank": "falador west", "noted": true}]);
+        let a = serde_json::json!({"from": "Ada Chandl", "obj": 379, "n": 100, "bank": "falador west", "noted": true, "peers": ["swarm-rc-status:9300"]});
+        set_control(&v, &a);
+        assert_eq!(peers(), vec!["swarm-rc-status:9300".to_string()]);
+        want_local(vec!["Ora Grit".into(), "Rhea".into()]); want_remote(vec!["Wyn Marble".into(), "Ora Grit".into()]);
+        let keys: Vec<String> = entries().iter().map(|e| e.key()).collect();
+        assert_eq!(keys, vec!["Ada Chandl>Rhea:379:100:noted", "Ada Chandl>Ora Grit:379:100:noted", "Ada Chandl>Wyn Marble:379:100:noted"]);
+        assert_eq!(next_for("Wyn Marble").map(|(e, g)| (e.to, g)), Some(("Wyn Marble".into(), false)));
+        let e = parse_auto(&a).unwrap().entry("Ora Grit");
+        want_local(vec![]); want_remote(vec![]);
+        assert!(!entries().contains(&e) && from_auto(&e), "an errand in progress keeps its template");
+        set_control(&serde_json::json!([]), &serde_json::Value::Null);
+        assert!(entries().is_empty() && !from_auto(&e) && peers().is_empty());
     }
 
     /// the giver: to the bank, withdraw, request once the receiver is in view, offer, accept both screens, done when gone
