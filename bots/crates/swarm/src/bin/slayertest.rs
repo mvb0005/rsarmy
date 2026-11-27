@@ -117,19 +117,20 @@ async fn main() -> Result<()> {
     let mut name = format!("sl{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 100_000_000);
     let (mut prep, mut watch, mut minutes) = (false, None::<String>, 90u64);
     let mut stats = "60,60,55,60,43".to_string();
+    let mut points = 0u32;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?,
             "--key" => key = v()?, "--name" => name = v()?,
-            "--prep" => prep = true, "--watch" => watch = Some(v()?), "--minutes" => minutes = v()?.parse()?, "--stats" => stats = v()?, _ => anyhow::bail!("unknown arg {k}"),
+            "--prep" => prep = true, "--watch" => watch = Some(v()?), "--minutes" => minutes = v()?.parse()?, "--stats" => stats = v()?, "--points" => points = v()?.parse()?, _ => anyhow::bail!("unknown arg {k}"),
         }
     }
     anyhow::ensure!(port != 43594, "refusing to run against the cluster's world port (43594): slayertest uses cheats");
     if let Some(log) = watch { return watch_log(&log, minutes).await; }
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
-    if prep { return prep_steel(&ep, &name, &stats).await; }
+    if prep { return prep_steel(&ep, &name, &stats, points).await; }
     let mut b = Bot::login(&ep, &name).await?;
     b.pump(2500).await?;
     let mut fails = vec![];
@@ -339,7 +340,8 @@ async fn main() -> Result<()> {
 /// Part 2 setup: a test account with a Steel's stats (`--stats att,str,def,hp,prayer`; default 60,60,55,60,43, combat
 /// 73 like Ned Steel), out of the tutorial, at Edgeville, with coins for the gem and the boats, a mithril scimitar and
 /// food (10 held, 300 in the bank: ::~slayerfood, as no food desk runs on a test world). Then run rcarmy on it (control "slayer": [name]; "slayer_test": true only to shrink counts).
-async fn prep_steel(ep: &Endpoint, name: &str, stats: &str) -> Result<()> {
+/// (`--points N`: Slayer points to start with, so a run can show the 30-point skip without 5 tasks first)
+async fn prep_steel(ep: &Endpoint, name: &str, stats: &str, points: u32) -> Result<()> {
     let s: Vec<u32> = stats.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>().context("--stats att,str,def,hp,prayer")?;
     anyhow::ensure!(s.len() == 5, "--stats needs 5 numbers");
     let mut b = Bot::login(ep, name).await?;
@@ -349,6 +351,7 @@ async fn prep_steel(ep: &Endpoint, name: &str, stats: &str) -> Result<()> {
     // a Steel's kit (their SUPPLY orders at Attack 60 / Defence 55: adamant helm, chainbody, legs, mithril sq shield)
     cmds.extend(["give coins 200", "give mithril_scimitar 1", "give adamant_full_helm 1", "give adamant_chainbody 1", "give adamant_platelegs 1",
         "give mithril_sq_shield 1", "give lobster 10", "~slayerfood"].map(String::from));
+    if points > 0 { cmds.push(format!("setvar slayer_points {points}")); }
     for c in &cmds { b.cheat(c).await?; }
     anyhow::ensure!(b.w.messages.iter().any(|m| m.contains("Added 300 lobsters")), "~slayerfood did not run: {:?}", b.w.messages.iter().rev().take(4).collect::<Vec<_>>());
     b.ss.out.logout(); b.ss.flush().await?;

@@ -129,7 +129,7 @@ pub const K_CHAOS_DRUIDS: Pen = Pen { name: "slayer chaos druids wild", npcs: &[
 pub const PROVEN: &[&str] = &["giants", "hobgoblins", "wild skeletons", "wild zombies", "wild scorpions",
     "slayer bears wild", "slayer dark warriors wild", "slayer chaos druids wild", "slayer bandits wild", "slayer spiders low wild",
     "slayer black knights wild", "slayer hill giants wild", "slayer ogres", "slayer moss giants",
-    "slayer rogues wild", "slayer ice warriors wild", "slayer ice giants", "slayer ice giants wild",
+    "slayer rogues wild", "slayer ice warriors wild", "slayer ice giants", "slayer ice giants wild", "slayer ice warriors", "slayer lesser demons", "slayer lesser demons wild", "slayer moss giants wild",
     "slayer bats", "chickens", "slayer dwarves", "slayer ghosts wild", "slayer white wolves", "slayer cows", "goblins",
     "slayer rats", "slayer guard dogs", "slayer monkeys"];
 /// (task name as the game prints it, Krystilia's task?, the pen). Tasks without a row are worked from the fighter's
@@ -189,7 +189,10 @@ struct St { task: Option<Task>, asked: u16, check_due: bool, seq: u64, chat_seen
     swaps: u32, refused: Option<Instant>, probe_at: usize,
     /// Slayer points as the game last said ("giving you a total of T", the rewards menu's "You have N Slayer points"),
     /// and 30-point skips spent
-    points: Option<u32>, skips: u32 }
+    points: Option<u32>, skips: u32,
+    /// a skip asked for and not yet answered: the chat box keeps old lines in its other layouts (World::chat_text
+    /// joins them), so the cancel and refusal lines count only while one is pending
+    skip_pending: bool }
 
 static ST: LazyLock<Mutex<HashMap<String, St>>> = LazyLock::new(Default::default);
 static NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
@@ -337,12 +340,17 @@ pub fn observe(name: &str, w: &World) {
             st.task = Some(Task { name: t, left: n, wild });
             st.check_due = true; st.shrunk = false;
             st.since = Some(Instant::now()); st.deaths = 0; st.unsafe_route = false; st.kept_noted = false;
-        } else if txt.contains("Your task has been cancelled.") {
+        } else if st.skip_pending && txt.contains("Your task has been cancelled.") {
+            st.skip_pending = false;
             st.chat_seen = w.chat_seq;
             st.points = txt.split("You have ").nth(1).and_then(|r| r.split_whitespace().next()).and_then(|n| n.parse().ok()).or(st.points);
             st.skips += 1;
             say(name, format!("SKIPPED {:?} for {SKIP_POINTS} points (skip {}, {:?} points left; streak kept)", st.task.as_ref().map(|t| &t.name), st.skips, st.points), true);
             st.task = None; st.probed = true;
+        } else if let Some(p) = txt.split("cancel a task; you have ").nth(1).filter(|_| st.skip_pending).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse().ok()) {
+            st.chat_seen = w.chat_seq; st.points = Some(p);
+            st.skip_pending = false;
+            say(name, format!("skip refused: {p} points (under {SKIP_POINTS})"), false);
         } else if let Some(p) = txt.split("You have ").nth(1).filter(|r| r.contains(" Slayer points")).and_then(|r| r.split_whitespace().next()).and_then(|n| n.parse().ok()) {
             st.chat_seen = w.chat_seq; st.points = Some(p);
         } else if txt.contains("That's a task I'd give out myself") {
@@ -442,9 +450,10 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
         // Turael (tiles, Chebyshev: ours, standing in for ticks) or Turael won't take the task
         let own = if t.wild { KRYSTILIA } else if turael_keeps(&t) { TURAEL } else { VANNAKA };
         let at = |m: u16| match m { KRYSTILIA => KRYSTILIA_AT, TURAEL => TURAEL_AT, _ => VANNAKA_AT };
-        if st.points.is_some_and(|p| p >= SKIP_POINTS) && (turael_keeps(&t) || w.dist(at(own).0, at(own).1) <= w.dist(TURAEL_AT.0, TURAEL_AT.1)) {
+        // (points unknown: the master's Rewards menu says, and refuses under 30, which the bot then knows)
+        if st.points.is_none_or(|p| p >= SKIP_POINTS) && (turael_keeps(&t) || w.dist(at(own).0, at(own).1) <= w.dist(TURAEL_AT.0, TURAEL_AT.1)) {
             say(name, format!("to {} to SKIP {} {} for {SKIP_POINTS} points ({why})", master_name(own), t.left, t.name), true);
-            st.asked = own;
+            st.asked = own; st.skip_pending = true;
             return Some(skip_at(own));
         }
         if !turael_keeps(&t) && st.refused.is_none_or(|r| r.elapsed() > Duration::from_secs(1800)) {
