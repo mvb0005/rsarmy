@@ -21,25 +21,19 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
    after a craft. Exit: no hole ≥ 30 ticks from his plant in a 4 h window.
 
-9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs line(), site.rs NATURE, handover.rs; doc 12). **doing
-   2026-11-26, blocked: the Karamja jungle kills the 10-hp haulers.** Shipped (6525258..0d7dcf8, webwalk boxes in the last merge): the nature line
-   (Ardougne south bank, 30-coin boat, Ferries c2ferry0/1 at the landing, crafter2_nature desk at (2400,4839)) and
-   cross-pod hand-overs (5 talisman, 21 coin hand-overs done live). Live 21:55-23:35: 2 nature crafts, 2 crafter2_nature
-   trades, 9 deaths to jungle spiders/snakes (nests 2796-2799,3104-3116 and 2767-2768,3204-3210, now webwalk no-go boxes),
-   Quartz among them: his talisman was lost and the line fell back to air by itself (Runecraft 49, 20.9k xp/h over the run).
-   Runelord unaffected: 150.3k xph60, cycle 8.02. Unblock: sturdier haulers (Steel-tier hp) or food (item 12), then hand
-   Quartz a talisman again (control `handover`). Talismans left: Pia Barite, Rhea Larimar (Feeders), Cy Steel, Fen Steel.
+9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs, handover.rs; doc 12). **blocked 2026-11-27: the
+   hauler → Ferry hand-off at the landing.** Food fixed the deaths (item 12: 0 in 78 min on nature) and Quartz got a nature
+   talisman from Cy Steel. But only ~10 crafter2_nature trades in 78 min (Runecraft 51, +2.3k xp, ~1.7k xp/h): c2ferry0/1
+   logged 353 "closed without the load" in 30 min, the hauler declining ("we closed it", exec idle). Likely cause: both Ferry
+   desks share one tile and several haulers ask one Ferry at once; the Ferry answers a hauler that isn't its desk's current
+   ("the open window is with X, not Y"), and that hauler closes it. Line **pinned to air** (`crafter2_line: "air"`) until
+   fixed. Unpin with `"auto"`. Also: a third spider nest at 2844-2853,3054-3063 on the landing approach.
 
 10. **Collect the Steels' nature talismans to crafter 2** (body-runes-plan pattern; swarm pod → swarm-rc). One collector
    takes them as notes from the Steels' banks (5 banked today: Cy, Eli, Fen, Gus x2), then hands them to crafter 2's
    Feeders. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
 11. **Law runes at Runecraft 54 via Entrana** (after Troll Stronghold gives law talismans). Entrana bans every weapon and
    armour (pickaxes too): crafter and ferries travel bare, bank-to-bank via Port Sarim. Exit: crafter 2 crafts laws.
-12. **A food source for the RC group** (crafter2.rs, handover.rs). **doing 2026-11-26**: noted hand-overs (f7d9f11) move
-   100 lobster notes per line member from Ada Chandl's Falador west food desk (17.8k) cross-pod; the nature line carries 2 a
-   leg (load 23) and tick-eats. Exit: every online line member banks food; status `split.food_short` empty.
-
-13. **Adamant smithing levels** (stock.rs, fleet.rs iron_plan). **doing 2026-11-26**. Smiths at 73-76 need 77-88 for adamant full helm, kite, legs and body. Plan the xp route and make the Smiths make the best-xp piece the bar supply supports.
 
 ## Later
 
@@ -64,6 +58,13 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Done
 
+- 2026-11-27 **A food source for the RC group** (BACKLOG 12; f7d9f11, 9f1e637, 81a8540, 6c74aab): noted hand-overs (handover.rs
+  `"noted": true`; the fleet's food couriers give from `fleet::think`) moved 100 lobster notes each from Ada Chandl's Falador west
+  desk to Quartz + 12 Feeders (13/13 done in ~3 min, 17.8k → 16.5k). The nature line carries 2 a leg (crafter 2: 4, eaten down
+  to 2 in the temple; load 23), tick-eats (Eater + eat at base−6 on Karamja), waits at the bank without food; the 30-min
+  waiver is gone; control `crafter2_line`. Live 00:03-01:21 on nature: **0 deaths** (was 9 in 100 min), 11 eats (Quartz at hp
+  2-5 three times), Runelord xph60 146.2k, cycle 8.02, 0 LOGOUTs on 4 swarm-rc + 2 swarm deploys. New Feeders need their
+  own entry (`split.food_short`: Ora Grit, Wyn Marble, Jo Jasper, Tia Onyx, offline).
 - **Webwalk counts overlapping aggressive npcs** (2026-11-26, efeb8e8, render v14): sturdy bots already summed per-spawn weights (risk 188 hp 60 over the plateau, refused at hp 30-38); the gap was fragile bots (hp<25), whose spawns all weighed 1 (plateau risk 94 < cap 330, jungle nests 90). Now a fragile bot weighs each spawn 16*maxhit/hp (min 1): plateau refused at hp 10 (1504) and 20 (752 > 330); hand boxes kept. ETA hp10 before>after: Lumb>Varrock 127>127, Varrock>Falador 128>128, Edgeville>Lumb 191>191, Falador>Edgeville 111>111, Varrock>air altar 29>29, Falador>Lumb 250>260 (risk 8>0), Ardougne>Karamja nature 199>227 (+14%, risk 90>184, still resolves); hp30 all unchanged. Deployed webwalk + swarm (0 LOGOUTs); swarm-rc needs the new image for its own certification graph (renders come from the service already).
 - 2026-11-26 Digger shift uptake (e49208a): guild Diggers start at work underground (`start_place`), shift food asks the food desks via `questsupply::trip` (cooks' desk only after its fall back; `steel_tick` + `meet_tick` for shift fighters), postpone 20 -> 5 min, bones buried on shift (Prayer boosts), `farm.shifts` gains `open_non_hub` / `fighting_non_hub` / `idle[{name, why}]`. Measured before: 5 of 6 open non-hub windows fighting (83%, one instant snapshot; the 40% in the old note counted hub windows and earlier no-food postpones); after the deploy: 7 of 7, idle []. Digger shift xp/h: 2.3-4.4k per fighter in the first 3 min (noisy; not yet a settled >= 2.5k mean). Ledger job:Digger.
 - 2026-11-26 Troll country in the webwalk graph (a42dc02, gen 14): 53 curated transports (Tenzing's doors, the stile, Harold's door out, troll rocks, ledges, arena, pass, stronghold stairs, prison doors) gated by Agility 15, worn boots (Req.worn) and %death_map/%troll_quest learned from the journal (quest::troll::learn). Routes from Burthorpe resolve to Dunstan 23t, Tenzing 59t, Saba 27t, Dad 148t; the stronghold/prison resolve per leg (a whole trip at t=20-30 is over a Steel's risk cap, 584 > 542). Live: Ned walked out of Harold's room (16 fails before), Ivo learned death_map 5; ledger quest:troll.

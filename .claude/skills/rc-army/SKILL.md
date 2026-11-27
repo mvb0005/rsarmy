@@ -103,7 +103,16 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
     food anywhere: wait at the bank (never leave the mainland without it). Air carries none; the old 30-min waiver is gone.
   - Status `split.food_short` (pack + bank < 10), `split.food`, `split.eats`; the CRAFTER2 line shows `food short`.
     A new Feeder has no food until you add its entry.
+  - Crafter 2 takes FOOD_C2_TRIP (4) out of the bank and eats down to 2 in the temple before a load; on Karamja anyone eats
+    at base − 6 hp (`EAT_MARGIN`; a spider hits 5).
   - Control `crafter2_line`: `"air"` pins the line on air (status `line_control`), `"auto"` (default) moves to nature at 44.
+  - Pitfalls hit live (2026-11-27), fixed: `WithdrawN`'s n is the count to **hold** (the fare top-up "60 − held" took nothing
+    and looped bank visits to a livelock); a hauler still walking at the landing declined every Ferry window (62 fails in
+    18 min: it stops its walk within `LANDING_R`); a giver's stale resumed bank view read 0 coins and marked three
+    hand-overs done unrun ("nothing to give" now needs a bank open in the errand); a bank `Wait never` counted as a
+    failure and relogged broke Feeders every 4 min. Coins for broke Feeders: Ula Pumice (48k) gave 1,000 each.
+  - A third jungle-spider nest sits on the landing approach (spawns 2844-2853, 3054-3063, reach 11); fleeing a snake there
+    pushed Quartz into it and then north into nest 1. Webwalk v14 (efeb8e8) routes south of it.
 - **Nature-line pitfalls (2026-11-26):**
   - recovery's "lost on Karamja" shipped Feeders and crafter 2 home, and the 10-min stranded rule retired 4 haulers
     waiting at the landing. Both exempt the line now.
