@@ -875,15 +875,26 @@ def cmd_list(later, a):
         for i, t in enumerate(read_textures(later)):
             print(f'{i}\t{t["w"]}x{t["h"]}')
     elif kind == 'interface':
-        for i, c in sorted(read_interfaces(later).items()):
+        comps = read_interfaces(later)
+
+        def texts_under(i, seen):
+            out = []
+            for k in comps.get(i, {}).get('children', []):
+                if k in comps and k not in seen:
+                    seen.add(k)
+                    if comps[k].get('text'):
+                        out.append(comps[k]['text'])
+                    out.extend(texts_under(k, seen))
+            return out
+        for i, c in sorted(comps.items()):
             if c['layer'] != i:
                 continue
             if ids is not None and i not in ids:
                 continue
-            texts = [x['text'] for x in read_interfaces(later).values() if x['layer'] == i and x.get('text')]
-            line = ' | '.join(t.replace('\n', '\\n') for t in texts[:6])
-            if rx and not rx.search(line):
+            texts = texts_under(i, {i})
+            if rx and not any(rx.search(t) for t in texts):
                 continue
+            line = ' | '.join(t.replace('\n', '\\n') for t in texts[:6])
             print(f'{i}\t{line[:160]}')
     else:
         die(f'list: unknown kind {kind}')
