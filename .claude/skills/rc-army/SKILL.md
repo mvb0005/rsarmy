@@ -102,7 +102,7 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
     `CRAFTER2 FOOD ate`); the load is **23** there (`crafter2::load()`; crafter 2 holds talisman, fare, runes, 2 food). No
     food anywhere: wait at the bank (never leave the mainland without it). Air carries none; the old 30-min waiver is gone.
   - Status `split.food_short` (pack + bank < 10), `split.food`, `split.eats`; the CRAFTER2 line shows `food short`.
-    A new Feeder has no food until you add its entry.
+    New Feeders get their entry from control `food_auto` (below).
   - Crafter 2 takes FOOD_C2_TRIP (4) out of the bank and eats down to 2 in the temple before a load; on Karamja anyone eats
     at base − 6 hp (`EAT_MARGIN`; a spider hits 5).
   - Control `crafter2_line`: `"air"` pins the line on air (status `line_control`), `"auto"` (default) moves to nature at 44.
@@ -113,6 +113,19 @@ relog (recreate) rebuilds it, because the crafter waits for the others. A giver 
     failure and relogged broke Feeders every 4 min. Coins for broke Feeders: Ula Pumice (48k) gave 1,000 each.
   - A third jungle-spider nest sits on the landing approach (spawns 2844-2853, 3054-3063, reach 11); fleeing a snake there
     pushed Quartz into it and then north into nest 1. Webwalk v14 (efeb8e8) routes south of it.
+  - **The Ferry hand-off (2026-11-27, 0ff18dc):** 355 of 355 "closed without the load" at c2ferry0/1 matched 355 hauler
+    `cancelling 'travel to 0,2655,3283~1' (trade window open)`. In the frame between the two trade screens (`main_if` None,
+    trace `3323 - 3443 -`) the offered 23 read as 0, the planner sent the hauler to the bank, and that step closed the
+    confirm screen. The shared tile was not the cause: each desk answers only its own partner. Fix: rcarmy's `trade_recent`
+    covers the crafter-2 desk ctl (`qc2.recent(3 s)`), eat_tick waits 1.5 s after a window, and the Ferry desks' radius is
+    LANDING_R. **Any new DeskCtl in rcarmy must join `trade_recent`.**
+  - Pinned to air while in the nature temple, crafter 2 dropped its nature talisman and food (the Drop kept only the line's
+    talisman), then looped on a Drop that kept its coins: 20 min idle (ab0f650 keeps both talismans, coins and off-line food).
+    Its talisman came back by hand-over from Fen Steel's bank.
+  - **food_auto** (control, both pods): `{"from":"Ada Chandl","obj":379,"n":100,"bank":"falador west","noted":true,
+    "peers":["swarm-rc-status:9300"]}`. The RC pod's status `split.food_want` lists online nature-line members under
+    FOOD_LOW. Both pods turn each name into the hand-written entry (same key, so nobody is fed twice); swarm-0 reads the
+    names from `peers` every 30 s. No more per-Feeder entries.
 - **Nature-line pitfalls (2026-11-26):**
   - recovery's "lost on Karamja" shipped Feeders and crafter 2 home, and the 10-min stranded rule retired 4 haulers
     waiting at the landing. Both exempt the line now.
