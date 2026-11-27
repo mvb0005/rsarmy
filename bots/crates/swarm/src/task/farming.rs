@@ -206,6 +206,17 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     }
     // tools neither held nor in the store: Sarah's Farming Shop first (one trip; then the store keeps them)
     if !st.stowing { if let Some(v) = buy_tools(d, w, st, sp.now) { return v; } }
+    if !st.stowing {
+    // an empty can: the site's sink (or fountain)
+        if let Some((can, 0)) = d.can(w) {
+            if let Some(src) = site.water.iter().min_by_key(|s| w.dist(s[1], s[2])) {
+                // web-walk beside it first: Falador's nearest sink is behind three doors the server's own pathing won't open
+                if w.dist(src[1], src[2]) > 1 { return Some(vec![Action::Travel(Goal::near(0, src[1], src[2], 1))]); }
+                st.did.push("filled the can".into());
+                return Some(vec![Action::UseOnLoc { id: src[0] as u16, x: src[1], z: src[2], obj: can, until: Cond::Has(o.cans[8]), timeout: 60 }]);
+            }
+        }
+    }
     if w.dist(lx, lz) > 8 || w.pos().is_some_and(|p| p.2 != 0) { return Some(vec![Action::Travel(Goal::near(0, lx, lz, 3))]); }
     if st.arrived.is_none() { st.arrived = Some(w.frames); }
     let store_open = w.main_if == Some(d.coms.store);
@@ -225,13 +236,6 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
         }
     }
     if store_open { return Some(vec![close()]); }
-    // an empty can: the site's sink (or fountain)
-    if let Some((can, 0)) = d.can(w) {
-        if let Some(src) = site.water.iter().min_by_key(|s| w.dist(s[1], s[2])) {
-            st.did.push("filled the can".into());
-            return Some(vec![Action::UseOnLoc { id: src[0] as u16, x: src[1], z: src[2], obj: can, until: Cond::Has(o.cans[8]), timeout: 60 }]);
-        }
-    }
     // 3. the patches, nearest first
     let mut order: Vec<usize> = (0..site.patches.len()).collect();
     order.sort_by_key(|i| { let t = nearest_tile(w, &site.patches[*i]); w.dist(t[0], t[1]) });

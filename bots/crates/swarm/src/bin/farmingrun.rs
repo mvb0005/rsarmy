@@ -32,7 +32,7 @@ fn wall_min() -> i64 { (std::time::SystemTime::now().duration_since(std::time::U
 #[derive(Default, Debug, Clone)]
 struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, cleared: u32, ticks: Vec<u64>, fails: u32 }
 
-async fn bot(name: String, ep: Endpoint, runs: u32, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
+async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
     let d = farming::data().context("bots/data/farming.json")?;
     let (stream, enc, dec) = net::connect(&ep, &name, "rsarmy-rc").await?;
     let mut ss = Session::new(stream, enc, dec);
@@ -45,6 +45,9 @@ async fn bot(name: String, ep: Endpoint, runs: u32, trees: Arc<Vec<(u16, i32, i3
     let mut t = Tally::default();
     let setup: Vec<String> = vec!["setstat farming 30".into(), "give bronze_axe 1".into(), "give coins 300".into(), "give obj377_5318 90".into(), "give obj377_5096 15".into(),
         "give obj377_5291 15".into(), "give obj377_6032 30".into(), "give obj377_6036 10".into(), "tele 0,47,51,45,45".into()];
+    // --kit (the density run): the tools by cheat too, so 25 bots don't empty Sarah's 10-stock shelves first
+    let mut setup = setup;
+    if kit { for t in ["obj377_5341", "obj377_5343", "spade", "obj377_5340"] { setup.insert(0, format!("give {t} 1")); } }
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut chop_since: Option<Instant> = None;
@@ -138,6 +141,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, trees: Arc<Vec<(u16, i32, i3
 /// how many of a report's `what` entries were for a patch of this type ("harvested potato (north-west)")
 fn fst_count(r: &str, what: &str, ty: &str, d: &farming::Data) -> u32 {
     let labels: Vec<&str> = d.sites["falador"].patches.iter().filter(|p| p.ptype == ty).map(|p| p.label.as_str()).collect();
+    let r = r.split(" · next due").next().unwrap_or(r);
     r.split(", ").filter(|e| e.contains(what) && labels.iter().any(|l| e.ends_with(&format!("({l})")))).count() as u32
 }
 
@@ -145,13 +149,14 @@ fn fst_count(r: &str, what: &str, ty: &str, d: &farming::Data) -> u32 {
 async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53634u16, 18928u16, format!("{root}/keys/login-rsa.json"));
+    let mut kit = false;
     let (mut n, mut runs, mut prefix) = (1usize, 10u32, format!("frun{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 10000));
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
-            "--bots" => n = v()?.parse()?, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
+            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
@@ -165,7 +170,7 @@ async fn main() -> Result<()> {
     let mut hs = vec![];
     for i in 0..n {
         let (name, ep, trees, claims, tally) = (format!("{prefix}b{i}"), ep.clone(), trees.clone(), claims.clone(), tally.clone());
-        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
+        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
     let mut ok = 0;
