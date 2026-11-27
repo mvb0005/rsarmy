@@ -696,9 +696,10 @@ pub(crate) fn travel_to(w: &World, rt: &Routes, dest: (i32, i32), r: i32, what: 
 }
 
 /// On the Kandarin side of White Wolf Mountain with a risk budget under the crossing's 332 (no sturdy fighter): the ground
-/// routes home (rec_*) walk through its wolves and ice warriors.
+/// routes home (rec_*) walk through its wolves and ice warriors. West side also means x up to the box's east edge (2870): Wyn Steel at
+/// 2855,3439 (south of the box) read as not fragile, cleared the gate each think and re-asked the refused Travel 8x in 16 s, 2026-11-26.
 pub fn mountain_fragile(w: &World) -> bool {
-    w.pos().is_some_and(|p| p.1 < 6400 && crate::fleet::west_side(p.0)) && matches!(w.region(), Region::Surface | Region::Elsewhere)
+    w.pos().is_some_and(|p| p.1 < 6400 && (crate::fleet::west_side(p.0) || p.0 <= crate::routes::MOUNTAIN.0.1)) && matches!(w.region(), Region::Surface | Region::Elsewhere)
         && !crate::quest::role::on_karamja(w) && crate::webwalk::graph::Caps::of(w).risk_budget() < 340
 }
 
