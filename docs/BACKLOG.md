@@ -10,6 +10,9 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Ready (ranked)
 
+0. **Webwalk counts overlapping aggressive npcs per tile** (webwalk/graph.rs Danger). **doing 2026-11-26**. A tile in reach of 5 thrower
+   trolls (1130-1134) scored like 1; Ivo Steel died on the plateau, likely also Feeders in the Karamja jungle nests.
+   Exit: Trollheim routes avoid the plateau without hand boxes; golden/route tests pass; common-route ETAs within a few %.
 6. **Troll Stronghold quest for law talismans** (quest skill; use the `quester` agent). **doing 2026-11-26**. Law talismans have no drop
    source in rev 274; Dunstan gives one per account. Add the quest spec, run it for 2-3 Steels.
    Exit: 2+ Steels hold a law talisman (banked).
