@@ -18,7 +18,11 @@ COPY server/content /opt/server/content
 COPY server/engine ./
 
 # Pack the cache at build time (≈15 s) so pods start in seconds. Uses default config: srcDir=../content.
-RUN npx tsx tools/pack/Build.ts \
+# BUILD_VERIFY=false: our content adds objs (teleport tablets, docs/FACTIONS.md), so the cache no longer matches
+# upstream's checksums. A throwaway .env carries it (the engine reads no process.env); the entrypoint rebuilds config.
+RUN printf 'BUILD_VERIFY=false\n' > .env \
+ && npx tsx tools/pack/Build.ts \
+ && rm -f .env data/config/world.json \
  && test -f data/pack/server/script.dat
 
 COPY --chmod=0755 infra/docker/entrypoint.sh /usr/local/bin/rsarmy-entrypoint
