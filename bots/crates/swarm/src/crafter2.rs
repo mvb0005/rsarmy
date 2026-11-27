@@ -336,10 +336,13 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
         // the window closes: crafting here read every trade as failed, 2026-11-26)
         if std::ptr::eq(here, line()) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
         // only the talisman, the rune stack and the line's food: anything else (a random event's gift) takes a slot a load needs
-        let fare = |o: u16| nature() && o == COINS;
-        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || site::RUNES.contains(o) || food_kept_cap(w, *o, c2_cap()) || fare(*o))) {
-            let mut keep = vec![ESSENCE, line().talisman, COINS]; keep.extend(site::RUNES);
-            if food_count(w) <= c2_cap() { keep.extend(food_ids()); }
+        // (both lines' talismans and coins are never junk, nor food in the other line's altar: pinned to air in the nature
+        // temple, Quartz dropped its nature talisman and food, then looped on a Drop that kept its coins: 20 min idle, 2026-11-27)
+        let off_line = !std::ptr::eq(here, line());
+        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == AIR_TALISMAN || *o == NATURE_TALISMAN || *o == COINS || site::RUNES.contains(o)
+            || food_kept_cap(w, *o, c2_cap()) || (off_line && is_food(*o)))) {
+            let mut keep = vec![ESSENCE, AIR_TALISMAN, NATURE_TALISMAN, COINS]; keep.extend(site::RUNES);
+            if off_line || food_count(w) <= c2_cap() { keep.extend(food_ids()); }
             return vec![Action::Drop { keep }];
         }
         if !std::ptr::eq(here, line()) || w.in_danger() || runes(w) >= rune_bank_at() || (solo && stock) { return vec![site::exit_altar(w)]; }
@@ -769,6 +772,13 @@ mod tests {
         assert!(matches!(plan(&w, &rt).as_slice(), [Action::BankOps { booth, ops, .. }] if booth.1 == 2947 && ops.contains(&BankOp::DepositAll(380))), "{:?}", plan(&w, &rt));
         // pinned to air: the line goes back at once, whatever it holds
         set_line_control(Some("air"));
+        // ...and crafter 2 standing in the nature temple keeps its nature talisman, coins and food, and leaves
+        set_nature(false);
+        let mut w = world(0);
+        w.me.pos = Some((2400, 4839, 0));
+        w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((COINS, 42)); w.inv.slots[2] = Some((NATURE_RUNE, 137)); w.inv.slots[3] = Some((379, 1));
+        assert!(matches!(plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::NATURE.portal.0), "{:?}", plan(&w, &rt));
+        set_nature(true);
         assert!(pinned_air());
         set_line_control(Some("auto"));
         assert!(!pinned_air());
