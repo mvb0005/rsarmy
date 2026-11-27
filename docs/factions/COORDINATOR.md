@@ -29,7 +29,8 @@ game state. All of it runs on one world (world-0) with the client API frozen, an
   He is also their only trader with other houses, at the Ditch Exchange.
 - The houses are in the Wilderness, each run by its leader. The Wilderness gets improvements.
 - Outfits are earned naturally in game. The houses outfit each other (`docs/factions/LORE.md`, "Outfits").
-- No bot-convenience server changes. The Chronicler is a local LLM on CPU in the cluster, and never runs per tick.
+- No bot-convenience server changes. The narrator never runs per tick. **Update (user, 2026-11-26): the llama.cpp
+  chronicler pod is off (replicas 0); Claude writes the councils.** See the lore-council session's ADR in docs/DECISIONS.md.
 
 ## FIRST: the five features decision
 The user's words: "the first thing we need is a decision for about 5 equally sized features that will benefit each
