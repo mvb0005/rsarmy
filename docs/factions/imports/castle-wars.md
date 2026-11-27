@@ -1,46 +1,44 @@
-# Castle Wars: assets wanted from the later cache (rev 377)
+# Castle Wars: assets from the later cache (rev 377)
 
-Feature owner: castle-wars (2026-11-27). Everything below runs on a stand-in today; each line says which.
-Names are the later cache's debug names where we know them, else a description; ids are to be confirmed against
-the rev-377 cache by the importer (`bots/tools/cache_import.py`, docs/factions/CACHE-IMPORT.md).
+Feature owner: castle-wars (2026-11-27). The importer landed the same day; everything below marked **imported** is in
+content branch `castle-wars` under `scripts/_import/r377/` and `models/_import/r377/` (names are the tool's
+deterministic `obj377_<id>` etc.), with the server-side fields added by hand at the end of each config.
 
-## Map squares (the underground; section 2 of the spec: missing in 274)
-| square | what | stand-in today |
+## Map squares
+| square | what | status |
 |---|---|---|
-| m37_148 (x 2368–2431, y 9472–9535) | the tunnels under the battlefield, the collapsible walls and rockslides, the Zamorak waiting room | lobby waiting; the cellar ladders, middle trapdoors and thin stairs answer "blocked" |
-| m38_148 (x 2432–2495, y 9472–9535) | the Saradomin waiting room and its exits | lobby waiting |
-| m36_148 | the western edge of the tunnels, if the import shows it is used | none |
-Placed locs that must come with them: `castlewars_blocked_tunnel_*` (Mine), `castlewars_cavewall_rockslide`
-(Collapse), `castlewars_*_exit` (the waiting-room exits). Their 274 loc configs exist; only placements are missing.
-Regenerate webwalk after the import (`scripts/gen-webwalk.sh`).
+| 37,48 | the arena surface, rev 377's version: Energy Barriers (`loc377_4469/4470`) on the spawn rooms, the bandage tables moved into the spawn rooms (18 Apr 2005), the 377 ladders (`loc377_4911/4912/6280/6281`), the side doors one tile over | **imported** (`import map 37 48 --force`). The two static standards (`loc377_4902/4903`) are taken out of the `.jm2`: our controller places them when a game starts (ours) |
+| 37,148 | the tunnels, rocks, cave walls and both waiting rooms (Saradomin south-west, Zamorak north-east, exit portals 4389/4390) | **imported** |
+| 38,148, 36,148 | the cave edges around them | **imported** |
+| 38,48 (lobby) | ours (274) plus one NPC spawn line (Lanthus at 2440,3088) | unchanged |
+Webwalk regenerated after the import (`scripts/gen-webwalk.sh`, gen 15). The arena's inside isn't in the graph:
+the team-only doors and barriers are "special" handlers, so the bots' Brain walks the arena itself.
 
-## Objs (inventory and worn models; 274 has none)
-| obj | stand-in today |
+## Objs (all **imported**)
+| ours (before) | rev 377 | name |
+|---|---|---|
+| standards | `obj377_4037`, `obj377_4039` | Saradomin / Zamorak banner ("The Saradomin Team Standard"), wielded two-handed |
+| team cloak + hood | `obj377_4041`, `obj377_4042` | Hooded cloak (team 1/2; the `team` opcode is dropped: the 274 client can't decode it) |
+| rock | `obj377_4043` | Rock ("I can use this with the catapult") |
+| explosive potion, climbing rope, bandages, toolbox, barricade, manual, ticket | `obj377_4045/4047/4049/4051/4053/4055/4067` | |
+| red decorative armour | `obj377_4068`–`4072` | sword, platebody, platelegs, helm, shield (steel stats) |
+| white, gold decorative armour | `obj377_4503`–`4507`, `obj377_4508`–`4512` | mithril, adamant stats |
+| reward hoods and cloaks | `obj377_4513`–`4516` | Castlewars hood / cloak, both teams |
+
+## NPCs (all **imported**)
+`npc377_1526` Lanthus (also the game's controller: varns, 5-tick timer), `npc377_1532`–`1535` the four barricades
+(Saradomin, Saradomin burning, Zamorak, Zamorak burning). 5 NPC ids of the shared 688.
+
+## Locs (**imported**)
+`loc377_4900/4901` (a dropped standard, "Take"), `loc377_4902/4903` (the standard on its stand, "Capture"), plus the
+map squares' own (energy barriers, Zamorak's side door `loc377_4467` with our Picklock op added, ladders, a railing
+and a barrel). The rest of the `castlewars_*` locs are ours (reused: identical in 377).
+
+## Still stand-ins
+| what | stand-in |
 |---|---|
-| Saradomin standard, Zamorak standard (wielded, two-handed) | steel 2h sword model recoloured blue / red |
-| Saradomin cloak, Zamorak cloak (cape slot) | `saradomin_cape` / `zamorak_cape` models |
-| Saradomin hood, Zamorak hood (head slot) | wizard hat recoloured |
-| Bandages | `bandage`-like cloth: `chef_hat` inv model? (we use the plain `rope` model recoloured white) |
-| Barricade (item) | `plank` model |
-| Explosive potion | `vial_water` model recoloured |
-| Castle wars ticket | `rope`/paper model (we use the `scroll` model) |
-| Castle wars manual | `book` model |
-| Red, white, gold decorative armour (helm, platebody, platelegs, kiteshield, longsword) | steel / mithril / adamant models recoloured |
-
-## NPCs
-| npc | stand-in today |
-|---|---|
-| Lanthus | a human model (`man` body parts) |
-| Barricade ×4 (Saradomin, Saradomin burning, Zamorak, Zamorak burning; OSRS npc 5722–5725) | the 274 `castlewars_barricade` / `_burning` loc models as npc models |
-| Rabbit (transform for a Saradomin-side player wearing Zamorak items) | not built (the transforms are last in the order) |
-
-## Interfaces and sprites
-| interface | stand-in today |
-|---|---|
-| The Castle Wars score overlay (flag icons, scores, time) | a text-only overlay of our own (`castlewars_overlay.if`) |
-| The catapult aiming interface (X/Y arrows, Fire) | two number prompts (`p_countdialog`) |
-| The scoreboard interface | a text interface of our own |
-
-## Seqs / spotanims
-- Catapult fire anim and the rock projectile spotanim: stand-in, the 274 cannonball projectile.
-- Barricade burning: stand-in, the `fire` loc anim.
+| the score overlay (flag icons, scores, time) | our text overlay `castlewars_overlay` (interface ids 11400–11407) |
+| the catapult aiming interface | two number prompts (`p_countdialog`) |
+| the scoreboard interface | a message box |
+| the ticket exchange interface | Lanthus's dialogue menus |
+| the god-item transforms (sheep, imp, rabbit: npc 1529–1531) | not built (last in the order) |

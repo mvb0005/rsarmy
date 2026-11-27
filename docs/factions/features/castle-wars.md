@@ -21,8 +21,8 @@ chosen and labelled **ours** in the scripts.
 
 | rule | 2004 snapshot (sections 1, 3) | S1 builds (today) | source |
 |---|---|---|---|
-| Teams | portal picks the team on entry | red/blue pick a side (refused when that team is full or ahead); **Guthix queues you, and teams are balanced when the game starts** (players first, then combat total); mid-game, Guthix places you on the team with fewer players, then the lower score | ruling; [OSW] |
-| Waiting | underground caverns | the caverns are an import; until it lands you **wait in the lobby** (ours, stand-in), with the countdown overlay | [OSW] |
+| Teams | portal picks the team on entry | red/blue pick a side (refused while that side is ahead); **Guthix puts you on the side with fewer players** (then the lower combat total, or mid-game the lower score), and **at the start sides more than one apart are evened by moving autofill players** | ruling; [OSW] |
+| Waiting | underground caverns | **the rev 377 waiting rooms** (imported squares 36–38,148), with the countdown overlay; mid-game you join when your side has a spot; logging out there sends you to the lobby | [OSW] |
 | Wait between games | UNKNOWN | **2 minutes** (other worlds; 5 on recommended worlds) | [OSW] |
 | Minimum to start | 2 per side | 2 per side after balancing, else the countdown restarts | [RSW] |
 | Tickets | 2 / 1 / 0 | today's other-worlds table: shut-out win 3, loser 1; win 2, loser 1; 0–0 draw 1 each; scoring draw 2 each; **15 minutes in the game** to earn any | [OSW] |
@@ -58,12 +58,18 @@ chosen and labelled **ours** in the scripts.
 9. **Bots:** a Castle Wars mode in `bots/crates/swarm` (section 5's bot plan, updated in the report), and the
    scripted test `castlewarstest`.
 
-### Out, or waiting on an import (`docs/factions/imports/castle-wars.md`)
-- **Waiting on the map import:** the underground waiting caverns (they replace the lobby stand-in), the tunnels,
-  their collapsible walls and rockslides (mining through, explosive potions, the instant kill), and the cellar
-  ladders, middle trapdoors and thin stairs that lead there. Until then those links answer "blocked" (ours).
-- **Waiting on asset imports:** the catapult interface, the real obj models (standards, cloaks, hoods, bandages,
-  potions, tickets, decorative armour), Lanthus's model, the barricade model, the rabbit for the transform rule.
+### Imported (the importer landed 2026-11-27; `docs/factions/imports/castle-wars.md`)
+- The underground (waiting rooms, tunnels, rocks, cave walls) and the surface square as rev 377 has it (energy
+  barriers, bandage tables in the spawn rooms), Lanthus, the barricades, the standards (on the stand and dropped,
+  both locs as in 377), the hooded cloaks, every supply and reward obj. Tunnels: Mine (pickaxe), two explosive
+  potions, Collapse a cave wall (pickaxe or one potion; the falling rocks kill).
+### Out, or still a stand-in
+- **Interfaces** (377's are inspect-only): the catapult's aiming interface (two number prompts), the score overlay
+  (text), the scoreboard (a message box), the ticket exchange (Lanthus's dialogue).
+- **The team cloak:** 377's *hooded* cloak (one item, cape slot), not today's split hood and cloak (2 Apr 2025):
+  the asset decides it; the split hood and cloak are sold by Lanthus.
+- **Climbing ropes:** the climbable battlements are on bridged level-1 tiles that a level-0 click can't reach in the
+  274 client's loc lookup; ropes are on the table but have no use yet.
 - **Later-era extras left out:** plaudits and supply crates (dedicated worlds, 2025), the cloak's Surrender option
   (2025), the Castle Wars bracelet, the 500-total-skill barricade rule, dedicated-world barricade limits (10 + 7),
   halos, hybrid helms. The god-item transforms (sheep, imp, rabbit) are last in the order.
