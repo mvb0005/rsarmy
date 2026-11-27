@@ -100,9 +100,12 @@ pub struct Hand {
     /// why the last think waited (logged every WHY_EVERY)
     pub why: &'static str,
     pub why_logged: Option<Instant>,
+    /// the giver opened its bank in this errand: only then is "nothing to give" believed (Talc's resumed bank view read 0
+    /// coins of its 200k and three coin hand-overs were marked done unrun, 2026-11-27)
+    pub checked: bool,
 }
 const WHY_EVERY: Duration = Duration::from_secs(60);
-impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", why_logged: None } } }
+impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", why_logged: None, checked: false } } }
 
 /// what one think does
 #[derive(Debug, Clone, PartialEq)]
@@ -200,7 +203,7 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
         }
         if h.base.is_some() && w.inv.count(obj) < n { return Do::Wait; }
         if w.inv.count(obj) < n {
-            if stock(w, &h.e).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", stock(w, &h.e).unwrap_or(0))); }
+            if h.checked && stock(w, &h.e).is_some_and(|t| t < n) { return Do::Done(format!("nothing to give: pack + bank hold {} < {n}", stock(w, &h.e).unwrap_or(0))); }
             // a full pack takes nothing: the kind filling the most slots goes in first (Quartz came with 25 essence)
             if w.free_slots() == 0 && !w.has(obj) { if let Some(o) = bulkiest(w, obj) { return Do::Bank(vec![BankOp::DepositAll(o)]); } }
             // notes: the whole stack comes out as notes (a noted withdraw ends once any note is held, so a short stack of
@@ -210,10 +213,13 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
                 if w.has(obj) { ops.push(BankOp::DepositAll(obj)); }
                 if w.has(h.e.obj) { ops.push(BankOp::DepositAll(h.e.obj)); }
                 ops.push(BankOp::Withdraw { obj: h.e.obj, got: obj, noted: true, min: n });
+                h.checked = true;
                 return Do::Bank(ops);
             }
             // a big stack (coins): the whole stack in one click (WithdrawN takes ten a tick: 100 ticks per 1000); offer-X gives n
-            if n >= 100 { return Do::Bank(vec![BankOp::Withdraw { obj, got: obj, noted: false, min: n - w.inv.count(obj) }]); }
+            h.checked = true;
+            // (min 1: a stale view must not skip the withdraw that refreshes it)
+            if n >= 100 { return Do::Bank(vec![BankOp::Withdraw { obj, got: obj, noted: false, min: 1 }]); }
             return Do::Bank(vec![BankOp::WithdrawN { obj, n: n - w.inv.count(obj) }]);
         }
         if h.base.is_none() { h.base = Some(stock(w, &h.e).unwrap_or(w.inv.count(obj))); }
@@ -360,9 +366,10 @@ mod tests {
         // the same drop after a window with someone else: lost, not done
         h.last_partner = Some("Fen Steel".into());
         assert!(matches!(step(&mut h, &w2, t + Duration::from_secs(8), &[], false), Do::Lost(_)));
-        // nothing to give: ends at once
+        // nothing to give: ends once the bank was opened in this errand (a resumed view can be stale)
         let mut h = Hand::new(entry(), true, t);
         w.me.pos = w2.me.pos; w.bank_seen = true;
+        assert!(matches!(step(&mut h, &w, t, &[], false), Do::Bank(_)), "first look in the bank");
         assert!(matches!(step(&mut h, &w, t, &[], false), Do::Done(s) if s.contains("nothing to give")));
     }
 
@@ -403,7 +410,7 @@ mod tests {
         assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::DepositAll(ESSENCE)]), "a full pack: room first");
         w.inv.slots = vec![None; 28];
         w.inv.slots[0] = Some((COINS, 300));
-        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::Withdraw { obj: COINS, got: COINS, noted: false, min: 700 }]));
+        assert_eq!(step(&mut h, &w, t, &[], false), Do::Bank(vec![BankOp::Withdraw { obj: COINS, got: COINS, noted: false, min: 1 }]));
         w.inv.slots[0] = Some((COINS, 16_300)); w.bank.slots = vec![];
         w.others.names.insert(4, "quartz".into());
         assert_eq!(step(&mut h, &w, t, &[], false), Do::Request(4));
