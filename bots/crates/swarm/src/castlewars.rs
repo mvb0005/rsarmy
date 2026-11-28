@@ -586,7 +586,7 @@ pub struct TripEntry { pub bot: String, pub tag: String, pub sworn: bool }
 impl TripEntry { pub fn key(&self) -> String { format!("{}#{}", self.bot.to_lowercase(), self.tag) } }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub enum Stage { Ring, ToLobby, Lobby, Play, Tickets, Home }
+pub enum Stage { Ring, ToLobby, Lobby, Play, Tickets, Banked, Home }
 
 #[derive(Debug, Clone)]
 struct Trip { key: String, sworn: bool, home: (u8, i32, i32), stage: Stage, brain: Brain, start: std::time::Instant, played: bool, ring_tried: bool, tickets0: u32, said: String,
@@ -746,6 +746,7 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
                     return true;
                 }
             }
+            if !t.sworn && t.deposits > 0 { event(format!("CASTLEWARS: the lobby chest took what may not go in; carrying {:?}", w.inv.slots.iter().flatten().collect::<Vec<_>>())); }
             t.stage = Stage::Play;
             true
         }
@@ -788,6 +789,12 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
                 exec.set(vec![Action::BankOps { booth: (LOC_BANKCHEST, BANKCHEST.0, BANKCHEST.1), ops: vec![BankOp::DepositAll(OBJ_TICKET)], timeout: 30 }]);
                 let _ = exec.tick(w, out);
             }
+            if t.stage == Stage::Tickets && !t.sworn { t.stage = Stage::Banked; return true; }
+            t.stage = Stage::Home;
+            true
+        }
+        Stage::Banked => {
+            event(format!("CASTLEWARS: tickets banked at the lobby chest; carrying {:?}", w.inv.slots.iter().flatten().collect::<Vec<_>>()));
             t.stage = Stage::Home;
             true
         }

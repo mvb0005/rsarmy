@@ -371,7 +371,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 let cw_safe = !army::in_trade(&w);
                 if swarm::castlewars::trip_tick(name, &mut w, &mut ss.out, &mut exec, sh, cw_safe) {
                     let st = swarm::castlewars::trip_state(name); // (TRIPS before Shared: never both held)
-                    { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.online = true; l.pos = w.pos(); l.state = st; }
+                    { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.online = true; l.pos = w.pos(); l.state = st; l.inv = w.inv.slots.iter().flatten().copied().collect(); }
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     continue;
                 }
