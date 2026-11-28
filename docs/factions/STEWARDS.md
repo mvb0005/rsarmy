@@ -34,7 +34,7 @@ Each Work's aspects get a `kind`:
   - every keystone names its source (rocks or monster, levels, quest) and the house's current best level;
   - a keystone must be obtainable on our map today, or by work already on the roadmap.
 
-### Candidate keystones (the tolls agent verifies each against content and live levels)
+### Candidate keystones (verified 2026-11-28: see WORKS.md "Tolls v2". Death runes became a chaos talisman, and law and cosmic are 5 each)
 | Work (owner) | owner's keystone | why it's a stretch today |
 |---|---|---|
 | Blast Furnace (Charter) | **1 runite bar** | Smithing 85: the Charter's best is 84. Runite ore needs Mining 85 (best 77) at the Wilderness rocks. |
@@ -59,7 +59,7 @@ Each Work's aspects get a `kind`:
      - **Capability gaps** (a stretch or keystone item no member can make) become **requests**: a job change for N
        bots, a training goal, or a trade ask to another house.
   3. Writes its decisions to the swarm control files (reserve, deliver, job targets) and to one JSON record per run
-     (`.tui/steward-<house>.json`). Claude can audit it, and the post-writer reads it.
+     (`~/.local/state/rsarmy/steward-<house>.json`, beside works.py's state). Claude can audit it, and the post-writer reads it.
 - **Inter-house asks:** a house that lacks an input (bowstrings, talismans, bones) posts an ask. The house that makes
   it answers with a trade through the couriers. The planner on both sides sees the ask as a demand row.
 - **The RP layer.** Each steward posts in character on the Muster Board:
@@ -70,6 +70,70 @@ Each Work's aspects get a `kind`:
   (the Chronicler is off), from the planner's JSON record, in the canon (LORE.md + Faction specs).
 - **Daily review:** Claude reads the stewards' records and the Works. It changes priorities through a small
   `steward` spec on each Faction (weights, banned jobs, focus), never by hand-editing control files.
+
+## How to run (built 2026-11-28, branch `tolls-v2`)
+The verified keystones, the re-sized tolls and the replaced candidates are in docs/factions/WORKS.md "Tolls v2".
+
+**The stewards** (each Faction's `spec.steward.account`, infra/k8s/army/factions.yaml):
+
+| house | steward | why |
+|---|---|---|
+| Falador Charter | Edda Reeve (a Thief) | A reeve kept the lord's accounts, and the Charter loses no producer. |
+| Greenwardens | Lena Reeve (a Woodcutter) | |
+| Iron Oath | Tuff (a HideRunner) | No Steel leaves the fight. |
+| Ninth Altar | Ned Sunstone (a bank ferry) | Not a Voice of the Altar, and not the Mule. |
+| Unbanked | none | Only Oathbreaker banks, and he leads. A sworn member made a bank desk would be shunned, and the house owes nothing. |
+
+**Commands** (all dry runs unless `--apply`; context rsarmy):
+- `bots/tools/steward.py plan [--house H] [--apply]`: plan every house and print one (or all). For each house it prints
+  what's owed by Work and kind, the stock per item (top holders and the source of each count), reserve, keep, surplus,
+  the consolidation and delivery entries, the requests, the notes and the events. A dry run also prints the
+  control-key patch for each pod.
+- `bots/tools/steward.py run [--apply]`: every house. With `--apply` it does three things:
+  - merges into each pod's control file `deliver` (only this house's `stw-<house>-NNNNN` entries are replaced; other
+    houses' entries and hand-written ones stay), `reserve` (this house's items; 0 releases one) and `steward`;
+  - labels each steward's Bot `rsarmy.dev/role=steward`;
+  - writes `~/.local/state/rsarmy/steward-<house>.json`, the same directory as works.py's architect-stamps.json.
+- `bots/tools/steward.py show [--house H]`: the last records.
+- `bots/tools/steward.py post [--house H] [--apply] [--fresh]`: the steward's posts for the events in its record.
+  - The events are: orders changed, a delivery seen in the tally, a keystone landed, and asks to another house.
+  - Posts go to the Work's build thread (works.py THREAD), with the steward as author.
+  - The text comes from templates plus a per-house voice (no LLM). Each post is checked with the council
+    validator's proper-noun rule, and a post naming anything outside the canon is printed as REJECTED and not posted.
+  - Each event posts once (`posted` in the record). `--fresh` plans now and previews, and never writes.
+- **Cron:** `scripts/steward-run.sh [--apply]` runs `run` and then `post` under flock, like works-sync. It is **not
+  installed**, which is the suspended state. Its header holds the crontab line, at :05 past each ten minutes. Install
+  it after toll-plumbing (the `deliver` `to` field and the `reserve` key) is live.
+- Tests: `python3 bots/tools/test_steward.py`, `python3 bots/tools/test_works.py`, and `cargo test -p swarm --lib
+  architect` (every works.yaml item can be booked).
+
+**How the planner sees stock** (until Bot status carries bank counts):
+- Packs come from swarm state `bots[].inv` and `fleet.bots[].inv`.
+- The pantry is `fleet.pantry`, its owner's pack plus bank.
+- The loot runners' banked counts (since the runner started).
+- The Smiths' bars are `fleet.qm.bars`. These are unattributed: no holder is exported.
+- The planner also reads a Bot `status.bank` ({obj or item: n}) as soon as one exists. That needs a field in the Bot
+  CRD, or the API server prunes it.
+
+**Rules the code adds** (small calls inside STEWARDS.md):
+- A Crafter, Smith, Duelist or desk is never a giver, because its pack is working stock.
+- A move must be worth a trip: at least 500 for bulk, and a twentieth of what's owed.
+- Deliver entries are capped at 50,000 items, or 400,000 for runes and shafts (one stack each), with 3 new entries per
+  house per run.
+- An entry stays in flight until the house's delivered total rises past its base, and is dropped after 45 min. A new
+  entry always gets a fresh tag, so the `from>items#tag` key that deliver.rs marks done is never reused.
+- **One Architect entry per item is in flight at a time**, so each one settles on its own rise of the tally.
+- **The steward's book.** The steward banks what it receives, and its bank isn't visible. So the record keeps a `book`:
+  - plus what a settled consolidation brought;
+  - minus each delivery issued;
+  - plus a delivery that expired unseen;
+  - zero after a short delivery.
+  The steward's stock is the larger of its pack and its book.
+- **Orders** are announced when the standing requests change, at most every 6 h. The reserve is left out, because it
+  moves every run.
+- **An ask is a demand row** on the house asked (`asked` in its record and its orders post).
+- `--apply` refuses to run while the live cluster still lacks the v2 Works or `spec.steward`, which the planner then
+  reads from the repo. Otherwise works sync would book v2 items against v1 specs.
 
 ## Scenes and video
 - **Milestones are scenes:**

@@ -1,0 +1,727 @@
+#!/usr/bin/env python3
+"""The house stewards: a deterministic planner that decides where each house's resources go while its tolls are open,
+and the steward's in-character Muster Board posts (docs/factions/STEWARDS.md "The stewards", "How to run").
+
+  bots/tools/steward.py plan [--house H] [--apply]   plan every house (print one house with --house); dry-run unless
+                                                     --apply, which writes the control keys and the JSON records
+  bots/tools/steward.py run [--apply]                every house, then write (the cron path: scripts/steward-run.sh)
+  bots/tools/steward.py show [--house H]             the latest JSON record(s), in short
+  bots/tools/steward.py post [--house H] [--apply]   the steward's posts for the events in its latest record; dry-run
+                                                     unless --apply (then posted once each, in the Work's build thread)
+
+Inputs: the Works (owed by house and kind, status.delivered), the Factions (spec.steward), the Bots (faction labels,
+status.owner = the pod each account runs in, status.bank when it exists) and each swarm pod's state
+(`scripts/swarm.sh state`: packs, the Smiths' bars, the pantry, the loot runners, levels).
+
+The rules, in order (fixed; Claude changes priorities only through each Faction's spec.steward):
+  1. keep the house running: `keep` (food, kit bars) is never reserved or moved;
+  2. reserve what open Works still owe, so the house's own consumers can't spend it (control key "reserve", per pod);
+  3. consolidate the reserved stock to the steward (control key "deliver" with "to": the steward);
+  4. deliver from the steward to the Architect (control key "deliver"), capped per entry and per run, each with a
+     unique tag, tracked until the Work's status shows it (in flight until then, so nothing is sent twice);
+  5. the rest is surplus, back to progression;
+  6. a stretch or keystone item no member holds becomes a request: training, a job change, or an ask to another house.
+Each run writes ~/.local/state/rsarmy/steward-<house>.json (the record; Claude audits it, `post` reads it).
+Always context rsarmy.
+"""
+import argparse, json, math, os, re, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+K = ["kubectl", "--context", "rsarmy", "-n", "rsarmy"]
+STATE = os.path.expanduser("~/.local/state/rsarmy")
+PODS = ["swarm", "swarm-rc", "swarm-wood"]
+ARCHITECT = "Architect"
+TAG = "stw"
+DELIVER_CAP = 50_000      # items per deliver entry (one note stack is one slot; the cap bounds a bad plan)
+RUNES_CAP = 400_000       # runes and shafts stack in one slot, and their tolls are counted in hundreds of thousands
+MAX_NEW = 3               # new entries per house per run (each is a trade)
+SETTLE_S = 45 * 60        # an entry not seen in the tally by then is dropped (deliver.rs gives up after 30 min)
+ORDERS_EVERY = 6 * 3600   # a house announces changed orders at most this often
+CLOSED = ("Paid", "Built", "Unlocked")
+# accounts whose pack is working stock, never a giver: the Crafter mid-craft, Smiths at the furnace, Steels in a fight,
+# the desks (their packs are what they hand out)
+PROTECTED_JOBS = {"Crafter", "Smith", "Duelist", "Quartermaster", "Treasurer", "Buyer", "Architect"}
+MIN_MOVE = {"bulk": 500, "stretch": 50, "keystone": 1}   # smaller pack holdings are not worth a trade
+# house running stock, by item: never reserved or moved (pantry.rs reserve for swordfish; stock.rs XP_RESERVE-sized
+# floor for the kit bars). A Faction's spec.steward.keep overrides.
+KEEP = {"swordfish": 1000, "steel_bar": 4000, "mithril_bar": 500}
+STACKS = {"bodyrune", "airrune", "mindrune", "waterrune", "earthrune", "firerune", "chaosrune", "cosmicrune", "naturerune",
+          "lawrune", "arrow_shaft"}
+BUILD_ORDER = ["blast-furnace", "farming", "slayer", "abyss-essence-pouches", "castle-wars"]
+THREAD = {"blast-furnace": "build-blast", "farming": "build-farming", "slayer": "build-slayer",
+          "abyss-essence-pouches": "build-abyss", "castle-wars": "build-castle-wars"}
+
+# what it takes to make each stretch/keystone item (verified 2026-11-28 in server/content; docs/factions/WORKS.md v2)
+# skill: the gate (fleet levels: wc fish mine cook thieve smith; fletch from the Cutler bands; rc; prayer; attack)
+GAPS = {
+    "mithril_ore": {"skill": "mine", "level": 55, "job": "Digger", "bots": 10, "site": "the mithril rocks, the north ones too"},
+    "runite_ore": {"skill": "mine", "level": 85, "job": "Digger", "bots": 1, "site": "the runite rocks past the ditch"},
+    "runite_bar": {"skill": "smith", "level": 85, "job": "Smith", "bots": 1, "site": "the furnace", "needs": [("runite_ore", 1, None)]},
+    "maple_logs": {"skill": "wc", "level": 45, "job": "Woodcutter", "bots": 6, "site": "the maples"},
+    "magic_logs": {"skill": "wc", "level": 75, "job": "Woodcutter", "bots": 2, "site": "the magic trees"},
+    "magic_longbow": {"skill": "fletch", "level": 85, "job": "Woodcutter", "bots": 1, "site": "the bench",
+                      "needs": [("magic_logs", 1, None), ("bow_string", 1, "falador-charter")]},
+    "yew_longbow": {"skill": "fletch", "level": 70, "job": "Woodcutter", "bots": 1, "site": "the yews",
+                    "needs": [("bow_string", 1, "falador-charter")]},
+    "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north"},
+    "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants"},
+    "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "needs": [("fire_talisman", 1, "iron-oath")]},
+    "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "needs": [("earth_talisman", 1, "iron-oath")]},
+    "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "needs": [("water_talisman", 1, "iron-oath")]},
+    "lawrune": {"skill": "rc", "level": 54, "job": "Crafter", "bots": 1, "site": "the law altar", "needs": [("law_talisman", 1, "iron-oath")]},
+    "cosmicrune": {"skill": "rc", "level": 27, "job": "Crafter", "bots": 1, "site": "the cosmic altar", "needs": [("cosmic_talisman", 1, "iron-oath")]},
+    "chaosrune": {"skill": "rc", "level": 35, "job": "Crafter", "bots": 1, "site": "the chaos altar in the north", "needs": [("chaos_talisman", 1, "iron-oath")]},
+    # a drop below ground (the gem table): the Oath's dungeon giants. The Altar asks for it rather than fighting.
+    "chaos_talisman": {"skill": "rc", "level": 1, "job": "Crafter", "bots": 0, "site": "", "needs": [("chaos_talisman", 1, "iron-oath")], "ask_only": True},
+}
+FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
+
+
+# ---------------------------------------------------------------- inputs
+def items_table(path=os.path.join(ROOT, "bots/crates/swarm/src/architect.rs")):
+    """name -> (obj, notable), from architect.rs ITEMS (the one table the desk books by)"""
+    txt = open(path).read()
+    body = txt[txt.index("pub const ITEMS"):]
+    body = body[:body.index("];")]
+    return {n: (int(o), b == "true") for n, o, b in re.findall(r'\("([a-z_]+)",\s*(\d+),\s*(true|false)\)', body)}
+
+
+def obj_names(items):
+    """obj -> item name, for the base obj and its note"""
+    m = {}
+    for n, (o, notable) in items.items():
+        m[o] = n
+        if notable: m[o + 1] = n
+    return m
+
+
+def sts_of(owner):
+    """a Bot's status.owner (swarm-0) -> the StatefulSet SWARM wants (swarm)"""
+    if not owner: return None
+    return owner[:-2] if owner.endswith("-0") else owner
+
+
+def faction_of(bot):
+    return (bot["metadata"].get("labels") or {}).get("rsarmy.dev/faction")
+
+
+def holdings(ctx, items):
+    """every visible holding: [{account, item, n, src}] (attributed) plus unattributed aggregates (account None).
+    Per account and item the largest view wins (a pack count and a pack+bank count overlap)."""
+    by_obj = obj_names(items)
+    best = {}
+
+    def put(account, item, n, src, pod):
+        if not item or n <= 0: return
+        k = (account, item)
+        if k not in best or n > best[k]["n"]: best[k] = {"account": account, "item": item, "n": int(n), "src": src, "pod": pod}
+
+    for b in ctx["bots"]:
+        bank = (b.get("status") or {}).get("bank") or {}
+        for k, n in bank.items():
+            name = by_obj.get(int(k)) if str(k).isdigit() else (k if k in items else None)
+            put(b["spec"]["account"], name, n, "bot-status bank", sts_of((b.get("status") or {}).get("owner")))
+    for pod, s in ctx["states"].items():
+        if not s: continue
+        for b in list(s.get("bots") or []) + list((s.get("fleet") or {}).get("bots") or []):
+            tot = {}
+            for o, n in b.get("inv") or []:
+                name = by_obj.get(o)
+                if name: tot[name] = tot.get(name, 0) + n
+            for name, n in tot.items(): put(b["name"], name, n, "pack", pod)
+        f = s.get("fleet") or {}
+        pan = f.get("pantry") or {}
+        for kind, n in (pan.get("cooked") or {}).items():
+            if pan.get("owner") and kind in items: put(pan["owner"], kind, n, "pantry (pack+bank)", pod)
+        for lr in (f.get("loot_runners") or {}).values():
+            for o, n in (lr.get("banked") or {}).items():
+                name = by_obj.get(int(o))
+                if lr.get("runner") and name: put(lr["runner"], name, n, "loot runner banked (since its start)", pod)
+        bars = (f.get("qm") or {}).get("bars") or {}
+        for metal, n in bars.items():
+            name = f"{metal}_bar"
+            if name in items and n: put(None, name, n, f"the Smiths' bars ({pod} fleet.qm.bars: holders not exported)", pod)
+    return list(best.values())
+
+
+def levels(ctx):
+    """house -> skill -> (best level, account)"""
+    fac = {b["spec"]["account"]: faction_of(b) for b in ctx["bots"]}
+    out = {}
+
+    def up(h, sk, lv, who):
+        if not h or not lv: return
+        cur = out.setdefault(h, {}).get(sk)
+        if not cur or lv > cur[0]: out[h][sk] = (lv, who)
+
+    for pod, s in ctx["states"].items():
+        if not s: continue
+        for b in (s.get("fleet") or {}).get("bots") or []:
+            for i, sk in enumerate(FLEET_SKILLS):
+                if b.get("levels") and i < len(b["levels"]): up(fac.get(b["name"]), sk, b["levels"][i], b["name"])
+        for b in (s.get("duel") or {}).get("bots") or []:
+            up(fac.get(b["name"]), "prayer", level_of(b.get("pray", 0)), b["name"])
+            up(fac.get(b["name"]), "attack", b.get("att"), b["name"])
+        m = s.get("main") or {}
+        if m.get("name"): up(fac.get(m["name"]), "rc", m.get("level"), m["name"])
+        fl = (s.get("fleet") or {}).get("fletching") or {}
+        bands = [int(k) for k, v in (fl.get("levels_by_5") or {}).items() if v]
+        if bands and fl.get("cutler"): up(fac.get(fl["cutler"]), "fletch", max(bands), "the Cutler's crew (5-level band)")
+    return out
+
+
+def level_of(xp):
+    pts = 0
+    for lv in range(1, 100):
+        pts += math.floor(lv + 300 * 2 ** (lv / 7))
+        if pts / 4 > xp: return lv
+    return 99
+
+
+# ---------------------------------------------------------------- the plan (pure)
+def owed_by_house(works, house):
+    """[(work, item, kind, qty, delivered, owed)] for the house's aspects on open Works, in build order"""
+    rows = []
+    for w in sorted(works, key=lambda d: (BUILD_ORDER.index(d["metadata"]["name"]) if d["metadata"]["name"] in BUILD_ORDER else 99)):
+        st = w.get("status") or {}
+        if st.get("phase") in CLOSED: continue
+        for a in w["spec"]["aspects"]:
+            if a["house"] != house or not a.get("qty"): continue
+            d = (st.get("delivered") or {}).get(f"{house}/{a['item']}", 0)
+            rows.append({"work": w["metadata"]["name"], "item": a["item"], "kind": a.get("kind", "bulk"), "qty": a["qty"],
+                         "delivered": d, "owed": max(0, a["qty"] - d)})
+    return rows
+
+
+def delivered_total(works, house, item):
+    return sum(((w.get("status") or {}).get("delivered") or {}).get(f"{house}/{item}", 0) for w in works)
+
+
+def cap_of(item):
+    return RUNES_CAP if item in STACKS else DELIVER_CAP
+
+
+def settle(prev_issued, works, house, hold, now):
+    """-> (still in flight, settled to the Architect [entries with the rise seen], expired). An Architect delivery
+    settles when the house's delivered total of the item rises past its base; a consolidation when the giver's holding
+    fell by n (or, unseen, by age)."""
+    live, done, gone = [], [], []
+    for e in prev_issued:
+        it = e["items"][0]
+        age = now - e["at"]
+        if e.get("to", ARCHITECT) == ARCHITECT:
+            rise = delivered_total(works, house, it["item"]) - e["base"]
+            if rise > 0: done.append({**e, "rise": min(rise, it["n"])}); continue
+        else:
+            h = hold.get((e["from"], it["item"]))
+            if h is not None and h <= e["base"] - it["n"]: done.append({**e, "rise": it["n"]}); continue
+        (gone if age > SETTLE_S else live).append(e)
+    return live, done, gone
+
+
+def plan_house(house, ctx, prev, items, lv=None):
+    """one house's record for this run. prev = its last record (or {}). Pure: reads ctx, writes nothing."""
+    now = ctx["now"]
+    fac = next((f for f in ctx["factions"] if f["metadata"]["name"] == house), {"spec": {}})
+    rules = (fac["spec"].get("steward") or {})
+    steward = rules.get("account")
+    keep = {**KEEP, **(rules.get("keep") or {})}
+    lv = lv if lv is not None else levels(ctx)
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
+    members = {b["spec"]["account"] for b in ctx["bots"] if faction_of(b) == house}
+    rows = owed_by_house(ctx["works"], house)
+    allh = holdings(ctx, items)
+    # unattributed aggregates belong to the house whose group the pod's fleet is (the Charter's Smiths)
+    mine = [h for h in allh if (h["account"] in members) or (h["account"] is None and house == "falador-charter")]
+    hold = {(h["account"], h["item"]): h["n"] for h in mine}
+    live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
+    seq = prev.get("nextSeq", 1)
+    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "now": now, "house": house, "steward": steward,
+           "works": rows, "keep": {}, "stock": {}, "reserve": {}, "reservePods": {}, "consolidate": [], "deliver": [],
+           "surplus": {}, "requests": [], "notes": [], "settled": settled, "expired": expired}
+    if not steward:
+        rec["notes"].append("no steward (spec.steward.account unset): nothing reserved or moved")
+    owed = {}
+    for r in rows: owed[r["item"]] = owed.get(r["item"], 0) + r["owed"]
+    flight_arch, flight_cons = {}, {}   # item -> n still in flight, to the Architect / to the steward
+    for e in live:
+        it = e["items"][0]
+        f = flight_arch if e.get("to", ARCHITECT) == ARCHITECT else flight_cons
+        f[it["item"]] = f.get(it["item"], 0) + it["n"]
+    # the steward's book: what it received and hasn't passed on. It banks what it receives, and its bank isn't visible,
+    # so its pack alone would read 0 and the next run would send the same stock again.
+    book = dict(prev.get("book") or {})
+    for e in settled:
+        it = e["items"][0]
+        if e.get("to", ARCHITECT) != ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + e["rise"]
+        elif e["rise"] < it["n"]: book[it["item"]] = 0          # it gave short: it had no more
+    for e in expired:
+        it = e["items"][0]
+        if e.get("to", ARCHITECT) == ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + it["n"]   # never given
+    cons_live = {(e["from"], e["items"][0]["item"]) for e in live if e.get("to", ARCHITECT) != ARCHITECT}
+    issued = list(live); new = 0
+    for item, need in owed.items():
+        hs = [h for h in mine if h["item"] == item]
+        total = sum(h["n"] for h in hs)
+        k = keep.get(item, 0)
+        avail = max(0, total - k)
+        res = min(avail, need)
+        rec["stock"][item] = {"total": total, "holders": sorted(([h["account"] or "(unattributed)", h["n"], h["src"]] for h in hs), key=lambda x: -x[1])[:8]}
+        if k: rec["keep"][item] = k
+        if res: rec["reserve"][item] = res
+        if avail > res: rec["surplus"][item] = avail - res
+        # the reserve sits in the pods that hold it, largest first
+        left = res
+        for h in sorted(hs, key=lambda h: -h["n"]):
+            if left <= 0: break
+            pod = h["pod"] if h["account"] is None else (owner_pod.get(h["account"]) or h["pod"])
+            put = min(left, h["n"]); left -= put
+            if pod: rec["reservePods"].setdefault(pod, {}).setdefault(item, 0); rec["reservePods"][pod][item] += put
+        # capability gaps: a stretch/keystone item the house doesn't hold
+        kinds = {r["kind"] for r in rows if r["item"] == item and r["owed"] > 0}
+        if total == 0 and kinds & {"stretch", "keystone"}:
+            rec["requests"] += gap_requests(house, item, need, lv, mine, ctx)
+        if not steward or need <= 0: continue
+        # consolidation: bring the reserve (less what's in flight to the Architect) to the steward
+        at_steward = max(hold.get((steward, item), 0), book.get(item, 0))
+        want = min(res, need - flight_arch.get(item, 0)) - at_steward - flight_cons.get(item, 0)
+        kind = "keystone" if "keystone" in kinds else ("stretch" if "stretch" in kinds else "bulk")
+        # a move must be worth a trip: at least MIN_MOVE, and for bulk a twentieth of what is owed (a woodcutter's 3,000
+        # shafts in its pack against 550,000 owed waits for its bank to be visible)
+        least = max(MIN_MOVE[kind], need // 20 if kind == "bulk" else 0)
+        small = 0
+        for h in sorted(hs, key=lambda h: -h["n"]):
+            if want <= 0 or new >= MAX_NEW: break
+            if h["account"] in (None, steward) or job.get(h["account"]) in PROTECTED_JOBS or (h["account"], item) in cons_live: continue
+            n = min(h["n"], want, cap_of(item))
+            if n < min(least, want): small += 1; continue
+            e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
+            rec["consolidate"].append(e); issued.append(e); want -= n
+        if want > 0 and small:
+            rec["notes"].append(f"{item}: {small} holders each under the {least:,} a move is worth (packs only; needs Bot status.bank)")
+        if want > 0 and any(h["account"] is None for h in hs):
+            rec["notes"].append(f"{item}: {sum(h['n'] for h in hs if h['account'] is None)} held by accounts the pods don't name "
+                                "(needs Bot status.bank): not consolidated")
+        stuck = [h for h in hs if job.get(h["account"]) in PROTECTED_JOBS and h["n"] >= MIN_MOVE[kind]]
+        if want > 0 and stuck:
+            rec["notes"].append(f"{item}: " + ", ".join(f"{h['account']} ({job[h['account']]}) holds {h['n']}" for h in stuck)
+                                + " as working stock: not a giver (it reaches a bank through its own job)")
+        # delivery: what the steward holds, to the first Work in build order that still asks. One entry per item in
+        # flight at a time: each settles on its own rise of the tally, so none is mistaken for another and re-sent.
+        if flight_arch.get(item): continue
+        r = next((r for r in rows if r["item"] == item and r["owed"] > 0), None)
+        n = min(at_steward, need, r["owed"] if r else 0, cap_of(item))
+        if n > 0 and new < MAX_NEW:
+            e = entry(house, seq, steward, ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item), owner_pod.get(steward)); seq += 1; new += 1
+            rec["deliver"].append(e); issued.append(e)
+            book[item] = max(0, book.get(item, 0) - n)
+    rec["book"] = {k: v for k, v in book.items() if v}
+    rec["requests"] = merge_requests(rec["requests"])
+    rec["issued"] = issued
+    rec["nextSeq"] = seq
+    rec["landed"] = sorted({k for w in ctx["works"] for k in ((w.get("status") or {}).get("keystonesLanded") or []) if k.startswith(house + "/")})
+    rec["events"] = events(prev, rec)
+    return rec
+
+
+def entry(house, seq, frm, to, item, n, work, now, base, pod):
+    """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
+    when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
+    e = {"from": frm, "items": [{"item": item, "n": int(n)}], "tag": f"{TAG}-{house}-{seq:05d}", "at": now, "base": int(base), "pod": pod}
+    if to != ARCHITECT: e["to"] = to
+    if work: e["work"] = work
+    return e
+
+
+def gap_requests(house, item, need, lv, mine, ctx):
+    g = GAPS.get(item)
+    if not g: return [{"type": "unknown", "item": item, "n": need, "why": "no recipe in steward.GAPS"}]
+    best = (lv.get(house) or {}).get(g["skill"])
+    best_lv = best[0] if best else 0
+    out = []
+    if g.get("ask_only"):
+        return [{"type": "ask", "item": sub, "n": n * need, "to": frm, "for": item} for sub, n, frm in g["needs"] if frm != house]
+    if best_lv < g["level"]:
+        out.append({"type": "training", "item": item, "skill": g["skill"], "level": g["level"], "best": best_lv,
+                    "who": best[1] if best else None, "bots": g["bots"], "n": need})
+    else:
+        out.append({"type": "job", "item": item, "job": g["job"], "bots": g["bots"], "site": g["site"], "n": need,
+                    "skill": g["skill"], "level": g["level"], "best": best_lv})
+    held = {h["item"] for h in mine}
+    for sub, n, frm in g.get("needs", []):
+        if sub in held: continue
+        if frm and frm != house:
+            out.append({"type": "ask", "item": sub, "n": n, "to": frm, "for": item})
+        else:
+            out += [r for r in gap_requests(house, sub, n, lv, mine, ctx) if r not in out]
+    return out
+
+
+def merge_requests(reqs):
+    """one request per (type, item, skill/job); one ask per (item, house asked), its n summed and `for` listed"""
+    out, asks = [], {}
+    for r in reqs:
+        if r["type"] == "ask":
+            a = asks.setdefault((r["item"], r["to"]), {"type": "ask", "item": r["item"], "n": 0, "to": r["to"], "for": []})
+            a["n"] += r["n"]
+            if r["for"] not in a["for"]: a["for"].append(r["for"])
+        elif not any(o["type"] == r["type"] and o["item"] == r["item"] for o in out):
+            out.append(r)
+    return out + list(asks.values())
+
+
+def events(prev, rec):
+    """what changed since the last record, for the posts: orders, deliveries, keystones landed, asks"""
+    ev = []
+    def order_key(r): return json.dumps({k: r.get(k) for k in ("type", "item", "skill", "job", "to")}, sort_keys=True)
+    # orders: when the standing orders (not the reserve, which moves every run) differ from the last ones announced,
+    # and at most every ORDERS_EVERY, so packs filling and emptying don't post every ten minutes
+    new_orders = sorted({order_key(r) for r in rec["requests"] if r["type"] != "ask"})
+    rec["ordersPosted"], rec["ordersAt"] = prev.get("ordersPosted"), prev.get("ordersAt", 0)
+    if new_orders != rec["ordersPosted"] and rec["now"] - rec["ordersAt"] >= ORDERS_EVERY:
+        rec["ordersPosted"], rec["ordersAt"] = new_orders, rec["now"]
+        ev.append({"id": f"orders-{rec['now']}", "type": "orders", "requests": [r for r in rec["requests"] if r["type"] != "ask"],
+                   "reserve": rec["reserve"]})
+    for e in rec["settled"]:
+        if e.get("to", ARCHITECT) == ARCHITECT:
+            ev.append({"id": f"delivery-{e['tag']}", "type": "delivery", "item": e["items"][0]["item"], "n": e["rise"], "work": e.get("work")})
+    for k in rec["landed"]:
+        if k not in (prev.get("landed") or []):
+            item = k.split("/", 1)[1]
+            row = next((r for r in rec["works"] if r["item"] == item and r["kind"] == "keystone"), {})
+            ev.append({"id": f"keystone-{k}", "type": "keystone", "item": item, "n": row.get("qty", 1), "work": row.get("work")})
+    # asks: one event per house asked, listing the inputs that are new since the last record
+    old_asks = {order_key(r) for r in prev.get("requests") or [] if r["type"] == "ask"}
+    by_to = {}
+    for r in rec["requests"]:
+        if r["type"] == "ask" and order_key(r) not in old_asks: by_to.setdefault(r["to"], []).append(r)
+    for to, rs in sorted(by_to.items()):
+        fors = [f for r in rs for f in r["for"]]
+        wks = list(dict.fromkeys(x["work"] for x in rec["works"] if x["item"] in fors))
+        ev.append({"id": f"ask-{rec['house']}-{to}-{'.'.join(sorted(r['item'] for r in rs))}", "type": "ask", "to": to,
+                   "items": [[r["item"], r["n"]] for r in rs], "for": fors, "works": wks, "work": wks[0] if wks else None})
+    return ev
+
+
+# ---------------------------------------------------------------- control keys (per pod, all houses merged)
+def control_patches(recs, current, stewards, houses):
+    """pod -> the JSON to merge into its control file. `recs`: every house's record this run (only `houses` are being
+    written; the others' entries already in the control files are kept as they are). `current`: pod -> control file."""
+    out = {}
+    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]}
+    mine_pfx = tuple(f"{TAG}-{h}-" for h in houses)
+    for pod in sorted(pods):
+        cur = current.get(pod) or {}
+        keep = [e for e in (cur.get("deliver") or []) if not str(e.get("tag", "")).startswith(mine_pfx)]
+        ours = []
+        for h in houses:
+            r = recs.get(h)
+            if not r: continue
+            for e in r["issued"]:
+                if e.get("pod") == pod:
+                    ours.append({k: e[k] for k in ("from", "to", "items", "work", "tag") if k in e})
+        # reserves: our houses' items set (0 releases one), the others' left alone
+        res = {}
+        for h in houses:
+            r = recs.get(h)
+            if not r: continue
+            for item in {x["item"] for x in r["works"]} | set((r.get("prevReserveItems") or {}).get(pod, [])):
+                res[item] = res.get(item, 0) + r["reservePods"].get(pod, {}).get(item, 0)
+        out[pod] = {"deliver": keep + ours, "reserve": res, "steward": stewards}
+    return out
+
+
+# ---------------------------------------------------------------- the posts (templates + per-house voice; no LLM)
+NAMES = {"steel_bar": ("steel bar", "steel bars"), "mithril_ore": ("mithril ore", "mithril ore"), "mithril_bar": ("mithril bar", "mithril bars"),
+         "runite_bar": ("runite bar", "runite bars"), "runite_ore": ("runite ore", "runite ore"), "swordfish": ("swordfish", "swordfish"),
+         "arrow_shaft": ("arrow shaft", "arrow shafts"), "maple_logs": ("maple log", "maple logs"), "magic_logs": ("magic log", "magic logs"),
+         "magic_longbow": ("magic longbow", "magic longbows"), "yew_longbow": ("yew longbow", "yew longbows"),
+         "big_bones": ("big bone", "big bones"), "dragon_bones": ("dragon bone", "dragon bones"), "rune_scimitar": ("rune scimitar", "rune scimitars"),
+         "bodyrune": ("body rune", "body runes"), "firerune": ("fire rune", "fire runes"), "earthrune": ("earth rune", "earth runes"),
+         "waterrune": ("water rune", "water runes"), "lawrune": ("law rune", "law runes"), "cosmicrune": ("cosmic rune", "cosmic runes"),
+         "chaosrune": ("chaos rune", "chaos runes"), "bow_string": ("bowstring", "bowstrings"), "law_talisman": ("law talisman", "law talismans"),
+         "cosmic_talisman": ("cosmic talisman", "cosmic talismans"), "chaos_talisman": ("chaos talisman", "chaos talismans"),
+         "fire_talisman": ("fire talisman", "fire talismans"), "earth_talisman": ("earth talisman", "earth talismans"),
+         "water_talisman": ("water talisman", "water talismans")}
+SKILL = {"wc": "Woodcutting", "mine": "Mining", "smith": "Smithing", "fletch": "Fletching", "rc": "Runecraft", "prayer": "Prayer",
+         "attack": "Attack", "fish": "Fishing", "cook": "Cooking"}
+WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+
+
+def name(item, n=2):
+    s, p = NAMES.get(item, (item.replace("_", " "), item.replace("_", " ")))
+    return s if n == 1 else p
+
+
+def count(n, item):
+    w = WORDS[n] if n < len(WORDS) else f"{n:,}"
+    return f"{w} {name(item, n)}"
+
+
+def mid(title):
+    """a title inside a sentence: 'The Iron Oath' -> 'the Iron Oath'"""
+    return "the " + title[4:] if title.startswith("The ") else title
+
+
+def sentence(s):
+    """capitalise each sentence's first letter (a slot can open one)"""
+    return re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), s)
+
+
+def listing(xs):
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def hands(n):
+    return (WORDS[n] if n < len(WORDS) else str(n)).capitalize() + (" hand" if n == 1 else " hands")
+
+
+# Each house's voice (LORE.md and the Faction specs): an opening, how it says an order, and a closing line.
+VOICE = {
+    "falador-charter": {"open": "From the Charter's ledger.", "close": "No kit unissued, no order unfilled.",
+                        "delivery": "Entered and paid: {what} to the Architect for {work}. The ledger balances.",
+                        "keystone": "Mark it in ink, not chalk: {what} is in the Architect's hands for {work}. The Charter made it.",
+                        "ask": "The Charter asks {to} for {what}, for {for_}. Name your price at the Exchange."},
+    "greenwardens": {"open": "The Wardens' steward speaks.", "close": "The forest keeps its own bank.",
+                     "delivery": "{what} went to the Architect for {work}. The forest gave it; we owe no one.",
+                     "keystone": "{what} for {work}: cut and carried by Warden hands. The grove is a little greener.",
+                     "ask": "The Wardens ask little. We ask {to} for {what}, for {for_}, and we will pay in kind."},
+    "ninth-altar": {"open": "Read at the altar, by the steward of the Ninth Altar.", "close": "Every trip shortened is a prayer answered.",
+                    "delivery": "{what} given to the Architect for {work}. Essence in, scripture out.",
+                    "keystone": "{what} for {work}: a rune the Altar never bound before. Runelord keeps crafting.",
+                    "ask": "The Altar asks {to} for {what}, for {for_}. The altar remembers who answers."},
+    "iron-oath": {"open": "Sworn report from the Oath's steward.", "close": "Never retreat, never leave a sworn behind.",
+                  "delivery": "{what} carried to the Architect for {work}. Counted at the Oathkeep wall.",
+                  "keystone": "{what} for {work}, taken in the north and sworn over. The Oath keeps its word.",
+                  "ask": "The Oath asks {to} for {what}, for {for_}. We pay in escorts, as always."},
+}
+
+
+def order_line(r):
+    n = r.get("n", 2)
+    what = count(n, r["item"]) if n < len(WORDS) else name(r["item"])
+    if r["type"] == "training":
+        return f"{hands(r['bots'])} to train {SKILL.get(r['skill'], r['skill'])} to {r['level']} for {what}; our best stands at {r['best']}."
+    if r["type"] == "job":
+        return f"{hands(r['bots'])} to {r['site']} for {what}."
+    return ""
+
+
+def post_text(rec, ev, titles, work_titles):
+    v = VOICE.get(rec["house"])
+    if not v: return None
+    wt = lambda w: work_titles.get(w, w or "the works")
+    if ev["type"] == "orders":
+        lines = [order_line(r) for r in ev["requests"]][:4]
+        held = [f"{count(n, i) if n < 13 else f'{n:,} ' + name(i)}" for i, n in sorted(ev["reserve"].items(), key=lambda x: -x[1])][:3]
+        body = [v["open"], "Orders for the house."]
+        if held: body.append("Held for the Architect, not to be spent: " + ", ".join(held) + ".")
+        body += [l for l in lines if l]
+        asked = rec.get("asked") or []
+        if asked:
+            body.append("Asked of us: " + listing([f"{count(a['n'], a['item'])} for {mid(titles.get(a['by'], a['by']))}" for a in asked[:3]]) + ".")
+        body.append(v["close"])
+    elif ev["type"] == "delivery":
+        what = count(ev["n"], ev["item"]) if ev["n"] < 13 else f"{ev['n']:,} {name(ev['item'])}"
+        body = [v["open"], sentence(v["delivery"].format(what=what, work=wt(ev["work"]))), v["close"]]
+    elif ev["type"] == "keystone":
+        body = [v["open"], sentence(v["keystone"].format(what="the " + (name(ev["item"], 1) if ev.get("n", 1) == 1 else count(ev["n"], ev["item"])), work=wt(ev["work"]))), v["close"]]
+    elif ev["type"] == "ask":
+        what = listing([count(n, i) for i, n in ev["items"]])
+        fors = listing([mid(wt(w)) for w in ev.get("works") or []] or [name(f, 1) for f in dict.fromkeys(ev["for"])])
+        body = [v["open"], v["ask"].format(to=mid(titles.get(ev["to"], ev["to"])), what=what, for_=fors), v["close"]]
+    else:
+        return None
+    return " ".join(body)[:690]
+
+
+def check_canon(text, known):
+    """the council validator's proper-noun rule: a capitalised word not opening a sentence must be in the canon"""
+    bad = []
+    for m in re.finditer(r"(?<![.!?:]\s)(?<!^)\b([A-Z][a-zA-Z']+)", text):
+        if m.start() == 0: continue
+        w = m.group(1)[:-2] if m.group(1).endswith("'s") else m.group(1)
+        if w not in known and m.group(1) not in known: bad.append(m.group(1))
+    return bad
+
+
+# ---------------------------------------------------------------- I/O
+def kjson(kind):
+    return json.loads(subprocess.run(K + ["get", kind, "-o", "json"], capture_output=True, text=True, check=True, timeout=120).stdout)["items"]
+
+
+def swarm(pod, *args):
+    r = subprocess.run([os.path.join(ROOT, "scripts/swarm.sh"), *args], env={**os.environ, "SWARM": pod}, capture_output=True, text=True, timeout=120)
+    if r.returncode: raise RuntimeError(f"swarm.sh {' '.join(args)} on {pod}: {r.stderr.strip()[-200:]}")
+    return r.stdout
+
+
+def read_ctx():
+    states, ctl, fallbacks = {}, {}, []
+    for p in PODS:
+        try: states[p] = json.loads(swarm(p, "state"))
+        except Exception as e: print(f"steward: no state from {p} ({e})", file=sys.stderr); states[p] = None
+        try: ctl[p] = json.loads(swarm(p, "ctl"))
+        except Exception as e: print(f"steward: no control file from {p} ({e})", file=sys.stderr); ctl[p] = None
+    facs = kjson("factions")
+    # until infra/k8s/army/factions.yaml (spec.steward) is applied, the repo's stewards stand in
+    try:
+        import yaml
+        repo = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(open(os.path.join(ROOT, "infra/k8s/army/factions.yaml"))) if d}
+        for f in facs:
+            if not f["spec"].get("steward") and (repo.get(f["metadata"]["name"]) or {}).get("steward"):
+                f["spec"]["steward"] = repo[f["metadata"]["name"]]["steward"]; fallbacks.append(f"faction {f['metadata']['name']}")
+                print(f"steward: {f['metadata']['name']}: spec.steward from the repo (not applied yet)", file=sys.stderr)
+    except (ImportError, OSError) as e:
+        print(f"steward: no repo factions.yaml fallback ({e})", file=sys.stderr)
+    works = kjson("works")
+    # likewise the v2 tolls (infra/k8s/army/works.yaml): a live Work whose aspects have no kind is still v1
+    sys.path.insert(0, HERE)
+    import works as worksmod
+    repo_w = {d["metadata"]["name"]: d["spec"] for d in worksmod.load()[1]}
+    for w in works:
+        if any("kind" not in a for a in w["spec"]["aspects"]) and w["metadata"]["name"] in repo_w:
+            w["spec"] = repo_w[w["metadata"]["name"]]
+            print(f"steward: {w['metadata']['name']}: v2 spec from the repo (not applied yet)", file=sys.stderr)
+            fallbacks.append(f"work {w['metadata']['name']}")
+    return {"works": works, "factions": facs, "bots": kjson("bots"), "states": states, "control": ctl, "now": int(time.time()),
+            "fallbacks": fallbacks}
+
+
+def rec_path(house):
+    return os.path.join(STATE, f"steward-{house}.json")
+
+
+def load_rec(house):
+    try: return json.load(open(rec_path(house)))
+    except (OSError, ValueError): return {}
+
+
+def stewarded(ctx):
+    return [f["metadata"]["name"] for f in ctx["factions"] if (f["spec"].get("steward") or {}).get("account")]
+
+
+def plan_all(ctx):
+    items = items_table()
+    lv = levels(ctx)
+    recs = {}
+    for h in stewarded(ctx):
+        prev = load_rec(h)
+        recs[h] = plan_house(h, ctx, prev, items, lv)
+        recs[h]["prevReserveItems"] = {p: list(v) for p, v in (prev.get("reservePods") or {}).items()}
+        recs[h]["posted"] = prev.get("posted", [])
+    # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
+    for h, r in recs.items():
+        r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h
+                      for q in ro["requests"] if q["type"] == "ask" and q["to"] == h]
+    return recs
+
+
+def summary(r):
+    out = [f"{r['house']}: steward {r['steward']}"]
+    for w in r["works"]:
+        if w["owed"]: out.append(f"  owes {w['owed']:>8,} {w['item']:14} {w['kind']:8} {w['work']}")
+    for i, s in r["stock"].items():
+        out.append(f"  stock {i:14} {s['total']:>9,}  reserve {r['reserve'].get(i, 0):>8,}  keep {r['keep'].get(i, 0):>5,}  surplus {r['surplus'].get(i, 0):>9,}  top {s['holders'][:2]}")
+    for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} [{e['tag']}]")
+    for e in r["deliver"]: out.append(f"  deliver     {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> Architect for {e['work']} [{e['tag']}]")
+    for q in r["requests"]: out.append(f"  request {json.dumps(q)}")
+    for q in r.get("asked") or []: out.append(f"  asked of us {json.dumps(q)}")
+    for n in r["notes"]: out.append(f"  note: {n}")
+    for e in r["events"]: out.append(f"  event {e['type']}: {e['id']}")
+    return "\n".join(out)
+
+
+def apply(recs, ctx, houses):
+    stewards = {h: recs[h]["steward"] for h in recs}
+    patches = control_patches(recs, {p: c for p, c in ctx["control"].items() if c is not None}, stewards, houses)
+    os.makedirs(STATE, exist_ok=True)
+    for pod, patch in patches.items():
+        if ctx["control"].get(pod) is None: print(f"steward: skipped {pod} (no control file read)"); continue
+        swarm(pod, "ctl", json.dumps(patch))
+        print(f"  wrote {pod}: {len(patch['deliver'])} deliver entries, reserve {patch['reserve']}")
+    for h in houses:
+        if h not in recs: continue
+        st = recs[h]["steward"]
+        subprocess.run(K + ["label", "bot", re.sub(r"[^a-z0-9]+", "-", st.lower()).strip("-"), "rsarmy.dev/role=steward", "--overwrite"],
+                       capture_output=True, text=True)
+        json.dump(recs[h], open(rec_path(h), "w"), indent=1)
+
+
+def cmd_plan(house, do_apply):
+    ctx = read_ctx()
+    recs = plan_all(ctx)
+    houses = [house] if house else list(recs)
+    for h in houses:
+        if h not in recs: sys.exit(f"steward: no steward for {h} (Faction spec.steward.account)")
+        print(summary(recs[h]))
+    stewards = {h: recs[h]["steward"] for h in recs}
+    if not do_apply:
+        print("\n(dry run) control keys that --apply would merge:")
+        for pod, p in control_patches(recs, {k: v for k, v in ctx["control"].items() if v}, stewards, houses).items():
+            print(f"  {pod}: {json.dumps(p)[:1200]}")
+        return
+    if ctx["fallbacks"]:
+        sys.exit("steward: refusing --apply: the live cluster lacks " + ", ".join(ctx["fallbacks"]) + " (apply the CRDs, works.yaml and factions.yaml first; works sync would book v2 items against v1 specs)")
+    apply(recs, ctx, houses)
+
+
+def cmd_show(house):
+    for f in sorted(os.listdir(STATE)) if os.path.isdir(STATE) else []:
+        if f.startswith("steward-") and f.endswith(".json") and (not house or f == f"steward-{house}.json"):
+            print(summary(json.load(open(os.path.join(STATE, f)))), f"\n  (record {json.load(open(os.path.join(STATE, f)))['at']})")
+
+
+def cmd_post(house, do_apply, fresh=False):
+    sys.path.insert(0, HERE)
+    import architect, council
+    facs = kjson("factions")
+    titles = {f["metadata"]["name"]: f["spec"]["title"] for f in facs}
+    work_titles = {w["metadata"]["name"]: w["spec"]["title"] for w in kjson("works")}
+    known = council.known_words(council.lore_text(), facs) | {"Architect", "Oathkeep", "Exchange"} | set(SKILL.values()) | {w for t in work_titles.values() for w in re.findall(r"[A-Z][a-z]+", t)}
+    recs = plan_all(read_ctx()) if fresh else {}   # --fresh: this moment's plan, never written (a preview)
+    do_apply = do_apply and not fresh
+    for h in [house] if house else [f["metadata"]["name"] for f in facs]:
+        rec = recs.get(h) if fresh else load_rec(h)
+        if not rec: continue
+        posted = set(rec.get("posted") or [])
+        for ev in rec.get("events") or []:
+            if ev["id"] in posted: continue
+            body = post_text(rec, ev, titles, work_titles)
+            if not body: continue
+            thread = THREAD.get(ev.get("work") or next((f["spec"].get("season1") for f in facs if f["metadata"]["name"] == h), ""))
+            bad = check_canon(body, known)
+            tag = "REJECTED (not in the canon: " + ", ".join(bad) + ")" if bad else ("posted" if do_apply else "dry run")
+            print(f"--- {rec['steward']} -> {thread} [{ev['type']}] {tag}\n{body}\n")
+            if bad or not do_apply or not thread: continue
+            try:
+                architect.api("post", {"thread": thread, "author": rec["steward"], "body": body})
+            except Exception as e:
+                print(f"    post failed ({e}); it is retried on the next run", file=sys.stderr); continue
+            architect.log({"thread": thread, "steward": rec["steward"], "event": ev["id"], "body": body})
+            # recorded after each post, so a later failure can't post this one twice
+            posted.add(ev["id"]); rec["posted"] = sorted(posted)
+            json.dump(rec, open(rec_path(h), "w"), indent=1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for c in ("plan", "show", "post", "run"):
+        p = sub.add_parser(c)
+        if c != "run": p.add_argument("--house")
+        if c != "show":
+            p.add_argument("--apply", action="store_true", help="write (the default is a dry run)")
+            p.add_argument("--dry-run", action="store_true", help="the default; kept for symmetry with works.py")
+        if c == "post": p.add_argument("--fresh", action="store_true", help="plan now and preview its posts (never writes)")
+    a = ap.parse_args()
+    if a.cmd == "plan": cmd_plan(a.house, a.apply and not a.dry_run)
+    elif a.cmd == "run": cmd_plan(None, a.apply and not a.dry_run)
+    elif a.cmd == "show": cmd_show(a.house)
+    else: cmd_post(a.house, a.apply and not a.dry_run, a.fresh)
+
+
+if __name__ == "__main__":
+    main()

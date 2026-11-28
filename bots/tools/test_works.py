@@ -97,5 +97,77 @@ class Sync(unittest.TestCase):
         self.assertEqual(works.make_faction_of(bots, stamps)(r), "iron-oath")
 
 
+def kasp(house, item, qty, kind):
+    a = asp(house, item, qty); a["kind"] = kind; return a
+
+
+class TollsV2(unittest.TestCase):
+    """the keystone weighting and gate (docs/factions/STEWARDS.md)"""
+    def setUp(self):
+        self.w = work("slayer", [kasp("iron-oath", "big_bones", 1000, "bulk"), kasp("greenwardens", "arrow_shaft", 500, "stretch"),
+                                 kasp("iron-oath", "dragon_bones", 3, "keystone"), kasp("greenwardens", "magic_logs", 5, "keystone")])
+
+    def st(self, rows):
+        return works.compute([self.w], rows, fo, TITLES, None)
+
+    def test_bulk_and_stretch_alone_stop_at_60(self):
+        st, posts = self.st([row(1, "Bo", "big_bones", 1000), row(2, "Ada", "arrow_shaft", 500)])
+        self.assertEqual(st["slayer"]["paidPercent"], 60.0); self.assertEqual(st["slayer"]["phase"], "Open")
+        self.assertEqual([p["stage"] for p in posts], [25, 50])     # 75 waits on a keystone
+
+    def test_partial_keystone_does_not_open_the_gate(self):
+        st, _ = self.st([row(1, "Bo", "big_bones", 1000), row(2, "Ada", "arrow_shaft", 500), row(3, "Bo", "dragon_bones", 2)])
+        self.assertEqual(st["slayer"]["paidPercent"], 60.0)          # 2 of 3 dragon bones is not a landed keystone
+        self.assertEqual(st["slayer"]["keystonesLanded"], [])
+
+    def test_keystone_weight_is_40_percent(self):
+        st, _ = self.st([row(1, "Bo", "dragon_bones", 3)])
+        self.assertEqual(st["slayer"]["paidPercent"], 20.0)          # 0.4 x (1 + 0) / 2
+        self.assertEqual(st["slayer"]["keystonesLanded"], ["iron-oath/dragon_bones"])
+
+    def test_one_keystone_landed_opens_past_60_but_not_paid(self):
+        st, posts = self.st([row(1, "Bo", "big_bones", 1000), row(2, "Ada", "arrow_shaft", 500), row(3, "Bo", "dragon_bones", 3), row(4, "Ada", "magic_logs", 4)])
+        self.assertAlmostEqual(st["slayer"]["paidPercent"], 96.0)    # 60 + 0.4 x (1 + 0.8) / 2
+        self.assertEqual(st["slayer"]["phase"], "Open")
+        self.assertEqual([p["stage"] for p in posts], [25, 50, 75])
+
+    def test_all_keystones_pay_it(self):
+        rows = [row(1, "Bo", "big_bones", 1000), row(2, "Ada", "arrow_shaft", 500), row(3, "Bo", "dragon_bones", 3), row(4, "Ada", "magic_logs", 5)]
+        st, posts = self.st(rows)
+        self.assertEqual(st["slayer"]["paidPercent"], 100.0); self.assertEqual(st["slayer"]["phase"], "Paid")
+        self.assertEqual(posts[-1]["stage"], 100)
+
+    def test_keystones_without_bulk_lose_nothing_to_the_weight(self):
+        w = work("castle-wars", [kasp("iron-oath", "rune_scimitar", 1, "keystone"), kasp("greenwardens", "yew_longbow", 1, "keystone")])
+        st, _ = works.compute([w], [row(1, "Bo", "rune_scimitar", 1)], fo, TITLES, None)
+        self.assertEqual(st["castle-wars"]["paidPercent"], 50.0)
+        w2 = work("farming", [kasp("iron-oath", "big_bones", 100, "bulk")])
+        st, _ = works.compute([w2], [row(1, "Bo", "big_bones", 50)], fo, TITLES, None)
+        self.assertEqual(st["farming"]["paidPercent"], 50.0)          # no keystone: no gate, all weight on bulk
+
+    def test_an_item_asked_twice_of_one_house_is_an_error(self):
+        w = work("slayer", [kasp("iron-oath", "big_bones", 10, "bulk"), kasp("iron-oath", "big_bones", 5, "stretch")])
+        with self.assertRaises(ValueError): works.compute([w], [], fo, TITLES, None)
+
+    def test_size_by_kind(self):
+        self.assertEqual(works.size({"kind": "bulk", "rate": 1530, "hours": 6, "qty": 1}), 9200)
+        self.assertEqual(works.size({"kind": "stretch", "rate": 500, "hours": 2}), 1000)
+        self.assertEqual(works.size({"kind": "keystone", "rate": 99, "hours": 6, "qty": 3}), 3)   # never resized
+
+    def test_the_live_works_parse_and_follow_the_rules(self):
+        _, docs = works.load()
+        for d in docs:
+            ks = works.kinds_of(d)                                     # no duplicate aspect
+            owner = d["spec"]["owner"]
+            for a in d["spec"]["aspects"]:
+                if not a.get("qty"): continue
+                self.assertIn(a.get("kind"), works.KINDS, a)
+                self.assertTrue(a.get("note"), a)
+                if a["kind"] == "keystone": self.assertTrue(1 <= a["qty"] <= 5, a)
+                else: self.assertEqual(a["qty"], works.size(a), a)
+            if owner != "unbanked":
+                self.assertIn("keystone", ks.values(), d["metadata"]["name"])
+
+
 if __name__ == "__main__":
     unittest.main()

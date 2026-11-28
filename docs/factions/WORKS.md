@@ -1,8 +1,73 @@
 # Works: what the Architect asks to unlock each feature
 
-Status (2026-11-27): the planner and the delivery side are in place (see Delivery). The orchestrator deploys them.
+Status (2026-11-28): **tolls v2** (below) replaces the v1 sizing. The v1 sections are kept, marked superseded, for
+the user's rulings they record. The delivery side and works-sync are unchanged except for the paid formula. The
+stewards who pay the tolls are in docs/factions/STEWARDS.md.
 
-## The rule
+## Tolls v2 (2026-11-28, branch `tolls-v2`)
+User, 2026-11-28: "a mix of high amounts of what we can produce a lot of but still low amounts of things that are
+harder to get", and "things like rare drops or high level gear. Like progression could be locked behind one rune bar or
+one rune ore."
+- **Each aspect has a `kind`** (the Work CRD enforces it):
+  - `bulk`: what the house banks today. The owner gives about 6 h of its banked rate; a fitting house gives 1 h, or
+    2 h on Castle Wars. Stock banked before the toll counts.
+  - `stretch`: about 2 h of the expected rate once a new capability is built.
+  - `keystone`: 1–5 rare drops or high-level items, set by hand.
+- **Sizing:** `qty = rate × hours`, rounded up to 2 significant figures (`works.py plan`). A keystone is never resized.
+  buildHours no longer sizes anything; it only marks a Work Pending until it has an estimate.
+- **paid:** the keystones together weigh 40%, and bulk plus stretch share the other 60%. Each group is the mean of
+  min(1, delivered/qty) over its aspects. Paid stays at or under 60% until one keystone is in full, and under 100%
+  until all are. status.keystonesLanded lists the keystones in full. Stage posts are as before, so the 75% post waits on
+  a keystone.
+- **The owner still carries most.** In house-hours the owner gives 6 h plus its stretch and keystones; each other
+  house gives 1 h.
+- **Each aspect's `note`** gives its basis: the measured rate and how it was measured, or the level gate, the site, and
+  the house's current best level.
+
+### Banked rates (measured 2026-11-28 over 234 s: xph.py and the swarm-state deltas; audit §2)
+| house | item | rate/h | basis |
+|---|---|---|---|
+| Charter | steel bar | 1,500 | mithril bars +385/h at a 4 : 1 steel : mithril furnace mix. The net bank is ~0 because xp smithing spends the surplus (audit F3). 23.8k in stock. |
+| Charter | swordfish | 950 | 11 harpooners, median 8,595 xp/h ÷ 100. 28.4k cooked in the pantry. |
+| Charter | mithril bar | 390 | fleet.qm.bars delta |
+| Greenwardens | arrow shaft | 50,000 | Gross is ~212k/h (42 normal-tree cutters). They're banked from packs, but the bank isn't exported, so this is sized at a quarter until JOBRATE (audit F10). Logs and bows are dropped, so shafts are the Wardens' only bulk. |
+| Ninth Altar | body rune | 62,000 | Runelord, RC 99, ×3 runes per essence, +3,957 in 230 s. Banked through the Mule (72.1M muled to date). |
+| Iron Oath | big bones | 300 | The giants loot runner, +18 in 234 s; the audit measured ~320/h. |
+
+### The tolls
+| Work (owner) | Charter | Greenwardens | Ninth Altar | Iron Oath |
+|---|---|---|---|---|
+| Blast Furnace (Charter) | **bulk** 9,000 steel bars (6 h); **stretch** 1,000 mithril ore; **keystone** 1 runite bar | bulk 50,000 arrow shafts | bulk 62,000 body runes | bulk 300 big bones |
+| Farming (Greenwardens) | bulk 1,900 swordfish (2 h) | **bulk** 300,000 arrow shafts; **stretch** 2,000 maple logs; **keystones** 5 magic logs, 1 magic longbow | bulk 62,000 body runes | bulk 300 big bones |
+| Slayer (Iron Oath) | bulk 1,500 steel bars | bulk 50,000 arrow shafts | bulk 62,000 body runes | **bulk** 1,800 big bones; **keystone** 3 dragon bones |
+| Abyss + pouches (Ninth Altar) | bulk 390 mithril bars | bulk 50,000 arrow shafts | **bulk** 380,000 body runes; **stretch** 2,000 each of fire, earth and water runes; **keystones** 5 law runes, 5 cosmic runes | bulk 300 big bones |
+| Castle Wars (everyone; Unbanked waived) | 3,000 steel bars; keystone 1 runite ore | 100,000 arrow shafts; keystone 1 yew longbow | 130,000 body runes; keystone 1 chaos talisman | 600 big bones; keystone 1 rune scimitar |
+
+### Keystones, verified in content and live levels (2026-11-28)
+| keystone | source | the house's best today |
+|---|---|---|
+| runite bar | Smithing 85 plus 1 runite ore (Mining 85) from the Wilderness rocks (3059,3885, level 46) or the Heroes' Guild | Smithing **85** (Zed Cooper), so the ore is the gate: Mining 77 (Bram Miller) |
+| runite ore | the same rocks | Mining 77 |
+| magic logs | Woodcutting 75 at 13 trees (Seers', the Gnome Stronghold, Tirannwn) | WC 85 (Rhea Hewer); nobody banks logs today |
+| magic longbow | Fletching 85 to string (stringing/bows.dbrow), plus a bowstring | the 80–84 band; nobody spins flax, so this is an ask to the Charter |
+| dragon bones | green dragons, combat 79, 5 spawns at Wilderness level 37. No antifire in rev 274; the shield needs Dragon Slayer started. Protect from Magic caps the fire at 10 (dragon.rs2). | Prayer 43 (Pip Steel); best Steel 65/66/55 |
+| rune scimitar | the fire giant drop (3/128): the Waterfall dungeon or the deep-Wilderness dungeon. Smithing it needs 90. | Smithing 85; best Steel 65 attack |
+| yew longbow | Fletching 70 plus a bowstring | the 75–79 band (56 Wardens) |
+| law / cosmic runes | the Entrana altar (no armour; Troll Stronghold talisman), and Zanaris (Lost City, not in the quester) | Runecraft 99. The Altar holds none; drops left 15 law and 6 cosmic in other houses' packs. |
+| chaos talisman | the gem table below ground only (shared_droptables.rs2) | nobody holds one |
+
+Replaced:
+- **Death runes** (the Castle Wars candidate). Rev 274 has the death altar's inside, but its ruins
+  (`deathtemple_ruined`, loc 2462) are placed nowhere, and death runes come only from drops.
+- **5 chaos runes**, the first replacement. 610 chaos runes already sit in packs from drops, so they gate nothing;
+  the chaos talisman is the key to that altar instead.
+- **Law and cosmic: 5 each, not the candidate 25.** Keystones are 1–5 items.
+
+The new items are in architect.rs `ITEMS` (cert = obj + 1, checked in obj.pack). A test there fails if works.yaml asks
+for an item the desk can't book. **Deploy order:** the swarm image with the new ITEMS must be live before any keystone
+is traded. Until then the item is tallied as `objNNNN` (`toll: false`), and replay keeps it a gift for good.
+
+## The rule (v1, 2026-11-26/27; the sizing is superseded by tolls v2 above, the rulings stand)
 - User, 2026-11-26: "Each of these features should require giving the architect certain things to unlock. Each house
   should be responsible for some aspect of the build. The quantities required should be based on how long we think
   it will take to build the feature."
@@ -32,7 +97,7 @@ How that's applied:
   unlock is merging the feature's branch into each sub-repo's `release` and deploying the world (skill `engine-change`
   §1). Until then it lives on `rsarmy` and its test world only.
 
-## Rates (measured 2026-11-26, `bots/tools/xph.py --secs 120` over swarm, swarm-wood, swarm-rc)
+## Rates (v1, superseded; measured 2026-11-26, `bots/tools/xph.py --secs 120` over swarm, swarm-wood, swarm-rc)
 | house | item | rate/h | from |
 |---|---|---|---|
 | Charter | iron ore | 3,570 | 28 iron Diggers, xp/h ÷ 35 |
@@ -45,7 +110,7 @@ How that's applied:
 These are gross rates. A toll is only real once the goods are banked and delivered, so re-measure the banked output
 before setting the first live quantities. The Steels bury their bones today, so paying in bones means they bank them instead.
 
-## The aspects
+## The aspects (v1, superseded by "The tolls" above)
 | feature (owner) | Charter | Greenwardens | Ninth Altar | Iron Oath | Unbanked |
 |---|---|---|---|---|---|
 | Blast Furnace (Charter) | the charge (iron ore) | belt-house timbers (willow) | furnace wards (body runes) | clearing the road below (bones) | |
@@ -70,7 +135,7 @@ editing `infra/k8s/army/works.yaml`.
 **15 agent-days = 60 h**. The live Works still carry 60 and 50; `works.py plan` applies the new hours once, together
 with the re-measured banked rates, so the tolls change once.
 
-## Example: build times for illustration only, not yet from the specs
+## Example (v1, superseded): build times for illustration only, not yet from the specs
 Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`works.py plan --dry-run --hours ...`):
 - Slayer: 13,000 bones (Oath), 8,600 iron ore, 36,000 logs, 50,000 body runes.
 - Farming: 160,000 oak logs (Wardens), 17,000 lobster, 74,000 body runes, 4,700 bones.
@@ -94,14 +159,18 @@ Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`wo
   - aspect `house/item` is delivered up to its qty, the Work named by the deliverer first, then the Works that ask that
     house that item in build order (blast-furnace, farming, slayer, abyss-essence-pouches, castle-wars). The surplus,
     an item off the list, or a trade from a non-faction account is a gift (`status.gifts`).
-  - **`paid` = the mean over the Work's aspects (those with a qty; the Unbanked's waived share has none) of
-    min(1, delivered / qty)**, as a percentage.
-  - `phase`: Pending (no buildHours) -> Open -> Paid at 100%. Built and Unlocked are never set by sync.
+  - **`paid`** (v2): 40% keystones plus 60% bulk and stretch, with the keystone gate (see Tolls v2). In v1 it was the
+    mean over the Work's aspects of min(1, delivered / qty). The Unbanked's waived share has no qty and isn't counted.
+  - `phase`: Pending (no buildHours) -> Open -> Paid at 100%, so every keystone is in. Built and Unlocked are never set
+    by sync.
   - stage posts at 25 / 50 / 75 / 100 % (recorded in `status.stagesPosted`, rolled back if the post fails), naming the
     house whose delivery tipped it. `sync --dry-run` prints the patch and the posts.
 
 ## Commands
-- `bots/tools/works.py plan --hours slayer=48,...`: set build times, compute the tolls, and apply.
+- `bots/tools/works.py plan --hours slayer=48,... [--dry-run]`: set build times, size bulk and stretch as rate × hours
+  (keystones untouched), and apply. Without --dry-run it resets each Work's status to 0%, so don't run it on a Work
+  that is collecting.
+- `bots/tools/steward.py plan|run|show|post`: the house stewards (docs/factions/STEWARDS.md "How to run").
 - `bots/tools/works.py show`: the tolls, and what each house owes.
 - `bots/tools/works.py sync [--dry-run] [--tally FILE]`: tally -> status and stage posts
 - `kubectl --context rsarmy -n rsarmy get works`

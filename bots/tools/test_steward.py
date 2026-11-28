@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Tests for steward.py: the allocation rules, the reserve math, the delivery caps, the unique tags, the control merge,
+the requests and the posts.  python3 bots/tools/test_steward.py"""
+import importlib.util, os, unittest
+
+spec = importlib.util.spec_from_file_location("steward", os.path.join(os.path.dirname(__file__), "steward.py"))
+st = importlib.util.module_from_spec(spec); spec.loader.exec_module(st)
+ITEMS = st.items_table()
+CH = "falador-charter"
+
+
+def bot(account, house, job, pod="swarm-0"):
+    return {"spec": {"account": account, "job": job}, "metadata": {"labels": {"rsarmy.dev/faction": house}}, "status": {"owner": pod, "job": job}}
+
+
+def work(name, aspects, delivered=None, phase="Open", landed=None):
+    return {"metadata": {"name": name}, "spec": {"title": name.title(), "aspects": aspects},
+            "status": {"phase": phase, "delivered": delivered or {}, "keystonesLanded": landed or []}}
+
+
+def asp(house, item, qty, kind="bulk"): return {"house": house, "item": item, "qty": qty, "kind": kind, "aspect": item}
+
+
+def state(bots=(), pantry=None, bars=None):
+    """a pod state: bots = [(name, [(obj, n)])]"""
+    return {"bots": [], "fleet": {"bots": [{"name": n, "inv": inv, "job": "x"} for n, inv in bots],
+                                  "pantry": pantry or {}, "qm": {"bars": bars or {}}, "loot_runners": {}}}
+
+
+def ctx(works, bots, states, now=10_000, steward="Edda Reeve"):
+    facs = [{"metadata": {"name": CH}, "spec": {"title": "The Falador Charter", "steward": {"account": steward}}}]
+    return {"works": works, "factions": facs, "bots": bots, "states": states, "now": now}
+
+
+STEEL, CSTEEL, SWORD = 2353, 2354, 373
+BOTS = [bot("Edda Reeve", CH, "Thief"), bot("Ned Smith", CH, "Cook"), bot("Cy Chandl", CH, "Digger"), bot("Zed Cooper", CH, "Smith")]
+
+
+class Reserve(unittest.TestCase):
+    def test_reserve_is_owed_capped_by_stock_over_keep(self):
+        c = ctx([work("slayer", [asp(CH, "swordfish", 1900)])], BOTS, {"swarm": state(pantry={"owner": "Ned Smith", "cooked": {"swordfish": 28000}})})
+        r = st.plan_house(CH, c, {}, ITEMS, lv={})
+        self.assertEqual(r["reserve"], {"swordfish": 1900})
+        self.assertEqual(r["keep"], {"swordfish": 1000})
+        self.assertEqual(r["surplus"], {"swordfish": 28000 - 1000 - 1900})
+        self.assertEqual(r["reservePods"], {"swarm": {"swordfish": 1900}})
+
+    def test_keep_comes_first(self):
+        c = ctx([work("slayer", [asp(CH, "swordfish", 1900)])], BOTS, {"swarm": state(pantry={"owner": "Ned Smith", "cooked": {"swordfish": 1500}})})
+        r = st.plan_house(CH, c, {}, ITEMS, lv={})
+        self.assertEqual(r["reserve"], {"swordfish": 500})        # 1,500 held, 1,000 kept running
+        self.assertEqual(r["surplus"], {})
+
+    def test_paid_and_delivered_are_not_owed(self):
+        ws = [work("slayer", [asp(CH, "swordfish", 1900)], delivered={f"{CH}/swordfish": 1400}),
+              work("farming", [asp(CH, "swordfish", 500)], phase="Paid")]
+        c = ctx(ws, BOTS, {"swarm": state(pantry={"owner": "Ned Smith", "cooked": {"swordfish": 28000}})})
+        r = st.plan_house(CH, c, {}, ITEMS, lv={})
+        self.assertEqual(r["reserve"], {"swordfish": 500})
+
+
+class Moves(unittest.TestCase):
+    def test_consolidate_to_the_steward_then_deliver_with_caps_and_unique_tags(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 90_000)]), work("slayer", [asp(CH, "steel_bar", 1500)])]
+        s = state(bots=[("Cy Chandl", [(CSTEEL, 70_000)]), ("Edda Reeve", [(CSTEEL, 60_000)])])
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
+        # owed 91,500; the steward holds 60,000, so 31,500 more comes in
+        self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["consolidate"]], [("Cy Chandl", "Edda Reeve", 31_500)])
+        # the steward's 60,000: one entry per item in flight, to the first Work in build order, capped
+        self.assertEqual([(e["work"], e["items"][0]["n"]) for e in r["deliver"]], [("blast-furnace", st.DELIVER_CAP)])
+        self.assertLessEqual(len(r["consolidate"]) + len(r["deliver"]), st.MAX_NEW)
+        tags = [e["tag"] for e in r["issued"]]
+        self.assertEqual(len(tags), len(set(tags)))
+        self.assertTrue(all(t.startswith("stw-falador-charter-") for t in tags))
+        self.assertEqual(r["nextSeq"], 1 + len(tags))
+
+    def test_deliveries_go_to_works_in_build_order_and_never_past_what_is_owed(self):
+        ws = [work("slayer", [asp(CH, "steel_bar", 1500)]), work("blast-furnace", [asp(CH, "steel_bar", 900)])]
+        s = state(bots=[("Edda Reeve", [(CSTEEL, 2000)])])
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual([(e["work"], e["items"][0]["n"]) for e in r["deliver"]], [("blast-furnace", 900)])
+        self.assertEqual(r["consolidate"], [])
+        # the tally shows 900: it settles, and only then does the next Work's entry go
+        ws2 = [work("slayer", [asp(CH, "steel_bar", 1500)]), work("blast-furnace", [asp(CH, "steel_bar", 900)], delivered={f"{CH}/steel_bar": 900})]
+        r2 = st.plan_house(CH, ctx(ws2, BOTS, {"swarm": s}), r, ITEMS, lv={})
+        self.assertEqual([(e["work"], e["items"][0]["n"]) for e in r2["deliver"]], [("slayer", 1500)])
+
+    def test_the_steward_banks_what_it_receives_and_is_not_sent_it_again(self):
+        ws = [work("farming", [asp(CH, "swordfish", 1900)])]
+        pan = lambda n: {"swarm": state(pantry={"owner": "Ned Smith", "cooked": {"swordfish": n}})}
+        r1 = st.plan_house(CH, ctx(ws, BOTS, pan(28000), now=1000), {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["items"][0]["n"]) for e in r1["consolidate"]], [("Ned Smith", 1900)])
+        # Ned's pantry fell by 1,900; the steward banked them (its pack reads 0): the book carries them, so it delivers
+        r2 = st.plan_house(CH, ctx(ws, BOTS, pan(26100), now=1600), r1, ITEMS, lv={})
+        self.assertEqual(r2["consolidate"], [])
+        self.assertEqual([(e["from"], e["items"][0]["n"], e["work"]) for e in r2["deliver"]], [("Edda Reeve", 1900, "farming")])
+        self.assertEqual(r2.get("book", {}), {})
+
+    def test_orders_post_at_most_every_six_hours(self):
+        ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
+        lv = {CH: {"mine": (77, "Bram Miller")}}
+        r1 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state()}, now=100_000), {}, ITEMS, lv=lv)
+        self.assertEqual([e["type"] for e in r1["events"]], ["orders"])
+        ws.append(work("blast-furnace", [asp(CH, "runite_bar", 1, "keystone")]))
+        r2 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state()}, now=100_600), r1, ITEMS, lv={CH: {"mine": (77, "x"), "smith": (85, "y")}})
+        self.assertEqual(r2["events"], [])                       # changed, but 10 min after the last
+        r3 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state()}, now=100_000 + st.ORDERS_EVERY), r2, ITEMS, lv={CH: {"mine": (77, "x"), "smith": (85, "y")}})
+        self.assertEqual([e["type"] for e in r3["events"]], ["orders"])
+
+    def test_runes_and_shafts_have_the_larger_cap(self):
+        self.assertEqual(st.cap_of("bodyrune"), st.RUNES_CAP); self.assertEqual(st.cap_of("steel_bar"), st.DELIVER_CAP)
+
+    def test_protected_and_small_holders_are_not_givers(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        s = state(bots=[("Zed Cooper", [(CSTEEL, 8000)]), ("Cy Chandl", [(STEEL, 27)])])
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual(r["consolidate"], [])                    # a Smith's pack is working stock; 27 bars are not a trade
+        self.assertEqual(r["reserve"], {"steel_bar": 8000 + 27 - 4000})
+        self.assertTrue(any("Zed Cooper (Smith)" in n for n in r["notes"]))
+
+    def test_a_move_must_be_worth_a_trip(self):
+        ws = [work("farming", [asp(CH, "arrow_shaft", 300_000)])]
+        s = state(bots=[("Cy Chandl", [(52, 3000)]), ("Ned Smith", [(52, 2900)])])
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual(r["consolidate"], [])                    # 3,000 of 300,000 owed: under a twentieth
+        self.assertEqual(r["reserve"], {"arrow_shaft": 5900})
+        self.assertTrue(any("under the 15,000" in n for n in r["notes"]))
+
+    def test_in_flight_is_not_sent_twice_then_settles_on_the_tally(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        s = {"swarm": state(bots=[("Edda Reeve", [(CSTEEL, 9000)])])}
+        r1 = st.plan_house(CH, ctx(ws, BOTS, s, now=1000), {}, ITEMS, lv={})
+        self.assertEqual([e["items"][0]["n"] for e in r1["deliver"]], [9000])
+        # ten minutes on, nothing tallied yet: the entry is re-emitted with its tag, no new one
+        r2 = st.plan_house(CH, ctx(ws, BOTS, s, now=1600), r1, ITEMS, lv={})
+        self.assertEqual(r2["deliver"], []); self.assertEqual([e["tag"] for e in r2["issued"]], [r1["deliver"][0]["tag"]])
+        # the tally shows 9,000: settled, a delivery event, nothing in flight
+        ws2 = [work("blast-furnace", [asp(CH, "steel_bar", 9000)], delivered={f"{CH}/steel_bar": 9000})]
+        r3 = st.plan_house(CH, ctx(ws2, BOTS, {"swarm": state()}, now=2200), r2, ITEMS, lv={})
+        self.assertEqual(r3["issued"], []); self.assertEqual(r3["settled"][0]["rise"], 9000)
+        self.assertIn("delivery", [e["type"] for e in r3["events"]])
+
+    def test_an_entry_never_seen_expires(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        s = {"swarm": state(bots=[("Edda Reeve", [(CSTEEL, 9000)])])}
+        r1 = st.plan_house(CH, ctx(ws, BOTS, s, now=1000), {}, ITEMS, lv={})
+        r2 = st.plan_house(CH, ctx(ws, BOTS, s, now=1000 + st.SETTLE_S + 1), r1, ITEMS, lv={})
+        self.assertEqual(len(r2["expired"]), 1)
+        self.assertNotEqual(r2["deliver"][0]["tag"], r1["deliver"][0]["tag"])   # a fresh tag, never a reused one
+
+
+class Control(unittest.TestCase):
+    def test_merge_keeps_other_entries_and_releases_old_reserves(self):
+        rec = {"issued": [{"from": "Edda Reeve", "items": [{"item": "steel_bar", "n": 5}], "tag": "stw-falador-charter-00009", "pod": "swarm", "at": 0, "base": 0}],
+               "works": [{"item": "steel_bar"}], "reservePods": {"swarm": {"steel_bar": 100}}, "prevReserveItems": {"swarm": ["swordfish"]}}
+        cur = {"swarm": {"deliver": [{"from": "X", "tag": "hand"}, {"from": "Tuff", "tag": "stw-iron-oath-00001"},
+                                     {"from": "Old", "tag": "stw-falador-charter-00001"}]}}
+        p = st.control_patches({CH: rec}, cur, {CH: "Edda Reeve"}, [CH])["swarm"]
+        self.assertEqual([e["tag"] for e in p["deliver"]], ["hand", "stw-iron-oath-00001", "stw-falador-charter-00009"])
+        self.assertEqual(p["reserve"], {"steel_bar": 100, "swordfish": 0})
+        self.assertEqual(p["steward"], {CH: "Edda Reeve"})
+        self.assertNotIn("pod", p["deliver"][-1]); self.assertNotIn("base", p["deliver"][-1])
+
+    def test_sts_of(self):
+        self.assertEqual(st.sts_of("swarm-rc-0"), "swarm-rc"); self.assertEqual(st.sts_of("swarm-0"), "swarm"); self.assertIsNone(st.sts_of(None))
+
+
+class Requests(unittest.TestCase):
+    def test_training_below_the_gate_job_above_and_asks_merged(self):
+        ws = [work("blast-furnace", [asp(CH, "runite_bar", 1, "keystone")]), work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
+        lv = {CH: {"smith": (85, "Zed Cooper"), "mine": (77, "Bram Miller")}}
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state()}), {}, ITEMS, lv=lv)
+        self.assertEqual([(q["type"], q["item"]) for q in r["requests"]], [("job", "runite_bar"), ("training", "runite_ore")])
+        reqs = st.merge_requests([{"type": "ask", "item": "bow_string", "n": 1, "to": CH, "for": "magic_longbow"},
+                                  {"type": "ask", "item": "bow_string", "n": 1, "to": CH, "for": "yew_longbow"}])
+        self.assertEqual(reqs, [{"type": "ask", "item": "bow_string", "n": 2, "to": CH, "for": ["magic_longbow", "yew_longbow"]}])
+
+    def test_a_held_keystone_asks_for_nothing(self):
+        ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state(bots=[("Cy Chandl", [(451, 1)])])}), {}, ITEMS, lv={})
+        self.assertEqual(r["requests"], [])
+
+
+class Posts(unittest.TestCase):
+    def test_events_and_texts(self):
+        ws = [work("blast-furnace", [asp(CH, "runite_bar", 1, "keystone")], delivered={f"{CH}/runite_bar": 1}, landed=[f"{CH}/runite_bar"])]
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state()}), {"requests": [], "landed": []}, ITEMS, lv={CH: {"smith": (85, "Zed Cooper")}})
+        kinds = [e["type"] for e in r["events"]]
+        self.assertEqual(kinds, ["keystone"])
+        t = st.post_text(r, r["events"][0], {CH: "The Falador Charter"}, {"blast-furnace": "The Blast Furnace"})
+        self.assertIn("runite bar", t); self.assertLessEqual(len(t), 700)
+        known = {"Charter", "Architect", "The", "Blast", "Furnace", "Mark"}
+        self.assertEqual(st.check_canon(t, known), [])
+        self.assertEqual(st.check_canon("We met Zanaris folk.", known), ["Zanaris"])
+
+    def test_every_voice_fills_every_template(self):
+        rec = {"house": None, "works": []}
+        for h in st.VOICE:
+            rec["house"] = h
+            for ev in [{"type": "orders", "requests": [{"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1}], "reserve": {"steel_bar": 13500}},
+                       {"type": "delivery", "item": "steel_bar", "n": 9000, "work": "slayer"},
+                       {"type": "keystone", "item": "magic_logs", "n": 5, "work": "farming"},
+                       {"type": "ask", "to": CH, "items": [["bow_string", 2]], "for": ["yew_longbow"]}]:
+                t = st.post_text(rec, ev, {CH: "The Falador Charter"}, {})
+                self.assertTrue(t and t[0].isupper() and "{" not in t, (h, ev["type"], t))
+
+
+if __name__ == "__main__":
+    unittest.main()
