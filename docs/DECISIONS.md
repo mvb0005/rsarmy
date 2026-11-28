@@ -1160,3 +1160,11 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
   dropped its ring skipped with the reason. Found on the way: a lock-order deadlock (Shared/TRIPS), a false "no ring"
   in a login's first frames, bank chests need op1 (the lobby chest; Exec used op2), random events reached the arena
   and waiting rooms (now excluded, OSRS: "not in most minigames"), and the fleet's Cook drops a Ring of Duelling.
+- **The late-game stall was the bots' own barricades** (follow-up, same day): the barricader set its five barricades
+  across the lane in front of its team's large door, so a carrier coming home stood outside it for minutes (cwsg7 at
+  2427,3093 for 13 min in an instrumented 10v10; the longest Taken spell was 770 s). Content was fine. Barricades now
+  go just inside the team's side door, and a carrier that hasn't moved in 10 frames attacks the barricade beside it.
+  The proof game (10 v 10 plus a trip bot, 16-12, 25 captures): longest Taken 77 s, against a 240 s bound stated first.
+- **A trip needs a Ring of Duelling with 2+ charges** in the inventory or the bank (banks are per account: any booth
+  finds it); it rubs twice (to the lobby, and to the Duel Arena on the way home).
+
