@@ -282,6 +282,8 @@ pub struct Brain {
     pub deaths: u32,
     pub games: u32,
     seen_score: [u32; 2],
+    /// the last frame we carried the enemy standard (the score's varp moves on the controller's next timer, 5 ticks on)
+    carried_at: u64,
     in_game_before: bool,
     dialog_seq: u64,
 }
@@ -289,7 +291,7 @@ pub struct Brain {
 /// frames (≈ ticks) before an unanswered click is sent again
 const RESEND: u64 = 5;
 
-impl Default for Brain { fn default() -> Self { Brain { role: Role::Killer, team: 0, last: 0, last_what: String::new(), target: None, captures: 0, deaths: 0, games: 0, seen_score: [0; 2], in_game_before: false, dialog_seq: 0 } } }
+impl Default for Brain { fn default() -> Self { Brain { role: Role::Killer, team: 0, last: 0, last_what: String::new(), target: None, captures: 0, deaths: 0, games: 0, seen_score: [0; 2], carried_at: 0, in_game_before: false, dialog_seq: 0 } } }
 
 impl Brain {
     /// The role that maximises this bot's own expected points, from its stats and its side: the standard is the
@@ -332,7 +334,8 @@ impl Brain {
         }
         let team = self.team;
         let enemy = other(team);
-        if v.score_of(team) > self.seen_score[(team - 1) as usize] && my_standard(w) == 0 && self.last_what == "score" { self.captures += 1; }
+        if my_standard(w) == enemy { self.carried_at = w.frames; }
+        else if v.score_of(team) > self.seen_score[(team - 1) as usize] && self.carried_at > 0 && w.frames < self.carried_at + 20 { self.captures += 1; self.carried_at = 0; }
         self.seen_score = v.score;
         // heal: bandages under half hp
         if w.level(3) * 2 < w.base_level(3) { if let Some(s) = w.inv.first_slot(OBJ_BANDAGES) { if self.click(w, "heal") { out.op_held1(OBJ_BANDAGES, s); } } }
@@ -575,7 +578,9 @@ impl TripEntry { pub fn key(&self) -> String { format!("{}#{}", self.bot.to_lowe
 pub enum Stage { Ring, ToLobby, Lobby, Play, Tickets, Home }
 
 #[derive(Debug, Clone)]
-struct Trip { key: String, sworn: bool, home: (u8, i32, i32), stage: Stage, brain: Brain, start: std::time::Instant, played: bool, ring_tried: bool, tickets0: u32, said: String }
+struct Trip { key: String, sworn: bool, home: (u8, i32, i32), stage: Stage, brain: Brain, start: std::time::Instant, played: bool, ring_tried: bool, tickets0: u32, said: String,
+    /// the game-over payout message seen (the tickets land in the same tick as the teleport to the lobby), and when it ended
+    paid: bool, over: Option<std::time::Instant> }
 
 /// a whole trip (ring, travel, waiting up to a game's length, the game, the way home) is abandoned after this
 pub const TRIP_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -633,7 +638,7 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
         if !safe || w.chat.is_some() || w.main_if.is_some() || exec.in_dialog() { return false; }
         let sworn = e.sworn || crate::oath::sworn(&sh.lock().unwrap(), name);
         exec.set(vec![]);
-        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new() };
+        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new(), paid: false, over: None };
         trips.insert(name.to_string(), t);
         event(format!("CASTLEWARS: leaving its job at ({x},{z},{level}) for a game{}", if sworn { " (sworn Unbanked: no bank)" } else { "" }));
     }
@@ -646,7 +651,11 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
         exec.set(vec![]);
     }
     // the messages are the trip's while it owns the bot (the job's logger would read a safe Castle Wars death as DIED)
-    for m in w.messages.drain(..) { if m.contains("you are dead") { t.brain.deaths += 1; } }
+    for m in w.messages.drain(..) {
+        if m.contains("you are dead") { t.brain.deaths += 1; }
+        // content cw_game_over: one of these follows "The game is over"
+        if m.contains("Castle Wars ticket") || m.contains("long enough to earn tickets") || m.contains("no room for your tickets") { t.paid = true; }
+    }
     if exec.busy() { let _ = exec.tick(w, out); return true; }
     let v = View::read(w);
     match t.stage {
@@ -708,6 +717,9 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
         Stage::Play => {
             if v.team != 0 { t.played = true; }
             if t.played && v.team == 0 && in_lobby(x, z) {
+                // the payout lands in the same tick as the teleport: wait for its message (10 s at most)
+                let over = *t.over.get_or_insert_with(std::time::Instant::now);
+                if !t.paid && over.elapsed() < std::time::Duration::from_secs(10) { return true; }
                 event(format!("CASTLEWARS: game over: role {:?}, captures {}, deaths {}, tickets {} -> {}", t.brain.role, t.brain.captures, t.brain.deaths, t.tickets0, w.inv.count(OBJ_TICKET)));
                 t.stage = Stage::Tickets;
                 return true;
