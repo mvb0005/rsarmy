@@ -767,11 +767,18 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     // chop to a stump (the wild oak's loop), then it regrows at the next tick, chop again, dig the stump
     for round in 1..=2 {
         a.drop_all(&[oak_logs]).await?;
-        let logs0 = a.count(oak_logs);
-        let _ = a.op(1, tx, tz, tbase).await?;
-        a.wait("the stump", 240, |b| is(b, "stump")).await?;
-        println!("{name}: chopped {} oak logs to the stump (round {round})", a.count(oak_logs) - logs0);
-        anyhow::ensure!(a.count(oak_logs) > logs0, "FAIL chop: no logs");
+        let mut logs = 0;
+        let t0 = Instant::now();
+        while !is(&a, "stump") {
+            anyhow::ensure!(t0.elapsed() < Duration::from_secs(300), "FAIL chop: no stump in 300 s");
+            // (re)start the chop; a full pack ends it: drop the logs and go on
+            let seq = a.op(1, tx, tz, tbase).await?;
+            a.wait("the stump or a full pack", 120, move |b| is(b, "stump") || b.w.msg_since(seq, "too full")).await?;
+            logs += a.count(oak_logs);
+            if !is(&a, "stump") { a.drop_all(&[oak_logs]).await?; }
+        }
+        println!("{name}: chopped {logs} oak logs to the stump (round {round})");
+        anyhow::ensure!(logs > 0, "FAIL chop: no logs");
         if round == 1 {
             a.cheat("~farmtreeadvance 40").await?;
             a.wait("the regrown oak", 5, |b| is(b, "checked")).await?;
