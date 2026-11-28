@@ -3,7 +3,7 @@
 // minutes it stores one point per house and Work. Small and bounded: 5-minute points for 48 h, hourly means for 30
 // days, daily means for a year, and the last 300 events. Saved to $MEDIA_DIR/history.json (atomic) every 5 minutes.
 //
-//   GET /api/history?span=48h|30d|1y   {span, points: [{t, n, wp, tick, h: {house: {on, xph, lv, tot}}, w: {work: paid}}]}
+//   GET /api/history?span=48h|30d|1y[&sg=1]   {span, points: [{t, n, wp, tick, h: {house: {on, xph, lv, tot}}, w: {work: paid}, sg?}]}
 //   GET /api/events                    {events: [{t, kind, ...}]} newest first
 //   GET /api/hiscores                  {read, online, cycleS, players: [{name, house, at, cb, sk: {skill: [level, xp]}}]}
 //                                      every player's skills as last read (one player every 2 s, round robin)
@@ -38,9 +38,13 @@ const getJSON = url => new Promise((resolve, reject) => {
 });
 const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
 
+// the frequent kinds (level, skill) and the rare ones (keystone, stage, phase, join) keep separate rings, so a busy day
+// of level-ups never pushes a keystone out of the feed
+const FREQUENT = new Set(['level', 'skill']);
 function event(e) {
-    store.events.unshift({ t: Date.now(), ...e });
-    if (store.events.length > EVENTS) store.events.length = EVENTS;
+    const ring = FREQUENT.has(e.kind) ? (store.events ??= []) : (store.rare ??= []);
+    ring.unshift({ t: Date.now(), ...e });
+    if (ring.length > EVENTS) ring.length = EVENTS;
 }
 
 // --- per-minute sampling: the differences become events, and levels gained are counted per house for the next point
@@ -163,7 +167,7 @@ let savedAt = null;
 export function historyStatus() {
     let bytes = null;
     try { bytes = fs.statSync(FILE).size; } catch { /* not saved yet */ }
-    return { points: { p5: store.p5.length, p60: store.p60.length, pday: store.pday.length }, events: store.events.length,
+    return { points: { p5: store.p5.length, p60: store.p60.length, pday: store.pday.length }, events: store.events.length + (store.rare?.length ?? 0),
         skillsRead: Object.keys(store.skills).length, fileBytes: bytes, savedAt, lastSample: latest ? new Date(latest.at).toISOString() : null };
 }
 
@@ -190,13 +194,15 @@ export function startHistory(worldUrl) {
 
 export function historyApi(req, res, pathname) {
     const send = (code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
-    if (pathname === '/api/events') return send(200, { events: store.events });
+    if (pathname === '/api/events') return send(200, { events: [...(store.rare ?? []), ...store.events].sort((a, b) => b.t - a.t) });
     if (pathname === '/api/hiscores') {
         const ps = Object.values(store.skills);
         return send(200, { cycleS: Math.round((latest?.players.size ?? 0) * SKILL_MS / 1000), read: ps.length, online: latest?.players.size ?? 0, players: ps });
     }
     const span = new URL(req.url, 'http://x').searchParams.get('span') ?? '48h';
-    const points = span === '1y' ? [...store.pday, ...store.p60, ...store.p5] : span === '30d' ? [...store.p60, ...store.p5] : store.p5;
+    const all = span === '1y' ? [...store.pday, ...store.p60, ...store.p5] : span === '30d' ? [...store.p60, ...store.p5] : store.p5;
+    // per-skill gains (sg) are the bulk of a point: only for ?sg=1 (the hiscores)
+    const points = new URL(req.url, 'http://x').searchParams.get('sg') === '1' ? all : all.map(({ sg, ...p }) => p);
     send(200, { span, points });
 }
 

@@ -98,7 +98,7 @@
     }
 
     async function load() {
-        const [d, h] = await Promise.all([getJSON('/api/hiscores').catch(() => null), getJSON('/api/history?span=30d').catch(() => null)]);
+        const [d, h] = await Promise.all([getJSON('/api/hiscores').catch(() => null), getJSON('/api/history?span=30d&sg=1').catch(() => null)]);
         if (d) data = d;
         if (h) hist = h.points;
         document.getElementById('cover').textContent = d ? `${d.read} bots read · each re-read about every ${Math.round(d.cycleS / 60)} min` : 'the hiscores are unavailable';

@@ -15,7 +15,8 @@
 //   GET  /media/api/chronicle                  {sha, chapters: [...]} oldest first (sha256 of the file: the pusher skips a match)
 //   PUT  /media/api/live/<key>.json            a live doc from the host (≤ 4 MB; record.py watch: `scenes`, works.py sync:
 //                                              `deliveries`), replaced each time
-//   GET  /media/api/live                       {key: doc} with each doc's `received`
+//   GET  /media/api/live/<key>                 one live doc (pages read only what they need: deliveries grows with the tally)
+//   GET  /media/api/live                       {key: doc} with each doc's `received` (every doc: avoid on a timer)
 //   POST /media/api/hide                       {video, hidden, reason}: soft-hide a video (architect key; logged; the file
 //                                              stays until retention). GET videos leaves hidden ones out unless ?all=1.
 //   GET  /media/api/modlog                     the hide/unhide log, newest first
@@ -146,6 +147,11 @@ function route(req, res, pathname) {
         const all = new URL(req.url, 'http://x').searchParams.get('all') === '1';
         const shown = vs.filter(v => all || !hid[v.name]).map(v => hid[v.name] ? { ...v, hidden: hid[v.name] } : v);
         return send(res, 200, { keepGB: KEEP / 1024 ** 3, usedBytes: vs.reduce((a, v) => a + v.size, 0), hiddenCount: vs.filter(v => hid[v.name]).length, videos: shown });
+    }
+    if (req.method === 'GET' && r.startsWith('live/')) {
+        const k = r.slice('live/'.length).replace(/\.json$/, '');
+        const doc = LIVE.test(k) ? readJson(path.join(sub('live'), `${k}.json`)) : null;
+        return doc ? send(res, 200, doc) : send(res, 404, { error: 'no such live doc' });
     }
     if (req.method === 'GET' && r === 'live') {
         const d = sub('live');

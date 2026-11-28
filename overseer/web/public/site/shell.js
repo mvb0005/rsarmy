@@ -43,13 +43,14 @@
         square: '<rect x="1.2" y="1.2" width="9.6" height="9.6" rx="1"/>',
         triangle: '<path d="M6 0.8 11.4 10.8H0.6Z"/>',
         plus: '<path d="M4.2 0.8h3.6v3.4h3.4v3.6H7.8v3.4H4.2V7.8H0.8V4.2h3.4Z"/>',
-        circle: '<circle cx="6" cy="6" r="5.2"/>'
+        circle: '<circle cx="6" cy="6" r="5.2"/>',
+        star: '<path d="M6 0.4 7.6 4.3 11.7 4.5 8.5 7.1 9.6 11.2 6 8.9 2.4 11.2 3.5 7.1 0.3 4.5 4.4 4.3Z"/>'
     };
     // a house's mark: its shape in its cape colour, outlined so black and pale capes read on either theme
     function mark(k, title = true) {
         const h = HOUSES.find(x => x.id === k || x.key === k);
         const key = h?.key ?? (k === 'architect' ? 'architect' : 'chronicle');
-        const shape = h?.shape ?? (k === 'architect' ? 'diamond' : 'circle');
+        const shape = h?.shape ?? (k === 'architect' ? 'star' : 'circle');
         const label = title && h ? `role="img" aria-label="${h.name}"><title>${h.name}</title>` : 'aria-hidden="true">';
         return `<svg class="mark" viewBox="0 0 12 12" ${label}<g fill="var(--h-${key})" stroke="var(--mark-ring)" stroke-width="1">${SHAPES[shape]}</g></svg>`;
     }

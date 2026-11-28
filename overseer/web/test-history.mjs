@@ -7,7 +7,7 @@ const p5 = [], p60 = [];
 // 3 days of 5-minute points: house x online 10 or 20 alternating, 1 level each, paid rising
 for (let t = now - 72 * H; t < now; t += 5 * 60_000) {
     const i = p5.length;
-    p5.push({ t, n: 1, wp: 100, tick: 100, h: { x: { on: i % 2 ? 20 : 10, xph: 1000, lv: 1, tot: 50 } }, w: { a: i / 10 } });
+    p5.push({ t, n: 1, wp: 100, tick: 100, h: { x: { on: i % 2 ? 20 : 10, xph: 1000, lv: 1, tot: 50 } }, w: { a: i / 10 }, sg: { x: { Mining: 5 } } });
 }
 const before = p5.length;
 __test.fold(p5, p60, 48 * H, H);
@@ -17,6 +17,7 @@ const full = p60.find(q => q.n === 12);
 assert.ok(full, 'a full hour holds 12 points');
 assert.equal(full.h.x.on, 15, 'online is the mean');
 assert.equal(full.h.x.lv, 12, 'levels gained are summed');
+assert.equal(full.sg.x.Mining, 60, 'xp gained by skill is summed');
 assert.equal(p60.reduce((a, q) => a + q.n, 0) + p5.length, before, 'no point lost or doubled');
 console.log(`ok: ${before} points -> ${p5.length} fine + ${p60.length} hourly`);
 process.exit(0);

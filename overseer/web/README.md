@@ -69,7 +69,7 @@ map, steward and Work, and the Architect's desk (delivered across every Work, by
 - `history.mjs`: samples `/spectate/players`, `/spectate/world` and kube.mjs's lists every minute. Differences become events
   (`GET /api/events`, the last 300). Every 5 minutes it stores one point per house (online, summed xp/h, levels gained,
   summed total level) and Work (paid %), kept bounded: 5-minute points for 48 h, hourly means for 30 days, daily for a
-  year (`GET /api/history?span=48h|30d|1y`). In `$MEDIA_DIR/history.json`. Test: `node overseer/web/test-history.mjs`.
+  year (`GET /api/history?span=48h|30d|1y`; per-skill gains `sg` only with `&sg=1`). In `$MEDIA_DIR/history.json`. Test: `node overseer/web/test-history.mjs`.
 - `keys.mjs`: one write key per role (below). `GET /board/api/whoami` says which role a key is, and counts uses of the old key.
 - `/media/api/live/<key>.json`: small live docs from the host. `record.py watch` pushes `scenes` (the scene in the control
   files, the recorder's latest shoots) every poll; the home page counts down from it.

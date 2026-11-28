@@ -170,18 +170,21 @@
     function render() { renderScene(); renderNewest(); renderFeed(); renderHouses(); renderWorks(); renderBoard(); renderTrouble(); renderStats(); }
 
     async function fast() {
-        const [w, p, l] = await Promise.all([getJSON('/spectate/world').catch(() => null), getJSON('/spectate/players').catch(() => null), getJSON('/media/api/live').catch(() => ({}))]);
-        world = w; players = p?.players ?? null; live = l;
+        const [w, p, l] = await Promise.all([getJSON('/spectate/world').catch(() => null), getJSON('/spectate/players').catch(() => null), getJSON('/media/api/live/scenes').catch(() => null)]);
+        world = w; players = p?.players ?? null; live = { scenes: l };
         RS.status(w ? `<span class="ok">●</span> ${w.players} online` : '<span class="bad">world unreachable</span>');
         renderScene(); renderStats(); renderHouses();
     }
     async function slow() {
         const r = await Promise.all([getJSON('/media/api/videos').catch(() => null), getJSON('/media/api/chronicle').catch(() => null), getJSON('/api/events').catch(() => null),
-            getJSON('/api/history?span=48h').catch(() => null), getJSON('/api/works').catch(() => null), getJSON('/board/api/state').catch(() => null), getJSON('/spectate/army').catch(() => null), getJSON('/api/bots').catch(() => null)]);
+            histDue() ? getJSON('/api/history?span=48h').catch(() => null) : null, getJSON('/api/works').catch(() => null), getJSON('/board/api/state').catch(() => null), getJSON('/spectate/army').catch(() => null), getJSON('/api/bots').catch(() => null)]);
         if (r[0]) vids = r[0].videos; if (r[1]) chapters = r[1].chapters; if (r[2]) events = r[2].events; if (r[3]) hist = r[3].points;
         if (r[4]) works = r[4].works; if (r[5]) board = r[5]; army = r[6]; if (r[7]) bots = r[7].bots;
         render();
     }
+    // history gets a point every 5 minutes: fetch it on load, then every 5 minutes
+    let histAt = 0;
+    function histDue() { if (Date.now() - histAt < 300_000) return false; histAt = Date.now(); return true; }
     // the countdown ticks every second without refetching
     setInterval(() => { if (!document.hidden) renderScene(); }, 1000);
     fast(); slow();

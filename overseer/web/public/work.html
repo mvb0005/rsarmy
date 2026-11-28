@@ -71,10 +71,13 @@
         const recent = pts.filter(x => x[0] >= now - DAY);
         let pace = null, basis = '';
         if (recent.length >= 2 && recent.at(-1)[1] > recent[0][1]) { pace = (recent.at(-1)[1] - recent[0][1]) / (recent.at(-1)[0] - recent[0][0]); basis = 'over the last 24 h'; }
-        else if (allocs.length) { const first = allocs[0].at; if (now - first > 600 && p > 0) { pace = p / (now - first); basis = 'since the first delivery'; } }
+        else if (allocs.length >= 2 && allocs.at(-1).at - allocs[0].at >= 3600 && p > 0) { pace = p / (now - allocs[0].at); basis = 'since the first delivery'; }
         const keys = (s.aspects ?? []).filter(a => a.kind === 'keystone' && a.qty);
         const landed = keys.filter(a => (st.delivered?.[`${a.house}/${a.item}`] ?? 0) >= a.qty);
-        const etaS = eta(100 - p, pace);
+        // under tolls v2 paid stays at or under 60% until a keystone lands, and under 100% until all have: project to the
+        // gate while one is missing
+        const gate = keys.length && !landed.length ? 60 : keys.length && landed.length < keys.length ? 99.99 : 100;
+        const etaS = p >= gate ? null : eta(gate - p, pace);
         const thread = THREAD[ID];
         document.getElementById('hero').style.setProperty('--hcol', `var(--h-${h?.key ?? 'architect'})`);
         document.getElementById('hero').innerHTML = `<h1>${esc(s.title ?? ID)}</h1>
@@ -85,7 +88,8 @@
             <div class="row" style="margin-top:10px"><span class="big num">${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%</span><span class="muted">paid</span></div>
             <div class="meter big"><i style="width:${Math.min(100, p)}%;--fill:var(--hcol)"></i><span class="tick" style="left:25%"></span><span class="tick" style="left:50%"></span><span class="tick" style="left:75%"></span></div>
             <div class="tiles">
-                <div class="tile"><div class="k">At this pace, paid in</div><div class="v">${etaS == null ? '–' : esc(dur(etaS))}</div><div class="s">${pace ? `${(pace * 3600).toFixed(2)}% an hour, ${basis}` : 'no deliveries to measure yet'}</div></div>
+                <div class="tile"><div class="k">${gate === 60 ? 'At this pace, at the 60% gate in' : gate < 100 ? 'At this pace, at 99% in' : 'At this pace, paid in'}</div><div class="v">${etaS == null ? (p >= gate && gate < 100 ? 'waiting' : '–') : esc(dur(etaS))}</div>
+                    <div class="s">${pace ? `${(pace * 3600).toFixed(2)}% an hour, ${basis}` : allocs.length ? 'too few deliveries to project' : 'no deliveries yet'}${gate < 100 ? ` · the rest waits on ${keys.length - landed.length} keystone${keys.length - landed.length === 1 ? '' : 's'}` : ''}</div></div>
                 <div class="tile"><div class="k">Keystones</div><div class="v">${landed.length} / ${keys.length}</div><div class="s">${keys.length && !landed.length ? 'held at 60% until one lands' : keys.length ? 'the gate' : 'none'}</div></div>
                 <div class="tile"><div class="k">Deliveries</div><div class="v num">${allocs.length}</div><div class="s">${allocs.length ? `last ${ago(new Date(allocs.at(-1).at * 1000).toISOString())}` : 'none yet'}</div></div>
                 <div class="tile"><div class="k">Stage posts</div><div class="v">${(st.stagesPosted ?? []).length ? st.stagesPosted.map(x => x + '%').join(' · ') : '–'}</div><div class="s">25 foundations · 50 frame · 75 fittings · 100 done</div></div>
@@ -99,7 +103,8 @@
             const mine = allocs.filter(x => x.house === a.house && x.item === a.item && x.at >= now - 3 * DAY);
             const got = mine.reduce((t, x) => t + x.n, 0);
             const span = mine.length ? Math.max(3600, now - mine[0].at) : 0;
-            const e = d >= a.qty ? 'in full' : got ? `at ${kfmt(got / span * 3600)} an hour, in ${dur(eta(a.qty - d, got / span))}` : 'nothing delivered in 3 days';
+            const enough = mine.length >= 2 && now - mine[0].at >= 3600;
+            const e = d >= a.qty ? 'in full' : enough ? `at ${kfmt(got / span * 3600)} an hour, in ${dur(eta(a.qty - d, got / span))}` : mine.length ? `${mine.length} delivery in 3 days: too few to project` : 'nothing delivered in 3 days';
             return `<div class="asp"><span class="h">${RS.mark(a.house)} <span><b style="font-weight:600">${esc(ah?.short ?? a.house)}</b> · ${esc(a.aspect)} <span class="faint">· ${esc(item(a.item))}${a.kind ? ` · ${esc(a.kind)}` : ''}</span></span></span>
                 <span class="n num">${a.kind === 'keystone' ? d : kfmt(d)} / ${a.kind === 'keystone' ? a.qty : kfmt(a.qty)}</span>
                 <div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--h-${ah?.key ?? 'chronicle'})"></i></div>
@@ -123,9 +128,9 @@
     }
 
     async function load() {
-        const [w, l, hi] = await Promise.all([getJSON('/api/works').catch(e => ({ error: e.message })), getJSON('/media/api/live').catch(() => ({})), getJSON('/api/history?span=30d').catch(() => null)]);
+        const [w, l, hi] = await Promise.all([getJSON('/api/works').catch(e => ({ error: e.message })), getJSON('/media/api/live/deliveries').catch(() => null), getJSON('/api/history?span=30d').catch(() => null)]);
         work = (w.works ?? []).find(x => x.id === ID) ?? null;
-        deliveries = l.deliveries ?? null;
+        deliveries = l;
         if (hi) hist = hi.points;
         document.getElementById('msg').innerHTML = !work ? `<div class="banner">${w.error ? esc(w.error) : `No Work named “${esc(ID)}”.`} <a href="/works">All Works</a>.</div>` : '';
         render();
