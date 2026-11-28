@@ -1047,7 +1047,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             if let Some(m) = s.roster.iter_mut().find(|m| m.name == n && m.retired) {
                 // (a Feeder comes back a Feeder: as a Miner, the nature line's two Ferries unretired with their talismans went mining, 2026-11-27)
                 let feeder = m.job == Job::Feeder || m.site.as_deref() == Some(swarm::crafter2::FEEDER_SITE);
-                m.retired = false; if feeder { m.job = Job::Feeder; } else if !m.job.is_fleet() && m.job != Job::Duelist && m.job != Job::Crafter { m.job = Job::Miner; } back.push(n.to_string());
+                m.retired = false; if feeder { m.job = Job::Feeder; } else if !m.job.is_fleet() && m.job != Job::Duelist && m.job != Job::Crafter && m.job != Job::HideRunner { m.job = Job::Miner; } back.push(n.to_string());
             }
         }
         if !back.is_empty() { s.event(format!("control: unretired {}: {}", back.len(), back.join(", "))); s.spawn_q.extend(back); s.save_roster(); }
