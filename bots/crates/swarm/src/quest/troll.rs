@@ -529,7 +529,7 @@ mod tests {
             b.bank_seen = true; b.bank.slots = vec![Some((BOOTS, 19))];
             assert_eq!(step(1, &b), Do::WithdrawN { obj: BOOTS, n: 1, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
             let mut hut = at(2821, 3555, 0); hut.texts = w.texts.clone(); hut.inv.slots[0] = Some((COINS, 500));
-            assert!(matches!(step(1, &hut), Do::TalkFor { npc: TENZING, gets: BOOTS, .. }), "{:?}", step(1, &hut));
+            assert!(matches!(step(1, &hut), Do::TalkFor { npc: crate::quest::death::TENZING, gets: BOOTS, .. }), "{:?}", step(1, &hut));
             w.worn.slots[10] = Some((BOOTS, 1));
             let w2 = { let mut x = at(2905, 3615, 0); x.texts = w.texts.clone(); x.worn = w.worn.clone(); x };
             assert!(matches!(step(1, &w2), Do::Fight { npc: DAD, .. }));

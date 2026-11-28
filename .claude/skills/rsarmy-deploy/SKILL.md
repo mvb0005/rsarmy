@@ -48,6 +48,13 @@ see the world is ready" long before it is.
    - Engine pods stuck in `Init:0/1`: the `wait-db` init container is waiting for the DB **and** the migrated schema. Check `kubectl --context rsarmy -n rsarmy logs <pod> -c wait-db`.
    - A config value that seems ignored: the engine only reads `world.json`, which the entrypoint generates from env using the upstream legacy `.env` names (`infra/docker/entrypoint.sh`). Check the `[rsarmy] node … login … db …` line at the top of the pod log.
 
+## Pitfall (2026-11-28): up.sh applies the whole overlay, spectate-web included
+`kubectl apply -k infra/k8s/overlays/dev` also applies `spectate-web.yaml`. If a component's live manifest came from an
+unmerged branch, up.sh from main reverts it. That day the Muster Board lost its `/data` volume, `BOARD_DB` and
+`BOARD_TOKEN` (500 "unable to open database file") until `scripts/spectate-web.sh` re-ran from main; the PVC kept the
+data. Every live component must be on main before an up.sh (memory deploy-from-main). After an up.sh, check
+`curl -s -o /dev/null -w '%{http_code}' localhost:8899/board/api/state` returns 200.
+
 ## Facts (2026-11-19)
 - The world Services (`world`, `world-0`) set `publishNotReadyAddresses: true`. There's one world pod, and when its
   readiness probe flapped on slow ticks, every *new* connection was reset: relogins, the reload preflight's `/crc`,
