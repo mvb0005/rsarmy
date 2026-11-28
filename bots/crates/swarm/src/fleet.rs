@@ -1485,6 +1485,7 @@ fn farm_cycle(m: &Member, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> 
     let sp = crate::task::farming::Spec { site: "falador", now, keep: &KEEP };
     let v = crate::task::farming::step(d, &sp, w, &mut rot.farm);
     if let Some(r) = rot.farm.report.take() { sh.lock().unwrap().event(format!("{}: {r}", m.name)); }
+    for e in rot.farm.events.drain(..) { sh.lock().unwrap().event(format!("{}: {e}", m.name)); }
     v
 }
 
@@ -3253,7 +3254,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 if let Some(b) = want_tool(&m, w) { mark_tool_out(NURMOF.0, b.obj); sh.lock().unwrap().event(format!("{name}: Nurmof has no {} in stock; working on for {} min", b.obj, TOOL_OUT_FOR.as_secs() / 60)); }
             }
             // a Digger's home rock timing out again and again is unusable for now (task::gather)
-            if ss.rot.farm.on_run { crate::task::farming::on_fail(&mut ss.rot.farm); }
+            if ss.rot.farm.on_run { crate::task::farming::on_fail(&mut ss.rot.farm, w); }
             else if let Some(e) = gather::on_fail(name, &why, &mut ss.rot.gather) { sh.lock().unwrap().event(e); }
             ss.backoff = Instant::now() + Duration::from_secs(1);
             // our own site has no safe path for this bot: skip it for this bot and deal another site; that is no failure toward a relog

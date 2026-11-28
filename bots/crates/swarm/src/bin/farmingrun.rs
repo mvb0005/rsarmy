@@ -30,7 +30,11 @@ fn trees(root: &str, at: [i32; 2]) -> Result<Vec<(u16, i32, i32)>> {
 fn wall_min() -> i64 { (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60) as i64 }
 
 #[derive(Default, Debug, Clone)]
-struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, cleared: u32, ticks: Vec<u64>, fails: u32 }
+struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, cleared: u32, ticks: Vec<u64>, fails: u32,
+    /// the bot's own stale-view counters (farming::State: STALEVIEW refusals, refusals that came with a new view, ops never answered)
+    stale: u32, races: u32, unanswered: u32,
+    /// ~farmcheck after each run: patches checked, the server's sent view behind its state, this client's loc != the sent view
+    checked: u32, server_stale: u32, client_diff: u32 }
 
 async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
     let d = farming::data().context("bots/data/farming.json")?;
@@ -53,6 +57,8 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut chop_since: Option<Instant> = None;
+    // the ~farmcheck in flight: (msg_seq before it, when sent)
+    let mut check: Option<(u64, Instant)> = None;
     let t0 = Instant::now();
     let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
     let g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
@@ -84,6 +90,22 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
         if Instant::now() < next + Duration::from_secs(2) { continue; }
         // a stray box (a level-up) while idle
         if !ex.busy() && w.chat.is_some() { ss.out.resume(); w.chat = None; ss.flush().await?; continue; }
+        // ~farmcheck's answer: each patch's sent view vs its state (server), and vs the loc this client holds
+        if let Some((seq, at)) = check {
+            if at.elapsed() > Duration::from_millis(2500) {
+                for (_, m) in w.recent.iter().filter(|(q, _)| *q > seq) {
+                    let f: Vec<&str> = m.split(' ').collect();
+                    if f.len() != 7 || f[0] != "farmcheck" { continue; }
+                    let (x, z, id): (i32, i32, i64) = (f[3].parse().unwrap_or(0), f[4].parse().unwrap_or(0), f[5].parse().unwrap_or(-1));
+                    let mine = w.loc_changed(x, z);
+                    t.checked += 1;
+                    if f[2] != "ok" { t.server_stale += 1; println!("{name}: CHECK patch {} server STALE: {m}", f[1]); }
+                    if mine.is_some() && mine.map(|v| v as i64) != Some(id) { t.client_diff += 1; println!("{name}: CHECK patch {} client holds {mine:?}, server sent {id}: {m}", f[1]); }
+                }
+                check = None;
+            }
+        }
+        for e in fst.events.drain(..) { println!("{name}: {e}"); }
         let now = wall_min() + fst.skew;
         let sp = Spec { site: "falador", now, keep: &keep };
         // one think per frame batch: the executor, then (idle) the planner on the same frame
@@ -92,7 +114,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
                 Status::Failed(f) => {
                     t.fails += 1;
                     println!("{name}: FAIL {f} (farming {}; last msgs {:?})", fst.on_run, w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect::<Vec<_>>());
-                    if fst.on_run { farming::on_fail(&mut fst); } else { let _ = gather::on_fail(&name, &f, &mut gst); }
+                    if fst.on_run { farming::on_fail(&mut fst, &w); } else { let _ = gather::on_fail(&name, &f, &mut gst); }
                 }
                 Status::Done => { if !fst.on_run { gather::on_done(&w, &mut gst); } }
                 _ => {}
@@ -113,19 +135,26 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
                             t.cures += r.matches("cured").count() as u32;
                             t.cleared += r.matches("cleared dead").count() as u32;
                             if let Some(n) = r.split(": ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse().ok()) { t.ticks.push(n); }
+                            (t.stale, t.races, t.unanswered) = (fst.stale, fst.races, fst.unanswered);
+                            // the harness's check (not the bot's): the views at the site against the server's state
+                            check = Some((w.msg_seq, Instant::now()));
+                            ss.out.cheat("~farmcheck");
                             tally.lock().unwrap().retain(|(n, _)| n != &name);
                             tally.lock().unwrap().push((name.clone(), t.clone()));
-                            if t.runs >= runs { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
+                            if t.runs >= runs && check.is_none() { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
                         }
                     }
                     // back at the trees: the Woodcutter's own loop
                     let v = gather::step(&g, &name, &w, &mut gst, &mut claims.lock().unwrap());
                     ex.set(v);
-                    // the harness's clock: after 15 s of chopping with nothing due, age the patches to the next due minute
+                    if t.runs >= runs && check.is_none() { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
+                    // the harness's clock: every 10 s of chopping with nothing due, age the patches by one 5-minute
+                    // growth tick toward the next due minute (a tick at a time, so a disease shows before the crop dies,
+                    // as it would on the wall clock while the bot chops within view)
                     let since = *chop_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() > Duration::from_secs(15) {
+                    if since.elapsed() > Duration::from_secs(10) {
                         if let Some(due) = fst.next_due().filter(|t| *t > now) {
-                            let n = due - now;
+                            let n = (due - now).min(5);
                             ss.out.cheat(&format!("~farmadvance {n}"));
                             fst.skew += n;
                             chop_since = None;
@@ -180,7 +209,10 @@ async fn main() -> Result<()> {
     let t = tally.lock().unwrap();
     let mut all_ticks: Vec<u64> = t.iter().flat_map(|(_, x)| x.ticks.clone()).collect();
     all_ticks.sort();
-    for (nm, x) in t.iter() { println!("TALLY {nm}: {} runs, harvests allotment/flower/herb {:?}, plantings {:?}, cures {}, dead cleared {}, fails {}", x.runs, x.harvests, x.plants, x.cures, x.cleared, x.fails); }
+    for (nm, x) in t.iter() { println!("TALLY {nm}: {} runs, harvests allotment/flower/herb {:?}, plantings {:?}, cures {}, dead cleared {}, fails {}, stale {} races {} unanswered {}, farmcheck {} (server stale {}, client diff {})", x.runs, x.harvests, x.plants, x.cures, x.cleared, x.fails, x.stale, x.races, x.unanswered, x.checked, x.server_stale, x.client_diff); }
+    let sum = |f: fn(&Tally) -> u32| t.iter().map(|(_, x)| f(x)).sum::<u32>();
+    println!("VIEWS STALEVIEW fallback {} · unanswered {} · boundary races {} · farmcheck {} patches: server stale {}, client diff {} · cures {} · dead cleared {}",
+        sum(|x| x.stale), sum(|x| x.unanswered), sum(|x| x.races), sum(|x| x.checked), sum(|x| x.server_stale), sum(|x| x.client_diff), sum(|x| x.cures), sum(|x| x.cleared));
     println!("SUMMARY {ok}/{n} bots finished {runs} runs; ticks at the site per run: median {} max {}", all_ticks.get(all_ticks.len() / 2).copied().unwrap_or(0), all_ticks.last().copied().unwrap_or(0));
     anyhow::ensure!(ok == n, "FAIL: {} bots did not finish", n - ok);
     println!("FARMRUN PASS");

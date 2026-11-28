@@ -44,6 +44,8 @@ const SARAH_SLOT: [(&str, usize); 5] = [("rake", 0), ("dibber", 1), ("spade", 3)
 pub const KIT_COINS: u32 = 6 + 6 + 3 + 8 + 10;
 /// pickpocket until this many seeds of the crop a patch would take are held (two plantings)
 const SEED_TARGET: u32 = 2;
+/// coins for one plant cure at Sarah's (its value is 40)
+pub const CURE_COINS: u32 = 50;
 /// minutes before a skipped run is tried again
 const SKIP_MIN: i64 = 30;
 
@@ -129,9 +131,23 @@ pub struct State {
     pick_frame: u64,
     /// the patches are done: noting and storing (no more withdrawals this run)
     stowing: bool,
-    /// a patch whose op failed: Inspect it next (op2 makes the server re-send its view; a stale view was seen once in
-    /// 75 runs: the bot saw clear soil, the server said "This patch needs weeding first.")
+    /// a patch to Inspect next: the guarded fallback for a view the bot holds that the server's answer contradicts
+    /// (op2 makes the server re-send it). Content re-sends every changed view (farming_update), so it should never
+    /// fire; each time it does it logs a `FARM STALEVIEW` event (third shift: the cause of the one stale view in 75
+    /// runs was a refusal after a growth-tick catch-up that didn't re-send the view; fixed in farming_patch.rs2)
     pub inspect: Option<usize>,
+    /// the patch op in flight: (patch, the loc it was planned on, msg_seq when planned) for the stale-view check
+    pending: Option<(usize, u16, u64)>,
+    /// the frame a refusal arrived with the view unchanged (it gets 3 frames to land: same server tick, maybe a
+    /// later TCP read)
+    refused_at: Option<u64>,
+    /// counts: views contradicted by the server's answer (STALEVIEW), refusals that came with a new view (a growth
+    /// tick between the plan and the op: harmless, the next step plans on the new view), ops with no answer at all
+    pub stale: u32,
+    pub races: u32,
+    pub unanswered: u32,
+    /// event lines for the caller's log (drained by the caller)
+    pub events: Vec<String>,
     /// it has looked at its patches once (a fresh bot goes once to see them)
     pub looked: bool,
     /// a skipped run (no tools, no coins) is not tried again before this minute
@@ -152,6 +168,38 @@ pub struct Spec<'a> {
     pub keep: &'a [u16],
 }
 
+/// The server's patch answers that contradict the view an op was planned on: each op is planned from the view, so any
+/// of these means the server's state differs from what the bot was shown. (Compost's "already been treated" is the
+/// bot's memory, not the view: compost doesn't show.)
+const REFUSALS: [&str; 10] = ["needs weeding first", "nothing growing in this patch", "doesn't need watering", "doesn't need curing",
+    "already been watered", "already been weeded", "You can only plant", "nothing to dig up", "something growing in this patch", "can't plant that"];
+
+/// Check the last patch op's answer against the view it was planned on (see State::inspect). Some(wait) while a
+/// refusal's view may still be on its way.
+fn check_answer(site: &Site, w: &World, st: &mut State) -> Option<Vec<Action>> {
+    let (i, id, seq) = st.pending?;
+    let p = site.patches.get(i)?;
+    let Some(m) = w.recent.iter().find(|(q, m)| *q > seq && REFUSALS.iter().any(|r| m.contains(r))).map(|(_, m)| m.clone()) else {
+        st.pending = None; st.refused_at = None;
+        return None;
+    };
+    let now = shown(w, p);
+    if now == Some(id) {
+        let f = *st.refused_at.get_or_insert(w.frames);
+        if w.frames < f + 3 {
+            let t = nearest_tile(w, p);
+            return Some(vec![Action::Wait { until: Cond::LocNot(t[0], t[1], id), timeout: 2 }]);
+        }
+        st.stale += 1; st.inspect = Some(i);
+        st.events.push(format!("FARM STALEVIEW {}: shown {id}, the server said \"{m}\" (fallback: Inspect)", p.label));
+    } else {
+        st.races += 1;
+        st.events.push(format!("FARM race {}: the refusal came with a new view ({id} -> {now:?}): \"{m}\"", p.label));
+    }
+    st.pending = None; st.refused_at = None;
+    None
+}
+
 fn shown(w: &World, p: &Patch) -> Option<u16> { p.tiles.iter().find_map(|t| w.loc_changed(t[0], t[1]).filter(|id| *id != u16::MAX)) }
 fn nearest_tile(w: &World, p: &Patch) -> [i32; 2] { *p.tiles.iter().min_by_key(|t| w.dist(t[0], t[1])).unwrap() }
 
@@ -159,6 +207,11 @@ fn nearest_tile(w: &World, p: &Patch) -> [i32; 2] { *p.tiles.iter().min_by_key(|
 fn best_seed<'a>(d: &'a Data, w: &World, ptype: &str) -> Option<&'a Crop> {
     let lvl = w.level(STAT_FARMING);
     d.crops.iter().filter(|c| c.ptype == ptype && c.level <= lvl && w.inv.count(c.seed) >= c.seeds).max_by_key(|c| c.level)
+}
+
+/// the first patch at the site the bot is shown diseased
+fn diseased_in_view(d: &Data, site: &Site, w: &World) -> Option<usize> {
+    site.patches.iter().position(|p| shown(w, p).and_then(|id| d.shows(id)).is_some_and(|s| s.kind == "diseased"))
 }
 
 fn site_of<'a>(d: &'a Data, name: &str) -> Option<&'a Site> { d.sites.get(name) }
@@ -175,6 +228,9 @@ pub fn due(d: &Data, sp: &Spec, w: &World, st: &State) -> bool {
     let Some(site) = site_of(d, sp.site) else { return false };
     if st.skip_until.is_some_and(|t| sp.now < t) { return false; }
     if !st.looked || st.mem.len() != site.patches.len() { return true; }
+    // a diseased crop dies at its next growth tick unless cured (Disease_(Farming)): a disease the bot can see (it
+    // chops within view of its patches) is a cure trip now, if it holds a cure or can buy one
+    if diseased_in_view(d, site, w).is_some() && (w.has(d.objs.cure) || w.inv.count(crate::ids::COINS) >= CURE_COINS) { return true; }
     let planted: Vec<i64> = st.mem.iter().filter_map(|m| m.due).collect();
     if !planted.is_empty() && planted.iter().all(|t| *t <= sp.now) { return true; }
     site.patches.iter().zip(&st.mem).any(|(p, m)| m.crop.is_none() && best_seed(d, w, &p.ptype).is_some())
@@ -185,6 +241,7 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     let site = site_of(d, sp.site)?;
     if st.site.as_deref() != Some(sp.site) { st.site = Some(sp.site.to_string()); st.mem = vec![Mem::default(); site.patches.len()]; }
     st.last = None;
+    if let Some(v) = check_answer(site, w, st) { return Some(v); }
     if !st.on_run {
         if !due(d, sp, w, st) { return None; }
         st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false; st.store = None;
@@ -269,6 +326,7 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
         let Some(s) = d.shows(id).cloned() else { continue };
         let m = &mut st.mem[i];
         let t = nearest_tile(w, p);
+        st.pending = Some((i, id, w.msg_seq));
         let patch = |op: u8, obj: Option<u16>, until: Cond, timeout: u64| Action::PatchOp { op, obj, base: p.base, x: t[0], z: t[1], until, timeout };
         // an effect that changes the view ends only once the new view landed (it can trail the message or the
         // inventory by a packet; planning on the stale view re-ops a patch that already changed)
@@ -308,7 +366,16 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
                         st.did.push(format!("cured {}", p.label)); st.last = Some((i, "cure"));
                         return Some(vec![patch(0, Some(o.cure), Cond::Any(vec![viewed(Cond::CountBelow(o.cure, w.inv.count(o.cure))), Cond::Msg("doesn't need curing")]), 20)]);
                     }
-                    continue; // no cure: it dies at its next tick; dug up on the next visit
+                    // no cure held: Sarah's sells it (Falador; the bot's site), else it dies at its next tick and is dug
+                    // up on the next visit
+                    if sp.site == "falador" && w.inv.count(crate::ids::COINS) >= CURE_COINS {
+                        st.pending = None;
+                        let (sx, sz) = (d.sarah_at[0], d.sarah_at[1]);
+                        if w.dist(sx, sz) > 6 { return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]); }
+                        st.did.push("bought a plant cure".into());
+                        return Some(vec![Action::Shop { npc: d.npcs.sarah, sell: vec![], buy: Some((o.cure, 7)), until: Cond::Has(o.cure), timeout: 60 }]);
+                    }
+                    continue;
                 }
                 if s.kind == "growing" && p.ptype != "herb" {
                     if let Some((can, doses)) = d.can(w).filter(|(_, n)| *n > 0) {
@@ -336,6 +403,8 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
         }
     }
     }
+    // (no patch op planned: nothing to check)
+    st.pending = None;
     // 4. note the produce, store the tools, back to the trees
     st.stowing = true;
     if let Some(a) = note_action(d, w) { return Some(vec![a]); }
@@ -391,10 +460,18 @@ fn buy_tools(d: &Data, w: &World, st: &mut State, now: i64) -> Option<Option<Vec
 }
 
 /// A finished action: what the bot now knows (the planted crop and its due time were written when planned).
-pub fn on_fail(st: &mut State) {
+pub fn on_fail(st: &mut State, w: &World) {
     // a plant that failed keeps nothing: the next look at the patch decides again
     if let Some((i, "plant")) = st.last { if let Some(m) = st.mem.get_mut(i) { m.crop = None; m.due = None; } }
-    if let Some((i, _)) = st.last.filter(|(i, _)| *i != usize::MAX) { st.inspect = Some(i); }
+    // a patch op the server never answered (no refusal, nothing changed): an op on a type the server no longer shows
+    // this player is dropped (OpLocHandler: neither the base nor the view), which is the other face of a stale view
+    if let Some((i, _id, seq)) = st.pending {
+        let answered = w.recent.iter().any(|(q, m)| *q > seq && REFUSALS.iter().any(|r| m.contains(r)));
+        if !answered {
+            st.unanswered += 1; st.inspect = Some(i); st.pending = None;
+            st.events.push(format!("FARM STALEVIEW? patch #{i}: the op timed out with no answer (fallback: Inspect)"));
+        }
+    }
     st.last = None;
 }
 
@@ -499,7 +576,7 @@ mod tests {
         let empty = child(d, "allotment", "empty", None);
         show_all(d, &mut w, |p| if p.ptype == "allotment" { empty } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
         assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { obj: Some(_), .. }]));
-        on_fail(&mut st);
+        on_fail(&mut st, &w);
         assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 2, obj: None, .. }]));
     }
 

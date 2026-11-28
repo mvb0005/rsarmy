@@ -164,6 +164,13 @@ def main():
             if kids[v]:
                 enum.append(f'val={v},{kids[v]}')
         enum.append('')
+        # the same as ints (the test cheat ~farmcheck prints them for the harness to compare with its client)
+        locids = pack('loc')
+        enum.append(f'[farming_child_ids_{TYPE_NAME[t]}]\ninputtype=int\noutputtype=int\ndefault=-1')
+        for v in sorted(kids):
+            if kids[v]:
+                enum.append(f'val={v},{locids[kids[v]]}')
+        enum.append('')
     # sacks and baskets (later ids from the 377 cache): kind * 16 + count; 0 count = the empty sack / basket
     cont = [(1, 5418, 5420, 10), (2, 5418, 5440, 10), (3, 5418, 5460, 10), (4, 5376, 5378, 5)]
     enum.append('[farming_container]\ninputtype=obj\noutputtype=int\ndefault=-1')

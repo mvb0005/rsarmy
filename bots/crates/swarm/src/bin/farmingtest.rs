@@ -7,6 +7,8 @@
 //! store and noting; and a second account at the same patch seeing its own (weedy) patch. Growth is driven by the
 //! test world's clock cheat (~farmadvance). Ids come from the content checkout's pack files.
 //! `--phase drops`: kill the Lumbridge farmers (seed drop 2/19, allotment seed table) until a seed lands.
+//! `--phase stale`: the stale-view reproduction (a weed regrows at the 5-minute tick of a raked, empty allotment; an
+//! op that catches up and refuses must carry the new view). Natural: it waits for the account's next growth tick.
 //! `--phase restart-check` (after `kubectl rollout`-free container restart) checks a planted crop kept its stage.
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
@@ -147,6 +149,9 @@ async fn main() -> Result<()> {
     }
     if phase == "sites" {
         return sites(&ep, &ids, &content, a, &a_name).await;
+    }
+    if phase == "stale" {
+        return stale(&ep, &ids, a, &a_name, (ax, az, abase)).await;
     }
     for c in ["setvar tutorial 1000", "tele 0,47,51,45,45", "setstat farming 99", "setstat thieving 99"] { a.cheat(c).await?; }
     // relog: the login script opens the side tabs (the inventory included) only once the tutorial is done
@@ -560,4 +565,91 @@ async fn drops(a: &mut Bot, ids: &Ids) -> Result<()> {
         }
     }
     bail!("FAIL drops: no seed in 60 farmer kills (2/19 each: p = {:.4})", (17.0f64 / 19.0).powi(60))
+}
+
+/// the last `~farmstate` line for a patch: (state, minute of the last applied tick)
+fn farmstate(b: &Bot, since: u64, patch: u32) -> Option<(i64, i64)> {
+    let pre = format!("patch {patch}: s=");
+    b.w.recent.iter().rev().filter(|(q, _)| *q > since).find_map(|(_, m)| {
+        let r = m.strip_prefix(&pre)?;
+        let (sv, tv) = r.split_once(" t=")?;
+        Some((sv.trim().parse().ok()?, tv.trim().parse().ok()?))
+    })
+}
+
+/// The stale-view reproduction. Rake the allotment clear, then until the account's next growth tick regrows a weed:
+/// every 2 s use the watering can on the empty patch (it refuses: "There is nothing growing in this patch.", after
+/// catching the patch up) and read the server's state with ~farmstate. The moment the state has a weed back, the view
+/// this client holds must show weeds too, within the same 1.5 s. Before the fix (content: farming_update re-sends a
+/// changed view) the refusal left the clear-soil view up until the soft timer, up to a minute later: STALE.
+/// Then, deterministically (the debugproc exists from the fix on): rake, ~farmage_silent 5, the can: the refusal
+/// must arrive with the weedy view.
+async fn stale(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str, (ax, az, abase): (i32, i32, u16)) -> Result<()> {
+    let d = swarm::task::farming::data().context("farming.json")?;
+    let kind = |b: &Bot| b.shown(ax, az).and_then(|id| d.shows(id)).map(|s| (s.kind.clone(), s.stage));
+    for c in ["setvar tutorial 1000", "tele 0,47,51,45,45", "setstat farming 99"] { a.cheat(c).await?; }
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut a = Bot::login(ep, name).await?;
+    a.pump(2500).await?;
+    let starter: Vec<(usize, u16)> = a.w.inv.slots.iter().enumerate().filter_map(|(i, s)| s.map(|(o, _)| (i, o))).collect();
+    for (i, o) in starter { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(600).await?; }
+    for c in ["give obj377_5341 1", "give obj377_5340 1"] { a.cheat(c).await?; }
+    let (rake, can8, weeds) = (ids.o("obj377_5341"), ids.o("obj377_5340"), ids.o("obj377_6055"));
+    let seq = a.use_on(ax, az, abase, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    a.pump(1200).await?;
+    println!("{name}: raked; view {:?}", kind(&a));
+    anyhow::ensure!(kind(&a).is_some_and(|k| k.0 == "empty"), "the raked allotment should show clear soil");
+    let t0 = Instant::now();
+    let (mut polls, mut verdict) = (0u32, None::<bool>);
+    while t0.elapsed() < Duration::from_secs(400) {
+        let seq = a.use_on(ax, az, abase, can8).await?;
+        a.pump(1000).await?;
+        let _ = a.w.msg_since(seq, "nothing growing");
+        let q = a.w.msg_seq;
+        a.cheat("~farmstate").await?;
+        a.pump(500).await?;
+        polls += 1;
+        let Some((sv, _)) = farmstate(&a, q, 0) else { bail!("no ~farmstate line for patch 0") };
+        let w = (sv >> 13) & 3;
+        if w < 3 {
+            // the server has the weed back: what does this client show?
+            a.pump(1500).await?;
+            let k = kind(&a);
+            let ok = k.as_ref().is_some_and(|k| k.0 == "weeds");
+            println!("{name}: after {polls} polls ({:.0} s) the server state has weeds value {w}; this client shows {k:?}: {}",
+                t0.elapsed().as_secs_f64(), if ok { "fresh" } else { "STALE" });
+            verdict = Some(ok);
+            break;
+        }
+        a.pump(500).await?;
+    }
+    let Some(natural) = verdict else { bail!("no growth tick in 400 s") };
+    let _ = a.drop_all(&[weeds]).await;
+    // the deterministic half (only on content with the fix's ~farmage_silent)
+    let seq = a.use_on(ax, az, abase, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    a.pump(1200).await?;
+    let q = a.w.msg_seq;
+    a.cheat("~farmage_silent 5").await?;
+    let silent = a.w.msg_since(q, "silently");
+    let mut det = None::<bool>;
+    if silent {
+        let before = kind(&a);
+        let seq = a.use_on(ax, az, abase, can8).await?;
+        a.wait_msg(seq, "nothing growing", 15).await?;
+        // the refusal and the view leave the server in the same tick: give it two frames
+        a.pump(1300).await?;
+        let k = kind(&a);
+        let ok = k.as_ref().is_some_and(|k| k.0 == "weeds");
+        println!("{name}: ~farmage_silent 5 then the can: before {before:?}, after the refusal {k:?}: {}", if ok { "fresh" } else { "STALE" });
+        det = Some(ok);
+    } else {
+        println!("{name}: no ~farmage_silent on this world (content before the fix): deterministic half skipped");
+    }
+    a.ss.out.logout(); a.send().await?;
+    anyhow::ensure!(natural && det != Some(false), "FAIL stale: natural {natural}, deterministic {det:?}");
+    pass(&format!("stale: after a growth tick the refusing op carried the new view (natural tick, {polls} polls; deterministic {det:?})"));
+    Ok(())
 }
