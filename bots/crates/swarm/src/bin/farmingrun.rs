@@ -56,13 +56,18 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     if thief { setup.retain(|c| !c.starts_with("give obj377_5318") && !c.starts_with("give obj377_5096") && !c.starts_with("give obj377_5291")); setup.insert(0, "setstat thieving 45".into()); setup.insert(0, "setstat hitpoints 40".into()); }
     // --trees (F2): oak saplings and secateurs, Woodcutting for the oak; the run plants Falador Park's tree patch
     // (first: the compost and cures fill the pack)
-    if trees_on { for c in ["setstat woodcutting 30", "give obj377_5370 2", "give obj377_5329 1"] { setup.insert(0, c.to_string()); } }
+    if trees_on {
+        for c in ["setstat woodcutting 30", "give obj377_5370 2", "give obj377_5329 1"] { setup.insert(0, c.to_string()); }
+        // room for them: 20 compost, not 30 (a full pack can't rake: the weeds need a slot)
+        for c in setup.iter_mut() { if c == "give obj377_6032 30" { *c = "give obj377_6032 20".into(); } }
+    }
     if kit { for t in ["obj377_5341", "obj377_5343", "spade", "obj377_5340"] { setup.insert(0, format!("give {t} 1")); } }
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut chop_since: Option<Instant> = None;
     // the ~farmcheck in flight: (msg_seq before it, when sent)
     let mut check: Option<(u64, Instant)> = None;
+    let mut finishing = false;
     // --disease: once per run cycle, while the bot chops, the harness makes a growing crop diseased (~farmdisease); the
     // bot must see it in its view and come back to cure it before the next growth tick kills it
     let mut sick_sent = false;
@@ -107,7 +112,9 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
         if !ex.busy() && w.chat.is_some() { ss.out.resume(); w.chat = None; ss.flush().await?; continue; }
         // ~farmcheck's answer: each patch's sent view vs its state (server), and vs the loc this client holds
         if let Some((seq, at)) = check {
-            if at.elapsed() > Duration::from_millis(2500) {
+            // compared the moment the five answers are in (a growth tick 2 s later would move the client on)
+            let answers = w.recent.iter().filter(|(q, m)| *q > seq && m.starts_with("farmcheck ")).count();
+            if answers >= 5 || at.elapsed() > Duration::from_millis(5000) {
                 for (_, m) in w.recent.iter().filter(|(q, _)| *q > seq) {
                     let f: Vec<&str> = m.split(' ').collect();
                     if f.len() != 7 || f[0] != "farmcheck" { continue; }
@@ -121,6 +128,8 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
             }
         }
         for e in fst.events.drain(..) { println!("{name}: {e}"); }
+        // the last run's check is in: done (before the planner can start another run)
+        if finishing && check.is_none() { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
         let now = wall_min() + fst.skew;
         let sp = Spec { site: "falador", now, keep: &keep };
         // one think per frame batch: the executor, then (idle) the planner on the same frame
@@ -166,13 +175,13 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                             ss.out.cheat("~farmcheck");
                             tally.lock().unwrap().retain(|(n, _)| n != &name);
                             tally.lock().unwrap().push((name.clone(), t.clone()));
-                            if t.runs >= runs && check.is_none() { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
+                            if t.runs >= runs { finishing = true; }
                         }
                     }
                     // back at the trees: the Woodcutter's own loop
                     let v = gather::step(&g, &name, &w, &mut gst, &mut claims.lock().unwrap());
                     ex.set(v);
-                    if t.runs >= runs && check.is_none() { println!("{name}: DONE {} runs", t.runs); ss.out.logout(); ss.flush().await?; return Ok(()); }
+
                     // the harness's clock: every 10 s of chopping with nothing due, age the patches by one 5-minute
                     // growth tick toward the next due minute (a tick at a time, so a disease shows before the crop dies,
                     // as it would on the wall clock while the bot chops within view)

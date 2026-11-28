@@ -410,7 +410,9 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
                     .map(|c| (c.ticks as i64, c.cycle as i64));
                 if let (Some((tk, cy)), Some(stg)) = (ticks, s.stage) {
                     let ub = sp.now + (tk - stg as i64) * cy;
-                    m.due = Some(m.due.map_or(ub, |d0| d0.min(ub)));
+                    // a due time already past while the crop still grows (a disease stalled it a tick: Disease_(Farming))
+                    // is replaced, or the bot would start a run on every think with nothing to do
+                    m.due = Some(match m.due { Some(d0) if d0 > sp.now => d0.min(ub), _ => ub });
                 }
                 if s.kind == "diseased" {
                     if w.has(o.cure) {
@@ -780,6 +782,26 @@ mod tests {
         let sick = d.children.iter().find(|(_, s)| s.ptype == "allotment" && s.kind == "diseased").map(|(k, _)| k.parse::<u16>().unwrap()).unwrap();
         show_all(d, &mut w, |p| if p.patch == 0 { sick } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
         assert!(step(d, &spec(1000), &w, &mut st).is_some(), "a diseased crop in view should start a run");
+    }
+
+    /// a crop seen growing past the due time the bot had (a disease stalled it) gets a new due time, not a run per think
+    #[test]
+    fn stalled_crop_is_not_due_again() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
+        kit(d, &mut w);
+        let growing = |p: &Patch| { let c = child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, Some(if p.ptype == "herb" { "guam" } else if p.ptype == "flower" { "marigold" } else { "potato" })); c };
+        show_all(d, &mut w, growing);
+        let mut st = State { looked: true, store: Some(vec![None; 9]), ..Default::default() };
+        st.site = Some("falador".into());
+        st.mem = (0..4).map(|_| Mem { crop: None, due: Some(900), composted: false }).collect();
+        st.mem[0].crop = Some("potato".into());
+        // due (900 < 1000): a run; its pass over the patches finds everything still growing (on to stowing the tools)
+        assert!(step(d, &spec(1000), &w, &mut st).is_some());
+        assert!(st.mem.iter().all(|m| m.due.is_some_and(|t| t > 1000)), "{:?}", st.mem);
+        st.on_run = false;
+        assert!(!due(d, &spec(1001), &w, &st), "not due again");
     }
 
     /// no tools held, none stored: Sarah's shop (with the coins), else the run is skipped
