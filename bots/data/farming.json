@@ -139,6 +139,122 @@
    ]
   }
  ],
+ "fruit_trees": [
+  {
+   "name": "apple",
+   "level": 27,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4202,
+   "seedling": 4237,
+   "watered": 4244,
+   "sapling": 4251,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "banana",
+   "level": 33,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4207,
+   "seedling": 4238,
+   "watered": 4245,
+   "sapling": 4252,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "orange",
+   "level": 39,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4212,
+   "seedling": 4239,
+   "watered": 4246,
+   "sapling": 4253,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "curry",
+   "level": 42,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4217,
+   "seedling": 4240,
+   "watered": 4247,
+   "sapling": 4254,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "pineapple",
+   "level": 51,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4222,
+   "seedling": 4241,
+   "watered": 4248,
+   "sapling": 4255,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "papaya",
+   "level": 57,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4227,
+   "seedling": 4242,
+   "watered": 4249,
+   "sapling": 4256,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "palm",
+   "level": 68,
+   "ticks": 6,
+   "cycle": 160,
+   "seed": 4232,
+   "seedling": 4243,
+   "watered": 4250,
+   "sapling": 4257,
+   "roots": 0,
+   "payment": [
+    0,
+    0
+   ]
+  }
+ ],
+ "nests": [
+  4269,
+  4270,
+  4271,
+  4272,
+  4273
+ ],
+ "empty_nest": 4274,
+ "trowel": 3972,
  "f2_sites": {
   "gnome_stronghold": {
    "patch": 0,

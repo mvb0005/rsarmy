@@ -37,7 +37,7 @@ struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, clea
     /// ~farmcheck after each run: patches checked, the server's sent view behind its state, this client's loc != the sent view
     checked: u32, server_stale: u32, client_diff: u32 }
 
-async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, disease: bool, trees_on: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
+async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, disease: bool, trees_on: bool, nest: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
     let d = farming::data().context("bots/data/farming.json")?;
     let (stream, enc, dec) = net::connect(&ep, &name, "rsarmy-rc").await?;
     let mut ss = Session::new(stream, enc, dec);
@@ -55,6 +55,12 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     // --thief: no seeds by cheat; Thieving 45, so the bot's own seed step pickpockets the Draynor Master Farmer
     if thief { setup.retain(|c| !c.starts_with("give obj377_5318") && !c.starts_with("give obj377_5096") && !c.starts_with("give obj377_5291")); setup.insert(0, "setstat thieving 45".into()); setup.insert(0, "setstat hitpoints 40".into()); }
     // --trees (F2): oak saplings and secateurs, Woodcutting for the oak; the run plants Falador Park's tree patch
+    // --nest: no seeds or compost; a plant pot, trowel, rake and full can, Woodcutting 99 and a rune axe: the bot chops
+    // until a bird's nest falls, searches it, and grows a tree seed from it into a sapling (no cheats after setup)
+    if nest {
+        setup = vec!["give rune_axe 1".into(), "give obj377_5350 1".into(), "give obj377_5325 1".into(), "give obj377_5341 1".into(),
+                     "give obj377_5340 1".into(), "setstat woodcutting 99".into(), "setstat farming 75".into(), "tele 0,47,51,45,45".into()];
+    }
     // (first: the compost and cures fill the pack)
     if trees_on {
         for c in ["setstat woodcutting 30", "give obj377_5370 2", "give obj377_5329 1"] { setup.insert(0, c.to_string()); }
@@ -75,6 +81,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     let mut chop_since: Option<Instant> = None;
     let mut emptied = false;
     let mut kit_told = false;
+    let mut nest_seen: Vec<String> = vec![];
     let mut regive = 0;
     // the ~farmcheck in flight: (msg_seq before it, when sent)
     let mut check: Option<(u64, Instant)> = None;
@@ -199,6 +206,23 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                 _ => {}
             }
             if ex.busy() { break; }
+            if nest {
+                // the nest proof: nests, then the sapling, else chop
+                if let Some(n) = w.recent.iter().rev().take(4).find(|(_, m)| m.contains("out of the bird's nest")).map(|(_, m)| m.clone()) {
+                    if !nest_seen.contains(&n) { println!("{name}: NEST {n} ({:.0} s)", t0.elapsed().as_secs_f64()); nest_seen.push(n); }
+                }
+                if let Some(t) = d.trees.iter().chain(&d.fruit_trees).find(|t| w.has(t.sapling)) {
+                    println!("{name}: NEST PASS: a {} sapling from a nest's seed after {:.0} s", t.name, t0.elapsed().as_secs_f64());
+                    ss.out.logout(); ss.flush().await?;
+                    return Ok(());
+                }
+                let sp = Spec { site: "falador", now: wall_min(), keep: &keep };
+                let v = farming::nest_step(d, &w).or_else(|| farming::sapling_step(d, &sp, &w))
+                    .unwrap_or_else(|| gather::step(&g, &name, &w, &mut gst, &mut claims.lock().unwrap()));
+                ex.set(v);
+                if ex.busy() { let _ = ex.tick(&w, &mut ss.out); }
+                break;
+            }
             let was = fst.on_run;
             match farming::step(d, &sp, &w, &mut fst) {
                 Some(v) => { chop_since = None; hold = None; ex.set(v); }
@@ -288,14 +312,14 @@ fn fst_count(r: &str, what: &str, ty: &str, d: &farming::Data) -> u32 {
 async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53634u16, 18928u16, format!("{root}/keys/login-rsa.json"));
-    let (mut kit, mut thief, mut disease, mut trees_on) = (false, false, false, false);
+    let (mut kit, mut thief, mut disease, mut trees_on, mut nest) = (false, false, false, false, false);
     let (mut n, mut runs, mut prefix) = (1usize, 10u32, format!("frun{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 10000));
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
-            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--disease" => disease = true, "--trees" => trees_on = true, "--thief" => thief = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
+            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--disease" => disease = true, "--trees" => trees_on = true, "--nest" => nest = true, "--thief" => thief = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
@@ -309,7 +333,7 @@ async fn main() -> Result<()> {
     let mut hs = vec![];
     for i in 0..n {
         let (name, ep, trees, claims, tally) = (format!("{prefix}b{i}"), ep.clone(), trees.clone(), claims.clone(), tally.clone());
-        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, thief, disease, trees_on, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
+        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, thief, disease, trees_on, nest, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
     let mut ok = 0;

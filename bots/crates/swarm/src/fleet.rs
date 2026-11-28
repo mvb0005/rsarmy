@@ -1483,6 +1483,11 @@ fn farm_cycle(m: &Member, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> 
     let d = crate::task::farming::data()?;
     let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() / 60) as i64 + rot.farm.skew;
     let sp = crate::task::farming::Spec { site: "falador", now, keep: &KEEP };
+    // a bird's nest (1/256 a log) is picked up and searched; a tree seed from it grows into a sapling the real way
+    if !rot.farm.on_run {
+        if let Some(v) = crate::task::farming::nest_step(d, w) { return Some(v); }
+        if let Some(v) = crate::task::farming::sapling_step(d, &sp, w) { return Some(v); }
+    }
     let v = crate::task::farming::step(d, &sp, w, &mut rot.farm);
     if let Some(r) = rot.farm.report.take() { sh.lock().unwrap().event(format!("{}: {r}", m.name)); }
     for e in rot.farm.events.drain(..) { sh.lock().unwrap().event(format!("{}: {e}", m.name)); }

@@ -84,6 +84,11 @@ pub struct Data {
     #[serde(default)] pub tree_sites: HashMap<String, TreeSite>,
     #[serde(default)] pub trees: Vec<Tree>,
     #[serde(default)] pub f2_sites: HashMap<String, F2Site>,
+    #[serde(default)] pub fruit_trees: Vec<Tree>,
+    #[serde(default)] pub nests: Vec<u16>,
+    #[serde(default)] pub empty_nest: u16,
+    #[serde(default)] pub pot: u16,
+    #[serde(default)] pub pot_filled: u16,
     pub children: HashMap<String, Shows>, pub sites: HashMap<String, Site>, pub crops: Vec<Crop>, pub master_farmers: Vec<[i32; 2]>,
     pub npcs: Npcs, pub sarah_at: [i32; 2], pub objs: Objs, pub coms: Coms, pub store_grid: Vec<String>,
 }
@@ -102,7 +107,10 @@ impl Data {
         v.extend(self.crops.iter().filter_map(|c| c.note));
         v.extend(self.crops.iter().map(|c| c.product));
         // F2: saplings and the tree tools (the logs a chop gives are the Woodcutter's own load)
-        v.extend(self.trees.iter().flat_map(|t| [t.sapling, t.seed, t.seedling, t.watered, t.roots]));
+        v.extend(self.trees.iter().chain(&self.fruit_trees).flat_map(|t| [t.sapling, t.seed, t.seedling, t.watered]));
+        v.extend(self.trees.iter().map(|t| t.roots));
+        v.extend(self.nests.iter().copied());
+        if self.pot != 0 { v.extend([self.pot, self.pot_filled]); }
         if o.secateurs != 0 { v.push(o.secateurs); }
         if o.trowel != 0 { v.push(o.trowel); }
         v
@@ -548,6 +556,59 @@ fn tree_next(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Actio
         }
         _ => { st.tree_done = true; None }
     }
+}
+
+/// Bird nests (Bird_nest: 1/256 a log while woodcutting; content farming_nests.rs2): a nest on the ground near the bot is
+/// picked up, a held one searched (its seed, ring or egg). The empty nest is junk (dropped with the logs).
+pub fn nest_step(d: &Data, w: &World) -> Option<Vec<Action>> {
+    if d.nests.is_empty() { return None; }
+    if let Some(n) = d.nests.iter().copied().find(|n| w.has(*n)) {
+        if w.free_slots() == 0 { return None; }
+        return Some(vec![Action::OpHeld { obj: n, until: Cond::Lacks(n), timeout: 10 }]);
+    }
+    let (x, z, obj, _) = w.nearest_obj(&d.nests)?;
+    if w.dist(x, z) > 15 || w.free_slots() == 0 { return None; }
+    Some(vec![Action::TakeObj { x, z, obj, timeout: 20 }])
+}
+
+/// A tree or fruit tree seed held (a nest's): grown into a sapling the real way (Plant_pot, Seedling): an empty plant
+/// pot filled from a weeded patch at the site (trowel held), the seed sown in it, the seedling watered; it becomes a
+/// sapling at the next 5-minute tick wherever the bot is. None: nothing to do for it now (no seed, no pot, trowel or
+/// water, or the seedling is growing).
+pub fn sapling_step(d: &Data, sp: &Spec, w: &World) -> Option<Vec<Action>> {
+    if d.pot == 0 || !w.has(d.objs.trowel) { return None; }
+    let lvl = w.level(STAT_FARMING);
+    let all: Vec<&Tree> = d.trees.iter().chain(&d.fruit_trees).collect();
+    let can = d.can(w).filter(|(_, n)| *n > 0).map(|(c, _)| c);
+    // a sown seedling: water it
+    if let Some(t) = all.iter().find(|t| w.has(t.seedling)) {
+        let c = can?;
+        return Some(vec![Action::UseOnHeld { obj: c, onto: t.seedling, until: Cond::Lacks(t.seedling), timeout: 10 }]);
+    }
+    let seed = all.iter().filter(|t| t.level <= lvl && w.has(t.seed)).max_by_key(|t| t.level)?;
+    can?;
+    if w.has(d.pot_filled) {
+        return Some(vec![Action::UseOnHeld { obj: seed.seed, onto: d.pot_filled, until: Cond::Lacks(d.pot_filled), timeout: 10 }]);
+    }
+    if !w.has(d.pot) { return None; }
+    // soil from a weeded patch at the site (a raked one, or rake one first)
+    let site = site_of(d, sp.site)?;
+    let (lx, lz) = (site.leprechaun[0], site.leprechaun[1]);
+    if w.dist(lx, lz) > 8 || w.pos().is_some_and(|p| p.2 != 0) { return Some(vec![Action::Travel(Goal::near(0, lx, lz, 3))]); }
+    let kind = |p: &Patch| shown(w, p).and_then(|id| d.shows(id)).map(|s| s.kind.clone());
+    if let Some(p) = site.patches.iter().find(|p| kind(p).as_deref() == Some("empty")) {
+        let t = nearest_tile(w, p);
+        return Some(vec![Action::PatchOp { op: 0, obj: Some(d.pot), base: p.base, x: t[0], z: t[1], until: Cond::Any(vec![Cond::Has(d.pot_filled), Cond::Msg("needs weeding")]), timeout: 20 }]);
+    }
+    if w.has(d.objs.rake) {
+        if let Some(p) = site.patches.iter().find(|p| kind(p).as_deref() == Some("weeds")) {
+            let t = nearest_tile(w, p);
+            let clear = d.children.iter().find(|(_, c)| c.ptype == p.ptype && c.kind == "empty").and_then(|(k, _)| k.parse::<u16>().ok())?;
+            return Some(vec![Action::PatchOp { op: 0, obj: Some(d.objs.rake), base: p.base, x: t[0], z: t[1],
+                until: Cond::Any(vec![Cond::All(vec![Cond::Msg("successfully clear"), Cond::PatchShows(t[0], t[1], clear)]), Cond::Msg("already been weeded"), Cond::Msg("enough inventory space")]), timeout: 40 }]);
+        }
+    }
+    None
 }
 
 /// the first harvested crop held that the leprechaun notes: used on him
