@@ -286,6 +286,8 @@ pub struct Brain {
     seen_score: [u32; 2],
     /// the last frame we carried the enemy standard (the score's varp moves on the controller's next timer, 5 ticks on)
     carried_at: u64,
+    /// where we stood and since which frame (a carrier that doesn't move is blocked: a barricade in its way)
+    still: ((i32, i32, u8), u64),
     in_game_before: bool,
     dialog_seq: u64,
 }
@@ -293,7 +295,7 @@ pub struct Brain {
 /// frames (≈ ticks) before an unanswered click is sent again
 const RESEND: u64 = 5;
 
-impl Default for Brain { fn default() -> Self { Brain { role: Role::Killer, team: 0, last: 0, last_what: String::new(), target: None, captures: 0, deaths: 0, games: 0, seen_score: [0; 2], carried_at: 0, in_game_before: false, dialog_seq: 0 } } }
+impl Default for Brain { fn default() -> Self { Brain { role: Role::Killer, team: 0, last: 0, last_what: String::new(), target: None, captures: 0, deaths: 0, games: 0, seen_score: [0; 2], carried_at: 0, still: ((0, 0, 0), 0), in_game_before: false, dialog_seq: 0 } } }
 
 impl Brain {
     /// The role that maximises this bot's own expected points, from its stats and its side: the standard is the
@@ -353,6 +355,13 @@ impl Brain {
             return Some("leaving the spawn room".into());
         }
         let carrying = my_standard(w);
+        if (x, z, level) != self.still.0 { self.still = ((x, z, level), w.frames); }
+        // a carrier that hasn't moved for 10 frames is walled in (barricades are npcs that block everyone, [BAR]): it
+        // attacks the nearest one in reach, either team's (a barricade dies to any hit: content castlewars_siege.rs2)
+        if carrying != 0 && w.frames > self.still.1 + 10 {
+            let b = w.npcs.list.iter().filter(|n| (NPC_BARRICADE_SARA..=NPC_BARRICADE_ZAM_BURNING).contains(&n.ntype) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).copied();
+            if let Some(n) = b { if self.click(w, &format!("clear {}", n.nid)) { out.op_npc(2, n.nid); } return Some("clearing a barricade in the way".into()); }
+        }
         if carrying == enemy { return Some(self.carry_home(w, out, x, z, level)); }
         if carrying == team { return Some(self.carry_home(w, out, x, z, level)); } // our own: home returns it
         // a dropped enemy standard in view (the hint arrow): anyone picks it up
@@ -495,11 +504,11 @@ impl Brain {
             return "burning their barricade".into();
         }
         if let Some(s) = w.inv.first_slot(OBJ_BARRICADE) {
-            if in_castle(team, x, z, level) {
-                if level > 0 { return self.descend(w, out, team, level); }
-                return self.leave_castle(w, out, team);
-            }
-            let spot = tc(team, (2427 - (self.last as i32 % 5) + 2, 3092));
+            if !in_castle(team, x, z, level) { return self.through_door(w, out, team); }
+            if level > 0 { return self.descend(w, out, team, level); }
+            // inside our side door (level 0, west wall): it stops enemy runners who picklock in, and stands on no path of
+            // ours (our carriers use the large door; barricades in front of it walled our own carriers out, 2026-11-27)
+            let spot = tc(team, (2416 + (self.last as i32 % 2), 3073 + (self.last as i32 / 2 % 2)));
             if w.dist(spot.0, spot.1) > 1 { if self.click(w, "to spot") { out.move_click(spot.0, spot.1, true); } return "to a barricade spot".into(); }
             if self.click(w, "set up") { out.op_held1(OBJ_BARRICADE, s); }
             return "setting up a barricade".into();
