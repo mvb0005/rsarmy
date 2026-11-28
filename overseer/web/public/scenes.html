@@ -91,12 +91,17 @@
     function render() {
         const g = document.getElementById('grid');
         if (!vids.length) { g.innerHTML = '<div class="empty">No scenes yet. The recorder uploads each shoot; backfill with <code>bots/tools/site_push.py videos</code>.</div>'; return; }
-        g.innerHTML = vids.map(v => `<article class="card tile ${v.name === current ? 'on' : ''}" data-n="${esc(v.name)}" tabindex="0">
+        // each tile's preview is a <video> fetching its metadata: show the newest `shownN`, more on request
+        g.innerHTML = vids.slice(0, shownN).map(v => `<article class="card tile ${v.name === current ? 'on' : ''}" data-n="${esc(v.name)}" tabindex="0">
             <video src="${src(v)}#t=${Math.min(8, (v.meta?.mp4?.duration ?? 16) / 2)}" preload="metadata" muted playsinline></video>
             <div class="pad"><b>${esc(titleOf(v))}</b><span class="faint" style="font-size:12px">${ago(v.at)} · ${v.meta?.mp4?.duration ? fmtT(v.meta.mp4.duration) : '?'}${v.meta?.scene?.lines ? ` · ${v.meta.scene.lines.length} lines` : ''}</span></div>
-        </article>`).join('');
+        </article>`).join('') + (vids.length > shownN ? `<button class="btn" id="more" style="align-self:center">${vids.length - shownN} older scenes ›</button>` : '');
     }
-    document.getElementById('grid').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) { play(t.dataset.n); scrollTo({ top: 0, behavior: 'smooth' }); } });
+    let shownN = 24;
+    document.getElementById('grid').addEventListener('click', e => {
+        if (e.target.closest('#more')) { shownN += 24; render(); return; }
+        const t = e.target.closest('.tile'); if (t) { play(t.dataset.n); scrollTo({ top: 0, behavior: 'smooth' }); }
+    });
     document.getElementById('grid').addEventListener('keydown', e => { const t = e.target.closest('.tile'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); play(t.dataset.n); } });
 
     async function load() {
