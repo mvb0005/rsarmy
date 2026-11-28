@@ -502,8 +502,7 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     b[a1].ss.out.close_modal();
     println!("PASS 10 (exchange): a red decorative helm for 4 tickets ({} -> {})", tickets, b[a1].w.inv.count(cw::OBJ_TICKET));
     // ---- 11. a god's portal: Zamorak's unholy symbol worn into Saradomin's portal makes a rabbit until the game starts
-    b[a1].ss.out.cheat("give blessedsnake 1");
-    step(&mut b, 1200).await?;
+    op_until(&mut b, a1, 20, "an unholy symbol", |o| o.cheat("give blessedsnake 1"), |bt| bt.has(cw::OBJ_UNHOLY_SYMBOL)).await?;
     let s = b[a1].w.inv.first_slot(cw::OBJ_UNHOLY_SYMBOL).context("FAIL 11: no unholy symbol")?;
     b[a1].ss.out.wield_slot(cw::OBJ_UNHOLY_SYMBOL, s);
     wait(&mut b, a1, 10, "symbol worn", |bt| bt.worn(2) == cw::OBJ_UNHOLY_SYMBOL).await?;
