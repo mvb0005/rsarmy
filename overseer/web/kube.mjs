@@ -108,3 +108,4 @@ export function kubeApi(req, res, pathname) {
 
 // the latest lists, for history.mjs (null until the first good poll)
 export const kubeSnapshot = () => (cache.at ? cache : null);
+export const kubeStatus = () => ({ ...head(), bots: cache.bots.length, factions: cache.factions.length, works: cache.works.length });

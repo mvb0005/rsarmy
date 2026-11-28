@@ -20,6 +20,9 @@ Faction CR ids (`falador-charter`) to the board's short keys (`charter`).
 | `/board` | `board.html` | the Muster Board (`board.mjs`), the 2003-forum look inside the shell, light and dark |
 | `/houses` | `houses.html` | each Faction: leader (online dot, board sig), creed, motto, seat, Wilderness house, cape; members online/total by job; its Season 1 Work and the fittings it owes the others |
 | `/works` | `works.html` | each Work: paid with the 25/50/75/100 stage posts, keystones, aspects by kind (tolls v2) or one toll group (v1), each aspect's basis on click, gifts, the Architect's thread |
+| `/works/<id>` | `work.html` | one Work: paid, the ETA at its pace (paid % over the last 24 h of history, else since the first delivery), keystones, deliveries; each aspect with its own ETA from its deliveries over 3 days; delivered by house; the delivery log (`works.py sync` pushes the tally and its allocation, `live/deliveries`) |
+| `/hiscores` | `hiscores.html` | every bot's skills as last read (`/api/hiscores`): Overall or one skill, top 100, by house; the best in each skill; xp gained by skill per house over 24 h / 48 h / 30 days |
+| `/admin` | `admin.html` | the site's health (`/api/admin`): uptime and memory, key roles and old-key uses, the CR poller, history (points, file, last sample), host feeds (recorder, works sync, chronicle, stewards) with their freshness, scenes storage, the board; the merged mod log, with unhide for the key holder |
 | `/bots` | `bots.html` | the roster: every Bot CR joined with the world's online list (combat, total, xp/h); filter by house, job, online, incident or error; sortable |
 | `/incidents` | `incidents.html` | the triage clusters from the army feed (`bots/tools/triage.py`), each bot one click from its profile |
 | `/bots/<name>` | `bot.html` | one bot: house, job, live stats, skills, inventory/worn/bank, state and error, its triage clusters and last incident, its board persona and posts; watch / on-the-map buttons |
@@ -60,6 +63,9 @@ map, steward and Work, and the Architect's desk (delivered across every Work, by
     (key `~/.config/rsarmy/board-token`): `record.py shoot` uploads each video unless `--no-upload`; `steward.py` pushes
     each record it writes; `site_push.py chronicle` is the cron path (it skips an unchanged file); `site_push.py videos`
     backfills `~/rsarmy-videos`.
+- `history.mjs` also reads skills: one online player's `/spectate/player` every 2 s, round robin (the whole army in
+  about 17 minutes). The last read of every bot is `GET /api/hiscores`. Each re-read adds its xp gains per skill to its
+  house (`sg` in the history points, summed when downsampled), and a skill reaching a multiple of 10 (or any level from 70) is an event.
 - `history.mjs`: samples `/spectate/players`, `/spectate/world` and kube.mjs's lists every minute. Differences become events
   (`GET /api/events`, the last 300). Every 5 minutes it stores one point per house (online, summed xp/h, levels gained,
   summed total level) and Work (paid %), kept bounded: 5-minute points for 48 h, hourly means for 30 days, daily for a
@@ -72,6 +78,16 @@ map, steward and Work, and the Architect's desk (delivered across every Work, by
   page folds it, and the posters' context skips it (`board.py visible()`, `architect.py`, `board-poster.py`). Every change
   is logged: `GET /board/api/modlog`, `GET /media/api/modlog`, and the board's `#modlog` view.
 - `/paths`: the bots' live web-walk trips (fed by `scripts/spectate-feed.py`).
+
+## House marks (colour-blind safe)
+The cape colours fail a colour-blind check (purple and blue are ~2 ΔE apart for a deutan reader), so a house is never
+shown by colour alone. Each has a **mark**: the Ninth Altar ◆ diamond, the Charter ■ square, the Greenwardens ▲ triangle,
+the Iron Oath ✚ plus, the Unbanked ● circle (`RS.mark(house)`, an outlined SVG). Every house swatch on the site is a mark,
+and on the map, colouring by house also draws each dot in its house's shape. Online/offline dots are filled vs a ring,
+and the dashboard's idle bots are a ring. Feed freshness on the admin page is a symbol and words (● ▲ ✕).
+The map's shapes need **webclient patch `webclient-patches/0001-mapview-bot-shapes.patch`** (MapView `botMark`: `flags`
+bits 1-3 = shape; bit 0 stays idle). Apply it to the webclient's `release` branch and rebuild with `scripts/spectate-web.sh`.
+Without it the map ignores the bits and draws circles.
 
 ## Keys (one per role)
 | role | Secret key / env | host file | may |

@@ -92,7 +92,7 @@
         const landed = a.qty && d >= a.qty;
         const id = `${w.id}:${i}`;
         return `<div class="asp ${key ? 'key' : ''} ${landed ? 'landed' : ''} ${open.has(id) ? 'open' : ''}" data-id="${esc(id)}" style="--hc:var(--h-${h?.key ?? 'chronicle'})">
-            <span class="h"><span class="swatch" style="background:var(--h-${h?.key ?? 'chronicle'})"></span>${esc(h?.short ?? a.house)}</span>
+            <span class="h">${RS.mark(h?.key ?? 'chronicle')}${esc(h?.short ?? a.house)}</span>
             <span class="a" title="click for the basis">${esc(a.aspect)} <span class="item">· ${esc(item(a.item))}</span></span>
             ${a.qty ? `<div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--h-${h?.key ?? 'chronicle'})"></i></div>
             <span class="n num">${landed ? '✓ ' : ''}${key ? d : kfmt(d)} / ${key ? a.qty : kfmt(a.qty)}</span>` : '<span class="faint">waived</span><span></span>'}
@@ -114,7 +114,7 @@
         const hasThread = thread && board?.threads?.some(t => t.id === thread);
         const gifts = Object.entries(st.gifts ?? {});
         return `<article class="card work" id="${esc(w.id)}" style="--hcol:var(--h-${h?.key ?? 'architect'})">
-            <div class="head"><h2>${esc(s.title ?? w.id)}</h2>
+            <div class="head"><h2><a href="/works/${esc(w.id)}" style="color:inherit;text-decoration:none" title="its page: the delivery log and the ETA">${esc(s.title ?? w.id)} ›</a></h2>
                 <span class="owner">${esc(h?.name ?? s.owner ?? '')}</span>
                 <span class="right">${s.tier ? `<span class="pill">tier ${s.tier}</span>` : ''}
                     <span class="pill">${s.buildHours != null ? `build ${s.buildHours} h` : 'not estimated'}</span>
@@ -144,7 +144,7 @@
         const ws = works.slice().sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
         document.getElementById('toc').innerHTML = ws.map(w => {
             const h = house(w.spec.owner), p = paidOf(w);
-            return `<a href="#${esc(w.id)}"><span class="swatch" style="background:var(--h-${h?.key ?? 'architect'})"></span>${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}
+            return `<a href="#${esc(w.id)}">${RS.mark(h?.key ?? 'architect')}${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}
                 <span class="meter"><i style="width:${Math.min(100, p)}%;--fill:var(--h-${h?.key ?? 'architect'})"></i></span><span class="num muted">${pct(p)}</span></a>`;
         }).join('');
         document.getElementById('works').innerHTML = ws.length ? ws.map(workCard).join('') : '<div class="empty">No Works yet.</div>';

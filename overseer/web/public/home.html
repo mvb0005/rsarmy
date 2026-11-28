@@ -72,7 +72,7 @@
     const plain = s => String(s).replace(/\[quote=[^\]]*\][\s\S]*?\[\/quote\]/g, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/g, '').trim();
     const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
     const clock = s => s <= 0 ? '0:00' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    const hname = h => house(h) ? `<span style="color:var(--h-${house(h).key})">${esc(house(h).short)}</span>` : '';
+    const hname = h => house(h) ? `${RS.mark(h)} ${esc(house(h).short)}` : '';
     const who = n => `<a href="${RS.botHref(n)}">${esc(n)}</a>`;
 
     function renderScene() {
@@ -107,11 +107,12 @@
     }
 
     function line(e) {
-        if (e.kind === 'keystone') return ['◆', `${hname(e.house)} landed a keystone: <b>${esc(item(e.item))}</b> for <a href="/works#${esc(e.work)}">${esc(e.title)}</a>`];
-        if (e.kind === 'stage') return ['▲', `<a href="/works#${esc(e.work)}">${esc(e.title)}</a> passed <b>${e.stage}%</b> paid`];
-        if (e.kind === 'phase') return ['●', `<a href="/works#${esc(e.work)}">${esc(e.title)}</a>: ${esc(e.from)} → <b>${esc(e.to)}</b>`];
+        if (e.kind === 'keystone') return ['◆', `${hname(e.house)} landed a keystone: <b>${esc(item(e.item))}</b> for <a href="/works/${esc(e.work)}">${esc(e.title)}</a>`];
+        if (e.kind === 'stage') return ['▲', `<a href="/works/${esc(e.work)}">${esc(e.title)}</a> passed <b>${e.stage}%</b> paid`];
+        if (e.kind === 'phase') return ['●', `<a href="/works/${esc(e.work)}">${esc(e.title)}</a>: ${esc(e.from)} → <b>${esc(e.to)}</b>`];
         if (e.kind === 'join') return ['+', `${who(e.name)} joined ${hname(e.house)}${e.from ? ` from ${hname(e.from)}` : ''}`];
         if (e.kind === 'level') return [e.what === 'combat' ? '⚔' : '★', `${who(e.name)} ${e.house ? `(${hname(e.house)}) ` : ''}reached ${e.what === 'combat' ? `combat <b>${e.to}</b>` : `total level <b>${e.to}</b>`}`];
+        if (e.kind === 'skill') return ['★', `${who(e.name)} ${e.house ? `(${hname(e.house)}) ` : ''}reached <b>${esc(e.skill)} ${e.to}</b>`];
         if (e.kind === 'chapter') return ['¶', `Chapter ${e.c.chapter}: <a href="/chronicle">${esc(e.c.title)}</a>`];
         if (e.kind === 'scene') return ['▶', `Filmed: <a href="/scenes#${encodeURIComponent(e.v.name)}">${esc(e.v.name.replace(/^\d{4}-\d\d-\d\d-/, ''))}</a>`];
         return ['·', esc(e.kind)];
@@ -143,7 +144,7 @@
         document.getElementById('works').innerHTML = ws.length ? ws.map(w => {
             const h = house(w.spec.owner), p = w.status?.paidPercent ?? 0;
             const pts = hist.map(x => [x.t, x.w?.[w.id]]).filter(x => x[1] != null);
-            return `<div class="w"><a href="/works#${esc(w.id)}"><span class="swatch" style="background:var(--h-${h?.key ?? 'architect'})"></span> ${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}</a>
+            return `<div class="w"><a href="/works/${esc(w.id)}">${RS.mark(h?.key ?? 'architect')} ${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}</a>
                 ${RS.spark(pts, { color: `var(--h-${h?.key ?? 'architect'})`, h: 22, label: 'paid', unit: '%', empty: ' ', max: 100 })}
                 <span class="num" style="text-align:right">${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%</span></div>`;
         }).join('') : '–';

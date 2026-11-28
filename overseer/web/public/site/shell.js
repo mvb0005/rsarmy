@@ -30,12 +30,29 @@
 
     // the five houses (Faction CRs in infra/k8s/army/factions.yaml); `key` is the board's short faction key
     const HOUSES = [
-        { id: 'ninth-altar', key: 'ninth', short: 'Altar', name: 'The Ninth Altar', cape: 'purple' },
-        { id: 'falador-charter', key: 'charter', short: 'Charter', name: 'The Falador Charter', cape: 'blue' },
-        { id: 'greenwardens', key: 'green', short: 'Wardens', name: 'The Greenwardens', cape: 'green' },
-        { id: 'iron-oath', key: 'oath', short: 'Oath', name: 'The Iron Oath', cape: 'red' },
-        { id: 'unbanked', key: 'unbanked', short: 'Unbanked', name: 'The Unbanked', cape: 'black' }
+        // shape: each house's mark beside its cape colour, so identity never rests on colour alone (purple and blue are
+        // ~2 ΔE apart for a deutan reader): the same shapes as the map's dots (webclient MapView botMark)
+        { id: 'ninth-altar', key: 'ninth', short: 'Altar', name: 'The Ninth Altar', cape: 'purple', shape: 'diamond', mapShape: 2 },
+        { id: 'falador-charter', key: 'charter', short: 'Charter', name: 'The Falador Charter', cape: 'blue', shape: 'square', mapShape: 1 },
+        { id: 'greenwardens', key: 'green', short: 'Wardens', name: 'The Greenwardens', cape: 'green', shape: 'triangle', mapShape: 3 },
+        { id: 'iron-oath', key: 'oath', short: 'Oath', name: 'The Iron Oath', cape: 'red', shape: 'plus', mapShape: 4 },
+        { id: 'unbanked', key: 'unbanked', short: 'Unbanked', name: 'The Unbanked', cape: 'black', shape: 'circle', mapShape: 0 }
     ];
+    const SHAPES = {
+        diamond: '<path d="M6 0.6 11.4 6 6 11.4 0.6 6Z"/>',
+        square: '<rect x="1.2" y="1.2" width="9.6" height="9.6" rx="1"/>',
+        triangle: '<path d="M6 0.8 11.4 10.8H0.6Z"/>',
+        plus: '<path d="M4.2 0.8h3.6v3.4h3.4v3.6H7.8v3.4H4.2V7.8H0.8V4.2h3.4Z"/>',
+        circle: '<circle cx="6" cy="6" r="5.2"/>'
+    };
+    // a house's mark: its shape in its cape colour, outlined so black and pale capes read on either theme
+    function mark(k, title = true) {
+        const h = HOUSES.find(x => x.id === k || x.key === k);
+        const key = h?.key ?? (k === 'architect' ? 'architect' : 'chronicle');
+        const shape = h?.shape ?? (k === 'architect' ? 'diamond' : 'circle');
+        const label = title && h ? `role="img" aria-label="${h.name}"><title>${h.name}</title>` : 'aria-hidden="true">';
+        return `<svg class="mark" viewBox="0 0 12 12" ${label}<g fill="var(--h-${key})" stroke="var(--mark-ring)" stroke-width="1">${SHAPES[shape]}</g></svg>`;
+    }
     const house = k => HOUSES.find(h => h.id === k || h.key === k) ?? null;
 
     const NAV = [
@@ -45,6 +62,7 @@
         ['board', '/board', 'Muster Board'],
         ['houses', '/houses', 'Houses'],
         ['works', '/works', 'Works'],
+        ['hiscores', '/hiscores', 'Hiscores'],
         ['bots', '/bots', 'Bots'],
         ['incidents', '/incidents', 'Incidents'],
         ['scenes', '/scenes', 'Scenes'],
@@ -57,6 +75,7 @@
         if (p === '/spectate' || p === '/index.html') return new URLSearchParams(location.search).get('view') === 'map' ? 'map' : 'spectate';
         if (p.startsWith('/board')) return 'board';
         if (p.startsWith('/bots/')) return 'bots';
+        if (p.startsWith('/works/')) return 'works';
         return p.slice(1).replace(/\.html$/, '');
     }
 
@@ -97,8 +116,8 @@
         h.className = 'shell';
         const on = current();
         h.innerHTML = `<a class="brand" href="/" title="the rsarmy site"><canvas width="11" height="11" aria-hidden="true"></canvas><b>THE MUSTER</b></a>
-            <nav aria-label="site">${NAV.map(([k, href, label]) => `<a href="${href}" data-nav="${k}"${k === on ? ' class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
-            <div class="tools"><span id="shell-status" class="num"></span><button class="theme" type="button" title="theme: auto (the OS) → light → dark">${themeLabel()}</button></div>`;
+            <div class="navwrap"><nav aria-label="site">${NAV.map(([k, href, label]) => `<a href="${href}" data-nav="${k}"${k === on ? ' class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav></div>
+            <div class="tools"><span id="shell-status" class="num"></span><a class="admin${on === 'admin' ? ' on' : ''}" href="/admin" title="the site's health, keys and logs">admin</a><button class="theme" type="button" title="theme: auto (the OS) → light → dark">${themeLabel()}</button></div>`;
         crest(h.querySelector('canvas'));
         h.querySelector('.theme').addEventListener('click', cycleTheme);
         const strip = document.createElement('div');
@@ -108,6 +127,16 @@
         h.after(strip);
         // keep the active tab in view on a phone
         h.querySelector('nav a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+        // when the tabs overflow, fade the side that has more (and show its arrow): the cue that it scrolls
+        const nav = h.querySelector('nav');
+        const cue = () => {
+            nav.classList.toggle('more-l', nav.scrollLeft > 2);
+            nav.classList.toggle('more-r', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
+            nav.parentElement.classList.toggle('more-r', nav.classList.contains('more-r'));
+        };
+        nav.addEventListener('scroll', cue, { passive: true });
+        addEventListener('resize', cue);
+        cue();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 
@@ -148,7 +177,7 @@
     addEventListener('touchstart', sparkHover, { passive: true });
 
     window.RS = {
-        spark,
+        spark, mark,
         HOUSES, house, esc, kfmt, age, ago, getJSON, store,
         // a bot's profile page (public/bot.html)
         botHref: name => `/bots/${encodeURIComponent(name)}`,

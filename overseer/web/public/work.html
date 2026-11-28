@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>A Work</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .hero { border-top: 4px solid var(--hcol); padding: 14px; margin-bottom: 14px; }
+        .hero h1 { margin: 0 0 4px; font: 700 22px/1.15 var(--pixel); }
+        .hero .owner { color: var(--hcol); font-weight: 600; text-decoration: none; }
+        .hero .row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+        .hero .big { font-size: 30px; font-weight: 650; }
+        .hero .meter { margin-top: 10px; }
+        .tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); margin-top: 12px; }
+        .tile { background: var(--surface-2); border-radius: 6px; padding: 8px 10px; }
+        .tile .k { font-size: 12px; color: var(--muted); }
+        .tile .v { font-size: 18px; font-weight: 650; }
+        .tile .s { font-size: 12px; color: var(--faint); }
+        .cols { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+        @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+        .asp { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 2px 10px; padding: 7px 0; border-top: 1px dashed var(--line); font-size: 13px; align-items: center; }
+        .asp:first-of-type { border-top: 0; }
+        .asp .h { display: flex; gap: 6px; align-items: center; }
+        .asp .n { text-align: right; white-space: nowrap; }
+        .asp .eta { grid-column: 1 / -1; font-size: 12px; color: var(--faint); }
+        .asp .meter { grid-column: 1 / -1; }
+        .scroll { overflow-x: auto; }
+        .tbl td { white-space: nowrap; }
+        .tbl a { text-decoration: none; font-weight: 600; }
+        .byhouse { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 1.4fr) auto; gap: 4px 10px; align-items: center; font-size: 13px; }
+        .byhouse .n { text-align: right; color: var(--muted); }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div id="msg"></div>
+    <article class="card hero" id="hero"><div class="faint">Reading the ledger…</div></article>
+    <div class="cols">
+        <section class="card pad"><h2 class="kicker">Each house's part, and when it lands</h2><div id="aspects"></div></section>
+        <div class="stack" style="display:grid;gap:14px">
+            <section class="card pad"><h2 class="kicker">Delivered, by house</h2><div id="byhouse" class="faint">–</div></section>
+            <section class="card pad"><h2 class="kicker">The delivery log</h2><div class="scroll"><div id="log" class="faint">–</div></div></section>
+        </div>
+    </div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago } = RS;
+    const ID = decodeURIComponent(location.pathname.replace(/^\/works\//, '').replace(/\/$/, ''));
+    const THREAD = { 'blast-furnace': 'build-blast', farming: 'build-farming', slayer: 'build-slayer', 'abyss-essence-pouches': 'build-abyss', 'castle-wars': 'build-castle-wars' };
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
+    const DAY = 86400;
+    let work = null, deliveries = null, hist = [], err = null;
+
+    // an ETA from a rate (items or percent per second); null when there's no rate to project
+    const eta = (left, perS) => perS > 0 ? left / perS : null;
+    const dur = s => s == null ? null : s < 3600 ? `${Math.round(s / 60)} min` : s < 2 * DAY ? `${(s / 3600).toFixed(1)} h` : `${(s / DAY).toFixed(1)} days`;
+
+    function render() {
+        if (!work) return;
+        const s = work.spec, st = work.status ?? {};
+        const h = house(s.owner);
+        document.title = `${(s.title ?? ID).replace(/ \(.*\)$/, '')} · Works`;
+        const p = st.paidPercent ?? 0;
+        const allocs = (deliveries?.alloc ?? []).filter(a => a.work === ID);
+        const now = Date.now() / 1000;
+        // the Work's pace: its paid % over the last 24 h of history (else since its first delivery)
+        const pts = hist.map(x => [x.t / 1000, x.w?.[ID]]).filter(x => x[1] != null);
+        const recent = pts.filter(x => x[0] >= now - DAY);
+        let pace = null, basis = '';
+        if (recent.length >= 2 && recent.at(-1)[1] > recent[0][1]) { pace = (recent.at(-1)[1] - recent[0][1]) / (recent.at(-1)[0] - recent[0][0]); basis = 'over the last 24 h'; }
+        else if (allocs.length) { const first = allocs[0].at; if (now - first > 600 && p > 0) { pace = p / (now - first); basis = 'since the first delivery'; } }
+        const keys = (s.aspects ?? []).filter(a => a.kind === 'keystone' && a.qty);
+        const landed = keys.filter(a => (st.delivered?.[`${a.house}/${a.item}`] ?? 0) >= a.qty);
+        const etaS = eta(100 - p, pace);
+        const thread = THREAD[ID];
+        document.getElementById('hero').style.setProperty('--hcol', `var(--h-${h?.key ?? 'architect'})`);
+        document.getElementById('hero').innerHTML = `<h1>${esc(s.title ?? ID)}</h1>
+            <div class="row">${h ? `<a class="owner" href="/houses#${h.id}">${RS.mark(h.key)} ${esc(h.name)}</a>` : ''}
+                <span class="pill">${esc(st.phase ?? 'Pending')}</span><span class="pill">build ${s.buildHours ?? '?'} h</span>
+                ${thread ? `<a class="pill gold" href="/board#t-${thread}" style="text-decoration:none">the Architect's thread ›</a>` : ''}
+                <a class="pill" href="/works#${esc(ID)}" style="text-decoration:none">all Works</a></div>
+            <div class="row" style="margin-top:10px"><span class="big num">${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%</span><span class="muted">paid</span></div>
+            <div class="meter big"><i style="width:${Math.min(100, p)}%;--fill:var(--hcol)"></i><span class="tick" style="left:25%"></span><span class="tick" style="left:50%"></span><span class="tick" style="left:75%"></span></div>
+            <div class="tiles">
+                <div class="tile"><div class="k">At this pace, paid in</div><div class="v">${etaS == null ? '–' : esc(dur(etaS))}</div><div class="s">${pace ? `${(pace * 3600).toFixed(2)}% an hour, ${basis}` : 'no deliveries to measure yet'}</div></div>
+                <div class="tile"><div class="k">Keystones</div><div class="v">${landed.length} / ${keys.length}</div><div class="s">${keys.length && !landed.length ? 'held at 60% until one lands' : keys.length ? 'the gate' : 'none'}</div></div>
+                <div class="tile"><div class="k">Deliveries</div><div class="v num">${allocs.length}</div><div class="s">${allocs.length ? `last ${ago(new Date(allocs.at(-1).at * 1000).toISOString())}` : 'none yet'}</div></div>
+                <div class="tile"><div class="k">Stage posts</div><div class="v">${(st.stagesPosted ?? []).length ? st.stagesPosted.map(x => x + '%').join(' · ') : '–'}</div><div class="s">25 foundations · 50 frame · 75 fittings · 100 done</div></div>
+            </div>
+            <div class="kicker" style="margin-top:12px">Paid, last 30 days</div>${RS.spark(hist.map(x => [x.t, x.w?.[ID]]), { color: 'var(--hcol)', label: 'paid', unit: '%', max: 100, h: 36 })}`;
+
+        // each aspect: delivered, and its ETA from its own deliveries over the last 3 days
+        document.getElementById('aspects').innerHTML = (s.aspects ?? []).map(a => {
+            const k = `${a.house}/${a.item}`, d = st.delivered?.[k] ?? 0, ah = house(a.house);
+            if (!a.qty) return `<div class="asp"><span class="h">${RS.mark(a.house)} ${esc(a.aspect)}</span><span class="n faint">waived</span></div>`;
+            const mine = allocs.filter(x => x.house === a.house && x.item === a.item && x.at >= now - 3 * DAY);
+            const got = mine.reduce((t, x) => t + x.n, 0);
+            const span = mine.length ? Math.max(3600, now - mine[0].at) : 0;
+            const e = d >= a.qty ? 'in full' : got ? `at ${kfmt(got / span * 3600)} an hour, in ${dur(eta(a.qty - d, got / span))}` : 'nothing delivered in 3 days';
+            return `<div class="asp"><span class="h">${RS.mark(a.house)} <span><b style="font-weight:600">${esc(ah?.short ?? a.house)}</b> · ${esc(a.aspect)} <span class="faint">· ${esc(item(a.item))}${a.kind ? ` · ${esc(a.kind)}` : ''}</span></span></span>
+                <span class="n num">${a.kind === 'keystone' ? d : kfmt(d)} / ${a.kind === 'keystone' ? a.qty : kfmt(a.qty)}</span>
+                <div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--h-${ah?.key ?? 'chronicle'})"></i></div>
+                <span class="eta">${esc(e)}</span></div>`;
+        }).join('');
+
+        // by house: what each delivered to this Work (allocations)
+        const by = new Map();
+        for (const x of allocs) by.set(x.house, (by.get(x.house) ?? 0) + x.n);
+        const max = Math.max(1, ...by.values());
+        document.getElementById('byhouse').innerHTML = by.size ? `<div class="byhouse">${[...by].sort((a, b) => b[1] - a[1]).map(([hh, n]) => `<span>${RS.mark(hh)} ${esc(house(hh)?.short ?? hh ?? 'no house')}</span>
+            <div class="meter"><i style="width:${100 * n / max}%;--fill:var(--h-${house(hh)?.key ?? 'chronicle'})"></i></div><span class="n num">${kfmt(n)} items</span>`).join('')}</div>`
+            : deliveries ? 'Nothing delivered to this Work yet.' : 'The delivery log has not been pushed yet (works.py sync pushes it every run).';
+
+        // the log, newest first
+        const rows = allocs.slice().reverse().slice(0, 300);
+        document.getElementById('log').innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>when</th><th>from</th><th>house</th><th class="r">items</th><th class="r">paid after</th></tr></thead><tbody>${rows.map(x => `<tr>
+            <td title="${esc(new Date(x.at * 1000).toLocaleString())}">${ago(new Date(x.at * 1000).toISOString())}</td><td><a href="${RS.botHref(x.partner)}">${esc(x.partner)}</a></td>
+            <td>${RS.mark(x.house)} ${esc(house(x.house)?.short ?? '–')}</td><td class="r num">${kfmt(x.n)} ${esc(item(x.item))}</td><td class="r num">${x.paid}%</td></tr>`).join('')}</tbody></table>
+            ${deliveries?.received ? `<div class="faint" style="font-size:12px;margin-top:6px">log pushed ${ago(deliveries.received)} by works.py sync</div>` : ''}` : (deliveries ? 'No deliveries yet.' : '–');
+    }
+
+    async function load() {
+        const [w, l, hi] = await Promise.all([getJSON('/api/works').catch(e => ({ error: e.message })), getJSON('/media/api/live').catch(() => ({})), getJSON('/api/history?span=30d').catch(() => null)]);
+        work = (w.works ?? []).find(x => x.id === ID) ?? null;
+        deliveries = l.deliveries ?? null;
+        if (hi) hist = hi.points;
+        document.getElementById('msg').innerHTML = !work ? `<div class="banner">${w.error ? esc(w.error) : `No Work named “${esc(ID)}”.`} <a href="/works">All Works</a>.</div>` : '';
+        render();
+    }
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 120000);
+</script>
+</body>
+</html>

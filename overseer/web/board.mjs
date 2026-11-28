@@ -24,6 +24,7 @@
 // Writes need `Authorization: Bearer <key>` (keys.mjs: the architect, poster or old board key); without any key
 // configured, the board is read-only.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { allowed, anyKey, legacyUses, roleOf, roles } from './keys.mjs';
 
@@ -94,6 +95,15 @@ function state() {
 }
 
 // a storage failure answers 500 and never takes the spectate site down with it
+export function boardStatus() {
+    const ts = all('threads');
+    let bytes = null;
+    try { bytes = fs.statSync(DB_PATH).size; } catch { /* no file yet */ }
+    return { version: version(), threads: ts.length, posts: ts.reduce((a, t) => a + (t.posts?.length ?? 0), 0),
+        hiddenThreads: ts.filter(t => t.hidden).length, hiddenPosts: ts.reduce((a, t) => a + (t.posts ?? []).filter(p => p.hidden).length, 0),
+        members: all('members').length, modlog: all('modlog').length, dbBytes: bytes };
+}
+
 export function boardApi(req, res, pathname) {
     try { route(req, res, pathname); }
     catch (e) { console.error('board:', e); if (!res.headersSent) send(res, 500, { error: 'board storage: ' + String(e.message ?? e) }); }

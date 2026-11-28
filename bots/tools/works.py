@@ -147,9 +147,10 @@ def kinds_of(work):
     return {akey(a): a.get("kind") or "bulk" for a in aspects(work)}
 
 
-def replay(works, rows, faction_of):
+def replay(works, rows, faction_of, alloc=None):
     """Allocate the tally to the Works' aspects, in time order.
-    Returns (delivered {work: {aspect key: n}}, gifts {item: n}, history {work: [(at, partner, house, paid pct after)]})."""
+    Returns (delivered {work: {aspect key: n}}, gifts {item: n}, history {work: [(at, partner, house, paid pct after)]}).
+    `alloc`, when a list, gets one {at, partner, house, work, item, n, paid} per allocation (the site's delivery log)."""
     ws = sorted(works, key=lambda d: order_key(d["metadata"]["name"]))
     delivered = {d["metadata"]["name"]: {akey(a): 0 for a in aspects(d)} for d in ws}
     qty = {d["metadata"]["name"]: {akey(a): a["qty"] for a in aspects(d)} for d in ws}
@@ -170,6 +171,9 @@ def replay(works, rows, faction_of):
                     if put > 0:
                         delivered[wn][k] += put; left -= put
                         history[wn].append((r.get("at", 0), r.get("partner", ""), house, paid_pct(qty[wn], delivered[wn], kinds[wn])))
+                        if alloc is not None:
+                            alloc.append({"at": r.get("at", 0), "partner": r.get("partner", ""), "house": house, "work": wn,
+                                          "item": it["item"], "n": put, "paid": round(history[wn][-1][3], 2)})
             if left > 0: gifts[it["item"]] = gifts.get(it["item"], 0) + left
     return delivered, gifts, history
 
@@ -290,6 +294,27 @@ def kjson(kind):
     return json.loads(subprocess.run(K + ["get", kind, "-o", "json"], capture_output=True, text=True, check=True).stdout)["items"]
 
 
+def site_doc(works, rows, faction_of):
+    """the site's delivery log (overseer/web/public/work.html): every tally row with its giver's house, and how each was
+    allocated to the Works (the same replay as the status)"""
+    alloc = []
+    replay(works, rows, faction_of, alloc)
+    return {"rows": [{**{k: r.get(k) for k in ("at", "partner", "work", "ticks")}, "house": faction_of(r),
+                      "items": [{k: it.get(k) for k in ("item", "n", "toll", "noted")} for it in r.get("items", [])]} for r in rows],
+            "alloc": alloc}
+
+
+def push_site(doc):
+    """to the site's live docs (bots/tools/site_push.py); a failure never stops the sync"""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import site_push
+        site_push.put_bytes("live/deliveries.json", json.dumps(doc).encode())
+        print(f"site: {len(doc['rows'])} tally rows, {len(doc['alloc'])} allocations")
+    except BaseException as e:
+        print(f"works sync: site push failed ({e})", file=sys.stderr)
+
+
 def sync(dry, tally, no_post, thread_override):
     works = kjson("works"); bots = kjson("bots")
     titles = {f["metadata"]["name"]: f["spec"]["title"] for f in kjson("factions")}
@@ -297,8 +322,11 @@ def sync(dry, tally, no_post, thread_override):
     os.makedirs(STATE, exist_ok=True)
     try: stamps = json.load(open(STAMPS))
     except (OSError, ValueError): stamps = {}
-    status, posts = compute(works, rows, make_faction_of(bots, stamps), titles, None)
-    if not dry: json.dump(stamps, open(STAMPS, "w"))
+    faction_of = make_faction_of(bots, stamps)
+    status, posts = compute(works, rows, faction_of, titles, None)
+    if not dry:
+        json.dump(stamps, open(STAMPS, "w"))
+        push_site(site_doc(works, rows, faction_of))
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     print(f"{len(rows)} tally rows; {len(works)} Works")
     for d in sorted(works, key=lambda d: order_key(d["metadata"]["name"])):

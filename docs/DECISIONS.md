@@ -1271,3 +1271,29 @@ Videos stream with HTTP Range.
   The lore's colours stay. No chart relies on colour alone: one series per titled card, and the map legend names each house.
 - **`site_push.py chronicle` asks the site for the file's sha256** instead of trusting a local stamp. The stamp had
   skipped a fresh site.
+
+## 2026-11-28: house marks, not colour alone; skills read round robin; the delivery log is pushed (web-rework, iteration 4)
+**Decision:**
+- **A shape for each house, beside its cape colour, everywhere it identifies the house.** The marks are ◆ Altar,
+  ■ Charter, ▲ Wardens, ✚ Oath and ● Unbanked, on the site and as the map's dot shapes. On the map this is a webclient
+  patch, delivered as a patch file (`overseer/web/webclient-patches/`) for the webclient's `release` branch.
+- **Per-skill data comes from reading one player's `/spectate/player` every 2 s, round robin.**
+- **The delivery log comes from `works.py sync`, which pushes the Architect's tally and its allocation to the site
+  (`live/deliveries`).**
+**Why:**
+- **The colours.** The orchestrator asked to fix the colour-blind issue while keeping the capes as identity. The
+  validator failed the capes as a categorical palette: purple and blue are about 2 ΔE apart for deutans.
+- **The patch file.** This agent's worktree can't run git in the shared webclient checkout. The patch was built and
+  tested on a copy of `release`'s source (`bun run build`), and the map test shows the shapes.
+- **The skill reader.** Reading all 500 players every minute would be 8 requests a second. One every 2 s is about the
+  load of one open profile page. Gains are counted per player between two reads of the same player, so they don't
+  depend on how much of the army has been read.
+- **The delivery log.** The tally lives on a swarm pod's volume, and `works.py sync` already reads it. It does the same
+  replay that sets each Work's status, so the site's log and the paid % always agree.
+**Small calls:**
+- **Skill events** are a multiple of 10, or any level from 70.
+- **A Work's ETA** is its paid % over the last 24 h of history, else since its first delivery. An aspect's ETA is its
+  own deliveries over 3 days.
+- **The admin page is read-only for everyone.** It shows key roles and counts, never keys. Unhiding needs the key.
+- **The nav.** Twelve tabs fit at 1280 px: the live status text gives way (an ellipsis) first. Below 1200 px the tabs
+  scroll, with a fading edge and a › cue.

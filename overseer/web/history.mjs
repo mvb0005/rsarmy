@@ -5,9 +5,13 @@
 //
 //   GET /api/history?span=48h|30d|1y   {span, points: [{t, n, wp, tick, h: {house: {on, xph, lv, tot}}, w: {work: paid}}]}
 //   GET /api/events                    {events: [{t, kind, ...}]} newest first
-// kinds: level (a combat level, or total level crossing a multiple of 50), keystone, stage (a Work's paid passing
+//   GET /api/hiscores                  {read, online, cycleS, players: [{name, house, at, cb, sk: {skill: [level, xp]}}]}
+//                                      every player's skills as last read (one player every 2 s, round robin)
+// kinds: level (a combat level, or total level crossing a multiple of 50), skill (a skill reaching a multiple of 10, or
+// any level from 70), keystone, stage (a Work's paid passing
 // 25/50/75/100), phase (a Work's phase), join (a bot new to a house)
 // h: on = members online, xph = their summed smoothed xp/h, lv = levels gained since the last point, tot = summed total level
+// sg: {house: {skill: xp gained}} since the last point (from the skill reader; summed when downsampled)
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -21,7 +25,7 @@ const H48 = 48 * 3600_000, D30 = 30 * 86400_000, Y1 = 366 * 86400_000;
 const EVENTS = 300;
 
 let world = null;
-let store = { p5: [], p60: [], pday: [], events: [] };
+let store = { p5: [], p60: [], pday: [], events: [], skills: {} };
 try { store = { ...store, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch { /* first boot, or no volume */ }
 
 const getJSON = url => new Promise((resolve, reject) => {
@@ -45,6 +49,31 @@ let prevWorks = null;            // id -> {paid, phase, landed: Set}
 let prevMembers = null;          // norm name -> faction
 let gained = {};                 // house -> levels gained since the last point
 let latest = null;               // the last sample, for the next point
+let gainedSk = {};               // house -> skill -> xp gained since the last point (from the skill reader)
+
+// --- the skill reader: one online player's skills (/spectate/player) every SKILL_MS, round robin, so the whole army is
+// read about every 17 minutes at 0.5 requests a second. Each re-read adds its xp gains per skill to its house, and a
+// skill reaching a milestone level is an event. store.skills keeps every player's last read (the hiscores).
+const SKILL_MS = Number(process.env.HISTORY_SKILL_MS ?? 2000);
+let queue = [];
+async function readOne() {
+    if (!latest) return;
+    if (!queue.length) queue = [...latest.players.values()].map(p => p.name);
+    const name = queue.shift();
+    let d;
+    try { d = await getJSON(new URL(`/spectate/player?name=${encodeURIComponent(name)}`, world)); } catch { return; }   // logged out
+    if (!d?.skills) return;
+    const k = norm(d.name);
+    const was = store.skills[k];
+    const sk = Object.fromEntries(d.skills.map(x => [x.name, [x.base, Math.round(x.xp)]]));
+    const f = latest.faction.get(k) ?? kubeSnapshot()?.bots?.find(b => norm(b.name) === k)?.faction ?? null;
+    if (was) for (const [s, [lv, xp]] of Object.entries(sk)) {
+        const [plv, pxp] = was.sk[s] ?? [lv, xp];
+        if (xp > pxp && f) ((gainedSk[f] ??= {})[s] = (gainedSk[f][s] ?? 0) + (xp - pxp));
+        if (lv > plv && (lv % 10 === 0 || lv >= 70)) event({ kind: 'skill', name: d.name, house: f, skill: s, to: lv });
+    }
+    store.skills[k] = { name: d.name, house: f, at: Date.now(), cb: d.combat, sk };
+}
 
 async function sample() {
     const snap = kubeSnapshot();
@@ -99,9 +128,11 @@ function point() {
     }
     for (const [f, n] of Object.entries(gained)) (h[f] ??= { on: 0, xph: 0, lv: 0, tot: 0 }).lv = n;
     gained = {};
+    const sg = gainedSk;
+    gainedSk = {};
     const w = {};
     for (const [id, x] of latest.works ?? []) w[id] = Math.round(x.paid * 100) / 100;
-    store.p5.push({ t: Date.now(), n: 1, wp: latest.players.size, tick: latest.tick, h, w });
+    store.p5.push({ t: Date.now(), n: 1, wp: latest.players.size, tick: latest.tick, h, w, ...(Object.keys(sg).length ? { sg } : {}) });
     fold(store.p5, store.p60, H48, 3600_000);
     fold(store.p60, store.pday, D30, 86400_000);
     while (store.pday.length && store.pday[0].t < Date.now() - Y1) store.pday.shift();
@@ -122,8 +153,18 @@ function fold(from, into, keep, bucket) {
             y.on = m(y.on, x.on, p.n); y.xph = m(y.xph, x.xph, p.n); y.tot = m(y.tot, x.tot, p.n); y.lv += x.lv;
         }
         for (const [id, v] of Object.entries(p.w)) q.w[id] = m(q.w[id] ?? v, v, p.n);
+        // xp gained by skill is summed, like levels
+        for (const [f, sks] of Object.entries(p.sg ?? {})) for (const [s, v] of Object.entries(sks)) ((q.sg ??= {})[f] ??= {})[s] = (q.sg[f][s] ?? 0) + v;
         q.n += p.n;
     }
+}
+
+let savedAt = null;
+export function historyStatus() {
+    let bytes = null;
+    try { bytes = fs.statSync(FILE).size; } catch { /* not saved yet */ }
+    return { points: { p5: store.p5.length, p60: store.p60.length, pday: store.pday.length }, events: store.events.length,
+        skillsRead: Object.keys(store.skills).length, fileBytes: bytes, savedAt, lastSample: latest ? new Date(latest.at).toISOString() : null };
 }
 
 function save() {
@@ -131,6 +172,7 @@ function save() {
         fs.mkdirSync(DIR, { recursive: true });
         fs.writeFileSync(FILE + '.part', JSON.stringify(store));
         fs.renameSync(FILE + '.part', FILE);
+        savedAt = new Date().toISOString();
     } catch (e) { console.error('history: save failed:', e.message); }
 }
 
@@ -141,6 +183,7 @@ export function startHistory(worldUrl) {
     // keeps it sampling steadily, so a point's xp/h is the army's and not the poller's (the same as one open dashboard).
     setInterval(() => getJSON(new URL('/spectate/world', world)).catch(() => {}), 20_000).unref();
     sample().catch(() => {});
+    setInterval(() => readOne().catch(() => {}), SKILL_MS).unref();
     setInterval(() => sample().catch(e => console.error('history: sample:', e.message)), SAMPLE_MS).unref();
     setInterval(() => { point(); save(); }, POINT_MS).unref();
 }
@@ -148,6 +191,10 @@ export function startHistory(worldUrl) {
 export function historyApi(req, res, pathname) {
     const send = (code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
     if (pathname === '/api/events') return send(200, { events: store.events });
+    if (pathname === '/api/hiscores') {
+        const ps = Object.values(store.skills);
+        return send(200, { cycleS: Math.round((latest?.players.size ?? 0) * SKILL_MS / 1000), read: ps.length, online: latest?.players.size ?? 0, players: ps });
+    }
     const span = new URL(req.url, 'http://x').searchParams.get('span') ?? '48h';
     const points = span === '1y' ? [...store.pday, ...store.p60, ...store.p5] : span === '30d' ? [...store.p60, ...store.p5] : store.p5;
     send(200, { span, points });

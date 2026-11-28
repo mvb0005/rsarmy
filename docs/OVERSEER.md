@@ -121,6 +121,35 @@ online, plus the position). It never reads pixels to find out where it is.
 - **Where it runs:** on the host, as the systemd user unit `infra/systemd/rsarmy-recorder.service`, not in a pod (see the
   ADR "Scene recorder runs on the host"). Install it with the commands in the unit file's header.
 
+### f) HTTPS for the site with `tailscale serve` (proposed; not run: the user decides)
+The site is plain http (`http://mvb-desktop:8899`). Browsers keep three features for https: the service worker
+(offline, real install), the clipboard ("link at this moment" on Scenes), and installing the app. Tailscale can put
+https in front of the site, inside the tailnet only, with no change to the cluster.
+
+**Where it runs:** Tailscale runs on **Windows**, not in WSL (`C:\Program Files\Tailscale\tailscale.exe`; WSL has
+no `tailscale`, and eth0 carries the Tailscale IP through mirrored networking). Run these in a Windows PowerShell:
+```powershell
+# once, in the Tailscale admin console (https://login.tailscale.com/admin/dns): MagicDNS on, "HTTPS Certificates" on
+tailscale serve status                          # what is served now (expect: nothing)
+tailscale serve --bg --https=443 http://127.0.0.1:8899
+tailscale serve status                          # https://mvb-desktop.<tailnet>.ts.net/ -> http://127.0.0.1:8899
+```
+**What it changes:**
+- tailscaled on the desktop answers `https://mvb-desktop.<tailnet>.ts.net/` (port 443 on the Tailscale interface) and
+  proxies it, websockets included, to `127.0.0.1:8899`. Mirrored networking lets Windows reach WSL's localhost, where
+  minikube publishes the NodePort.
+- A Let's Encrypt certificate is issued for that name, so the name appears in public Certificate Transparency logs.
+  The site itself stays reachable only from the tailnet.
+- `tailscale serve` (not `funnel`) never exposes anything to the internet.
+- Nothing else moves. `http://mvb-desktop:8899` keeps working, and the game panes switch to `wss://` by themselves
+  (webclient `ClientStream`: wss when the page is https).
+- On https, the service worker installs, the site installs as an app, and the clipboard works.
+
+**Check from the MBP:** `curl -sI https://mvb-desktop.<tailnet>.ts.net/healthz` should answer 200. Then open `/spectate`;
+a pane should load (wss through serve).
+
+**Undo:** `tailscale serve --https=443 off` (or `tailscale serve reset`).
+
 ### e) Overseer UI extras (later)
 A side panel (separate small web page) with a fleet table, a tick-time chart, a heatmap of bot
 positions, and buttons that map to the bridge's `/cmd`.

@@ -13,7 +13,9 @@
 //   GET  /board, /board/api/*, POST /board/api/*     the Muster Board, our in-world forum (board.mjs)
 //   GET  /houses, /works, /bots, /incidents          the site's other pages (public/<page>.html, shared shell public/site/)
 //   GET  /api/houses, /api/works, /api/bots          the army's Bot / Faction / Work CRs, polled by kube.mjs
-//   GET  /api/history, /api/events                   the army's history and live events (history.mjs)
+//   GET  /api/history, /api/events, /api/hiscores    the army's history, live events and skills (history.mjs)
+//   GET  /api/admin                                  every module's health (the admin page)
+//   GET  /works/<id>, /hiscores, /admin              a Work's page (work.html), the hiscores, the admin view
 //   GET  /bots/<name>                                one bot's profile (public/bot.html)
 //   *    /media/...                                  host-pushed videos, steward records and the chronicle (media.mjs)
 //   GET  /paths, POST /paths                         the bots' live web-walk trips (scripts/spectate-feed.py posts them
@@ -25,10 +27,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { boardApi } from './board.mjs';
-import { kubeApi } from './kube.mjs';
-import { mediaApi } from './media.mjs';
-import { historyApi, startHistory } from './history.mjs';
+import { boardApi, boardStatus } from './board.mjs';
+import { kubeApi, kubeStatus } from './kube.mjs';
+import { mediaApi, mediaStatus } from './media.mjs';
+import { historyApi, historyStatus, startHistory } from './history.mjs';
+import { legacyUses, roles } from './keys.mjs';
 
 const PORT = Number(process.env.PORT ?? 8899);
 const WORLD = new URL(process.env.WORLD_URL ?? 'http://world-0.world.rsarmy.svc.cluster.local:8888');
@@ -112,7 +115,18 @@ function pathsApi(req, res) {
     });
 }
 
-const PAGES = new Set(['/houses', '/works', '/bots', '/incidents', '/scenes', '/stewards', '/chronicle']);
+const PAGES = new Set(['/houses', '/works', '/bots', '/incidents', '/scenes', '/stewards', '/chronicle', '/hiscores', '/admin']);
+
+// the admin page's one read: every module's health in one place (no secrets: key roles and counts only)
+const started = new Date().toISOString();
+function adminApi(req, res) {
+    const safe = f => { try { return f(); } catch (e) { return { error: String(e.message ?? e) }; } };
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({
+        started, uptimeS: Math.round(process.uptime()), rssMB: Math.round(process.memoryUsage().rss / 1e6), world: WORLD.href,
+        keys: { roles: roles(), legacyUses }, kube: safe(kubeStatus), history: safe(historyStatus), media: safe(mediaStatus), board: safe(boardStatus),
+        paths: { ageS: paths.at ? Math.round((Date.now() - paths.at) / 1000) : null }
+    }));
+}
 // the dashboard's query keys: an old link to /?sel=… or /?view=map still opens the dashboard
 const SPECTATE_KEYS = ['sel', 'view', 'watch', 'group', 'engine', 'lowmem', 'color'];
 const server = http.createServer((req, res) => {
@@ -131,8 +145,12 @@ const server = http.createServer((req, res) => {
         mediaApi(req, res, pathname);
     } else if (pathname.startsWith('/bots/') && pathname.length > 6 && (req.method === 'GET' || req.method === 'HEAD')) {
         serveStatic(req, res, '/bot.html');
-    } else if (pathname === '/api/history' || pathname === '/api/events') {
+    } else if (pathname === '/api/history' || pathname === '/api/events' || pathname === '/api/hiscores') {
         historyApi(req, res, pathname);
+    } else if (pathname === '/api/admin') {
+        adminApi(req, res);
+    } else if (pathname.startsWith('/works/') && pathname.length > 7 && (req.method === 'GET' || req.method === 'HEAD')) {
+        serveStatic(req, res, '/work.html');
     } else if (pathname.startsWith('/api/')) {
         kubeApi(req, res, pathname);
     } else if (pathname === '/board' || pathname === '/board/') {

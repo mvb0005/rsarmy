@@ -170,7 +170,8 @@ a { color: inherit; }
     .shell { flex-wrap: wrap; padding: 6px 16px 0; }
     .shell .brand { order: 1; }
     .shell .tools { order: 2; }
-    .shell nav { order: 3; flex-basis: 100%; margin: 0 -10px; }
+    .shell .navwrap { order: 3; flex-basis: 100%; margin: 0 -10px; }
+    .shell nav { flex: 1; }
     .shell nav a { padding: 8px 10px; }
     .shell .tools #shell-status { display: none; }
 }
@@ -241,3 +242,29 @@ svg.spark { display: block; width: 100%; overflow: visible; cursor: crosshair; }
 /* a touch screen (html.touch, set by shell.js): key hints give way to tap hints */
 html.touch .keys-only { display: none !important; }
 html:not(.touch) .touch-only { display: none !important; }
+
+/* a house's mark (RS.mark): shape + cape colour, ringed */
+:root { --mark-ring: rgba(0, 0, 0, .55); }
+:root[data-theme="dark"] { --mark-ring: rgba(255, 255, 255, .55); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --mark-ring: rgba(255, 255, 255, .55); } }
+svg.mark { width: 12px; height: 12px; display: inline-block; vertical-align: -1px; flex: none; overflow: visible; }
+
+/* the tabs' overflow cue (shell.js): the side with more tabs fades, with an arrow */
+.shell nav { position: relative; }
+.shell nav.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.shell nav.more-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); }
+.shell nav.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
+.shell .navwrap { position: relative; min-width: 0; display: flex; }
+.shell .navwrap::after { content: "›"; position: absolute; right: 2px; top: 50%; transform: translateY(-55%); color: var(--nav-on); font-size: 18px; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.shell .navwrap.more-r::after { opacity: 1; }
+
+.shell .tools .admin { color: var(--nav-dim); text-decoration: none; font-size: 12px; }
+.shell .tools .admin:hover, .shell .tools .admin.on { color: var(--nav-on); }
+
+/* the tabs come first: the live status gives way (ellipsis) before a tab is hidden; below 1200 px the tabs scroll */
+.shell .navwrap { flex: 0 0 auto; max-width: 100%; }
+.shell .tools { flex: 0 1 auto; min-width: 0; }
+.shell .tools #shell-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1200px) { .shell .navwrap { flex-shrink: 1; } }
+/* marks on the always-dark game panes (the map legend) take a pale ring */
+.pane { --mark-ring: rgba(255, 255, 255, .6); }

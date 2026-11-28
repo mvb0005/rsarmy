@@ -13,7 +13,8 @@
 //   GET  /media/api/stewards                   {house: record} with each record's `received`
 //   PUT  /media/api/chronicle                  the whole chronicle.jsonl (replaces it)
 //   GET  /media/api/chronicle                  {sha, chapters: [...]} oldest first (sha256 of the file: the pusher skips a match)
-//   PUT  /media/api/live/<key>.json            a small live doc from the host (record.py watch: `scenes`), replaced each time
+//   PUT  /media/api/live/<key>.json            a live doc from the host (≤ 4 MB; record.py watch: `scenes`, works.py sync:
+//                                              `deliveries`), replaced each time
 //   GET  /media/api/live                       {key: doc} with each doc's `received`
 //   POST /media/api/hide                       {video, hidden, reason}: soft-hide a video (architect key; logged; the file
 //                                              stays until retention). GET videos leaves hidden ones out unless ?all=1.
@@ -118,6 +119,15 @@ function serveVideo(req, res, file) {
     fs.createReadStream(file, { start, end }).pipe(res);
 }
 
+export function mediaStatus() {
+    const vs = videos(), hid = hiddenSet();
+    const docs = dir => { const d = sub(dir); return Object.fromEntries(fs.readdirSync(d).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), readJson(path.join(d, f))?.received ?? null])); };
+    let chron = null;
+    try { const st = fs.statSync(path.join(DIR, 'chronicle.jsonl')); chron = { bytes: st.size, at: st.mtime.toISOString(), chapters: fs.readFileSync(path.join(DIR, 'chronicle.jsonl'), 'utf8').split('\n').filter(Boolean).length }; } catch { /* none */ }
+    return { videos: vs.length, usedBytes: vs.reduce((a, v) => a + v.size, 0), keepGB: KEEP / 1024 ** 3, hidden: Object.keys(hid).length,
+        newest: vs[0] ? { name: vs[0].name, at: vs[0].at } : null, live: docs('live'), stewards: docs('stewards'), chronicle: chron };
+}
+
 export function mediaApi(req, res, pathname) {
     try { route(req, res, pathname); }
     catch (e) { console.error('media:', e); if (!res.headersSent) send(res, 500, { error: 'media storage: ' + String(e.message ?? e) }); }
@@ -182,7 +192,7 @@ function route(req, res, pathname) {
         const k = r.slice('live/'.length).replace(/\.json$/, '');
         if (!LIVE.test(k)) return send(res, 400, { error: 'want live/<key>.json' });
         const file = path.join(sub('live'), `${k}.json`);
-        return receive(req, res, file, 512 * 1024, (part, n) => {
+        return receive(req, res, file, 4 * 1024 ** 2, (part, n) => {
             const v = JSON.parse(fs.readFileSync(part, 'utf8'));
             if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('want a JSON object');
             fs.writeFileSync(part, JSON.stringify({ ...v, received: new Date().toISOString() }));
