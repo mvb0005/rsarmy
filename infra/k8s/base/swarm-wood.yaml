@@ -36,7 +36,7 @@ spec:
         - name: rcarmy
           image: rsarmy/swarm:dev
           imagePullPolicy: Never
-          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube, --groups, wood,
+          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube, --groups, "wood,architect",
                  --roster, /app/.tui/rcarmy-roster.json]
           env:
             - {name: RUST_BACKTRACE, value: "1"}
