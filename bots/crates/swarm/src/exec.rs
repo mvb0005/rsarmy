@@ -671,7 +671,7 @@ impl Exec {
             Action::PatchOp { op, obj, base, x, z, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) {
-                    let shown = w.loc_changed(*x, *z);
+                    let shown = w.loc_changed_shape(*x, *z, 10);
                     let last: Vec<&str> = w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect();
                     return self.fail(format!("patch op{op} {obj:?} on {base} at {x},{z} (shown {shown:?}, {} sends, main {:?}, chat {:?}): timed out at {:?} (last msgs {last:?})", self.st.sends, w.main_if, w.chat, w.pos()));
                 }
@@ -679,7 +679,8 @@ impl Exec {
                     let first = self.st.sends == 0;
                     let quiet = self.prog_at.is_none_or(|t| t.elapsed() >= PATCH_RESEND);
                     if first || (since_send >= PATCH_RESEND && quiet && still >= Duration::from_millis(1200)) {
-                        let id = w.loc_changed(*x, *z).filter(|id| *id != u16::MAX).unwrap_or(*base);
+                        // patch bases are centrepieces (shape 10); the tile's farmland decor (22) is not the patch
+                        let id = w.loc_changed_shape(*x, *z, 10).filter(|id| *id != u16::MAX).unwrap_or(*base);
                         // a level-up box (a new Farming level) blocks the op: dismiss it first, as UseOnLoc does
                         if !first && w.chat.is_some() && w.chat != self.st.chat_cleared { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
                         match obj {

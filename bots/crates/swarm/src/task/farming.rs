@@ -200,7 +200,9 @@ fn check_answer(site: &Site, w: &World, st: &mut State) -> Option<Vec<Action>> {
     None
 }
 
-fn shown(w: &World, p: &Patch) -> Option<u16> { p.tiles.iter().find_map(|t| w.loc_changed(t[0], t[1]).filter(|id| *id != u16::MAX)) }
+/// every patch base is a centrepiece (shape 10); its tiles also hold the farmland's ground decor (shape 22)
+const PATCH_SHAPE: u8 = 10;
+fn shown(w: &World, p: &Patch) -> Option<u16> { p.tiles.iter().find_map(|t| w.loc_changed_shape(t[0], t[1], PATCH_SHAPE).filter(|id| *id != u16::MAX)) }
 fn nearest_tile(w: &World, p: &Patch) -> [i32; 2] { *p.tiles.iter().min_by_key(|t| w.dist(t[0], t[1])).unwrap() }
 
 /// the best crop of this patch type the bot can plant now: its level allows it and it holds the seeds

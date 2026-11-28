@@ -333,6 +333,12 @@ impl World {
         self.locs.get(&(x, z)).and_then(|v| v.last()).map(|(_, id)| *id)
     }
 
+    /// the same for one loc shape only (a tile can hold a wall, a ground decor and a centrepiece: a change to one must
+    /// not read as the other)
+    pub fn loc_changed_shape(&self, x: i32, z: i32, shape: u8) -> Option<u16> {
+        self.locs.get(&(x, z)).and_then(|v| v.iter().rev().find(|(s, _)| *s == shape)).map(|(_, id)| *id)
+    }
+
     /// nearest visible ground stack of any of `wanted`: (x, z, obj, count)
     pub fn nearest_obj(&self, wanted: &[u16]) -> Option<(i32, i32, u16, u32)> {
         self.objs.iter().flat_map(|((x, z), v)| v.iter().filter(|(o, _)| wanted.contains(o)).map(move |(o, n)| (*x, *z, *o, *n)))
