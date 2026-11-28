@@ -1121,3 +1121,26 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 - **`paid`** is the mean over aspects (with a qty) of min(1, delivered/qty); allocation is named Work first, then build
   order; surplus is a gift. Tested live on tw-castle-wars: 5,000 steel notes 5 ticks, three kinds 15 ticks, 700 runes 11 ticks, a
   gift 5 ticks.
+
+## 2026-11-28: Scene recorder runs on the host; it stands at the mark rather than spectating a speaker (bots/tools/record.py)
+- **On the host, as a systemd user unit** (`infra/systemd/rsarmy-recorder.service`), not as a `recorder` Deployment. This
+  is an exception to "everything runs in Kubernetes", like `scripts/spectate-feed.py`.
+  - The output belongs in `~/rsarmy-videos` on WSL. With the docker driver, a k8s `hostPath` lands inside the minikube
+    node container, and getting it out would need a long-running `minikube mount`.
+  - A pod would also need a Chromium + ffmpeg image and RBAC for `pods/exec` (to read the swarm control files). The
+    host already has the Playwright venv (`~/.cache/rsarmy/recorder-venv`), ffmpeg, kubectl, and world-0 on
+    `localhost:8888`.
+- **Capture is `canvas.captureStream` + MediaRecorder (VP9, 8 Mbps), then ffmpeg to H.264.** Playwright's own video and
+  CDP screencast both capture the page after scaling, at a low bitrate. The canvas stream carries the client's own
+  765×503 pixels. Measured on tw-slayer: the browser produced 27–29 fps.
+- **It stands at the mark (`::tele`, plus `::setvis 2` on production worlds) and follows only a cast member who has no
+  lines.** The engine never sends a player its own public chat (`rsbuf/info.ts` drops the CHAT mask for the local
+  player; the client echoes its own lines locally). `::spectate` on a speaker therefore lost every one of that
+  speaker's lines, both overhead and in the chatbox, in the first tw test. The cost is that the camera's own avatar
+  stands in the middle of the shot. Fixing that needs either a server change (send the CHAT mask to spectated players'
+  watchers) or a client change, and both need the user's OK.
+- **Camera One is staff 3 on world-0**, not 2. A new account's tutorial chat panel covers the chatbox. The recorder
+  skips the tutorial the way the bots do (`::setvar tutorial 1000`), and that command needs admin.
+- **Login is driven blind by the oracle.** It clicks "Existing User" until the username prompt's yellow text shows,
+  and treats `/spectate/player` 200 as logged in. Hash-comparing the canvas before and after the click missed the
+  change while three browsers were loading.

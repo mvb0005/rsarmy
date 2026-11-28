@@ -13,6 +13,9 @@ existing staff commands (::tele, ::setvis, ::spectate).
       polls the swarm pods' control files (scripts/swarm.sh ctl, read-only) for `scene` entries and shoots each one
       once, from gather_at+lead to end_at+tail, at the centroid of the cast marks, following the non-remote cast member
       nearest it. State: ~/.local/state/rsarmy/recorder.json. --ctl reads local JSON files instead (tests).
+  record.py prep [--world URL] [--at x,z]
+      one-time camera setup: the first login creates the account; skip the tutorial (staff 3 on a production world:
+      run it, set the level with scripts/db.sh, run it again), park at --at (default the Edgeville council), log out.
   record.py act --world URL --name NAME --at x,z --lines FILE [--start UNIX]
       test worlds only: a scripted actor (logs in, teles, says its lines from a scene file at start+at). With
       record.py shoot this fakes a scene on a tw-* world without the swarm.
@@ -485,6 +488,30 @@ def watch(a):
 
 # ---- act (test worlds only) ----
 
+async def prep(a):
+    """One-time camera setup on a world: log in (the first login creates the account), skip the tutorial, park at --at
+    (default: the Edgeville council spot), log out. On a production world the tutorial skip needs staff 3 first."""
+    from playwright.async_api import async_playwright
+    async with async_playwright() as p:
+        prof = os.path.join(PROFILES, re.sub(r"[^a-z0-9]+", "-", a.account.lower()))
+        os.makedirs(prof, exist_ok=True)
+        ctx = await p.chromium.launch_persistent_context(prof, headless=True, args=LAUNCH_ARGS,
+                                                         viewport={"width": 800, "height": 560})
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        c = Client(page, a.world, a.account)
+        try:
+            await c.login(camera_password())
+            await c.focus()
+            await c.say(tele_cmd(*a.at))
+            await page.wait_for_timeout(1500)
+            q = player(a.world, a.account)
+            log(f"{a.account}: ready at {q['x']},{q['z']}")
+        finally:
+            if player(a.world, a.account):
+                await c.logout()
+            await ctx.close()
+
+
 async def act(a):
     from playwright.async_api import async_playwright
     if not a.force and re.search(r":(8888|443|80)(/|$)", a.world):
@@ -537,6 +564,10 @@ def main():
     w.add_argument("--lead", type=float, default=30, help="start this long after gather_at (the cast is walking in)")
     w.add_argument("--tail", type=float, default=15, help="keep rolling this long after end_at")
     w.add_argument("--account", default="Camera One")
+    r = sub.add_parser("prep")
+    r.add_argument("--world", default="http://localhost:8888")
+    r.add_argument("--account", default="Camera One")
+    r.add_argument("--at", type=parse_at, default=(3094, 3496, 0))
     t = sub.add_parser("act")
     t.add_argument("--world", required=True)
     t.add_argument("--name", required=True)
@@ -554,6 +585,8 @@ def main():
         asyncio.run(shoot(a, scene))
     elif a.cmd == "watch":
         watch(a)
+    elif a.cmd == "prep":
+        asyncio.run(prep(a))
     else:
         asyncio.run(act(a))
 
