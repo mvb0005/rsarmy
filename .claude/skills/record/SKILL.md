@@ -1,15 +1,33 @@
 ---
 name: record
-description: Record in-game scenes to MP4 for content with bots/tools/record.py. A camera account in headless Chromium runs the stock webclient, stands at a mark or spectates a player, and records the canvas to H.264. Use it whenever the user wants a video, clip, recording, footage or "film" of a scene, council, keystone hand-off or milestone, a shot of a place or a bot, when scene videos are missing or broken, or to start, stop or debug the recorder service (record.py watch / rsarmy-recorder).
+description: Record in-game scenes to MP4 for content with bots/tools/record.py. A camera account in headless Chromium runs the stock webclient, stands at a mark or spectates a player, and records the canvas to H.264. Use it whenever the user wants a video, clip, recording, footage or "film" of a scene, council, keystone hand-off or milestone, a shot of a place or a bot, when scene videos are missing or broken, or to start, stop or debug the recorder (record.py watch, the in-cluster `recorder` Deployment).
 ---
 
 # Recording scenes
 
 The spec is `docs/factions/STEWARDS.md` "Scenes and video". How it works, and why: `docs/OVERSEER.md` "Recording" and
-the ADR "Scene recorder runs on the host" in `docs/DECISIONS.md`. The tool is `bots/tools/record.py`. When run with the
-system python3, it re-execs itself under `~/.cache/rsarmy/recorder-venv`.
+the ADRs "Scene recorder runs on the host" and "The host jobs run in the cluster" (which moved it) in
+`docs/DECISIONS.md`. The tool is `bots/tools/record.py`.
 
-## Setup (once per host)
+## Where it runs (since 2026-11-28): the `recorder` Deployment
+`record.py watch` runs in the pod `recorder` (`infra/k8s/ops/recorder.yaml`, image `rsarmy/recorder`; docs/K8S.md
+"Ops jobs"). It films world-0 at `http://world-0.world.rsarmy.svc:8888`, writes to scratch (`RSARMY_VIDEOS=/scratch`),
+uploads, then deletes the local copy (`RECORD_PRUNE=1`). State (`recorder.json`) is on the PVC `ops-state`; the camera
+password is the Secret `ops-keys` (`camera.pass`).
+```bash
+scripts/ops.sh logs recorder                     # the watch log (silent until a scene shows up)
+scripts/ops.sh image recorder && scripts/ops.sh apply --restart   # ship a record.py change (kills a running shoot)
+# a one-off shoot from the pod (a tw-* world by its Service; world-0 too, but there is only one camera account):
+kubectl --context rsarmy -n rsarmy exec deploy/recorder -- /opt/pw/bin/python bots/tools/record.py shoot \
+  --world http://tw-slayer.rsarmy.svc:8888 --at 3221,3219 --from now --to +25 --id my-test
+```
+- Proof run 2026-11-28 (tw-slayer, 25 s): h264 1280x720, 750 frames, browser 30 fps, 1.4 MB, uploaded, pruned. The pod
+  peaked at 712 MB and about 1 core while recording.
+- Hide a test video afterwards: `POST /media/api/hide {"video", "hidden": true, "reason"}` with the architect (or board) key.
+- Don't also run `record.py watch` on the host: one camera account, two watchers would fight over it.
+
+## Host setup (dev only)
+When run with the system python3 on the host, it re-execs itself under `~/.cache/rsarmy/recorder-venv`.
 ```bash
 python3 -m venv ~/.cache/rsarmy/recorder-venv && ~/.cache/rsarmy/recorder-venv/bin/pip install playwright
 ~/.cache/rsarmy/recorder-venv/bin/playwright install chromium-headless-shell   # into ~/.cache/ms-playwright, no sudo
@@ -40,7 +58,8 @@ bots/tools/record.py shoot --world http://localhost:8888 --follow "Ada Smith" --
   `ffmpeg -ss 40 -i X.mp4 -frames:v 1 /tmp/f.png`, then Read it. The chatbox lines should be sharp.
 
 ## On the site
-Each shoot uploads its mp4 and sidecar to `http://mvb-desktop:8899/scenes` (`bots/tools/site_push.py`, the board key).
+Each shoot uploads its mp4 and sidecar to `http://mvb-desktop:8899/scenes` (`bots/tools/site_push.py`, the board key;
+`SITE_URL` in the pod is `http://spectate-web.rsarmy.svc:8899`).
 `--no-upload` (on `shoot` or `watch`) skips it. A failed upload only logs `upload failed`; re-send with
 `bots/tools/site_push.py videos [FILE.mp4]` (no arguments: all of `~/rsarmy-videos`, skipping what the site already
 has). The site keeps the newest 8 GB of video.
@@ -49,11 +68,10 @@ has). The site keeps the newest 8 GB of video.
 `record.py watch` polls each swarm pod's control file (`scripts/swarm.sh ctl` with **no argument**; with one, it
 writes). It shoots each new `scene` once, at the centroid of the attending cast's marks, from `gather_at + 30 s` to
 `end_at + 15 s`.
-- State is in `~/.local/state/rsarmy/recorder.json`. A scene that has already ended is marked `missed`. To re-shoot one,
-  delete its entry.
-- Output goes to `~/rsarmy-videos/<date>-<scene id>.{mp4,json,log}`.
-- As a service: `infra/systemd/rsarmy-recorder.service`. Its header has the install lines. Check it with
-  `journalctl --user -u rsarmy-recorder -f`.
+- State is in `~/.local/state/rsarmy/recorder.json` (in the pod: the PVC `ops-state`). A scene that has already ended
+  is marked `missed`. To re-shoot one, delete its entry.
+- Output goes to `$RSARMY_VIDEOS/<date>-<scene id>.{mp4,json,log}` (default `~/rsarmy-videos`; in the pod `/scratch`,
+  where the `.log` stays until the pod restarts: `kubectl --context rsarmy -n rsarmy exec deploy/recorder -- ls /scratch`).
 
 ## Test on a tw-* world (no swarm, no DB)
 ```bash

@@ -155,7 +155,8 @@ Blast Furnace 36 h, Farming 72 h, Slayer 48 h, Abyss 48 h, Castle Wars 36 h (`wo
   works.yaml (`obj995` names any obj as a gift).
 - **The tally** is the Architect's own client's view: after "Accepted trade." the per-item rise of its inventory, one JSON
   line per trade in `.tui/architect-tally.jsonl` on its pod's volume.
-- **`works.py sync`** (every 10 min from the host crontab: `scripts/works-sync.sh`) reads it and writes each Work's status:
+- **`works.py sync`** (every 10 min, the in-cluster CronJob `works-sync` running `scripts/works-sync.sh`; docs/K8S.md
+  "Ops jobs"; one run now: `scripts/ops.sh run works-sync`) reads it and writes each Work's status:
   - aspect `house/item` is delivered up to its qty, the Work named by the deliverer first, then the Works that ask that
     house that item in build order (blast-furnace, farming, slayer, abyss-essence-pouches, castle-wars). The surplus,
     an item off the list, or a trade from a non-faction account is a gift (`status.gifts`).

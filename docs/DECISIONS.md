@@ -1271,3 +1271,39 @@ Videos stream with HTTP Range.
   The lore's colours stay. No chart relies on colour alone: one series per titled card, and the map legend names each house.
 - **`site_push.py chronicle` asks the site for the file's sha256** instead of trusting a local stamp. The stamp had
   skipped a fresh site.
+
+## 2026-11-28: The host jobs run in the cluster: ops CronJobs + a recorder Deployment (reverses "Scene recorder runs on the host")
+**Decision:** the host crontab's jobs and the scene recorder move into the `rsarmy` cluster (`infra/k8s/ops/`,
+`scripts/ops.sh`, docs/K8S.md "Ops jobs"). The user, 2026-11-28: "The systems should be installed in minikube, not on
+the local machine".
+- **One small image, `rsarmy/ops`** (debian slim, python3 + pyyaml, the host's kubectl, a clean `git archive` of the
+  files the tools read: bots/tools, bots/data, architect.rs's item table, docs/, scripts/, infra/k8s/). CronJobs
+  `works-sync` (:02 past each ten), `steward` (:07), `site-chronicle` (:04), `board-poster` (suspended).
+  `concurrencyPolicy: Forbid` replaces flock (the scripts keep their flock for host runs).
+- **`kubectl --context rsarmy` works unchanged in a pod.** The image's `/etc/rsarmy/kubeconfig` names its one context
+  `rsarmy` (the in-cluster API server, the pod's ServiceAccount token). No tool learned an "in-cluster" mode, and the
+  guard hook's rule still reads true on the host.
+- **Paths by HOME, not new flags.** Pods run as uid 1000 with `HOME=/home/ops`; the PVC `ops-state` is
+  `~/.local/state/rsarmy` and the Secret `ops-keys` (the host's `~/.config/rsarmy/*`) is `~/.config/rsarmy`. URLs
+  already had env overrides (`BOARD_URL`, `SITE_URL`): the Service `spectate-web.rsarmy.svc:8899`. New env overrides,
+  defaults kept: `RSARMY_VIDEOS`, `RECORD_PRUNE`, `RSARMY_CHRONICLE`, `RSARMY_CLAUDE`.
+- **RBAC `ops`:** bots get/list/watch/patch, works + factions read, works/status patch, pods get/list, and pods/exec
+  only on `swarm-0`, `swarm-rc-0`, `swarm-wood-0`. RBAC can't tell `swarm.sh ctl` (read) from `ctl '{…}'` (write).
+- **The recorder is a Deployment** (`rsarmy/recorder` = ops + Playwright 1.65.2 + chromium-headless-shell + Debian
+  ffmpeg). Videos go to an emptyDir, are uploaded to the site's Scenes page (the spectate-web-media PVC) and pruned
+  (`RECORD_PRUNE=1`). That upload path is what removes the hostPath problem the old ADR rested on.
+- **The chronicle's source of truth is the site's copy.** `site_push.py chronicle` now merges: it adds the site's
+  chapters its file lacks (by id) before any PUT, so neither writer (council.py on the host, the CronJob's PVC copy) can
+  drop the other's chapters. The repo's `bots/data/chronicle.jsonl` only seeds a fresh `$RSARMY_CHRONICLE`.
+**Small calls:**
+- **The steward CronJob is a dry run**, like the host line it replaces (`scripts/steward-run.sh` with no args). `--apply`
+  writes deliver/reserve keys into the swarm pods and posts; turning it on is the orchestrator's call.
+- **board-poster stays on the host for now.** Its "key" is the host's Claude Code login (`claude -p` reads
+  `~/.claude/.credentials.json`, an OAuth token that rotates when refreshed). A copy in a Secret would go stale, and a pod
+  that refreshed it could log the host out. The CronJob waits, suspended, for a long-lived token from
+  `claude setup-token` in the Secret `ops-llm` (`scripts/ops.sh llm-secret`) and the `rsarmy/ops-llm` image (ops plus
+  the host's claude binary, ~400 MB, so not in every ops pod).
+- **Schedules are offset** from the host lines, so the two never race during the hand-over. Works' stage posts are
+  booked in Work `.status.stagesPosted`, which every runner shares.
+**Reverse:** `kubectl --context rsarmy -n rsarmy delete -k infra/k8s/ops` and restore the host crontab lines (in git history
+of `scripts/works-sync.sh` / `steward-run.sh` headers) and `infra/systemd/rsarmy-recorder.service`.

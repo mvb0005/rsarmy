@@ -118,8 +118,9 @@ online, plus the position). It never reads pixels to find out where it is.
   A scene that has already ended is marked `missed`. A failed shoot gets one retry while the scene is still running.
   State is kept in `~/.local/state/rsarmy/recorder.json`. **Remote voices** (scene `remote`, e.g. Runelord at the
   altar) speak where they stand, so their lines are not on camera at the council.
-- **Where it runs:** on the host, as the systemd user unit `infra/systemd/rsarmy-recorder.service`, not in a pod (see the
-  ADR "Scene recorder runs on the host"). Install it with the commands in the unit file's header.
+- **Where it runs:** in the cluster, as the Deployment `recorder` (`infra/k8s/ops/recorder.yaml`, image
+  `rsarmy/recorder`; ADR "The host jobs run in the cluster", which reversed "Scene recorder runs on the host"). It
+  films world-0 on its in-cluster web port, uploads each video to the site and deletes its scratch copy.
 
 ### e) Overseer UI extras (later)
 A side panel (separate small web page) with a fleet table, a tick-time chart, a heatmap of bot

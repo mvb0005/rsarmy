@@ -57,7 +57,9 @@ get their minutes there, and the Architect (the user) posts from the page after 
   the host (mode 600). Ship with `SKIP_BUNDLE=1 scripts/spectate-web.sh`.
 - **Members** each carry a `persona` (voice, quirks, cares, typing), hand-written in `docs/muster-board/personas.json`.
   A bot new to the board is given one by Haiku the first time it posts, and keeps it.
-- **The poster** (`bots/tools/board-poster.py`) runs from the host's cron every 30 minutes. It picks 3 members (Runelord,
+- **The poster** (`bots/tools/board-poster.py`) runs from the host's cron every 30 minutes. Its in-cluster CronJob
+  `board-poster` (docs/K8S.md "Ops jobs") stays suspended until a long-lived token from `claude setup-token` is in the
+  Secret `ops-llm` (`scripts/ops.sh llm-secret`); the host's own Claude login must not be copied into a pod. It picks 3 members (Runelord,
   the Architect and the Chronicler never post; Oathbreaker rarely), gives Haiku each one's persona and live Bot status
   plus the recent threads, and validates every post (author, thread, length, names from the canon and the game's own
   words in `docs/guides/`, no invented Runelord words). It posts what passes and logs each run to

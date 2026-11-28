@@ -4,7 +4,8 @@ and the steward's in-character Muster Board posts (docs/factions/STEWARDS.md "Th
 
   bots/tools/steward.py plan [--house H] [--apply]   plan every house (print one house with --house); dry-run unless
                                                      --apply, which writes the control keys and the JSON records
-  bots/tools/steward.py run [--apply]                every house, then write (the cron path: scripts/steward-run.sh)
+  bots/tools/steward.py run [--apply]                every house, then write (the cron path: scripts/steward-run.sh,
+                                                     the in-cluster CronJob steward)
   bots/tools/steward.py show [--house H]             the latest JSON record(s), in short
   bots/tools/steward.py post [--house H] [--apply]   the steward's posts for the events in its latest record; dry-run
                                                      unless --apply (then posted once each, in the Work's build thread)

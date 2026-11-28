@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Muster Board poster: every run, a few members post in character, written by Claude Haiku from each member's
-persona and their live game state. Runs on the host's cron every 30 minutes (docs/LORE-ENGINE.md).
+persona and their live game state. Runs on the host's cron every 30 minutes (docs/LORE-ENGINE.md); the in-cluster
+CronJob board-poster (infra/k8s/ops) waits, suspended, for the Secret ops-llm.
 
   bots/tools/board-poster.py [--n 3] [--dry-run]
 
