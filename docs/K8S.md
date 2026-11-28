@@ -55,6 +55,11 @@ These were the host crontab and the recorder's systemd unit (ADR "The host jobs 
   docs), `rsarmy/recorder` (ops + Playwright 1.65.2 + chromium-headless-shell + ffmpeg), `rsarmy/ops-llm` (ops + the
   host's claude binary). `scripts/ops.sh image [ops|recorder|llm|all] [sha]` builds into the node's docker, like
   `swarm.sh image`. Commit first: the image is a commit.
+- **Merging is not deploying.** The jobs read the repo files baked into the image (bots/tools, works.yaml and
+  factions.yaml fallbacks, architect.rs's item table, LORE.md, personas.json), not the host's checkout. After a change
+  to any of them lands on main: `scripts/ops.sh image all <sha> && scripts/ops.sh apply --restart` (CronJobs take the
+  new `:dev` on their next run; `--restart` rolls the recorder). `scripts/ops.sh status` shows nothing about the sha;
+  `docker image inspect rsarmy/ops:dev` (label `rsarmy.sha`) does.
 - **In a pod:** uid 1000, `HOME=/home/ops`. The PVC `ops-state` (1 Gi) is `~/.local/state/rsarmy`, the Secret `ops-keys`
   (`scripts/ops.sh secrets`, from `~/.config/rsarmy/*`) is `~/.config/rsarmy`. `/etc/rsarmy/kubeconfig` names the
   in-cluster context `rsarmy`, so `kubectl --context rsarmy` works unchanged. Site/board: `spectate-web.rsarmy.svc:8899`.
@@ -67,7 +72,9 @@ These were the host crontab and the recorder's systemd unit (ADR "The host jobs 
     dry run peaks at 62 MB RSS (the largest child). board-poster: 50m / 256 Mi, limit 1 CPU / 768 Mi (unmeasured; the
     claude CLI).
   - The recorder requests 500m / 768 Mi and is limited to 2 CPU / 2 Gi. During a 25 s shoot on tw-slayer it peaked at
-    **712 MB** (cgroup `memory.peak`, Chromium + ffmpeg) and used **~0.97 cores** while recording. Between shoots it
+    **712 MB** (cgroup `memory.peak`, Chromium + ffmpeg) and used **~0.97 cores** while recording. Length doesn't
+    raise it: MediaRecorder's 1 s chunks are written to the scratch webm as they arrive (record.py `Recorder`), so a
+    5-minute scene adds ~300 MB of webm on scratch, not memory. Between shoots it
     idles at a few MB of python. `/dev/shm` is a 512 Mi memory emptyDir, and scratch is a 4 Gi emptyDir; videos are
     pruned after upload.
   - Total new requests are about 0.56 CPU / 0.9 Gi, well inside the 10 CPU / 24 GB budget. Node requests were 4.7 CPU / 7 GB before.

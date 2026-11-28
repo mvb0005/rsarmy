@@ -1305,5 +1305,12 @@ the local machine".
   the host's claude binary, ~400 MB, so not in every ops pod).
 - **Schedules are offset** from the host lines, so the two never race during the hand-over. Works' stage posts are
   booked in Work `.status.stagesPosted`, which every runner shares.
-**Reverse:** `kubectl --context rsarmy -n rsarmy delete -k infra/k8s/ops` and restore the host crontab lines (in git history
-of `scripts/works-sync.sh` / `steward-run.sh` headers) and `infra/systemd/rsarmy-recorder.service`.
+**Reverse:** `kubectl --context rsarmy -n rsarmy delete -k infra/k8s/ops`, restore `infra/systemd/rsarmy-recorder.service`
+from git history, and put back the host crontab lines as they were on 2026-11-28:
+```
+*/30 * * * * cd /home/mvb/rsarmy && PATH=/usr/local/bin:/usr/bin:/bin:/home/mvb/.local/bin /usr/bin/flock -n /home/mvb/.local/state/rsarmy/board-poster.lock /usr/bin/python3 bots/tools/board-poster.py >> /home/mvb/.local/state/rsarmy/board-poster.log 2>&1
+*/10 * * * * cd /home/mvb/rsarmy && PATH=/usr/local/bin:/usr/bin:/bin:/home/mvb/.local/bin scripts/works-sync.sh >> /home/mvb/.local/state/rsarmy/works-sync.log 2>&1
+5-59/10 * * * * cd /home/mvb/rsarmy && PATH=/usr/local/bin:/usr/bin:/bin:/home/mvb/.local/bin /usr/bin/flock -n /home/mvb/.local/state/rsarmy/steward.lock scripts/steward-run.sh >> /home/mvb/.local/state/rsarmy/steward.log 2>&1
+*/10 * * * * cd /home/mvb/rsarmy && /usr/bin/python3 bots/tools/site_push.py chronicle >> /home/mvb/.local/state/rsarmy/site-push.log 2>&1
+```
+The state the host left behind stays in `~/.local/state/rsarmy`; the PVC copy has moved on from it.
