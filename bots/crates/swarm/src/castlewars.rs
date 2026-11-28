@@ -304,7 +304,7 @@ impl Brain {
         if slot % 2 == 0 { Role::Barricader } else { Role::Gunner }
     }
 
-    fn click(&mut self, w: &World, what: &str) -> bool {
+    pub fn click(&mut self, w: &World, what: &str) -> bool {
         if self.last_what == what && w.frames < self.last + RESEND { return false; }
         self.last = w.frames;
         self.last_what = what.to_string();
@@ -580,7 +580,9 @@ pub enum Stage { Ring, ToLobby, Lobby, Play, Tickets, Home }
 #[derive(Debug, Clone)]
 struct Trip { key: String, sworn: bool, home: (u8, i32, i32), stage: Stage, brain: Brain, start: std::time::Instant, played: bool, ring_tried: bool, tickets0: u32, said: String,
     /// the game-over payout message seen (the tickets land in the same tick as the teleport to the lobby), and when it ended
-    paid: bool, over: Option<std::time::Instant> }
+    paid: bool, over: Option<std::time::Instant>,
+    /// a game was too far on to earn tickets: wait in the lobby until this, then go in for the next one
+    rejoin: Option<std::time::Instant> }
 
 /// a whole trip (ring, travel, waiting up to a game's length, the game, the way home) is abandoned after this
 pub const TRIP_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -591,6 +593,9 @@ static TRIP_DONE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet
 });
 static TRIPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Trip>>> = std::sync::LazyLock::new(Default::default);
 
+/// the content's wait between games and the minutes in a game that earn tickets (castlewars.constant)
+pub const WAIT_MINUTES: u32 = 2;
+pub const TICKET_MINUTES: u32 = 15;
 /// the Ring of Duelling (8 charges down to 1): rubbed from the inventory, it is the way to the lobby and back
 pub const RINGS: [u16; 8] = [2552, 2554, 2556, 2558, 2560, 2562, 2564, 2566];
 pub fn ring_held(w: &World) -> bool { RINGS.iter().any(|r| w.inv.count(*r) > 0) }
@@ -630,15 +635,22 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
     use crate::exec::{Action, BankOp};
     use crate::webwalk::render::Goal;
     let Some((x, z, level)) = w.pos() else { return on_trip(name) };
-    let event = |m: String| sh.lock().unwrap().event(format!("{name}: {m}"));
+    // lock order: Shared before TRIPS, never the other way (rcarmy reads trip_state under Shared). The trip's lines are
+    // collected here and sent to Shared once TRIPS is released (`Lines` drops after `trips`: declared first).
+    let sworn_label = crate::oath::sworn(&sh.lock().unwrap(), name);
+    struct Lines<'a> { name: &'a str, sh: &'a std::sync::Arc<std::sync::Mutex<crate::army::Shared>>, v: std::cell::RefCell<Vec<String>> }
+    impl Drop for Lines<'_> { fn drop(&mut self) { let v = self.v.take(); if !v.is_empty() { let mut s = self.sh.lock().unwrap(); for l in v { s.event(format!("{}: {l}", self.name)); } } } }
+    let lines = Lines { name, sh, v: Default::default() };
+    let event = |m: String| lines.v.borrow_mut().push(m);
     let mut trips = TRIPS.lock().unwrap();
     if !trips.contains_key(name) {
         let entry = TRIP_ENTRIES.lock().unwrap().iter().find(|e| e.bot.eq_ignore_ascii_case(name) && !trip_done(&e.key())).cloned();
         let Some(e) = entry else { return false };
-        if !safe || w.chat.is_some() || w.main_if.is_some() || exec.in_dialog() { return false; }
-        let sworn = e.sworn || crate::oath::sworn(&sh.lock().unwrap(), name);
+        // (not in the first frames after a login: the inventory isn't sent yet, and "no ring" would be a false skip)
+        if !safe || w.frames < 20 || w.chat.is_some() || w.main_if.is_some() || exec.in_dialog() { return false; }
+        let sworn = e.sworn || sworn_label;
         exec.set(vec![]);
-        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new(), paid: false, over: None };
+        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new(), paid: false, over: None, rejoin: None };
         trips.insert(name.to_string(), t);
         event(format!("CASTLEWARS: leaving its job at ({x},{z},{level}) for a game{}", if sworn { " (sworn Unbanked: no bank)" } else { "" }));
     }
@@ -724,6 +736,19 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
                 t.stage = Stage::Tickets;
                 return true;
             }
+            // [OSW]: tickets need 15 minutes in the game. A waiting room shows the minutes to the next game (the running
+            // game's minutes plus the 2 between games), and a spot can open mid-game at any moment: with too little of
+            // the running game left to earn tickets, a bot playing for its own points steps out and comes back for the
+            // next one (ours: the choice; the rule is today's)
+            if !t.played && v.waiting != 0 && v.minutes > WAIT_MINUTES && v.minutes - WAIT_MINUTES < TICKET_MINUTES + 1 {
+                let back = v.minutes.saturating_sub(WAIT_MINUTES);
+                t.rejoin = Some(std::time::Instant::now() + std::time::Duration::from_secs(back as u64 * 60));
+                t.said = format!("a game {back} min from its end: out until the next one");
+                let (loc, at) = if v.waiting == SARA { (LOC_SARA_WAIT_EXIT, SARA_WAIT_EXIT) } else { (LOC_ZAM_WAIT_EXIT, ZAM_WAIT_EXIT) };
+                if t.brain.click(w, "wait exit") { out.op_loc(1, loc, at.0, at.1, true); }
+                return true;
+            }
+            if !t.played && in_lobby(x, z) && t.rejoin.is_some_and(|r| std::time::Instant::now() < r) { return true; }
             let slot = name.bytes().fold(0u32, |a, c| a.wrapping_mul(31).wrapping_add(c as u32));
             if let Some(l) = t.brain.tick(w, out, slot) { t.said = l; }
             true

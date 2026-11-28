@@ -370,7 +370,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // its job until it is back there; the job's planner resumes the think it ends
                 let cw_safe = !army::in_trade(&w);
                 if swarm::castlewars::trip_tick(name, &mut w, &mut ss.out, &mut exec, sh, cw_safe) {
-                    { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.online = true; l.pos = w.pos(); l.state = swarm::castlewars::trip_state(name); }
+                    let st = swarm::castlewars::trip_state(name); // (TRIPS before Shared: never both held)
+                    { let mut s = sh.lock().unwrap(); let l = s.live.entry(name.into()).or_default(); l.online = true; l.pos = w.pos(); l.state = st; }
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     continue;
                 }
