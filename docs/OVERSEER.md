@@ -16,7 +16,10 @@
   shell: a nav banner, light and dark themes, and the house cape colours. It has these pages: Spectate (`/`), Map
   (`/?view=map`), the Muster Board (`/board`), **Houses** (`/houses`: leader, creed, motto, members online/total by job,
   Works and toll progress), **Works** (`/works`: paid, stage posts, keystones, aspects by kind, the Architect's thread),
-  **Bots** (`/bots`: the roster with filters) and **Incidents** (`/incidents`: triage clusters). JSON from the CRs:
+  **Bots** (`/bots`: the roster with filters; `/bots/<name>`: one bot's profile), **Incidents** (`/incidents`: triage
+  clusters), **Scenes** (`/scenes`: the recorded videos with their scripts), **Stewards** (`/stewards`: each house's
+  orders) and **Chronicle** (`/chronicle`: chapters, the Architect's word and scenes on one timeline). The host pushes
+  videos, steward records and the chronicle to the site (`bots/tools/site_push.py`, `overseer/web/media.mjs`). JSON from the CRs:
   `/api/houses`, `/api/works`, `/api/bots` (`overseer/web/kube.mjs`, a read-only ServiceAccount). Page list:
   `overseer/web/README.md`. The Spectate page is the dashboard, plus a **map view**
   (`?view=map`, `m`) that shows every online bot on the game's world map, coloured by job. The dots follow the
@@ -102,7 +105,9 @@ online, plus the position). It never reads pixels to find out where it is.
   disk. ffmpeg then does a lanczos scale and pads to `--size` (default 1280×720), as H.264 CRF 18, yuv420p, faststart.
   The sidecar `.json` records the browser's real frame rate (`source_fps`).
 - **Output:** `~/rsarmy-videos/<date>-<id>.mp4` and `.json` (scene id, lines, cast, world, camera, times, ffprobe), plus
-  `.log` for watched scenes. All of it is outside git.
+  `.log` for watched scenes. All of it is outside git. Each shoot then uploads the mp4 and sidecar to the site's
+  **Scenes** page (`http://mvb-desktop:8899/scenes`, `bots/tools/site_push.py`; `--no-upload` skips it). A failed upload
+  never fails the shoot; backfill with `bots/tools/site_push.py videos`.
 - **watch:** every 20 s it reads each swarm pod's control file (`scripts/swarm.sh ctl` with no argument, which is
   read-only) and shoots every new `scene` once:
   - from `gather_at + 30 s` to `end_at + 15 s`;

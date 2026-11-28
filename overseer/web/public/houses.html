@@ -36,6 +36,11 @@
         details p { margin: 6px 0 0; font-size: 13px; }
         .meta { font-size: 12.5px; }
         .architect { border-top: 4px solid var(--h-architect); }
+        .links { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; }
+        .links a { color: var(--muted); }
+        .talk { font-size: 13px; margin-top: 3px; }
+        .talk a { text-decoration: none; font-weight: 600; }
+        .desk { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; align-items: center; }
         .architect .pad { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; }
     </style>
 </head>
@@ -54,7 +59,7 @@
     const { esc, kfmt, getJSON, house, HOUSES } = RS;
     // the Muster Hall thread of each Work (bots/tools/works.py THREAD)
     const THREAD = { 'blast-furnace': 'build-blast', farming: 'build-farming', slayer: 'build-slayer', 'abyss-essence-pouches': 'build-abyss', 'castle-wars': 'build-castle-wars' };
-    let data = null, bots = [], online = new Set(), board = null;
+    let data = null, bots = [], online = new Set(), board = null, stewards = {};
     const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
     const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
 
@@ -109,11 +114,17 @@
         const leaders = [leaderLine(s.leader, 'leader')];
         if (f.id === 'iron-oath') leaders.push(leaderLine('Ada Steel', 'founder'));
         const shunned = mine.filter(b => b.shunned).length;
-        return `<article class="card house" style="--hcol:var(--h-${h.key})">
+        // the house's steward (its latest record, pushed by steward.py) and the board threads its members spoke in last
+        const stw = stewards[f.id];
+        const names = new Set(mine.map(b => norm(b.name)));
+        const talk = board ? (board.threads ?? []).map(t => ({ t, ps: (t.posts ?? []).filter(p => names.has(norm(p.author))) })).filter(x => x.ps.length)
+            .map(x => ({ ...x, last: x.ps.reduce((m, p) => p.at > m ? p.at : m, '') })).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 4) : [];
+        return `<article class="card house" id="${f.id}" style="--hcol:var(--h-${h.key})">
             <div class="top"><canvas class="cape" width="8" height="10" data-key="${h.key}" aria-hidden="true"></canvas>
                 <div><h2>${esc(s.title ?? f.id)}</h2><div class="creed">${esc(s.creed ?? '')}</div></div></div>
             ${s.motto ? `<div class="motto">${esc(s.motto)}</div>` : ''}
             <section>${leaders.join('')}</section>
+            <section class="links"><a href="/bots?house=${f.id}">roster</a><a href="/?view=map&group=h:${f.id}&color=house">on the map</a><a href="/stewards#${f.id}">steward</a><a href="/works#${esc(s.season1 ?? '')}">its work</a></section>
             <section class="meta kv">
                 <span>seat</span><span>${esc(s.seat ?? '–')}</span>
                 <span>house</span><span>${esc(s.house?.name ?? '–')}${s.house?.place ? ` <span class="faint">· ${esc(s.house.place)}${s.house.wildernessLevel != null ? `, Wilderness ${s.house.wildernessLevel}` : ''}</span>` : ''}</span>
@@ -142,6 +153,9 @@
                         <span class="n num">${kfmt(d)} / ${kfmt(a.qty)}</span>`;
                 }).join('')}</div>` : ''}
             </section>
+            ${stw ? `<section><div class="kicker">The steward</div><div style="font-size:13px"><a href="${RS.botHref(stw.steward)}" style="font-weight:600;text-decoration:none">${esc(stw.steward)}</a>
+                <span class="faint">· ${(stw.requests ?? []).length} orders · ${(stw.consolidate ?? []).length + (stw.deliver ?? []).length} moves · planned ${RS.ago(stw.at)}</span></div></section>` : ''}
+            ${talk.length ? `<section><div class="kicker">Lately on the board</div>${talk.map(x => `<div class="talk"><a href="/board#t-${esc(x.t.id)}">${esc(x.t.title)}</a> <span class="faint">· ${x.ps.length} post${x.ps.length === 1 ? '' : 's'} by the house · ${RS.ago(x.last)}</span></div>`).join('')}</section>` : ''}
             ${s.backstory ? `<section><details><summary>The house's story</summary><p>${esc(s.backstory)}</p></details></section>` : ''}
         </article>`;
     }
@@ -154,18 +168,25 @@
         if (!fs.length) { el.innerHTML = '<div class="empty">No Faction objects yet.</div>'; return; }
         const arch = bots.find(b => b.group === 'architect');
         const unaffiliated = bots.filter(b => !b.faction && b.group !== 'architect').length;
+        // the Architect's desk: what each house has delivered across every Work (status.delivered), and the gifts
+        const given = new Map();
+        for (const w of data.works) for (const [k, n] of Object.entries(w.status?.delivered ?? {})) { const hh = k.split('/')[0]; given.set(hh, (given.get(hh) ?? 0) + n); }
+        const gifts = Object.entries(data.works[0]?.status?.gifts ?? {});
         el.innerHTML = fs.map(card).join('') + `<article class="card architect"><div class="pad">
             <div><div class="kicker">Above the houses</div><b style="font:700 15px var(--pixel);color:var(--h-architect)">The Architect</b></div>
             <div class="muted" style="flex:1;min-width:220px">Holds the treasury, hands out recruits, grants charters for new works and names champions. It speaks rarely, through the leaders. Its desk is at the north end of the Edgeville bank.</div>
             <div>${arch ? `<span class="dot ${online.has(norm(arch.name)) ? 'on' : ''}"></span> account <a href="${RS.botHref(arch.name)}">${esc(arch.name)}</a>` : ''}${unaffiliated ? ` · <span class="faint">${unaffiliated} bots in no house</span>` : ''}</div>
+            <div style="flex-basis:100%"><div class="kicker" style="margin-top:6px">The desk: delivered across every Work</div>
+                <div class="desk">${HOUSES.map(x => `<span><span class="swatch" style="background:var(--h-${x.key})"></span> ${esc(x.short)} <b class="num">${kfmt(given.get(x.id) ?? 0)}</b></span>`).join('')}
+                ${gifts.length ? `<span class="faint">gifts: ${gifts.map(([k, n]) => `${esc(item(k))} ${kfmt(n)}`).join(', ')}</span>` : ''}</div></div>
         </div></article>`;
         el.querySelectorAll('canvas.cape').forEach(c => cape(c, c.dataset.key));
     }
 
     async function poll() {
         try {
-            const [h, b, p] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null)]);
-            data = h; bots = b.bots ?? [];
+            const [h, b, p, st] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null), getJSON('/media/api/stewards').catch(() => ({}))]);
+            data = h; bots = b.bots ?? []; stewards = st;
             if (p) online = new Set(p.players.map(x => norm(x.name)));
             document.getElementById('msg').innerHTML = h.error ? `<div class="banner bad">The army's records: ${esc(h.error)}${h.ageS != null ? ` (showing data ${RS.age(h.ageS)} old)` : ''}</div>`
                 : p ? '' : '<div class="banner">The world is unreachable: online counts are unknown.</div>';

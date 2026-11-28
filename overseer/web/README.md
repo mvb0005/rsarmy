@@ -14,13 +14,20 @@ Faction CR ids (`falador-charter`) to the board's short keys (`charter`).
 
 | path | file | what |
 |---|---|---|
-| `/` | `index.html` | the spectate dashboard: 4 game panes, account list, stats strip, detail. `?view=map` / `?view=triage`, `?sel=`, `?watch=`, `?group=`, `?engine=`, `?lowmem=` |
-| `/?view=map` | `index.html` + `map.html` | every online bot on the game's world map. The banner's Spectate and Map tabs switch the page in place |
+| `/` | `index.html` | the spectate dashboard: 4 game panes, account list, stats strip, detail. `?view=map` / `?view=triage`, `?sel=`, `?watch=`, `?group=` (also `h:<house>`), `?color=house`, `?engine=`, `?lowmem=` |
+| `/?view=map` | `index.html` + `map.html` | every online bot on the game's world map, coloured by job or by house (legend toggle). The list's house filter narrows the dots. The banner's Spectate and Map tabs switch the page in place |
 | `/board` | `board.html` | the Muster Board (`board.mjs`), the 2003-forum look inside the shell, light and dark |
 | `/houses` | `houses.html` | each Faction: leader (online dot, board sig), creed, motto, seat, Wilderness house, cape; members online/total by job; its Season 1 Work and the fittings it owes the others |
 | `/works` | `works.html` | each Work: paid with the 25/50/75/100 stage posts, keystones, aspects by kind (tolls v2) or one toll group (v1), each aspect's basis on click, gifts, the Architect's thread |
 | `/bots` | `bots.html` | the roster: every Bot CR joined with the world's online list (combat, total, xp/h); filter by house, job, online, incident or error; sortable |
-| `/incidents` | `incidents.html` | the triage clusters from the army feed (`bots/tools/triage.py`), with each bot one click from Spectate |
+| `/incidents` | `incidents.html` | the triage clusters from the army feed (`bots/tools/triage.py`), each bot one click from its profile |
+| `/bots/<name>` | `bot.html` | one bot: house, job, live stats, skills, inventory/worn/bank, state and error, its triage clusters and last incident, its board persona and posts; watch / on-the-map buttons |
+| `/scenes` | `scenes.html` | the recorded scenes (`/media`): a player with the scene's script beside it (click a line to seek; the spoken line is highlighted), cast links, the chronicle chapter's prose; a grid of every video |
+| `/stewards` | `stewards.html` | each house's latest steward record (`/media`): orders (jobs, training, asks) in words, moves this run, what is asked of it, owed per Work, stock / reserved / kept / surplus, the steward's board posts |
+| `/chronicle` | `chronicle.html` | a timeline: the Chronicler's chapters (prose, tension, lines, the scene if filmed), the Architect's board posts, scenes; filter by kind |
+
+The Houses page also carries each house's steward, the board threads its members spoke in last, links to its roster,
+map, steward and Work, and the Architect's desk (delivered across every Work, by house, and the gifts).
 
 ## Server
 - `server.mjs`: static files from `public/` (and `/houses` etc. without `.html`), plus `/spectate/*` proxied to
@@ -31,6 +38,18 @@ Faction CR ids (`falador-charter`) to the board's short keys (`charter`).
   job, state, position, hp, incident, error). Each carries `ageS` and `error`. The last good lists are kept on a failure.
 - `board.mjs`: the Muster Board API (unchanged; callers `bots/tools/board.py`, `architect.py`, `board-announce.py`,
   `board-poster.py`, `council.py`). SQLite at `$BOARD_DB` on the PVC.
+- `media.mjs`: what the host pushes (the pod never reads the host). Files on their own PVC, `spectate-web-media` (10Gi,
+  mounted at `/media`):
+  - `PUT /media/api/videos/<name>.mp4|.json`: a scene video and its sidecar (send the sidecar first). After each mp4,
+    **retention** keeps the newest videos (by the sidecar's `recording_started`) whose sizes add up to `MEDIA_KEEP_GB`
+    (8). The newest is always kept. An older video backfilled past the budget is deleted again at once (`kept: false`).
+  - `GET /media/videos/<name>.mp4` streams with HTTP Range (206 / 416), so a `<video>` seeks. `GET /media/api/videos` lists them.
+  - `PUT /media/api/stewards/<house>.json`, `GET /media/api/stewards`; `PUT /media/api/chronicle` (the whole jsonl),
+    `GET /media/api/chronicle`.
+  - Writes take the board's key (`BOARD_TOKEN`; `MEDIA_TOKEN` overrides). The host side is `bots/tools/site_push.py`
+    (key `~/.config/rsarmy/board-token`): `record.py shoot` uploads each video unless `--no-upload`; `steward.py` pushes
+    each record it writes; `site_push.py chronicle` is the cron path (it skips an unchanged file); `site_push.py videos`
+    backfills `~/rsarmy-videos`.
 - `/paths`: the bots' live web-walk trips (fed by `scripts/spectate-feed.py`).
 - Game panes are iframes of `pane.html?spectate=…`: the engine's spectate page with **our** webclient build in
   `public/client/`. Its cache files (any GET that isn't a static file) and its websocket (upgrade) are proxied to world-0,
@@ -53,7 +72,8 @@ cp server/webclient/out/mapview.js overseer/web/public/ && mkdir -p overseer/web
   cp server/engine/data/pack/mapview/worldmap.jag overseer/web/public/
 kubectl --context rsarmy proxy --port 18001 &          # the CRs, for /api/*
 PORT=18899 WORLD_URL=http://127.0.0.1:8888 KUBE_API=http://127.0.0.1:18001 \
-  BOARD_DB=/tmp/board.db BOARD_TOKEN=localtest node overseer/web/server.mjs
+  BOARD_DB=/tmp/board.db BOARD_TOKEN=localtest MEDIA_DIR=/tmp/media node overseer/web/server.mjs
+SITE_URL=http://127.0.0.1:18899 SITE_TOKEN=localtest bots/tools/site_push.py all   # videos, stewards, chronicle
 ```
 Never point a test at the live board (:8899). Load a copy of it with `GET :8899/board/api/state` → `POST /board/api/import`,
 and test callers with `BOARD_URL=http://127.0.0.1:18899`.
