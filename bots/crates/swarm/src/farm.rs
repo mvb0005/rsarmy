@@ -1492,6 +1492,7 @@ pub fn guardian_on_me(w: &World) -> Option<(u16, u16)> {
     let mine = w.pid.map(|p| p.wrapping_add(32768))?; // (face-entity of a player: slot + 32768)
     w.npcs.list.iter().find(|n| crate::events::is_guardian(n.ntype) && n.face == mine && w.dist(n.x, n.z) <= 8).map(|n| (n.ntype, n.nid))
 }
+const KIT_EVERY: Duration = Duration::from_secs(5);
 /// fleet::think, every pilot (on shift or not): its kit orders on the book (supply.rs `Orderer::Pilot`), and on its shift in its pen
 /// the courier's delivery. A hub Digger (never on shift) orders nothing.
 pub fn kit_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
@@ -1500,6 +1501,13 @@ pub fn kit_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<
     if hub { return; }
     let next = next_window(offset_of(name), crate::army::epoch());
     let receive = on_shift(name) && pen_for(name, w).is_some_and(|p| p.here(w)) && guardian_on_me(w).is_none();
+    // (127 pilots: away from a delivery, the orders every KIT_EVERY are enough; the book recomputes them every 4 s anyway)
+    {
+        static LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+        let mut l = LAST.lock();
+        if !receive && !in_trade(w) && l.get(name).is_some_and(|t| t.elapsed() < KIT_EVERY) { return; }
+        l.insert(name.to_string(), Instant::now());
+    }
     crate::supply::fighter_tick(name, w, out, exec, sh, ctl, crate::supply::Orderer::Pilot { next, receive });
 }
 /// fleet::think, a pilot on shift: a skill guardian that came for it is left to the events' walk-off (no fight: shift_tick and

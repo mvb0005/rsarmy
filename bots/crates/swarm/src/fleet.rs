@@ -2954,7 +2954,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     if crate::farm::shift_job(m.job) && !on_stage {
         crate::farm::kit_tick(name, w, out, exec, sh, &mut ss.kit);
         if crate::farm::on_shift(name) { crate::farm::shift_guardian(name, w, sh); }
-        if crate::supply::picking(name) { at_desk = true; }
+        // (hold_for_pickup, not picking: it refreshes the hold, and a stale one would park the pilot for good)
+        if crate::farm::on_shift(name) && crate::supply::hold_for_pickup(name, w) { at_desk = true; }
     }
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock(); desk_site_of(&s, name) } else { None };
