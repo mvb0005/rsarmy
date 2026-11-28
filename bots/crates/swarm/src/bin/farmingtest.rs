@@ -12,6 +12,9 @@
 //! stump for roots, Heskel felling a tree for 200 coins, a tree dying.
 //! `--phase cure`: the bot's own farm run (task::farming::step through the real Exec) plants, sees a disease the
 //! test cheat put on its growing potatoes, comes back and cures it with plant cure.
+//! `--phase f2`: a fruit tree (Catherby), a bush (Rimmington) and a hops patch (Lumbridge), each through its cycle:
+//! rake, plant (a sapling grown from a plant pot for the fruit tree), disease and its cure, the gardener's protection,
+//! growth, check-health, picking and regrowth, chopping and the stump, hops watering and harvest, clearing.
 //! `--phase stale`: the stale-view reproduction (a weed regrows at the 5-minute tick of a raked, empty allotment; an
 //! op that catches up and refuses must carry the new view). Natural: it waits for the account's next growth tick.
 //! `--phase restart-check` (after `kubectl rollout`-free container restart) checks a planted crop kept its stage.
@@ -168,6 +171,9 @@ async fn main() -> Result<()> {
     }
     if phase == "cure" {
         return cure_phase(&ep, a, &a_name).await;
+    }
+    if phase == "f2" {
+        return f2_phase(&ep, &ids, a, &a_name).await;
     }
     if phase == "trees" {
         return trees(&ep, &ids, a, &a_name).await;
@@ -877,5 +883,169 @@ async fn cure_phase(ep: &Endpoint, mut a: Bot, name: &str) -> Result<()> {
     let cured = reports.iter().find(|r| r.contains("cured"));
     anyhow::ensure!(cured.is_some(), "FAIL cure: no run cured the potatoes ({reports:?})");
     pass(&format!("cure: the bot saw its diseased potatoes and cured them on its own run ({})", cured.unwrap()));
+    Ok(())
+}
+
+/// F2 (fruit trees, bushes, hops): one patch of each through its cycle.
+async fn f2_phase(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
+    let d = swarm::task::farming::data().context("farming.json")?;
+    for c in ["setvar tutorial 1000", "tele 0,44,53,46,38", "setstat farming 99", "setstat woodcutting 99"] { a.cheat(c).await?; }
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut a = Bot::login(ep, name).await?;
+    a.pump(2500).await?;
+    let clear_inv = |a: &Bot| -> Vec<(usize, u16)> { a.w.inv.slots.iter().enumerate().filter_map(|(i, s)| s.map(|(o, _)| (i, o))).collect() };
+    for (i, o) in clear_inv(&a) { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(500).await?; }
+    let (rake, spade, secateurs, can8, cure) = (ids.o("obj377_5341"), ids.o("spade"), ids.o("obj377_5329"), ids.o("obj377_5340"), ids.o("obj377_6036"));
+    let f2 = |site: &str| d.f2_sites.get(site).cloned().with_context(|| format!("f2 site {site}"));
+    let kind_at = |b: &Bot, t: [i32; 2]| b.w.loc_changed_shape(t[0], t[1], 10).and_then(|id| d.shows(id)).map(|s| (s.kind.clone(), s.stage));
+    // the gardener's protection: Talk-to, the first option, Pay
+    async fn pay(a: &mut Bot, ids: &Ids, npc: u16, three: bool) -> Result<()> {
+        let nid = a.w.npcs.list.iter().find(|n| n.ntype == npc).map(|n| n.nid).context("the gardener is not in view")?;
+        a.ss.out.op_npc(1, nid); a.send().await?;
+        choose(a, ids, if three { "multi3" } else { "multi2" }, 1).await?;
+        choose(a, ids, "multi2", 1).await?;
+        a.ss.out.resume(); a.send().await?; a.pump(900).await
+    }
+
+    // ---- fruit tree: Catherby (Ellena) ----
+    let s = f2("catherby")?;
+    let t = s.tiles[0];
+    let k = |a: &Bot| kind_at(a, t);
+    for c in ["give obj377_5341 1", "give spade 1", "give obj377_5325 1", "give obj377_5329 1", "give obj377_5350 1", "give obj377_5283 1",
+              "give obj377_5340 1", "give obj377_5986 9", "give rune_axe 1"] { a.cheat(c).await?; }
+    println!("{name}: fruit tree patch at {:?} shows {:?}", t, k(&a));
+    let seq = a.use_on(t[0], t[1], s.base, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    let (pot, filled, seed, seedling, sapling) = (ids.o("obj377_5350"), ids.o("obj377_5354"), ids.o("obj377_5283"), ids.o("obj377_5480"), ids.o("obj377_5496"));
+    let seq = a.use_on(t[0], t[1], s.base, pot).await?;
+    a.wait_msg(seq, "fill the plant pot", 15).await?;
+    let (s1, s2) = (a.w.inv.first_slot(seed).context("seed")?, a.w.inv.first_slot(filled).context("pot")?);
+    let seq = a.w.msg_seq; a.ss.out.op_held_u(seed, s1, filled, s2); a.send().await?;
+    a.wait_msg(seq, "sow the seed", 10).await?;
+    let (s1, s2) = (a.w.inv.first_slot(can8).context("can")?, a.w.inv.first_slot(seedling).context("seedling")?);
+    let seq = a.w.msg_seq; a.ss.out.op_held_u(can8, s1, seedling, s2); a.send().await?;
+    a.wait_msg(seq, "water the seedling", 10).await?;
+    a.wait("the apple sapling (next 5-minute tick)", 320, move |b| b.count(sapling) == 1).await?;
+    pass("fruit sapling: pot filled, apple seed sown, watered, an apple sapling at the farming tick");
+    a.pump(2500).await?;
+    if k(&a).is_some_and(|x| x.0 == "weeds") { let seq = a.use_on(t[0], t[1], s.base, rake).await?; a.wait_msg(seq, "successfully clear", 40).await?; }
+    let seq = a.use_on(t[0], t[1], s.base, sapling).await?;
+    a.wait_msg(seq, "You plant the apple", 15).await?;
+    a.wait("the apple sapling planted", 5, |b| k(b).is_some_and(|x| x.0 == "growing" && x.1 == Some(0))).await?;
+    pass("fruit plant: apple sapling planted (stage 0 shown)");
+    a.cheat("~farmf2advance 160").await?;
+    a.wait("apple stage 1", 5, |b| k(b).is_some_and(|x| x.0 == "growing" && x.1 == Some(1))).await?;
+    a.cheat("~farmf2disease 3").await?;
+    a.wait("the diseased apple tree", 5, |b| k(b).is_some_and(|x| x.0 == "diseased")).await?;
+    let seq = a.use_on(t[0], t[1], s.base, secateurs).await?;
+    a.wait_msg(seq, "restored to health", 15).await?;
+    a.wait("the pruned apple tree", 5, |b| k(b).is_some_and(|x| x.0 == "growing")).await?;
+    pass("fruit disease: diseased, pruned with secateurs, healthy");
+    pay(&mut a, ids, s.gardener.npc, true).await?;
+    let seq = a.op(2, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "A gardener is looking after this patch", 15).await?;
+    pass("fruit payment: Ellena took the 9 sweetcorn and protects the tree");
+    a.cheat("~farmf2advance 800").await?;
+    a.wait("the grown apple tree to check", 5, |b| k(b).is_some_and(|x| x.0 == "check")).await?;
+    let seq = a.op(1, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "perfect health", 15).await?;
+    a.wait("six apples", 5, |b| k(b) == Some(("fruit".into(), Some(6)))).await?;
+    pass("fruit grown: 6 x 160 minutes, checked, six apples on the tree");
+    let apples = ids.o("cooking_apple");
+    let _ = a.op(1, t[0], t[1], s.base).await?;
+    a.wait("all six apples picked", 30, move |b| b.count(apples) == 6).await?;
+    a.wait("the bare tree", 5, |b| k(b) == Some(("fruit".into(), Some(0)))).await?;
+    a.cheat("~farmf2advance 40").await?;
+    a.wait("an apple regrown", 5, |b| k(b) == Some(("fruit".into(), Some(1)))).await?;
+    let _ = a.op(1, t[0], t[1], s.base).await?;
+    a.wait("the seventh apple", 10, move |b| b.count(apples) == 7).await?;
+    pass("fruit picking: six apples picked one by one, one regrew in 40 minutes and was picked");
+    let seq = a.op(1, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "chop down the tree", 15).await?;
+    a.wait("the stump", 5, |b| k(b).is_some_and(|x| x.0 == "stump")).await?;
+    let seq = a.use_on(t[0], t[1], s.base, spade).await?;
+    a.wait_msg(seq, "cleared this patch", 15).await?;
+    a.wait("the cleared fruit patch", 5, |b| k(b).is_some_and(|x| x.0 == "empty")).await?;
+    pass("fruit clear: chopped to a stump, dug up, patch clear");
+
+    // ---- bush: Rimmington (Taria) ----
+    for (i, o) in clear_inv(&a) { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(400).await?; }
+    let s = f2("rimmington")?;
+    let t = s.tiles[0];
+    let k = |a: &Bot| kind_at(a, t);
+    for c in ["tele 0,45,50,58,19", "give obj377_5341 1", "give obj377_5343 1", "give spade 1", "give obj377_5329 1", "give obj377_5101 1", "give obj377_5478 4"] { a.cheat(c).await?; }
+    a.pump(2000).await?;
+    println!("{name}: bush patch at {:?} shows {:?}", t, k(&a));
+    let seq = a.use_on(t[0], t[1], s.base, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    let seq = a.use_on(t[0], t[1], s.base, ids.o("obj377_5101")).await?;
+    a.wait_msg(seq, "You plant the redberry", 15).await?;
+    a.wait("the redberry seedling", 5, |b| k(b).is_some_and(|x| x.0 == "growing" && x.1 == Some(0))).await?;
+    a.cheat("~farmf2advance 20").await?;
+    a.wait("redberry stage 1", 5, |b| k(b).is_some_and(|x| x.0 == "growing" && x.1 == Some(1))).await?;
+    a.cheat("~farmf2disease 5").await?;
+    a.wait("the diseased bush", 5, |b| k(b).is_some_and(|x| x.0 == "diseased")).await?;
+    let seq = a.use_on(t[0], t[1], s.base, secateurs).await?;
+    a.wait_msg(seq, "restored to health", 15).await?;
+    pass("bush: raked, redberry planted, diseased and pruned");
+    pay(&mut a, ids, s.gardener.npc, false).await?;
+    let seq = a.op(2, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "A gardener is looking after this patch", 15).await?;
+    pass("bush payment: Taria took the 4 sacks of cabbages");
+    a.cheat("~farmf2advance 100").await?;
+    a.wait("the grown bush to check", 5, |b| k(b).is_some_and(|x| x.0 == "check")).await?;
+    let seq = a.op(1, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "perfect health", 15).await?;
+    a.wait("four berries", 5, |b| k(b) == Some(("fruit".into(), Some(4)))).await?;
+    let berries = ids.o("redberries");
+    let _ = a.op(1, t[0], t[1], s.base).await?;
+    a.wait("four redberries picked", 30, move |b| b.count(berries) == 4).await?;
+    a.cheat("~farmf2advance 20").await?;
+    a.wait("a berry regrown", 5, |b| k(b) == Some(("fruit".into(), Some(1)))).await?;
+    pass("bush picking: checked, four redberries picked, one regrew in 20 minutes");
+    let seq = a.use_on(t[0], t[1], s.base, spade).await?;
+    a.wait("the clear-it choice", 15, |b| b.w.chat == Some(ids.c("multi2"))).await?;
+    a.ss.out.if_button(ids.c("multi2:com_1")); a.send().await?;
+    a.wait_msg(seq, "cleared this patch", 15).await?;
+    pass("bush clear: dug up, patch clear");
+
+    // ---- hops: Lumbridge (Vasquen) ----
+    for (i, o) in clear_inv(&a) { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(400).await?; }
+    let s = f2("lumbridge")?;
+    let t = *s.tiles.iter().min_by_key(|t| (t[0], t[1])).unwrap();
+    let k = |a: &Bot| kind_at(a, t);
+    for c in ["tele 0,50,51,25,47", "give obj377_5341 1", "give obj377_5343 1", "give spade 1", "give obj377_5340 1", "give obj377_6036 1",
+              "give obj377_5307 4", "give obj377_6010 1"] { a.cheat(c).await?; }
+    a.pump(2000).await?;
+    println!("{name}: hops patch at {:?} shows {:?}", t, k(&a));
+    let seq = a.use_on(t[0], t[1], s.base, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    let seq = a.use_on(t[0], t[1], s.base, ids.o("obj377_5307")).await?;
+    a.wait_msg(seq, "You plant the hammerstone", 15).await?;
+    let seq = a.use_on(t[0], t[1], s.base, can8).await?;
+    a.wait_msg(seq, "You water the hops", 15).await?;
+    a.wait("watered hops", 5, |b| k(b).is_some_and(|x| x.0 == "watered")).await?;
+    pass("hops: raked, 4 hammerstone seeds planted, watered");
+    a.cheat("~farmf2advance 10").await?;
+    a.wait("hops stage 1 (watering spent)", 5, |b| k(b).is_some_and(|x| x.0 == "growing" && x.1 == Some(1))).await?;
+    a.cheat("~farmf2disease 9").await?;
+    a.wait("diseased hops", 5, |b| k(b).is_some_and(|x| x.0 == "diseased")).await?;
+    let seq = a.use_on(t[0], t[1], s.base, cure).await?;
+    a.wait_msg(seq, "restored to health", 15).await?;
+    pay(&mut a, ids, s.gardener.npc, false).await?;
+    let seq = a.op(2, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "A gardener is looking after this patch", 15).await?;
+    pass("hops disease and payment: cured with plant cure, Vasquen took the marigolds");
+    a.cheat("~farmf2advance 40").await?;
+    a.wait("grown hops", 5, |b| k(b).is_some_and(|x| x.0 == "grown")).await?;
+    let hops = ids.o("obj377_5994");
+    let seq = a.op(1, t[0], t[1], s.base).await?;
+    a.wait_msg(seq, "hops patch is now empty", 90).await?;
+    anyhow::ensure!(a.count(hops) >= 3, "FAIL hops: want at least 3 hops (3 lives), have {}", a.count(hops));
+    a.wait("the empty hops patch", 5, |b| k(b).is_some_and(|x| x.0 == "empty")).await?;
+    pass(&format!("hops harvest: {} hammerstone hops from 3 lives, patch empty", a.count(hops)));
+    a.ss.out.logout(); a.send().await?;
+    println!("F2 ALL PASS");
     Ok(())
 }
