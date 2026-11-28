@@ -144,10 +144,16 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   in a zone (all views rewritten after them), many players in one zone (views are per player; 25 bots at one site
   with `~farmcheck`). Bot side: `World::zone_loc` and full-follows clearing are correct; a patch tile also holds the
   farmland's ground decor (shape 22), so the bot now reads a patch's view from its centrepiece (shape 10) only.
-- **Cures:** a bot chopping within view of its patches sees a disease (the view) and makes a cure trip at once,
-  buying a plant cure at Sarah's if it holds none. The test harness ages the patches one 5-minute tick at a time, as
-  the wall clock would. Design call: no scheduled check visits for patches out of view (a diseased crop dies at its
-  next tick, one cycle later; a Woodcutter at Falador's trees is mostly in view).
+- **Cures:** a disease the bot is shown (it chops within `WATCH_RADIUS` 16 tiles of its leprechaun while crops grow,
+  so the patches stay in view) starts a run at once, buying a plant cure at Sarah's if it holds none. Proof:
+  `farmingtest --phase cure` (the bot's own planner and executor: planted, the cheat diseased the potatoes, the next
+  run "cured north-west"). Design call: watch the crops rather than schedule check visits (a diseased crop dies at its
+  next tick: 10 minutes for allotments, 5 flowers, 20 herbs). `farmingrun --disease` (the 25-bot harness making
+  diseases while bots chop) has not converged yet: its clock ages a tick every 10 s while a chop action can outlast
+  that. The production fleet does not yet keep Woodcutters within `WATCH_RADIUS` (fleet's tree sites are its own).
+- **Test cheats** (`debugproc`, staff, non-production): `~farmadvance`, `~farmdisease` (refuses a first-stage or grown
+  crop: the 377 encodings have no child for it), `~farmage_silent`, `~farmcheck`, `~farmstate`, `~farmtreeadvance`,
+  `~farmtreedisease`.
 - **F2, trees (built third shift):** `scripts/skill_farming/scripts/farming_tree.rs2` at the four rev-377 tree sites
   (Falador Park, Taverley, Varrock, Lumbridge; the Gnome Stronghold's patch has no 377 parent): the sapling flow
   (plant pot filled on a weeded patch with a trowel, seed sown, seedling watered, a sapling at the next 5-minute tick),
