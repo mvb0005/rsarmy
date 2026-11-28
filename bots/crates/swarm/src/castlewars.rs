@@ -129,6 +129,8 @@ pub const ZAM_STAIRS_UP: [(u8, i32, i32, u16); 3] = [(0, 2380, 3127, 4418), (1, 
 pub const FIELD: (i32, i32) = (2400, 3103);
 
 pub fn in_arena(x: i32, z: i32) -> bool { (2368..=2434).contains(&x) && (3072..=3135).contains(&z) }
+/// the lobby, a waiting room, the arena or its tunnels
+pub fn at_castle_wars(x: i32, z: i32) -> bool { in_lobby(x, z) || in_waiting(x, z) != 0 || in_arena(x, z) || in_tunnels(x, z) }
 /// the tunnels under the arena (square 37,148, not the waiting rooms)
 pub fn in_tunnels(x: i32, z: i32) -> bool { (2368..=2431).contains(&x) && (9472..=9535).contains(&z) && in_waiting(x, z) == 0 }
 pub fn in_lobby(x: i32, z: i32) -> bool { (2435..=2452).contains(&x) && (3076..=3106).contains(&z) }
@@ -664,7 +666,7 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
     }
     // the messages are the trip's while it owns the bot (the job's logger would read a safe Castle Wars death as DIED)
     for m in w.messages.drain(..) {
-        if m.contains("you are dead") { t.brain.deaths += 1; }
+        if m.contains("you are dead") { t.brain.deaths += 1; if !in_arena(x, z) && !in_tunnels(x, z) { event(format!("CASTLEWARS: died outside the arena at ({x},{z},{level}), stage {:?}", t.stage)); } }
         // content cw_game_over: one of these follows "The game is over"
         if m.contains("Castle Wars ticket") || m.contains("long enough to earn tickets") || m.contains("no room for your tickets") { t.paid = true; }
     }
@@ -749,6 +751,12 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
                 return true;
             }
             if !t.played && in_lobby(x, z) && t.rejoin.is_some_and(|r| std::time::Instant::now() < r) { return true; }
+            // away from Castle Wars mid-trip (a death outside, a random event's teleport): the ring step again, or home
+            if !at_castle_wars(x, z) {
+                event(format!("CASTLEWARS: away from Castle Wars at ({x},{z},{level}) (played {}): {}", t.played, if t.played { "home" } else { "the ring step again" }));
+                t.stage = if t.played { Stage::Home } else { Stage::Ring };
+                return true;
+            }
             let slot = name.bytes().fold(0u32, |a, c| a.wrapping_mul(31).wrapping_add(c as u32));
             if let Some(l) = t.brain.tick(w, out, slot) { t.said = l; }
             true
