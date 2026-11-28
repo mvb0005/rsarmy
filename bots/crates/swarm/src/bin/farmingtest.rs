@@ -153,6 +153,17 @@ async fn main() -> Result<()> {
     if phase == "sites" {
         return sites(&ep, &ids, &content, a, &a_name).await;
     }
+    if let Some(at) = phase.strip_prefix("stand:") {
+        // a body to spectate (the terrain screenshots): tutorial done, teleported, kept logged in for 150 s
+        for c in ["setvar tutorial 1000".to_string(), format!("tele {at}")] { a.cheat(&c).await?; }
+        a.ss.out.logout(); a.send().await?;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut a = Bot::login(&ep, &a_name).await?;
+        a.pump(2000).await?;
+        println!("{a_name} standing at {:?}", a.w.pos());
+        for _ in 0..150 { a.ss.out.keepalive(); a.send().await?; a.pump(1000).await?; }
+        return Ok(());
+    }
     if phase == "trees" {
         return trees(&ep, &ids, a, &a_name).await;
     }
