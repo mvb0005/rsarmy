@@ -2401,7 +2401,8 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // banked pieces first: make_next)
     let made = { let s = sh.lock(); bar_counts(&s) };
     let bars_free = |o: u16| { let keep = crate::toll::reserve(o); let n = bars_at(o); if keep == 0 { n } else { n.min(crate::toll::spendable(made.get(&o).copied().unwrap_or(0), keep)) } };
-    let banked = |o: u16| if w.bank_seen { w.bank.count(o) } else { 0 };
+    // (a piece a steward reserved, `obj<id>` in the control: never handed out from this bank, the full reserve per holder as toll.rs says)
+    let banked = |o: u16| if w.bank_seen { crate::toll::spendable(w.bank.count(o), crate::toll::reserve(o)) } else { 0 };
     let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &banked, &bars_free) } else { None };
     let make = book.as_ref().filter(|mk| mk.left > 0);
     // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Never iron for xp

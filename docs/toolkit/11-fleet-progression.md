@@ -116,7 +116,8 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    all 8 on shift. Now each pilot orders on the Steels' book (supply.rs `Orderer::Pilot`, from `farm::kit_tick`): per
    combat slot, the best stock piece its levels wear (`kit_choice`: steel at Defence/Attack 5, mithril at 20, adamant at
    30), that an anvil Smith banks or can make, Smith route only. **The queue:** at most `KIT_ORDERERS` (6) pilots hold
-   orders at once, those whose window opens soonest (an open window first; `kit_admit`). **The source:** a Smith fills a
+   orders at once: on shift first (most time left), then in a window, then the soonest next window; under 30 min left counts as
+   tomorrow (`farm::kit_rank`, `kit_admit`). **The source:** a Smith fills a
    claim from its own bank first (`make_next` `withdraw`: the xp lead held ~8,500 steel platebodies), and smiths the rest
    only from bars over the toll reserve (`fleet::iron_plan` `bars_free`; the stock's own under-target pieces too). The
    courier at the anvils carries it (ware_in, `deliver_plan`), and hands it over while the pilot fights in its pen (only

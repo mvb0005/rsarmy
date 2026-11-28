@@ -366,11 +366,14 @@ const KIT_FRESH: Duration = Duration::from_secs(60);
 pub enum Orderer {
     /// a Steel (questing: keeps its orders, places none without its bank, leaves the quest's own weapon and armour on)
     Steel { questing: bool },
-    /// a combat-shift pilot: `next` = the start (epoch s) of its open or next window (its place in the kit queue), `receive` = on its
-    /// shift in its pen (the only place a courier delivers to it: at work its pack is full of catch, and off shift it wears nothing)
-    Pilot { next: u64, receive: bool },
+    /// a combat-shift pilot: `rank` = its place in the kit queue (farm::kit_rank: on shift first, then an open window, then by the
+    /// next window's start), `receive` = on its shift in its pen (the only place a courier delivers to it: at work its pack is full
+    /// of catch, and off shift it wears nothing)
+    Pilot { rank: u64, receive: bool },
 }
-/// pilots wanting a kit piece: name → (its open-or-next window start, last think)
+/// a kit rank's tier (farm::kit_rank = tier x KIT_TIER + seconds): 0 on shift, 1 in its window, 2 waiting for a window
+pub const KIT_TIER: u64 = 1_000_000;
+/// pilots wanting a kit piece: name → (its kit rank, last think)
 static KIT_Q: LazyLock<Mutex<HashMap<String, (u64, Instant)>>> = LazyLock::new(Default::default);
 /// the pilots admitted at the last change (the change is logged)
 static KIT_IN: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
@@ -379,14 +382,14 @@ static KIT_IN: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 pub fn kit_choice(stats: &Stats, slot: &str, avail: &dyn Fn(&Gear) -> bool) -> Option<&'static Gear> {
     gear::ranked(stats, slot, &|g| crate::stock::is_piece(g.obj) && weapon_ok(g) && avail(g)).into_iter().next()
 }
-/// The kit queue, pure: of the pilots wanting a piece (name, window start), the `cap` whose window starts soonest (an open window's
-/// start is in the past, so its pilot comes first); ties by name
+/// The kit queue, pure: of the pilots wanting a piece (name, kit rank), the `cap` lowest ranks (on shift with the most time left,
+/// then in a window, then the soonest next window); ties by name
 pub fn kit_admit(q: &[(String, u64)], cap: usize) -> Vec<String> {
     let mut v: Vec<&(String, u64)> = q.iter().collect();
     v.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
     v.into_iter().take(cap).map(|(n, _)| n.clone()).collect()
 }
-/// A pilot's think: it wants a piece (or not) and its window starts at `next`. True: it is admitted (its orders go on the book).
+/// A pilot's think: it wants a piece (or not), at kit rank `next`. True: it is admitted (its orders go on the book).
 fn kit_gate(name: &str, wants: bool, next: u64) -> bool {
     let (admitted, waiting) = {
         let mut q = KIT_Q.lock();
@@ -399,21 +402,25 @@ fn kit_gate(name: &str, wants: bool, next: u64) -> bool {
         let mut cur = KIT_IN.lock();
         if *cur == admitted { None } else {
             *cur = admitted.clone();
-            let now = crate::army::epoch();
             let q = KIT_Q.lock();
             Some(format!("SUPPLY kit queue: {} of {waiting} waiting pilots ordering: {}", admitted.len(),
-                admitted.iter().map(|n| { let s = q.get(n).map_or(0, |e| e.0); if s <= now { format!("{n} (on window)") } else { format!("{n} (in {} min)", (s - now) / 60) } }).collect::<Vec<_>>().join(", ")))
+                admitted.iter().map(|n| format!("{n} ({})", kit_rank_text(q.get(n).map_or(0, |e| e.0)))).collect::<Vec<_>>().join(", ")))
         }
     };
     if let Some(l) = line { ev(l); }
     admitted.iter().any(|n| n == name)
 }
+/// a kit rank, said: "on shift, 95 min left" / "in its window, 40 min left" / "window in 130 min"
+fn kit_rank_text(r: u64) -> String {
+    let (tier, secs) = (r / KIT_TIER, r % KIT_TIER);
+    let left = |e: u64| crate::farm::SHIFT_SECS.saturating_sub(e) / 60;
+    match tier { 0 => format!("on shift, {} min left", left(secs)), 1 => format!("in its window, {} min left", left(secs)), _ => format!("window in {} min", secs / 60) }
+}
 /// status: the queue
 fn kit_status() -> serde_json::Value {
-    let now = crate::army::epoch();
     let q = KIT_Q.lock().clone();
     let admitted = KIT_IN.lock().clone();
-    serde_json::json!({ "cap": KIT_ORDERERS, "waiting": q.len(), "ordering": admitted.iter().map(|n| serde_json::json!({ "name": n, "window_in_min": q.get(n).map(|e| e.0.saturating_sub(now) / 60) })).collect::<Vec<_>>() })
+    serde_json::json!({ "cap": KIT_ORDERERS, "waiting": q.len(), "ordering": admitted.iter().map(|n| serde_json::json!({ "name": n, "rank": q.get(n).map(|e| kit_rank_text(e.0)) })).collect::<Vec<_>>() })
 }
 /// The shift's bank visit, pure on the snapshot: the best banked piece per combat slot that beats what is worn and carried there,
 /// all withdrawn in the one bank visit (the last shift's kit, a delivered upgrade). Empty: the bank not seen, or nothing better.
@@ -448,7 +455,7 @@ pub fn equip_all(w: &World) -> Vec<u16> {
 /// wear what it holds. A pilot wears its kit in its pen (farm.rs fight_plan), never at work.
 pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, mode: Orderer) {
     let questing = mode == Orderer::Steel { questing: true };
-    let pilot = match mode { Orderer::Pilot { next, receive } => Some((next, receive)), Orderer::Steel { .. } => None };
+    let pilot = match mode { Orderer::Pilot { rank, receive } => Some((rank, receive)), Orderer::Steel { .. } => None };
     let trading = crate::army::in_trade(w);
     // stats not in yet (just logged in): everything reads level 1, and Tam and Ula ordered iron scimitars at "Attack 1"
     // between their real mithril orders (2026-11-18)
@@ -1558,7 +1565,7 @@ mod tests {
         let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
         let mut exec = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
         let mut ctl = DeskCtl::default();
-        let pilot = |receive| Orderer::Pilot { next: 1_000, receive };
+        let pilot = |receive| Orderer::Pilot { rank: 1_000, receive };
         // the bank not seen: no orders (an unseen bank reads as owning nothing)
         fighter_tick("Kit Pilot", &w, &mut out, &mut exec, &sh, &mut ctl, pilot(false));
         assert!(BOOK.lock().orders.get("Kit Pilot").is_none());
