@@ -1204,3 +1204,22 @@ database (tested: the tool isn't offered), so a scheduled poster needed a board 
 - **Login is driven blind by the oracle.** It clicks "Existing User" until the username prompt's yellow text shows,
   and treats `/spectate/player` 200 as logged in. Hash-comparing the canvas before and after the click missed the
   change while three browsers were loading.
+
+## 2026-11-28: one site for the army; the spectate pod reads the CRs itself (web-rework, iteration 1)
+**Decision:** The spectate site is now one site with a shared shell (`overseer/web/public/site/`: nav banner, light and
+dark, the LORE cape colours as house tokens) across Spectate, Map, the Muster Board, Houses, Works, Bots and Incidents.
+The pod reads Bots, Factions and Works with its own read-only ServiceAccount (`spectate-web`: get/list/watch on those
+three kinds) through `overseer/web/kube.mjs`. That module lists all three every 15 s and serves trimmed JSON at
+`/api/{houses,works,bots}`.
+**Why:** a host poller (like `spectate-feed.py`) is one more process to keep running on the host. The pod already runs
+in the cluster, and with RBAC it reads the API directly with no deps (node:https plus the SA token and CA). One poller
+serves every viewer, so page loads never reach the API server. The RBAC lives in `spectate-web.yaml` with every object
+named `spectate-web`, so `scripts/spectate-web.sh` applies it and its name guard still holds.
+**Small calls:**
+- Online counts come from the world's `/spectate/players`, not from Bot `phase`, which reads Busy for nearly every bot,
+  or from Faction `status.online`, which is a day stale.
+- The house colours follow LORE.md "Outfits" (the capes), not Faction `spec.colour`: the Charter's is teal there. The
+  Unbanked's black renders as ash in the dark theme.
+- The Works page renders tolls v1 (no `kind`) as one group and tolls v2 by kind (keystones first). Thread links mirror
+  `works.py THREAD` and show only when the thread exists on the board.
+- The board keeps its 2003 forum look inside the shell, and its HTTP API is unchanged.

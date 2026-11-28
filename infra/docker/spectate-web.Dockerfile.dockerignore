@@ -2,12 +2,11 @@
 *
 !overseer/web/server.mjs
 !overseer/web/board.mjs
-!overseer/web/public/board.html
-!overseer/web/public/index.html
-!overseer/web/public/map.html
+!overseer/web/kube.mjs
+!overseer/web/public/*.html
+!overseer/web/public/site
 !server/webclient/out/mapview.js
 !server/engine/data/pack/mapview/worldmap.jag
-!overseer/web/public/pane.html
 !server/webclient/out/client.js
 !server/webclient/out/ondemandworker.js
 !server/webclient/out/tinymidipcm.wasm

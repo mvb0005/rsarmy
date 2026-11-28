@@ -1,6 +1,36 @@
 # Spectate dashboard (overseer/web): page + world map served here, /spectate/* JSON proxied to world-0.
 # Separate from the engine so `scripts/spectate-web.sh` can ship dashboard changes without restarting the world.
 # Host port 8899 -> NodePort 30899 is in minikube --ports (127.0.0.1 and the Tailscale IP).
+# The site's read-only view of the army (overseer/web/kube.mjs): one poller lists Bots, Factions and Works every 15 s and
+# serves trimmed JSON at /api/{houses,works,bots}. Every object here is named spectate-web (scripts/spectate-web.sh checks).
+# They come before the Deployment: apply goes in file order, and the pod needs its ServiceAccount.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+rules:
+  - apiGroups: [rsarmy.dev]
+    resources: [bots, factions, works]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+subjects: [{kind: ServiceAccount, name: spectate-web, namespace: rsarmy}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: spectate-web}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,6 +47,8 @@ spec:
       labels: {app: spectate-web}
     spec:
       enableServiceLinks: false
+      # read-only access to the army's CRs (Bots, Factions, Works) for the Houses / Works / Bots pages (kube.mjs)
+      serviceAccountName: spectate-web
       securityContext: {fsGroup: 1000}
       volumes:
         - {name: board, persistentVolumeClaim: {claimName: spectate-web}}

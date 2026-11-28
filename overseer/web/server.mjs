@@ -8,15 +8,19 @@
 //   *    /spectate/...                               proxied to the world's web port (JSON + the army feed POST)
 //   GET  /healthz                                    liveness
 //   GET  /board, /board/api/*, POST /board/api/*     the Muster Board, our in-world forum (board.mjs)
+//   GET  /houses, /works, /bots, /incidents          the site's other pages (public/<page>.html, shared shell public/site/)
+//   GET  /api/houses, /api/works, /api/bots          the army's Bot / Faction / Work CRs, polled by kube.mjs
 //   GET  /paths, POST /paths                         the bots' live web-walk trips (scripts/spectate-feed.py posts them
 //                                                    from the host; in memory, so painting never needs the engine)
 //
-// Env: PORT (default 8899), WORLD_URL (default http://world-0.world.rsarmy.svc.cluster.local:8888).
+// Env: PORT (default 8899), WORLD_URL (default http://world-0.world.rsarmy.svc.cluster.local:8888), KUBE_API (kube.mjs),
+// BOARD_DB / BOARD_TOKEN (board.mjs).
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { boardApi } from './board.mjs';
+import { kubeApi } from './kube.mjs';
 
 const PORT = Number(process.env.PORT ?? 8899);
 const WORLD = new URL(process.env.WORLD_URL ?? 'http://world-0.world.rsarmy.svc.cluster.local:8888');
@@ -24,6 +28,10 @@ const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), 'public'
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.json': 'application/json',
+    '.woff2': 'font/woff2',
     '.js': 'text/javascript; charset=utf-8',
     '.map': 'application/json',
     '.jag': 'application/octet-stream',
@@ -94,14 +102,19 @@ function pathsApi(req, res) {
     });
 }
 
+const PAGES = new Set(['/houses', '/works', '/bots', '/incidents']);
 const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/paths') {
         pathsApi(req, res);
     } else if (pathname.startsWith('/board/api/')) {
         boardApi(req, res, pathname);
+    } else if (pathname.startsWith('/api/')) {
+        kubeApi(req, res, pathname);
     } else if (pathname === '/board' || pathname === '/board/') {
         serveStatic(req, res, '/board.html');
+    } else if (PAGES.has(pathname.replace(/\/$/, ''))) {
+        serveStatic(req, res, pathname.replace(/\/$/, '') + '.html');
     } else if (pathname === '/healthz') {
         res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     } else if (pathname.startsWith('/spectate/')) {
