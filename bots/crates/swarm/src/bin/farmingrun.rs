@@ -66,7 +66,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
         for c in ["setstat woodcutting 30", "give obj377_5370 2", "give obj377_5329 1"] { setup.insert(0, c.to_string()); }
         // room for them: 20 compost, not 30 (a full pack can't rake: the weeds need a slot)
         for c in setup.iter_mut() {
-            if c == "give obj377_6032 30" { *c = "give obj377_6032 12".into(); }
+            if c == "give obj377_6032 30" { *c = "give obj377_6032 8".into(); }
             if c == "give obj377_6036 10" { *c = "give obj377_6036 4".into(); }
         }
     }
