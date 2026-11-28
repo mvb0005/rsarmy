@@ -19,6 +19,8 @@ bots/tools/triage.py --job Fisher --since 30 | --bot Flint | --class relog-loop 
 bots/tools/triage.py --since 1015 --until 780   # replay a past window (an explicit --since replaces the reload window)
 bots/tools/fixes.py add --scope job:Buyer|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by <agent>
 bots/tools/fixes.py add … --at X,Z[,R]    # a fix for a place: any bad incident near it is a regression
+bots/tools/fixes.py add … --match REGEX   # only incidents whose line matches count (one desk, one quest step, one npc):
+                                          #   use it whenever scope × class also covers unrelated failures (audit F11)
 bots/tools/fixes.py check                 # REGRESSED (+ brief) / CONFIRMED / PENDING / STALE / NOT-LIVE per open fix;
                                           #   regressed-since-reload: N (the verdict) apart from the lifetime count
 bots/tools/fixes.py close <sha> --verdict confirmed|regressed|superseded
@@ -31,16 +33,19 @@ line number, and don't read `.tui` yourself: the tools stream this checkout's co
 no image deploy for a tool change) and refuse to fall back to the host's stale `.tui` (`RSARMY_LOCAL=1` forces it, replays
 only). A pod that prints `QUIET:` reloaded under 3 min ago: its empty list is not health.
 Suppressed by design: paused bots, the 3 minutes after a deploy's resume or an army start (relogs and logins), and everything when the
-status file is stale (triage prints `ARMY DOWN` and nothing else).
+status file is stale (triage prints `ARMY DOWN` and nothing else). Not suppressed: `login-down` (rcarmy's pod-level alarm), and
+`login-timeout` once ≥ 5 bots hit it in one quiet period (a pod-wide outage, not reload noise: 504 bots for 13 min, 2026-11-28).
 One root usually shows as several classes on the same bots (no path → too many failures → relog → login failed).
 triage clusters them; **debug the headline class, not the tail.**
 
 ## Classes: severity, and the first check (defined in triage.py `CLASSES`)
 | class | sev | first check |
 |---|---|---|
+| login-down | 5 | the pod's `LOGIN DOWN: <n> waiting, 0 ok in <s> s, last: <err>` (swarm::login_watch): the login server or world, not the bots. `rsarmy-status`; it ends with `LOGIN UP after <s> s` |
 | supply-lost | 5 | the Buyer's tripwire line: exec, main_if, last msgs (supply.rs) |
 | death | 5 | `triage.py --deaths`; site and nearest npc; danger caps (webwalk skill) and food (quest/survive.rs) |
 | recover-help | 5 | position and level: a floor or pocket recovery.rs doesn't know (`docs/RECOVERY.md`) |
+| panic | 4 | `PANIC (<msg>); restarting the bot`: the panic text and `RUST_BACKTRACE` in the rcarmy container log |
 | relog-loop | 4 | the "last:" failure inside it is the real class; a relog fixes nothing that's positional |
 | wedged | 4 | the exec step that never ends (exec.rs deadline) |
 | quest-stuck, livelock | 3 | quest skill: `quest-stuck.py` and `.claude/skills/quest/failures.md` |
@@ -49,7 +54,8 @@ triage clusters them; **debug the headline class, not the tail.**
 | ui-stuck, dialogue | 2 | the interface id and the step that opened it |
 | desk-fail | 2 | the desk's RATE lines and the partner's position (desk.rs) |
 | path, path-unsafe | 2 | `bots/target/release/webwalk route A B` with the bot's caps (webwalk skill); a missing transport, fare or cap |
-| bank, shop | 1–2 | stock and restock, a full pack, coins |
+| login-timeout | 2 | `login timed out after 30 s` / `read login response: … end of file`: many bots at once is an outage (see login-down) |
+| bank, shop | 1–2 | stock and restock, a full pack, coins (bank = `FAIL bank: …` / "the bank has no"; the `QUEST … bank:` plan line is not a failure) |
 | reach | 1.5 | the engine's reach rule for that op (quest failures.md §2) |
 | wait, login, target-gone | ≤0.5 | noise unless it's the only thing a bot does |
 

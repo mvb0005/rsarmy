@@ -4,6 +4,7 @@ pub mod army;
 pub mod chatmarket;
 pub mod claims;
 pub mod locks;
+pub mod login_watch;
 pub mod kube_bots;
 pub mod keeper;
 pub mod armour_flow;

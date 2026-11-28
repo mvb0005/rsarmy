@@ -8,6 +8,8 @@ The engine runs in the cluster and can't read the host's .tui files, so this hos
   scripts/spectate-feed.py start | stop | status     # background loop (pid in .tui/spectate-feed.pid)
   scripts/spectate-feed.py run [--interval 5]        # foreground loop
   scripts/spectate-feed.py once [--print]            # one push (or print the payload)
+  scripts/spectate-feed.py triage                    # triage-only loop: .tui/triage.json each minute, no POST
+                                                     #   (swarm-rc / swarm-wood sidecars: their Bot controllers' incidents)
 
 Env: SPECTATE_FEED_URL (default http://127.0.0.1:8888/spectate/army).
 """
@@ -241,6 +243,14 @@ def main():
         push_paths(print_only="--print" in args)
     elif cmd == "run":
         run(interval)
+    elif cmd == "triage":
+        # the triage-only feed (swarm-rc, swarm-wood): this pod's .tui/triage.json each minute for its Bot controller
+        # (kube_bots.rs), never a POST (the engine keeps one army blob: swarm-0's feed owns it)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        while True:
+            d = triage()
+            if "error" in d or "down" in d: print(f"{time.strftime('%H:%M:%S')} triage: {str(d)[:200]}", flush=True)
+            time.sleep(TRIAGE_EVERY)
     elif cmd == "start":
         if running_pid():
             print(f"already running (pid {running_pid()})")

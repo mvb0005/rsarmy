@@ -14,8 +14,13 @@ for reading only. You can't spawn agents: your briefs go back to the session tha
 "since reload at <epoch> (<N> min ago)" per pod: incidents from before a deploy are not in the output, so every
 cluster, death and `regressed-since-reload` you see is on the running binary. Quote the tools' numbers as printed.
 1. `scripts/rcarmy-health.py`. If it says the army is down or the status is stale, report that one line and stop.
+   An `ALERT LOGIN DOWN: …` line (or a `[login-down]` cluster in step 3) means the pod's login path is dead: report it
+   first as its own brief (class login-down, job pod); every per-bot login/relog cluster of that pod is its tail.
 2. `bots/tools/fixes.py check`. A REGRESSED line (`regressed-since-reload: N` ≥ 1) is a brief: the tool prints one
    under it. `lifetime N` is history; never brief on it. Count PENDING and CONFIRMED; list STALE and NOT-LIVE.
+   A fix shown as `[class ~/REGEX/]` counts only incidents matching its `--match`. When a REGRESSED newest line is
+   plainly about something else (another desk, quest or npc than the expect names), say "mis-scoped" in the brief and
+   suggest closing it and re-adding with `--match`, rather than debugging the unrelated failure as a regression.
 3. `bots/tools/triage.py --brief 5` (no `--since`: the default window is since the reload). Each cluster is a
    candidate brief. A pod that prints `QUIET:` reloaded under 3 min ago: say so for that pod, don't call it healthy.
    Skip a cluster that a PENDING fix in step 2 covers with the same scope and class.

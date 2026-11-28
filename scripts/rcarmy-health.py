@@ -101,6 +101,26 @@ for ln in log:
     if "offer-X" in ln: c["offerx"] += 1
     m = re.match(r"\[rcarmy\] (\w+): FAIL", ln)
     if m: fails[m.group(1)] += 1
+# the metrics events (every pod has them, unlike the log): the pod-level LOGIN DOWN alarm (swarm::login_watch, audit
+# 2026-11-28 F9) while its newest LOGIN line is a DOWN from the last 3 min, and PANICs in the last 10 min
+def recent_events(span):
+    out = []
+    for day in sorted({time.strftime("%Y%m%d", time.gmtime(now - d)) for d in (0, span)}):
+        p = os.path.join(TUI, "metrics", f"events-{day}.jsonl")
+        try:
+            with open(p, "rb") as f:
+                f.seek(0, 2); start = max(0, f.tell() - 4_000_000); f.seek(start)
+                lines = f.read().splitlines()[1 if start else 0:]  # (a partial first line after a seek)
+        except OSError: continue
+        for l in lines:
+            try: e = json.loads(l)
+            except ValueError: continue
+            if now - e.get("t", 0) <= span: out.append((e["t"], e.get("msg", "")))
+    return sorted(out)
+ev = recent_events(600)
+login = [(t, m) for t, m in ev if m.startswith(("LOGIN DOWN", "LOGIN UP"))]
+if login and login[-1][1].startswith("LOGIN DOWN") and now - login[-1][0] <= 180: alerts.append(login[-1][1][:200])
+c["panic"] = max(c["panic"], sum(1 for _, m in ev if "PANIC (" in m))
 if c["panic"] > 3: alerts.append(f"{c['panic']} PANIC lines")
 if c["help"]: alerts.append(f"{c['help']} HELP calls")
 if c["danger"] > 40: alerts.append(f"{c['danger']} flee lines (mass flee?)")
