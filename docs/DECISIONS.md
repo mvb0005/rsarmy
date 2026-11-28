@@ -1316,3 +1316,23 @@ Videos stream with HTTP Range.
 - **The previous steward plan is kept only when `at` changes.** steward.py re-pushes the same plan after posting.
 - **Item keys are letters and digits only**, so the content name `bodyrune` and the display name `Body rune` match.
 - **The asks graph puts the house glyph (◆ ■ ▲ ✚ ●) beside each name, in its colour**, so it doesn't rely on colour alone.
+
+## 2026-11-28: the site gzips, revalidates and sends player deltas; a desk page, house pages, search, a trade-flow chart (web-rework, iteration 6)
+**Decision:**
+- **gzip, ETags and player deltas.** Every JSON answer and the static text is gzipped. Static files carry ETags. The
+  online players go out as deltas from one shared poll (`/api/players?since=`).
+- **One pane on a phone.** The dashboard shows a single game pane on a phone until asked for four.
+- **New pages and search.** Added `/architect` (the Architect's desk and a trade-flow chart), `/houses/<id>`, and
+  site-wide search (Ctrl/Cmd K).
+**Why:** the orchestrator asked for these and for measured numbers. On a 390-px phone over 30 s:
+- `/spectate` went from 9.9 MB to 4.3 MB. Its JSON went from 2.4 MB to 0.24 MB.
+- The Now page went from 0.93 MB to 0.15 MB.
+- What `/spectate` still transfers is the game client's own cache (3.9 MB for one pane). It is binary and already compressed.
+**Small calls:**
+- **gzip is synchronous, level 6, and reuses the last result per URL.** Serving went from 3 ms to 2–5 ms once cached.
+  The first gzip of a 190 KB list costs about 10 ms.
+- **The player poll stops 30 s after the last viewer.** Deltas are diffed against the last 12 versions (30 s); an
+  older `since` gets the full list.
+- **The trade flow sizes ribbons by "share of each toll aspect filled" by default.** Item counts would make 1 runite
+  bar invisible next to 50,000 arrow shafts. The items view is one click away.
+- **Search indexes in the browser.** There is no server index: about 600 entries load on first open.

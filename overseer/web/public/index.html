@@ -148,6 +148,7 @@
             min-height: 0;
         }
 
+        .morepanes { margin-top: 6px; padding: 8px; }
         #grid.single, #grid.focus { grid-template-columns: 1fr; grid-template-rows: 1fr; }
         #grid.focus .pane { display: none; }
         #grid.focus .pane.on { display: block; }
@@ -388,6 +389,7 @@
     }
 
     // every iframe is one spectate login (and one resync of the bot it watches), so panes are only rebuilt on a real change
+    let allPanes = false;   // a phone shows one auto pane until asked for four
     function buildView() {
         focusIdx = null;
         grid.classList.remove('focus');
@@ -404,7 +406,10 @@
             grid.innerHTML = (TRI.length ? TRI : ['#0']).map((s, i) => paneHtml(s, i, '!' + (i + 1))).join('');
         } else {
             grid.className = '';
-            grid.innerHTML = AUTO.map((s, i) => paneHtml(s, i, String(i + 1))).join('');
+            const few = matchMedia('(max-width: 700px)').matches && !allPanes;
+            grid.innerHTML = (few ? AUTO.slice(0, 1) : AUTO).map((s, i) => paneHtml(s, i, String(i + 1))).join('')
+                + (few ? '<button class="morepanes" type="button" title="each pane is a game client (about 1.5 MB to load)">show all four panes</button>' : '');
+            grid.querySelector('.morepanes')?.addEventListener('click', () => { allPanes = true; buildView(); });
         }
         grid.querySelectorAll('.pane').forEach((el, i) => {
             el.querySelector('.shield')?.addEventListener('click', () => paneClicked(i));
@@ -938,10 +943,20 @@
     // the world and feed status live in the site banner (site/shell.js #shell-status)
     let statusHtml = 'connecting…', feedHtml = '';
     const paintStatus = () => RS.status(`${statusHtml}${feedHtml ? ' · ' + feedHtml : ''}`);
+    // the online players as deltas (players.mjs): the full list once, then only what changed since our version
+    let playersV = 0;
+    const playersMap = new Map();
+    async function pollPlayers() {
+        const j = await getJSON(`/api/players?since=${playersV}`);
+        if (j.full) { playersMap.clear(); for (const p of j.full) playersMap.set(p.name, p); }
+        else { for (const p of j.changed) playersMap.set(p.name, p); for (const n of j.gone) playersMap.delete(n); }
+        playersV = j.v;
+        return [...playersMap.values()];
+    }
     async function pollFast() {
         try {
             [players, slotState, world] = await Promise.all([
-                getJSON('/spectate/players').then(r => r.players),
+                pollPlayers(),
                 getJSON('/spectate/state'),
                 getJSON('/spectate/world')
             ]);

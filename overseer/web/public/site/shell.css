@@ -268,3 +268,18 @@ svg.mark { width: 12px; height: 12px; display: inline-block; vertical-align: -1p
 @media (max-width: 1200px) { .shell .navwrap { flex-shrink: 1; } }
 /* marks on the always-dark game panes (the map legend) take a pale ring */
 .pane { --mark-ring: rgba(255, 255, 255, .6); }
+
+/* site search (shell.js) */
+.shell .search { background: transparent; color: var(--nav-dim); border: 1px solid #34414f; border-radius: 4px; padding: 3px 8px; font: 12px var(--ui); cursor: pointer; }
+.shell .search:hover { color: var(--nav-ink); }
+@media (max-width: 1200px) { .shell .search span { display: none; } }
+#rs-search { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45); display: flex; justify-content: center; align-items: flex-start; padding: 10vh 16px 16px; }
+#rs-search[hidden] { display: none; }
+#rs-search .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; width: min(640px, 100%); box-shadow: 0 10px 40px rgba(0, 0, 0, .35); overflow: hidden; }
+#rs-search input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 14px; font: 15px var(--ui); background: var(--surface); color: var(--text); outline: none; }
+#rs-search ul { list-style: none; margin: 0; padding: 4px 0; max-height: 60vh; overflow-y: auto; }
+#rs-search li { font-size: 13.5px; }
+#rs-search li.faint { padding: 10px 14px; }
+#rs-search li a { display: block; padding: 7px 14px; text-decoration: none; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rs-search li.on a, #rs-search li a:hover { background: var(--sel); }
+#rs-search .k { display: inline-block; min-width: 52px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>The Architect's desk</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .hero { border-top: 4px solid var(--h-architect); padding: 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; }
+        .hero h1 { margin: 0; font: 700 22px/1.1 var(--pixel); color: var(--h-architect); }
+        .hero .stat b { font-size: 20px; }
+        .cols { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+        @media (max-width: 960px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+        .feed { list-style: none; margin: 0; padding: 0; }
+        .feed li { padding: 8px 0; border-top: 1px dashed var(--line); font-size: 13.5px; }
+        .feed li:first-child { border-top: 0; }
+        .feed .h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+        .feed .h a { font-weight: 600; text-decoration: none; }
+        .feed .t { color: var(--faint); font-size: 12px; margin-left: auto; }
+        .feed .alloc { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+        .fills { display: grid; gap: 10px; }
+        .fill { display: grid; grid-template-columns: minmax(0, 1fr) 140px 46px; gap: 3px 10px; align-items: center; font-size: 13px; }
+        .fill a { text-decoration: none; font-weight: 600; }
+        .fill .hb { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+        .fill .hb span { font-size: 11.5px; color: var(--muted); display: flex; gap: 4px; align-items: center; }
+        .flow svg { width: 100%; display: block; }
+        .flow text { font-size: 12px; fill: var(--text); }
+        .tools { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 12.5px; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <section class="card hero" id="hero"><div class="faint">At the desk…</div></section>
+    <div id="msg"></div>
+    <section class="card pad flow" style="margin-bottom:14px">
+        <h2 class="kicker">Where the goods go</h2>
+        <div class="tools"><span class="muted">width by</span><button class="btn on" data-m="share" type="button">share of each toll filled</button><button class="btn" data-m="items" type="button">items</button></div>
+        <div id="flow"></div>
+    </section>
+    <div class="cols">
+        <section class="card pad"><h2 class="kicker">At the desk, newest first</h2><ul class="feed" id="feed"><li class="faint">–</li></ul></section>
+        <section class="card pad"><h2 class="kicker">The tolls as they fill</h2><div class="fills" id="fills"></div></section>
+    </div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago } = RS;
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
+    let d = null, works = [], arch = null, mode = 'share';
+    const qtyOf = (w, h, i) => (w?.spec?.aspects ?? []).find(a => a.house === h && a.item === i)?.qty ?? 0;
+    const title = w => (w?.spec?.title ?? w?.id ?? '').replace(/ \(.*\)$/, '');
+
+    // houses on the left, Works on the right; a ribbon per (house, Work) sized by items or by the share of the toll it
+    // filled (each aspect's delivered / qty, so a keystone weighs like a bulk load). Colour is the giver's; each end is labelled.
+    function flow() {
+        const alloc = d?.alloc ?? [];
+        if (!alloc.length) return '<div class="faint" style="font-size:12.5px">Nothing delivered yet.</div>';
+        const w = new Map();
+        for (const a of alloc) {
+            const wk = works.find(x => x.id === a.work), q = qtyOf(wk, a.house, a.item);
+            const v = mode === 'items' ? a.n : q ? 100 * a.n / q : 0;
+            const k = `${a.house}|${a.work}`; w.set(k, (w.get(k) ?? 0) + v);
+        }
+        const L = HOUSES.filter(h => [...w.keys()].some(k => k.startsWith(h.id + '|'))), R = works.filter(x => [...w.keys()].some(k => k.endsWith('|' + x.id)));
+        const tot = [...w.values()].reduce((a, b) => a + b, 0) || 1;
+        const H = Math.max(180, 46 * Math.max(L.length, R.length)), W = 760, gap = 10, x0 = 150, x1 = W - 190;
+        const scale = (H - gap * (Math.max(L.length, R.length) + 1)) / tot;
+        const sumL = h => [...w].filter(([k]) => k.startsWith(h.id + '|')).reduce((a, [, v]) => a + v, 0);
+        const sumR = x => [...w].filter(([k]) => k.endsWith('|' + x.id)).reduce((a, [, v]) => a + v, 0);
+        let y = gap; const ly = {}; for (const h of L) { ly[h.id] = y; y += sumL(h) * scale + gap; }
+        y = gap; const ry = {}; for (const x of R) { ry[x.id] = y; y += sumR(x) * scale + gap; }
+        const lo = { ...ly }, ro = { ...ry };
+        let paths = '';
+        for (const h of L) for (const x of R) {
+            const v = w.get(`${h.id}|${x.id}`); if (!v) continue;
+            const t = Math.max(1.5, v * scale), a = lo[h.id], b = ro[x.id]; lo[h.id] += t; ro[x.id] += t;
+            const m = (x0 + x1) / 2;
+            paths += `<path d="M${x0},${a + t / 2} C${m},${a + t / 2} ${m},${b + t / 2} ${x1},${b + t / 2}" fill="none" stroke="var(--h-${h.key})" stroke-opacity=".55" stroke-width="${t}"><title>${esc(h.short)} → ${esc(title(x))}: ${mode === 'items' ? kfmt(v) + ' items' : v.toFixed(1) + '% of a toll'}</title></path>`;
+        }
+        const nodesL = L.map(h => `<rect x="${x0 - 6}" y="${ly[h.id]}" width="6" height="${Math.max(2, sumL(h) * scale)}" fill="var(--h-${h.key})"/><text x="${x0 - 12}" y="${ly[h.id] + Math.max(2, sumL(h) * scale) / 2 + 4}" text-anchor="end">${RS.glyph(h.id)} ${esc(h.short)}</text>`).join('');
+        const nodesR = R.map(x => { const o = house(x.spec.owner); return `<rect x="${x1}" y="${ry[x.id]}" width="6" height="${Math.max(2, sumR(x) * scale)}" fill="var(--h-${o?.key ?? 'architect'})"/><text x="${x1 + 12}" y="${ry[x.id] + Math.max(2, sumR(x) * scale) / 2 + 4}">${esc(title(x))}</text>`; }).join('');
+        return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="deliveries from each house to each Work">${paths}${nodesL}${nodesR}</svg>
+            <div class="faint" style="font-size:12px">${mode === 'items' ? 'ribbons by items delivered' : 'ribbons by the share of each toll aspect filled (delivered ÷ asked), so a keystone counts like a bulk load'} · from ${alloc.length} allocations</div>`;
+    }
+
+    function render() {
+        const rows = (d?.rows ?? []).slice().reverse();
+        const alloc = d?.alloc ?? [];
+        const today = Date.now() / 1000 - 86400;
+        const gifts = Object.entries(works[0]?.status?.gifts ?? {});
+        document.getElementById('hero').innerHTML = `<div><div class="kicker">Above the houses</div><h1>★ The Architect's desk</h1>
+            <div class="muted" style="font-size:13px">North end of the Edgeville bank. It takes any items, banks them, and books them against the Works.</div></div>
+            <span class="stat"><b class="num">${rows.length}</b> <span class="muted">trade${rows.length === 1 ? '' : 's'}</span></span>
+            <span class="stat"><b class="num">${rows.filter(r => r.at >= today).length}</b> <span class="muted">in 24 h</span></span>
+            <span class="stat"><b class="num">${kfmt(alloc.reduce((a, x) => a + x.n, 0))}</b> <span class="muted">items booked to tolls</span></span>
+            <span class="stat">${arch ? `<span class="pill ${arch.online ? 'ok' : ''}">${arch.online ? '● at the desk' : '○ offline'}</span> <a href="${RS.botHref(arch.name)}">${esc(arch.name)}</a>` : ''}</span>
+            ${d?.received ? `<span class="faint" style="font-size:12px;margin-left:auto">ledger pushed ${ago(d.received)}</span>` : ''}`;
+        document.getElementById('feed').innerHTML = rows.length ? rows.slice(0, 120).map(r => {
+            const h = house(r.house);
+            const mine = alloc.filter(a => a.at === r.at && a.partner === r.partner);
+            const booked = mine.reduce((a, x) => a + x.n, 0), given = (r.items ?? []).reduce((a, x) => a + x.n, 0);
+            return `<li><div class="h">${RS.mark(r.house ?? 'chronicle')} <a href="${RS.botHref(r.partner)}">${esc(r.partner)}</a>
+                <span>${(r.items ?? []).map(i => `${kfmt(i.n)} ${esc(item(i.item))}${i.toll ? '' : ' <span class="pill">gift</span>'}`).join(', ')}</span>
+                ${r.work ? `<span class="faint">for <a href="/works/${esc(r.work)}">${esc(title(works.find(w => w.id === r.work)) || r.work)}</a></span>` : ''}
+                <span class="t" title="${esc(new Date(r.at * 1000).toLocaleString())}">${ago(new Date(r.at * 1000).toISOString())}</span></div>
+                <div class="alloc">${mine.length ? mine.map(a => `${kfmt(a.n)} → <a href="/works/${esc(a.work)}">${esc(title(works.find(w => w.id === a.work)) || a.work)}</a> (paid ${a.paid}% after)`).join(' · ') : 'nothing booked'}${given > booked ? ` · ${kfmt(given - booked)} kept as a gift` : ''}${h ? '' : ' · <span class="warn">no house</span>'}</div></li>`;
+        }).join('') : '<li class="faint">No trades yet. The desk\'s ledger is pushed by works.py sync.</li>';
+        document.getElementById('fills').innerHTML = works.map(w => {
+            const p = w.status?.paidPercent ?? 0, o = house(w.spec.owner);
+            const per = HOUSES.map(h => {
+                const as = (w.spec.aspects ?? []).filter(a => a.house === h.id && a.qty);
+                if (!as.length) return '';
+                const f = as.reduce((a, x) => a + Math.min(1, (w.status?.delivered?.[`${x.house}/${x.item}`] ?? 0) / x.qty), 0) / as.length;
+                return `<span title="${esc(h.name)}: ${(100 * f).toFixed(1)}% of its part">${RS.mark(h.key)} ${(100 * f).toFixed(f && f < .1 ? 1 : 0)}%</span>`;
+            }).join('');
+            return `<div class="fill"><a href="/works/${esc(w.id)}">${RS.mark(o?.key ?? 'architect')} ${esc(title(w))}</a>
+                <div class="meter"><i style="width:${Math.min(100, p)}%;--fill:var(--h-${o?.key ?? 'architect'})"></i></div><span class="num" style="text-align:right">${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%</span>
+                <div class="hb">${per}</div></div>`;
+        }).join('') + (gifts.length ? `<div class="faint" style="font-size:12.5px">Gifts beyond every toll: ${gifts.map(([k, n]) => `${kfmt(n)} ${esc(item(k))}`).join(', ')}</div>` : '');
+        document.getElementById('flow').innerHTML = flow();
+    }
+    document.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => {
+        mode = b.dataset.m; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); render();
+    }));
+
+    async function load() {
+        const [l, w, bots, p] = await Promise.all([getJSON('/media/api/live/deliveries').catch(() => null), getJSON('/api/works').catch(() => null), getJSON('/api/bots').catch(() => null), RS.players().catch(() => null)]);
+        d = l; if (w) works = w.works;
+        const a = bots?.bots?.find(b => b.group === 'architect');
+        if (a) arch = { name: a.name, online: !!p?.players?.some(x => x.name === a.name) };
+        document.getElementById('msg').innerHTML = l ? '' : '<div class="banner">The desk\'s ledger has not been pushed yet (works.py sync does it every run).</div>';
+        render();
+    }
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

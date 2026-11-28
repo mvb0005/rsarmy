@@ -6,6 +6,7 @@
 !overseer/web/media.mjs
 !overseer/web/keys.mjs
 !overseer/web/history.mjs
+!overseer/web/players.mjs
 !overseer/web/public/sw.js
 !overseer/web/public/manifest.webmanifest
 !overseer/web/public/*.html

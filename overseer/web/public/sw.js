@@ -5,7 +5,7 @@
 // goes to the network untouched. A browser only runs it on https or localhost.
 const CACHE = 'rsarmy-site-v1';
 const SHELL = ['/site/shell.css', '/site/shell.js', '/site/icon-192.png', '/site/icon-512.png', '/manifest.webmanifest'];
-const PAGES = /^\/($|spectate$|board$|houses$|works(\/[^/]+)?$|hiscores$|admin$|season$|bots(\/[^/]+)?$|incidents$|scenes$|stewards$|chronicle$)/;
+const PAGES = /^\/($|spectate$|board$|houses$|works(\/[^/]+)?$|houses\/[^/]+$|hiscores$|admin$|season$|architect$|bots(\/[^/]+)?$|incidents$|scenes$|stewards$|chronicle$)/;
 
 self.addEventListener('install', e => {
     e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

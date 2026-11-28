@@ -79,7 +79,7 @@
 
     async function poll() {
         try {
-            const [a, p] = await Promise.all([getJSON('/spectate/army'), getJSON('/spectate/players').catch(() => null)]);
+            const [a, p] = await Promise.all([getJSON('/spectate/army'), RS.players().catch(() => null)]);
             army = a;
             if (p) online = new Set(p.players.map(x => norm(x.name)));
             bots = new Map(Object.entries(a.bots ?? {}).map(([n, b]) => [norm(n), b]));

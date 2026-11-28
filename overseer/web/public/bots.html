@@ -153,7 +153,7 @@
 
     async function poll() {
         try {
-            const [b, p] = await Promise.all([getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null)]);
+            const [b, p] = await Promise.all([getJSON('/api/bots'), RS.players().catch(() => null)]);
             bots = b.bots ?? [];
             if (p) players = new Map(p.players.map(x => [norm(x.name), x]));
             document.getElementById('msg').innerHTML = b.error ? `<div class="banner bad">The army's records: ${esc(b.error)}</div>` : p ? '' : '<div class="banner">The world is unreachable: online, combat and xp/h are unknown.</div>';

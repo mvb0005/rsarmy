@@ -81,7 +81,7 @@
         const thread = THREAD[ID];
         document.getElementById('hero').style.setProperty('--hcol', `var(--h-${h?.key ?? 'architect'})`);
         document.getElementById('hero').innerHTML = `<h1>${esc(s.title ?? ID)}</h1>
-            <div class="row">${h ? `<a class="owner" href="/houses#${h.id}">${RS.mark(h.key)} ${esc(h.name)}</a>` : ''}
+            <div class="row">${h ? `<a class="owner" href="/houses/${h.id}">${RS.mark(h.key)} ${esc(h.name)}</a>` : ''}
                 <span class="pill">${esc(st.phase ?? 'Pending')}</span><span class="pill">build ${s.buildHours ?? '?'} h</span>
                 ${thread ? `<a class="pill gold" href="/board#t-${thread}" style="text-decoration:none">the Architect's thread ›</a>` : ''}
                 <a class="pill" href="/works#${esc(ID)}" style="text-decoration:none">all Works</a></div>
