@@ -1733,7 +1733,8 @@ pub mod loot {
             assert_eq!(pen_house("giants"), Some(OATH));
             assert_eq!(pen_house("hobgoblins"), None);
             assert_eq!(oath_pick(&[h("Coral", true, Some(OATH), 12)], OATH), None, "the last Hide Runner keeps the cow desk");
-            assert_eq!(oath_pick(&[h("Coral", true, Some(OATH), 12), h("Tuff", true, Some(OATH), 14)], OATH).as_deref(), Some("Tuff"), "most hp");
+            assert_eq!(oath_pick(&[h("Coral", true, Some(OATH), 32), h("Tuff", true, Some(OATH), 40)], OATH).as_deref(), Some("Tuff"), "most hp");
+            assert_eq!(oath_pick(&[h("Coral", true, Some(OATH), 7), h("Tuff", true, Some(OATH), 14)], OATH), None, "too weak for the dungeon pens (MIN_TOLL_RUNNER_HP)");
             assert_eq!(oath_pick(&[h("Coral", false, Some(OATH), 12), h("Tuff", true, Some("ninth-altar"), 14)], OATH), None, "offline, or another house");
             assert_eq!(oath_pick(&[h("Coral", true, None, 12), h("Tuff", true, None, 14)], OATH), None, "no labels: no change");
             assert!(swap_ok(Some("falador-charter"), OATH, true, false, false));
@@ -1767,9 +1768,12 @@ pub mod loot {
     pub fn pen_house(pen: &str) -> Option<&'static str> { (pen == "giants").then_some(OATH) }
     /// The Oath runner for an Oath pen, pure: an online iron-oath Hide Runner (most hp, then name), while at least one other Hide
     /// Runner keeps the cow field's desk. `hiders`: (name, online, house, hp).
+    /// a toll runner works the dungeon pens (the giants: spiders, skeletons): below this base Hitpoints it can't survive the walk
+    /// (Coral, HP 7, fled a spider at 3096,9872 for an hour, 0 food, and the Steels' loot trades kept aborting, user 2026-11-28)
+    pub const MIN_TOLL_RUNNER_HP: u8 = 30;
     pub fn oath_pick(hiders: &[(String, bool, Option<String>, u8)], house: &str) -> Option<String> {
         if hiders.len() < 2 { return None; }
-        hiders.iter().filter(|(_, on, f, _)| *on && f.as_deref() == Some(house)).max_by_key(|(n, _, _, hp)| (*hp, std::cmp::Reverse(n.clone()))).map(|(n, ..)| n.clone())
+        hiders.iter().filter(|(_, on, f, hp)| *on && f.as_deref() == Some(house) && *hp >= MIN_TOLL_RUNNER_HP).max_by_key(|(n, _, _, hp)| (*hp, std::cmp::Reverse(n.clone()))).map(|(n, ..)| n.clone())
     }
     /// A runner of another house is swapped out (pure) only when its pack is empty, its desk has no partner and it runs no errand.
     pub fn swap_ok(runner_house: Option<&str>, house: &str, empty: bool, desk_busy: bool, errand: bool) -> bool {
@@ -1790,6 +1794,21 @@ pub mod loot {
             let house = pen_house(pen);
             let oath = house.and_then(|h| oath_pick(&hiders(s), h));
             if let Some(r) = s.roster.iter().find(|m| !m.retired && m.job == Job::Carrier && m.site.as_deref() == Some(tag)).map(|m| m.name.clone()) {
+                // a too-weak toll runner (drafted before MIN_TOLL_RUNNER_HP) goes back to hide running once it's empty and idle;
+                // the next pass drafts the strongest guild Fisher as before
+                let weak = s.live.get(&r).is_some_and(|l| l.online && l.hp.1 > 0 && l.hp.1 < MIN_TOLL_RUNNER_HP);
+                if weak && house.is_some() {
+                    let empty = s.live.get(&r).is_some_and(|l| l.inv.is_empty());
+                    let desk_busy = s.desks.get(desk_name).is_some_and(|d| d.current.is_some() || !d.queue.is_empty());
+                    let errand = crate::deliver::busy(&r) || crate::handover::busy(&r);
+                    if empty && !desk_busy && !errand {
+                        if let Some(mm) = s.roster.iter_mut().find(|m| m.name == r) { mm.job = Job::HideRunner; mm.site = None; }
+                        s.event(format!("{r}: loot runner for the {pen} → Hide Runner (base Hitpoints below {MIN_TOLL_RUNNER_HP})"));
+                        s.save_roster();
+                        *moves += 1;
+                    }
+                    continue;
+                }
                 let (Some(h), Some(o)) = (house, oath.clone()) else { continue };
                 let rh = s.kube.as_ref().and_then(|k| k.faction.get(&r).cloned());
                 let empty = s.live.get(&r).is_some_and(|l| l.online && l.inv.is_empty());
