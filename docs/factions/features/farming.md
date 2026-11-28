@@ -169,9 +169,16 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   xp, chopping with the wild tree's own woodcutting row to a stump, regrowth, digging the stump for roots. One varp
   per tree patch holds state and clock (394-397). Test: `farmingtest --phase trees`. Bots: the farm run works the
   site's tree patch with the run's tools (`task::farming::tree_work`; `farmingrun --trees`).
-- **F2 not built: fruit trees, bushes, hops.** Their placements are on the map (inert), but the Farming varp range
-  has two ids left (398, 399) for 11 more patches (4 fruit trees, 3 bushes, 4 hops). Packing state and clock in one
-  varp per patch, as the trees do, needs 11 more perm varps: a range extension from the orchestrator.
+- **F2, fruit trees, bushes, hops (built, follow-up):** `farming_f2.rs2` at the 11 placed patches (fruit trees: Gnome
+  Stronghold, Tree Gnome Village, Brimhaven, Catherby; bushes: Champions' Guild, Rimmington, Ardougne; hops: Yanille,
+  Entrana, Lumbridge, McGrubor's Wood) with their gardeners. Varps 520-530 (one per patch, state only) and 531 (the
+  shared clock: all eleven are caught up together). Test: `farmingtest --phase f2` (F2 ALL PASS).
+- **Seeds the old-school way (follow-up):** bird nests from woodcutting (`farming_nests.rs2`: 1/256 a log, the seed
+  nest's tree and fruit tree table, ring and egg nests; woodcut.rs2 calls it), searched by the bot, and a nest's seed
+  grown into a sapling (`task::farming::nest_step`, `sapling_step`); Master Farmers already give hop and bush seeds
+  (their real rows). Monster drops of tree, bush and hop seeds: not built (the wiki's general seed table reaches hops
+  at combat 49 and bushes at 86, and none of our seed-dropping monsters is that strong; the tree-herb table's
+  monster list isn't published on the pages read).
 - **F1 / F2 split (content):** up to `b2bfa4588` (`farming F1: a growth-tick catch-up ...`) is the F1 release set.
   Then the tree placements with every F2 loc config, the tree scripts and fixes (to `59d114735`: F2 trees, shippable
   alone), then the hops, bush and fruit-tree placements (`72192d5d8`), whose inert parents block tiles.
