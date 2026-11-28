@@ -72,7 +72,7 @@
         bulk: ['Bulk', 'what the house mass-produces today: the owner about 6 h of its banked rate, a fitting house 1–2 h'],
         toll: ['The toll', 'each house’s part of the build']
     };
-    let works = null, board = null, err = null, ageS = null, hist = [];
+    let works = null, board = null, err = null, ageS = null, hist = [], histAt = 0;
     const open = new Set();
     const item = s => String(s ?? '').replace(/_/g, ' ').replace(/rune$/, ' rune');
 
@@ -160,7 +160,10 @@
     let first = true;
     async function poll() {
         try {
-            const [j, hi] = await Promise.all([getJSON('/api/works'), getJSON('/api/history?span=30d').catch(() => null)]);
+            // history gets a point every 5 minutes: fetch it on load, then every 5 minutes (not every poll)
+            const due = Date.now() - histAt > 300_000;
+            if (due) histAt = Date.now();
+            const [j, hi] = await Promise.all([getJSON('/api/works'), due ? getJSON('/api/history?span=30d').catch(() => null) : null]);
             if (hi) hist = hi.points;
             works = j.works ?? []; err = j.error; ageS = j.ageS;
             document.getElementById('msg').innerHTML = err ? `<div class="banner bad">The army's records: ${esc(err)}${ageS != null ? ` (showing data ${RS.age(ageS)} old)` : ''}</div>` : '';

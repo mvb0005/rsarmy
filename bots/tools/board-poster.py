@@ -155,12 +155,12 @@ def main():
     # the features on the Season 1 ballot (election.py), which everyone now talks about
     known |= {"Tele", "Other", "Slayer", "Hunter", "Satchel", "Arena", "Wave", "War", "Shrines", "Outposts", "Halls", "Exchange", "Deposit", "Boxes", "Guild", "Channel", "Shortcut"}
     mem = board.memory_get([m["name"] for m in chosen])
-    sys_msg, user = prompt(lore, st["boards"], st["threads"], chosen, newcomer, by_name, facs, mem)
+    sys_msg, user = prompt(lore, st["boards"], board.visible(st["threads"]), chosen, newcomer, by_name, facs, mem)
     out, meta = haiku(sys_msg, user)
     authors = {m["name"] for m in chosen} | ({newcomer["name"]} if newcomer else set())
     ok, rejected, new_used = [], [], [False]
     for p in out.get("posts", [])[: len(authors)]:
-        why = check(p, authors, st["threads"], st["boards"], known, member_names, new_used)
+        why = check(p, authors, board.visible(st["threads"]), st["boards"], known, member_names, new_used)
         if why: rejected.append({"author": p.get("author"), "why": why, "body": (p.get("body") or "")[:300]}); continue
         if p.get("new_thread"): new_used[0] = True
         ok.append(p)

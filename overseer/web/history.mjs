@@ -136,6 +136,10 @@ function save() {
 
 export function startHistory(worldUrl) {
     world = worldUrl;
+    // The engine's smoothed xp/h (Spectate.ts xpEma) only samples while a JSON request came in the last 30 s, and the
+    // first sample after a gap books the whole gap's xp as one, a spike that decays over ~30 s. A request every 20 s
+    // keeps it sampling steadily, so a point's xp/h is the army's and not the poller's (the same as one open dashboard).
+    setInterval(() => getJSON(new URL('/spectate/world', world)).catch(() => {}), 20_000).unref();
     sample().catch(() => {});
     setInterval(() => sample().catch(e => console.error('history: sample:', e.message)), SAMPLE_MS).unref();
     setInterval(() => { point(); save(); }, POINT_MS).unref();

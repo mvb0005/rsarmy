@@ -159,6 +159,13 @@ a { color: inherit; }
 /* black on the dark banner: lift the Unbanked's segment so it reads as a stripe */
 .housestrip i:last-child { background: color-mix(in srgb, var(--h-unbanked) 72%, #fff) !important; }
 
+/* eleven tabs: tighter between a phone and a wide screen */
+@media (max-width: 1200px) and (min-width: 761px) {
+    .shell { gap: 4px 10px; }
+    .shell nav a { padding: 12px 6px 10px; font-size: 12.5px; }
+    .shell .brand b { font-size: 13px; }
+}
+
 @media (max-width: 760px) {
     .shell { flex-wrap: wrap; padding: 6px 16px 0; }
     .shell .brand { order: 1; }

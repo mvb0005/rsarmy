@@ -1,6 +1,6 @@
 // The site's service worker (registered by site/shell.js). It only takes:
 //   - page loads (navigations) of the site's own pages: network first, the last good copy when offline;
-//   - the shell (/site/*): served from the cache, refreshed in the background.
+//   - the shell (/site/*): network first too (a new page never meets an old shell), the cache when offline.
 // Everything else (the game panes and their cache files, the websocket, /spectate/* JSON, /api/*, /board/api/*, /media/*)
 // goes to the network untouched. A browser only runs it on https or localhost.
 const CACHE = 'rsarmy-site-v1';
@@ -28,10 +28,8 @@ self.addEventListener('fetch', e => {
         return;
     }
     if (url.pathname.startsWith('/site/') || url.pathname === '/manifest.webmanifest') {
-        e.respondWith(caches.open(CACHE).then(async c => {
-            const hit = await c.match(req);
-            const net = fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => hit);
-            return hit ?? net;
-        }));
+        // network first, like the pages: a deploy's new html never runs against an old shell; the cache is for offline
+        e.respondWith(caches.open(CACHE).then(c => fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; })
+            .catch(() => c.match(req).then(hit => hit ?? Response.error()))));
     }
 });

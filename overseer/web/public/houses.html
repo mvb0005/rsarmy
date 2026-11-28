@@ -190,10 +190,13 @@
         el.querySelectorAll('canvas.cape').forEach(c => cape(c, c.dataset.key));
     }
 
+    // history gets a point every 5 minutes: fetch it on load, on a span change, then every 5 minutes (not every poll)
+    let histAt = 0, histSpan = null;
+    function histDue() { if (histSpan === span && Date.now() - histAt < 300_000) return false; histAt = Date.now(); histSpan = span; return true; }
     async function poll() {
         try {
             const [h, b, p, st, hi] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null),
-                getJSON('/media/api/stewards').catch(() => ({})), getJSON(`/api/history?span=${span}`).catch(() => null)]);
+                getJSON('/media/api/stewards').catch(() => ({})), histDue() ? getJSON(`/api/history?span=${span}`).catch(() => null) : null]);
             data = h; bots = b.bots ?? []; stewards = st; if (hi) hist = hi.points;
             if (p) online = new Set(p.players.map(x => norm(x.name)));
             document.getElementById('msg').innerHTML = h.error ? `<div class="banner bad">The army's records: ${esc(h.error)}${h.ageS != null ? ` (showing data ${RS.age(h.ageS)} old)` : ''}</div>`

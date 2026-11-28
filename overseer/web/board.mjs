@@ -122,6 +122,7 @@ function route(req, res, pathname) {
             const t = get('threads', String(v.thread ?? ''));
             if (!t) return send(res, 404, { error: 'no such thread' });
             if (t.locked) return send(res, 409, { error: 'thread is locked' });
+            if (t.hidden && roleOf(req) === 'poster') return send(res, 409, { error: 'thread is hidden' });
             if (!str(v.author, 60) || !str(v.body, MAX_BODY)) return send(res, 400, { error: 'want author and body (1-4000 chars)' });
             const at = typeof v.at === 'string' && !isNaN(Date.parse(v.at)) && Date.parse(v.at) <= Date.now() + 60_000 ? v.at : now();
             t.posts = [...(t.posts ?? []), { author: v.author.trim(), at, body: v.body.trim() }];
