@@ -66,11 +66,9 @@ spec:
             - name: job
               image: rsarmy/ops:dev
               imagePullPolicy: IfNotPresent
-              # A DRY RUN, as the host crontab ran it (no args): plan + preview posts, writes nothing. Going live is
-              # `args: [--apply]` (control keys into the swarm pods, records, Muster Board posts): a decision for the
-              # orchestrator once toll plumbing reads right (scripts/steward-run.sh header).
+              # Live (user approved the stewards, 2026-11-28): writes control keys into the swarm pods, records and rate-limited posts.
               command: [scripts/steward-run.sh]
-              args: []
+              args: [--apply]
               env:
                 - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
                 - {name: SITE_URL, value: "http://spectate-web.rsarmy.svc:8899"}
