@@ -116,12 +116,40 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
     script branches on the player's own state;
   - don't `loc_change` a viewed base for everyone: it works (views are re-sent on shared events) but defeats the point;
   - views are not saved: content rebuilds them from its own state in the view proc.
+  - **any state change must re-send the view, including a lazy catch-up inside an op that then refuses.** This was the
+    one stale view of the second shift's 25-bot run (third shift, 2026-11-27): `farming_update` caught a raked patch
+    up past a 5-minute tick (a weed regrew), the plant refused ("This patch needs weeding first.") and nothing re-sent
+    the view, so the player still saw clear soil until the soft timer, up to a minute later. The engine was not at
+    fault; Farming now re-sends from inside its catch-up. Reproduction: `farmingtest --phase stale`.
 - **Tests:** `npx tsx --test src/engine/zone/PlayerLocViews.test.ts` (bookkeeping); end to end, `farmingtest` on
   `tw-farming` (two accounts at one allotment see different stages; ops on the shown stage reach the base).
 - **Freshness while nearby** is content's job: Farming arms a soft timer at the next 5-minute farming tick while the
   player is within 32 tiles of a patch site (`[softtimer,farming_refresh]`).
 
 ## Build state (2026-11-27, the Farming owner)
+
+### Third shift (2026-11-27)
+- **The stale view, diagnosed:** content, not engine (rule above). Fixed in `farming_patch.rs2`: `farming_update`
+  re-sends any change itself; the refresh timer arms in the minute before each 5-minute tick and polls every 2 ticks
+  (`date_minutes` is whole minutes, so a whole-minute wait landed up to 60 s late); compost, water, cure and the
+  gardener's payment re-read the state after their delay or dialogue. Proof: `farmingtest --phase stale` (before:
+  server weeds 2, client clear soil; after: the weedy view arrives with the refusal, and `~farmage_silent` makes it
+  deterministic), and `farmingrun --bots 25 --runs 3` with `~farmcheck` after every run (each patch's sent view
+  against its state on the server, and against the loc the client holds). The bot keeps Inspect only as a guarded
+  fallback: a refusal against an unchanged view logs `FARM STALEVIEW` (and a refusal that came with a new view is
+  a harmless growth-tick race, logged `FARM race`).
+- **Ruled out (engine, `NetworkPlayer.updateZones` / `PlayerLocViews`):** zone full-follows rebuilds and region
+  changes (a fresh zone gets every view after its full follows), a view set in the tick its zone is first sent
+  (dirty + full rewrite), views dirtied in zones not loaded (forgotten, rewritten in full on load), shared events
+  in a zone (all views rewritten after them), many players in one zone (views are per player; 25 bots at one site
+  with `~farmcheck`). Bot side: `World::zone_loc` and full-follows clearing are correct; a patch tile also holds the
+  farmland's ground decor (shape 22), so the bot now reads a patch's view from its centrepiece (shape 10) only.
+- **Cures:** a bot chopping within view of its patches sees a disease (the view) and makes a cure trip at once,
+  buying a plant cure at Sarah's if it holds none. The test harness ages the patches one 5-minute tick at a time, as
+  the wall clock would. Design call: no scheduled check visits for patches out of view (a diseased crop dies at its
+  next tick, one cycle later; a Woodcutter at Falador's trees is mostly in view).
+- **F1 / F2 split:** content commits up to `farming F1: a growth-tick catch-up ...` are the F1 release set; the F2
+  placements follow in their own commit.
 
 **F0 (engine) built and proven:** the per-player loc views above. **F1 (content) built and proven on `tw-farming`**
 with `bots/crates/swarm/src/bin/farmingtest.rs`. **Bots: built (below). F2: patch placements imported only (see the second-shift report).** Content layout:
