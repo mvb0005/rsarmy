@@ -1121,3 +1121,27 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 - **`paid`** is the mean over aspects (with a qty) of min(1, delivered/qty); allocation is named Work first, then build
   order; surplus is a gift. Tested live on tw-castle-wars: 5,000 steel notes 5 ticks, three kinds 15 ticks, 700 runes 11 ticks, a
   gift 5 ticks.
+
+## 2026-11-28: tolls v2 and the house steward planner (tolls-v2; docs/factions/STEWARDS.md, WORKS.md "Tolls v2")
+- **Kinds and the gate.** Each aspect is bulk, stretch or keystone. The keystones together are 40% of paid. Paid stays
+  at or under 60% until one keystone is in full, and under 100% until all are. A Work without keystones is all bulk.
+  Why: the user ruled "high amounts of what we can produce a lot of but still low amounts of things that are harder to
+  get". Reverse: drop the kinds from works.yaml; with no kinds, paid_pct is the v1 mean.
+- **Sizing from banked rates**, rate × hours: owner 6 h, a fitting house 1 h (2 h on Castle Wars), stretch 2 h. Surprises:
+  - Steel's net banked rate is ~0, because xp smithing spends the surplus (audit F3). So steel is sized from gross smelting
+    (~1,500/h), and the reserve is what makes it real.
+  - Body runes bank at ~62k/h, not 20k: at RC 99 an essence gives 3 runes.
+  - The Greenwardens bank nothing but arrow shafts (logs and bows are dropped), so shafts are their bulk.
+- **Keystones verified in content:**
+  - Death runes are out: the death altar's inside exists in rev 274, but its ruins are placed nowhere.
+  - Chaos runes are out too: 610 sit in packs from drops. The chaos talisman (the gem table, below ground only)
+    replaces them.
+  - Law and cosmic are 5 each (keystones are 1–5).
+  - The Charter's best Smithing is now 85, so the runite bar's real gate is the ore (Mining 85, best 77).
+- **Stewards**, one per house with a toll, never the leader: Edda Reeve, Lena Reeve, Tuff and Ned Sunstone. The Unbanked
+  have none: only Oathbreaker banks, and he leads. The planner is deterministic. It writes control keys through
+  `swarm.sh ctl` and replaces only its own `stw-<house>-` deliver entries. Tags are never reused, because deliver.rs marks
+  `from>items#tag` done forever. The cron (scripts/steward-run.sh) is written but not installed until toll-plumbing ships.
+- **Stock visibility is the open gap.** Bot status has no bank counts. The Smiths' 23.5k steel shows only as an
+  aggregate, the Runelord's runes are working stock, and the shafts are in packs. So the first runs move swordfish and
+  keystones, and reserve the rest. A Bot `status.bank` (CRD field plus writer) unlocks consolidation.
