@@ -2873,7 +2873,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
           let desk_view: Vec<String> = s.desks.iter().filter(|(_, d)| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name)).map(|(k, d)| format!("{k}:cur={}:me_cur={}:me_q={}", d.current.clone().unwrap_or_default(), d.current.as_deref() == Some(name), d.queue.iter().any(|n| n == name))).collect();
           let msg = format!("{name}: orphan trade (other offers {} items {:?}, mine {}) desks [{}]: job {:?} was_cook_desk {was_cook} raw {} line {} line_has_me {} serving_pairs {}", w.trade_other.used(), w.trade_other.slots.iter().flatten().take(3).collect::<Vec<_>>(), w.trade_mine.used(), desk_view.join(" "), m.job, raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>(), desk_site_of(&s, name).map_or(&RAW_FISH[..], |d| d.raw_ids())), s.fleet.fish_line.len(), s.fleet.fish_line.iter().any(|x| x == name), cooks.join(","));
           s.event(msg); }
-        sh.lock().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
+        // (a combat-shift pilot's window in its pen is the armour courier's kit delivery: say so, the fix ledger matches on it)
+        let kit = if crate::farm::on_shift(name) && crate::farm::in_pen(w) { format!(" (shift kit, partner {:?})", crate::desk::window_partner(w)) } else { String::new() };
+        sh.lock().event(format!("{name}: watchdog: trade window open {lim} s; closing{kit}")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
     else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && !exec.label().starts_with("fletch") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
