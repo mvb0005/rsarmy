@@ -86,6 +86,10 @@ chosen and labelled **ours** in the scripts.
 - **Bots:** any house's bot is sent on one game by the swarm control key `"castlewars"` (default off): it leaves its
   job, rings to the lobby, banks what may not go in, plays, banks its tickets and goes back to its job
   (`castlewars::trip_tick`). A sworn Unbanked never banks: it goes only carrying what may go in, with a free slot.
+  A game with under 16 minutes left (the waiting room's minutes, less the 2 between games) earns no tickets, so the bot
+  steps out and comes back for the next one (ours). The way in is the Ring of Duelling, held in the inventory: webwalk
+  renders it in **6 ticks from anywhere** (Falador, Varrock, Edgeville alike; no path without a ring), and the way back
+  rings to the Duel Arena and walks: lobby → Varrock 142 ticks, → Edgeville 260, → Falador 348 (webwalk ETAs).
 
 ### Team cap and performance shape
 **20 per side, 40 in the game** (ours). The real rules give no cap on a regular world. Section 3's arithmetic puts
