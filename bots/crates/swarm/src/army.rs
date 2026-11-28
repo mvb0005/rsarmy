@@ -611,7 +611,7 @@ impl Shared {
                 "courier_q": {"current": self.courier_q.current, "queue": self.courier_q.queue},
                 "var_q": {"current": self.var_q.current, "queue": self.var_q.queue.len()},
             },
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self), "toll": crate::toll::status(),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),

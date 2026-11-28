@@ -212,6 +212,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                         let label = |b: &Bot, l: &str| b.metadata.labels.as_ref().and_then(|m| m.get(l)).cloned();
                         k.shunned.retain(|a| bots.get(a).is_some_and(|b| label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION)
                             || label(b, oath::LABEL_OATH).is_some()));
+                        k.faction = bots.iter().filter_map(|(a, b)| label(b, oath::LABEL_FACTION).map(|f| (a.clone(), f))).collect();
                         k.unbanked = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION))
                             .map(|(a, _)| a.clone()).collect();
                         k.sworn = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_OATH).as_deref() == Some(oath::FACTION))
@@ -294,6 +295,8 @@ pub struct KubeView {
     pub group_of: HashMap<String, String>,
     /// accounts whose Bot is in another group: logged out and never logged in here (one owner per account)
     pub foreign: HashSet<String>,
+    /// every Bot's house in our groups (label rsarmy.dev/faction), by account: works.py credits a giver's goods to it
+    pub faction: HashMap<String, String>,
     /// the Unbanked (label rsarmy.dev/faction=unbanked), Oathbreaker included (oath.rs)
     pub unbanked: HashSet<String>,
     /// sworn to the Unbanked's oath (label rsarmy.dev/oath=unbanked): they never bank or note

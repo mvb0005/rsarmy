@@ -105,6 +105,29 @@ fn pid_of(w: &World, who: &str) -> Option<u16> {
 /// bank + pack, both forms
 fn stock(w: &World, r: &Row) -> u32 { w.bank.count(r.base) + w.inv.count(r.base) + if r.give != r.base { w.inv.count(r.give) } else { 0 } }
 
+/// The deposits that free a slot for every row whose give obj isn't in the pack yet (a note stack or a rune stack takes one slot),
+/// pure. The row's loose unnoted copies are deposited by the withdraw ops anyway, and count as freed. Non-essentials go first;
+/// the tools (quest::survive::is_keeper) only when the pack holds nothing else. Empty: room enough.
+pub fn make_room(w: &World, rows: &[Row]) -> Vec<BankOp> {
+    let needed = rows.iter().filter(|r| r.n > 0 && w.inv.count(r.give) == 0).count();
+    let row_obj = |o: u16| rows.iter().any(|r| r.give == o || r.base == o);
+    let slots_of = |o: u16| w.inv.slots.iter().flatten().filter(|(x, _)| *x == o).count();
+    let freed: usize = rows.iter().filter(|r| r.give != r.base && w.inv.count(r.give) < r.n).map(|r| slots_of(r.base)).sum();
+    let mut free = w.free_slots() as usize + freed;
+    if free >= needed { return vec![]; }
+    let mut kinds: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !row_obj(*o)).collect();
+    kinds.sort(); kinds.dedup();
+    // non-essentials first, then the tools, until the rows fit
+    kinds.sort_by_key(|o| crate::quest::survive::is_keeper(*o));
+    let mut ops = vec![];
+    for o in kinds {
+        if free >= needed { break; }
+        free += slots_of(o);
+        ops.push(BankOp::DepositAll(o));
+    }
+    ops
+}
+
 /// One think, pure. `busy_exec`: the executor is on a bank or walk step we must not interrupt.
 pub fn step(h: &mut Hand, w: &World, now: Instant, busy_exec: bool) -> Do {
     let trading = crate::army::in_trade(w);
@@ -132,8 +155,9 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, busy_exec: bool) -> Do {
                 for r in h.rows.iter_mut() { r.before = Some(w.inv.count(r.give)); }
                 h.phase = Phase::Trade; return Do::Wait;
             }
-            // withdraw: loose unnoted copies in, then everything as notes (stackable: as itself)
-            let mut ops = vec![];
+            // withdraw: loose unnoted copies in, then everything as notes (stackable: as itself). A full pack first banks what
+            // the errand doesn't need: a withdraw with no free slot does nothing until its timeout (a 30 min loop, audit F6)
+            let mut ops = make_room(w, &h.rows);
             for r in &h.rows {
                 if w.inv.count(r.give) >= r.n { continue; }
                 if r.give != r.base && w.inv.count(r.base) > 0 { ops.push(BankOp::DepositAll(r.base)); }
@@ -270,6 +294,32 @@ mod tests {
         let mut w = at_bank_world(); w.bank_seen = true; w.bank.slots = vec![Some((2353, 9000))];
         match step(&mut h, &w, Instant::now(), false) { Do::Bank(ops) => assert_eq!(ops, vec![BankOp::Withdraw { obj: 2353, got: 2354, noted: true, min: 0 }]), d => panic!("{d:?}") }
         assert_eq!(h.rows[0].n, 5000);
+    }
+    /// a giver with a full pack banks its non-essentials before the withdraw (the withdraw did nothing for 30 min, audit F6); tools
+    /// stay while anything else frees the slot
+    #[test]
+    fn full_pack_deposits_non_essentials_first() {
+        let mut h = hand(vec![("steel_bar", 5000)]);
+        let mut w = at_bank_world(); w.bank_seen = true; w.bank.slots = vec![Some((2353, 9000))];
+        // 26 logs, a bronze pickaxe (1265, a tool), a tinderbox (590, a keeper)
+        w.inv.slots = (0..26).map(|_| Some((1511u16, 1))).chain([Some((1265, 1)), Some((590, 1))]).collect();
+        assert_eq!(w.free_slots(), 0);
+        match step(&mut h, &w, Instant::now(), false) {
+            Do::Bank(ops) => assert_eq!(ops, vec![BankOp::DepositAll(1511), BankOp::Withdraw { obj: 2353, got: 2354, noted: true, min: 0 }]),
+            d => panic!("{d:?}"),
+        }
+        // only tools held: they go too (else the withdraw never lands)
+        let mut h = hand(vec![("steel_bar", 5000)]);
+        w.inv.slots = (0..28).map(|i| Some((if i % 2 == 0 { 1265u16 } else { 590 }, 1))).collect();
+        match step(&mut h, &w, Instant::now(), false) { Do::Bank(ops) => assert_eq!(ops[0], BankOp::DepositAll(590)), d => panic!("{d:?}") }
+        // a free slot, or the note stack already held: nothing deposited
+        w.inv.slots = (0..27).map(|_| Some((1511u16, 1))).chain([None]).collect();
+        assert!(make_room(&w, &hand(vec![("steel_bar", 5000)]).rows).is_empty());
+        w.inv.slots = (0..27).map(|_| Some((1511u16, 1))).chain([Some((2354, 3))]).collect();
+        assert!(make_room(&w, &hand(vec![("steel_bar", 5000)]).rows).is_empty(), "the note stack grows in its slot");
+        // loose bars count as freed: their deposit makes the room
+        w.inv.slots = (0..27).map(|_| Some((1511u16, 1))).chain([Some((2353, 1))]).collect();
+        assert!(make_room(&w, &hand(vec![("steel_bar", 5000)]).rows).is_empty());
     }
     #[test]
     fn short_stock_delivers_what_exists_and_empty_ends() {

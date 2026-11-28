@@ -406,6 +406,8 @@ impl Exec {
     /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
     pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
+    /// the current action's kind (Action::kind), None when idle
+    pub fn kind(&self) -> Option<&'static str> { self.current.as_ref().map(|a| a.kind()) }
     /// how long the current action has run (None when idle): for watchdog lines
     pub fn age(&self) -> Option<Duration> { self.current.as_ref().and(self.st.started).map(|t| t.elapsed()) }
     /// "walk to 1,2 (12 s)" / "idle": what every watchdog line should name

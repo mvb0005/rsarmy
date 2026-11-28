@@ -1901,7 +1901,7 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     // the furnace side can fill comes first below: an open adamant order waiting on 4 of 8 bars held the lead's steel back for 4 min
     if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
         let made = bar_counts(s);
-        for x in short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0)), &[lead]) {
+        for x in short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve), &[lead]) {
             if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); }
         }
     }
@@ -2345,6 +2345,8 @@ fn bars_by_name(s: &Shared) -> HashMap<String, u32> { let c = bar_counts(s); sit
 fn qm_smelt_load(s: &Shared, lvl: u8, iron_banked: u32) -> Option<crate::desk::Load> {
     let made = bar_counts(s);
     let stock = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
+    // (ore the house owes the Architect stays in the stock: the toll reserve, toll.rs, audit F3; never on a smelter's own ore)
+    let stock = |o: u16| crate::toll::spendable(stock(o), crate::toll::reserve(o));
     let reserve = coal_reserve(&sites().recipes, lvl, &stock);
     let have = |o: u16| if o == COAL { stock(o).saturating_sub(reserve) } else { stock(o) };
     let r = pick_recipe(&sites().recipes, lvl, &have, &|b| made.get(&b).copied().unwrap_or(0))?;
@@ -2398,7 +2400,10 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let make = book.as_ref().filter(|mk| mk.left > 0);
     // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Never iron for xp
     // (45,123 iron platebodies sat unused, 2026-11-25): with nothing under target the Smith waits for bars at the anvils
-    let stock = if anvil && make.is_none() { let s = sh.lock(); crate::stock::pick(w.level(STAT_SMITHING), &bars_at, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str())) } else { None };
+    // (xp only from bars the fleet holds over XP_RESERVE + the toll reserve: toll.rs, audit F3)
+    let stock = if anvil && make.is_none() { let s = sh.lock(); let made = bar_counts(&s);
+        crate::stock::pick_with(w.level(STAT_SMITHING), &bars_at, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str()),
+            &|b| crate::stock::xp_room(b, made.get(&b).copied().unwrap_or(0), crate::toll::reserve(b))) } else { None };
     if anvil { crate::stock::set_making(&m.name, stock.map(|g| g.obj)); }
     let target = make.map(|mk| mk.gear).or(stock);
     let (bar, per) = match target.and_then(|g| g.smith.as_ref()) {
@@ -2860,7 +2865,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // wield the tool (frees a slot; woodcutting/mining work with it worn)
     // (not on a combat shift: a Digger fights with the banked sword it wields there, and the tool back in hand every 3 s made a
     // wield loop; the shift's return_plan unwields the sword, and this wields the pickaxe again)
-    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface && !crate::farm::on_shift(name) {
+    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface && !crate::farm::on_shift(name)
+        && !crate::deliver::busy(name) && !crate::handover::busy(name) {
         let tool = match m.job { Job::Digger | Job::Woodcutter => crate::supply::tool_wield(m.job, w), Job::Smith => Some(BRONZE_PICKAXE), _ => None };
         if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
     }
@@ -2898,6 +2904,27 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     w.messages.clear(); // the plant answers re-queued above were for interrupt alone
     for l in ev.log.drain(..) { sh.lock().event(format!("{name}: {l}")); }
+    // a delivery to the Architect (deliver.rs) or a hand-over (handover.rs: a steward's consolidation, docs/factions/STEWARDS.md
+    // "Control keys"), for every fleet job (audit F1: fleet bots never reached deliver::tick). It starts only at a safe moment and
+    // then owns the bot: no plan, no desk role, no meet, no drops; only exec and the live status run. The food couriers and the
+    // woodcutters keep their own hand-over calls below (their gates know their desks); their deliveries start here.
+    if !on_stage {
+        let own_handover = m.job == Job::Woodcutter || crate::courier::food::desk_of(&m).is_some();
+        let recent = in_trade(w) || ss.trade_seen.is_some_and(|t| t.elapsed() < Duration::from_millis(2500)) || ss.dctl.recent(Duration::from_secs(3));
+        let turn = { let s = sh.lock(); crate::desk::turn_of(&s, name) };
+        let safe = errand_safe(recent, exec.kind(), turn);
+        let errand = (!own_handover && crate::handover::tick(name, w, out, exec, sh, safe && !crate::deliver::busy(name)))
+            || crate::deliver::tick(name, w, out, exec, sh, safe && !crate::handover::busy(name));
+        if errand {
+            match exec.tick(w, out) {
+                Status::Failed(why) => { sh.lock().event(format!("{name}: FAIL {why} (on a delivery/hand-over)")); }
+                Status::Done => { ss.fails_row = 0; }
+                _ => {}
+            }
+            publish_live(name, &m, w, exec, sh, Some("delivering"));
+            return None;
+        }
+    }
     if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
@@ -3337,11 +3364,24 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let qm = sh.lock().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
         if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_in_desk(), &qm_notes_held(w), w, out, sh, &mut ss.dctl); }
     }
+    publish_live(name, &m, w, exec, sh, if at_desk { Some("at the desk") } else { None });
+    None
+}
+
+/// A delivery or hand-over may start now (pure): no trade window now or within the last seconds (`recent`), no fletch or bank
+/// batch in flight (any op closes the make-menu; a half-run bank batch leaves the pack half-swapped), and no desk turn (`turn`:
+/// desk::turn_of). The errand drops whatever else exec runs (a chop, a walk).
+pub fn errand_safe(recent: bool, exec_kind: Option<&str>, turn: bool) -> bool {
+    !recent && !turn && !matches!(exec_kind, Some("fletch" | "bank_ops" | "bank"))
+}
+
+/// The live status a fleet think leaves (dashboard, Bot status): `idle_state` names a bot with nothing in exec
+fn publish_live(name: &str, m: &Member, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>, idle_state: Option<&str>) {
     {
         let mut s = sh.lock();
         let l = s.live.entry(name.into()).or_default();
         l.online = true; l.pos = w.pos(); l.pid = w.pid; l.region = format!("{:?}", w.region()); l.run_energy = w.run_energy;
-        l.state = if exec.busy() { exec.label() } else if at_desk { "at the desk".into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
+        l.state = if exec.busy() { exec.label() } else if let Some(st) = idle_state { st.into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
         l.inv = w.inv.slots.iter().flatten().copied().collect();
         l.worn = w.worn.slots.iter().flatten().copied().collect();
         l.hp = w.stats.get(&3).map(|x| (x.1, crate::duel::base_level(x.0))).unwrap_or((0, 0));
@@ -3352,13 +3392,35 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         if w.bank_seen && matches!(m.job, Job::Smith | Job::Carrier | Job::Quartermaster) { s.fleet.stock_seen.insert(name.to_string(), crate::stock::bank_counts(w)); }
         if w.stats.contains_key(&STAT_FLETCHING) { s.fleet.fletch.insert(name.to_string(), w.level(STAT_FLETCHING)); }
     }
-    None
 }
 
 #[cfg(test)]
 mod bar_desk_tests {
     use super::*;
     use crate::army::Live;
+
+    /// the fleet's delivery / hand-over gate (audit F1): never with a trade window (now or just closed), a fletch or bank batch
+    /// running, or a desk turn of the bot; a chop or a walk is dropped for it
+    #[test]
+    fn fleet_errand_gate() {
+        assert!(errand_safe(false, None, false));
+        assert!(errand_safe(false, Some("op_loc"), false), "a chop is dropped");
+        assert!(errand_safe(false, Some("travel"), false));
+        assert!(!errand_safe(true, None, false), "a trade window now or within 2.5 s");
+        assert!(!errand_safe(false, Some("fletch"), false), "mid fletch batch");
+        assert!(!errand_safe(false, Some("bank_ops"), false), "mid bank batch");
+        assert!(!errand_safe(false, Some("bank"), false));
+        assert!(!errand_safe(false, None, true), "a desk turn");
+        let mut s = Shared::default();
+        assert!(!crate::desk::turn_of(&s, "Rhea Mason"));
+        s.desks.entry("bar_note").or_default().queue.push_back("Wren Chandl".into());
+        assert!(crate::desk::turn_of(&s, "Wren Chandl"), "in a desk's line");
+        s.desks.entry("bar_note").or_default().current = Some("Cy Chandl".into());
+        assert!(crate::desk::turn_of(&s, "Cy Chandl"), "a desk's partner now");
+        assert!(!crate::desk::turn_of(&s, "Rhea Mason"), "an owner not recorded on the desk");
+        s.desks.entry("bar_note").or_default().owner = Some("Rhea Mason".into());
+        assert!(crate::desk::turn_of(&s, "Rhea Mason"), "the holder with a partner");
+    }
 
     /// the notes' ids are the content's (obj.pack cert_iron_bar 2352, cert_steel_bar 2354, cert_mithril_bar 2360, cert_adamantite_bar 2362)
     #[test]
