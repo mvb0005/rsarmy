@@ -121,7 +121,7 @@
             .map(x => ({ ...x, last: x.ps.reduce((m, p) => p.at > m ? p.at : m, '') })).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 4) : [];
         return `<article class="card house" id="${f.id}" style="--hcol:var(--h-${h.key})">
             <div class="top"><canvas class="cape" width="8" height="10" data-key="${h.key}" aria-hidden="true"></canvas>
-                <div><h2>${esc(s.title ?? f.id)}</h2><div class="creed">${esc(s.creed ?? '')}</div></div></div>
+                <div><h2><a href="/houses/${f.id}" style="color:inherit;text-decoration:none" title="the house's page">${esc(s.title ?? f.id)} ›</a></h2><div class="creed">${esc(s.creed ?? '')}</div></div></div>
             ${s.motto ? `<div class="motto">${esc(s.motto)}</div>` : ''}
             <section>${leaders.join('')}</section>
             <section class="links"><a href="/bots?house=${f.id}">roster</a><a href="/spectate?view=map&group=h:${f.id}&color=house">on the map</a><a href="/stewards#${f.id}">steward</a><a href="/works/${esc(s.season1 ?? "")}">its work</a></section>
@@ -180,7 +180,7 @@
         for (const w of data.works) for (const [k, n] of Object.entries(w.status?.delivered ?? {})) { const hh = k.split('/')[0]; given.set(hh, (given.get(hh) ?? 0) + n); }
         const gifts = Object.entries(data.works[0]?.status?.gifts ?? {});
         el.innerHTML = fs.map(card).join('') + `<article class="card architect"><div class="pad">
-            <div><div class="kicker">Above the houses</div><b style="font:700 15px var(--pixel);color:var(--h-architect)">The Architect</b></div>
+            <div><div class="kicker">Above the houses</div><a href="/architect" style="font:700 15px var(--pixel);color:var(--h-architect);text-decoration:none" title="the desk: every delivery and gift">★ The Architect ›</a></div>
             <div class="muted" style="flex:1;min-width:220px">Holds the treasury, hands out recruits, grants charters for new works and names champions. It speaks rarely, through the leaders. Its desk is at the north end of the Edgeville bank.</div>
             <div>${arch ? `<span class="dot ${online.has(norm(arch.name)) ? 'on' : ''}"></span> account <a href="${RS.botHref(arch.name)}">${esc(arch.name)}</a>` : ''}${unaffiliated ? ` · <span class="faint">${unaffiliated} bots in no house</span>` : ''}</div>
             <div style="flex-basis:100%"><div class="kicker" style="margin-top:6px">The desk: delivered across every Work</div>
@@ -195,7 +195,7 @@
     function histDue() { if (histSpan === span && Date.now() - histAt < 300_000) return false; histAt = Date.now(); histSpan = span; return true; }
     async function poll() {
         try {
-            const [h, b, p, st, hi] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null),
+            const [h, b, p, st, hi] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), RS.players().catch(() => null),
                 getJSON('/media/api/stewards').catch(() => ({})), histDue() ? getJSON(`/api/history?span=${span}`).catch(() => null) : null]);
             data = h; bots = b.bots ?? []; stewards = st; if (hi) hist = hi.points;
             if (p) online = new Set(p.players.map(x => norm(x.name)));

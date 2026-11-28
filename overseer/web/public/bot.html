@@ -93,7 +93,7 @@
         hero.style.setProperty('--hcol', h ? `var(--h-${h.key})` : 'var(--line)');
         hero.innerHTML = `<div class="who"><h1>${esc(name)}</h1>
                 <div class="tags"><span class="dot ${online ? 'on' : ''}" title="${online ? 'online' : 'offline'}"></span><span class="muted">${online ? 'online' : 'offline'}</span>
-                ${h ? `<a class="house" href="/houses#${h.id}">${esc(h.name)}</a>` : cr?.group ? `<span class="muted">${esc(cr.group)} (no house)</span>` : ''}
+                ${h ? `<a class="house" href="/houses/${h.id}">${esc(h.name)}</a>` : cr?.group ? `<span class="muted">${esc(cr.group)} (no house)</span>` : ''}
                 ${cr?.job ? `<span class="pill">${esc(cr.job)}</span>` : ''}${member?.title && !member.guest ? `<span class="pill gold">${esc(member.title)}</span>` : ''}
                 ${cr?.role ? `<span class="pill gold">${esc(cr.role)}</span>` : ''}${cr?.oath ? `<span class="pill">sworn: ${esc(cr.oath)}</span>` : ''}
                 ${cr?.shunned ? `<span class="pill warn" title="${esc(cr.shunned)}">shunned</span>` : ''}${cr?.paused ? '<span class="pill">paused</span>' : ''}</div></div>

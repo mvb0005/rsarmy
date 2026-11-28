@@ -78,6 +78,8 @@
         if (p.startsWith('/board')) return 'board';
         if (p.startsWith('/bots/')) return 'bots';
         if (p.startsWith('/works/')) return 'works';
+        if (p.startsWith('/houses/')) return 'houses';
+        if (p === '/architect') return 'works';
         return p.slice(1).replace(/\.html$/, '');
     }
 
@@ -119,9 +121,10 @@
         const on = current();
         h.innerHTML = `<a class="brand" href="/" title="the rsarmy site"><canvas width="11" height="11" aria-hidden="true"></canvas><b>THE MUSTER</b></a>
             <div class="navwrap"><nav aria-label="site">${NAV.map(([k, href, label]) => `<a href="${href}" data-nav="${k}"${k === on ? ' class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav></div>
-            <div class="tools"><span id="shell-status" class="num"></span><a class="admin${on === 'admin' ? ' on' : ''}" href="/admin" title="the site's health, keys and logs">admin</a><button class="theme" type="button" title="theme: auto (the OS) → light → dark">${themeLabel()}</button></div>`;
+            <div class="tools"><span id="shell-status" class="num"></span><button class="search" type="button" title="search the site (Ctrl K)">⌕ <span>search</span></button><a class="admin${on === 'admin' ? ' on' : ''}" href="/admin" title="the site's health, keys and logs">admin</a><button class="theme" type="button" title="theme: auto (the OS) → light → dark">${themeLabel()}</button></div>`;
         crest(h.querySelector('canvas'));
         h.querySelector('.theme').addEventListener('click', cycleTheme);
+        h.querySelector('.search').addEventListener('click', openSearch);
         const strip = document.createElement('div');
         strip.className = 'housestrip';
         strip.setAttribute('aria-hidden', 'true');
@@ -141,6 +144,75 @@
         cue();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+
+    // ---- site search (Ctrl/Cmd K, or the banner's button): pages, bots, houses, Works, toll items and board threads,
+    // indexed on first open from the APIs the pages already use ----
+    let index = null, sel = 0, hits = [];
+    const PAGES_EXTRA = [['/architect', "The Architect's desk", 'deliveries gifts tally trade flow'], ['/admin', 'Site admin', 'health keys logs feeds'],
+        ['/stewards', 'The Stewards', 'orders plans asks'], ['/season', 'Season 1', 'score volume supply']];
+    async function buildIndex() {
+        const out = NAV.filter(n => n[0] !== 'home').map(([, href, label]) => ({ kind: 'page', label, href, words: label }))
+            .concat(PAGES_EXTRA.map(([href, label, words]) => ({ kind: 'page', label, href, words: `${label} ${words}` })));
+        for (const x of HOUSES) out.push({ kind: 'house', label: x.name, href: `/houses/${x.id}`, words: `${x.name} ${x.short} ${x.cape}`, mark: x.key });
+        const [b, w, bd] = await Promise.all([getJSON('/api/bots').catch(() => null), getJSON('/api/works').catch(() => null), getJSON('/board/api/state').catch(() => null)]);
+        for (const x of b?.bots ?? []) out.push({ kind: 'bot', label: x.name, href: `/bots/${encodeURIComponent(x.name)}`, words: `${x.name} ${x.job ?? ''} ${x.site ?? ''}`, sub: [x.job, house(x.faction)?.short].filter(Boolean).join(' · '), mark: x.faction });
+        const items = new Map();
+        for (const x of w?.works ?? []) {
+            out.push({ kind: 'work', label: x.spec.title ?? x.id, href: `/works/${x.id}`, words: `${x.spec.title} ${x.id}`, mark: x.spec.owner });
+            for (const a of x.spec.aspects ?? []) if (a.qty) items.set(a.item, [...(items.get(a.item) ?? []), x.spec.title.replace(/ \(.*\)$/, '')]);
+        }
+        for (const [it, ws] of items) { const l = it.replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune'); out.push({ kind: 'item', label: l, href: `/spectate?carry=${it}`, words: `${l} ${it}`, sub: `who carries it · asked by ${[...new Set(ws)].join(', ')}` }); }
+        for (const t of bd?.threads ?? []) if (!t.hidden) out.push({ kind: 'thread', label: t.title, href: `/board#t-${t.id}`, words: `${t.title} ${(t.posts ?? []).map(p => p.author).join(' ')}`, sub: `${(t.posts ?? []).length} posts` });
+        return out;
+    }
+    function search(q) {
+        q = q.trim().toLowerCase();
+        if (!q || !index) return [];
+        const terms = q.split(/\s+/);
+        const scored = [];
+        for (const e of index) {
+            const w = e.words.toLowerCase(), l = e.label.toLowerCase();
+            if (!terms.every(t => w.includes(t))) continue;
+            scored.push([(l.startsWith(q) ? 0 : l.includes(q) ? 1 : 2) + { page: 0, house: 0, work: .1, bot: .2, item: .3, thread: .4 }[e.kind], e]);
+        }
+        return scored.sort((a, b) => a[0] - b[0] || a[1].label.localeCompare(b[1].label)).slice(0, 30).map(x => x[1]);
+    }
+    function paint() {
+        const list = document.getElementById('rs-search-list');
+        const q = document.getElementById('rs-search-q').value;
+        hits = search(q);
+        sel = Math.min(sel, Math.max(0, hits.length - 1));
+        list.innerHTML = !index ? '<li class="faint">indexing…</li>' : !q.trim() ? '<li class="faint">bots, houses, Works, toll items, board threads, pages</li>'
+            : hits.length ? hits.map((e, i) => `<li${i === sel ? ' class="on"' : ''}><a href="${esc(e.href)}"><span class="k">${e.kind}</span>${e.mark ? mark(e.mark, false) + ' ' : ''}${esc(e.label)}${e.sub ? ` <span class="faint">${esc(e.sub)}</span>` : ''}</a></li>`).join('')
+            : '<li class="faint">nothing matches</li>';
+        list.querySelector('li.on')?.scrollIntoView({ block: 'nearest' });
+    }
+    async function openSearch() {
+        let d = document.getElementById('rs-search');
+        if (!d) {
+            d = document.createElement('div');
+            d.id = 'rs-search';
+            d.innerHTML = '<div class="box" role="dialog" aria-label="search the site"><input id="rs-search-q" type="search" placeholder="search bots, houses, Works, items, threads…" autocomplete="off" spellcheck="false"><ul id="rs-search-list"></ul></div>';
+            document.body.appendChild(d);
+            d.addEventListener('click', e => { if (e.target === d) closeSearch(); });
+            const q = d.querySelector('input');
+            q.addEventListener('input', () => { sel = 0; paint(); });
+            q.addEventListener('keydown', e => {
+                if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(hits.length - 1, sel + 1); paint(); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); paint(); }
+                else if (e.key === 'Enter' && hits[sel]) { location.href = hits[sel].href; closeSearch(); }
+                else if (e.key === 'Escape') closeSearch();
+            });
+        }
+        d.hidden = false;
+        d.querySelector('input').focus();
+        paint();
+        if (!index) { index = await buildIndex(); paint(); }
+    }
+    function closeSearch() { const d = document.getElementById('rs-search'); if (d) d.hidden = true; }
+    addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+    });
 
     // a sparkline: one series over time, a 2px line and a soft area, with a crosshair tooltip on hover/touch.
     // pts: [[t ms, value]], opts: {color, fmt(v) -> text, label, h}. Identity is the card's title, never the colour.
@@ -178,8 +250,21 @@
     addEventListener('mousemove', sparkHover, { passive: true });
     addEventListener('touchstart', sparkHover, { passive: true });
 
+    // the online players, {players: [...]}, as deltas from /api/players (players.mjs): the full list once per page, then
+    // only what changed
+    let pv = 0; const pmap = new Map();
+    async function players() {
+        const j = await getJSON(`/api/players?since=${pv}`);
+        if (j.full) { pmap.clear(); for (const p of j.full) pmap.set(p.name, p); }
+        else { for (const p of j.changed) pmap.set(p.name, p); for (const n of j.gone) pmap.delete(n); }
+        pv = j.v;
+        return { tick: j.tick, players: [...pmap.values()] };
+    }
+
     window.RS = {
-        spark, mark,
+        spark, mark, players,
+        // a house's mark as a text glyph, for SVG text and plain strings
+        glyph: k => ({ diamond: '◆', square: '■', triangle: '▲', plus: '✚', circle: '●' })[house(k)?.shape] ?? (k === 'architect' ? '★' : '●'),
         HOUSES, house, esc, kfmt, age, ago, getJSON, store,
         // a bot's profile page (public/bot.html)
         botHref: name => `/bots/${encodeURIComponent(name)}`,

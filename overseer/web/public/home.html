@@ -132,7 +132,7 @@
             const xph = players ? players.filter(p => mine.some(b => norm(b.name) === norm(p.name))).reduce((a, p) => a + (p.xph ?? 0), 0) : null;
             const pts = hist.map(p => [p.t, p.h?.[h.id]?.xph]).filter(p => p[1] != null);
             const lv = hist.reduce((a, p) => a + (p.h?.[h.id]?.lv ?? 0), 0);
-            return `<div class="card hc" style="--hcol:var(--h-${h.key})"><a class="n" href="/houses#${h.id}">${esc(h.name)}</a>
+            return `<div class="card hc" style="--hcol:var(--h-${h.key})"><a class="n" href="/houses/${h.id}">${esc(h.name)}</a>
                 <div class="row"><span>online</span><b class="num">${on ? mine.filter(b => on.has(norm(b.name))).length : '–'} / ${mine.length}</b></div>
                 <div class="row"><span>xp/h now</span><b class="num">${xph == null ? '–' : kfmt(xph)}</b></div>
                 ${RS.spark(pts, { color: `var(--h-${h.key})`, label: `${h.name} xp/h`, fmt: kfmt, unit: ' xp/h' })}
@@ -170,7 +170,7 @@
     function render() { renderScene(); renderNewest(); renderFeed(); renderHouses(); renderWorks(); renderBoard(); renderTrouble(); renderStats(); }
 
     async function fast() {
-        const [w, p, l] = await Promise.all([getJSON('/spectate/world').catch(() => null), getJSON('/spectate/players').catch(() => null), getJSON('/media/api/live/scenes').catch(() => null)]);
+        const [w, p, l] = await Promise.all([getJSON('/spectate/world').catch(() => null), RS.players().catch(() => null), getJSON('/media/api/live/scenes').catch(() => null)]);
         world = w; players = p?.players ?? null; live = { scenes: l };
         RS.status(w ? `<span class="ok">●</span> ${w.players} online` : '<span class="bad">world unreachable</span>');
         renderScene(); renderStats(); renderHouses();

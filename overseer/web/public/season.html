@@ -66,7 +66,7 @@
         rows.sort((a, b) => b.pts - a.pts);
         const medal = i => ['1st', '2nd', '3rd', '4th', '5th'][i];
         document.getElementById('podium').innerHTML = rows.map((r, i) => `<div class="card hs" style="--hcol:var(--h-${r.h.key})">
-            <div class="place">${medal(i)}</div><div class="n">${RS.mark(r.h.key)} <a href="/houses#${r.h.id}" style="text-decoration:none;color:inherit">${esc(r.h.name)}</a></div>
+            <div class="place">${medal(i)}</div><div class="n">${RS.mark(r.h.key)} <a href="/houses/${r.h.id}" style="text-decoration:none;color:inherit">${esc(r.h.name)}</a></div>
             <div class="pts">${r.pts} points · ${r.n} members</div></div>`).join('');
         const fmt = (k, v) => k === 'paid' ? `${v < 10 && v > 0 ? v.toFixed(1) : Math.round(v)}%` : k === 'xpm' || k === 'lvm' ? (v >= 100 ? kfmt(v) : v.toFixed(1)) : kfmt(v);
         document.getElementById('tbl').innerHTML = `<thead><tr><th>house</th><th class="r">points</th>${METRICS.map(([, l, g]) => `<th class="r" title="${g}">${esc(l)}<br><span class="faint" style="font-weight:400">${g}</span></th>`).join('')}</tr></thead>
