@@ -146,6 +146,8 @@ pub struct State {
     pub stale: u32,
     pub races: u32,
     pub unanswered: u32,
+    /// a refusal after the op's own success (a resend of the same op landing second)
+    pub dups: u32,
     /// event lines for the caller's log (drained by the caller)
     pub events: Vec<String>,
     /// it has looked at its patches once (a fresh bot goes once to see them)
@@ -174,6 +176,11 @@ pub struct Spec<'a> {
 const REFUSALS: [&str; 10] = ["needs weeding first", "nothing growing in this patch", "doesn't need watering", "doesn't need curing",
     "already been watered", "already been weeded", "You can only plant", "nothing to dig up", "something growing in this patch", "can't plant that"];
 
+/// The answers that mean the op did what it was planned for: a refusal after one of these is a second send of the same
+/// op landing after the first one worked (not a view problem)
+const SUCCESSES: [&str; 9] = ["successfully clear", "You plant", "You treat the", "You water the", "restored to health",
+    "You harvest the", "is now empty", "successfully cleared", "You begin to harvest"];
+
 /// Check the last patch op's answer against the view it was planned on (see State::inspect). Some(wait) while a
 /// refusal's view may still be on its way.
 fn check_answer(site: &Site, w: &World, st: &mut State) -> Option<Vec<Action>> {
@@ -183,6 +190,11 @@ fn check_answer(site: &Site, w: &World, st: &mut State) -> Option<Vec<Action>> {
         st.pending = None; st.refused_at = None;
         return None;
     };
+    if w.recent.iter().any(|(q, m)| *q > seq && SUCCESSES.iter().any(|r| m.contains(r))) {
+        st.dups += 1;
+        st.pending = None; st.refused_at = None;
+        return None;
+    }
     let now = shown(w, p);
     if now == Some(id) {
         let f = *st.refused_at.get_or_insert(w.frames);
@@ -580,6 +592,52 @@ mod tests {
         assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { obj: Some(_), .. }]));
         on_fail(&mut st, &w);
         assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 2, obj: None, .. }]));
+    }
+
+    /// the stale-view guard: a refusal against the view the op was planned on waits 3 frames for the view, then logs
+    /// STALEVIEW and Inspects; a refusal that came with a new view is a race (no Inspect); a refusal after the op's own
+    /// success is a resend (nothing)
+    #[test]
+    fn refusal_against_the_view() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let setup = || {
+            let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
+            kit(d, &mut w);
+            give(&mut w, d.crop("potato").unwrap().seed, 6);
+            let empty = child(d, "allotment", "empty", None);
+            show_all(d, &mut w, |p| if p.ptype == "allotment" { empty } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
+            w
+        };
+        let say = |w: &mut World, m: &str| { w.msg_seq += 1; let q = w.msg_seq; w.recent.push_back((q, m.to_string())); };
+        // stale: the view never changes
+        let mut w = setup();
+        let mut st = State { on_run: true, looked: true, ..Default::default() };
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { obj: Some(_), .. }]));
+        say(&mut w, "This patch needs weeding first.");
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::Wait { .. }]), "a refusal's view gets 3 frames");
+        w.frames += 3;
+        assert!(matches!(step(d, &spec(0), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 2, obj: None, .. }]));
+        assert_eq!((st.stale, st.races), (1, 0));
+        assert!(st.events.iter().any(|e| e.starts_with("FARM STALEVIEW")));
+        // a race: the refusal came with the weedy view
+        let mut w = setup();
+        let mut st = State { on_run: true, looked: true, ..Default::default() };
+        let _ = step(d, &spec(0), &w, &mut st);
+        say(&mut w, "This patch needs weeding first.");
+        let weeds = child(d, "allotment", "weeds", None);
+        show_all(d, &mut w, |p| if p.ptype == "allotment" { weeds } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
+        let v = step(d, &spec(0), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::PatchOp { obj: Some(o), .. }] if *o == d.objs.rake), "{v:?}");
+        assert_eq!((st.stale, st.races, st.inspect), (0, 1, None));
+        // a resend after success
+        let mut w = setup();
+        let mut st = State { on_run: true, looked: true, ..Default::default() };
+        let _ = step(d, &spec(0), &w, &mut st);
+        say(&mut w, "You treat the allotment with compost.");
+        say(&mut w, "This patch has already been weeded.");
+        let _ = step(d, &spec(0), &w, &mut st);
+        assert_eq!((st.stale, st.races, st.dups), (0, 0, 1));
     }
 
     /// no tools held, none stored: Sarah's shop (with the coins), else the run is skipped

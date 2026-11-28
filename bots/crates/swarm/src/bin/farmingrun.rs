@@ -32,11 +32,11 @@ fn wall_min() -> i64 { (std::time::SystemTime::now().duration_since(std::time::U
 #[derive(Default, Debug, Clone)]
 struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, cleared: u32, ticks: Vec<u64>, fails: u32,
     /// the bot's own stale-view counters (farming::State: STALEVIEW refusals, refusals that came with a new view, ops never answered)
-    stale: u32, races: u32, unanswered: u32,
+    stale: u32, races: u32, unanswered: u32, dups: u32,
     /// ~farmcheck after each run: patches checked, the server's sent view behind its state, this client's loc != the sent view
     checked: u32, server_stale: u32, client_diff: u32 }
 
-async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
+async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, disease: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
     let d = farming::data().context("bots/data/farming.json")?;
     let (stream, enc, dec) = net::connect(&ep, &name, "rsarmy-rc").await?;
     let mut ss = Session::new(stream, enc, dec);
@@ -59,6 +59,9 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
     let mut chop_since: Option<Instant> = None;
     // the ~farmcheck in flight: (msg_seq before it, when sent)
     let mut check: Option<(u64, Instant)> = None;
+    // --disease: once per run cycle, while the bot chops, the harness makes a growing crop diseased (~farmdisease); the
+    // bot must see it in its view and come back to cure it before the next growth tick kills it
+    let mut sick_sent = false;
     let t0 = Instant::now();
     let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
     let g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
@@ -135,9 +138,10 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
                             t.cures += r.matches("cured").count() as u32;
                             t.cleared += r.matches("cleared dead").count() as u32;
                             if let Some(n) = r.split(": ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse().ok()) { t.ticks.push(n); }
-                            (t.stale, t.races, t.unanswered) = (fst.stale, fst.races, fst.unanswered);
+                            (t.stale, t.races, t.unanswered, t.dups) = (fst.stale, fst.races, fst.unanswered, fst.dups);
                             // the harness's check (not the bot's): the views at the site against the server's state
                             check = Some((w.msg_seq, Instant::now()));
+                            sick_sent = false;
                             ss.out.cheat("~farmcheck");
                             tally.lock().unwrap().retain(|(n, _)| n != &name);
                             tally.lock().unwrap().push((name.clone(), t.clone()));
@@ -152,6 +156,16 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, tree
                     // growth tick toward the next due minute (a tick at a time, so a disease shows before the crop dies,
                     // as it would on the wall clock while the bot chops within view)
                     let since = *chop_since.get_or_insert_with(Instant::now);
+                    if disease && !sick_sent && since.elapsed() > Duration::from_secs(5) {
+                        // the first patch growing (planted, not yet due) by the bot's own memory: patch ids are the site's order
+                        if let Some(i) = fst.mem.iter().position(|m| m.crop.is_some() && m.due.is_some_and(|t| t > now + 5)) {
+                            let pid = d.sites["falador"].patches[i].patch;
+                            println!("{name}: harness: ~farmdisease {pid} ({})", d.sites["falador"].patches[i].label);
+                            ss.out.cheat(&format!("~farmdisease {pid}"));
+                            sick_sent = true;
+                            chop_since = None;
+                        }
+                    }
                     if since.elapsed() > Duration::from_secs(10) {
                         if let Some(due) = fst.next_due().filter(|t| *t > now) {
                             let n = (due - now).min(5);
@@ -180,14 +194,14 @@ fn fst_count(r: &str, what: &str, ty: &str, d: &farming::Data) -> u32 {
 async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53634u16, 18928u16, format!("{root}/keys/login-rsa.json"));
-    let (mut kit, mut thief) = (false, false);
+    let (mut kit, mut thief, mut disease) = (false, false, false);
     let (mut n, mut runs, mut prefix) = (1usize, 10u32, format!("frun{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 10000));
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
-            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--thief" => thief = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
+            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--disease" => disease = true, "--thief" => thief = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
@@ -201,7 +215,7 @@ async fn main() -> Result<()> {
     let mut hs = vec![];
     for i in 0..n {
         let (name, ep, trees, claims, tally) = (format!("{prefix}b{i}"), ep.clone(), trees.clone(), claims.clone(), tally.clone());
-        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, thief, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
+        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, thief, disease, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
     let mut ok = 0;
@@ -211,8 +225,8 @@ async fn main() -> Result<()> {
     all_ticks.sort();
     for (nm, x) in t.iter() { println!("TALLY {nm}: {} runs, harvests allotment/flower/herb {:?}, plantings {:?}, cures {}, dead cleared {}, fails {}, stale {} races {} unanswered {}, farmcheck {} (server stale {}, client diff {})", x.runs, x.harvests, x.plants, x.cures, x.cleared, x.fails, x.stale, x.races, x.unanswered, x.checked, x.server_stale, x.client_diff); }
     let sum = |f: fn(&Tally) -> u32| t.iter().map(|(_, x)| f(x)).sum::<u32>();
-    println!("VIEWS STALEVIEW fallback {} · unanswered {} · boundary races {} · farmcheck {} patches: server stale {}, client diff {} · cures {} · dead cleared {}",
-        sum(|x| x.stale), sum(|x| x.unanswered), sum(|x| x.races), sum(|x| x.checked), sum(|x| x.server_stale), sum(|x| x.client_diff), sum(|x| x.cures), sum(|x| x.cleared));
+    println!("VIEWS STALEVIEW fallback {} · unanswered {} · boundary races {} · resends refused {} · farmcheck {} patches: server stale {}, client diff {} · cures {} · dead cleared {}",
+        sum(|x| x.stale), sum(|x| x.unanswered), sum(|x| x.races), sum(|x| x.dups), sum(|x| x.checked), sum(|x| x.server_stale), sum(|x| x.client_diff), sum(|x| x.cures), sum(|x| x.cleared));
     println!("SUMMARY {ok}/{n} bots finished {runs} runs; ticks at the site per run: median {} max {}", all_ticks.get(all_ticks.len() / 2).copied().unwrap_or(0), all_ticks.last().copied().unwrap_or(0));
     anyhow::ensure!(ok == n, "FAIL: {} bots did not finish", n - ok);
     println!("FARMRUN PASS");
