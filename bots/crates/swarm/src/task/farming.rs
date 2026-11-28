@@ -60,7 +60,8 @@ pub struct Site { pub patches: Vec<Patch>, pub leprechaun: [i32; 2], pub gardene
 #[derive(Deserialize, Debug, Clone)]
 pub struct Crop { pub name: String, #[serde(rename = "type")] pub ptype: String, pub seed: u16, pub product: u16, pub note: Option<u16>, pub level: u8, pub ticks: u8, pub cycle: u32, pub seeds: u32 }
 #[derive(Deserialize, Debug, Clone)]
-pub struct Objs { pub rake: u16, pub dibber: u16, pub spade: u16, pub cans: Vec<u16>, pub compost: u16, pub supercompost: u16, pub cure: u16, pub bucket: u16, pub weeds: u16, pub vial: u16 }
+pub struct Objs { pub rake: u16, pub dibber: u16, pub spade: u16, pub cans: Vec<u16>, pub compost: u16, pub supercompost: u16, pub cure: u16, pub bucket: u16, pub weeds: u16, pub vial: u16,
+    #[serde(default)] pub secateurs: u16, #[serde(default)] pub trowel: u16 }
 #[derive(Deserialize, Debug, Clone)]
 pub struct Npcs { pub leprechaun: u16, pub master_farmer: u16, pub sarah: u16 }
 #[derive(Deserialize, Debug, Clone)]
@@ -91,6 +92,10 @@ impl Data {
         v.extend(self.crops.iter().map(|c| c.seed));
         v.extend(self.crops.iter().filter_map(|c| c.note));
         v.extend(self.crops.iter().map(|c| c.product));
+        // F2: saplings and the tree tools (the logs a chop gives are the Woodcutter's own load)
+        v.extend(self.trees.iter().flat_map(|t| [t.sapling, t.seed, t.seedling, t.watered, t.roots]));
+        if o.secateurs != 0 { v.push(o.secateurs); }
+        if o.trowel != 0 { v.push(o.trowel); }
         v
     }
     fn grid_slot(&self, tool: &str) -> Option<usize> { self.store_grid.iter().position(|t| t == tool) }
@@ -157,6 +162,12 @@ pub struct State {
     pub dups: u32,
     /// event lines for the caller's log (drained by the caller)
     pub events: Vec<String>,
+    /// F2: the tree at the site's tree patch (Falador Park for Falador): what it is and the minute it is grown by
+    pub tree: Option<String>,
+    pub tree_due: Option<i64>,
+    /// the tree patch was worked this run (one visit per run), and the bot is on its way there or at it
+    tree_done: bool,
+    tree_trip: bool,
     /// it has looked at its patches once (a fresh bot goes once to see them)
     pub looked: bool,
     /// a skipped run (no tools, no coins) is not tried again before this minute
@@ -265,7 +276,7 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     if let Some(v) = check_answer(site, w, st) { return Some(v); }
     if !st.on_run {
         if !due(d, sp, w, st) { return None; }
-        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false; st.store = None;
+        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false; st.store = None; st.tree_done = false;
     }
     let o = &d.objs;
     let (lx, lz) = (site.leprechaun[0], site.leprechaun[1]);
@@ -306,6 +317,8 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
             }
         }
     }
+    // on the way to (or at) the tree patch: finish there first
+    if st.tree_trip && !st.stowing { if let Some(v) = tree_work(d, sp, w, st) { return Some(v); } }
     if w.dist(lx, lz) > 8 || w.pos().is_some_and(|p| p.2 != 0) { return Some(vec![Action::Travel(Goal::near(0, lx, lz, 3))]); }
     if st.arrived.is_none() { st.arrived = Some(w.frames); }
     let store_open = w.main_if == Some(d.coms.store);
@@ -426,6 +439,8 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     }
     // (no patch op planned: nothing to check)
     st.pending = None;
+    // 3b. F2: the site's tree patch, with the tools still held
+    if !st.stowing { if let Some(v) = tree_work(d, sp, w, st) { return Some(v); } }
     // 4. note the produce, store the tools, back to the trees
     st.stowing = true;
     if let Some(a) = note_action(d, w) { return Some(vec![a]); }
@@ -444,6 +459,64 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     st.report = Some(format!("RATE farm run {} at {}: {} ticks at the site · {} · next due in {} min", st.runs, sp.site, ticks,
         if st.did.is_empty() { "nothing to do".to_string() } else { st.did.join(", ") }, st.next_due().map_or(-1, |t| t - sp.now)));
     None
+}
+
+/// The site's tree patch (F2; Tree_patch): plant a held sapling in a weeded patch, prune a disease, check a grown
+/// tree's health, chop it (the Woodcutter's own trade) to a stump, dig the stump up and plant again. Done once a run,
+/// on the way back to the leprechaun with the run's tools. None: nothing to do there now.
+fn tree_work(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action>> {
+    let v = tree_next(d, sp, w, st);
+    st.tree_trip = v.is_some();
+    v
+}
+
+fn tree_next(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action>> {
+    if st.tree_done { return None; }
+    let ts = d.tree_sites.get(sp.site)?;
+    let o = &d.objs;
+    let lvl = w.level(STAT_FARMING);
+    let sapling = d.trees.iter().filter(|t| t.level <= lvl && w.has(t.sapling)).max_by_key(|t| t.level);
+    let due = st.tree_due.is_some_and(|t| t <= sp.now);
+    if !due && !(st.tree.is_none() && sapling.is_some()) { st.tree_done = true; return None; }
+    let (tx, tz) = (ts.tile[0], ts.tile[1]);
+    if w.dist(tx + 1, tz + 1) > 6 || w.pos().is_some_and(|p| p.2 != 0) { return Some(vec![Action::Travel(Goal::near(0, tx + 1, tz + 1, 3))]); }
+    let shown = w.loc_changed_shape(tx, tz, PATCH_SHAPE).filter(|id| *id != u16::MAX);
+    let patch = |op: u8, obj: Option<u16>, until: Cond, timeout: u64| Action::PatchOp { op, obj, base: ts.base, x: tx, z: tz, until, timeout };
+    let Some(id) = shown else { return Some(vec![patch(2, None, Cond::Msg("This is a tree patch"), 20)]) };
+    let Some(s) = d.shows(id).cloned() else { st.tree_done = true; return None };
+    let viewed = |c: Cond| Cond::All(vec![c, Cond::LocNot(tx, tz, id)]);
+    match s.kind.as_str() {
+        "weeds" if w.has(o.rake) => Some(vec![patch(0, Some(o.rake), Cond::Any(vec![viewed(Cond::Msg("successfully clear")), Cond::Msg("already been weeded")]), 40)]),
+        "empty" => {
+            let Some(t) = sapling else { st.tree = None; st.tree_due = None; st.tree_done = true; return None };
+            if !w.has(o.spade) { st.tree_done = true; return None; }
+            st.tree = Some(t.name.clone());
+            st.tree_due = Some(sp.now + t.ticks as i64 * t.cycle as i64);
+            st.did.push(format!("planted {} sapling (tree)", t.name));
+            Some(vec![patch(0, Some(t.sapling), Cond::Any(vec![viewed(Cond::CountBelow(t.sapling, w.inv.count(t.sapling))), Cond::Msg("You need"), Cond::Msg("needs weeding")]), 20)])
+        }
+        "diseased" if w.has(o.secateurs) => { st.did.push("pruned the tree".into()); Some(vec![patch(0, Some(o.secateurs), Cond::Any(vec![viewed(Cond::Msg("restored to health")), Cond::Msg("doesn't need pruning")]), 20)]) }
+        "dead" | "stump" if w.has(o.spade) => {
+            st.did.push(format!("dug up the {} (tree)", s.kind));
+            st.tree = None; st.tree_due = None;
+            Some(vec![patch(0, Some(o.spade), Cond::Any(vec![viewed(Cond::Msg("successfully cleared")), Cond::Msg("nothing to dig")]), 20)])
+        }
+        "grown" => { st.did.push("checked the tree's health".into()); Some(vec![patch(1, None, Cond::Any(vec![viewed(Cond::Msg("perfect health"))]), 20)]) }
+        "checked" if w.free_slots() > 0 => {
+            st.did.push("chopped the tree".into());
+            // the chop loop runs until the stump (or a full pack): a long action, ended by the view
+            Some(vec![patch(1, None, Cond::Any(vec![Cond::LocNot(tx, tz, id), Cond::Msg("too full to hold")]), 300)])
+        }
+        "growing" => {
+            if let (Some(t), Some(stg)) = (s.crops.first().and_then(|n| d.trees.iter().find(|t| &t.name == n)), s.stage) {
+                if st.tree.is_none() { st.tree = Some(t.name.clone()); }
+                let ub = sp.now + (t.ticks as i64 - stg as i64) * t.cycle as i64;
+                st.tree_due = Some(st.tree_due.map_or(ub, |d0| d0.min(ub)));
+            }
+            st.tree_done = true; None
+        }
+        _ => { st.tree_done = true; None }
+    }
 }
 
 /// the first harvested crop held that the leprechaun notes: used on him
@@ -645,6 +718,36 @@ mod tests {
         say(&mut w, "This patch has already been weeded.");
         let _ = step(d, &spec(0), &w, &mut st);
         assert_eq!((st.stale, st.races, st.dups), (0, 0, 1));
+    }
+
+    /// F2: with the patches done and an oak sapling held, the run goes to Falador Park's tree patch and plants it
+    /// (spade held); a grown tree there is checked, then chopped
+    #[test]
+    fn tree_patch_on_the_run() {
+        let d = data().unwrap();
+        let site = &d.sites["falador"];
+        let ts = &d.tree_sites["falador"];
+        let mut w = bot((site.leprechaun[0], site.leprechaun[1]));
+        kit(d, &mut w);
+        let oak = d.trees.iter().find(|t| t.name == "oak").unwrap().clone();
+        give(&mut w, oak.sapling, 1);
+        let grownish = |p: &Patch| child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None);
+        show_all(d, &mut w, grownish);
+        let mut st = State { on_run: true, looked: true, store: Some(vec![None; 9]), ..Default::default() };
+        let v = step(d, &spec(0), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+        w.me.pos = Some((ts.tile[0] + 1, ts.tile[1] - 1, 0));
+        let tchild = |k: &str| d.children.iter().find(|(_, s)| s.ptype == "tree" && s.kind == k).map(|(id, _)| id.parse::<u16>().unwrap()).unwrap();
+        w.locs.insert((ts.tile[0], ts.tile[1]), vec![(10, tchild("empty"))]);
+        let v = step(d, &spec(0), &w, &mut st).unwrap();
+        assert!(matches!(v.as_slice(), [Action::PatchOp { obj: Some(o), .. }] if *o == oak.sapling), "{v:?}");
+        assert_eq!(st.tree_due, Some(160));
+        // a later run: grown, then checked: check-health (op1), then the chop (op1 on the checked tree)
+        let mut st = State { on_run: true, looked: true, store: Some(vec![None; 9]), tree: Some("oak".into()), tree_due: Some(100), tree_trip: true, ..Default::default() };
+        w.locs.insert((ts.tile[0], ts.tile[1]), vec![(10, tchild("grown"))]);
+        assert!(matches!(step(d, &spec(200), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 1, obj: None, .. }]));
+        w.locs.insert((ts.tile[0], ts.tile[1]), vec![(10, tchild("checked"))]);
+        assert!(matches!(step(d, &spec(200), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 1, obj: None, timeout: 300, .. }]));
     }
 
     /// no tools held, none stored: Sarah's shop (with the coins), else the run is skipped

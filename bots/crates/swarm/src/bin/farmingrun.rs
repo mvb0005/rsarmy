@@ -36,7 +36,7 @@ struct Tally { runs: u32, harvests: [u32; 3], plants: [u32; 3], cures: u32, clea
     /// ~farmcheck after each run: patches checked, the server's sent view behind its state, this client's loc != the sent view
     checked: u32, server_stale: u32, client_diff: u32 }
 
-async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, disease: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
+async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, disease: bool, trees_on: bool, trees: Arc<Vec<(u16, i32, i32)>>, claims: Arc<Mutex<Claims>>, tally: Arc<Mutex<Vec<(String, Tally)>>>) -> Result<()> {
     let d = farming::data().context("bots/data/farming.json")?;
     let (stream, enc, dec) = net::connect(&ep, &name, "rsarmy-rc").await?;
     let mut ss = Session::new(stream, enc, dec);
@@ -53,6 +53,8 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     let mut setup = setup;
     // --thief: no seeds by cheat; Thieving 45, so the bot's own seed step pickpockets the Draynor Master Farmer
     if thief { setup.retain(|c| !c.starts_with("give obj377_5318") && !c.starts_with("give obj377_5096") && !c.starts_with("give obj377_5291")); setup.insert(0, "setstat thieving 45".into()); setup.insert(0, "setstat hitpoints 40".into()); }
+    // --trees (F2): oak saplings and secateurs, Woodcutting for the oak; the run plants Falador Park's tree patch
+    if trees_on { for c in ["setstat woodcutting 30", "give obj377_5370 3", "give obj377_5329 1"] { setup.push(c.to_string()); } }
     if kit { for t in ["obj377_5341", "obj377_5343", "spade", "obj377_5340"] { setup.insert(0, format!("give {t} 1")); } }
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
@@ -170,6 +172,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                         if let Some(due) = fst.next_due().filter(|t| *t > now) {
                             let n = (due - now).min(5);
                             ss.out.cheat(&format!("~farmadvance {n}"));
+                            if trees_on { ss.out.cheat(&format!("~farmtreeadvance {n}")); }
                             fst.skew += n;
                             chop_since = None;
                         }
@@ -194,14 +197,14 @@ fn fst_count(r: &str, what: &str, ty: &str, d: &farming::Data) -> u32 {
 async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port, mut key) = ("127.0.0.1".to_string(), 53634u16, 18928u16, format!("{root}/keys/login-rsa.json"));
-    let (mut kit, mut thief, mut disease) = (false, false, false);
+    let (mut kit, mut thief, mut disease, mut trees_on) = (false, false, false, false);
     let (mut n, mut runs, mut prefix) = (1usize, 10u32, format!("frun{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 10000));
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
-            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--disease" => disease = true, "--thief" => thief = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
+            "--bots" => n = v()?.parse()?, "--kit" => kit = true, "--disease" => disease = true, "--trees" => trees_on = true, "--thief" => thief = true, "--runs" => runs = v()?.parse()?, "--prefix" => prefix = v()?,
             _ => anyhow::bail!("unknown arg {k}"),
         }
     }
@@ -215,7 +218,7 @@ async fn main() -> Result<()> {
     let mut hs = vec![];
     for i in 0..n {
         let (name, ep, trees, claims, tally) = (format!("{prefix}b{i}"), ep.clone(), trees.clone(), claims.clone(), tally.clone());
-        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, thief, disease, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
+        hs.push(tokio::spawn(async move { let r = bot(name.clone(), ep, runs, kit, thief, disease, trees_on, trees, claims, tally).await; if let Err(e) = &r { println!("{name}: ERROR {e:#}"); } r }));
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
     let mut ok = 0;
