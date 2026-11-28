@@ -37,23 +37,26 @@ pub struct BotSpec {
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+/// Every field serializes, a None as an explicit null: the writer sends the whole status as a JSON merge patch, and a
+/// merge patch removes only the keys it names with null. With `skip_serializing_if` a cleared task, lastError or
+/// lastIncident stayed on the apiserver for good (audit 2026-11-28 F8).
 #[serde(rename_all = "camelCase")]
 pub struct BotStatus {
-    #[serde(skip_serializing_if = "Option::is_none")] pub owner: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub sha: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub phase: Option<String>,
+    pub owner: Option<String>,
+    pub sha: Option<String>,
+    pub phase: Option<String>,
     /// the job it is actually running (the fleet re-jobs bots by itself; spec.job is what a person last asked for)
-    #[serde(skip_serializing_if = "Option::is_none")] pub job: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub task: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub state: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub since: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub updated: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub idle_seconds: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub hp: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub position: Option<Vec<i32>>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub fails: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub last_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub last_incident: Option<Incident>,
+    pub job: Option<String>,
+    pub task: Option<String>,
+    pub state: Option<String>,
+    pub since: Option<String>,
+    pub updated: Option<String>,
+    pub idle_seconds: Option<u64>,
+    pub hp: Option<Vec<u8>>,
+    pub position: Option<Vec<i32>>,
+    pub fails: Option<u64>,
+    pub last_error: Option<String>,
+    pub last_incident: Option<Incident>,
 }
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
 pub struct Incident { pub class: String, pub at: String, pub detail: String }
@@ -140,11 +143,23 @@ fn key(s: &BotStatus) -> (Option<String>, Option<String>, Option<String>, Option
     (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone())
 }
 
-/// incidents per bot from the spectate feed's last triage run (.tui/triage.json, written each minute)
+/// a triage run older than this is not current: its incidents are dropped (and the bots' lastIncident clears)
+pub const INCIDENT_MAX_AGE_S: u64 = 1800;
+
+/// incidents per bot from this pod's last triage run (.tui/triage.json, written each minute by the pod's feed sidecar)
 fn incidents(path: &str) -> HashMap<String, Incident> {
     let Ok(t) = std::fs::read_to_string(path) else { return HashMap::new() };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { return HashMap::new() };
-    let at = rfc3339(v["t"].as_u64().unwrap_or(0));
+    incidents_from(&t, crate::army::epoch())
+}
+
+/// The incidents of one triage.json, as of `now`. A run with no time, older than INCIDENT_MAX_AGE_S or from the
+/// future is stale: none (swarm-rc and swarm-wood had no feed and showed 2026-11-20's incidents as current for a week,
+/// audit 2026-11-28 F8).
+fn incidents_from(text: &str, now: u64) -> HashMap<String, Incident> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return HashMap::new() };
+    let t = v["t"].as_u64().unwrap_or(0);
+    if t == 0 || now.saturating_sub(t) > INCIDENT_MAX_AGE_S || t > now + 300 { return HashMap::new(); }
+    let at = rfc3339(t);
     let mut out = HashMap::new();
     for c in v["clusters"].as_array().into_iter().flatten() {
         for b in c["bots"].as_array().into_iter().flatten().filter_map(|b| b.as_str()) {
@@ -328,6 +343,32 @@ mod tests {
         let name = flint.metadata.name.clone().unwrap();
         let p = serde_json::json!({ "status": { "updated": rfc3339(crate::army::epoch()) } });
         api(&c).patch_status(&name, &PatchParams::default(), &Patch::Merge(&p)).await.expect("status patch");
+    }
+
+    #[test]
+    fn a_cleared_field_is_sent_as_null() {
+        // a merge patch removes only the keys it names with null: a cleared task / incident / error must be named
+        let st = BotStatus { phase: Some("Busy".into()), ..Default::default() };
+        let p = serde_json::json!({ "status": st });
+        for k in ["task", "lastError", "lastIncident", "since", "position"] {
+            assert!(p["status"].as_object().unwrap().get(k).is_some_and(|v| v.is_null()), "{k} must be an explicit null: {p}");
+        }
+        assert_eq!(p["status"]["phase"], "Busy");
+        // the apiserver's copy (nulls removed) still reads back
+        let back: BotStatus = serde_json::from_value(serde_json::json!({ "phase": "Idle" })).unwrap();
+        assert_eq!(back.phase.as_deref(), Some("Idle"));
+        assert!(back.last_incident.is_none());
+    }
+
+    #[test]
+    fn stale_triage_is_not_current() {
+        let feed = |t: u64| format!(r#"{{"t": {t}, "clusters": [{{"rank": 1, "class": "path", "job": "Miner", "place": "x", "detail": "d", "bots": ["Ann"]}}]}}"#);
+        let now = 1_800_000_000;
+        assert_eq!(incidents_from(&feed(now - 60), now).get("Ann").map(|i| i.class.as_str()), Some("path"));
+        assert!(incidents_from(&feed(now - INCIDENT_MAX_AGE_S - 1), now).is_empty(), "older than 30 min");
+        assert!(incidents_from(&feed(0), now).is_empty(), "no time");
+        assert!(incidents_from(r#"{"down": "ARMY DOWN"}"#, now).is_empty(), "the feed's down payload");
+        assert!(incidents_from("not json", now).is_empty());
     }
 
     #[test]
