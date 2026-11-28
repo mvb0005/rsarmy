@@ -160,6 +160,11 @@ pub fn current(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec) -> Option<String> { sh.
 pub fn has_work(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec) -> bool { sh.lock().desks.get(spec.name).is_some_and(|d| d.current.is_some() || !d.queue.is_empty()) }
 /// in line or being served
 pub fn in_line(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec, name: &str) -> bool { in_line_locked(&sh.lock(), spec, name) }
+/// `name` has a turn at any desk: it is a desk's partner now, in a desk's line, or the recorded holder of a desk with a partner
+/// (deliver/handover start only outside every desk turn)
+pub fn turn_of(s: &Shared, name: &str) -> bool {
+    s.desks.values().any(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name) || (d.owner.as_deref() == Some(name) && d.current.is_some()))
+}
 /// `in_line` for a caller already holding Shared
 pub fn in_line_locked(s: &Shared, spec: &DeskSpec, name: &str) -> bool {
     s.desks.get(spec.name).is_some_and(|d| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name))

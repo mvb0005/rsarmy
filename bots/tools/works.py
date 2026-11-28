@@ -244,21 +244,36 @@ def compute(works, rows, faction_of, titles, now):
 
 
 def read_tally(path, pod=None):
+    """Every tally row, merged over every swarm pod's tally file (audit F6: the tally is pod-local, and moving the architect group
+    to another pod hid the rows booked in the old one). `path`: a file, or a comma list of files (tests, --tally). A pod that
+    can't be read is skipped with a warning; none readable exits. Rows are deduped by their whole content (no trade id: the
+    same trade booked twice is the same JSON), so a copied file never counts twice."""
+    texts = []
     if path:
-        text = open(path).read()
+        for p in (path if isinstance(path, (list, tuple)) else path.split(",")):
+            texts.append(open(p).read())
     else:
-        pod = pod or subprocess.run(K + ["get", "bot", "architect", "-o", "jsonpath={.status.owner}"], capture_output=True, text=True).stdout.strip()
-        if not pod: sys.exit("works sync: the Architect Bot has no status.owner (is it running? pass --tally FILE)")
-        r = subprocess.run(K + ["exec", pod, "-c", "rcarmy", "--", "sh", "-c", f"cat {TALLY_PATH} 2>/dev/null; true"], capture_output=True, text=True)
-        if r.returncode: sys.exit(f"works sync: cannot read the tally in {pod}: {r.stderr.strip()[:200]}")
-        text = r.stdout
-    rows = []
-    for l in text.splitlines():
-        l = l.strip()
-        if not l: continue
-        try: rows.append(json.loads(l))
-        except ValueError: print(f"works sync: skipped a bad tally line: {l[:80]}", file=sys.stderr)
-    return rows
+        owner = pod or subprocess.run(K + ["get", "bot", "architect", "-o", "jsonpath={.status.owner}"], capture_output=True, text=True).stdout.strip()
+        pods = subprocess.run(K + ["get", "pods", "-l", "app in (swarm,swarm-rc,swarm-wood)", "-o", "jsonpath={.items[*].metadata.name}"],
+                              capture_output=True, text=True).stdout.split()
+        if owner and owner not in pods: pods.append(owner)
+        if not pods: sys.exit("works sync: no swarm pod and the Architect Bot has no status.owner (pass --tally FILE)")
+        for p in pods:
+            r = subprocess.run(K + ["exec", p, "-c", "rcarmy", "--", "sh", "-c", f"cat {TALLY_PATH} 2>/dev/null; true"], capture_output=True, text=True)
+            if r.returncode: print(f"works sync: cannot read the tally in {p}: {r.stderr.strip()[:200]}", file=sys.stderr); continue
+            texts.append(r.stdout)
+        if not texts: sys.exit(f"works sync: no pod's tally could be read ({', '.join(pods)})")
+    rows, seen = [], set()
+    for text in texts:
+        for l in text.splitlines():
+            l = l.strip()
+            if not l: continue
+            try: r = json.loads(l)
+            except ValueError: print(f"works sync: skipped a bad tally line: {l[:80]}", file=sys.stderr); continue
+            key = json.dumps(r, sort_keys=True)
+            if key in seen: continue
+            seen.add(key); rows.append(r)
+    return sorted(rows, key=lambda r: r.get("at", 0))
 
 
 def make_faction_of(bots, stamps):

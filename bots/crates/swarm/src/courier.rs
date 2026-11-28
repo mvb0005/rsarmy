@@ -1723,6 +1723,28 @@ pub mod loot {
             if open { "at the meet" } else { "away" }, top.join(" "))
     }
 
+    #[cfg(test)]
+    mod oath_tests {
+        use super::*;
+        fn h(n: &str, on: bool, f: Option<&str>, hp: u8) -> (String, bool, Option<String>, u8) { (n.into(), on, f.map(String::from), hp) }
+        /// the giants' runner is an online Oath Hide Runner, and one Hide Runner always stays at the cows (audit F4)
+        #[test]
+        fn oath_runner_pick_and_swap() {
+            assert_eq!(pen_house("giants"), Some(OATH));
+            assert_eq!(pen_house("hobgoblins"), None);
+            assert_eq!(oath_pick(&[h("Coral", true, Some(OATH), 12)], OATH), None, "the last Hide Runner keeps the cow desk");
+            assert_eq!(oath_pick(&[h("Coral", true, Some(OATH), 12), h("Tuff", true, Some(OATH), 14)], OATH).as_deref(), Some("Tuff"), "most hp");
+            assert_eq!(oath_pick(&[h("Coral", false, Some(OATH), 12), h("Tuff", true, Some("ninth-altar"), 14)], OATH), None, "offline, or another house");
+            assert_eq!(oath_pick(&[h("Coral", true, None, 12), h("Tuff", true, None, 14)], OATH), None, "no labels: no change");
+            assert!(swap_ok(Some("falador-charter"), OATH, true, false, false));
+            assert!(!swap_ok(Some(OATH), OATH, true, false, false), "already the house's");
+            assert!(!swap_ok(None, OATH, true, false, false), "unknown label: keep it");
+            assert!(!swap_ok(Some("falador-charter"), OATH, false, false, false), "holding a load");
+            assert!(!swap_ok(Some("falador-charter"), OATH, true, true, false), "a Steel in line");
+            assert!(!swap_ok(Some("falador-charter"), OATH, true, false, true), "on an errand");
+        }
+    }
+
     // ------------------------------------------------ the Steel's side (farm.rs)
     /// the runner of this pen stands at its spot, empty, and was seen lately
     pub fn open_to(_name: &str, pen: &str) -> bool {
@@ -1739,12 +1761,55 @@ pub mod loot {
     pub fn forget(name: &str) { OFFERS.lock().remove(name); }
 
     // ------------------------------------------------ the runner
+    /// the house whose toll a pen's loot is (works.py credits the goods a runner banks to the runner's `rsarmy.dev/faction`): the
+    /// giants' big bones are the Iron Oath's (audit F4: Bo Chandl, a Charter Fisher, banked them)
+    pub const OATH: &str = "iron-oath";
+    pub fn pen_house(pen: &str) -> Option<&'static str> { (pen == "giants").then_some(OATH) }
+    /// The Oath runner for an Oath pen, pure: an online iron-oath Hide Runner (most hp, then name), while at least one other Hide
+    /// Runner keeps the cow field's desk. `hiders`: (name, online, house, hp).
+    pub fn oath_pick(hiders: &[(String, bool, Option<String>, u8)], house: &str) -> Option<String> {
+        if hiders.len() < 2 { return None; }
+        hiders.iter().filter(|(_, on, f, _)| *on && f.as_deref() == Some(house)).max_by_key(|(n, _, _, hp)| (*hp, std::cmp::Reverse(n.clone()))).map(|(n, ..)| n.clone())
+    }
+    /// A runner of another house is swapped out (pure) only when its pack is empty, its desk has no partner and it runs no errand.
+    pub fn swap_ok(runner_house: Option<&str>, house: &str, empty: bool, desk_busy: bool, errand: bool) -> bool {
+        runner_house.is_some_and(|f| f != house) && empty && !desk_busy && !errand
+    }
+    fn hiders(s: &Shared) -> Vec<(String, bool, Option<String>, u8)> {
+        let fac = |n: &str| s.kube.as_ref().and_then(|k| k.faction.get(n).cloned());
+        s.roster.iter().filter(|m| m.job == Job::HideRunner && !m.retired)
+            .map(|m| (m.name.clone(), s.live.get(&m.name).is_some_and(|l| l.online), fac(&m.name), s.live.get(&m.name).map_or(0, |l| l.hp.1))).collect()
+    }
     /// One guild Fisher per pen becomes its loot runner, once: the online one with the most hitpoints (the meet spots'
-    /// danger), not on a combat shift.
+    /// danger), not on a combat shift. A pen whose loot is a house's toll (pen_house) takes an online Hide Runner of that house
+    /// instead, and a runner of another house hands the pen to it once empty (it goes back to site work). Without the Bot
+    /// labels (no kube view) nothing changes.
     pub fn draft(s: &mut Shared, moves: &mut usize) {
-        for (tag, pen, ..) in PENS {
+        for (tag, pen, desk_name, ..) in PENS {
             if *moves >= 4 { return; }
-            if s.roster.iter().any(|m| !m.retired && m.job == Job::Carrier && m.site.as_deref() == Some(tag)) { continue; }
+            let house = pen_house(pen);
+            let oath = house.and_then(|h| oath_pick(&hiders(s), h));
+            if let Some(r) = s.roster.iter().find(|m| !m.retired && m.job == Job::Carrier && m.site.as_deref() == Some(tag)).map(|m| m.name.clone()) {
+                let (Some(h), Some(o)) = (house, oath.clone()) else { continue };
+                let rh = s.kube.as_ref().and_then(|k| k.faction.get(&r).cloned());
+                let empty = s.live.get(&r).is_some_and(|l| l.online && l.inv.is_empty());
+                let desk_busy = s.desks.get(desk_name).is_some_and(|d| d.current.is_some() || !d.queue.is_empty());
+                let errand = crate::deliver::busy(&r) || crate::handover::busy(&r);
+                if !swap_ok(rh.as_deref(), h, empty, desk_busy, errand) { continue; }
+                if let Some(mm) = s.roster.iter_mut().find(|m| m.name == o) { mm.job = Job::Carrier; mm.site = Some(tag.to_string()); }
+                s.event(format!("{o}: Hide Runner → loot runner for the {pen} ({h}: its loot is the house's toll); {r} ({}) back to site work", rh.as_deref().unwrap_or("?")));
+                crate::fleet::assign_job(s, &r);
+                s.save_roster();
+                *moves += 1;
+                continue;
+            }
+            if let Some(o) = oath {
+                if let Some(mm) = s.roster.iter_mut().find(|m| m.name == o) { mm.job = Job::Carrier; mm.site = Some(tag.to_string()); }
+                s.event(format!("{o}: Hide Runner → loot runner for the {pen} ({}: its loot is the house's toll)", house.unwrap_or("?")));
+                s.save_roster();
+                *moves += 1;
+                continue;
+            }
             let hp = |n: &str| s.live.get(n).map_or(0, |l| l.hp.1);
             let pick = s.roster.iter()
                 .filter(|m| m.job == Job::Fisher && !m.retired && m.site.as_deref().is_some_and(|x| x.starts_with("fish_guild")) && s.live.get(&m.name).is_some_and(|l| l.online)

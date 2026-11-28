@@ -102,11 +102,13 @@ fn under(level: u8, have: &dyn Fn(u16) -> u32, mult: u32) -> Vec<(u32, usize, &'
 /// The stock's next piece for a Smith of `level`: of the pieces under target that it can smith from the bars it holds or
 /// banks (`bars`), the one furthest below its target (ties: STOCK order, so axes first). With none, the same against the raised
 /// targets (RAISE). With none of those and `xp` (the xp lead, fleet.rs xp_lead): the best-xp piece its bars make (`xp_piece`). None: nothing to make.
-pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool) -> Option<&'static Gear> {
+pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool) -> Option<&'static Gear> { pick_with(level, bars, have, xp, &|_| true) }
+/// `pick`, with the xp piece only from a bar the fleet holds over its reserves (`room`: xp_room)
+pub fn pick_with(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool, room: &dyn Fn(u16) -> bool) -> Option<&'static Gear> {
     RAISE.iter().find_map(|m| {
         under(level, have, *m).into_iter().filter(|(_, _, g)| g.smith.as_ref().is_some_and(|sm| sm.bar.is_some_and(|b| bars(b) >= sm.bars)))
             .min_by_key(|(r, i, _)| (*r, *i)).map(|(_, _, g)| g)
-    }).or_else(|| if xp { xp_piece(level, bars) } else { None })
+    }).or_else(|| if xp { xp_piece(level, &|b| if room(b) { bars(b) } else { 0 }) } else { None })
 }
 
 // ---------------------------------------------------------------- xp mode (2026-11-26, backlog 13)
@@ -122,6 +124,11 @@ pub fn bar_xp(bar: u16) -> u32 {
 }
 /// bars the fleet keeps for the stock and the book before any goes to xp (steel kits are 12 bars, an adamant set 260)
 pub const XP_RESERVE: [(u16, u32); 3] = [(crate::fleet::ADAMANT_BAR, 300), (crate::fleet::MITHRIL_BAR, 1000), (crate::fleet::STEEL_BAR, 4000)];
+/// what the fleet keeps of `bar` before any is smithed for xp: XP_RESERVE plus the toll reserve (`toll`, toll.rs: the bars owed to the
+/// Architect's Works, audit F3)
+pub fn xp_keep(bar: u16, toll: u32) -> u32 { XP_RESERVE.iter().find(|(b, _)| *b == bar).map_or(0, |(_, k)| *k) + toll }
+/// the xp lead may smith `bar` for xp: the fleet holds (`made`, every Smith's bars) more than it keeps
+pub fn xp_room(bar: u16, made: u32, toll: u32) -> bool { XP_RESERVE.iter().any(|(b, _)| *b == bar) && made > xp_keep(bar, toll) }
 /// the level of the stock's top piece: a Smith at it has nothing more to gain here
 pub fn top_level() -> u8 {
     STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().map(|sm| sm.level)).max().unwrap_or(99)
@@ -137,9 +144,9 @@ pub fn xp_piece(level: u8, bars: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
     }).max_by_key(|(k, _)| *k).map(|(_, g)| g)
 }
 /// The bars the lead Smith's xp work wants from the courier (anvil_short), best xp first: each bar with `made` (bars the Smiths hold
-/// and bank, all of them) over its XP_RESERVE by a pack-full, with the bars of its biggest piece at `level`.
-pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
-    let mut v: Vec<(u16, u32)> = XP_RESERVE.iter().filter(|(b, keep)| made(*b) >= keep + 28).filter_map(|(b, _)| {
+/// and bank, all of them) over its XP_RESERVE plus the toll reserve (`toll`, by bar) by a pack-full, with the bars of its biggest piece at `level`.
+pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32, toll: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
+    let mut v: Vec<(u16, u32)> = XP_RESERVE.iter().filter(|(b, _)| made(*b) >= xp_keep(*b, toll(*b)) + 28).filter_map(|(b, _)| {
         let per = STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().filter(|sm| sm.bar == Some(*b) && sm.col > 0 && sm.level <= level).map(|sm| sm.bars)).max()?;
         Some((*b, per))
     }).collect();
@@ -540,10 +547,29 @@ mod tests {
     fn xp_bars_keep_the_reserve() {
         let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
         let n = |s: u32, m: u32, a: u32| move |b: u16| if b == steel { s } else if b == mith { m } else if b == addy { a } else { 0 };
-        assert_eq!(xp_bars(76, &n(33_000, 2_300, 150)), vec![(mith, 5), (steel, 5)], "mithril 1000 kept, adamant 300 kept");
-        assert_eq!(xp_bars(76, &n(4_020, 1_020, 0)), vec![], "a pack-full over the reserve, not less");
-        assert_eq!(xp_bars(76, &n(4_028, 0, 400)), vec![(addy, 2), (steel, 5)], "adamant at 76: the scimitar (2 bars)");
-        assert_eq!(xp_bars(72, &n(0, 0, 400)), vec![], "no adamant piece under 73");
+        let none = |_: u16| 0;
+        assert_eq!(xp_bars(76, &n(33_000, 2_300, 150), &none), vec![(mith, 5), (steel, 5)], "mithril 1000 kept, adamant 300 kept");
+        assert_eq!(xp_bars(76, &n(4_020, 1_020, 0), &none), vec![], "a pack-full over the reserve, not less");
+        assert_eq!(xp_bars(76, &n(4_028, 0, 400), &none), vec![(addy, 2), (steel, 5)], "adamant at 76: the scimitar (2 bars)");
+        assert_eq!(xp_bars(72, &n(0, 0, 400), &none), vec![], "no adamant piece under 73");
+        // the toll reserve (toll.rs, audit F3) adds to XP_RESERVE: 13,100 steel owed keeps 17,100 out of xp
+        let tolls = move |b: u16| if b == steel { 13_100 } else { 0 };
+        assert_eq!(xp_bars(76, &n(17_120, 2_300, 0), &tolls), vec![(mith, 5)], "steel under 4,000 + 13,100 + a pack: none for xp");
+        assert_eq!(xp_bars(76, &n(17_128, 2_300, 0), &tolls), vec![(mith, 5), (steel, 5)]);
+    }
+
+    /// the xp lead's own bars: an xp piece only from a bar the fleet holds over XP_RESERVE + the toll reserve
+    #[test]
+    fn xp_room_keeps_the_toll_reserve() {
+        let (steel, mith) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR);
+        assert!(xp_room(steel, 4_001, 0));
+        assert!(!xp_room(steel, 4_001, 13_100), "owed to the Architect");
+        assert!(xp_room(steel, 17_101, 13_100));
+        assert!(!xp_room(crate::fleet::IRON_BAR, 99_999, 0), "never iron for xp");
+        let full = |_: u16| 999;
+        let room_mith_only = |b: u16| b == mith;
+        assert_eq!(pick_with(76, &|b| if b == steel || b == mith { 99 } else { 0 }, &full, true, &room_mith_only).unwrap().key, "mithril_platebody");
+        assert!(pick_with(76, &|b| if b == steel { 99 } else { 0 }, &full, true, &room_mith_only).is_none(), "steel reserved: no xp piece");
     }
 
     /// stock pieces only go to the Quartermaster while its bank is under the raised targets (the xp pieces stay in the Smith's bank)

@@ -155,8 +155,9 @@ pub const COOKED_TAKER_SITE: &str = "lobster";
 /// (both food couriers: courier::food::DESKS)
 pub fn is_cooked_taker(s: &Shared, name: &str) -> bool { crate::courier::food::is_courier_name(s, name) }
 /// cooked fish the pantry never gives a food courier: the combat shifts' food (they ask lobster, SHIFT_ASK_OBJ), and a little
-/// of every other kind
-pub fn reserve(o: u16) -> u32 { if o == SHIFT_ASK_OBJ { 5000 } else { 1000 } }
+/// of every other kind, plus what the house owes the Architect (the toll reserve, toll.rs, audit F3: the swordfish toll)
+pub fn reserve(o: u16) -> u32 { reserve_with(o, crate::toll::reserve(o)) }
+pub fn reserve_with(o: u16, toll: u32) -> u32 { (if o == SHIFT_ASK_OBJ { 5000 } else { 1000 }) + toll }
 /// The owner's answer to a cooked taker's ask, pure: `wtb <cooked> <n>` is served with a cooked note stack while the pantry holds
 /// one (CHEF_MIN), else `no`; anything else isn't its business (courier::lobster::pantry_reply's equivalent)
 pub fn courier_reply(buy: bool, obj: u16, cooked: &[u16], stock: u32) -> Option<Reply> {
@@ -516,6 +517,8 @@ mod tests {
         assert_eq!(courier_reply(true, 373, &COOKED, 1100), Some(Reply::Give), "a smaller reserve for the other kinds");
         assert_eq!(courier_reply(true, 377, &COOKED, 2751), None, "raw fish aren't the courier's");
         assert_eq!(courier_reply(false, 379, &COOKED, 2751), None);
+        assert_eq!(reserve_with(373, 8200), 9200, "the swordfish toll on top of the kind's own 1000");
+        assert_eq!(reserve_with(379, 0), 5000);
         assert_eq!(cooked_load(45_844, 379, 10_000), Some(vec![(380, 10_000)]));
         assert_eq!(cooked_load(8000, 379, 10_000), Some(vec![(380, 3000)]), "capped at the surplus over the reserve");
         assert_eq!(cooked_load(45_844, 379, 20), Some(vec![(380, CHEF_MIN)]), "never under a stack");

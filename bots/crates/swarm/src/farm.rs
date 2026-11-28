@@ -516,7 +516,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     let bury = buries(w);
     if !shift && c.g_target.is_none() {
         let bad = c.g_bad_tiles.clone();
-        let want = |o: u16| is_loot(o, pen) && !(bury && is_bones(o)) && room(o);
+        let want = |o: u16| is_loot(o, pen) && !(is_bones(o) && buries_obj(w, o)) && room(o);
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
             .filter_map(|(t, v)| v.iter().find(|(o, _)| want(*o)).map(|(o, _)| (*t, *o))).min_by_key(|((x, z), o)| (talisman(*o).is_none(), w.dist(*x, *z)));
         if let Some(((x, z), obj)) = loot {
@@ -529,11 +529,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // our own kills' bones are taken before the next target (bone_step: the kill tile, the stale-pile skip). Never a quest's.
     if bury && c.g_target.is_none() {
         let qk = crate::quest::role::keeps(name);
-        if let Some((o, slot)) = [BONES, BIG_BONES].iter().filter(|o| !qk.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
+        if let Some((o, slot)) = [BONES, BIG_BONES].iter().filter(|o| !qk.contains(o) && buries_obj(w, **o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
             if throttle(&c.g_bury, 1200) && c.flick.may_delay(w.frames, crate::duel::prayer_mask(w)) { out.op_held1(o, slot); c.g_bury = Some(Instant::now()); c.g_busy_frame = Some(w.frames); }
             return true;
         }
-        if let Some(BoneStep::Take(x, z)) = bone_step(w, pen, c, true) {
+        if let Some(BoneStep::Take(x, z)) = bone_step(w, pen, c, true).filter(|_| buries_obj(w, pen.bones)) {
             if stale_pile(name, pen.bones, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
             if throttle(&c.g_loot, 1200) {
                 out.take_obj_walk(x, z, pen.bones, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
@@ -811,7 +811,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
 /// are loot. Gear is kept except the leather armour pieces cows drop (chaps and the like: loot, not what the supply desk equips).
 fn keeps_loot(o: u16, pen: &Pen, w: &World) -> bool {
     FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || (o == COW_HIDE && pen.name == COWS.name)
-        || o == crate::duel::WOODEN_SHIELD || (is_bones(o) && buries(w)) || keeps_gear(o, w)
+        || o == crate::duel::WOODEN_SHIELD || (is_bones(o) && buries_obj(w, o)) || keeps_gear(o, w)
 }
 
 // ---------------------------------------------------------------- loot and Prayer (user, 2026-11-25)
@@ -821,6 +821,10 @@ fn keeps_loot(o: u16, pen: &Pen, w: &World) -> bool {
 /// for the runner (the bank keeps them for later)
 pub const PROTECT_PRAYER: u8 = 43;
 pub fn buries(w: &World) -> bool { w.base_level(crate::duel::PRAYER) < PROTECT_PRAYER }
+/// This bone is buried (`buries`), unless it is big bones while the house reserves them for the Architect (the Iron Oath's toll,
+/// toll.rs `reserve`, audit F4): then every Steel banks them through its pen's loot runner, whatever its Prayer.
+pub fn buries_obj(w: &World, o: u16) -> bool { buries_with(buries(w), o, crate::toll::reserve(BIG_BONES)) }
+pub fn buries_with(prayer_buries: bool, o: u16, big_bones_reserved: u32) -> bool { prayer_buries && !(o == BIG_BONES && big_bones_reserved > 0) }
 pub fn is_bones(o: u16) -> bool { o == BONES || o == BIG_BONES }
 /// unidentified herbs (content obj.pack: randomherb's table and the rest)
 const HERBS: [u16; 14] = [199, 201, 203, 205, 207, 209, 211, 213, 215, 217, 219, 2485, 3049, 3051];
@@ -1727,6 +1731,14 @@ mod tests {
 
     /// a held bone the farm picked up is buried before the next pickup; quest bones (never picked up by the farm, or a
     /// quest that keeps them) never are; and a live target means no Prayer at all (the kill loop comes first)
+    #[test]
+    fn big_bones_reserved_are_banked_not_buried() {
+        assert!(buries_with(true, BIG_BONES, 0));
+        assert!(!buries_with(true, BIG_BONES, 22_400), "the Oath's toll: banked");
+        assert!(buries_with(true, BONES, 22_400), "plain bones still buried");
+        assert!(!buries_with(false, BONES, 0), "Prayer 43+: bones are loot");
+    }
+
     #[test]
     fn buries_only_the_farms_bones() {
         let w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1), (BONES, 1)], &[KILL]);

@@ -100,6 +100,9 @@ pub fn parse_auto(v: &serde_json::Value) -> Option<Auto> {
     })
 }
 pub fn set_control(v: &serde_json::Value, auto: &serde_json::Value) { *ENTRIES.lock() = parse(v); *AUTO.lock() = parse_autos(auto); }
+/// the `deliver` entries with a `to` (deliver::to_handovers: the steward planner's consolidation), replaced every control poll
+static DELIVERS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+pub fn set_deliveries(v: Vec<Entry>) { *DELIVERS.lock() = v; }
 /// this pod's own line members that want `want` (every status tick)
 pub fn want_local(want: &str, names: Vec<String>) { WANT_LOCAL.lock().insert(want.to_string(), names); }
 /// the peers' `split.<want>_want` (rcarmy's poll; a failed poll keeps the last answer)
@@ -113,6 +116,7 @@ pub fn peers() -> Vec<String> {
 /// the hand-written entries, then per template one auto entry per wanted name (local first) that no other entry covers
 fn entries() -> Vec<Entry> {
     let mut v = ENTRIES.lock().clone();
+    for e in DELIVERS.lock().iter() { if !v.iter().any(|x| x.key() == e.key()) { v.push(e.clone()); } }
     let autos = AUTO.lock().clone();
     if autos.is_empty() { return v; }
     let (l, r) = (WANT_LOCAL.lock().clone(), WANT_REMOTE.lock().clone());

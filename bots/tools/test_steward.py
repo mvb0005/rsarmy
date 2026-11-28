@@ -161,6 +161,15 @@ class Control(unittest.TestCase):
         self.assertEqual(p["steward"], {CH: "Edda Reeve"})
         self.assertNotIn("pod", p["deliver"][-1]); self.assertNotIn("base", p["deliver"][-1])
 
+    def test_consolidation_goes_to_both_pods(self):
+        rec = {"issued": [{"from": "Bo Chandl", "to": "Tuff", "items": [{"item": "big_bones", "n": 900}], "tag": "stw-iron-oath-00003",
+                           "pod": "swarm", "rpod": "swarm-rc", "at": 0, "base": 900}],
+               "works": [{"item": "big_bones"}], "reservePods": {}, "prevReserveItems": {}}
+        ps = st.control_patches({"iron-oath": rec}, {}, {"iron-oath": "Tuff"}, ["iron-oath"])
+        for pod in ("swarm", "swarm-rc"):
+            self.assertEqual([e["tag"] for e in ps[pod]["deliver"]], ["stw-iron-oath-00003"], pod)
+            self.assertEqual(ps[pod]["deliver"][0]["to"], "Tuff"); self.assertNotIn("rpod", ps[pod]["deliver"][0])
+
     def test_sts_of(self):
         self.assertEqual(st.sts_of("swarm-rc-0"), "swarm-rc"); self.assertEqual(st.sts_of("swarm-0"), "swarm"); self.assertIsNone(st.sts_of(None))
 

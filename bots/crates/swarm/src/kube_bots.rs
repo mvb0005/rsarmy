@@ -58,6 +58,10 @@ pub struct BotStatus {
     pub fails: Option<u64>,
     pub last_error: Option<String>,
     pub last_incident: Option<Incident>,
+    /// toll items held (works.yaml items by name → bank + pack, notes and unnoted summed) as of the bot's last open bank
+    /// (toll::bank_view): the steward planner's stock (bots/tools/steward.py). Left out of the patch until a bank was seen,
+    /// so a restart doesn't null the last known counts.
+    pub bank: Option<std::collections::BTreeMap<String, u64>>,
 }
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
 pub struct Incident { pub class: String, pub at: String, pub detail: String }
@@ -136,12 +140,24 @@ pub fn summary(l: &crate::army::Live, job: Job, paused: bool, incident: Option<&
         since: (l.since > 0).then(|| rfc3339(l.since)),
         updated: None, idle_seconds: None, hp: None, position: None, fails: None, last_error: None,
         last_incident: incident.cloned(),
+        bank: l.bank.as_ref().map(|b| b.iter().map(|(k, n)| (k.clone(), *n as u64)).collect()),
     }
 }
+/// a bank count as the write key sees it: 2 significant figures, so a gatherer's every deposit is no new write (no patch churn;
+/// the exact counts ride along with the next write)
+pub fn coarse(n: u64) -> u64 { let mut m = 1; while n / m >= 100 { m *= 10; } n / m * m }
+fn bank_key(s: &BotStatus) -> Vec<(String, u64)> { s.bank.iter().flatten().map(|(k, n)| (k.clone(), coarse(*n))).collect() }
 
 /// The bits of a summary that, when they change, justify a write (not the ever-changing numbers).
-fn key(s: &BotStatus) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) {
-    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone())
+type Key = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Vec<(String, u64)>);
+fn key(s: &BotStatus) -> Key {
+    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone(), bank_key(s))
+}
+/// the status merge patch: every field (a None clears it), except a bank never seen, which keeps the stored one
+pub fn status_patch(st: &BotStatus) -> serde_json::Value {
+    let mut patch = serde_json::json!({ "status": st });
+    if st.bank.is_none() { if let Some(o) = patch["status"].as_object_mut() { o.remove("bank"); } }
+    patch
 }
 
 /// a triage run older than this is not current: its incidents are dropped (and the bots' lastIncident clears)
@@ -185,7 +201,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             }
         };
         let api = api(&c);
-        let mut written: HashMap<String, (Instant, (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>))> = HashMap::new();
+        let mut written: HashMap<String, (Instant, Key)> = HashMap::new();
         let mut last_list = Instant::now() - Duration::from_secs(60);
         let mut names: HashMap<String, String> = HashMap::new(); // account → Bot name
         loop {
@@ -212,6 +228,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                         let label = |b: &Bot, l: &str| b.metadata.labels.as_ref().and_then(|m| m.get(l)).cloned();
                         k.shunned.retain(|a| bots.get(a).is_some_and(|b| label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION)
                             || label(b, oath::LABEL_OATH).is_some()));
+                        k.faction = bots.iter().filter_map(|(a, b)| label(b, oath::LABEL_FACTION).map(|f| (a.clone(), f))).collect();
                         k.unbanked = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION))
                             .map(|(a, _)| a.clone()).collect();
                         k.sworn = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_OATH).as_deref() == Some(oath::FACTION))
@@ -268,7 +285,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                     st.last_error = (!l.last_error.is_empty()).then(|| l.last_error.chars().take(160).collect());
                 }
                 let k = key(&st);
-                let patch = serde_json::json!({ "status": st });
+                let patch = status_patch(&st);
                 match api.patch_status(name, &PatchParams::default(), &Patch::Merge(&patch)).await {
                     Ok(_) => { written.insert(acct, (Instant::now(), k)); }
                     Err(e) => { eprintln!("[rcarmy] kube: status {name}: {e}"); break; }
@@ -294,6 +311,8 @@ pub struct KubeView {
     pub group_of: HashMap<String, String>,
     /// accounts whose Bot is in another group: logged out and never logged in here (one owner per account)
     pub foreign: HashSet<String>,
+    /// every Bot's house in our groups (label rsarmy.dev/faction), by account: works.py credits a giver's goods to it
+    pub faction: HashMap<String, String>,
     /// the Unbanked (label rsarmy.dev/faction=unbanked), Oathbreaker included (oath.rs)
     pub unbanked: HashSet<String>,
     /// sworn to the Unbanked's oath (label rsarmy.dev/oath=unbanked): they never bank or note
@@ -344,6 +363,23 @@ mod tests {
         let name = flint.metadata.name.clone().unwrap();
         let p = serde_json::json!({ "status": { "updated": rfc3339(crate::army::epoch()) } });
         api(&c).patch_status(&name, &PatchParams::default(), &Patch::Merge(&p)).await.expect("status patch");
+    }
+
+    /// Bot status `bank` (the steward planner's stock): left out until a bank was seen, coarse in the write key
+    #[test]
+    fn bank_in_status_without_churn() {
+        let st = BotStatus { phase: Some("Busy".into()), ..Default::default() };
+        assert!(status_patch(&st)["status"].as_object().unwrap().get("bank").is_none(), "never seen: the stored bank stays");
+        assert!(status_patch(&st)["status"]["task"].is_null(), "the other fields still clear");
+        let mut l = crate::army::Live::default();
+        l.bank = Some([("steel_bar".to_string(), 12_345u32)].into_iter().collect());
+        let a = summary(&l, Job::Smith, false, None, "swarm-0");
+        assert_eq!(status_patch(&a)["status"]["bank"]["steel_bar"], 12_345);
+        assert_eq!((coarse(12_345), coarse(99), coarse(1_049)), (12_000, 99, 1_000));
+        l.bank = Some([("steel_bar".to_string(), 12_399u32)].into_iter().collect());
+        assert_eq!(key(&a), key(&summary(&l, Job::Smith, false, None, "swarm-0")), "a deposit of 54 bars: no new write");
+        l.bank = Some([("steel_bar".to_string(), 13_000u32)].into_iter().collect());
+        assert_ne!(key(&a), key(&summary(&l, Job::Smith, false, None, "swarm-0")));
     }
 
     #[test]

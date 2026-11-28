@@ -162,6 +162,9 @@ pub struct Member { pub name: String, pub job: Job, pub stage: u8,
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
+    /// toll items held, bank + pack, as of the last open bank (toll::bank_view); Bot status `bank`. Not in the status JSON
+    #[serde(skip)]
+    pub bank: Option<std::collections::BTreeMap<String, u32>>,
     pub online: bool,
     pub state: String,
     pub region: String,
@@ -611,7 +614,7 @@ impl Shared {
                 "courier_q": {"current": self.courier_q.current, "queue": self.courier_q.queue},
                 "var_q": {"current": self.var_q.current, "queue": self.var_q.queue.len()},
             },
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self), "toll": crate::toll::status(),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),

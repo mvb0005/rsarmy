@@ -18,13 +18,16 @@
 //! - **The tally** is what the Architect's own client saw: after "Accepted trade." the per-item rise of its inventory,
 //!   one JSON line per completed trade in `.tui/architect-tally.jsonl` (the pod's volume: durable across deploys).
 //!   `bots/tools/works.py sync` reads it. Line: `{"at","partner","work"?,"ticks","items":[{"obj","item","noted","toll","n"}]}`.
-//! - idle with items in the pack it banks everything, then walks back to its stand. A second login on this account
+//! - idle with items in the pack it banks everything, then walks back to its stand; between two turns it banks too once
+//!   fewer than BANK_FREE slots are free (a line of givers kept it busy until its pack was full, audit F6).
+//! - the Work claims (PMs) persist in `.tui/architect-claims.json` (RSARMY_CLAIMS), so a reload between a PM and its trade
+//!   keeps the claim (audit F6). A second login on this account
 //!   (the user playing it) simply fails; the swarm's login retry backs off, so the bot is a polite guest.
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, LazyLock};
 use parking_lot::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rs_proto::chat::norm_name;
 
@@ -43,6 +46,11 @@ pub const BOOTH: (u16, i32, i32) = (2213, 3095, 3489);
 pub static DESK: DeskSpec = DeskSpec { name: "architect", flow: Flow::ToOwner, at: STAND, level: 0, radius: 14, timeout: Duration::from_secs(10), requeue: Requeue::Never };
 /// a Work claim by PM is good this long
 pub const CLAIM_TTL: Duration = Duration::from_secs(15 * 60);
+/// between turns, bank once fewer slots than this are free
+pub const BANK_FREE: usize = 4;
+/// Bank now (pure): with anything in the pack, when no giver is in line (`idle`), or between two turns (`between`: no current
+/// partner) with fewer than BANK_FREE free slots. The trade window is never open here (the caller checks).
+pub fn bank_due(idle: bool, between: bool, used: usize, free: usize) -> bool { used > 0 && (idle || (between && free < BANK_FREE)) }
 
 /// (content name, obj, notable): every item any Work asks for (infra/k8s/army/works.yaml). `notable` = a cert exists
 /// (obj + 1 in rev 274: cert_steel_bar is 2354); runes stack and have none. Ids from server/content/pack/obj.pack.
@@ -80,8 +88,21 @@ fn append(v: &serde_json::Value) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(ledger_path()) { let _ = writeln!(f, "{v}"); }
 }
 
-/// the Work words a giver PMed: partner (normalized) → (work slug, when)
-static CLAIMS: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(Default::default);
+/// the Work words a giver PMed: partner (normalized) → (work slug, unix seconds); kept in claims_path() across reloads
+static CLAIMS: LazyLock<Mutex<HashMap<String, (String, u64)>>> = LazyLock::new(|| Mutex::new(std::fs::read_to_string(claims_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()));
+fn claims_path() -> String { std::env::var("RSARMY_CLAIMS").unwrap_or_else(|_| ".tui/architect-claims.json".into()) }
+fn unix_now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+/// a claim made at `at` (unix s) is still good at `now`
+pub fn claim_live(at: u64, now: u64) -> bool { now.saturating_sub(at) < CLAIM_TTL.as_secs() }
+fn save_claims(c: &HashMap<String, (String, u64)>) { if let Ok(t) = serde_json::to_string(c) { let _ = std::fs::write(claims_path(), t); } }
+fn claim_set(partner: String, slug: String) { let mut c = CLAIMS.lock(); let now = unix_now(); c.retain(|_, (_, at)| claim_live(*at, now)); c.insert(partner, (slug, now)); save_claims(&c); }
+/// the live claim of a partner, taken (one trade uses it)
+fn claim_take(partner: &str) -> Option<String> {
+    let mut c = CLAIMS.lock();
+    let (slug, at) = c.remove(partner)?;
+    save_claims(&c);
+    claim_live(at, unix_now()).then_some(slug)
+}
 /// private messages already read (the World keeps the last 50: each is read once)
 static SEEN_PMS: LazyLock<Mutex<std::collections::HashSet<(String, String, u64)>>> = LazyLock::new(Default::default);
 /// `for slayer`, `for abyss essence pouches` → the slug (`abyss-essence-pouches`)
@@ -102,7 +123,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     // Work claims by PM
     for (from, text, at) in w.pms.iter() {
         let key = (norm_name(from), text.clone(), *at);
-        if let Some(slug) = parse_claim(text) { if SEEN_PMS.lock().insert(key.clone()) { CLAIMS.lock().insert(key.0, (slug, Instant::now())); } }
+        if let Some(slug) = parse_claim(text) { if SEEN_PMS.lock().insert(key.clone()) { claim_set(key.0, slug); } }
     }
     // requests heard: whoever is in view joins the line (foreign names: mirrored into live, never a roster member)
     {
@@ -130,9 +151,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             if !exec.traveling() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, STAND.0, STAND.1, 1))]); }
             return;
         }
-        // idle with a pack: bank it all
+        // idle with a pack, or nearly full between two turns: bank it all
         let idle = !desk::has_work(sh, &DESK);
-        if idle && w.inv.used() > 0 && !exec.busy() {
+        let between = desk::current(sh, &DESK).is_none();
+        if bank_due(idle, between, w.inv.used() as usize, w.free_slots() as usize) && !exec.busy() {
             let mut objs: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).collect(); objs.sort(); objs.dedup();
             exec.set(vec![Action::BankOps { booth: BOOTH, ops: objs.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }]);
             return;
@@ -147,7 +169,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     // book completed trades
     let done: Vec<desk::Delivered> = { let mut s = sh.lock(); s.desks.get_mut(DESK.name).map(|d| d.delivered.drain(..).collect()).unwrap_or_default() };
     for d in done {
-        let work = { let mut c = CLAIMS.lock(); match c.get(&norm_name(&d.partner)) { Some((slug, t)) if t.elapsed() < CLAIM_TTL => { let s = slug.clone(); c.remove(&norm_name(&d.partner)); Some(s) } _ => None } };
+        let work = claim_take(&norm_name(&d.partner));
         let rec = record(&d.partner, &d.items, d.ticks, d.at, work.as_deref());
         append(&rec);
         sh.lock().event(format!("TALLY {rec}"));
@@ -188,6 +210,24 @@ mod tests {
         let items: Vec<&str> = txt.lines().filter_map(|l| l.trim().strip_prefix("\"item\": \"")).map(|r| r.trim_end_matches(['"', ','])).collect();
         assert!(items.len() > 20, "found {} items", items.len());
         for i in items.iter().filter(|i| !i.contains(' ')) { assert!(obj_of(i).is_some(), "works.yaml asks for {i}, which architect::ITEMS can't classify"); }
+    }
+    /// it banks idle with a pack, or between turns once nearly full; never mid-turn (audit F6: it banked only when idle)
+    #[test]
+    fn banks_between_turns_when_nearly_full() {
+        assert!(bank_due(true, true, 1, 27));
+        assert!(!bank_due(true, true, 0, 28), "nothing to bank");
+        assert!(!bank_due(false, true, 20, 8), "a line waits, room enough");
+        assert!(bank_due(false, true, 25, 3), "a line waits, nearly full: bank between turns");
+        assert!(!bank_due(false, false, 25, 3), "mid-turn: never");
+    }
+    #[test]
+    fn claims_expire_by_wall_clock() {
+        assert!(claim_live(1_000, 1_000 + CLAIM_TTL.as_secs() - 1));
+        assert!(!claim_live(1_000, 1_000 + CLAIM_TTL.as_secs()));
+        assert!(claim_live(1_000, 900), "a clock step back keeps it");
+        let c: HashMap<String, (String, u64)> = [("ada steel".to_string(), ("slayer".to_string(), 5u64))].into_iter().collect();
+        let back: HashMap<String, (String, u64)> = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c, "the file round-trips");
     }
     #[test]
     fn claims_parse() {
