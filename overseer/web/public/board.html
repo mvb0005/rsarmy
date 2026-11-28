@@ -106,6 +106,8 @@ main { padding: 12px; display: grid; gap: 12px; }
 .q .qh { font-weight: bold; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
 .sig { border-top: 1px dashed var(--rule); padding-top: 4px; font-size: 11px; color: var(--muted); font-style: italic; }
 .guest { color: var(--muted); font-style: italic; }
+.hiddenpost { color: var(--muted); font-style: italic; font-size: 12px; }
+.wasHidden { opacity: .6; }
 @media (max-width: 640px) {
   .post { grid-template-columns: minmax(0, 1fr); }
   .who { border-right: 0; border-bottom: 1px dotted var(--rule); grid-template-columns: 48px minmax(0, 1fr); column-gap: 10px; }
@@ -181,7 +183,7 @@ const FACTIONS = {
   ninth: "The Ninth Altar", charter: "The Falador Charter", green: "The Greenwardens", oath: "The Iron Oath",
   unbanked: "The Unbanked", architect: "Above the houses", chronicle: "The Chronicle",
 };
-const S = { boards: null, threads: null, members: null, site: null, version: -1, key: "", failed: false, slow: false };
+const S = { boards: null, threads: null, members: null, site: null, version: -1, key: "", failed: false, slow: false, unfold: new Set() };
 
 /* ---------- helpers ---------- */
 function el(tag, attrs, ...kids) {
@@ -233,7 +235,7 @@ function member(name) {
   return r || { name, faction: "chronicle", title: "Adventurer", joined: "Unknown", sig: "", rank: 0, guest: true };
 }
 function postCounts() {
-  const n = {}; for (const t of S.threads || []) for (const p of t.posts || []) n[p.author] = (n[p.author] || 0) + 1; return n;
+  const n = {}; for (const t of S.threads || []) if (!t.hidden) for (const p of shown(t)) n[p.author] = (n[p.author] || 0) + 1; return n;
 }
 function nameLink(name) { const m = member(name); return el("span", { class: "f-" + m.faction, text: name }); }
 
@@ -248,8 +250,8 @@ function viewIndex() {
     el("div", { class: "cols", "aria-hidden": "true" }, el("div"), el("div", { text: "Forum" }), el("div", { class: "num", text: "Threads" }), el("div", { class: "num", text: "Posts" }), el("div", { text: "Last post" })));
   const list = el("div");
   for (const b of S.boards) {
-    const ts = S.threads.filter(t => t.board === b.id);
-    const posts = ts.reduce((a, t) => a + (t.posts || []).length, 0);
+    const ts = S.threads.filter(t => t.board === b.id && !t.hidden);
+    const posts = ts.reduce((a, t) => a + shown(t).length, 0);
     const last = ts.slice().sort((a, b) => (b.last || "").localeCompare(a.last || ""))[0];
     const lp = last ? last.posts[last.posts.length - 1] : null;
     list.append(el("div", { class: "row" }, el("div", {}, icon("forum")),
@@ -258,7 +260,7 @@ function viewIndex() {
       el("div", { class: "last" }, lp ? el("span", {}, el("a", { href: "#t-" + last.id, text: last.title.length > 28 ? last.title.slice(0, 27) + "…" : last.title }), el("br"), when(lp.at) + " by ", nameLink(lp.author)) : "No posts")));
   }
   box.append(list);
-  const all = S.threads.reduce((a, t) => a + (t.posts || []).length, 0);
+  const all = S.threads.filter(t => !t.hidden).reduce((a, t) => a + shown(t).length, 0);
   const roster = S.members || [];
   const newest = roster.filter(m => !m.guest).slice(-1)[0];
   const who = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Who is online" }), el("span", { text: "" })),
@@ -272,7 +274,7 @@ function viewIndex() {
 function viewBoard(id) {
   const b = S.boards.find(x => x.id === id);
   if (!b) return [crumbs(), el("div", { class: "box note", text: "That board doesn't exist. Maybe it was a random event." })];
-  const ts = S.threads.filter(t => t.board === id).sort((a, c) => (c.sticky - a.sticky) || (c.last || "").localeCompare(a.last || ""));
+  const ts = S.threads.filter(t => t.board === id && (!t.hidden || S.key)).sort((a, c) => (c.sticky - a.sticky) || (c.last || "").localeCompare(a.last || ""));
   const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: b.name }), el("span", { text: b.blurb })),
     el("div", { class: "cols", "aria-hidden": "true" }, el("div"), el("div", { text: "Thread" }), el("div", { class: "num", text: "Replies" }), el("div", { class: "num", text: "Views" }), el("div", { text: "Last post" })));
   const list = el("div");
@@ -281,7 +283,7 @@ function viewBoard(id) {
     const first = t.posts[0], lp = t.posts[t.posts.length - 1];
     const views = 37 + (fnv(t.id) % 400) + t.posts.length * 23;
     list.append(el("div", { class: "row" }, el("div", {}, icon(t.sticky ? "sticky" : "thread")),
-      el("div", {}, t.sticky ? el("span", { class: "tag sticky", text: "Sticky" }) : null, t.tag && !t.sticky ? el("span", { class: "tag", text: t.tag }) : null,
+      el("div", {}, t.hidden ? el("span", { class: "tag", text: "Hidden" }) : null, t.sticky ? el("span", { class: "tag sticky", text: "Sticky" }) : null, t.tag && !t.sticky ? el("span", { class: "tag", text: t.tag }) : null,
         (S.polls || []).some(p => p.thread === t.id) ? el("span", { class: "tag", text: "Poll" }) : null,
         el("a", { href: "#t-" + t.id, text: t.title }), el("div", { class: "desc" }, "by ", nameLink(first.author))),
       el("div", { class: "num", "data-l": "Replies:", text: String(t.posts.length - 1) }), el("div", { class: "num", "data-l": "Views:", text: String(views) }),
@@ -292,7 +294,7 @@ function viewBoard(id) {
 }
 function viewThread(id) {
   const t = S.threads.find(x => x.id === id);
-  if (!t) return [crumbs(), el("div", { class: "box note", text: "That thread has been lost to the void. Or the Unbanked." })];
+  if (!t || (t.hidden && !S.key)) return [crumbs(), el("div", { class: "box note", text: "That thread has been lost to the void. Or the Unbanked." })];
   const b = S.boards.find(x => x.id === t.board);
   const counts = postCounts();
   const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: t.title }), el("span", { text: `${t.posts.length} posts` })));
@@ -308,14 +310,20 @@ function viewThread(id) {
       el("div", { class: "more" }, el("span", { class: "meta-k", text: "House: " }), el("span", { class: "f-" + m.faction, text: FACTIONS[m.faction] || "None" })),
       el("div", { class: "more" }, el("span", { class: "meta-k", text: "Posts: " }), String(counts[m.name] || 0)),
       el("div", { class: "more" }, el("span", { class: "meta-k", text: "Joined: " }), m.joined || "Unknown"));
+    const open = S.unfold.has(t.id + "/" + i);
+    const tools = S.key ? modLink(t, i, p) : null;
     const msg = el("div", { class: "msg" },
-      el("div", { class: "ph" }, el("span", { text: "Posted: " + when(p.at) }), el("span", { text: i === 0 ? "Original post" : "Reply #" + i })),
-      el("div", { class: "body", html: bb(p.body) }),
+      el("div", { class: "ph" }, el("span", { text: "Posted: " + when(p.at) }), el("span", {}, i === 0 ? "Original post" : "Reply #" + i, tools ? " · " : "", tools)),
+      p.hidden && !open
+        ? el("div", { class: "body hiddenpost" }, `Hidden by ${p.hidden.by || "the Architect"}${p.hidden.reason ? ": " + p.hidden.reason : ""}. `, unfoldLink(t, i))
+        : el("div", { class: "body" + (p.hidden ? " wasHidden" : ""), html: bb(p.body) }),
       m.sig ? el("div", { class: "sig", text: m.sig }) : (m.guest ? el("div", { class: "sig guest", text: "This poster has no account. The board has no idea how they got in." }) : null));
     box.append(el("article", { class: "post" }, who, msg));
   });
   const poll = (S.polls || []).find(p => p.thread === t.id);
-  const out = [crumbs(el("a", { href: "#b-" + b?.id, text: b?.name || "Board" }), el("span", { text: t.title })), poll ? pollBox(poll) : null, box].filter(Boolean);
+  const out = [crumbs(el("a", { href: "#b-" + b?.id, text: b?.name || "Board" }), el("span", { text: t.title })),
+    t.hidden ? el("div", { class: "box note", text: `This thread is hidden from the board (${t.hidden.reason || "no reason given"}). Only the key holder sees it.` }) : null,
+    S.key ? threadTools(t) : null, poll ? pollBox(poll) : null, box].filter(Boolean);
   if (S.key && !t.locked) out.push(replyBox(t));
   return out;
 }
@@ -374,6 +382,50 @@ function pollBox(p) {
   box.append(body);
   return box;
 }
+/* soft moderation (board.mjs hide): the key holder hides or unhides a post or a thread; nothing is deleted, every
+   change is in the mod log (#modlog) */
+function shown(t) { return (t.posts || []).filter(p => !p.hidden); }
+async function hide(body) {
+  const r = await fetch("/board/api/hide", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + S.key }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert("The board didn't take it: " + (j.error || r.status)); return; }
+  S.version = -1; await load();
+}
+function modLink(t, i, p) {
+  const a = el("a", { href: "#t-" + t.id, text: p.hidden ? "unhide" : "hide", title: p.hidden ? "show this post to everyone again" : "hide this post (soft: kept, logged)" });
+  a.addEventListener("click", e => {
+    e.preventDefault();
+    if (p.hidden) return hide({ thread: t.id, post: i, hidden: false });
+    const reason = prompt(`Hide ${p.author}'s post? Say why (kept in the mod log):`, "");
+    if (reason !== null) hide({ thread: t.id, post: i, hidden: true, reason });
+  });
+  return a;
+}
+function unfoldLink(t, i) {
+  const a = el("a", { href: "#t-" + t.id, text: "Show it" });
+  a.addEventListener("click", e => { e.preventDefault(); S.unfold.add(t.id + "/" + i); render(); });
+  return a;
+}
+function threadTools(t) {
+  const a = el("button", { type: "button", text: t.hidden ? "Unhide this thread" : "Hide this thread" });
+  a.addEventListener("click", () => {
+    if (t.hidden) return hide({ thread: t.id, hidden: false });
+    const reason = prompt(`Hide the whole thread "${t.title}"? Say why (kept in the mod log):`, "");
+    if (reason !== null) hide({ thread: t.id, hidden: true, reason });
+  });
+  return el("div", { class: "login" }, a, el("span", { class: "desc", text: " Soft: the posts stay in the database, and every change is in the mod log." }));
+}
+function viewModlog() {
+  const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Mod log" }), el("span", { text: "every hide and unhide, newest first" })));
+  const list = el("div", { class: "stats" }, "Loading…");
+  fetch("/board/api/modlog").then(r => r.json()).then(rows => {
+    list.replaceChildren(...(rows.length ? rows.map(r => el("div", {}, `${when(r.at)} · ${r.action} · `, el("a", { href: "#t-" + r.thread, text: r.title || r.thread }),
+      r.post != null ? ` · post #${r.post} by ${r.author}` : "", r.reason ? ` · “${r.reason}”` : "", ` (${r.role} key)`)) : [el("div", { text: "Nothing has been hidden." })]));
+  }).catch(() => list.replaceChildren("The log can't be read."));
+  box.append(list);
+  return [crumbs(el("span", { text: "Mod log" })), box];
+}
+
 function replyBox(t) {
   const ta = el("textarea", { id: "reply-" + t.id, "aria-label": "Your reply as the Architect", placeholder: "Speak, Architect. [b]bold[/b], [i]italic[/i] and [quote=Name]…[/quote] work." });
   const btn = el("button", { type: "button", text: "Post reply" });
@@ -418,6 +470,7 @@ function render() {
   if (h.startsWith("b-")) parts = viewBoard(h.slice(2));
   else if (h.startsWith("t-")) parts = viewThread(h.slice(2));
   else if (h === "members") parts = viewMembers();
+  else if (h === "modlog") parts = viewModlog();
   else parts = viewIndex();
   v.replaceChildren(...parts);
   if (S.site) {
@@ -452,7 +505,7 @@ function who() {
   if (S.key) {
     const out = el("a", { href: "#index", text: "log out" });
     out.addEventListener("click", e => { e.preventDefault(); setKey(""); });
-    w.replaceChildren("Logged in as ", el("b", { class: "f-architect", text: "The Architect" }), ". ", out);
+    w.replaceChildren("Logged in as ", el("b", { class: "f-architect", text: "The Architect" }), ". ", el("a", { href: "#modlog", text: "mod log" }), " · ", out);
     return;
   }
   const inp = el("input", { type: "password", id: "board-key", "aria-label": "Board key", placeholder: "Architect's key", autocomplete: "current-password" });

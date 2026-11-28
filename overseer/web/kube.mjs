@@ -105,3 +105,6 @@ export function kubeApi(req, res, pathname) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ...head(), ...body }));
 }
+
+// the latest lists, for history.mjs (null until the first good poll)
+export const kubeSnapshot = () => (cache.at ? cache : null);

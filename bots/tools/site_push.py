@@ -8,7 +8,7 @@
   bots/tools/site_push.py all                     the three, in that order
 
 record.py uploads each video after a shoot, and steward.py pushes the records after each applied run; this CLI is the
-backfill and the cron path. Key: ~/.config/rsarmy/board-token (the board's key; the site accepts it for uploads).
+backfill and the cron path. Key: ~/.config/rsarmy/media-token, else the old ~/.config/rsarmy/board-token.
 SITE_URL (else BOARD_URL) overrides http://127.0.0.1:8899; SITE_TOKEN overrides the key (tests). Stdlib only, so record.py's venv can import it too.
 """
 import glob, hashlib, json, os, sys, urllib.error, urllib.parse, urllib.request
@@ -22,12 +22,15 @@ CHRONICLE = os.path.join(ROOT, "bots", "data", "chronicle.jsonl")
 
 
 def key():
+    """SITE_TOKEN, else the uploads key (~/.config/rsarmy/media-token), else the old board key"""
     if os.environ.get("SITE_TOKEN"):
         return os.environ["SITE_TOKEN"].strip()
-    try:
-        return open(KEY_FILE).read().strip()
-    except OSError:
-        raise SystemExit(f"site_push: no key at {KEY_FILE}")
+    for f in (os.path.expanduser("~/.config/rsarmy/media-token"), KEY_FILE):
+        try:
+            return open(f).read().strip()
+        except OSError:
+            pass
+    raise SystemExit(f"site_push: no key (media-token or {KEY_FILE})")
 
 
 def _req(method, route, body=None, length=None, ctype="application/octet-stream", timeout=60):
@@ -107,17 +110,17 @@ def push_stewards(houses=None):
 
 
 def push_chronicle(force=False):
-    """the whole file; skipped when its hash matches the last push (state: ~/.local/state/rsarmy/site-chronicle.sha)"""
+    """the whole file; skipped when the site already holds the same bytes (its GET answers their sha256). Asking the
+    site, not a local stamp, so a fresh site or another SITE_URL always gets it."""
     if not os.path.exists(CHRONICLE):
         print("chronicle: no file"); return
     data = open(CHRONICLE, "rb").read()
     sha = hashlib.sha256(data).hexdigest()
-    mark = os.path.join(STATE, "site-chronicle.sha")
-    if not force and os.path.exists(mark) and open(mark).read().strip() == sha:
-        print("chronicle: unchanged"); return
+    if not force:
+        st, _, body = _req("GET", "chronicle")
+        if st == 200 and json.loads(body).get("sha") == sha:
+            print("chronicle: unchanged on the site"); return
     r = put_bytes("chronicle", data, "application/x-ndjson")
-    os.makedirs(STATE, exist_ok=True)
-    open(mark, "w").write(sha)
     print(f"chronicle: {r['chapters']} chapters")
 
 

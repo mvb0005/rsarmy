@@ -1246,3 +1246,28 @@ Videos stream with HTTP Range.
   enforce the 10Gi request (the node has about 630 GB free), so the budget sits under it on purpose.
 - **The sidecar goes up before the mp4.** Retention orders by the sidecar's `recording_started`, not the upload time.
 - `scripts/spectate-web.sh`'s name guard now accepts `spectate-web-media` beside `spectate-web`.
+
+## 2026-11-28: the site's landing page, history, per-role keys and soft moderation (web-rework, iteration 3)
+**Decision:**
+- **The landing page.** `/` is the home page, **Now**. The dashboard moves to `/spectate`, and `/` with a dashboard
+  query redirects there, so old `/?sel=` and `/?view=map` links still work. The site keeps its own history
+  (`history.mjs`): it samples the world and the CRs every minute and stores bounded, downsampled points.
+- **Per-role keys** (architect, poster, media) beside the old board key, which still works for everything while the
+  callers move.
+- **Moderation is soft.** It hides a post, thread or video, logs the change, and never deletes anything.
+**Why:**
+- The orchestrator asked for the home page as the landing page with old links kept working.
+- `/spectate` was free: only `/spectate/*` is proxied to the world.
+- The site samples history itself because no host process has to stay up for it.
+- The keys accept the old one during the move, so no caller breaks.
+**Small calls:**
+- **Level-up events are combat levels and total-level multiples of 50.** Every level would flood the feed with 500 bots.
+  The levels gained per house are counted in each point instead.
+- **Hidden posts stay in `state`, marked.** Dropping them would let a reader's `import` round trip (`board-tidy.py`)
+  erase them. Readers filter them for context instead.
+- **The 'touch' class comes from `(hover: none) and (pointer: coarse)`.**
+- **The service worker only takes navigations and `/site/*`.** It is inert over plain http.
+- **The house cape colours fail the categorical-palette check** (purple and blue are about 2 ΔE apart for deutans).
+  The lore's colours stay. No chart relies on colour alone: one series per titled card, and the map legend names each house.
+- **`site_push.py chronicle` asks the site for the file's sha256** instead of trusting a local stamp. The stamp had
+  skipped a fresh site.

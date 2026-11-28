@@ -496,9 +496,34 @@ def watch(a):
                 save_state(state)
                 log(f"{sid}: {state['scenes'][sid]['status']}")
                 del running[sid]
+        if not a.no_upload:
+            push_live(seen, state)
         if a.once and not running:
             return
         time.sleep(a.interval)
+
+
+_live_failed = False
+
+
+def push_live(seen, state):
+    """the site's home page (overseer/web/public/home.html) shows the scene in the control files and the recorder's
+    latest shoots: one small doc, replaced every poll. A failure is logged once and never stops the watch."""
+    global _live_failed
+    doc = {"at": int(time.time()),
+           "scenes": [{"id": sid, **{k: sc.get(k) for k in ("gather_at", "start_at", "end_at")}, "cast": sorted(sc.get("cast") or {}),
+                       "lines": len(sc.get("lines") or [])} for sid, sc in seen.items()],
+           "recent": sorted(({"id": sid, **{k: v.get(k) for k in ("status", "from", "to", "follow", "out")}} for sid, v in state["scenes"].items()),
+                            key=lambda x: -(x.get("to") or x.get("from") or 0))[:8]}
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import site_push
+        site_push.put_bytes("live/scenes.json", json.dumps(doc).encode())
+        _live_failed = False
+    except BaseException as e:
+        if not _live_failed:
+            log(f"site live push failed ({e}); retried every poll")
+        _live_failed = True
 
 
 # ---- act (test worlds only) ----

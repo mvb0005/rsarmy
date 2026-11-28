@@ -10,6 +10,24 @@
     const forced = store.get(THEME_KEY);
     if (forced === 'light' || forced === 'dark') document.documentElement.dataset.theme = forced;
 
+    // installable on a phone or a Mac (public/manifest.webmanifest); the service worker (public/sw.js) keeps the shell
+    // and the last pages for offline, and never touches the game panes, the world's JSON or the APIs
+    for (const [rel, href, extra] of [['manifest', '/manifest.webmanifest'], ['apple-touch-icon', '/site/icon-180.png'], ['icon', '/site/icon-192.png', 'image/png']]) {
+        const l = document.createElement('link');
+        l.rel = rel; l.href = href; if (extra) l.type = extra;
+        document.head.appendChild(l);
+    }
+    for (const [name, content] of [['theme-color', '#17202a'], ['apple-mobile-web-app-capable', 'yes'], ['mobile-web-app-capable', 'yes'], ['apple-mobile-web-app-status-bar-style', 'black-translucent']]) {
+        const m = document.createElement('meta');
+        m.name = name; m.content = content;
+        document.head.appendChild(m);
+    }
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+        addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => { /* http on a LAN name: fine without it */ }));
+    }
+    // a touch screen: pages show tap hints instead of key hints (html.touch)
+    if (matchMedia('(hover: none) and (pointer: coarse)').matches) document.documentElement.classList.add('touch');
+
     // the five houses (Faction CRs in infra/k8s/army/factions.yaml); `key` is the board's short faction key
     const HOUSES = [
         { id: 'ninth-altar', key: 'ninth', short: 'Altar', name: 'The Ninth Altar', cape: 'purple' },
@@ -21,8 +39,9 @@
     const house = k => HOUSES.find(h => h.id === k || h.key === k) ?? null;
 
     const NAV = [
-        ['spectate', '/', 'Spectate'],
-        ['map', '/?view=map', 'Map'],
+        ['home', '/', 'Now'],
+        ['spectate', '/spectate', 'Spectate'],
+        ['map', '/spectate?view=map', 'Map'],
         ['board', '/board', 'Muster Board'],
         ['houses', '/houses', 'Houses'],
         ['works', '/works', 'Works'],
@@ -34,7 +53,8 @@
     ];
     function current() {
         const p = location.pathname.replace(/\/$/, '') || '/';
-        if (p === '/' || p === '/index.html') return new URLSearchParams(location.search).get('view') === 'map' ? 'map' : 'spectate';
+        if (p === '/' || p === '/home.html') return 'home';
+        if (p === '/spectate' || p === '/index.html') return new URLSearchParams(location.search).get('view') === 'map' ? 'map' : 'spectate';
         if (p.startsWith('/board')) return 'board';
         if (p.startsWith('/bots/')) return 'bots';
         return p.slice(1).replace(/\.html$/, '');
@@ -91,7 +111,44 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 
+    // a sparkline: one series over time, a 2px line and a soft area, with a crosshair tooltip on hover/touch.
+    // pts: [[t ms, value]], opts: {color, fmt(v) -> text, label, h}. Identity is the card's title, never the colour.
+    function spark(pts, opts = {}) {
+        const v = (pts ?? []).filter(p => p[1] != null && !isNaN(p[1]));
+        const h = opts.h ?? 34;
+        if (v.length < 2) return `<div class="spark-empty faint">${esc(opts.empty ?? 'history builds up every 5 minutes')}</div>`;
+        const t0 = v[0][0], t1 = v.at(-1)[0], lo = Math.min(0, ...v.map(p => p[1])), hi = opts.max ?? Math.max(...v.map(p => p[1]), lo + 1e-9);
+        const X = t => ((t - t0) / Math.max(1, t1 - t0)) * 100, Y = y => 2 + (1 - (y - lo) / (hi - lo)) * (h - 4);
+        const line = v.map(p => `${X(p[0]).toFixed(2)},${Y(p[1]).toFixed(2)}`).join(' ');
+        const col = opts.color ?? 'var(--accent)';
+        return `<svg class="spark" viewBox="0 0 100 ${h}" preserveAspectRatio="none" style="height:${h}px" role="img" aria-label="${esc(opts.label ?? 'trend')}: ${esc((opts.fmt ?? String)(v.at(-1)[1]))} now"
+            data-s="${esc(JSON.stringify(v.map(p => [p[0], +(+p[1]).toFixed(2)])))}" data-unit="${esc(opts.unit ?? '')}">
+            <polygon points="0,${h} ${line} 100,${h}" fill="${col}" opacity=".12"/>
+            <polyline points="${line}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
+            <line class="x" x1="0" x2="0" y1="0" y2="${h}" stroke="var(--muted)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>`;
+    }
+    const TIP = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    function sparkHover(e) {
+        const svg = e.target.closest?.('svg.spark');
+        let tip = document.getElementById('rs-tip');
+        if (!svg) { if (tip) tip.hidden = true; document.querySelectorAll('svg.spark line.x').forEach(l => l.setAttribute('visibility', 'hidden')); return; }
+        const pts = JSON.parse(svg.dataset.s), r = svg.getBoundingClientRect();
+        const x = ((e.touches?.[0]?.clientX ?? e.clientX) - r.left) / r.width;
+        const t = pts[0][0] + x * (pts.at(-1)[0] - pts[0][0]);
+        const p = pts.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
+        const lx = ((p[0] - pts[0][0]) / Math.max(1, pts.at(-1)[0] - pts[0][0])) * 100;
+        const l = svg.querySelector('line.x'); l.setAttribute('x1', lx); l.setAttribute('x2', lx); l.setAttribute('visibility', 'visible');
+        if (!tip) { tip = document.createElement('div'); tip.id = 'rs-tip'; document.body.appendChild(tip); }
+        tip.hidden = false;
+        tip.textContent = `${TIP.format(new Date(p[0]))} · ${kfmt(p[1])}${svg.dataset.unit}`;
+        const tx = Math.min(innerWidth - tip.offsetWidth - 8, Math.max(8, r.left + (lx / 100) * r.width - tip.offsetWidth / 2));
+        tip.style.left = `${tx}px`; tip.style.top = `${r.top + scrollY - tip.offsetHeight - 6}px`;
+    }
+    addEventListener('mousemove', sparkHover, { passive: true });
+    addEventListener('touchstart', sparkHover, { passive: true });
+
     window.RS = {
+        spark,
         HOUSES, house, esc, kfmt, age, ago, getJSON, store,
         // a bot's profile page (public/bot.html)
         botHref: name => `/bots/${encodeURIComponent(name)}`,

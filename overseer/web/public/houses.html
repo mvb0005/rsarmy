@@ -50,7 +50,7 @@
     <div class="page-head">
         <h1>The Houses</h1>
         <span class="sub">Five houses, split at the Muster along the work each already did. <i>What you accomplish, you keep.</i></span>
-        <span class="right" id="age"></span>
+        <span class="right"><button class="btn on" data-span="48h" type="button">48 h</button> <button class="btn" data-span="30d" type="button">30 days</button> <span id="age"></span></span>
     </div>
     <div id="msg"></div>
     <div class="cards" id="houses"><div class="empty">Calling the roll…</div></div>
@@ -59,7 +59,7 @@
     const { esc, kfmt, getJSON, house, HOUSES } = RS;
     // the Muster Hall thread of each Work (bots/tools/works.py THREAD)
     const THREAD = { 'blast-furnace': 'build-blast', farming: 'build-farming', slayer: 'build-slayer', 'abyss-essence-pouches': 'build-abyss', 'castle-wars': 'build-castle-wars' };
-    let data = null, bots = [], online = new Set(), board = null, stewards = {};
+    let data = null, bots = [], online = new Set(), board = null, stewards = {}, hist = [], span = '48h';
     const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
     const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
 
@@ -124,7 +124,7 @@
                 <div><h2>${esc(s.title ?? f.id)}</h2><div class="creed">${esc(s.creed ?? '')}</div></div></div>
             ${s.motto ? `<div class="motto">${esc(s.motto)}</div>` : ''}
             <section>${leaders.join('')}</section>
-            <section class="links"><a href="/bots?house=${f.id}">roster</a><a href="/?view=map&group=h:${f.id}&color=house">on the map</a><a href="/stewards#${f.id}">steward</a><a href="/works#${esc(s.season1 ?? '')}">its work</a></section>
+            <section class="links"><a href="/bots?house=${f.id}">roster</a><a href="/spectate?view=map&group=h:${f.id}&color=house">on the map</a><a href="/stewards#${f.id}">steward</a><a href="/works#${esc(s.season1 ?? '')}">its work</a></section>
             <section class="meta kv">
                 <span>seat</span><span>${esc(s.seat ?? '–')}</span>
                 <span>house</span><span>${esc(s.house?.name ?? '–')}${s.house?.place ? ` <span class="faint">· ${esc(s.house.place)}${s.house.wildernessLevel != null ? `, Wilderness ${s.house.wildernessLevel}` : ''}</span>` : ''}</span>
@@ -137,6 +137,13 @@
                 <div class="jobs">${jrows.map(([j, n]) => `<span>${esc(j)}</span>
                     <div class="meter" title="${n.on} of ${n.total} online"><i style="width:${100 * n.total / maxJ}%;--fill:color-mix(in srgb, var(--hcol) 35%, var(--track))"></i><i style="width:${100 * n.on / maxJ}%;--fill:var(--hcol)"></i></div>
                     <span class="n num">${n.on}/${n.total}</span>`).join('')}</div>
+            </section>
+            <section class="trend">
+                <div class="kicker">xp/h of its online members, ${span === '30d' ? '30 days' : '48 h'}</div>
+                ${RS.spark(hist.map(p => [p.t, p.h?.[f.id]?.xph]), { color: `var(--h-${h.key})`, label: `${s.title} xp/h`, unit: ' xp/h' })}
+                <div class="kicker" style="margin-top:8px">members online</div>
+                ${RS.spark(hist.map(p => [p.t, p.h?.[f.id]?.on]), { color: `var(--h-${h.key})`, label: `${s.title} online`, h: 24, unit: ' online' })}
+                <div class="faint" style="font-size:12px;margin-top:4px">${kfmt(hist.reduce((a, p) => a + (p.h?.[f.id]?.lv ?? 0), 0))} levels gained in the window</div>
             </section>
             <section>
                 <div class="kicker">Season 1 work</div>
@@ -185,8 +192,9 @@
 
     async function poll() {
         try {
-            const [h, b, p, st] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null), getJSON('/media/api/stewards').catch(() => ({}))]);
-            data = h; bots = b.bots ?? []; stewards = st;
+            const [h, b, p, st, hi] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null),
+                getJSON('/media/api/stewards').catch(() => ({})), getJSON(`/api/history?span=${span}`).catch(() => null)]);
+            data = h; bots = b.bots ?? []; stewards = st; if (hi) hist = hi.points;
             if (p) online = new Set(p.players.map(x => norm(x.name)));
             document.getElementById('msg').innerHTML = h.error ? `<div class="banner bad">The army's records: ${esc(h.error)}${h.ageS != null ? ` (showing data ${RS.age(h.ageS)} old)` : ''}</div>`
                 : p ? '' : '<div class="banner">The world is unreachable: online counts are unknown.</div>';
@@ -198,6 +206,11 @@
         render();
     }
     getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});
+    document.querySelectorAll('[data-span]').forEach(b => b.addEventListener('click', () => {
+        span = b.dataset.span;
+        document.querySelectorAll('[data-span]').forEach(x => x.classList.toggle('on', x === b));
+        poll();
+    }));
     addEventListener('rsarmy-theme', render);
     poll();
     setInterval(poll, 15000);

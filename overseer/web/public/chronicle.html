@@ -78,6 +78,7 @@
                     <h2>${esc(c.title ?? c.id)}</h2>
                     <p class="prose">${esc(c.prose ?? '')}</p>
                     ${c.tension ? `<div class="tension">The tension: ${esc(c.tension)}</div>` : ''}
+                    ${v ? `<details class="watch" data-v="${esc(v.name)}"><summary>Watch the scene here</summary><div class="vid"></div></details>` : ''}
                     ${c.lines?.length ? `<details><summary>What was said (${c.lines.length} lines)</summary><ul class="lines">${c.lines.map(l => `<li><b><a href="${RS.botHref(l.who)}">${esc(l.who)}</a>:</b> ${esc(l.say)}</li>`).join('')}</ul></details>` : ''}
                 </div></article>`;
             }
@@ -94,6 +95,12 @@
                 <span class="faint" style="font-size:12px">${v.meta?.mp4?.duration ? Math.round(v.meta.mp4.duration) + ' s' : ''}</span></div></article>`;
         }).join('');
     }
+    // a filmed chapter's video is made only when its details open (no preload for the whole timeline)
+    document.getElementById('tl').addEventListener('toggle', e => {
+        const d = e.target.closest?.('details.watch');
+        if (!d || !d.open || d.querySelector('video')) return;
+        d.querySelector('.vid').innerHTML = `<video src="/media/videos/${encodeURIComponent(d.dataset.v)}.mp4" controls playsinline preload="metadata" style="width:100%;aspect-ratio:16/9;background:#000;border-radius:6px;margin-top:6px"></video>`;
+    }, true);
     document.getElementById('filters').addEventListener('click', e => {
         const b = e.target.closest('[data-k]');
         if (!b) return;

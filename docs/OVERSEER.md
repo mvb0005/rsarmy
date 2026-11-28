@@ -13,8 +13,9 @@
   inbound 8888 and 43594 (WebSocket game traffic goes over the web port; check). Verify with
   `scripts/check-access.sh` from the MBP. Don't assume it works.
 - **`http://mvb-desktop:8899/`** (no login, `overseer/web`, its own pod) is **the army's site**. Every page shares one
-  shell: a nav banner, light and dark themes, and the house cape colours. It has these pages: Spectate (`/`), Map
-  (`/?view=map`), the Muster Board (`/board`), **Houses** (`/houses`: leader, creed, motto, members online/total by job,
+  shell: a nav banner, light and dark themes, and the house cape colours. It installs as an app. It has these pages:
+  **Now** (`/`: the next council's countdown, events, house trends, the newest scene), Spectate (`/spectate`; old `/?sel=`
+  links redirect), Map (`/spectate?view=map`), the Muster Board (`/board`), **Houses** (`/houses`: leader, creed, motto, members online/total by job,
   Works and toll progress), **Works** (`/works`: paid, stage posts, keystones, aspects by kind, the Architect's thread),
   **Bots** (`/bots`: the roster with filters; `/bots/<name>`: one bot's profile), **Incidents** (`/incidents`: triage
   clusters), **Scenes** (`/scenes`: the recorded videos with their scripts), **Stewards** (`/stewards`: each house's

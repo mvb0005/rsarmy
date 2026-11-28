@@ -4,6 +4,10 @@
 !overseer/web/board.mjs
 !overseer/web/kube.mjs
 !overseer/web/media.mjs
+!overseer/web/keys.mjs
+!overseer/web/history.mjs
+!overseer/web/public/sw.js
+!overseer/web/public/manifest.webmanifest
 !overseer/web/public/*.html
 !overseer/web/public/site
 !server/webclient/out/mapview.js

@@ -72,7 +72,7 @@
         bulk: ['Bulk', 'what the house mass-produces today: the owner about 6 h of its banked rate, a fitting house 1–2 h'],
         toll: ['The toll', 'each house’s part of the build']
     };
-    let works = null, board = null, err = null, ageS = null;
+    let works = null, board = null, err = null, ageS = null, hist = [];
     const open = new Set();
     const item = s => String(s ?? '').replace(/_/g, ' ').replace(/rune$/, ' rune');
 
@@ -127,6 +127,7 @@
                 <div class="meter big"><i style="width:${Math.min(100, p)}%;--fill:var(--hcol)"></i>${STAGES.slice(0, 3).map(([v]) => `<span class="tick" style="left:${v}%"></span>`).join('')}</div>
                 <div class="stages">${STAGES.map(([v, n]) => `<span class="st ${posted.has(v) ? 'done' : ''}" style="left:${v}%" title="${posted.has(v) ? 'posted in the thread' : 'not reached'}"><b>${v}%</b>${n}</span>`).join('')}</div>
             </div>
+            <div style="padding:0 14px 10px"><div class="kicker">Paid over the last 30 days</div>${RS.spark(hist.map(p => [p.t, p.w?.[w.id]]), { color: 'var(--hcol)', label: `${s.title} paid`, unit: '%', h: 30, max: 100 })}</div>
             ${keys.length ? `<div class="gate banner ${landed.length === keys.length ? '' : ''}">Keystones: <b class="num">${landed.length} of ${keys.length}</b> landed${landed.length ? '' : '. The toll is held at 60% until one lands'}.</div>` : ''}
             ${groups.map(g => {
                 const rows = asp.filter(x => (x.a.kind ?? 'toll') === g);
@@ -159,7 +160,8 @@
     let first = true;
     async function poll() {
         try {
-            const j = await getJSON('/api/works');
+            const [j, hi] = await Promise.all([getJSON('/api/works'), getJSON('/api/history?span=30d').catch(() => null)]);
+            if (hi) hist = hi.points;
             works = j.works ?? []; err = j.error; ageS = j.ageS;
             document.getElementById('msg').innerHTML = err ? `<div class="banner bad">The army's records: ${esc(err)}${ageS != null ? ` (showing data ${RS.age(ageS)} old)` : ''}</div>` : '';
             document.getElementById('age').textContent = ageS != null ? `records ${RS.age(ageS)} old` : '';

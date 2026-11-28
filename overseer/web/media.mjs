@@ -12,15 +12,19 @@
 //   PUT  /media/api/stewards/<house>.json      one house's latest steward record
 //   GET  /media/api/stewards                   {house: record} with each record's `received`
 //   PUT  /media/api/chronicle                  the whole chronicle.jsonl (replaces it)
-//   GET  /media/api/chronicle                  {chapters: [...]} oldest first
-// Writes need `Authorization: Bearer <token>`: MEDIA_TOKEN, else the board's BOARD_TOKEN (the same key file on the host,
-// ~/.config/rsarmy/board-token). Without a token the uploads answer 401 and the site stays read-only.
+//   GET  /media/api/chronicle                  {sha, chapters: [...]} oldest first (sha256 of the file: the pusher skips a match)
+//   PUT  /media/api/live/<key>.json            a small live doc from the host (record.py watch: `scenes`), replaced each time
+//   GET  /media/api/live                       {key: doc} with each doc's `received`
+//   POST /media/api/hide                       {video, hidden, reason}: soft-hide a video (architect key; logged; the file
+//                                              stays until retention). GET videos leaves hidden ones out unless ?all=1.
+//   GET  /media/api/modlog                     the hide/unhide log, newest first
+// Writes need `Authorization: Bearer <key>` (keys.mjs): the media key (uploads), the architect key, or the old board key.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { allowed, anyKey, roleOf } from './keys.mjs';
 
 const DIR = process.env.MEDIA_DIR ?? '/media';
-const TOKEN = (process.env.MEDIA_TOKEN ?? process.env.BOARD_TOKEN ?? '').trim();
 const KEEP = Number(process.env.MEDIA_KEEP_GB ?? 8) * 1024 ** 3;
 const MAX_VIDEO = 2 * 1024 ** 3;   // one upload
 const MAX_JSON = 8 * 1024 ** 2;
@@ -28,11 +32,10 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_.\-]{0,150}\.(mp4|json)$/;
 const HOUSE = /^[a-z0-9-]{1,40}$/;
 const sub = d => { const p = path.join(DIR, d); fs.mkdirSync(p, { recursive: true }); return p; };
 
-function authed(req) {
-    if (!TOKEN) return false;
-    const a = Buffer.from((req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')), b = Buffer.from(TOKEN);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const LIVE = /^[a-z0-9-]{1,40}$/;
+const hiddenFile = () => path.join(sub(''), 'hidden.json');
+const hiddenSet = () => readJson(hiddenFile()) ?? {};
+function modlog(entry) { fs.appendFileSync(path.join(sub(''), 'modlog.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n'); }
 const send = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
 
 // stream the body to <file>.part, then rename: a reader never sees half a file
@@ -51,6 +54,16 @@ function receive(req, res, file, max, done) {
         if (failed) return;
         if (!Number.isNaN(len) && n !== len) return fail(400, `got ${n} of ${len} bytes`);
         try { done(part, n); } catch (e) { fail(400, String(e.message ?? e)); }
+    });
+}
+
+function readJsonBody(req, res, cb) {
+    const chunks = []; let n = 0;
+    req.on('data', c => { n += c.length; if (n > 64 * 1024) { send(res, 413, { error: 'too large' }); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+        if (n > 64 * 1024) return;
+        let v; try { v = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return send(res, 400, { error: 'not JSON' }); }
+        try { cb(v); } catch (e) { send(res, 400, { error: String(e.message ?? e) }); }
     });
 }
 
@@ -119,8 +132,19 @@ function route(req, res, pathname) {
     }
     const r = pathname.replace(/^\/media\/api\//, '');
     if (req.method === 'GET' && r === 'videos') {
-        const vs = videos();
-        return send(res, 200, { keepGB: KEEP / 1024 ** 3, usedBytes: vs.reduce((a, v) => a + v.size, 0), videos: vs });
+        const vs = videos(), hid = hiddenSet();
+        const all = new URL(req.url, 'http://x').searchParams.get('all') === '1';
+        const shown = vs.filter(v => all || !hid[v.name]).map(v => hid[v.name] ? { ...v, hidden: hid[v.name] } : v);
+        return send(res, 200, { keepGB: KEEP / 1024 ** 3, usedBytes: vs.reduce((a, v) => a + v.size, 0), hiddenCount: vs.filter(v => hid[v.name]).length, videos: shown });
+    }
+    if (req.method === 'GET' && r === 'live') {
+        const d = sub('live');
+        return send(res, 200, Object.fromEntries(fs.readdirSync(d).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), readJson(path.join(d, f))])));
+    }
+    if (req.method === 'GET' && r === 'modlog') {
+        let lines = [];
+        try { lines = fs.readFileSync(path.join(sub(''), 'modlog.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { /* none yet */ }
+        return send(res, 200, lines.reverse().slice(0, 500));
     }
     if (req.method === 'GET' && r === 'stewards') {
         const d = sub('stewards');
@@ -130,7 +154,7 @@ function route(req, res, pathname) {
         let text = '';
         try { text = fs.readFileSync(path.join(DIR, 'chronicle.jsonl'), 'utf8'); } catch { /* none pushed yet */ }
         const chapters = text.split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
-        return send(res, 200, { chapters });
+        return send(res, 200, { sha: text ? crypto.createHash('sha256').update(text).digest('hex') : null, chapters });
     }
     if (req.method === 'HEAD' && r.startsWith('videos/')) {
         const name = r.slice('videos/'.length);
@@ -138,8 +162,34 @@ function route(req, res, pathname) {
         try { const st = fs.statSync(path.join(sub('videos'), name)); return res.writeHead(200, { 'x-size': st.size }).end(); }
         catch { return res.writeHead(404).end(); }
     }
+    if (req.method === 'POST' && r === 'hide') {
+        if (!roleOf(req)) return send(res, 401, { error: anyKey() ? 'the key is wrong' : 'no key configured' });
+        if (!allowed(req, 'hide')) return send(res, 403, { error: `the ${roleOf(req)} key may not hide` });
+        return readJsonBody(req, res, v => {
+            const name = String(v.video ?? '').replace(/\.mp4$/, '');
+            if (!NAME.test(name + '.mp4') || !fs.existsSync(path.join(sub('videos'), name + '.mp4'))) return send(res, 404, { error: 'no such video' });
+            const hid = hiddenSet(), hide = v.hidden !== false, reason = String(v.reason ?? '').slice(0, 200);
+            if (hide) hid[name] = { at: new Date().toISOString(), reason }; else delete hid[name];
+            fs.writeFileSync(hiddenFile() + '.part', JSON.stringify(hid)); fs.renameSync(hiddenFile() + '.part', hiddenFile());
+            modlog({ role: roleOf(req), action: hide ? 'hide' : 'unhide', video: name, reason });
+            send(res, 200, { ok: true, video: name, hidden: hide });
+        });
+    }
     if (req.method !== 'PUT') return send(res, 405, { error: 'method' });
-    if (!authed(req)) return send(res, 401, { error: TOKEN ? 'the key is wrong' : 'uploads are off (no key configured)' });
+    if (!roleOf(req)) return send(res, 401, { error: anyKey() ? 'the key is wrong' : 'uploads are off (no key configured)' });
+    if (!allowed(req, 'upload')) return send(res, 403, { error: `the ${roleOf(req)} key may not upload` });
+    if (r.startsWith('live/')) {
+        const k = r.slice('live/'.length).replace(/\.json$/, '');
+        if (!LIVE.test(k)) return send(res, 400, { error: 'want live/<key>.json' });
+        const file = path.join(sub('live'), `${k}.json`);
+        return receive(req, res, file, 512 * 1024, (part, n) => {
+            const v = JSON.parse(fs.readFileSync(part, 'utf8'));
+            if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('want a JSON object');
+            fs.writeFileSync(part, JSON.stringify({ ...v, received: new Date().toISOString() }));
+            fs.renameSync(part, file);
+            send(res, 200, { ok: true, key: k, bytes: n });
+        });
+    }
     if (r.startsWith('videos/')) {
         const name = r.slice('videos/'.length);
         if (!NAME.test(name)) return send(res, 400, { error: 'want videos/<name>.mp4 or .json ([A-Za-z0-9_.-])' });

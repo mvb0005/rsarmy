@@ -65,7 +65,7 @@ def recent(threads, k=6):
     ts = sorted(threads, key=lambda t: t.get("last", ""), reverse=True)[:k]
     out = []
     for t in ts:
-        posts = t.get("posts", [])[-3:]
+        posts = [q for q in t.get("posts", []) if not q.get("hidden")][-3:]
         out.append({"thread": t["id"], "board": t["board"], "title": t["title"], "locked": t.get("locked", False),
                     "last_posts": [f"{p['author']}: {p['body'][:220]}" for p in posts]})
     return out

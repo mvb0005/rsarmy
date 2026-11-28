@@ -49,6 +49,8 @@
 <script>
     const { esc, getJSON, ago } = RS;
     let vids = [], chapters = [], current = null;
+    // the board's key (the board page keeps it in this browser) shows hidden scenes and the hide button
+    let KEY = ''; try { KEY = localStorage.getItem('muster-key') || ''; } catch { }
     const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     const src = v => `/media/videos/${encodeURIComponent(v.name)}.mp4`;
     const chapterOf = v => chapters.find(c => c.id === v.meta?.scene?.id || c.id === v.name.replace(/^\d{4}-\d\d-\d\d-/, ''));
@@ -61,6 +63,7 @@
         if (!v) return;
         const p = document.getElementById('player');
         if (current !== name) { current = name; p.src = src(v); history.replaceState(null, '', `#${encodeURIComponent(name)}`); }
+        if (t != null && p.readyState < 1) p.addEventListener('loadedmetadata', () => { p.currentTime = t; }, { once: true });
         if (t != null) { p.currentTime = t; p.play().catch(() => {}); }
         document.getElementById('stage').hidden = false;
         const m = v.meta ?? {}, ch = chapterOf(v);
@@ -73,10 +76,31 @@
             ${cast.length ? `<div class="cast">${cast.map(n => `<a class="pill" href="${RS.botHref(n)}">${esc(n)}</a>`).join('')}</div>` : ''}
             ${lines.length ? `<ol class="lines">${lines.map((l, i) => { const at = lineAt(v, l); return `<li data-i="${i}" ${at != null ? `data-t="${at}"` : ''}><span class="t">${at != null ? fmtT(at) : ''}</span><span><span class="w"><a href="${RS.botHref(l.who)}">${esc(l.who)}</a>:</span> ${esc(l.say)}</span></li>`; }).join('')}</ol>`
                 : '<div class="faint" style="margin-top:10px;font-size:12.5px">No script with this one.</div>'}
-            <div style="margin-top:10px"><a class="faint" style="font-size:12px" href="${src(v)}" download>download the mp4</a></div>`;
+            <div class="tools" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px">
+                <button class="btn" id="share" type="button" title="a link that opens this scene at this moment">link at this moment</button>
+                <a class="faint" href="${src(v)}" download>download the mp4</a>
+                ${KEY ? `<button class="btn" id="hide" type="button" title="soft: the file stays until retention; logged">${v.hidden ? 'unhide' : 'hide'}</button>` : ''}
+                <span id="shared" class="faint"></span></div>
+            ${v.hidden ? `<div class="banner" style="margin-top:8px">Hidden${v.hidden.reason ? `: ${esc(v.hidden.reason)}` : ''}. Only the key holder sees it.</div>` : ''}`;
         document.querySelectorAll('.tile').forEach(e => e.classList.toggle('on', e.dataset.n === name));
     }
-    document.getElementById('info').addEventListener('click', e => {
+    document.getElementById('info').addEventListener('click', async e => {
+        if (e.target.id === 'share') {
+            const t = Math.floor(document.getElementById('player').currentTime);
+            const url = `${location.origin}/scenes#${encodeURIComponent(current)}@${t}`;
+            history.replaceState(null, '', `#${encodeURIComponent(current)}@${t}`);
+            try { await navigator.clipboard.writeText(url); document.getElementById('shared').textContent = `copied: ${fmtT(t)}`; }
+            catch { document.getElementById('shared').textContent = url; }
+            return;
+        }
+        if (e.target.id === 'hide') {
+            const v = vids.find(x => x.name === current);
+            const reason = v.hidden ? '' : prompt('Hide this scene? Say why (kept in the log):', '');
+            if (reason === null) return;
+            const r = await fetch('/media/api/hide', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + KEY }, body: JSON.stringify({ video: current, hidden: !v.hidden, reason }) });
+            if (!r.ok) { alert('Not taken: ' + ((await r.json().catch(() => ({}))).error ?? r.status)); return; }
+            current = null; await load(); return;
+        }
         const li = e.target.closest('li[data-t]');
         if (li && !e.target.closest('a')) { const p = document.getElementById('player'); p.currentTime = Number(li.dataset.t); p.play().catch(() => {}); }
     });
@@ -106,19 +130,25 @@
 
     async function load() {
         try {
-            const [v, c] = await Promise.all([getJSON('/media/api/videos'), getJSON('/media/api/chronicle').catch(() => ({ chapters: [] }))]);
+            const [v, c] = await Promise.all([getJSON(`/media/api/videos${KEY ? '?all=1' : ''}`), getJSON('/media/api/chronicle').catch(() => ({ chapters: [] }))]);
             const before = vids.map(x => x.name).join('|');
             vids = v.videos; chapters = c.chapters ?? [];
             const used = v.usedBytes / 1024 ** 3;
             document.getElementById('store').innerHTML = `<span>${used.toFixed(2)} of ${v.keepGB} GB kept</span><span class="meter"><i style="width:${Math.min(100, 100 * used / v.keepGB)}%"></i></span>`;
             document.getElementById('msg').innerHTML = '';
             if (vids.map(x => x.name).join('|') !== before) render();
-            const want = decodeURIComponent(location.hash.slice(1));
-            if (!current && vids.length) play(vids.some(x => x.name === want) ? want : vids[0].name);
+            // #<name> or #<name>@<seconds>: a shared moment
+            const [want, at] = decodeURIComponent(location.hash.slice(1)).split('@');
+            if (!current && vids.length) play(vids.some(x => x.name === want) ? want : vids[0].name, vids.some(x => x.name === want) && at ? Number(at) : null);
         } catch (e) {
             document.getElementById('msg').innerHTML = `<div class="banner bad">Can't reach the reel: ${esc(e.message)}. Retrying.</div>`;
         }
     }
+    // a link to another scene (or moment) on this page
+    addEventListener('hashchange', () => {
+        const [want, at] = decodeURIComponent(location.hash.slice(1)).split('@');
+        if (vids.some(x => x.name === want) && (want !== current || at)) play(want, at ? Number(at) : null);
+    });
     load();
     setInterval(load, 60000);
 </script>

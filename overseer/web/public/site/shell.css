@@ -226,3 +226,11 @@ a { color: inherit; }
 .empty { color: var(--faint); padding: 24px 0; text-align: center; }
 .banner { padding: 8px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); margin-bottom: 14px; font-size: 13px; }
 .banner.bad { color: var(--bad); }
+
+/* sparklines (RS.spark) and their tooltip */
+svg.spark { display: block; width: 100%; overflow: visible; cursor: crosshair; }
+.spark-empty { font-size: 12px; padding: 8px 0; }
+#rs-tip { position: absolute; z-index: 50; pointer-events: none; background: var(--text); color: var(--bg); font-size: 12px; padding: 3px 7px; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* a touch screen (html.touch, set by shell.js): key hints give way to tap hints */
+html.touch .keys-only { display: none !important; }
+html:not(.touch) .touch-only { display: none !important; }

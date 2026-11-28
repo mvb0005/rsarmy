@@ -364,6 +364,12 @@ def main():
         f.write(json.dumps({"chapter": chapter, "id": staged["id"], "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tension": tension,
                             "title": scene.get("title"), "prose": scene.get("prose"), "lines": lines, "gen": gen}) + "\n")
     print(f"appended chapter {chapter} to {os.path.relpath(CHRONICLE, ROOT)}; watch: bots/tools/council.py --status")
+    try:   # the site's Chronicle (bots/tools/site_push.py); the cron push catches up if this fails
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import site_push
+        site_push.push_chronicle()
+    except BaseException as e:
+        print(f"chronicle push to the site failed ({e}); bots/tools/site_push.py chronicle retries", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -78,7 +78,15 @@ spec:
             - {name: BOARD_DB, value: /data/board.db}
             - name: BOARD_TOKEN
               valueFrom: {secretKeyRef: {name: spectate-web, key: board-token, optional: true}}
-            # uploads (videos, steward records, the chronicle) take the same key (media.mjs; MEDIA_TOKEN would override)
+            # one key per role (overseer/web/keys.mjs), all optional keys of the same Secret: architect (everything, and
+            # moderation), poster (the board's posters), media (uploads). board-token above stays accepted for everything
+            # until the callers have moved (docs/OVERSEER.md "Keys").
+            - name: ARCHITECT_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: architect-token, optional: true}}
+            - name: POSTER_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: poster-token, optional: true}}
+            - name: MEDIA_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: media-token, optional: true}}
             - {name: MEDIA_DIR, value: /media}
             - {name: MEDIA_KEEP_GB, value: "8"}
           volumeMounts:

@@ -7,7 +7,8 @@
   bots/tools/board.py personas                    (re)apply docs/muster-board/personas.json to the members on the board
   bots/tools/board.py post <thread> <author> <body>
 
-The key is ~/.config/rsarmy/board-token (mode 600; the same value as the Secret spectate-web/board-token).
+Keys (overseer/web/keys.mjs): ~/.config/rsarmy/poster-token for posts, threads, members, the site doc and memory;
+~/.config/rsarmy/architect-token for import, poll and hide. Either falls back to the old ~/.config/rsarmy/board-token.
 BOARD_URL overrides http://127.0.0.1:8899.
 """
 import json, os, sys, urllib.error, urllib.request
@@ -18,14 +19,21 @@ KEY_FILE = os.path.expanduser("~/.config/rsarmy/board-token")
 PERSONAS = os.path.join(ROOT, "docs", "muster-board", "personas.json")
 
 
-def key():
-    try: return open(KEY_FILE).read().strip()
-    except OSError: sys.exit(f"no board key at {KEY_FILE}")
+ARCHITECT_ROUTES = {"import", "poll", "hide"}
+
+
+def key(route=""):
+    """the role's own key (architect for import/poll/hide, else poster), else the old board key"""
+    role = "architect" if route.split("?")[0] in ARCHITECT_ROUTES else "poster"
+    for f in (os.path.expanduser(f"~/.config/rsarmy/{role}-token"), KEY_FILE):
+        try: return open(f).read().strip()
+        except OSError: pass
+    sys.exit(f"no board key ({role}-token or {KEY_FILE})")
 
 
 def api(route, body=None):
     req = urllib.request.Request(f"{URL}/board/api/{route}", data=None if body is None else json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", **({"authorization": "Bearer " + key()} if body is not None else {})},
+                                 headers={"content-type": "application/json", **({"authorization": "Bearer " + key(route)} if body is not None else {})},
                                  method="GET" if body is None else "POST")
     try:
         with urllib.request.urlopen(req, timeout=20) as r: return json.load(r)
@@ -34,6 +42,12 @@ def api(route, body=None):
 
 
 def state(): return api("state")
+
+
+def visible(threads):
+    """the threads and posts a reader sees: soft-hidden ones (board.mjs hide) dropped. For context only; never write
+    these back with `import` (the hidden posts would be lost from the thread)."""
+    return [{**t, "posts": [p for p in t.get("posts", []) if not p.get("hidden")]} for t in threads if not t.get("hidden")]
 
 
 def memory_get(names):

@@ -94,8 +94,8 @@
                 ${cr?.job ? `<span class="pill">${esc(cr.job)}</span>` : ''}${member?.title && !member.guest ? `<span class="pill gold">${esc(member.title)}</span>` : ''}
                 ${cr?.role ? `<span class="pill gold">${esc(cr.role)}</span>` : ''}${cr?.oath ? `<span class="pill">sworn: ${esc(cr.oath)}</span>` : ''}
                 ${cr?.shunned ? `<span class="pill warn" title="${esc(cr.shunned)}">shunned</span>` : ''}${cr?.paused ? '<span class="pill">paused</span>' : ''}</div></div>
-            <div class="acts">${online && player.watchable !== false ? `<a class="btn on" href="/?sel=${encodeURIComponent(name)}">watch ▶</a>` : ''}
-                ${online ? `<a class="btn" href="/?view=map&sel=${encodeURIComponent(name)}">on the map</a>` : ''}</div>`;
+            <div class="acts">${online && player.watchable !== false ? `<a class="btn on" href="/spectate?sel=${encodeURIComponent(name)}">watch ▶</a>` : ''}
+                ${online ? `<a class="btn" href="/spectate?view=map&sel=${encodeURIComponent(name)}">on the map</a>` : ''}</div>`;
 
         const d = player;
         document.getElementById('status').innerHTML = d ? `<div class="kv num">
