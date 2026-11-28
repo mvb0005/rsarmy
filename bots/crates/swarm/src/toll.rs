@@ -10,6 +10,8 @@
 //! gate controls (a holder can't see the other holders' banks), so the house over-keeps until the steward consolidates the
 //! stock, never under-keeps. Applied at:
 //! - stock.rs `xp_bars` / `xp_room` (xp smithing above XP_RESERVE + the reserve; `made` is fleet-wide, so this one is exact);
+//! - fleet.rs `iron_plan` `bars_free` (every anvil piece, the book's and the stock's: a Smith's bars capped at what the fleet's Smiths
+//!   hold over the reserve; the shift kits come out of the Smiths' banked pieces first, supply.rs make_next);
 //! - fleet.rs `qm_smelt_load` (the Quartermaster's ore stock handed to smelters);
 //! - pantry.rs `reserve` (the cooked fish couriers draw);
 //! - farm.rs `buries_obj` (big bones are banked, not buried, while big_bones is reserved).

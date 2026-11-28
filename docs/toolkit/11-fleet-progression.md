@@ -111,6 +111,21 @@ mine/Mining Guild area, `find-map.py loc 2104 2105`; exact spot and access to ve
    HP 20 needs ~13k combat xp, so ~4 shift-hours: 48 h (4 shift-hours) is borderline, day 3 likely. Fisher fishing xp/h per
    bot 9.4k before, 9.2-9.7k during (fish_in unusable: 12 hot reloads in the hour, and `fish-tiers` drafted 20 Fishers to
    Cooks). Tick 391 ms mean before, 135-286 during (other loads moved too; ~3 extra fighters is noise). 0 pilot deaths.
+   **Kits from the stock (2026-11-28, branch `shift-kit`; user: "when bots take shifts killing cows they don't kit with
+   combat gear. They should").** The 127 pilots (40 Fishers, 87 Diggers, att/def 13-21 live) fought unarmoured: `kit` 0 for
+   all 8 on shift. Now each pilot orders on the Steels' book (supply.rs `Orderer::Pilot`, from `farm::kit_tick`): per
+   combat slot, the best stock piece its levels wear (`kit_choice`: steel at Defence/Attack 5, mithril at 20, adamant at
+   30), that an anvil Smith banks or can make, Smith route only. **The queue:** at most `KIT_ORDERERS` (6) pilots hold
+   orders at once: on shift first (most time left), then in a window, then the soonest next window; under 30 min left counts as
+   tomorrow (`farm::kit_rank`, `kit_admit`). **The source:** a Smith fills a
+   claim from its own bank first (`make_next` `withdraw`: the xp lead held ~8,500 steel platebodies), and smiths the rest
+   only from bars over the toll reserve (`fleet::iron_plan` `bars_free`; the stock's own under-target pieces too). The
+   courier at the anvils carries it (ware_in, `deliver_plan`), and hands it over while the pilot fights in its pen (only
+   there: `receive`). The pilot wears it in the pen, banks it after the shift, and the next shift's one bank visit takes
+   it out with the food (`supply::bank_kit`; the one-piece-per-visit loop is gone). A higher tier is a new order; the old
+   piece is banked after that shift. A skill guardian (the prayer zombie 419-424 and the rest) on a shift fighter: no
+   fight (`shift_tick` stands down, `shift_flick` drops the cow so its OPNPC2 can't cancel the walk-off), logged once a
+   shift (`SHIFT guardian ...`), and once more if auto-retaliate hit it anyway (busy2: only between flee steps).
 
 4. **Adamant (2026-11-25, Q5; ADR "Slice 4").** Adamantite at Lumbridge swamp (2 rocks) and the Pirates' Hideout (1 rock,
    Wilderness 54), both banked at the Quartermaster's. The hobgoblin mine (7 rocks) is out: 24 hobgoblins stand 3-5 tiles

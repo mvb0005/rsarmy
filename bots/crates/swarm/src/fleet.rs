@@ -2396,13 +2396,20 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     if m.anvil.is_none() { return Some(vec![]); } // (assigned within 10 s)
     // (trade_mine keeps the last offer after the window closes: counted outside a trade it was a phantom ware, so six Smiths held claims
     // of 1 "made" for good and never smithed, 2026-11-23)
-    let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &bars_at) } else { None };
+    // (the toll reserve, toll.rs: a bar is smithed for the book or the stock only while the fleet's Smiths hold more of it than the
+    // reserve; a Smith's own bars are capped at what the fleet may spend. A kit for the combat-shift pilots comes out of the Smiths'
+    // banked pieces first: make_next)
+    let made = { let s = sh.lock(); bar_counts(&s) };
+    let bars_free = |o: u16| { let keep = crate::toll::reserve(o); let n = bars_at(o); if keep == 0 { n } else { n.min(crate::toll::spendable(made.get(&o).copied().unwrap_or(0), keep)) } };
+    // (a piece a steward reserved, `obj<id>` in the control: never handed out from this bank, the full reserve per holder as toll.rs says)
+    let banked = |o: u16| if w.bank_seen { crate::toll::spendable(w.bank.count(o), crate::toll::reserve(o)) } else { 0 };
+    let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &banked, &bars_free) } else { None };
     let make = book.as_ref().filter(|mk| mk.left > 0);
     // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Never iron for xp
     // (45,123 iron platebodies sat unused, 2026-11-25): with nothing under target the Smith waits for bars at the anvils
     // (xp only from bars the fleet holds over XP_RESERVE + the toll reserve: toll.rs, audit F3)
-    let stock = if anvil && make.is_none() { let s = sh.lock(); let made = bar_counts(&s);
-        crate::stock::pick_with(w.level(STAT_SMITHING), &bars_at, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str()),
+    let stock = if anvil && make.is_none() && book.as_ref().is_none_or(|mk| mk.withdraw == 0) { let s = sh.lock();
+        crate::stock::pick_with(w.level(STAT_SMITHING), &bars_free, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str()),
             &|b| crate::stock::xp_room(b, made.get(&b).copied().unwrap_or(0), crate::toll::reserve(b))) } else { None };
     if anvil { crate::stock::set_making(&m.name, stock.map(|g| g.obj)); }
     let target = make.map(|mk| mk.gear).or(stock);
@@ -2441,6 +2448,19 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         let mut ops = junk_ops(&[HAMMER, bar, book.as_ref().map_or(0, |mk| mk.gear.obj)]);
         ops.push(BankOp::Withdraw { obj: bar, got: bar, noted: false, min: 1 });
         sh.lock().event(format!("{}: bar carry: notes into the bank, bar {bar} out", m.name));
+        return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
+    }
+    // a book claim the Smith's bank holds (a kit's steel platebody from the xp lead's 8,690): out of the bank, unnoted, then handed to
+    // the courier at the anvils like a fresh one (the think's ware_in handover)
+    if let Some(mk) = book.as_ref().filter(|mk| mk.withdraw > 0) {
+        let (bid, bx, bz) = VAR_W_BOOTH;
+        let v = go(rt, w, (bx - 1, bz), &[], 3)?;
+        if !v.is_empty() { return Some(v); }
+        // (the bars go in too, as for the stock hand-over: a pack of 27 bars and a hammer has no slot for the pieces. The next smithing
+        // bank step takes them out again)
+        let mut ops = junk_ops(&[HAMMER]);
+        ops.push(BankOp::WithdrawN { obj: mk.gear.obj, n: w.inv.count(mk.gear.obj) + mk.withdraw });
+        sh.lock().event(format!("{}: SUPPLY smith withdraws {} {} from its bank for the book", m.name, mk.withdraw, mk.gear.name));
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
     }
     if anvil && !smithing && !w.bank_seen {
@@ -2723,10 +2743,12 @@ pub struct Sess { ft: FTrade, rot: Rot, fails_row: u32, backoff: Instant, trade_
     /// a Smith's trade control as a book deliverer (supply::deliver_serve)
     give: crate::desk::DeskCtl,
     /// the trout Fisher's feather meet (chatmarket::meet_tick, questsupply.rs)
-    meet: crate::desk::DeskCtl }
+    meet: crate::desk::DeskCtl,
+    /// a combat-shift pilot taking its kit from the armour courier (farm::kit_tick, supply::fighter_tick)
+    kit: crate::desk::DeskCtl }
 impl Default for Sess {
     fn default() -> Self { let n = Instant::now(); Sess { ft: FTrade::default(), rot: Rot::default(), fails_row: 0, backoff: n, trade_since: None, trade_seen: None, qm_stock: None,
-        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default(), give: Default::default(), meet: Default::default() } }
+        ui_seen: (None, None, n), last_dismiss: n, last_wield: n, desk_since: None, food_drops: vec![], smith_click: None, dctl: Default::default(), give: Default::default(), meet: Default::default(), kit: Default::default() } }
 }
 
 /// Everything a fleet bot does in one think. rcarmy's session has already handled hot reload, pause and shutdown.
@@ -2851,7 +2873,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
           let desk_view: Vec<String> = s.desks.iter().filter(|(_, d)| d.current.as_deref() == Some(name) || d.queue.iter().any(|n| n == name)).map(|(k, d)| format!("{k}:cur={}:me_cur={}:me_q={}", d.current.clone().unwrap_or_default(), d.current.as_deref() == Some(name), d.queue.iter().any(|n| n == name))).collect();
           let msg = format!("{name}: orphan trade (other offers {} items {:?}, mine {}) desks [{}]: job {:?} was_cook_desk {was_cook} raw {} line {} line_has_me {} serving_pairs {}", w.trade_other.used(), w.trade_other.slots.iter().flatten().take(3).collect::<Vec<_>>(), w.trade_mine.used(), desk_view.join(" "), m.job, raw_count(&w.inv.slots.iter().flatten().copied().collect::<Vec<_>>(), desk_site_of(&s, name).map_or(&RAW_FISH[..], |d| d.raw_ids())), s.fleet.fish_line.len(), s.fleet.fish_line.iter().any(|x| x == name), cooks.join(","));
           s.event(msg); }
-        sh.lock().event(format!("{name}: watchdog: trade window open {lim} s; closing")); out.close_modal(); w.main_if = None; ss.trade_since = None;
+        // (a combat-shift pilot's window in its pen is the armour courier's kit delivery: say so, the fix ledger matches on it)
+        let kit = if crate::farm::on_shift(name) && crate::farm::in_pen(w) { format!(" (shift kit, partner {:?})", crate::desk::window_partner(w)) } else { String::new() };
+        sh.lock().event(format!("{name}: watchdog: trade window open {lim} s; closing{kit}")); out.close_modal(); w.main_if = None; ss.trade_since = None;
     } } else { ss.trade_since = None; }
     if (w.main_if, w.chat) != (ss.ui_seen.0, ss.ui_seen.1) { ss.ui_seen = (w.main_if, w.chat, Instant::now()); }
     else if (w.main_if.is_some() || w.chat.is_some()) && !in_trade(w) && !exec.in_dialog() && !exec.label().starts_with("bank") && !exec.label().starts_with("fletch") && ss.ui_seen.2.elapsed() > Duration::from_secs(30) {
@@ -2928,6 +2952,14 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     }
     if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);
+    // a combat-shift pilot's kit (farm::kit_tick, supply.rs Orderer::Pilot): its orders on the book, and on its shift in its pen the
+    // armour courier's delivery (it stands for the trade: no plan, no fight); a skill guardian on shift is left to the events
+    if crate::farm::shift_job(m.job) && !on_stage {
+        crate::farm::kit_tick(name, w, out, exec, sh, &mut ss.kit);
+        if crate::farm::on_shift(name) { crate::farm::shift_guardian(name, w, sh); }
+        // (hold_for_pickup, not picking: it refreshes the hold, and a stale one would park the pilot for good)
+        if crate::farm::on_shift(name) && crate::supply::hold_for_pickup(name, w) { at_desk = true; }
+    }
     // the fish desk: a cook idle at its station; a full fisher standing at a station with a cook there
     let my_desk = if matches!(m.job, Job::Cook | Job::Fisher) { let s = sh.lock(); desk_site_of(&s, name) } else { None };
     let fish_desk = match (m.job, my_desk) {

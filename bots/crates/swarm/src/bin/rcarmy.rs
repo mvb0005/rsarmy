@@ -778,7 +778,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Duelist && !on_stage && !handing { swarm::questsupply::steel_tick(name, &w, &mut ss.out, sh, &mut qqs, exec.busy()); }
                 // supplies (supply.rs): a Steel (and a courier: it fights for quests too) keeps its weapon order on the book and takes the Buyer's delivery wherever it is;
                 // the Buyer buys and delivers
-                if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage && !handing { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, questing); }
+                if (job == Job::Duelist || (job == Job::Carrier && !swarm::courier::special(&member))) && !on_stage && !handing { swarm::supply::fighter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qsup, swarm::supply::Orderer::Steel { questing }); }
                 if job == Job::Duelist && !on_stage && !handing { swarm::courier::law_giver_tick(name, &w, &mut ss.out, &mut exec, sh, &mut qlaw); }
                 // the PM meet (chatmarket.rs): a holder answers between fights, never on a quest step or near a trade
                 if job == Job::Duelist && !on_stage && !handing {

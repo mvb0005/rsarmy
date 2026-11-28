@@ -347,9 +347,115 @@ pub fn bank_fetch(w: &World) -> Option<u16> {
     None
 }
 
-/// The orderer's think (session loop, every Steel): keep its orders on the book (placed in combat mode; a questing Steel
-/// only keeps what it has), take a delivery, and wear what it holds.
-pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, questing: bool) {
+// ---------------------------------------------------------------- kits for the combat-shift pilots (farm.rs "combat shifts")
+// (user 2026-11-28: "when bots take shifts killing cows they don't kit with combat gear. They should.") A pilot (a Fisher or Digger
+// that takes combat shifts) orders on the same book as the Steels, through `fighter_tick` in `Orderer::Pilot` mode: per combat slot,
+// the best house stock piece (stock::STOCK: steel at Defence/Attack 5, mithril at 20, adamant at 30) its levels allow that a Smith
+// banks or can make (`kit_choice`), Smith route only. A Smith fills it from its bank first (make_next), hands it to the courier at the
+// anvils, and the courier delivers it (deliver_plan) while the pilot fights in its pen (`receive`). The pilot wears it there, banks it
+// after the shift, and takes it out again at the next shift's bank (`bank_kit`). A higher tier is a new order for that slot; the old
+// piece is banked with the rest after the shift.
+// The queue: at most KIT_ORDERERS pilots hold orders at once, those whose window opens soonest (an open window first), so 127 pilots
+// never flood the Smiths and three couriers.
+/// pilots with kit orders on the book at once
+pub const KIT_ORDERERS: usize = 6;
+/// a pilot's want not refreshed for this long leaves the queue (logged out, off shift jobs)
+const KIT_FRESH: Duration = Duration::from_secs(60);
+/// Who keeps orders on the book
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Orderer {
+    /// a Steel (questing: keeps its orders, places none without its bank, leaves the quest's own weapon and armour on)
+    Steel { questing: bool },
+    /// a combat-shift pilot: `rank` = its place in the kit queue (farm::kit_rank: on shift first, then an open window, then by the
+    /// next window's start), `receive` = on its shift in its pen (the only place a courier delivers to it: at work its pack is full
+    /// of catch, and off shift it wears nothing)
+    Pilot { rank: u64, receive: bool },
+}
+/// a kit rank's tier (farm::kit_rank = tier x KIT_TIER + seconds): 0 on shift, 1 in its window, 2 waiting for a window
+pub const KIT_TIER: u64 = 1_000_000;
+/// pilots wanting a kit piece: name → (its kit rank, last think)
+static KIT_Q: LazyLock<Mutex<HashMap<String, (u64, Instant)>>> = LazyLock::new(Default::default);
+/// the pilots admitted at the last change (the change is logged)
+static KIT_IN: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
+/// The kit piece for `slot`, pure: the best stock piece `stats` can wear there (the weapon one the fight code uses) that `avail` says
+/// a Smith can hand on (banked or smithable now). None: no stock piece fits (Defence 1-4: nothing steel or better).
+pub fn kit_choice(stats: &Stats, slot: &str, avail: &dyn Fn(&Gear) -> bool) -> Option<&'static Gear> {
+    gear::ranked(stats, slot, &|g| crate::stock::is_piece(g.obj) && weapon_ok(g) && avail(g)).into_iter().next()
+}
+/// The kit queue, pure: of the pilots wanting a piece (name, kit rank), the `cap` lowest ranks (on shift with the most time left,
+/// then in a window, then the soonest next window); ties by name
+pub fn kit_admit(q: &[(String, u64)], cap: usize) -> Vec<String> {
+    let mut v: Vec<&(String, u64)> = q.iter().collect();
+    v.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    v.into_iter().take(cap).map(|(n, _)| n.clone()).collect()
+}
+/// A pilot's think: it wants a piece (or not), at kit rank `next`. True: it is admitted (its orders go on the book).
+fn kit_gate(name: &str, wants: bool, next: u64) -> bool {
+    let (admitted, waiting) = {
+        let mut q = KIT_Q.lock();
+        if wants { q.insert(name.to_string(), (next, Instant::now())); } else { q.remove(name); }
+        q.retain(|_, (_, t)| t.elapsed() < KIT_FRESH);
+        let list: Vec<(String, u64)> = q.iter().map(|(n, (s, _))| (n.clone(), *s)).collect();
+        (kit_admit(&list, KIT_ORDERERS), list.len())
+    };
+    let line = {
+        let mut cur = KIT_IN.lock();
+        if *cur == admitted { None } else {
+            *cur = admitted.clone();
+            let q = KIT_Q.lock();
+            Some(format!("SUPPLY kit queue: {} of {waiting} waiting pilots ordering: {}", admitted.len(),
+                admitted.iter().map(|n| format!("{n} ({})", kit_rank_text(q.get(n).map_or(0, |e| e.0)))).collect::<Vec<_>>().join(", ")))
+        }
+    };
+    if let Some(l) = line { ev(l); }
+    admitted.iter().any(|n| n == name)
+}
+/// a kit rank, said: "on shift, 95 min left" / "in its window, 40 min left" / "window in 130 min"
+fn kit_rank_text(r: u64) -> String {
+    let (tier, secs) = (r / KIT_TIER, r % KIT_TIER);
+    let left = |e: u64| crate::farm::SHIFT_SECS.saturating_sub(e) / 60;
+    match tier { 0 => format!("on shift, {} min left", left(secs)), 1 => format!("in its window, {} min left", left(secs)), _ => format!("window in {} min", secs / 60) }
+}
+/// status: the queue
+fn kit_status() -> serde_json::Value {
+    let q = KIT_Q.lock().clone();
+    let admitted = KIT_IN.lock().clone();
+    serde_json::json!({ "cap": KIT_ORDERERS, "waiting": q.len(), "ordering": admitted.iter().map(|n| serde_json::json!({ "name": n, "rank": q.get(n).map(|e| kit_rank_text(e.0)) })).collect::<Vec<_>>() })
+}
+/// The shift's bank visit, pure on the snapshot: the best banked piece per combat slot that beats what is worn and carried there,
+/// all withdrawn in the one bank visit (the last shift's kit, a delivered upgrade). Empty: the bank not seen, or nothing better.
+pub fn bank_kit(w: &World) -> Vec<u16> {
+    if !w.bank_seen || w.stats.get(&3).is_none_or(|x| x.0 == 0) { return vec![]; }
+    let stats = stats_of(w);
+    let held_score = |slot: &str| w.inv.slots.iter().flatten().chain(w.worn.slots.iter().flatten()).filter_map(|(o, _)| gear::get(*o).filter(|g| g.slot == slot && stats.can_wear(g) && weapon_ok(g))).map(gear::score).max().unwrap_or(0);
+    let mut v = vec![];
+    for slot in gear::COMBAT_SLOTS {
+        let have = held_score(slot);
+        let best = w.bank.slots.iter().flatten().filter_map(|(o, _)| gear::get(*o))
+            .filter(|g| g.slot == slot && !g.also.iter().any(|a| a == "lefthand") && stats.can_wear(g) && weapon_ok(g) && gear::score(g) > have)
+            .max_by_key(|g| gear::score(g));
+        if let Some(g) = best { v.push(g.obj); }
+    }
+    v.truncate(w.free_slots());
+    v
+}
+/// Every piece in the pack that beats what its slot holds, one per slot (the shift wears them all at once in its pen)
+pub fn equip_all(w: &World) -> Vec<u16> {
+    let stats = stats_of(w);
+    gear::COMBAT_SLOTS.iter().filter_map(|slot| {
+        let worn = worn_at(w, slot).and_then(gear::get).filter(|g| g.slot == *slot).map(gear::score).unwrap_or(0);
+        w.inv.slots.iter().flatten().filter_map(|(o, _)| gear::get(*o))
+            .filter(|g| g.slot == *slot && !g.also.iter().any(|a| a == "lefthand") && stats.can_wear(g) && weapon_ok(g) && gear::score(g) > worn)
+            .max_by_key(|g| gear::score(g)).map(|g| g.obj)
+    }).collect()
+}
+
+/// The orderer's think (session loop, every Steel; fleet::think, every combat-shift pilot): keep its orders on the book (placed
+/// in combat mode; a questing Steel only keeps what it has; a pilot only while in the kit queue), take a delivery, and (a Steel)
+/// wear what it holds. A pilot wears its kit in its pen (farm.rs fight_plan), never at work.
+pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, mode: Orderer) {
+    let questing = mode == Orderer::Steel { questing: true };
+    let pilot = match mode { Orderer::Pilot { rank, receive } => Some((rank, receive)), Orderer::Steel { .. } => None };
     let trading = crate::army::in_trade(w);
     // stats not in yet (just logged in): everything reads level 1, and Tam and Ula ordered iron scimitars at "Attack 1"
     // between their real mithril orders (2026-11-18)
@@ -364,7 +470,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // quest's Unwield ("loop: Unwield 1329 planned 13 times", Sol Steel, who then died in the dungeon, 2026-11-19)
     // only while the quest's step is that Unwield: after the tomb the scimitar comes back on for the fire giants
     let quest_weapon = quest_weapon || (questing && crate::quest::role::unwielding(name, w));
-    if !trading && !exec.in_dialog() {
+    if !trading && !exec.in_dialog() && pilot.is_none() {
         if let Some((o, slot)) = equip_pick(w, &stats, questing || crate::quest::role::current(name).is_some(), quest_weapon) {
             if WIELD.lock().get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
                 out.wield_slot(o, slot); WIELD.lock().insert(name.to_string(), Instant::now());
@@ -372,13 +478,20 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         }
     }
     // the deliverers: the Buyer and the Smiths, with what each holds and where it stands
-    let (dels, src) = {
+    let (dels, src, smith_banked) = {
         let s = sh.lock();
+        // (a pilot's kit: the stock pieces the anvil Smiths bank, which make_next hands on first)
+        let mut smith_banked: HashMap<u16, u32> = HashMap::new();
+        if pilot.is_some() {
+            for m in s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)) {
+                for (o, n) in s.fleet.stock_seen.get(&m.name).into_iter().flatten() { *smith_banked.entry(*o).or_default() += *n; }
+            }
+        }
         let b = buyer(&s);
         // (the deliverers: the Buyer and the armour couriers; the Smiths hand their wares to a courier at the anvils)
         let dels: Vec<(String, Vec<u16>, Option<(i32, i32, u8)>)> = s.roster.iter().filter(|m| !m.retired && ((m.job == Job::Carrier && !crate::courier::loot::is_runner(m)) || Some(&m.name) == b.as_ref()))
             .filter_map(|m| s.live.get(&m.name).filter(|l| l.online).map(|l| (m.name.clone(), l.inv.iter().filter(|(_, n)| *n > 0).map(|(o, _)| *o).collect(), l.pos))).collect();
-        (dels, Sources { qp: qp_of(w), ..book_sources(&s) })
+        (dels, Sources { qp: qp_of(w), ..book_sources(&s) }, smith_banked)
     };
     // the orders: recomputed every few seconds (what we own and what the Smiths can make change by the minute)
     let now = Instant::now();
@@ -387,9 +500,22 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         let mut want: Vec<Order> = vec![];
         for slot in gear::COMBAT_SLOTS {
             let owned = owned_score(w, slot);
-            if let Some((obj, route)) = order_for(&stats, slot, owned, &src) {
+            let pick = match pilot {
+                // a pilot: house stock only, from a Smith (banked or smithable now), never the shops or the guild
+                Some(_) => kit_choice(&stats, slot, &|g| src.smithable(g) || smith_banked.get(&g.obj).is_some_and(|n| *n > 0))
+                    .filter(|g| gear::score(g) > owned.unwrap_or(0)).map(|g| (g.obj, Route::Smith)),
+                None => order_for(&stats, slot, owned, &src),
+            };
+            if let Some((obj, route)) = pick {
                 want.push(Order { slot, obj, route, owned: owned.unwrap_or(0), stats: stats.clone(), placed: now, prog: now, at: now });
             }
+        }
+        // a pilot: only with its bank seen (owned_score reads an unseen bank as nothing: every slot would order again), and only while
+        // the kit queue admits it (KIT_ORDERERS at once, the soonest windows first)
+        let mut queued_out = false;
+        if let Some((next, _)) = pilot {
+            if !w.bank_seen { want.clear(); }
+            if !kit_gate(name, !want.is_empty(), next) && !want.is_empty() { want.clear(); queued_out = true; }
         }
         let mut b = BOOK.lock();
         b.calc.insert(name.to_string(), now);
@@ -402,7 +528,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             match had.iter().find(|h| h.slot == o.slot && h.obj == o.obj) {
                 Some(h) => { o.placed = h.placed; o.prog = h.prog; }
                 None if b.marks.contains_key(&mark_key(name, o)) => { let (p, g, _) = b.marks[&mark_key(name, o)]; o.placed = ago(p, now); o.prog = ago(g, now); }
-                None => log.push(format!("{name}: SUPPLY order: {} ({}, Attack {} Defence {}; {})", name_of(o.obj), o.slot, stats.attack, stats.defence, match o.route { Route::Smith => "a Smith makes it", Route::Shop => "the Buyer buys it", Route::Guild => "it buys it at the Champions' Guild" })),
+                None => log.push(format!("{name}: SUPPLY order{}: {} ({}, Attack {} Defence {}; {})", if pilot.is_some() { " (shift kit)" } else { "" }, name_of(o.obj), o.slot, stats.attack, stats.defence, match o.route { Route::Smith => "a Smith makes it", Route::Shop => "the Buyer buys it", Route::Guild => "it buys it at the Champions' Guild" })),
             }
         }
         for h in had.iter().filter(|h| !want.iter().any(|o| o.slot == h.slot)) {
@@ -411,7 +537,8 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             if owned_score(w, h.slot).is_some_and(|x| x >= score_of(h.obj)) {
                 log.push(format!("{name}: SUPPLY order filled: {} ({})", name_of(h.obj), h.slot));
                 b.given += 1;
-            } else { log.push(format!("{name}: SUPPLY order withdrawn: {} ({}): not makeable or buyable now", name_of(h.obj), h.slot)); }
+            } else if queued_out { log.push(format!("{name}: SUPPLY order withdrawn: {} ({}): out of the kit queue (sooner windows first)", name_of(h.obj), h.slot)); }
+            else { log.push(format!("{name}: SUPPLY order withdrawn: {} ({}): not makeable or buyable now", name_of(h.obj), h.slot)); }
         }
         for o in want.iter_mut() { if let Some(t) = b.progress.get(&o.obj) { if *t > o.prog { o.prog = *t; } } }
         if want.is_empty() { b.ready.remove(name); }
@@ -431,7 +558,8 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // what the deliverers can hand us now (in the trade window our items have left the deliverer's inventory (Live): read the
     // window then, or we stop accepting and the window sits until the 20 s watchdog (Bo, Ivo, Ada, Ula, 2026-11-19))
     let room = w.free_slots();
-    let avail = deliverable(w);
+    // (a pilot takes deliveries only on its shift, in its pen)
+    let avail = deliverable(w) && pilot.is_none_or(|(_, receive)| receive);
     let (give, orders, from) = {
         let mut b = BOOK.lock();
         let Some(orders) = b.orders.get(name).cloned() else { drop(b); window_accept(name, w, out, sh, ctl, &dels); return };
@@ -461,7 +589,7 @@ pub fn fighter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     if !near_window && exec.busy() {
         if !interruptible(exec) { return; } // a dialogue, bank or shop step finishes first
         exec.set(vec![]); // (no close_modal: it closed trade windows as they opened)
-        ev(format!("{name}: SUPPLY pausing ({}) for {from}'s delivery", if questing { "quest" } else { "combat" }));
+        ev(format!("{name}: SUPPLY pausing ({}) for {from}'s delivery", if questing { "quest" } else if pilot.is_some() { "shift" } else { "combat" }));
     }
     reached(name);
     crate::desk::partner_tick(name, &from, &give_desk(&from, (bx, bz)), &give.iter().map(|o| (*o, 1)).collect(), w, out, sh, ctl);
@@ -514,13 +642,14 @@ fn load_for(s: &Shared, deliverer: &str, partner: &str) -> Option<Load> {
 }
 
 // ---------------------------------------------------------------- the Smiths' side of the book
-/// A Smith's next job from the book: `left` more of `gear` to make, `held` already made (in its pack)
-pub struct Make { pub gear: &'static Gear, pub left: u32, pub held: u32 }
-/// The Smith's book job: the claim it holds, else a new one: the oldest Smith-route order whose ware it can make from the
-/// bars it holds or banks (`bars(obj)`), minus what the Buyer holds and other Smiths have claimed. It claims every open
-/// order for that ware (up to CLAIM_CAP and its bars). `held(obj)` counts its pack. None: nothing for the book (xp items).
-/// A claim whose products were all handed over is closed here (the pack no longer holds them).
-pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn Fn(u16) -> u32) -> Option<Make> {
+/// A Smith's next job from the book: `withdraw` of `gear` out of its own bank, then `left` more to make, `held` already in its pack
+pub struct Make { pub gear: &'static Gear, pub left: u32, pub held: u32, pub withdraw: u32 }
+/// The Smith's book job: the claim it holds, else a new one: the oldest Smith-route order whose ware it banks (`banked(obj)`: the stock
+/// pieces the xp lead keeps, 8,690 steel platebodies on 2026-11-28) or can make from the bars it holds or banks (`bars(obj)`: the caller
+/// caps them at what the toll reserve leaves, toll.rs), minus what the Buyer holds and other Smiths have claimed. It claims every open
+/// order for that ware (up to CLAIM_CAP, its banked pieces and its bars); banked pieces go first, so a kit costs no bars while the bank has
+/// it. `held(obj)` counts its pack. None: nothing for the book (stock pieces). A claim whose products were all handed over is closed here.
+pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, banked: &dyn Fn(u16) -> u32, bars: &dyn Fn(u16) -> u32) -> Option<Make> {
     let mut b = BOOK.lock();
     b.claims.retain(|_, c| c.since.elapsed() < CLAIM_MAX);
     let open_n = b.claims.get(smith).map(|c| c.obj).map(|o| ware_demand_orders(&b, o, Instant::now()));
@@ -528,16 +657,18 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
     let mut made_up = None;
     if let Some(c) = bk.claims.get_mut(smith) {
         let h = held(c.obj);
-        // (fewer in the pack than were made: the rest were delivered, and the claim shrinks with them)
+        // (fewer in the pack than were made: the rest were delivered, and the claim shrinks with them; more: made at the anvil or
+        // withdrawn from the bank, armour_flow "made" either way)
         if h < c.made { c.n = c.n.saturating_sub(c.made - h); c.made = h; } else { crate::armour_flow::bump("made", (h - c.made) as u64); if h > c.made { made_up = Some(c.obj); } c.made = h; }
         if let Some(o) = made_up { bk.progress.insert(o, Instant::now()); }
         if c.n == 0 { bk.claims.remove(smith); }
         else if let Some(g) = gear::get(c.obj) {
-            let sm = g.smith.as_ref()?;
-            let can = sm.bar.map(|bar| bars(bar) / sm.bars.max(1)).unwrap_or(0);
-            let left = c.n.saturating_sub(h).min(can);
-            if left == 0 { c.n = h.min(open_n.unwrap_or(h).max(1)); if h == 0 { bk.claims.remove(smith); return None; } }
-            return Some(Make { gear: g, left, held: h });
+            let need = c.n.saturating_sub(h);
+            let withdraw = need.min(banked(c.obj));
+            let can = g.smith.as_ref().filter(|sm| sm.level <= level).and_then(|sm| sm.bar.map(|bar| bars(bar) / sm.bars.max(1))).unwrap_or(0);
+            let left = (need - withdraw).min(can);
+            if left == 0 && withdraw == 0 { c.n = h.min(open_n.unwrap_or(h).max(1)); if h == 0 { bk.claims.remove(smith); return None; } }
+            return Some(Make { gear: g, left, held: h, withdraw });
         }
     }
     let now = Instant::now();
@@ -549,26 +680,30 @@ pub fn make_next(smith: &str, level: u8, held: &dyn Fn(u16) -> u32, bars: &dyn F
         let n = h.min(ware_demand(&b, smith, obj, now).max(1));
         b.claims.insert(smith.to_string(), Claim { obj, n, made: h, since: now });
         b.log.push(format!("{smith}: SUPPLY smith re-claims {h} {} it holds for the book", name_of(obj)));
-        return Some(Make { gear: gear::get(obj)?, left: 0, held: h });
+        return Some(Make { gear: gear::get(obj)?, left: 0, held: h, withdraw: 0 });
     }
     let mut open: Vec<(Instant, u16)> = vec![];
     for o in b.orders.values().flatten().filter(|o| o.route == Route::Smith && now.duration_since(o.at) < STALE) { open.push((o.placed, o.obj)); }
     open.sort();
     for (_, obj) in open {
         let Some(g) = gear::get(obj) else { continue };
-        let Some(sm) = g.smith.as_ref().filter(|sm| sm.level <= level && sm.col > 0) else { continue };
+        let Some(sm) = g.smith.as_ref().filter(|sm| sm.col > 0) else { continue };
         let per = sm.bars.max(1);
-        let can = sm.bar.map(|bar| bars(bar) / per).unwrap_or(0);
-        if can == 0 { continue; }
+        // (a banked piece is handed on whatever the Smith's level: no anvil needed)
+        let bank_n = banked(obj);
+        let can = if sm.level <= level { sm.bar.map(|bar| bars(bar) / per).unwrap_or(0) } else { 0 };
+        if can == 0 && bank_n == 0 { continue; }
         let demand = b.orders.values().flatten().filter(|o| o.route == Route::Smith && o.obj == obj && now.duration_since(o.at) < STALE).count() as u32;
         let covered = b.buyer_inv.get(&obj).copied().unwrap_or(0) + b.courier_inv.values().filter(|(t, _)| t.elapsed() < Duration::from_secs(90)).map(|(_, m)| m.get(&obj).copied().unwrap_or(0)).sum::<u32>() + b.claims.values().filter(|c| c.obj == obj).map(|c| c.n).sum::<u32>();
         if demand <= covered { continue; }
         // (wares already in the pack, from before a reload, count toward the claim)
         let h = held(obj);
-        let n = (demand - covered).min(CLAIM_CAP).min(can + h).max(h);
+        let n = (demand - covered).min(CLAIM_CAP).min(can + bank_n + h).max(h);
+        let withdraw = (n - h).min(bank_n);
         b.claims.insert(smith.to_string(), Claim { obj, n, made: h, since: now });
-        b.log.push(format!("{smith}: SUPPLY smith claims {n} {} for the book ({demand} ordered, {covered} covered, {} bars each)", g.name, per));
-        return Some(Make { gear: g, left: n - h, held: h });
+        let from = if withdraw > 0 { format!(", {withdraw} from its bank") } else { String::new() };
+        b.log.push(format!("{smith}: SUPPLY smith claims {n} {} for the book ({demand} ordered, {covered} covered, {} bars each{from})", g.name, per));
+        return Some(Make { gear: g, left: n - h - withdraw, held: h, withdraw });
     }
     None
 }
@@ -1257,7 +1392,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
     let deliver: Vec<_> = b.delivers.iter().map(|(f, d)| serde_json::json!({ "by": f, "to": d.to, "item": name_of(d.obj), "for_s": d.since.elapsed().as_secs() })).collect();
     let claims: Vec<_> = b.claims.iter().map(|(n, c)| serde_json::json!({ "smith": n, "item": name_of(c.obj), "n": c.n, "made": c.made, "for_s": c.since.elapsed().as_secs() })).collect();
     let tools: Vec<_> = b.tools.iter().map(|(n, o)| serde_json::json!({ "by": n, "item": name_of(*o) })).collect();
-    serde_json::json!({ "buyer": buyer(s), "guild": guild_status(&b), "orders": orders, "tools": tools, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
+    serde_json::json!({ "buyer": buyer(s), "guild": guild_status(&b), "kit": kit_status(), "orders": orders, "tools": tools, "claims": claims, "held": held, "given": b.given, "deliver": deliver, "skip": b.skip.keys().collect::<Vec<_>>(),
         "sold_out": b.sold_out.iter().filter(|(_, t)| Instant::now() < **t).map(|(o, t)| serde_json::json!({ "item": name_of(*o), "for_s": t.duration_since(Instant::now()).as_secs() })).collect::<Vec<_>>(),
         "desks": s.desks.keys().filter(|k| k.starts_with("supply_out:")).map(|k| (k.to_string(), crate::desk::status(s, &DeskSpec { name: *k, ..give_desk("", HUB) }))).collect::<serde_json::Map<_, _>>() })
 }
@@ -1308,6 +1443,148 @@ mod tests {
     fn iron_only() -> Sources { Sources { bars: vec![IRON_BAR], stock: vec![], smithing: 70, shops: true, weapons: crate::duel::WEAPONS.to_vec(), ..Default::default() } }
     fn stats(att: u8, def: u8) -> Stats { Stats { attack: att, strength: att, defence: def, ranged: 1, magic: 1, quests: vec![] } }
     fn order(obj: u16, route: Route, owned: i32, st: &Stats) -> Order { Order { slot: gear::get(obj).map(|g| if g.slot == "righthand" { "righthand" } else { "torso" }).unwrap(), obj, route, owned, stats: st.clone(), placed: Instant::now(), prog: Instant::now(), at: Instant::now() } }
+
+    // ------------------------------------------------ shift kits (2026-11-28)
+    fn key_of(g: Option<&'static Gear>) -> Option<&'static str> { g.map(|g| g.key.as_str()) }
+    #[test]
+    fn a_pilot_kit_is_the_best_stock_piece_its_levels_wear() {
+        let all = |_: &Gear| true;
+        // Defence 1-4: no stock piece fits (steel needs 5); Attack 4: no stock weapon
+        assert_eq!(key_of(kit_choice(&stats(4, 4), "torso", &all)), None);
+        assert_eq!(key_of(kit_choice(&stats(4, 4), "righthand", &all)), None);
+        // the live pilots, 2026-11-28: att/def 14-19 → the steel kit
+        let s = stats(16, 16);
+        assert_eq!(key_of(kit_choice(&s, "torso", &all)), Some("steel_platebody"));
+        assert_eq!(key_of(kit_choice(&s, "legs", &all)), Some("steel_platelegs"));
+        assert_eq!(key_of(kit_choice(&s, "hat", &all)), Some("steel_full_helm"));
+        assert_eq!(key_of(kit_choice(&s, "lefthand", &all)), Some("steel_kiteshield"));
+        assert_eq!(key_of(kit_choice(&s, "righthand", &all)), Some("steel_scimitar"));
+        // Defence 20 / Attack 20: mithril; 30: adamant (the body too, when a Smith can hand one on)
+        assert_eq!(key_of(kit_choice(&stats(20, 20), "torso", &all)), Some("mithril_platebody"));
+        assert_eq!(key_of(kit_choice(&stats(20, 20), "righthand", &all)), Some("mithril_scimitar"));
+        assert_eq!(key_of(kit_choice(&stats(30, 30), "torso", &all)), Some("adamant_platebody"));
+        assert_eq!(key_of(kit_choice(&stats(30, 30), "righthand", &all)), Some("adamant_scimitar"));
+        // Attack 40, Defence 5: the weapon follows Attack, the armour Defence
+        assert_eq!(key_of(kit_choice(&stats(40, 5), "righthand", &all)), Some("adamant_scimitar"));
+        assert_eq!(key_of(kit_choice(&stats(40, 5), "torso", &all)), Some("steel_platebody"));
+        // no adamant platebody to be had (0 banked, the Smiths at 75 < 88): the mithril one
+        let no_addy_body = |g: &Gear| g.key != "adamant_platebody";
+        assert_eq!(key_of(kit_choice(&stats(30, 30), "torso", &no_addy_body)), Some("mithril_platebody"));
+        // the adamant med helm is stock too, but the full helm beats it
+        assert_eq!(key_of(kit_choice(&stats(30, 30), "hat", &all)), Some("adamant_full_helm"));
+        // only house stock: never a shop's or the guild's piece (rune at 40)
+        assert!(kit_choice(&stats(60, 60), "torso", &all).is_some_and(|g| crate::stock::is_piece(g.obj)));
+    }
+
+    #[test]
+    fn the_kit_queue_takes_the_soonest_windows_first() {
+        let q: Vec<(String, u64)> = vec![("Cy".into(), 5000), ("Al".into(), 900), ("Bo".into(), 900), ("Di".into(), 100), ("Ed".into(), 7000)];
+        assert_eq!(kit_admit(&q, 3), vec!["Di", "Al", "Bo"], "an open window (start in the past) first; ties by name");
+        assert_eq!(kit_admit(&q, 10).len(), 5);
+        assert!(kit_admit(&[], 6).is_empty());
+        // through the gate: KIT_ORDERERS at once; a filled pilot (wants nothing) frees its place for the next
+        let _t = SERIAL.lock();
+        KIT_Q.lock().clear();
+        let names: Vec<String> = (0..KIT_ORDERERS + 3).map(|i| format!("KitQ {i:02}")).collect();
+        for (i, n) in names.iter().enumerate() { kit_gate(n, true, 1_000 + i as u64 * 60); }
+        let admitted: Vec<bool> = names.iter().enumerate().map(|(i, n)| kit_gate(n, true, 1_000 + i as u64 * 60)).collect();
+        assert_eq!(admitted.iter().filter(|a| **a).count(), KIT_ORDERERS);
+        assert!(admitted[0] && !admitted[KIT_ORDERERS], "the soonest {KIT_ORDERERS} order");
+        assert!(!kit_gate(&names[0], false, 1_000), "kitted: out of the queue");
+        assert!(kit_gate(&names[KIT_ORDERERS], true, 1_000 + KIT_ORDERERS as u64 * 60), "the next one moves up");
+        KIT_Q.lock().clear();
+    }
+
+    #[test]
+    fn a_smith_hands_on_banked_pieces_before_it_smiths() {
+        let _t = SERIAL.lock();
+        let st = stats(16, 16);
+        let body = gear::all().find(|g| g.key == "steel_platebody").unwrap().obj;
+        {
+            let mut b = BOOK.lock();
+            *b = Book::default();
+            for n in ["P1", "P2", "P3"] { b.orders.insert(n.into(), vec![order(body, Route::Smith, 0, &st)]); }
+        }
+        let none = |_: u16| 0u32;
+        // 2 banked, bars for more: both banked ones out first, the third smithed
+        let m = make_next("XP", 75, &none, &|o| if o == body { 2 } else { 0 }, &|_| 100).expect("a claim");
+        assert_eq!((m.gear.obj, m.withdraw, m.left, m.held), (body, 2, 1, 0));
+        // withdrawn (2 in the pack, the bank empty): the third is smithed, nothing more to withdraw
+        let m = make_next("XP", 75, &|o| if o == body { 2 } else { 0 }, &none, &|_| 100).expect("claim holds");
+        assert_eq!((m.withdraw, m.left, m.held), (0, 1, 2));
+        // no bars at all (the toll reserve took them): the bank alone fills the claim; a Smith below the metal still hands it on
+        *BOOK.lock() = Book::default();
+        BOOK.lock().orders.insert("P1".into(), vec![order(body, Route::Smith, 0, &st)]);
+        let m = make_next("Low", 20, &none, &|o| if o == body { 5 } else { 0 }, &none).expect("from the bank");
+        assert_eq!((m.withdraw, m.left), (1, 0));
+        // nothing banked, no bars: nothing
+        *BOOK.lock() = Book::default();
+        BOOK.lock().orders.insert("P1".into(), vec![order(body, Route::Smith, 0, &st)]);
+        assert!(make_next("XP", 75, &none, &none, &none).is_none());
+        *BOOK.lock() = Book::default();
+    }
+
+    #[test]
+    fn the_shift_bank_visit_takes_the_whole_kit_and_the_pen_wears_it() {
+        let (body, mbody, legs, scim) = (1119u16, 1121u16, 1069u16, 1325u16);
+        let mut w = World::default();
+        w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28];
+        w.stats.insert(3, (2000, 18)); w.stats.insert(0, (crate::world::xp_for_level(16), 16)); w.stats.insert(1, (crate::world::xp_for_level(16), 16));
+        w.bank.slots = vec![Some((body, 1)), Some((mbody, 1)), Some((legs, 1)), Some((scim, 1))];
+        assert!(bank_kit(&w).is_empty(), "the bank not seen yet");
+        w.bank_seen = true;
+        let mut k = bank_kit(&w); k.sort();
+        assert_eq!(k, vec![legs, body, scim], "one per slot it can wear (no mithril at Defence 16)");
+        // a Digger's worn steel pickaxe (score 16) is no weapon next to the steel scimitar (43): still taken
+        w.worn.slots[3] = Some((1269, 1));
+        assert!(bank_kit(&w).contains(&scim));
+        w.worn.slots[3] = None;
+        // in the pack (delivered or withdrawn): all of it worn at once
+        w.inv.slots[0] = Some((body, 1)); w.inv.slots[1] = Some((legs, 1)); w.inv.slots[2] = Some((scim, 1)); w.inv.slots[3] = Some((1061, 1));
+        let mut e = equip_all(&w); e.sort();
+        assert_eq!(e, vec![legs, body, scim]);
+        assert!(bank_kit(&w).is_empty(), "carried: nothing more from the bank");
+        w.worn.slots[4] = Some((body, 1));
+        assert!(!equip_all(&w).contains(&body), "worn already");
+    }
+
+    #[test]
+    fn a_pilot_orders_its_kit_only_in_the_queue_and_takes_it_only_in_its_pen() {
+        let _t = SERIAL.lock();
+        crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        *BOOK.lock() = Book::default();
+        KIT_Q.lock().clear();
+        let mut s = Shared::default();
+        s.roster = vec![Member { name: "Xp Smith".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) }];
+        s.fleet.stock_seen.insert("Xp Smith".into(), crate::stock::STOCK.iter().filter(|(o, _, _)| gear::get(*o).is_some_and(|g| g.key.starts_with("steel"))).map(|(o, _, _)| (*o, 50)).collect());
+        let sh = Arc::new(Mutex::new(s));
+        let mut w = World::default();
+        w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28];
+        for st in [0u8, 1, 2] { w.stats.insert(st, (crate::world::xp_for_level(16), 16)); }
+        w.stats.insert(3, (crate::world::xp_for_level(18), 18));
+        let mut out = Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0]));
+        let mut exec = Exec::new(Arc::new(Default::default()), Arc::new(Default::default()));
+        let mut ctl = DeskCtl::default();
+        let pilot = |receive| Orderer::Pilot { rank: 1_000, receive };
+        // the bank not seen: no orders (an unseen bank reads as owning nothing)
+        fighter_tick("Kit Pilot", &w, &mut out, &mut exec, &sh, &mut ctl, pilot(false));
+        assert!(BOOK.lock().orders.get("Kit Pilot").is_none());
+        w.bank_seen = true;
+        BOOK.lock().calc.clear();
+        fighter_tick("Kit Pilot", &w, &mut out, &mut exec, &sh, &mut ctl, pilot(false));
+        let mut got: Vec<&str> = BOOK.lock().orders.get("Kit Pilot").map(|v| v.iter().map(|o| { assert_eq!(o.route, Route::Smith); name_of(o.obj) }).collect()).unwrap_or_default();
+        got.sort();
+        assert_eq!(got, vec!["Steel full helm", "Steel kiteshield", "Steel platebody", "Steel platelegs", "Steel scimitar"]);
+        assert!(!BOOK.lock().ready.contains_key("Kit Pilot"), "off its pen: not ready for a delivery");
+        // the body banked already: no order for it
+        w.bank.slots = vec![Some((1119, 1))];
+        BOOK.lock().calc.clear();
+        fighter_tick("Kit Pilot", &w, &mut out, &mut exec, &sh, &mut ctl, pilot(false));
+        assert_eq!(BOOK.lock().orders.get("Kit Pilot").map(|v| v.len()), Some(4));
+        assert!(equip_pick(&w, &stats_of(&w), false, false).is_none() && w.worn.slots.iter().all(|x| x.is_none()), "a pilot never wears at work");
+        *BOOK.lock() = Book::default();
+        KIT_Q.lock().clear();
+    }
 
     #[test]
     fn a_banked_scimitar_is_fetched_and_quest_junk_is_not_a_weapon() {
@@ -1422,23 +1699,23 @@ mod tests {
         }
         let none = |_: u16| 0u32;
         // not enough bars for a body (5): the helm (2 bars) instead
-        let m = make_next("S1", 70, &none, &|b| if b == IRON_BAR { 4 } else { 0 }).expect("a helm");
+        let m = make_next("S1", 70, &none, &|_| 0, &|b| if b == IRON_BAR { 4 } else { 0 }).expect("a helm");
         assert_eq!((m.gear.obj, m.left), (helm, 1));
         BOOK.lock().claims.clear();
         // plenty: the oldest order's ware (the body, for A and C), both claimed
-        let m = make_next("S1", 70, &none, &|_| 100).expect("bodies");
+        let m = make_next("S1", 70, &none, &|_| 0, &|_| 100).expect("bodies");
         assert_eq!((m.gear.obj, m.left), (body, 2));
         // a second Smith sees both bodies claimed and takes the helm
-        let m2 = make_next("S2", 70, &none, &|_| 100).expect("the helm");
+        let m2 = make_next("S2", 70, &none, &|_| 0, &|_| 100).expect("the helm");
         assert_eq!(m2.gear.obj, helm);
         // a Smith too low for the metal gets nothing
         BOOK.lock().claims.clear();
-        assert!(make_next("S3", 20, &none, &|_| 100).is_none());
+        assert!(make_next("S3", 20, &none, &|_| 0, &|_| 100).is_none());
         // made both and handed them over (pack empty again): the claim closes
-        let _ = make_next("S1", 70, &none, &|_| 100);
-        let m = make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 100).expect("claim holds");
+        let _ = make_next("S1", 70, &none, &|_| 0, &|_| 100);
+        let m = make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0, &|_| 100).expect("claim holds");
         assert_eq!((m.left, m.held), (0, 2));
-        assert!(make_next("S1", 70, &none, &|_| 0).is_none());
+        assert!(make_next("S1", 70, &none, &|_| 0, &|_| 0).is_none());
         assert!(BOOK.lock().claims.is_empty());
     }
 
@@ -1456,7 +1733,7 @@ mod tests {
             b.orders.insert("A".into(), vec![order(body, Route::Smith, 0, &st)]);
             b.orders.insert("C".into(), vec![order(body, Route::Smith, 0, &st)]);
         }
-        let m = make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0).expect("re-claimed");
+        let m = make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0, &|_| 0).expect("re-claimed");
         assert_eq!((m.gear.obj, m.left, m.held), (body, 0, 2));
         {
             let b = BOOK.lock();
@@ -1464,10 +1741,10 @@ mod tests {
             assert_eq!((c.obj, c.n, c.made), (body, 2, 2));
         }
         // one delivered (one left in the pack): the claim shrinks and the Smith doesn't go and make a replacement
-        let m = make_next("S1", 70, &|o| if o == body { 1 } else { 0 }, &|_| 100).expect("claim holds");
+        let m = make_next("S1", 70, &|o| if o == body { 1 } else { 0 }, &|_| 0, &|_| 100).expect("claim holds");
         assert_eq!((m.left, m.held), (0, 1));
         // the other delivered too: closed
-        let _ = make_next("S1", 70, &|_| 0, &|_| 0);
+        let _ = make_next("S1", 70, &|_| 0, &|_| 0, &|_| 0);
         assert!(BOOK.lock().claims.is_empty());
         // 21 held for two orders: the claim caps at the demand and the surplus is not kept (the Smith banks it)
         {
@@ -1476,16 +1753,16 @@ mod tests {
             b.orders.insert("A".into(), vec![order(body, Route::Smith, 0, &st)]);
             b.orders.insert("C".into(), vec![order(body, Route::Smith, 0, &st)]);
         }
-        let m = make_next("S1", 70, &|o| if o == body { 21 } else { 0 }, &|_| 0).expect("re-claimed");
+        let m = make_next("S1", 70, &|o| if o == body { 21 } else { 0 }, &|_| 0, &|_| 0).expect("re-claimed");
         assert_eq!((m.left, m.held), (0, 21));
         assert_eq!(BOOK.lock().claims["S1"].n, 2);
-        let _ = make_next("S1", 70, &|o| if o == body { 21 } else { 0 }, &|_| 0);
+        let _ = make_next("S1", 70, &|o| if o == body { 21 } else { 0 }, &|_| 0, &|_| 0);
         assert_eq!(BOOK.lock().claims["S1"].n, 2);
         assert!(keep_wares("S1", &[body], &|_| 21).is_empty());
         assert_eq!(keep_wares("S1", &[body], &|_| 2), vec![body]);
         // a ware nobody ordered is not claimed
         BOOK.lock().orders.clear();
-        assert!(make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0).is_none());
+        assert!(make_next("S1", 70, &|o| if o == body { 2 } else { 0 }, &|_| 0, &|_| 0).is_none());
     }
 
     #[test]
@@ -1549,7 +1826,7 @@ mod tests {
             b.orders.insert("A".into(), vec![order(key("iron_platebody"), Route::Smith, 0, &st)]);
             b.courier_inv.insert("C".into(), (Instant::now(), HashMap::from([(key("iron_platebody"), 1)])));
         }
-        assert!(make_next("S1", 70, &|_| 0, &|_| 100).is_none(), "the courier holds it already");
+        assert!(make_next("S1", 70, &|_| 0, &|_| 0, &|_| 100).is_none(), "the courier holds it already");
         BOOK.lock().courier_inv.clear();
     }
 
