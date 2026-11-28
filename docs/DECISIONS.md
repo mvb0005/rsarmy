@@ -1177,3 +1177,30 @@ database (tested: the tool isn't offered), so a scheduled poster needed a board 
 - **Stock visibility is the open gap.** Bot status has no bank counts. The Smiths' 23.5k steel shows only as an
   aggregate, the Runelord's runes are working stock, and the shafts are in packs. So the first runs move swordfish and
   keystones, and reserve the rest. A Bot `status.bank` (CRD field plus writer) unlocks consolidation.
+
+## 2026-11-28: Scene recorder runs on the host; it stands at the mark rather than spectating a speaker (bots/tools/record.py)
+- **On the host, as a systemd user unit** (`infra/systemd/rsarmy-recorder.service`), not as a `recorder` Deployment. This
+  is an exception to "everything runs in Kubernetes", like `scripts/spectate-feed.py`.
+  - The output belongs in `~/rsarmy-videos` on WSL. With the docker driver, a k8s `hostPath` lands inside the minikube
+    node container, and getting it out would need a long-running `minikube mount`.
+  - A pod would also need a Chromium + ffmpeg image and RBAC for `pods/exec` (to read the swarm control files). The
+    host already has the Playwright venv (`~/.cache/rsarmy/recorder-venv`), ffmpeg, kubectl, and world-0 on
+    `localhost:8888`.
+- **Capture is `canvas.captureStream` + MediaRecorder (VP9, 8 Mbps), then ffmpeg to H.264.** Playwright's own video and
+  CDP screencast both capture the page after scaling, at a low bitrate. The canvas stream carries the client's own
+  765×503 pixels. Measured on tw-slayer: the browser produced 27–29 fps.
+- **It stands at the mark (`::tele`, plus `::setvis 2` on production worlds) and follows only a cast member who has no
+  lines.** The engine never sends a player its own public chat (`rsbuf/info.ts` drops the CHAT mask for the local
+  player; the client echoes its own lines locally). `::spectate` on a speaker therefore lost every one of that
+  speaker's lines, both overhead and in the chatbox, in the first tw test. The cost is that the camera's own avatar
+  stands in the middle of the shot. Fixing that needs either a server change (send the CHAT mask to spectated players'
+  watchers) or a client change, and both need the user's OK.
+- **The default crop is `scene` (the 3D view plus the chatbox), not the bare viewport the spec names.** The client clips
+  overhead text at the viewport edge: an 80-character line spoken 4 tiles off-centre was cut in the tw test. Only the
+  chatbox keeps a line readable after its 3 s overhead text. The chatbox also cuts past about 470 px (11 characters of
+  an 80-character line were lost), so video scripts read best at about 65 characters. `--crop viewport` remains available.
+- **Camera One is staff 3 on world-0**, not 2. A new account's tutorial chat panel covers the chatbox. The recorder
+  skips the tutorial the way the bots do (`::setvar tutorial 1000`), and that command needs admin.
+- **Login is driven blind by the oracle.** It clicks "Existing User" until the username prompt's yellow text shows,
+  and treats `/spectate/player` 200 as logged in. Hash-comparing the canvas before and after the click missed the
+  change while three browsers were loading.

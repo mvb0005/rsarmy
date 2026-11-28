@@ -129,6 +129,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `webwalk` | go anywhere: regenerate the map data, render/inspect a trip and its ETA, test one on the local world, use `Action::Travel`, debug TRAVEL lines |
 | `quest` | add / fix / ship quests in the generic quester; quest STUCK reports (`bots/tools/quest-stuck.py`); quest failure catalog |
 | `triage` | what's broken across every job: `bots/tools/triage.py` (ranked incident clusters + debug briefs), the fix ledger `bots/tools/fixes.py` (ship, then verify live), and the `watchdog` / `debug` / `quester` agents (`.claude/agents/`), never forks |
+| `record` | record in-game scenes to MP4 (`bots/tools/record.py` shoot/watch, camera account, test on tw-*) |
 | `tick-perfect` | minimize the server ticks of any bot interaction: engine tick order, delays, dropped ops, login order, frame-counted timing, TT traces + RATE lines |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl
