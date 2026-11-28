@@ -85,9 +85,8 @@ shown by colour alone. Each has a **mark**: the Ninth Altar ◆ diamond, the Cha
 the Iron Oath ✚ plus, the Unbanked ● circle (`RS.mark(house)`, an outlined SVG). Every house swatch on the site is a mark,
 and on the map, colouring by house also draws each dot in its house's shape. Online/offline dots are filled vs a ring,
 and the dashboard's idle bots are a ring. Feed freshness on the admin page is a symbol and words (● ▲ ✕).
-The map's shapes need **webclient patch `webclient-patches/0001-mapview-bot-shapes.patch`** (MapView `botMark`: `flags`
-bits 1-3 = shape; bit 0 stays idle). Apply it to the webclient's `release` branch and rebuild with `scripts/spectate-web.sh`.
-Without it the map ignores the bits and draws circles.
+The map's shapes are webclient MapView `botMark` (`flags` bits 1-3 = shape; bit 0 stays idle), on the webclient's
+`release` and `rsarmy` branches since 01bbe56.
 
 ## Keys (one per role)
 | role | Secret key / env | host file | may |
