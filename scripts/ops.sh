@@ -8,7 +8,8 @@
 #                                  Default: ops + recorder. Commit first: the image is the commit, not the tree.
 #   scripts/ops.sh secrets         the Secret ops-keys from the host's ~/.config/rsarmy/* (board/role keys, camera.pass);
 #                                  values are never printed
-#   scripts/ops.sh llm-secret      the Secret ops-llm: CLAUDE_CODE_OAUTH_TOKEN read from stdin (`claude setup-token`)
+#   scripts/ops.sh llm-secret [FILE]   the Secret ops-llm: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) from FILE
+#                                  (default ~/.config/rsarmy/claude-oauth-token), or stdin when piped
 #   scripts/ops.sh seed            copy the host's state (~/.local/state/rsarmy: stamps, steward records, recorder.json,
 #                                  the posters' logs) onto the ops-state PVC; files already there are kept
 #   scripts/ops.sh apply [--restart]   apply infra/k8s/ops (--restart: also roll the recorder onto a new :dev image;
@@ -61,8 +62,11 @@ secrets() {
 }
 
 llm_secret() {
-  [[ -t 0 ]] && echo "paste the token from \`claude setup-token\`, then Ctrl-D" >&2
-  local t; t=$(cat | tr -d '[:space:]'); [[ -n $t ]] || { echo "empty token" >&2; exit 1; }
+  local f=${1:-$HOME/.config/rsarmy/claude-oauth-token} t
+  if [[ -f $f ]]; then t=$(tr -d '[:space:]' < "$f")
+  elif [[ ! -t 0 ]]; then t=$(cat | tr -d '[:space:]')
+  else echo "no token: put the \`claude setup-token\` output in $f (chmod 600), or pipe it in" >&2; exit 1; fi
+  [[ -n $t ]] || { echo "empty token in ${f}" >&2; exit 1; }
   printf %s "$t" | k create secret generic ops-llm --from-file=CLAUDE_CODE_OAUTH_TOKEN=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
   echo "secret ops-llm: set (${#t} chars)"
 }
@@ -124,7 +128,7 @@ c["args"]=(c.get("args") or [])+sys.argv[1:]; print(json.dumps(j))' "$@" \
 case "${1:-}" in
   image) shift; image "$@" ;;
   secrets) secrets ;;
-  llm-secret) llm_secret ;;
+  llm-secret) shift; llm_secret "$@" ;;
   seed) seed ;;
   apply) shift; apply "$@" ;;
   status) status ;;
