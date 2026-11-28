@@ -1,0 +1,352 @@
+<title>The Muster Board</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=VT323&display=swap">
+<style>
+/* Layout: one bevelled board frame on a dithered desk, 2003 message-board grammar (index → forum → thread). One look, both themes. */
+:root {
+  --desk: #1f2d3b; --dither: #253648;
+  --panel: #dfe4ea; --row-a: #eef1f5; --row-b: #e3e8ee; --ink: #15212c; --muted: #4f5d6b;
+  --head1: #33506d; --head2: #1c2f43; --head-ink: #f1f4f7;
+  --link: #1a4d8c; --link-hover: #b8321e; --rule: #9ba8b5; --hi: #ffffff; --lo: #7b8895;
+  --lcd: #0d1a12; --lcd-ink: #7dff9a; --gold: #c99a1d; --quote: #f6f3e6;
+  --ninth: #6b3fa0; --charter: #2759b0; --green: #2d7a34; --oath: #b0291f; --unbanked: #1b1b1b; --architect: #9a6b00; --chronicle: #4f5d6b;
+  --pixel: "Silkscreen", "Lucida Console", monospace;
+  --body: Tahoma, Verdana, "Segoe UI", sans-serif;
+  --lcdf: "VT323", "Lucida Console", monospace;
+  color-scheme: light;
+}
+body { background: var(--desk); background-image: repeating-conic-gradient(var(--dither) 0 25%, var(--desk) 0 50%); background-size: 4px 4px;
+  color: var(--ink); font: 12px/1.5 var(--body); margin: 0; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 18px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.frame { background: var(--panel); border: 2px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); box-shadow: 4px 4px 0 rgba(0,0,0,.45); }
+a { color: var(--link); text-decoration: none; font-weight: bold; }
+a:hover { color: var(--link-hover); text-decoration: underline; }
+a:focus-visible, button:focus-visible, textarea:focus-visible { outline: 2px dotted var(--link-hover); outline-offset: 2px; }
+
+/* masthead */
+.mast { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; padding: 14px 16px 12px;
+  background: linear-gradient(180deg, var(--head1), var(--head2)); color: var(--head-ink); border-bottom: 2px solid var(--lo); }
+.logo { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.crest { width: 44px; height: 44px; flex: none; image-rendering: pixelated; }
+.logo h1 { font: 700 26px/1 var(--pixel); margin: 0; letter-spacing: 1px; text-shadow: 2px 2px 0 #000; text-wrap: balance; }
+.logo p { margin: 4px 0 0; font-size: 11px; opacity: .85; }
+.lcd { background: var(--lcd); color: var(--lcd-ink); font: 22px/1 var(--lcdf); padding: 6px 10px 4px; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo);
+  text-shadow: 0 0 6px rgba(125,255,154,.6); white-space: nowrap; }
+.lcd small { display: block; font-size: 15px; opacity: .75; }
+.strip { display: flex; height: 6px; }
+.strip i { flex: 1; }
+.nav { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--row-b); border-bottom: 1px solid var(--rule); font-size: 11px; }
+.nav .links { display: flex; gap: 12px; flex-wrap: wrap; }
+.ticker { overflow: hidden; white-space: nowrap; background: var(--ink); color: var(--gold); font: 17px/1.4 var(--lcdf); padding: 2px 0; border-bottom: 1px solid var(--lo); }
+.ticker span { display: inline-block; padding-left: 100%; animation: tick 38s linear infinite; }
+@keyframes tick { to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .ticker span { animation: none; padding-left: 12px; white-space: normal; } }
+
+main { padding: 12px; display: grid; gap: 12px; }
+.crumbs { font-size: 11px; color: var(--muted); }
+.crumbs a { font-weight: bold; }
+.box { border: 1px solid var(--lo); background: var(--row-a); }
+.cap { background: linear-gradient(180deg, var(--head1), var(--head2)); color: var(--head-ink); font: 700 12px/1 var(--pixel); letter-spacing: .5px; padding: 7px 10px; display: flex; justify-content: space-between; gap: 10px; }
+.cap span:last-child { font-family: var(--body); font-weight: normal; font-size: 11px; letter-spacing: 0; opacity: .85; }
+.cols { display: grid; grid-template-columns: 34px minmax(0, 1fr) 70px 70px 190px; background: var(--row-b); border-bottom: 1px solid var(--rule); font-size: 10px; font-weight: bold; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.cols > div, .row > div { padding: 6px 8px; }
+.row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 70px 70px 190px; align-items: center; border-bottom: 1px solid var(--rule); }
+.row:nth-child(even) { background: var(--row-b); }
+.row:last-child { border-bottom: 0; }
+.num { text-align: center; font-variant-numeric: tabular-nums; }
+.last { font-size: 11px; color: var(--muted); }
+.desc { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.icon { width: 20px; height: 20px; image-rendering: pixelated; display: block; margin: auto; }
+.tag { display: inline-block; font: 700 9px/1 var(--pixel); padding: 3px 4px 2px; margin-right: 6px; border: 1px solid currentColor; vertical-align: 1px; color: var(--oath); }
+.tag.sticky { color: var(--architect); }
+@media (max-width: 640px) {
+  .cols { display: none; }
+  .row { grid-template-columns: 30px minmax(0, 1fr); }
+  .row .num, .row .last { grid-column: 2; padding-top: 0; text-align: left; }
+  .row .num::before { content: attr(data-l) " "; color: var(--muted); font-weight: normal; }
+  .row .num { display: inline; }
+}
+
+/* posts */
+.post { display: grid; grid-template-columns: 170px minmax(0, 1fr); border-bottom: 2px solid var(--rule); background: var(--row-a); }
+.post:nth-of-type(even) { background: var(--row-b); }
+.who { padding: 10px; border-right: 1px solid var(--rule); font-size: 11px; display: grid; gap: 3px; align-content: start; }
+.who .name { font-size: 13px; font-weight: bold; }
+.who .title { color: var(--muted); font-style: italic; }
+.ava { width: 64px; height: 64px; image-rendering: pixelated; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); margin: 4px 0; background: var(--hi); }
+.pips { display: flex; gap: 2px; }
+.pips i { width: 8px; height: 8px; background: var(--gold); border: 1px solid #6f5200; }
+.pips i.off { background: transparent; border-color: var(--rule); }
+.meta-k { color: var(--muted); }
+.msg { padding: 8px 12px 12px; min-width: 0; display: grid; gap: 8px; align-content: start; }
+.msg .ph { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 10px; color: var(--muted); border-bottom: 1px dotted var(--rule); padding-bottom: 4px; }
+.body { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; max-width: 70ch; }
+.q { margin: 6px 0; padding: 6px 10px; background: var(--quote); border: 1px solid var(--rule); border-left: 4px solid var(--lo); font-size: 12px; }
+.q .qh { font-weight: bold; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.sig { border-top: 1px dashed var(--rule); padding-top: 4px; font-size: 11px; color: var(--muted); font-style: italic; }
+.guest { color: var(--muted); font-style: italic; }
+@media (max-width: 640px) {
+  .post { grid-template-columns: minmax(0, 1fr); }
+  .who { border-right: 0; border-bottom: 1px dotted var(--rule); grid-template-columns: 48px minmax(0, 1fr); column-gap: 10px; }
+  .who .ava { width: 48px; height: 48px; grid-row: span 4; margin: 0; }
+  .who .more { display: none; }
+}
+.f-ninth { color: var(--ninth); } .f-charter { color: var(--charter); } .f-green { color: var(--green); } .f-oath { color: var(--oath); }
+.f-unbanked { color: var(--unbanked); } .f-architect { color: var(--architect); } .f-chronicle { color: var(--chronicle); }
+
+.reply { padding: 10px; display: grid; gap: 8px; }
+.reply textarea { width: 100%; box-sizing: border-box; min-height: 110px; font: 13px/1.5 var(--body); padding: 6px; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); background: var(--hi); color: var(--ink); }
+.reply .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+button { font: 700 11px/1 var(--pixel); padding: 7px 12px 6px; background: var(--panel); color: var(--ink); border: 2px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); cursor: pointer; }
+button:active { border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+button:disabled { color: var(--muted); cursor: default; }
+.note { padding: 18px; text-align: center; color: var(--muted); }
+.stats { padding: 8px 10px; font-size: 11px; color: var(--muted); display: grid; gap: 2px; }
+.foot { text-align: center; font-size: 10px; color: var(--muted); padding: 8px 12px 12px; }
+.foot b { font-family: var(--pixel); font-weight: 400; }
+.mrow { display: grid; grid-template-columns: 40px minmax(0, 1.2fr) minmax(0, 1fr) 60px; align-items: center; border-bottom: 1px solid var(--rule); }
+.mrow > div { padding: 5px 8px; }
+.mrow:nth-child(even) { background: var(--row-b); }
+.mrow canvas { width: 24px; height: 24px; image-rendering: pixelated; display: block; }
+@media (max-width: 520px) { .mrow { grid-template-columns: 34px minmax(0, 1fr) 46px; } .mrow .mf { display: none; } }
+</style>
+
+<div class="wrap">
+  <div class="frame">
+    <header class="mast">
+      <div class="logo">
+        <canvas class="crest" id="crest" width="11" height="11" aria-hidden="true"></canvas>
+        <div>
+          <h1>The Muster Board</h1>
+          <p>The notice board at the Edgeville bank · Season 1 · <span id="edict">No one goes without.</span></p>
+        </div>
+      </div>
+      <div class="lcd" aria-label="Adventurers online"><span id="online">498</span> online<small id="onlineAt">players on world 0</small></div>
+    </header>
+    <div class="strip" aria-hidden="true"><i style="background:var(--ninth)"></i><i style="background:var(--charter)"></i><i style="background:var(--green)"></i><i style="background:var(--oath)"></i><i style="background:var(--unbanked)"></i></div>
+    <div class="ticker" aria-label="News"><span>★ EDICT: NO ONE GOES WITHOUT ★ Council 1 minutes posted in the Muster Hall ★ Ned Steel holds the Iron Oath at combat 73, Ivo Steel 4 behind ★ Season 1: the map as it stands, work in volume ★ Runelord: 70,413,551 runes crafted ★ Oathbreaker spotted posting without an account ★</span></div>
+    <nav class="nav">
+      <div class="links"><a href="#index">Board index</a><a href="#members">Members</a></div>
+      <div id="who">You are browsing as a <b>Guest</b>. Only the Architect may post here.</div>
+    </nav>
+    <main id="view"><div class="note">Unrolling the parchment… loading the board.</div></main>
+    <div class="foot">Powered by <b>Muster Board 0.9</b> · Every name, job and number on this board is a real bot on our own world · Best viewed at 800×600</div>
+  </div>
+</div>
+
+<script>
+const FACTIONS = {
+  ninth: "The Ninth Altar", charter: "The Falador Charter", green: "The Greenwardens", oath: "The Iron Oath",
+  unbanked: "The Unbanked", architect: "Above the houses", chronicle: "The Chronicle",
+};
+const S = { boards: null, threads: null, roster: null, site: null, owner: false, db: null, failed: false, slow: false };
+
+/* ---------- helpers ---------- */
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+/* tiny BBCode: escape first, then [b] [i] [quote=Name] */
+function bb(src) {
+  let h = esc(src);
+  h = h.replace(/\[b\]([\s\S]*?)\[\/b\]/g, "<b>$1</b>").replace(/\[i\]([\s\S]*?)\[\/i\]/g, "<i>$1</i>");
+  for (let n = 0; n < 4; n++) {
+    const before = h;
+    h = h.replace(/\[quote=([^\]]{1,40})\]((?:(?!\[quote=)[\s\S])*?)\[\/quote\]/g, (_, who, body) => `<div class="q"><div class="qh">${who} wrote:</div>${body.trim()}</div>`);
+    if (h === before) break;
+  }
+  return h.replace(/\n/g, "<br>");
+}
+const FMT = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+function when(iso) { const d = new Date(iso); return isNaN(d) ? "" : FMT.format(d); }
+function fnv(s) { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function facColor(f) { return cssVar("--" + (FACTIONS[f] ? f : "chronicle")) || "#444"; }
+/* pixel avatar: a mirrored 5x5 sprite in the poster's house colour */
+function avatar(name, faction, size) {
+  const c = el("canvas", { width: "7", height: "7", class: size === "s" ? "" : "ava", "aria-hidden": "true" });
+  const g = c.getContext("2d"); let h = fnv(name);
+  g.fillStyle = cssVar("--hi"); g.fillRect(0, 0, 7, 7);
+  g.fillStyle = facColor(faction);
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) { if (h & 1) { g.fillRect(1 + x, 1 + y, 1, 1); g.fillRect(5 - x, 1 + y, 1, 1); } h >>>= 1; if (!h) h = fnv(name + y); }
+  return c;
+}
+function icon(kind) {
+  const c = el("canvas", { width: "10", height: "10", class: "icon", "aria-hidden": "true" }); const g = c.getContext("2d");
+  const ink = cssVar("--head2"), gold = cssVar("--gold"), hi = cssVar("--hi");
+  if (kind === "forum") { g.fillStyle = gold; g.fillRect(1, 3, 8, 6); g.fillRect(1, 2, 4, 1); g.fillStyle = ink; g.fillRect(1, 9, 8, 1); g.fillStyle = hi; g.fillRect(2, 4, 6, 1); }
+  else if (kind === "sticky") { g.fillStyle = cssVar("--oath"); g.fillRect(3, 1, 4, 4); g.fillStyle = ink; g.fillRect(4, 5, 2, 1); g.fillRect(5, 6, 1, 3); }
+  else { g.fillStyle = hi; g.fillRect(2, 1, 6, 8); g.fillStyle = ink; g.fillRect(2, 1, 6, 1); g.fillRect(2, 8, 6, 1); g.fillRect(2, 1, 1, 8); g.fillRect(7, 1, 1, 8); g.fillRect(3, 3, 4, 1); g.fillRect(3, 5, 3, 1); }
+  return c;
+}
+function member(name) {
+  const r = (S.roster || []).find(m => m.name === name);
+  return r || { name, faction: "chronicle", title: "Adventurer", joined: "Unknown", sig: "", rank: 0, guest: true };
+}
+function postCounts() {
+  const n = {}; for (const t of S.threads || []) for (const p of t.posts || []) n[p.author] = (n[p.author] || 0) + 1; return n;
+}
+function nameLink(name) { const m = member(name); return el("span", { class: "f-" + m.faction, text: name }); }
+
+/* ---------- views ---------- */
+function crumbs(...parts) {
+  const c = el("div", { class: "crumbs" }, el("a", { href: "#index", text: "The Muster Board" }));
+  for (const p of parts) { c.append(" » "); c.append(p); }
+  return c;
+}
+function viewIndex() {
+  const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Boards" }), el("span", { text: "Season 1 · the map as it stands" })),
+    el("div", { class: "cols", "aria-hidden": "true" }, el("div"), el("div", { text: "Forum" }), el("div", { class: "num", text: "Threads" }), el("div", { class: "num", text: "Posts" }), el("div", { text: "Last post" })));
+  const list = el("div");
+  for (const b of S.boards) {
+    const ts = S.threads.filter(t => t.board === b.id);
+    const posts = ts.reduce((a, t) => a + (t.posts || []).length, 0);
+    const last = ts.slice().sort((a, b) => (b.last || "").localeCompare(a.last || ""))[0];
+    const lp = last ? last.posts[last.posts.length - 1] : null;
+    list.append(el("div", { class: "row" }, el("div", {}, icon("forum")),
+      el("div", {}, el("a", { href: "#b-" + b.id, text: b.name }), el("div", { class: "desc", text: b.blurb })),
+      el("div", { class: "num", "data-l": "Threads:", text: String(ts.length) }), el("div", { class: "num", "data-l": "Posts:", text: String(posts) }),
+      el("div", { class: "last" }, lp ? el("span", {}, el("a", { href: "#t-" + last.id, text: last.title.length > 28 ? last.title.slice(0, 27) + "…" : last.title }), el("br"), when(lp.at) + " by ", nameLink(lp.author)) : "No posts")));
+  }
+  box.append(list);
+  const all = S.threads.reduce((a, t) => a + (t.posts || []).length, 0);
+  const roster = S.roster || [];
+  const newest = roster.filter(m => !m.guest).slice(-1)[0];
+  const who = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Who is online" }), el("span", { text: "" })),
+    el("div", { class: "stats" },
+      el("div", { text: `Our members have made ${all} posts in ${S.threads.length} threads. The board has ${roster.filter(m => !m.guest).length} registered members.` }),
+      el("div", {}, "Houses: ", ...Object.entries(FACTIONS).slice(0, 5).flatMap(([k, v], i) => [i ? " · " : "", el("span", { class: "f-" + k, text: v })])),
+      el("div", { text: `In the world right now: ${S.site?.online ?? "?"} adventurers. Most ever online: 498, on Muster Day.` }),
+      newest ? el("div", {}, "Please welcome our newest member, ", nameLink(newest.name), ".") : null));
+  return [crumbs(), box, who];
+}
+function viewBoard(id) {
+  const b = S.boards.find(x => x.id === id);
+  if (!b) return [crumbs(), el("div", { class: "box note", text: "That board doesn't exist. Maybe it was a random event." })];
+  const ts = S.threads.filter(t => t.board === id).sort((a, c) => (c.sticky - a.sticky) || (c.last || "").localeCompare(a.last || ""));
+  const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: b.name }), el("span", { text: b.blurb })),
+    el("div", { class: "cols", "aria-hidden": "true" }, el("div"), el("div", { text: "Thread" }), el("div", { class: "num", text: "Replies" }), el("div", { class: "num", text: "Views" }), el("div", { text: "Last post" })));
+  const list = el("div");
+  if (!ts.length) list.append(el("div", { class: "note", text: "No threads yet. Be the first. (You can't. Only the Architect posts.)" }));
+  for (const t of ts) {
+    const first = t.posts[0], lp = t.posts[t.posts.length - 1];
+    const views = 37 + (fnv(t.id) % 400) + t.posts.length * 23;
+    list.append(el("div", { class: "row" }, el("div", {}, icon(t.sticky ? "sticky" : "thread")),
+      el("div", {}, t.sticky ? el("span", { class: "tag sticky", text: "Sticky" }) : null, t.tag && !t.sticky ? el("span", { class: "tag", text: t.tag }) : null,
+        el("a", { href: "#t-" + t.id, text: t.title }), el("div", { class: "desc" }, "by ", nameLink(first.author))),
+      el("div", { class: "num", "data-l": "Replies:", text: String(t.posts.length - 1) }), el("div", { class: "num", "data-l": "Views:", text: String(views) }),
+      el("div", { class: "last" }, when(lp.at), el("br"), "by ", nameLink(lp.author))));
+  }
+  box.append(list);
+  return [crumbs(el("a", { href: "#b-" + b.id, text: b.name })), box];
+}
+function viewThread(id) {
+  const t = S.threads.find(x => x.id === id);
+  if (!t) return [crumbs(), el("div", { class: "box note", text: "That thread has been lost to the void. Or the Unbanked." })];
+  const b = S.boards.find(x => x.id === t.board);
+  const counts = postCounts();
+  const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: t.title }), el("span", { text: `${t.posts.length} posts` })));
+  t.posts.forEach((p, i) => {
+    const m = member(p.author);
+    const pips = el("div", { class: "pips", "aria-label": `Rank ${m.rank || 0} of 5` });
+    for (let k = 0; k < 5; k++) pips.append(el("i", { class: k < (m.rank || 0) ? "" : "off" }));
+    const who = el("div", { class: "who" },
+      el("div", { class: "name f-" + m.faction, text: m.name }),
+      avatar(m.name, m.faction),
+      el("div", { class: "title", text: m.guest ? "Unregistered" : m.title }),
+      m.guest ? null : pips,
+      el("div", { class: "more" }, el("span", { class: "meta-k", text: "House: " }), el("span", { class: "f-" + m.faction, text: FACTIONS[m.faction] || "None" })),
+      el("div", { class: "more" }, el("span", { class: "meta-k", text: "Posts: " }), String(counts[m.name] || 0)),
+      el("div", { class: "more" }, el("span", { class: "meta-k", text: "Joined: " }), m.joined || "Unknown"));
+    const msg = el("div", { class: "msg" },
+      el("div", { class: "ph" }, el("span", { text: "Posted: " + when(p.at) }), el("span", { text: i === 0 ? "Original post" : "Reply #" + i })),
+      el("div", { class: "body", html: bb(p.body) }),
+      m.sig ? el("div", { class: "sig", text: m.sig }) : (m.guest ? el("div", { class: "sig guest", text: "This poster has no account. The board has no idea how they got in." }) : null));
+    box.append(el("article", { class: "post" }, who, msg));
+  });
+  const out = [crumbs(el("a", { href: "#b-" + b?.id, text: b?.name || "Board" }), el("span", { text: t.title })), box];
+  if (S.owner && !t.locked) out.push(replyBox(t));
+  return out;
+}
+function replyBox(t) {
+  const ta = el("textarea", { id: "reply-" + t.id, "aria-label": "Your reply as the Architect", placeholder: "Speak, Architect. [b]bold[/b], [i]italic[/i] and [quote=Name]…[/quote] work." });
+  const btn = el("button", { type: "button", text: "Post reply" });
+  const status = el("span", { "aria-live": "polite" });
+  btn.addEventListener("click", async () => {
+    const body = ta.value.trim(); if (!body || !S.db) return;
+    btn.disabled = true; status.textContent = "Posting…";
+    try {
+      const ref = S.db.doc("threads/" + t.id); const snap = await ref.get(); const cur = snap.data();
+      const at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+      await ref.update({ posts: [...(cur.posts || []), { author: "The Architect", at, body }], last: at });
+      ta.value = ""; status.textContent = "Posted.";
+    } catch (e) { status.textContent = "The board didn't take it (" + (e && e.code || "error") + "). Try again in a moment."; }
+    btn.disabled = false;
+  });
+  return el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Post a reply" }), el("span", { text: "as The Architect" })),
+    el("div", { class: "reply" }, ta, el("div", { class: "bar" }, btn, status)));
+}
+function viewMembers() {
+  const counts = postCounts();
+  const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: "Memberlist" }), el("span", { text: "sorted by house" })));
+  const order = Object.keys(FACTIONS);
+  const rs = (S.roster || []).slice().sort((a, b) => order.indexOf(a.faction) - order.indexOf(b.faction) || (b.rank || 0) - (a.rank || 0) || a.name.localeCompare(b.name));
+  const list = el("div");
+  for (const m of rs) list.append(el("div", { class: "mrow" }, el("div", {}, avatar(m.name, m.faction, "s")),
+    el("div", {}, el("span", { class: "f-" + m.faction, text: m.name }), el("div", { class: "desc", text: m.guest ? "Unregistered" : m.title })),
+    el("div", { class: "mf desc", text: FACTIONS[m.faction] || "" }), el("div", { class: "num", text: String(counts[m.name] || 0) })));
+  box.append(list);
+  return [crumbs(el("span", { text: "Members" })), box];
+}
+
+function render() {
+  const v = document.getElementById("view");
+  if (S.failed) { v.replaceChildren(el("div", { class: "box note", text: "The board can't be reached from here. Open it on claude.ai while signed in to read the threads." })); return; }
+  if (!S.boards || !S.threads) { v.replaceChildren(el("div", { class: "box note", text: S.slow ? "The board is slow to answer. The courier is probably stuck at a door." : "Unrolling the parchment… loading the board." })); return; }
+  if (!S.boards.length) { v.replaceChildren(el("div", { class: "box note", text: "The board is empty. The Chronicler hasn't posted the first minutes yet." })); return; }
+  const h = (location.hash || "#index").slice(1);
+  let parts;
+  if (h.startsWith("b-")) parts = viewBoard(h.slice(2));
+  else if (h.startsWith("t-")) parts = viewThread(h.slice(2));
+  else if (h === "members") parts = viewMembers();
+  else parts = viewIndex();
+  v.replaceChildren(...parts);
+  if (S.site) {
+    document.getElementById("online").textContent = String(S.site.online ?? "?");
+    if (S.site.edict) document.getElementById("edict").textContent = S.site.edict;
+  }
+}
+window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+
+/* crest: a little pixel banner in the five house colours */
+(function crest() {
+  const g = document.getElementById("crest").getContext("2d");
+  const cols = ["--ninth", "--charter", "--green", "--oath", "--unbanked"].map(cssVar);
+  g.fillStyle = cssVar("--gold"); g.fillRect(0, 0, 11, 1); g.fillRect(5, 0, 1, 11);
+  cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(1 + i * 2, 1, 2, 7); });
+  g.fillStyle = cssVar("--hi"); g.fillRect(1, 8, 10, 1); g.fillRect(3, 9, 6, 1); g.fillRect(5, 10, 2, 1);
+})();
+
+(async function start() {
+  render();
+  const db = await claude.use("db");
+  if (!db) { S.failed = true; render(); return; }
+  S.db = db;
+  const user = await claude.use("user");
+  S.owner = (await user?.isOwner()) ?? false;
+  if (S.owner) document.getElementById("who").replaceChildren("Logged in as ", el("b", { class: "f-architect", text: "The Architect" }), ". The board is yours.");
+  const timer = setTimeout(() => { S.slow = true; render(); }, 10000);
+  const stop = () => clearTimeout(timer);
+  const fail = () => { stop(); if (!S.boards) { S.failed = true; render(); } };
+  db.collection("boards").orderBy("order").onSnapshot(s => { S.boards = s.docs.map(d => ({ id: d.id, ...d.data() })); if (!s.metadata.fromCache) stop(); render(); }, fail);
+  db.collection("threads").onSnapshot(s => { S.threads = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, fail);
+  db.doc("meta/roster").onSnapshot(s => { S.roster = s.exists ? (s.data().members || []) : []; render(); }, () => {});
+  db.doc("meta/site").onSnapshot(s => { S.site = s.exists ? s.data() : null; render(); }, () => {});
+})();
+</script>

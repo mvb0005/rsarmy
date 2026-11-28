@@ -138,6 +138,9 @@ pub struct DeskCtl {
 impl DeskCtl {
     /// the last think a trade window was up (the caller's own "no other op within 3 s of a window" guards read it)
     pub fn seen(&self) -> Option<Instant> { self.seen }
+    /// a trade window was up within `d`: the caller's planner and ops wait (between the two trade screens `main_if` is
+    /// None for a frame and the offered load reads as gone from the pack; a step planned there closes the confirm screen)
+    pub fn recent(&self, d: Duration) -> bool { self.seen.is_some_and(|t| t.elapsed() < d) }
 }
 
 fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.entry(spec.name).or_default() }
@@ -583,6 +586,23 @@ mod tests {
         let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
         assert!(partner_tick("P", "Q", &sp, &vec![(441, 0)], &w, &mut out, &sh, &mut ctl));
         assert!(!out.buf.is_empty(), "did not accept the confirm");
+    }
+
+    /// a giver's window: partner_tick marks it seen, so the gap frame between the two trade screens (main_if None, the
+    /// offered load gone from the pack) still reads as a recent window and the caller plans nothing (crafter 2's haulers
+    /// walked to the bank there and closed 355 of 355 Ferry trades, 2026-11-27)
+    #[test]
+    fn partner_window_recent_through_the_gap() {
+        let (sp, sh) = (spec(Flow::ToOwner), shared((3201, 3200)));
+        sh.lock().unwrap().live.insert("Q".into(), Live { online: true, pos: Some((3200, 3200, 0)), pid: Some(8), ..Default::default() });
+        sh.lock().unwrap().desks.entry("test").or_default().current = Some("P".into());
+        let mut w = World::default(); w.me.pos = Some((3201, 3200, 0));
+        w.main_if = Some(IF_TRADEMAIN); w.texts.insert(COM_TRADE_OTHERPLAYER, "Trading With: Q".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(!ctl.recent(Duration::from_secs(3)));
+        partner_tick("P", "Q", &sp, &vec![(441, 23)], &w, &mut out, &sh, &mut ctl);
+        w.main_if = None; // the gap frame
+        assert!(ctl.recent(Duration::from_secs(3)), "the gap frame read as no window");
     }
 
     /// to-owner: done when the owner's count rose by the load

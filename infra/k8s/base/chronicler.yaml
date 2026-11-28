@@ -1,0 +1,62 @@
+# The Chronicler (docs/LORE-ENGINE.md, charter phase F3): a local LLM that writes the lore the bots act out in game.
+# llama.cpp's server on CPU (the GPU is not in the cluster: only the user can recreate it with GPU flags), with
+# Qwen2.5-7B-Instruct Q4_K_M (4.7 GB), downloaded once onto the volume by llama-server itself (--model-url).
+# Light load: bots/tools/council.py asks for one scene at a time. It shares the cluster's 10 CPUs with world-0, so the
+# limits are explicit; quote world-0's tick before and after (scripts/ticks.sh 300).
+# Applied on its own like the swarm pods: kubectl --context rsarmy -n rsarmy apply -f infra/k8s/base/chronicler.yaml
+apiVersion: v1
+kind: Service
+metadata: {name: chronicler, namespace: rsarmy}
+spec:
+  selector: {app: chronicler}
+  ports:
+    - {name: http, port: 8080}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: chronicler, namespace: rsarmy, labels: {app.kubernetes.io/part-of: rsarmy}}
+spec:
+  # off (user, 2026-11-26): Claude writes the councils instead (better lines, no cluster CPU). The model stays on the
+  # volume: `kubectl --context rsarmy -n rsarmy scale statefulset chronicler --replicas=1` brings it back in seconds.
+  replicas: 0
+  serviceName: chronicler
+  selector: {matchLabels: {app: chronicler}}
+  template:
+    metadata: {labels: {app: chronicler}}
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: llama
+          # pinned by digest (pulled 2026-11-26, built 2026-11-26)
+          image: ghcr.io/ggml-org/llama.cpp:server@sha256:ce3817b50dae557848c3a5b7df6264f25b08792c9fc39d35b4e67e1d19b15b20
+          imagePullPolicy: IfNotPresent
+          args:
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - -m
+            - /models/qwen2.5-7b-instruct-q4_k_m.gguf
+            - --model-url
+            - https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf
+            - -c
+            - "4096"
+            - -np
+            - "1"
+            - -t
+            - "4"
+            - --threads-batch
+            - "4"
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, failureThreshold: 60}
+          volumeMounts:
+            - {name: models, mountPath: /models}
+          resources:
+            requests: {cpu: "2", memory: 6Gi}
+            limits: {cpu: "4", memory: 7Gi}
+  volumeClaimTemplates:
+    - metadata: {name: models}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 8Gi}}

@@ -1064,6 +1064,22 @@ known.
 - `STEEL_MAX` is 15, the largest quest ration in one trade.
 - fleet::WOLF_X (2970) counts Falador west as the guild side, so the food module uses its own 2860.
 
+## 2026-11-26: the lore engine acts scenes out in game; Claude writes them, the local Chronicler is off (scene.rs, council.py, docs/LORE-ENGINE.md)
+**Decision:** A council is a `scene` in every swarm pod's control file. The faction leaders (each Faction's `spec.leader` with
+a Bot) walk to the Edgeville bank and say a validated script in public chat on the node's wall clock, then go back to work.
+The script is written by Claude, not by the local model the charter planned (F3). The llama.cpp pod is kept at 0 replicas.
+**Why:** The user asked for a council "acted out in game". Measured on the first one, the local Qwen2.5-7B Q4 on 4 CPUs
+took 108–189 s per attempt, and its lines were flat and split sentences across speakers. World-0 read 266 ms mean while it
+generated (154 ms quiet, on a noisy host). The user asked whether Claude would be better, then had the pod disabled.
+**Small calls:**
+- Cross-pod with no coordinator, like handover.rs: fixed line times, so pods can't drift. A line more than 20 s late is skipped,
+  never said out of order.
+- Webwalk decides who can attend. A leader with no path (Ned Steel in a troll cave) is away, and the script leaves them out.
+  In game, 3 failed trips also make a bot away.
+- Validator: each line is a whole sentence of 80 characters or fewer in the WordPack charset, and every proper noun is in the
+  canon (LORE.md + Faction specs). A failed script is regenerated, never trimmed.
+- Season 1 frame (user): the existing map only, content in volume, and the edict "no one goes without".
+
 ## 2026-11-27: the Unbanked's founding band, and the oath kept, not enforced (swarm::oath, infra/k8s/army/unbanked-bots.yaml)
 **Decision:**
 - The user seeded the Unbanked directly with 13 accounts: Oathbreaker and twelve sworn. That is a headcount no other
