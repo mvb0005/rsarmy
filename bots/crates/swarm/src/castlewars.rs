@@ -205,15 +205,16 @@ pub fn players_on(w: &World, team: u8) -> Vec<u16> {
     w.others.order.iter().copied().filter(|p| team_of(w, *p) == team).collect()
 }
 
-/// what may go in ([OSW] via the content's ~cw_allowed_item): potions, runes, worn/wielded combat gear (no capes),
-/// a tinderbox, tickets. Everything else (coins, food, tools, ore) is banked at the lobby chest first; a sworn
-/// Unbanked never opens a bank, so it hands such things to Oathbreaker before the trip (or drops what is junk).
-/// Potions are allowed but this list can't tell them (no potion table in the bots): they are banked, which only costs
-/// the bot its boost.
+/// what may go in ([OSW]; the content's ~cw_allowed_item): potions, runes, worn and wielded gear (no capes, so tools
+/// that wield go in: an axe, a pickaxe), a tinderbox, tickets. Everything else (coins, food, logs, ore) waits in the
+/// lobby's bank chest; a sworn Unbanked never opens a bank, so it can't go while it carries any (`trip_tick`).
 pub fn allowed_in(obj: u16) -> bool {
-    (554..=566).contains(&obj) || obj == OBJ_TINDERBOX || obj == OBJ_TICKET || obj == OBJ_SARA_CLOAK || obj == OBJ_ZAM_CLOAK
+    (554..=566).contains(&obj) || POTIONS.iter().any(|r| r.contains(&obj) && (obj - r.start()) % 2 == 0) || obj == OBJ_TINDERBOX || obj == OBJ_TICKET
+        || obj == OBJ_SARA_CLOAK || obj == OBJ_ZAM_CLOAK || RINGS.contains(&obj)
         || crate::gear::get(obj).is_some_and(|g| g.slot != "back")
 }
+/// the finished potions of rev 274 (content category potion: every other id), 1-3 doses and 4 doses
+pub const POTIONS: [std::ops::RangeInclusive<u16>; 2] = [113..=193, 2428..=2450];
 
 // ---------------------------------------------------------------- the player
 /// what a bot does in the game, chosen from its combat stats and what the overlay shows (`Brain::pick_role`)
@@ -551,45 +552,175 @@ impl Brain {
     fn on_battlements(&self, x: i32, z: i32) -> bool { let (x, z) = tc(self.team, (x, z)); ((2411..=2416).contains(&x) && (3072..=3091).contains(&z)) || ((2411..=2425).contains(&x) && (3087..=3091).contains(&z)) }
 }
 
-// ---------------------------------------------------------------- the rcarmy job (Job::CastleWars)
-static BRAINS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Brain>>> = std::sync::LazyLock::new(Default::default);
+// ---------------------------------------------------------------- a game trip from any job (control "castlewars")
+/// One trip: control `"castlewars": ["Gus Steel", {"bot": "Oak Wood", "tag": "r2", "sworn": true}]` (default: none, so
+/// off). Each entry sends that bot, whatever its job, on one game: it leaves its job at a safe moment, fetches a Ring of
+/// Duelling from its nearest bank if it holds none (the lobby can't be reached on foot), rings to the lobby, banks at the
+/// lobby chest what may not go in, takes the Guthix portal, plays one game for its own points, banks its tickets, rings
+/// back and walks to where it left its job; then its job's planner resumes. A finished key (bot + tag) is kept in
+/// `.tui/castlewars.json`, so a re-read control file never runs it twice. A sworn Unbanked (oath labels, or `"sworn":
+/// true` for a test run) never opens a bank: it goes only if what it carries may go in ([OSW]: potions, runes, combat
+/// gear, no capes, no food, no coins) and it has a free slot for the tickets ([OSW]: "Players will not receive tickets
+/// if they have no available inventory slots"); otherwise it says why (CASTLEWARS SKIP) and stays at its job.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TripEntry { pub bot: String, pub tag: String, pub sworn: bool }
+impl TripEntry { pub fn key(&self) -> String { format!("{}#{}", self.bot.to_lowercase(), self.tag) } }
 
-/// where this bot stands: playing or waiting (the brain's business), in the lobby, or elsewhere (travel)
-pub fn at_castle_wars(x: i32, z: i32) -> bool { in_lobby(x, z) || in_waiting(x, z) != 0 || in_arena(x, z) || ((2368..=2431).contains(&x) && (9472..=9535).contains(&z)) }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum Stage { Ring, ToLobby, Lobby, Play, Tickets, Home }
 
-/// one think of a bot on `Job::CastleWars`. Away from the arena it travels to the lobby (webwalk: the Ring of
-/// Duelling's Castle Wars teleport is the way in; the lobby can't be reached on foot). In the lobby it banks what may
-/// not go in at the bank chest, then the brain plays. A sworn Unbanked never opens the chest (its oath,
-/// swarm::oath): it goes in only carrying what's allowed, so it hands its coins and loot to Oathbreaker first; until
-/// then it waits in the lobby and says so once.
-pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &std::sync::Arc<std::sync::Mutex<crate::army::Shared>>) {
+#[derive(Debug, Clone)]
+struct Trip { key: String, sworn: bool, home: (u8, i32, i32), stage: Stage, brain: Brain, start: std::time::Instant, played: bool, ring_tried: bool, tickets0: u32, said: String }
+
+/// a whole trip (ring, travel, waiting up to a game's length, the game, the way home) is abandoned after this
+pub const TRIP_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const TRIP_DONE_PATH: &str = ".tui/castlewars.json";
+static TRIP_ENTRIES: std::sync::Mutex<Vec<TripEntry>> = std::sync::Mutex::new(Vec::new());
+static TRIP_DONE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(std::fs::read_to_string(TRIP_DONE_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+});
+static TRIPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Trip>>> = std::sync::LazyLock::new(Default::default);
+
+/// the Ring of Duelling (8 charges down to 1): rubbed from the inventory, it is the way to the lobby and back
+pub const RINGS: [u16; 8] = [2552, 2554, 2556, 2558, 2560, 2562, 2564, 2566];
+pub fn ring_held(w: &World) -> bool { RINGS.iter().any(|r| w.inv.count(*r) > 0) }
+
+pub fn parse_control(v: &serde_json::Value) -> Vec<TripEntry> {
+    v.as_array().map(|a| a.iter().filter_map(|e| match e {
+        serde_json::Value::String(n) => Some(TripEntry { bot: n.clone(), tag: String::new(), sworn: false }),
+        _ => Some(TripEntry { bot: e["bot"].as_str()?.to_string(), tag: e["tag"].as_str().unwrap_or("").to_string(), sworn: e["sworn"].as_bool().unwrap_or(false) }),
+    }).collect()).unwrap_or_default()
+}
+pub fn set_control(v: &serde_json::Value) { *TRIP_ENTRIES.lock().unwrap() = parse_control(v); }
+fn trip_done(key: &str) -> bool { TRIP_DONE.lock().unwrap().contains(key) }
+fn mark_trip_done(key: &str) {
+    let mut d = TRIP_DONE.lock().unwrap();
+    d.insert(key.to_string());
+    if let Ok(t) = serde_json::to_string(&*d) { let _ = std::fs::write(TRIP_DONE_PATH, t); }
+}
+/// this bot is on a Castle Wars trip (or has one waiting to start)
+pub fn on_trip(name: &str) -> bool { TRIPS.lock().unwrap().contains_key(name) }
+
+/// what may not go in, from what the bot carries (`allowed_in`)
+pub fn banned(w: &World) -> Vec<u16> {
+    let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !allowed_in(*o)).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// One think. True while a trip owns the bot (the caller skips its job's planner); false when there is none, or when
+/// the trip just ended (the job resumes this think). `safe`: the job is at a point it can leave (not mid-trade).
+pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &std::sync::Arc<std::sync::Mutex<crate::army::Shared>>, safe: bool) -> bool {
     use crate::exec::{Action, BankOp};
-    let Some((x, z, _)) = w.pos() else { return };
-    if exec.busy() { let _ = exec.tick(w, out); return; }
-    if !at_castle_wars(x, z) {
-        exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, LOBBY.0, LOBBY.1, 3))]);
-        let _ = exec.tick(w, out);
-        return;
+    use crate::webwalk::render::Goal;
+    let Some((x, z, level)) = w.pos() else { return on_trip(name) };
+    let event = |m: String| sh.lock().unwrap().event(format!("{name}: {m}"));
+    let mut trips = TRIPS.lock().unwrap();
+    if !trips.contains_key(name) {
+        let entry = TRIP_ENTRIES.lock().unwrap().iter().find(|e| e.bot.eq_ignore_ascii_case(name) && !trip_done(&e.key())).cloned();
+        let Some(e) = entry else { return false };
+        if !safe || w.chat.is_some() || w.main_if.is_some() || exec.in_dialog() { return false; }
+        let sworn = e.sworn || crate::oath::sworn(&sh.lock().unwrap(), name);
+        exec.set(vec![]);
+        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new() };
+        trips.insert(name.to_string(), t);
+        event(format!("CASTLEWARS: leaving its job at ({x},{z},{level}) for a game{}", if sworn { " (sworn Unbanked: no bank)" } else { "" }));
     }
-    if in_lobby(x, z) && View::read(w).team == 0 {
-        let banned: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !allowed_in(*o)).collect();
-        if !banned.is_empty() {
-            let sworn = crate::oath::member(&sh.lock().unwrap(), name);
-            if sworn {
-                let mut b = BRAINS.lock().unwrap();
-                let br = b.entry(name.to_string()).or_default();
-                if br.last_what != "oath" { br.last_what = "oath".into(); sh.lock().unwrap().event(format!("{name}: Castle Wars: sworn Unbanked carrying {banned:?}: hand it to Oathbreaker first (no bank)")); }
-                return;
+    let t = trips.get_mut(name).unwrap();
+    // a trip ends: done (or skipped), the job resumes from here; a skip away from home first travels home
+    let finish = |t: &Trip, trips: &mut std::collections::HashMap<String, Trip>, line: String| { mark_trip_done(&t.key); event(line); trips.remove(name); };
+    if t.start.elapsed() > TRIP_MAX && t.stage != Stage::Home {
+        event(format!("CASTLEWARS STUCK: trip over {} min at stage {:?} ({x},{z},{level}); going back to its job", TRIP_MAX.as_secs() / 60, t.stage));
+        t.stage = Stage::Home;
+        exec.set(vec![]);
+    }
+    if exec.busy() { let _ = exec.tick(w, out); return true; }
+    let v = View::read(w);
+    match t.stage {
+        Stage::Ring => {
+            // the checks before leaving: what it carries, a slot for the tickets, the ring
+            let bad = banned(w);
+            let full = w.free_slots() == 0 && w.inv.count(OBJ_TICKET) == 0;
+            if t.sworn && !bad.is_empty() {
+                let t = t.clone();
+                finish(&t, &mut trips, format!("CASTLEWARS SKIP: sworn Unbanked carrying {bad:?}, which may not go in ([OSW]: potions, runes and combat gear only), and it never banks: hand them to Oathbreaker first"));
+                return false;
             }
-            let mut ops: Vec<BankOp> = banned.iter().map(|o| BankOp::DepositAll(*o)).collect();
-            ops.dedup();
-            exec.set(vec![Action::BankOps { booth: (LOC_BANKCHEST, BANKCHEST.0, BANKCHEST.1), ops, timeout: 30 }]);
+            if t.sworn && full {
+                let t = t.clone();
+                finish(&t, &mut trips, "CASTLEWARS SKIP: sworn Unbanked with no free slot: no tickets would be paid ([OSW]), and it never banks".into());
+                return false;
+            }
+            if !ring_held(w) {
+                if t.sworn || t.ring_tried {
+                    let why = if t.sworn { "a sworn Unbanked can't fetch one from a bank" } else { "none in its bank" };
+                    let t = t.clone();
+                    finish(&t, &mut trips, format!("CASTLEWARS SKIP: no Ring of Duelling ({why}); the lobby can't be reached on foot"));
+                    return false;
+                }
+                t.ring_tried = true;
+                let b = crate::chatmarket::bank_booth(crate::chatmarket::nearest_bank_to(t.home.1, t.home.2));
+                // the least-charged first (a full ring is worth more banked)
+                let ops: Vec<BankOp> = RINGS.iter().rev().map(|r| BankOp::Withdraw { obj: *r, got: *r, noted: false, min: 1 }).collect();
+                event(format!("CASTLEWARS: no Ring of Duelling held: to the bank at ({},{}) for one", b.1, b.2));
+                exec.set(vec![Action::Travel(Goal::near(0, b.1, b.2, 3)), Action::BankOps { booth: b, ops, timeout: 60 }]);
+                let _ = exec.tick(w, out);
+                return true;
+            }
+            t.stage = Stage::ToLobby;
+            true
+        }
+        Stage::ToLobby => {
+            if in_lobby(x, z) || in_waiting(x, z) != 0 || v.team != 0 { t.stage = Stage::Lobby; return true; }
+            exec.set(vec![Action::Travel(Goal::near(0, LOBBY.0, LOBBY.1, 3))]);
             let _ = exec.tick(w, out);
-            return;
+            true
+        }
+        Stage::Lobby => {
+            // the lobby chest takes what may not go in (a sworn member carries nothing banned: checked before it left)
+            if in_lobby(x, z) && v.team == 0 && !t.sworn {
+                let bad = banned(w);
+                if !bad.is_empty() {
+                    exec.set(vec![Action::BankOps { booth: (LOC_BANKCHEST, BANKCHEST.0, BANKCHEST.1), ops: bad.iter().map(|o| BankOp::DepositAll(*o)).collect(), timeout: 30 }]);
+                    let _ = exec.tick(w, out);
+                    return true;
+                }
+            }
+            t.stage = Stage::Play;
+            true
+        }
+        Stage::Play => {
+            if v.team != 0 { t.played = true; }
+            if t.played && v.team == 0 && in_lobby(x, z) {
+                event(format!("CASTLEWARS: game over: role {:?}, captures {}, deaths {}, tickets {} -> {}", t.brain.role, t.brain.captures, t.brain.deaths, t.tickets0, w.inv.count(OBJ_TICKET)));
+                t.stage = Stage::Tickets;
+                return true;
+            }
+            let slot = name.bytes().fold(0u32, |a, c| a.wrapping_mul(31).wrapping_add(c as u32));
+            if let Some(l) = t.brain.tick(w, out, slot) { t.said = l; }
+            true
+        }
+        Stage::Tickets => {
+            // tickets go to the bank like any loot (memory: bank-non-essentials); a sworn member keeps them (untradeable)
+            if !t.sworn && w.inv.count(OBJ_TICKET) > 0 && in_lobby(x, z) {
+                exec.set(vec![Action::BankOps { booth: (LOC_BANKCHEST, BANKCHEST.0, BANKCHEST.1), ops: vec![BankOp::DepositAll(OBJ_TICKET)], timeout: 30 }]);
+                let _ = exec.tick(w, out);
+            }
+            t.stage = Stage::Home;
+            true
+        }
+        Stage::Home => {
+            let (hl, hx, hz) = t.home;
+            if level == hl && w.dist(hx, hz) <= 3 {
+                let line = format!("CASTLEWARS DONE: back at its job ({hx},{hz},{hl}) after {} min; played {}", t.start.elapsed().as_secs() / 60, t.played);
+                let t = t.clone();
+                finish(&t, &mut trips, line);
+                return false;
+            }
+            exec.set(vec![Action::Travel(Goal::near(hl, hx, hz, 2))]);
+            let _ = exec.tick(w, out);
+            true
         }
     }
-    let slot = name.bytes().fold(0u32, |a, c| a.wrapping_mul(31).wrapping_add(c as u32));
-    let mut b = BRAINS.lock().unwrap();
-    let br = b.entry(name.to_string()).or_default();
-    let _ = br.tick(w, out, slot);
 }

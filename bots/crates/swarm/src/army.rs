@@ -37,8 +37,7 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
     /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler,
     /** the second runecrafter (crafter2.rs, user 2026-11-26): crafts what its own ferry line (Feeder) trades it */ Crafter2,
     /** crafter 2's ferry (crafter2.rs): a new account's air talisman, its own bank → the crafter-2 desk in the altar; never Runelord's */ Feeder,
-    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect,
-    /** Castle Wars (castlewars.rs, docs/factions/features/castle-wars.md): any house's bot sent to play for its own points; rcarmy hands it to castlewars::think */ CastleWars }
+    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -881,7 +880,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN)
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect | Job::CastleWars => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Miner | Job::BankFerry | Job::Courier => {

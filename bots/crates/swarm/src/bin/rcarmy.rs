@@ -366,9 +366,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                     _ => {}
                 }
-                // Castle Wars (swarm::castlewars): its own planner, the game's player and the trip to the lobby
-                if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job == Job::CastleWars) {
-                    swarm::castlewars::think(name, &mut w, &mut ss.out, &mut exec, sh);
+                // a Castle Wars trip (swarm::castlewars, control "castlewars"): from any job, it owns the bot from leaving
+                // its job until it is back there; the job's planner resumes the think it ends
+                let cw_safe = !army::in_trade(&w);
+                if swarm::castlewars::trip_tick(name, &mut w, &mut ss.out, &mut exec, sh, cw_safe) {
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     continue;
                 }
@@ -948,6 +949,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "handover": [{from, to, obj, n, bank}] → cross-pod hand-overs; the same list goes into both pods' files (handover.rs)
     swarm::handover::set_control(&v["handover"]);
     swarm::deliver::set_control(&v["deliver"]);
+    // "castlewars": ["<bot>", {"bot", "tag", "sworn"}] → one Castle Wars game trip each, from any job (castlewars.rs)
+    swarm::castlewars::set_control(&v["castlewars"]);
     // "meet_test": "<Steel>" → that Steel wants 300 feathers by PM meet, once per new value (chatmarket.rs)
     if let Some(n) = v["meet_test"].as_str().filter(|n| !n.is_empty()) { if swarm::chatmarket::test_want(n) { s.event(format!("control: meet_test → {n}")); } }
     let ct = v["chat_test"].as_str().filter(|n| !n.is_empty()).map(String::from);
