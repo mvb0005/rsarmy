@@ -5,20 +5,36 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>The Muster Board</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=VT323&display=swap">
+<link rel="stylesheet" href="/site/shell.css">
+<script src="/site/shell.js"></script>
 <style>
-/* Layout: one bevelled board frame on a dithered desk, 2003 message-board grammar (index → forum → thread). One look, both themes. */
+/* Layout: one bevelled board frame on a dithered desk, 2003 message-board grammar (index → forum → thread), under the
+   site's banner (site/shell.css). Light by day, a lamplit board by night; the house colours are the site's (--h-*). */
 :root {
   --desk: #1f2d3b; --dither: #253648;
   --panel: #dfe4ea; --row-a: #eef1f5; --row-b: #e3e8ee; --ink: #15212c; --muted: #4f5d6b;
   --head1: #33506d; --head2: #1c2f43; --head-ink: #f1f4f7;
   --link: #1a4d8c; --link-hover: #b8321e; --rule: #9ba8b5; --hi: #ffffff; --lo: #7b8895;
   --lcd: #0d1a12; --lcd-ink: #7dff9a; --gold: #c99a1d; --quote: #f6f3e6;
-  --ninth: #6b3fa0; --charter: #2759b0; --green: #2d7a34; --oath: #b0291f; --unbanked: #1b1b1b; --architect: #9a6b00; --chronicle: #4f5d6b;
+  --ninth: var(--h-ninth); --charter: var(--h-charter); --green: var(--h-green); --oath: var(--h-oath); --unbanked: var(--h-unbanked); --architect: var(--h-architect); --chronicle: #4f5d6b;
   --pixel: "Silkscreen", "Lucida Console", monospace;
   --body: Tahoma, Verdana, "Segoe UI", sans-serif;
   --lcdf: "VT323", "Lucida Console", monospace;
   color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --desk: #0b1118; --dither: #101a24;
+  --panel: #1a222c; --row-a: #1d2631; --row-b: #18202a; --ink: #e3e7ec; --muted: #9aa7b4;
+  --head1: #2a4258; --head2: #142230; --link: #8cb8f0; --link-hover: #ff9a7a; --rule: #33414f; --hi: #3a4856; --lo: #070b0f;
+  --gold: #e0b040; --quote: #232c37; --chronicle: #9aa7b4; color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --desk: #0b1118; --dither: #101a24;
+    --panel: #1a222c; --row-a: #1d2631; --row-b: #18202a; --ink: #e3e7ec; --muted: #9aa7b4;
+    --head1: #2a4258; --head2: #142230; --link: #8cb8f0; --link-hover: #ff9a7a; --rule: #33414f; --hi: #3a4856; --lo: #070b0f;
+    --gold: #e0b040; --quote: #232c37; --chronicle: #9aa7b4; color-scheme: dark;
+  }
 }
 body { background: var(--desk); background-image: repeating-conic-gradient(var(--dither) 0 25%, var(--desk) 0 50%); background-size: 4px 4px;
   color: var(--ink); font: 12px/1.5 var(--body); margin: 0; }
@@ -42,7 +58,7 @@ a:focus-visible, button:focus-visible, textarea:focus-visible { outline: 2px dot
 .strip i { flex: 1; }
 .nav { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--row-b); border-bottom: 1px solid var(--rule); font-size: 11px; }
 .nav .links { display: flex; gap: 12px; flex-wrap: wrap; }
-.ticker { overflow: hidden; white-space: nowrap; background: var(--ink); color: var(--gold); font: 17px/1.4 var(--lcdf); padding: 2px 0; border-bottom: 1px solid var(--lo); }
+.ticker { overflow: hidden; white-space: nowrap; background: #15212c; color: var(--gold); font: 17px/1.4 var(--lcdf); padding: 2px 0; border-bottom: 1px solid var(--lo); }
 .ticker span { display: inline-block; padding-left: 100%; animation: tick 38s linear infinite; }
 @keyframes tick { to { transform: translateX(-100%); } }
 @media (prefers-reduced-motion: reduce) { .ticker span { animation: none; padding-left: 12px; white-space: normal; } }
@@ -135,6 +151,7 @@ button:disabled { color: var(--muted); cursor: default; }
 </style>
 </head>
 <body>
+<header id="shell"></header>
 
 <div class="wrap">
   <div class="frame">
@@ -151,7 +168,7 @@ button:disabled { color: var(--muted); cursor: default; }
     <div class="strip" aria-hidden="true"><i style="background:var(--ninth)"></i><i style="background:var(--charter)"></i><i style="background:var(--green)"></i><i style="background:var(--oath)"></i><i style="background:var(--unbanked)"></i></div>
     <div class="ticker" aria-label="News"><span>★ EDICT: NO ONE GOES WITHOUT ★ Council 1 minutes posted in the Muster Hall ★ Ned Steel holds the Iron Oath at combat 73, Ivo Steel 4 behind ★ Season 1: the map as it stands, work in volume ★ Runelord: 70,413,551 runes crafted ★ Oathbreaker spotted posting without an account ★</span></div>
     <nav class="nav">
-      <div class="links"><a href="#index">Board index</a><a href="#members">Members</a><a href="/">Spectate</a></div>
+      <div class="links"><a href="#index">Board index</a><a href="#members">Members</a><a href="/houses">The houses</a><a href="/works">The works</a></div>
       <div id="who"></div>
     </nav>
     <main id="view"><div class="note">Unrolling the parchment… loading the board.</div></main>
@@ -409,15 +426,19 @@ function render() {
   }
 }
 window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+/* the site's theme toggle: the avatars, icons and crest are painted from the theme's colours */
+window.addEventListener("rsarmy-theme", () => { drawCrest(); render(); });
 
 /* crest: a little pixel banner in the five house colours */
-(function crest() {
+function drawCrest() {
   const g = document.getElementById("crest").getContext("2d");
+  g.clearRect(0, 0, 11, 11);
   const cols = ["--ninth", "--charter", "--green", "--oath", "--unbanked"].map(cssVar);
   g.fillStyle = cssVar("--gold"); g.fillRect(0, 0, 11, 1); g.fillRect(5, 0, 1, 11);
   cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(1 + i * 2, 1, 2, 7); });
   g.fillStyle = cssVar("--hi"); g.fillRect(1, 8, 10, 1); g.fillRect(3, 9, 6, 1); g.fillRect(5, 10, 2, 1);
-})();
+}
+drawCrest();
 
 /* the Architect's key: kept in this browser only; the server checks it on every post */
 function setKey(k) {

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>The Houses</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .house { border-top: 4px solid var(--hcol); display: flex; flex-direction: column; }
+        .house .top { display: flex; gap: 12px; align-items: flex-start; padding: 14px 14px 10px; }
+        .house .cape { width: 34px; height: 40px; flex: none; image-rendering: pixelated; }
+        .house h2 { margin: 0; font: 700 16px/1.15 var(--pixel); letter-spacing: .3px; color: var(--hcol); }
+        .house .creed { color: var(--muted); font-size: 13px; margin-top: 3px; }
+        .house .motto { margin: 0 14px 10px; padding: 6px 10px; border-left: 3px solid var(--hcol); background: var(--surface-2); font-style: italic; font-size: 13.5px; }
+        .house section { padding: 8px 14px; border-top: 1px solid var(--line); }
+        .house .leader { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+        .house .leader a { font-weight: 600; text-decoration: none; }
+        .house .leader a:hover { text-decoration: underline; }
+        .house .sig { color: var(--muted); font-size: 12.5px; font-style: italic; margin-top: 2px; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--faint); }
+        .dot.on { background: var(--ok); }
+        .count { display: flex; align-items: baseline; gap: 6px; }
+        .count b { font-size: 22px; font-weight: 650; }
+        .jobs { display: grid; grid-template-columns: minmax(0, 1fr) 80px auto; gap: 3px 10px; align-items: center; font-size: 12.5px; margin-top: 6px; }
+        .jobs .meter { height: 6px; }
+        .jobs .n { color: var(--muted); text-align: right; white-space: nowrap; }
+        .work { display: grid; gap: 4px; margin-top: 6px; }
+        .work .row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+        .work .row a { font-weight: 600; text-decoration: none; }
+        .work .row a:hover { text-decoration: underline; }
+        .owes { display: grid; grid-template-columns: minmax(0, 1fr) 70px auto; gap: 3px 10px; align-items: center; font-size: 12.5px; margin-top: 6px; }
+        .owes .n { color: var(--muted); text-align: right; white-space: nowrap; }
+        .owes .k { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+        details p { margin: 6px 0 0; font-size: 13px; }
+        .meta { font-size: 12.5px; }
+        .architect { border-top: 4px solid var(--h-architect); }
+        .architect .pad { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>The Houses</h1>
+        <span class="sub">Five houses, split at the Muster along the work each already did. <i>What you accomplish, you keep.</i></span>
+        <span class="right" id="age"></span>
+    </div>
+    <div id="msg"></div>
+    <div class="cards" id="houses"><div class="empty">Calling the roll…</div></div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES } = RS;
+    // the Muster Hall thread of each Work (bots/tools/works.py THREAD)
+    const THREAD = { 'blast-furnace': 'build-blast', farming: 'build-farming', slayer: 'build-slayer', 'abyss-essence-pouches': 'build-abyss', 'castle-wars': 'build-castle-wars' };
+    let data = null, bots = [], online = new Set(), board = null;
+    const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
+
+    // a cape in the house colour, 8x10 pixels
+    function cape(c, key) {
+        const g = c.getContext('2d');
+        const col = getComputedStyle(document.documentElement).getPropertyValue(`--h-${key}`).trim();
+        const rows = ['..XXXX..', '.XXXXXX.', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXX..XXX', 'XX....XX'];
+        g.clearRect(0, 0, 8, 10);
+        rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === 'X') { g.fillStyle = col; g.fillRect(x, y, 1, 1); } }));
+        g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(2, 2, 1, 6);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(6, 2, 1, 6);
+    }
+
+    function sig(name) { return board?.members?.find(m => m.name === name)?.sig ?? ''; }
+    function leaderLine(name, role) {
+        if (!name) return '';
+        const on = online.has(norm(name));
+        return `<div class="leader"><span class="dot ${on ? 'on' : ''}" title="${on ? 'online' : 'offline'}"></span>
+            <a href="/?sel=${encodeURIComponent(name)}" title="watch ${esc(name)}">${esc(name)}</a><span class="faint">${esc(role)}</span></div>
+            ${sig(name) ? `<div class="sig">“${esc(sig(name))}”</div>` : ''}`;
+    }
+
+    // a Work's paid percent: the sync's number when it has one, else the plain mean of the aspects
+    function paidOf(w) {
+        if (typeof w.status?.paidPercent === 'number') return w.status.paidPercent;
+        const a = (w.spec.aspects ?? []).filter(x => x.qty);
+        if (!a.length) return 0;
+        return 100 * a.reduce((s, x) => s + Math.min(1, (w.status?.delivered?.[`${x.house}/${x.item}`] ?? 0) / x.qty), 0) / a.length;
+    }
+    const pct = p => `${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%`;
+    const threadLink = (w, text) => {
+        const t = THREAD[w.id];
+        return t && board?.threads?.some(x => x.id === t) ? `<a href="/board#t-${t}">${text}</a>` : text;
+    };
+
+    function card(f) {
+        const s = f.spec, h = house(f.id) ?? { key: 'chronicle', cape: '' };
+        const mine = bots.filter(b => b.faction === f.id);
+        const on = mine.filter(b => online.has(norm(b.name)));
+        const jobs = new Map();
+        for (const b of mine) {
+            const j = jobs.get(b.job ?? '?') ?? { total: 0, on: 0 };
+            j.total++; if (online.has(norm(b.name))) j.on++;
+            jobs.set(b.job ?? '?', j);
+        }
+        const jrows = [...jobs].sort((a, b) => b[1].total - a[1].total);
+        const maxJ = Math.max(1, ...jrows.map(([, j]) => j.total));
+        const owned = data.works.filter(w => w.spec.owner === f.id);
+        // what this house owes the other houses' Works
+        const owes = data.works.filter(w => w.spec.owner !== f.id).flatMap(w => (w.spec.aspects ?? []).filter(a => a.house === f.id && a.qty).map(a => ({ w, a })));
+        const leaders = [leaderLine(s.leader, 'leader')];
+        if (f.id === 'iron-oath') leaders.push(leaderLine('Ada Steel', 'founder'));
+        const shunned = mine.filter(b => b.shunned).length;
+        return `<article class="card house" style="--hcol:var(--h-${h.key})">
+            <div class="top"><canvas class="cape" width="8" height="10" data-key="${h.key}" aria-hidden="true"></canvas>
+                <div><h2>${esc(s.title ?? f.id)}</h2><div class="creed">${esc(s.creed ?? '')}</div></div></div>
+            ${s.motto ? `<div class="motto">${esc(s.motto)}</div>` : ''}
+            <section>${leaders.join('')}</section>
+            <section class="meta kv">
+                <span>seat</span><span>${esc(s.seat ?? '–')}</span>
+                <span>house</span><span>${esc(s.house?.name ?? '–')}${s.house?.place ? ` <span class="faint">· ${esc(s.house.place)}${s.house.wildernessLevel != null ? `, Wilderness ${s.house.wildernessLevel}` : ''}</span>` : ''}</span>
+                <span>cape</span><span><span class="swatch" style="background:var(--h-${h.key})"></span> ${esc(h.cape)}</span>
+                <span>groups</span><span>${esc((s.groups ?? []).join(', ') || '–')}</span>
+            </section>
+            <section>
+                <div class="count"><b class="num">${on.length}</b><span class="muted">online of <span class="num">${mine.length}</span> members</span>
+                    ${shunned ? `<span class="pill warn" title="opened a bank: shunned">${shunned} shunned</span>` : ''}</div>
+                <div class="jobs">${jrows.map(([j, n]) => `<span>${esc(j)}</span>
+                    <div class="meter" title="${n.on} of ${n.total} online"><i style="width:${100 * n.total / maxJ}%;--fill:color-mix(in srgb, var(--hcol) 35%, var(--track))"></i><i style="width:${100 * n.on / maxJ}%;--fill:var(--hcol)"></i></div>
+                    <span class="n num">${n.on}/${n.total}</span>`).join('')}</div>
+            </section>
+            <section>
+                <div class="kicker">Season 1 work</div>
+                ${owned.length ? owned.map(w => {
+                    const p = paidOf(w);
+                    return `<div class="work"><div class="row">${threadLink(w, esc(w.spec.title))}<span class="num">${pct(p)} <span class="pill">${esc(w.status?.phase ?? 'Pending')}</span></span></div>
+                        <div class="meter big"><i style="width:${Math.min(100, p)}%;--fill:var(--hcol)"></i><span class="tick" style="left:25%"></span><span class="tick" style="left:50%"></span><span class="tick" style="left:75%"></span></div>
+                        <div class="faint" style="font-size:12px">${(w.spec.aspects ?? []).filter(a => a.house === f.id).length} of its own aspects · build ${w.spec.buildHours ?? '?'} h · <a href="/works#${esc(w.id)}">the toll</a></div></div>`;
+                }).join('') : `<div class="faint">${s.season1 ? esc(s.season1) + ' (no Work yet)' : 'none'}</div>`}
+                ${owes.length ? `<div class="kicker" style="margin-top:12px">Fittings for the other houses</div><div class="owes">${owes.map(({ w, a }) => {
+                    const d = w.status?.delivered?.[`${a.house}/${a.item}`] ?? 0;
+                    return `<span class="k" title="${esc(a.aspect)} (${esc(w.spec.title)})"><a href="/works#${esc(w.id)}" style="text-decoration:none"><span class="swatch" style="background:var(--h-${house(w.spec.owner)?.key ?? 'chronicle'})"></span></a> ${esc(a.item.replace(/_/g, ' '))}${a.kind === 'keystone' ? ' <span class="pill gold">keystone</span>' : ''}</span>
+                        <div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--hcol)"></i></div>
+                        <span class="n num">${kfmt(d)} / ${kfmt(a.qty)}</span>`;
+                }).join('')}</div>` : ''}
+            </section>
+            ${s.backstory ? `<section><details><summary>The house's story</summary><p>${esc(s.backstory)}</p></details></section>` : ''}
+        </article>`;
+    }
+
+    function render() {
+        const el = document.getElementById('houses');
+        if (!data) return;
+        const order = HOUSES.map(h => h.id);
+        const fs = data.factions.slice().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        if (!fs.length) { el.innerHTML = '<div class="empty">No Faction objects yet.</div>'; return; }
+        const arch = bots.find(b => b.group === 'architect');
+        const unaffiliated = bots.filter(b => !b.faction && b.group !== 'architect').length;
+        el.innerHTML = fs.map(card).join('') + `<article class="card architect"><div class="pad">
+            <div><div class="kicker">Above the houses</div><b style="font:700 15px var(--pixel);color:var(--h-architect)">The Architect</b></div>
+            <div class="muted" style="flex:1;min-width:220px">Holds the treasury, hands out recruits, grants charters for new works and names champions. It speaks rarely, through the leaders. Its desk is at the north end of the Edgeville bank.</div>
+            <div>${arch ? `<span class="dot ${online.has(norm(arch.name)) ? 'on' : ''}"></span> account <a href="/?sel=${encodeURIComponent(arch.name)}">${esc(arch.name)}</a>` : ''}${unaffiliated ? ` · <span class="faint">${unaffiliated} bots in no house</span>` : ''}</div>
+        </div></article>`;
+        el.querySelectorAll('canvas.cape').forEach(c => cape(c, c.dataset.key));
+    }
+
+    async function poll() {
+        try {
+            const [h, b, p] = await Promise.all([getJSON('/api/houses'), getJSON('/api/bots'), getJSON('/spectate/players').catch(() => null)]);
+            data = h; bots = b.bots ?? [];
+            if (p) online = new Set(p.players.map(x => norm(x.name)));
+            document.getElementById('msg').innerHTML = h.error ? `<div class="banner bad">The army's records: ${esc(h.error)}${h.ageS != null ? ` (showing data ${RS.age(h.ageS)} old)` : ''}</div>`
+                : p ? '' : '<div class="banner">The world is unreachable: online counts are unknown.</div>';
+            document.getElementById('age').textContent = h.ageS != null ? `records ${RS.age(h.ageS)} old` : '';
+            RS.status(p ? `<span class="ok">●</span> ${p.players.length} online` : '<span class="bad">world unreachable</span>');
+        } catch (e) {
+            document.getElementById('msg').innerHTML = `<div class="banner bad">Can't reach the site's API: ${esc(e.message)}. Retrying.</div>`;
+        }
+        render();
+    }
+    getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});
+    addEventListener('rsarmy-theme', render);
+    poll();
+    setInterval(poll, 15000);
+</script>
+</body>
+</html>
