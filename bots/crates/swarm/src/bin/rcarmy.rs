@@ -103,6 +103,7 @@ fn crafter_wait_pending(sh: &Arc<Mutex<Shared>>, name: &str, wait: &mut Option<(
 
 async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<HashMap<String, Route>>, appr: Appr, mut resume: Option<(Session, World)>) {
     let mut crafter_wait: Option<(Instant, usize)> = None;
+    let mut login_wait = swarm::login_watch::Waiting::default();
     loop {
         if let Some((ss, w)) = resume.take() {
             sh.lock().unwrap().in_session.insert(name.clone());
@@ -116,7 +117,7 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         if sh.lock().unwrap().shutdown || sh.lock().unwrap().reload || sh.lock().unwrap().is_retired(&name) { return; }
         if !sh.lock().unwrap().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
         let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
-        if paused { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
+        if paused { login_wait.clear(); tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the crafter logs in last (user, 2026-11-17): the engine processes players in playerLoop order, one bucket per
         // client IP (all ours share one), so login order; the trade cycle is tuned for a crafter processed after every
         // giver (relog 9.0 → 8.0 ticks per cycle). Pids don't matter: getNextPlayerSlot reuses the lowest free slot. Wait until every other active member (all
@@ -124,9 +125,11 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         if crafter_wait_pending(&sh, &name, &mut crafter_wait) { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the curriculum fleet's accounts were created with their own password
         let pass = if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
+        login_wait.set(); // the pod-level LOGIN DOWN alarm (swarm::login_watch)
         let (stream, enc, dec) = match gated_connect(&ep, &name, pass).await {
-            Ok(c) => c,
+            Ok(c) => { swarm::login_watch::note_ok(); login_wait.clear(); c }
             Err(e) => {
+                swarm::login_watch::note_fail(&e);
                 let t = net::transient_login_error(&e);
                 { sh.lock().unwrap().event(format!("{name}: {e:#}{}", if t { "; retrying" } else { "" })); }
                 // jitter, so a fleet that failed together doesn't come back together
@@ -1196,6 +1199,7 @@ async fn main() -> Result<()> {
       s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining();
       army::plan_renames(&mut s); }
     swarm::metrics::init(&a.status);
+    swarm::login_watch::spawn();
     if a.kube && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) { swarm::kube_bots::spawn(sh.clone(), a.groups.clone(), swarm::kube_bots::owner(), ".tui/triage.json".into()); }
     read_control(&a.control, &sh, a.runners);
     sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles, sha {}{}", roster.len(), a.runners, routes.len(), appr.len(), swarm::locks::SHA, if a.kube { format!(", kube groups {:?}", a.groups) } else { String::new() }));
