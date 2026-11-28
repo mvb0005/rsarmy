@@ -21,7 +21,8 @@
 //!   Brimhaven ↔ Ardougne put the west (Ardougne, Yanille) behind a boat instead of White Wolf Mountain.
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::exec::{Action, Cond};
@@ -76,7 +77,7 @@ static DEATHS: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// to the Wizards' Tower when stuck). Returns the HELP event line at most once per 5 min per bot (the caller logs it).
 pub fn help(name: &str, pos: Option<(i32, i32, u8)>, why: &str) -> Option<String> {
     static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
-    let mut g = LAST.lock().unwrap();
+    let mut g = LAST.lock();
     let m = g.get_or_insert_with(HashMap::new);
     if m.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(300)) { return None; }
     m.insert(name.into(), Instant::now());
@@ -84,9 +85,9 @@ pub fn help(name: &str, pos: Option<(i32, i32, u8)>, why: &str) -> Option<String
 }
 
 /// deaths in the last hour (webwalk's avoid layer: tiles near `DEATHS_BLOCK` of them are no-go)
-pub fn recent_deaths() -> Vec<(i32, i32)> { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() }
+pub fn recent_deaths() -> Vec<(i32, i32)> { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() }
 
-pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
+pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
 
 /// danger spawns bucketed by 32×32 for the risk sampler: (x, z, reach)
 fn danger() -> &'static HashMap<(i32, i32), Vec<(i32, i32, i32)>> {
@@ -135,7 +136,7 @@ static FAILS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
 
 /// Record a leg timeout on `route` (exec.rs failure "<route>: leg N to x,z timed out").
 pub fn route_failed(route: &str) {
-    let mut g = FAILS.lock().unwrap();
+    let mut g = FAILS.lock();
     let v = g.get_or_insert_with(HashMap::new).entry(route.to_string()).or_default();
     v.retain(|t| t.elapsed() < BLOCK_FOR);
     v.push(Instant::now());
@@ -145,7 +146,7 @@ pub fn route_failed(route: &str) {
 pub fn failed_route(why: &str) -> Option<&str> { why.split_once(": leg ").map(|(r, _)| r) }
 
 fn blocked() -> std::collections::HashSet<String> {
-    let mut g = FAILS.lock().unwrap();
+    let mut g = FAILS.lock();
     let m = g.get_or_insert_with(HashMap::new);
     m.retain(|_, v| { v.retain(|t| t.elapsed() < BLOCK_FOR); !v.is_empty() });
     m.iter().filter(|(_, v)| v.len() >= BLOCK_FAILS).map(|(k, _)| k.clone()).collect()
@@ -163,7 +164,7 @@ static GRAPH: Mutex<Option<(usize, Arc<Graph>)>> = Mutex::new(None);
 
 fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
     let key = rt as *const _ as usize ^ rt.len();
-    let mut g = GRAPH.lock().unwrap();
+    let mut g = GRAPH.lock();
     if let Some((k, gr)) = g.as_ref() { if *k == key { return gr.clone(); } }
     let mut edges = vec![];
     for (name, r) in rt {
@@ -205,7 +206,7 @@ fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
 pub fn route_safe(rt: &HashMap<String, Route>, name: &str) -> bool {
     let g = graph(rt);
     let bad = blocked();
-    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
+    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
     let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
     g.edges.iter().find(|e| e.name == name).is_none_or(|e| e.risk <= MAX_RISK && !bad.contains(&e.name) && !deadly(e))
 }
@@ -222,7 +223,7 @@ pub fn plan_trip(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arriv
     if cheb(me, dest) <= FINAL { return Some(Trip { actions: vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))], cost: cheb(me, dest), risk: 0 }); }
     let g = graph(rt);
     let bad = blocked();
-    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
+    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
     let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
     // both legs' fares from the mainland east (every trip west takes two boats: 30-59 coins would strand a bot on
     // Karamja); past Port Sarim (Karamja, Ardougne) one fare is the next boat (Jo Miller held at Brimhaven with 41)

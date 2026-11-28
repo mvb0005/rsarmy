@@ -3,7 +3,8 @@
 //! portal out → walk back). No cheats. Roles plan from the bot's *current* region + inventory, so a bot that dies,
 //! gets kicked or restarts just re-derives what to do next.
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -708,18 +709,18 @@ pub fn mountain_fragile(w: &World) -> bool {
 /// Bots whose walk the mountain guard refused (name -> when): until `GATE_FOR` passes, or they are no longer west-side and fragile or
 /// have the fares, their next think is the shared fare_gate instead of the job planner (Pyrite, Tourmaline, Kai Glazer, Ivo Dolomite:
 /// four different planners emitted the same walk, 2026-11-24).
-static MOUNTAIN_GATED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+static MOUNTAIN_GATED: parking_lot::Mutex<Vec<(String, Instant)>> = parking_lot::Mutex::new(Vec::new());
 const GATE_FOR: Duration = Duration::from_secs(300);
 /// The guard refused `label`'s walk for `name`: gate it. Returns the log line (the planner/exec label that tried).
 pub fn mountain_refused(name: &str, label: &str) -> String {
-    let mut g = MOUNTAIN_GATED.lock().unwrap();
+    let mut g = MOUNTAIN_GATED.lock();
     g.retain(|e| e.0 != name);
     g.push((name.to_string(), Instant::now()));
     format!("mountain guard refused '{label}'; gated to the fare gate for {} min", GATE_FOR.as_secs() / 60)
 }
 /// The fare gate's plan while `name` is mountain-gated (and clears the gate once it no longer applies), else None.
 pub fn mountain_gated(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    let mut g = MOUNTAIN_GATED.lock().unwrap();
+    let mut g = MOUNTAIN_GATED.lock();
     let i = g.iter().position(|e| e.0 == name)?;
     if g[i].1.elapsed() > GATE_FOR || !mountain_fragile(w) || w.inv.count(crate::ids::COINS) >= 2 * crate::fleet::BOAT_FARE + 10 { g.remove(i); return None; }
     drop(g);
@@ -1210,23 +1211,23 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     let bank = site().bank;
     // the mule's partner: carrying runes/coins (or mid-trade with it) at the bank, never while holding the miners' desk
     let to_mule = w.region() == Region::Surface && w.dist(bank.0, bank.1) <= 4 && w.inv.count(ESSENCE) == 0 && {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         s.bank_owner.as_deref() != Some(name) && ((crate::mule::here() && crate::mule::offered(&w.inv) > 0) || ((in_trade(w) || tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) && s.mule_q.current.as_deref() == Some(name)))
     };
     let at_bank = !to_mule && w.region() == Region::Surface && w.dist(bank.0, bank.1) <= 4 && w.has(site().talisman) && !w.has(ESSENCE_NOTE) && !full_load(w) && w.bank_seen && w.free_slots() >= 1;
     let miners_waiting = at_bank && {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired).filter_map(|m| s.live.get(&m.name))
             .any(|l| l.online && l.region == "Surface" && l.inv.iter().any(|(o, _)| *o == ESSENCE_NOTE)
                 && l.pos.is_some_and(|(x, z, _)| (x - bank.0).abs().max((z - bank.1).abs()) <= 4))
     };
     // the Falador courier, holding notes, deals them out a chunk at a time: only to ferries short of a chunk
-    let courier_waiting = at_bank && { let s = sh.lock().unwrap(); s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
+    let courier_waiting = at_bank && { let s = sh.lock(); s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
         && l.inv.iter().any(|(o, n)| *o == ESSENCE_NOTE && *n > 0) && l.pos.is_some_and(|(x, z, _)| (x - bank.0).abs().max((z - bank.1).abs()) <= 4)) };
     let idle_at_bank = at_bank && (w.bank.count(ESSENCE) == 0 || (miners_waiting && w.bank.count(ESSENCE) < BANK_DESK_MAX)
         || (courier_waiting && w.bank.count(ESSENCE) < COURIER_CHUNK));
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         if s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_none() && !in_trade(w) && (exec.busy() || !idle_at_bank) { s.bank_owner = None; }
         // the owner never plans (rcarmy.rs `rescuing`), so an owner pulled off the bank (a random event) stood there for
         // good while its partner stayed current: no ferry took notes, the Edgeville courier kept its 2.6k, and the
@@ -1253,9 +1254,9 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
         r if r == site().region => {
             if full_load(w) || in_trade(w) || tr.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { runner_trade(name, w, out, sh, tr, Desk::Crafter); }
         }
-        Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().unwrap().bank_owner.as_deref() == Some(name)) => {
+        Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().bank_owner.as_deref() == Some(name)) => {
             let mine = {
-                let mut s = sh.lock().unwrap();
+                let mut s = sh.lock();
                 if s.bank_owner.is_none() { s.bank_owner = Some(name.into()); let why = if w.bank.count(ESSENCE) == 0 { "bank empty" } else { "miners waiting" }; s.event(format!("{name}: {why}; holding the miners' desk")); }
                 s.bank_owner.as_deref() == Some(name)
             };
@@ -1290,11 +1291,11 @@ fn heading_outside(exec: &Exec) -> bool { exec.label() == walk_outside().label()
 /// A BankFerry picked as rescuer: walk to the ruins and hand over the talisman. Returns true while rescuing.
 pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) -> bool {
     let crafter_waiting = {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         let c = s.crafter().map(|m| m.name.clone()).unwrap_or_default();
         s.live.get(&c).is_some_and(|l| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == site().talisman))
     };
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } s.rescuer_benched.clear(); return false; }
     // a rescuer that hasn't delivered in 2 min is stuck (Beryl at the wilderness ditch held the pick for 10+ min on the
     // body switch, 2026-11-16, while 22 ferries waited one portal away): drop it, pick another
@@ -1342,9 +1343,9 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     // banks held 48 more, while ferries were 22 of a 40 target: Runelord 140k → 107k xp/h (2026-11-24).
     if w.region() == Region::Surface && !in_trade(w) {
         let tal = site().talisman;
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         let short = s.talisman_debt.is_none() && s.job_count(Job::BankFerry) < s.ferry_target().min(SPARE_FERRY_CAP);
-        let mut g = SPARE_GIVER.lock().unwrap();
+        let mut g = SPARE_GIVER.lock();
         if g.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(SPARE_GIVER_SECS)) { *g = None; }
         if short && w.inv.count(tal) >= 2 {
             if let Some(m) = spare_talisman_taker(&s) {
@@ -1360,10 +1361,10 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
             s.event(format!("{name}: ferries short ({n} of {cap}); taking a spare talisman out of the bank ({} there)", w.bank.count(tal)));
         }
     }
-    let debt = sh.lock().unwrap().talisman_debt.clone();
+    let debt = sh.lock().talisman_debt.clone();
     let Some((donor, since)) = debt else { return false };
     if since.elapsed() > Duration::from_secs(300) {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         if s.talisman_debt.as_ref().is_some_and(|d| d.0 == donor) { s.talisman_debt = None; s.event(format!("{donor}: talisman not returned in 5 min; going mining")); }
         return false;
     }
@@ -1385,7 +1386,7 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     if w.inv.count(site().talisman) + w.trade_mine.count(site().talisman) >= 2 {
         // a taker still far off (a miner ~200 tiles away walks ~2 min): keep ferrying until it is close (Juno Peridot and Ren
         // Onyx stood at the ruins with 2 each while Cuprite walked from Varrock, 2026-11-24)
-        if !in_trade(w) && !donor_near(&sh.lock().unwrap()) { return false; }
+        if !in_trade(w) && !donor_near(&sh.lock()) { return false; }
         if !at_ruins && !in_trade(w) { if !heading_outside(exec) { exec.set(vec![walk_outside()]); } return true; }
         if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Return); }
         return true;
@@ -1405,7 +1406,7 @@ pub const SPARE_FERRY_CAP: usize = 35;
 /// the ferry fetching a spare talisman out of its bank (one at a time; dropped after SPARE_GIVER_SECS)
 pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const SPARE_GIVER_SECS: u64 = 180;
-fn is_spare_giver(name: &str) -> bool { SPARE_GIVER.lock().unwrap().as_ref().is_some_and(|(n, _)| n == name) }
+fn is_spare_giver(name: &str) -> bool { SPARE_GIVER.lock().as_ref().is_some_and(|(n, _)| n == name) }
 
 /// The debt holder (talisman donor or spare taker) is on the surface within DONOR_NEAR tiles of the ruins: givers go there now.
 pub fn donor_near(s: &Shared) -> bool {
@@ -1500,7 +1501,7 @@ impl TradeCtl {
 }
 
 pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     let q = s.desk(desk);
     // only queue with something to hand over (right after our trade the role loop still calls us for a few seconds:
     // re-queueing empty-handed would make the desk wait 12 s on a partner who never asks)
@@ -1528,7 +1529,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let chunk_n = if s.roster.iter().any(|m| m.name == owner && matches!(m.job, Job::Crafter2 | Job::Feeder)) { crate::crafter2::CHUNK } else { COURIER_CHUNK };
     let fits = if desk == Desk::Crafter { s.live.get(&owner).map(|l| 28u32.saturating_sub(l.inv.len() as u32)).unwrap_or(27) } else { u32::MAX };
     drop(s);
-    let dbg = |s: &str| sh.lock().unwrap().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
+    let dbg = |s: &str| sh.lock().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
     match w.main_if {
         // react on the first think after the window changes (offer, accept and confirm can each land on the next tick)
         Some(IF_TRADEMAIN) => {
@@ -1594,7 +1595,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 }
                 // craft seen in frame C; p_delay(3) frees the crafter during tick C+4's player loop, and ops sent while it is
                 // delayed are dropped: send on frame C+4 (≥ 2.1 s after the xp frame) so it is read at C+5
-                let last_craft = sh.lock().unwrap().main.last_craft;
+                let last_craft = sh.lock().main.last_craft;
                 let (delay_over, on_anim) = giver_delay_over(w, main_pid, last_craft);
                 let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
                 let bounced = w.msg_since(tc.req_seq, "is busy at the moment");
@@ -1609,7 +1610,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 return;
             }
             let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
-            if busy && desk == Desk::Crafter && tc.due(1200) { let mut s = sh.lock().unwrap(); s.crafter_busy_hits.push_back(Instant::now()); if s.crafter_busy_hits.len() > 50 { s.crafter_busy_hits.pop_front(); } }
+            if busy && desk == Desk::Crafter && tc.due(1200) { let mut s = sh.lock(); s.crafter_busy_hits.push_back(Instant::now()); if s.crafter_busy_hits.len() > 50 { s.crafter_busy_hits.pop_front(); } }
             // first request the moment our turn starts; re-request only if nothing opened within 4 s (the desk answers
             // within one think, and we're adjacent by then), or soon after "busy" (the crafter was mid-craft)
             if (tc.due(4000) || (busy && tc.due(1200))) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); tc.req_seq = w.msg_seq; }
@@ -1619,7 +1620,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
 
 pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         // stats for the dashboard
         let xp = w.xp(STAT_RUNECRAFT);
         if xp > 0 {
@@ -1681,7 +1682,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     if exec.busy() { return; }
     // watchdog 3: runners keep hearing "busy" but we see nothing open: the server has a modal we don't know about
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         while s.crafter_busy_hits.front().is_some_and(|t| t.elapsed() > Duration::from_secs(20)) { s.crafter_busy_hits.pop_front(); }
         if s.crafter_busy_hits.len() >= 6 && s.main.last_craft.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
             s.crafter_busy_hits.clear();
@@ -1704,7 +1705,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
 /// answer their request once, accept both screens.
 pub fn desk_tick_pub(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) { desk_tick(w, out, sh, tc, desk) }
 fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     let here = |l: &Live| match desk {
         Desk::Crafter => l.region == format!("{:?}", site().region),
         Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
@@ -1779,7 +1780,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             }
         }
         Some(IF_TRADEMAIN) => {
-            if desk == Desk::Crafter { tt(sh, "c.open"); if w.trade_other.count(desk_item(desk)) > 0 { tt(sh, "c.offerseen"); } let mut s = sh.lock().unwrap(); if s.main.f_open.is_none() && s.main.f_xp.is_some() { s.main.f_open = Some(w.frames); } }
+            if desk == Desk::Crafter { tt(sh, "c.open"); if w.trade_other.count(desk_item(desk)) > 0 { tt(sh, "c.offerseen"); } let mut s = sh.lock(); if s.main.f_open.is_none() && s.main.f_xp.is_some() { s.main.f_open = Some(w.frames); } }
             // crafter: accept the moment the window opens. The giver's offer + accept arrive in the same tick; if its packets are
             // read before ours (login order) the confirm screen opens a tick sooner. If ours went first, the offer reset it:
             // accept again on the first frame that shows the offer.
@@ -1806,7 +1807,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // delayed, so send on frame C+4 (read at C+5). Counted in our own frames: wall time jitters by a tick.
             // (frames restart at 0 with every session: an f_xp from before a relog is stale, never wait on it. After a world
             // restart on 2026-11-16 it held Runelord's frame count from the old session and he ignored every trade for 6+ min)
-            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
+            let delay_over = desk != Desk::Crafter || sh.lock().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
             // never between the two trade screens (main_if is None for a frame): a mule trade (runes offered, accepts
             // reset) outlasts the 4 s re-request, and that second op closed it ("Other player declined trade"), 2026-11-15
             let window_gap = tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
@@ -1840,7 +1841,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
 
 /// Called by a desk owner's session when its essence count rises (trade completed): closes the trade slot.
 pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if let Some(p) = s.desk(desk).current.clone() {
         if desk == Desk::Rescue { s.talisman_debt = Some((p.clone(), Instant::now())); s.rescuer = None; }
         if desk == Desk::Return { s.talisman_debt = None; }
@@ -1870,7 +1871,7 @@ pub const PLANT_ANYONE_SECS: u64 = 6;
 
 pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut crate::events::EventCtl) -> (HashMap<u16, String>, Vec<u16>) {
     let claims = std::mem::take(&mut ev.claims);
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     let now = Instant::now();
     let mut found: Vec<String> = vec![];
     for n in w.npcs.list.iter().filter(|n| crate::events::is_event_npc(n.ntype)) {
@@ -1939,7 +1940,7 @@ pub fn plan_renames(s: &mut Shared) {
 /// account + save file (scripts/rcarmy-rename.sh), then relog it under the new name. One bot at a time.
 pub async fn rename_step(sh: &Arc<Mutex<Shared>>) {
     let ready = {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         match s.renaming.clone() {
             None => {
                 let busy = |s: &Shared, n: &str| [&s.trade, &s.bank_q, &s.rescue_q, &s.return_q, &s.var_q, &s.courier_q].iter().any(|q| q.current.as_deref() == Some(n));
@@ -1964,7 +1965,7 @@ pub async fn rename_step(sh: &Arc<Mutex<Shared>>) {
     let (oa, na) = (o.clone(), n.clone());
     let out = tokio::task::spawn_blocking(move || std::process::Command::new("scripts/rcarmy-rename.sh").arg(&oa).arg(&na).output()).await
         .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     s.renaming = None;
     s.parked.remove(&o);
     match out {
@@ -2021,7 +2022,7 @@ const BASE_NAMES: [&str; 60] = ["Runelord", "Pebble", "Flint", "Shale", "Cobble"
 fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     // no goal yet (courier_tick hasn't run since a hot reload): stay put. Defaulting to Varrock sent the Falador
     // courier on a ~200-tile round trip after every reload, starving the Falador ferries (2026-11-15).
-    let Some(goal) = COURIER_GOAL.lock().unwrap().get(name).copied() else { return vec![] };
+    let Some(goal) = COURIER_GOAL.lock().get(name).copied() else { return vec![] };
     match w.region() {
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),
@@ -2041,10 +2042,10 @@ fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
 }
 
 /// crafter-cycle trace point (first occurrence per cycle)
-pub fn tt(sh: &Arc<Mutex<Shared>>, what: &'static str) { let mut s = sh.lock().unwrap(); if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != what) { s.tt.push((what, Instant::now())); } }
+pub fn tt(sh: &Arc<Mutex<Shared>>, what: &'static str) { let mut s = sh.lock(); if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != what) { s.tt.push((what, Instant::now())); } }
 /// the load landed in the crafter's inventory: log the cycle's timeline (ms and ~ticks after the previous landing), start the next
 pub fn tt_land(sh: &Arc<Mutex<Shared>>, from: &str) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if let Some(t0) = s.tt_t0 {
         let total = t0.elapsed().as_millis();
         let parts: Vec<String> = s.tt.iter().map(|(w, t)| format!("{w} {}", t.duration_since(t0).as_millis())).collect();
@@ -2067,7 +2068,7 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let at_fal = surface && w.dist(site().bank.0, site().bank.1) <= 4; // the ferry bank (Falador east for air, Edgeville for body)
     let recent = in_trade(w) || [&*tc, &*tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)));
     let goal = {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         let me = Some(name.to_string());
         let gone = |s: &Shared, r: &Option<String>| r.as_ref().is_some_and(|n| s.live.get(n).is_some_and(|l| !l.online)); // (no entry yet = just reloaded, not gone)
         if gone(&s, &s.var_owner.clone()) { s.var_owner = None; }
@@ -2104,18 +2105,18 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // a changed goal cancels the walk in progress (a route runs to its end otherwise: the Falador courier ran
     // ~200 tiles to Varrock and back after each hot reload, 2026-11-15); undecided = stand still (courier_plan)
     {
-        let mut g = COURIER_GOAL.lock().unwrap();
+        let mut g = COURIER_GOAL.lock();
         let prev = if goal == UNDECIDED { g.remove(name) } else { g.insert(name.to_string(), goal) };
         if prev != Some(goal) && exec.busy() && !in_trade(w) && exec.label().starts_with("walk") { exec.set(vec![]); }
     }
     if exec.busy() { return; }
     match goal {
-        0 if at_var && sh.lock().unwrap().var_owner.as_deref() == Some(name) => desk_tick(w, out, sh, tc, Desk::Varrock),
-        1 if at_fal && (notes > 0 || in_trade(w)) && sh.lock().unwrap().fal_courier.is_some() => runner_trade(name, w, out, sh, tr, Desk::Courier),
+        0 if at_var && sh.lock().var_owner.as_deref() == Some(name) => desk_tick(w, out, sh, tc, Desk::Varrock),
+        1 if at_fal && (notes > 0 || in_trade(w)) && sh.lock().fal_courier.is_some() => runner_trade(name, w, out, sh, tr, Desk::Courier),
         2 if at_fal => {
-            let receiving = { let s = sh.lock().unwrap(); s.courier_q.current.is_some() || (!s.courier_q.queue.is_empty() && s.bank_q.current.as_deref() != Some(name)) };
+            let receiving = { let s = sh.lock(); s.courier_q.current.is_some() || (!s.courier_q.queue.is_empty() && s.bank_q.current.as_deref() != Some(name)) };
             if receiving { desk_tick(w, out, sh, tc, Desk::Courier); }
-            else if (notes > 0 || in_trade(w)) && sh.lock().unwrap().bank_owner.is_some() { runner_trade(name, w, out, sh, tr, Desk::Bank); }
+            else if (notes > 0 || in_trade(w)) && sh.lock().bank_owner.is_some() { runner_trade(name, w, out, sh, tr, Desk::Bank); }
         }
         _ => {}
     }
@@ -2246,7 +2247,7 @@ mod plant_turn_tests {
         events_observe("Near", &wa, &sh, &mut ea);
         ea.trying.push(7);
         events_observe("Near", &wa, &sh, &mut ea);
-        sh.lock().unwrap().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
+        sh.lock().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
         assert!(events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "after the grace anyone may try");
     }
 
@@ -2439,7 +2440,7 @@ mod trade_tick_tests {
     #[test]
     fn crafter_no_answer_in_the_window_gap() {
         let sh = shared();
-        sh.lock().unwrap().trade.req = Some(("Gia".into(), Instant::now()));
+        sh.lock().trade.req = Some(("Gia".into(), Instant::now()));
         let w = World::default();
         let mut tc = TradeCtl { seen: Some(Instant::now()), ..Default::default() };
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);

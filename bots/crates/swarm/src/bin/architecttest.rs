@@ -5,7 +5,8 @@
 //!  3. 700 law runes (stackable, offer-X)                     4. a gift: 123 coins (obj995, on no toll list)
 //!   RSARMY_TALLY=/path/ledger.jsonl cargo run --release --bin architecttest -- --port 53624 --web-port 18918
 use anyhow::{Context, Result};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 use swarm::army::Shared;
 use swarm::desk::DeskCtl;
@@ -111,7 +112,7 @@ async fn main() -> Result<()> {
         println!("  Architect bank now: steel {} yew {} bones {} swordfish {} law {} coins {}", a.w.bank.count(2353), a.w.bank.count(1515), a.w.bank.count(532), a.w.bank.count(373), a.w.bank.count(563), a.w.bank.count(995));
         if rec.len() != 1 { println!("FAIL case {label}: expected exactly one ledger line, got {}", rec.len()); failed += 1; }
     }
-    let ev: Vec<String> = sh.lock().unwrap().events.iter().filter(|e| e.contains("RATE") || e.contains("TALLY")).cloned().collect();
+    let ev: Vec<String> = sh.lock().events.iter().filter(|e| e.contains("RATE") || e.contains("TALLY")).cloned().collect();
     for e in ev { println!("{e}"); }
     a.ss.out.logout(); g.ss.out.logout(); a.ss.flush().await?; g.ss.flush().await?;
     tokio::time::sleep(Duration::from_secs(2)).await;

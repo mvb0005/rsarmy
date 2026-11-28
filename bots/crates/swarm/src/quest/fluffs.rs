@@ -5,7 +5,8 @@
 //! Stages (quests.json): 0 not started, 1 started, 2 paid the boy, 3 gave milk, 4 gave the sardine, 5 rescued,
 //! 6 complete.
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 
 use super::{Do, Quest};
 use crate::world::World;
@@ -149,7 +150,7 @@ static SEARCH: LazyLock<Mutex<HashMap<u16, (usize, u64)>>> = LazyLock::new(Defau
 
 fn next_crate(w: &World) -> Do {
     let key = w.pid.unwrap_or(0);
-    let mut m = SEARCH.lock().unwrap();
+    let mut m = SEARCH.lock();
     let e = m.entry(key).or_insert((0, w.msg_seq));
     if w.msg_since(e.1, "You find nothing") { *e = ((e.0 + 1) % CRATES.len(), w.msg_seq); }
     Do::OpNpcNear { npc: CRATE, op: 1, at: CRATES[e.0], gives: KITTENS, msg: "You find nothing" }

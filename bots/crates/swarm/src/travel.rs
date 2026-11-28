@@ -63,20 +63,21 @@ impl State {
 /// spectate-web's /paths, which the dashboard's map draws.
 pub mod paint {
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, Once};
+    use std::sync::{Arc, Once};
+    use parking_lot::Mutex;
     use crate::webwalk::render::Render;
     struct Entry { r: Arc<Render>, k: usize, eta: u32, at: std::time::Instant }
     static LIVE: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
     static WRITER: Once = Once::new();
     pub fn set(name: &str, r: &Arc<Render>, k: usize, eta: u32) {
         WRITER.call_once(start);
-        LIVE.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), Entry { r: r.clone(), k, eta, at: std::time::Instant::now() });
+        LIVE.lock().get_or_insert_with(HashMap::new).insert(name.to_string(), Entry { r: r.clone(), k, eta, at: std::time::Instant::now() });
     }
-    pub fn clear(name: &str) { if let Some(m) = LIVE.lock().unwrap().as_mut() { m.remove(name); } }
+    pub fn clear(name: &str) { if let Some(m) = LIVE.lock().as_mut() { m.remove(name); } }
     /// the poly point a bot walks towards: step k's end, counted the way Render::poly counts (doors have no end)
     fn next_point(r: &Render, k: usize) -> usize { 1 + r.steps.iter().take(k).filter(|s| s.end().is_some()).count() }
     pub fn snapshot() -> serde_json::Value {
-        let mut g = LIVE.lock().unwrap();
+        let mut g = LIVE.lock();
         // a trip the role replaced (exec.set) never reports finishing: drop entries not updated for 10 s
         if let Some(m) = g.as_mut() { m.retain(|_, e| e.at.elapsed() < std::time::Duration::from_secs(10)); }
         let mut paths = serde_json::Map::new();
@@ -136,14 +137,14 @@ pub fn avoid() -> Avoid {
     let all = crate::nav::recent_deaths();
     let mut deaths: Vec<(i32, i32)> = all.iter().copied().filter(|d| all.iter().filter(|o| (o.0 - d.0).abs().max((o.1 - d.1).abs()) <= 2 * DEATH_R).count() >= 2).collect();
     deaths.sort();
-    let mut f = FAILED.lock().unwrap();
+    let mut f = FAILED.lock();
     f.retain(|(_, t)| t.elapsed() < FAIL_WINDOW);
     let mut transports: Vec<String> = f.iter().map(|(id, _)| id.clone()).filter(|id| f.iter().filter(|(o, _)| o == id).count() >= FAIL_BLOCK).collect();
     transports.sort();
     transports.dedup();
     Avoid { deaths, transports }
 }
-static FAILED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+static FAILED: parking_lot::Mutex<Vec<(String, Instant)>> = parking_lot::Mutex::new(Vec::new());
 
 /// Ask the render service for this bot's trip to `goal` the way the army's planners do (`fast`, the live avoid layer),
 /// so a planner's check and the Travel that follows share one cache key. None: no map data, or no position.
@@ -270,7 +271,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
             }
             // a transport that failed repeatedly is avoided for 10 minutes by every bot
             if let (Some(step), Some(svc)) = (st.render.as_ref().and_then(|r| step_of(r, tl.k)), Service::get()) {
-                if let Some(id) = transport_id(svc.graph(), step) { FAILED.lock().unwrap().push((id, Instant::now())); }
+                if let Some(id) = transport_id(svc.graph(), step) { FAILED.lock().push((id, Instant::now())); }
             }
             replan(st, name, w, &why)
         }

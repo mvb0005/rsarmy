@@ -19,7 +19,8 @@
 //!   `.tui/handover.json` (the volume survives deploys), so a re-read control file never runs it twice. A side with
 //!   nothing to give (pack + bank < n) ends at once. MAX_TIME without a trade: abandoned, retried after RETRY.
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use rs_proto::chat::norm_name;
@@ -98,23 +99,23 @@ pub fn parse_auto(v: &serde_json::Value) -> Option<Auto> {
         peers: v["peers"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect()).unwrap_or_default(),
     })
 }
-pub fn set_control(v: &serde_json::Value, auto: &serde_json::Value) { *ENTRIES.lock().unwrap() = parse(v); *AUTO.lock().unwrap() = parse_autos(auto); }
+pub fn set_control(v: &serde_json::Value, auto: &serde_json::Value) { *ENTRIES.lock() = parse(v); *AUTO.lock() = parse_autos(auto); }
 /// this pod's own line members that want `want` (every status tick)
-pub fn want_local(want: &str, names: Vec<String>) { WANT_LOCAL.lock().unwrap().insert(want.to_string(), names); }
+pub fn want_local(want: &str, names: Vec<String>) { WANT_LOCAL.lock().insert(want.to_string(), names); }
 /// the peers' `split.<want>_want` (rcarmy's poll; a failed poll keeps the last answer)
-pub fn want_remote(want: &str, names: Vec<String>) { WANT_REMOTE.lock().unwrap().insert(want.to_string(), names); }
+pub fn want_remote(want: &str, names: Vec<String>) { WANT_REMOTE.lock().insert(want.to_string(), names); }
 /// where the templates read the wanted names from ("host:port", GET /status), every template's
 pub fn peers() -> Vec<String> {
     let mut p: Vec<String> = vec![];
-    for a in AUTO.lock().unwrap().iter() { for x in &a.peers { if !p.contains(x) { p.push(x.clone()); } } }
+    for a in AUTO.lock().iter() { for x in &a.peers { if !p.contains(x) { p.push(x.clone()); } } }
     p
 }
 /// the hand-written entries, then per template one auto entry per wanted name (local first) that no other entry covers
 fn entries() -> Vec<Entry> {
-    let mut v = ENTRIES.lock().unwrap().clone();
-    let autos = AUTO.lock().unwrap().clone();
+    let mut v = ENTRIES.lock().clone();
+    let autos = AUTO.lock().clone();
     if autos.is_empty() { return v; }
-    let (l, r) = (WANT_LOCAL.lock().unwrap().clone(), WANT_REMOTE.lock().unwrap().clone());
+    let (l, r) = (WANT_LOCAL.lock().clone(), WANT_REMOTE.lock().clone());
     for a in &autos {
         for n in l.get(&a.want).into_iter().flatten().chain(r.get(&a.want).into_iter().flatten()) {
             let e = a.entry(n);
@@ -125,18 +126,18 @@ fn entries() -> Vec<Entry> {
 }
 /// an errand from a current template: it runs to done or abandoned, whatever the wanted list does meanwhile (a member
 /// that ate up to FOOD_LOW, or one poll that missed it, must not cancel a trade in progress)
-fn from_auto(e: &Entry) -> bool { AUTO.lock().unwrap().iter().any(|a| a.made(e)) }
+fn from_auto(e: &Entry) -> bool { AUTO.lock().iter().any(|a| a.made(e)) }
 
-fn done(key: &str) -> bool { DONE.lock().unwrap().contains(key) }
+fn done(key: &str) -> bool { DONE.lock().contains(key) }
 fn mark_done(key: &str) {
-    let mut d = DONE.lock().unwrap();
+    let mut d = DONE.lock();
     d.insert(key.to_string());
     if let Ok(t) = serde_json::to_string(&*d) { let _ = std::fs::write(DONE_PATH, t); }
 }
 
 /// the next entry this bot has a side in (not done, not inside its retry wait)
 fn next_for(name: &str) -> Option<(Entry, bool)> {
-    let ab = ABANDONED.lock().unwrap();
+    let ab = ABANDONED.lock();
     entries().into_iter().filter(|e| !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| t.elapsed() > RETRY))
         .find_map(|e| if e.from.eq_ignore_ascii_case(name) { Some((e, true)) } else if e.to.eq_ignore_ascii_case(name) { Some((e, false)) } else { None })
 }
@@ -144,7 +145,7 @@ fn next_for(name: &str) -> Option<(Entry, bool)> {
 /// a hand-over is waiting for this bot (the role leaves an altar for it: tick starts only on the surface)
 pub fn pending(name: &str) -> bool { next_for(name).is_some() }
 /// on a hand-over errand: the bot's own plan, fights and role desks wait
-pub fn busy(name: &str) -> bool { ACTIVE.lock().unwrap().contains_key(name) }
+pub fn busy(name: &str) -> bool { ACTIVE.lock().contains_key(name) }
 
 #[derive(Debug, Clone)]
 pub struct Hand {
@@ -310,14 +311,14 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
 /// Every think, any job: start our next hand-over at a `safe` moment (no fight, no quest step, no trade), and run it.
 /// true while one runs (the caller skips the bot's own plan and role loop).
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::sync::Arc<Mutex<crate::army::Shared>>, safe: bool) -> bool {
-    let mut active = ACTIVE.lock().unwrap();
+    let mut active = ACTIVE.lock();
     if !active.contains_key(name) {
         let Some((e, giver)) = next_for(name) else { return false };
         if !safe || w.region() != Region::Surface || crate::army::in_trade(w) {
-            let mut n = NOT_SAFE.lock().unwrap();
+            let mut n = NOT_SAFE.lock();
             if n.get(name).is_none_or(|t| t.elapsed() > WHY_EVERY) {
                 n.insert(name.to_string(), Instant::now()); drop(n); drop(active);
-                sh.lock().unwrap().event(format!("{name}: HANDOVER {} → {} pending: not now (safe {safe}, region {:?}, trading {})", e.from, e.to, w.region(), crate::army::in_trade(w)));
+                sh.lock().event(format!("{name}: HANDOVER {} → {} pending: not now (safe {safe}, region {:?}, trading {})", e.from, e.to, w.region(), crate::army::in_trade(w)));
             }
             return false;
         }
@@ -325,14 +326,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         active.insert(name.to_string(), Hand::new(e, giver, Instant::now()));
         drop(active);
         exec.set(vec![]);
-        sh.lock().unwrap().event(format!("{name}: {line}"));
-        active = ACTIVE.lock().unwrap();
+        sh.lock().event(format!("{name}: {line}"));
+        active = ACTIVE.lock();
     }
     // the entry left the control file (or changed, a new bank): drop the errand
     if active.get(name).is_some_and(|h| !from_auto(&h.e) && !entries().contains(&h.e)) {
         let h = active.remove(name).unwrap(); drop(active);
         exec.set(vec![]);
-        sh.lock().unwrap().event(format!("{name}: HANDOVER {} → {} {} x{}: cancelled (no longer in the control file as it was)", h.e.from, h.e.to, h.e.obj, h.e.n));
+        sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: cancelled (no longer in the control file as it was)", h.e.from, h.e.to, h.e.obj, h.e.n));
         return false;
     }
     let Some(h) = active.get_mut(name) else { return false };
@@ -364,27 +365,27 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             mark_done(&key);
             // what's left of a stack goes back after our last errand (bank non-essentials)
             if giver && w.has(obj) && at_bank(w, b) && next_for(name).is_none() { exec.set(vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(obj)], timeout: 30 }]); }
-            sh.lock().unwrap().event(format!("{name}: {tag}: done, {why}"));
+            sh.lock().event(format!("{name}: {tag}: done, {why}"));
             return false;
         }
         Do::Lost(why) => {
             let key = h.e.key();
             active.remove(name); drop(active);
-            ABANDONED.lock().unwrap().insert(key, Instant::now());
-            sh.lock().unwrap().event(format!("{name}: {tag}: LOST, not given to the receiver ({why}); not marked done"));
+            ABANDONED.lock().insert(key, Instant::now());
+            sh.lock().event(format!("{name}: {tag}: LOST, not given to the receiver ({why}); not marked done"));
             return false;
         }
         Do::Abandon(why) => {
             let key = h.e.key();
             active.remove(name); drop(active);
-            ABANDONED.lock().unwrap().insert(key, Instant::now());
+            ABANDONED.lock().insert(key, Instant::now());
             exec.set(vec![]);
-            sh.lock().unwrap().event(format!("{name}: {tag}: abandoned ({why}); again in {} min", RETRY.as_secs() / 60));
+            sh.lock().event(format!("{name}: {tag}: abandoned ({why}); again in {} min", RETRY.as_secs() / 60));
             return false;
         }
     }
     drop(active);
-    if let Some(l) = waiting { sh.lock().unwrap().event(l); }
+    if let Some(l) = waiting { sh.lock().event(l); }
     true
 }
 

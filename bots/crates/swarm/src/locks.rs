@@ -12,7 +12,8 @@
 //! with `bots/tools/freeze-sample.py symbolize`). The handler is async-signal-safe: no allocation, no locks, raw writes.
 use std::panic::Location;
 use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::Duration;
 
 use crate::army::Shared;
@@ -28,11 +29,11 @@ pub const STALE_S: u64 = 20;
 /// still stale after this long: exit for a supervised restart
 pub const ABORT_S: u64 = 180;
 
-/// (name, held) for one static mutex: held = another thread has it right now (a poisoned lock is not "held")
+/// (name, held) for one static mutex: held = another thread has it right now (parking_lot: no poisoning, F18)
 #[macro_export]
 macro_rules! held {
     ($v:expr, $m:expr) => {
-        $v.push((concat!(module_path!(), "::", stringify!($m)), matches!($m.try_lock(), Err(std::sync::TryLockError::WouldBlock))))
+        $v.push((concat!(module_path!(), "::", stringify!($m)), $m.try_lock().is_none()))
     };
 }
 
@@ -51,7 +52,7 @@ impl Site {
 }
 
 fn probe(sh: &Arc<Mutex<Shared>>) -> Vec<(&'static str, bool)> {
-    let mut v = vec![("Shared", matches!(sh.try_lock(), Err(TryLockError::WouldBlock)))];
+    let mut v = vec![("Shared", sh.try_lock().is_none())];
     crate::supply::lock_probe(&mut v);
     crate::quest::role::lock_probe(&mut v);
     crate::farm::lock_probe(&mut v);

@@ -5,7 +5,8 @@
 //! Smiths handed a courier at `ware_in`, wares the couriers gave the Steels `supply_out:*`, orders filled = equipped).
 //! Counts are since the pod started; the clock starts at the first look, so a fresh pod does not read as stalled at once.
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 use std::time::Instant;
 
 pub const LINKS: [&str; 6] = ["smelted", "ferried", "made", "handed", "delivered", "equipped"];
@@ -14,10 +15,10 @@ static LINKS_STATE: LazyLock<Mutex<HashMap<&'static str, Link>>> = LazyLock::new
 
 fn link<'a>(m: &'a mut HashMap<&'static str, Link>, k: &'static str) -> &'a mut Link { m.entry(k).or_insert_with(|| Link { n: 0, last: Instant::now(), seen: None }) }
 /// `n` more of `link` happened now
-pub fn bump(k: &'static str, n: u64) { if n > 0 { let mut m = LINKS_STATE.lock().unwrap(); let l = link(&mut m, k); l.n += n; l.last = Instant::now(); } }
+pub fn bump(k: &'static str, n: u64) { if n > 0 { let mut m = LINKS_STATE.lock(); let l = link(&mut m, k); l.n += n; l.last = Instant::now(); } }
 /// a link measured by a running total (a desk's moved count, bars held): the rise since the last look is progress; the first look is the baseline
 pub fn observe(k: &'static str, total: u64) {
-    let mut m = LINKS_STATE.lock().unwrap(); let l = link(&mut m, k);
+    let mut m = LINKS_STATE.lock(); let l = link(&mut m, k);
     if let Some(was) = l.seen { if total > was { l.n += total - was; l.last = Instant::now(); } }
     l.seen = Some(total);
 }
@@ -31,7 +32,7 @@ pub fn observe_all(s: &crate::army::Shared, bars_total: u64) {
     observe("equipped", crate::supply::given_total());
 }
 pub fn status() -> serde_json::Value {
-    let m = LINKS_STATE.lock().unwrap();
+    let m = LINKS_STATE.lock();
     LINKS.iter().map(|k| (k.to_string(), match m.get(k) { Some(l) => serde_json::json!({ "n": l.n, "idle_s": l.last.elapsed().as_secs() }), None => serde_json::json!({ "n": 0, "idle_s": 0 }) })).collect::<serde_json::Map<_, _>>().into()
 }
 
@@ -41,7 +42,7 @@ mod tests {
     #[test]
     fn observe_counts_rises_only() {
         observe("t_obs", 10); observe("t_obs", 15); observe("t_obs", 12); observe("t_obs", 14);
-        let m = LINKS_STATE.lock().unwrap();
+        let m = LINKS_STATE.lock();
         assert_eq!(m["t_obs"].n, 7, "5 + 2; the first look and falls count nothing");
     }
     #[test]

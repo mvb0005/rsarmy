@@ -22,7 +22,8 @@
 //!   (the user playing it) simply fails; the swarm's login retry backs off, so the bot is a polite guest.
 use std::collections::HashMap;
 use std::io::Write;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use rs_proto::chat::norm_name;
@@ -97,11 +98,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     // Work claims by PM
     for (from, text, at) in w.pms.iter() {
         let key = (norm_name(from), text.clone(), *at);
-        if let Some(slug) = parse_claim(text) { if SEEN_PMS.lock().unwrap().insert(key.clone()) { CLAIMS.lock().unwrap().insert(key.0, (slug, Instant::now())); } }
+        if let Some(slug) = parse_claim(text) { if SEEN_PMS.lock().insert(key.clone()) { CLAIMS.lock().insert(key.0, (slug, Instant::now())); } }
     }
     // requests heard: whoever is in view joins the line (foreign names: mirrored into live, never a roster member)
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         for who in w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:")) {
             let Some(pid) = pid_of(w, who) else { continue };
             if !s.roster.iter().any(|m| norm_name(&m.name) == norm_name(who)) {
@@ -140,12 +141,12 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     // a giver that asked this very frame therefore answers on the next think, one tick later)
     for who in w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:")) { desk::heard_request(sh, &[&DESK], who, w.frames); }
     // book completed trades
-    let done: Vec<desk::Delivered> = { let mut s = sh.lock().unwrap(); s.desks.get_mut(DESK.name).map(|d| d.delivered.drain(..).collect()).unwrap_or_default() };
+    let done: Vec<desk::Delivered> = { let mut s = sh.lock(); s.desks.get_mut(DESK.name).map(|d| d.delivered.drain(..).collect()).unwrap_or_default() };
     for d in done {
-        let work = { let mut c = CLAIMS.lock().unwrap(); match c.get(&norm_name(&d.partner)) { Some((slug, t)) if t.elapsed() < CLAIM_TTL => { let s = slug.clone(); c.remove(&norm_name(&d.partner)); Some(s) } _ => None } };
+        let work = { let mut c = CLAIMS.lock(); match c.get(&norm_name(&d.partner)) { Some((slug, t)) if t.elapsed() < CLAIM_TTL => { let s = slug.clone(); c.remove(&norm_name(&d.partner)); Some(s) } _ => None } };
         let rec = record(&d.partner, &d.items, d.ticks, d.at, work.as_deref());
         append(&rec);
-        sh.lock().unwrap().event(format!("TALLY {rec}"));
+        sh.lock().event(format!("TALLY {rec}"));
     }
 }
 

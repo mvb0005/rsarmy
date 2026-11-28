@@ -14,7 +14,8 @@
 //! can't reach, a closed door) would hold a Steel for hours.
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use super::{Plan, Run};
@@ -67,7 +68,7 @@ static CONFIRMED: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Default
 /// at most this many Steels at once on a quest nobody has completed yet
 const SCOUTS: usize = 2;
 /// the quests confirmed so far (status JSON, tests)
-pub fn confirmed() -> HashSet<&'static str> { CONFIRMED.lock().unwrap().clone() }
+pub fn confirmed() -> HashSet<&'static str> { CONFIRMED.lock().clone() }
 
 /// one-shot steps (finish in one trip) planned more than this many times in a row: a loop (role: `repeat`)
 const MAX_REPEAT: u32 = 12;
@@ -78,7 +79,7 @@ fn one_shot(d: &super::Do) -> bool {
 
 /// control "quest_hold": quest ids no Steel takes (one on it drops it at its next think); absent / empty = none
 pub static HOLD: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
-fn held(q: &str) -> bool { let h = HOLD.lock().unwrap(); !h.is_empty() && (h.contains(q) || h.contains(super::qkey(q))) }
+fn held(q: &str) -> bool { let h = HOLD.lock(); !h.is_empty() && (h.contains(q) || h.contains(super::qkey(q))) }
 
 /// control "steel_quests"
 pub static TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -146,8 +147,8 @@ fn order_id(qid: &'static str) -> &'static str {
 pub(crate) static BOTS_SITE: crate::locks::Site = crate::locks::Site::new();
 /// BOTS, with the caller's file:line recorded for the freeze report
 #[track_caller]
-fn lock_bots() -> std::sync::MutexGuard<'static, HashMap<String, Bot>> {
-    let g = BOTS.lock().unwrap_or_else(|e| e.into_inner());
+fn lock_bots() -> parking_lot::MutexGuard<'static, HashMap<String, Bot>> {
+    let g = BOTS.lock();
     BOTS_SITE.mark();
     g
 }
@@ -341,9 +342,9 @@ static DRAFT: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::d
 /// courier.rs). Not re-dealt by `refresh`; the owner adds and removes it.
 static GUESTS: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
 /// `name` does quest `id` through this role from now on (rcarmy's session hooks follow `active`)
-pub fn guest(name: &str, id: &'static str) { GUESTS.lock().unwrap().insert(name.to_string(), id); }
-pub fn unguest(name: &str) { GUESTS.lock().unwrap().remove(name); }
-fn guest_of(name: &str) -> Option<&'static str> { GUESTS.lock().unwrap().get(name).copied() }
+pub fn guest(name: &str, id: &'static str) { GUESTS.lock().insert(name.to_string(), id); }
+pub fn unguest(name: &str) { GUESTS.lock().remove(name); }
+fn guest_of(name: &str) -> Option<&'static str> { GUESTS.lock().get(name).copied() }
 static BOTS: LazyLock<Mutex<HashMap<String, Bot>>> = LazyLock::new(Default::default);
 /// lines for the army event log, drained by `events`
 static LOG: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
@@ -359,18 +360,18 @@ static COIN_ASK: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::
 static COIN_REFUSED: LazyLock<Mutex<HashMap<String, (Instant, String)>>> = LazyLock::new(Default::default);
 const COIN_RETRY: Duration = Duration::from_secs(600);
 /// the coins this Steel is collecting at the treasury now, if any
-pub fn coin_ask(name: &str) -> Option<u32> { COIN_ASK.lock().unwrap().get(name).copied() }
+pub fn coin_ask(name: &str) -> Option<u32> { COIN_ASK.lock().get(name).copied() }
 /// control key `coin_test`: put this Steel on the treasury's book as if a quest lacked fare money (toolkit 09 phase 2 test)
-pub fn coins_want(name: &str) { COIN_ASK.lock().unwrap().insert(name.to_string(), QUEST_COINS); }
+pub fn coins_want(name: &str) { COIN_ASK.lock().insert(name.to_string(), QUEST_COINS); }
 /// topped up (or the ask ended): stop collecting
-pub fn coins_done(name: &str) { COIN_ASK.lock().unwrap().remove(name); }
+pub fn coins_done(name: &str) { COIN_ASK.lock().remove(name); }
 /// the treasury can't pay now: the next plan gives the quest up (retried later like any stuck quest)
 pub fn coins_refused(name: &str, why: &str) {
-    COIN_ASK.lock().unwrap().remove(name);
-    COIN_REFUSED.lock().unwrap().insert(name.to_string(), (Instant::now(), why.to_string()));
+    COIN_ASK.lock().remove(name);
+    COIN_REFUSED.lock().insert(name.to_string(), (Instant::now(), why.to_string()));
 }
 fn refused(name: &str) -> Option<String> {
-    COIN_REFUSED.lock().unwrap().get(name).filter(|(t, _)| t.elapsed() < COIN_RETRY).map(|(_, why)| why.clone())
+    COIN_REFUSED.lock().get(name).filter(|(t, _)| t.elapsed() < COIN_RETRY).map(|(_, why)| why.clone())
 }
 // ---- iron bars from the fleet (fleet.rs bar_out desk, the iron smiths' keeper; The Knight's Sword, user 2026-11-18)
 /// name → (bars it must hold, when it started waiting)
@@ -380,18 +381,18 @@ static BAR_REFUSED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(De
 const BAR_WAIT: Duration = Duration::from_secs(10 * 60);
 const BAR_RETRY: Duration = Duration::from_secs(30 * 60);
 /// the bars this Steel is collecting at the bar desk now, if any
-pub fn bar_ask(name: &str) -> Option<u32> { BAR_ASK.lock().unwrap().get(name).map(|(n, _)| *n) }
+pub fn bar_ask(name: &str) -> Option<u32> { BAR_ASK.lock().get(name).map(|(n, _)| *n) }
 /// holding them (or the ask ended): stop collecting
-pub fn bars_done(name: &str) { BAR_ASK.lock().unwrap().remove(name); }
+pub fn bars_done(name: &str) { BAR_ASK.lock().remove(name); }
 /// A step toward the bars the quest's requirements still lack (quest::wants): to the bar desk and wait there; None when
 /// nothing is wanted, or the last wait ran out within BAR_RETRY.
 fn bar_trip(name: &str, w: &World, only: Option<&'static str>) -> Option<Vec<Action>> {
     let Some((obj, n)) = ORDER.iter().filter(|q| only.is_none_or(|g| g == **q)).find_map(|q| super::wants(q, w)) else { bars_done(name); return None };
     if obj != crate::fleet::IRON_BAR { return None; }
-    if BAR_REFUSED.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < BAR_RETRY) { return None; }
+    if BAR_REFUSED.lock().get(name).is_some_and(|t| t.elapsed() < BAR_RETRY) { return None; }
     let target = w.inv.count(obj) + n;
     let since = {
-        let mut a = BAR_ASK.lock().unwrap();
+        let mut a = BAR_ASK.lock();
         let e = a.entry(name.to_string()).or_insert((target, Instant::now()));
         e.0 = e.0.max(target);
         e.1
@@ -399,7 +400,7 @@ fn bar_trip(name: &str, w: &World, only: Option<&'static str>) -> Option<Vec<Act
     if since.elapsed() > BAR_WAIT {
         log(format!("{name}: QUEST no iron bars from the fleet in {} min; combat meanwhile, again in {} min", BAR_WAIT.as_secs() / 60, BAR_RETRY.as_secs() / 60));
         bars_done(name);
-        BAR_REFUSED.lock().unwrap().insert(name.to_string(), Instant::now());
+        BAR_REFUSED.lock().insert(name.to_string(), Instant::now());
         return None;
     }
     let (x, z) = crate::fleet::BAR_SPOT;
@@ -418,7 +419,7 @@ fn coin_trip(name: &str, w: &World) -> Option<Vec<Action>> {
     let (x, z) = crate::fleet::treasury_spot()?;
     // the desk can't pay into a full pack ("no free slot for coins", Mae Steel ×6, 2026-11-19): room first
     if let Some(v) = super::room_trip(w, crate::ids::COINS) { return Some(v); }
-    COIN_ASK.lock().unwrap().entry(name.to_string()).or_insert(QUEST_COINS);
+    COIN_ASK.lock().entry(name.to_string()).or_insert(QUEST_COINS);
     // anywhere inside the coin desk counts as there, as for fleet workers (fleet.rs at_treasury: radius 25). At "≤ 3" a
     // Steel nudged off the spot (the danger guard stepping away from a pickpocketed man, a random event) planned the
     // walk back every think: the exec was never idle for the desk's partner side, and each move click closed the
@@ -429,9 +430,9 @@ fn coin_trip(name: &str, w: &World) -> Option<Vec<Action>> {
 }
 
 /// one line in the army events (Shared::event prints it to the log too)
-fn log(l: String) { LOG.lock().unwrap().push(l); }
+fn log(l: String) { LOG.lock().push(l); }
 /// QUEST lines since the last call (the control poll puts them in the army events)
-pub fn events() -> Vec<String> { std::mem::take(&mut *LOG.lock().unwrap()) }
+pub fn events() -> Vec<String> { std::mem::take(&mut *LOG.lock()) }
 
 /// Re-deal the draft from the roster (every control poll).
 pub fn refresh(s: &Shared) {
@@ -444,12 +445,12 @@ pub fn refresh(s: &Shared) {
     // a bot that finished every quest gives its slot to the next one
     let pick: HashMap<String, usize> = names.into_iter().filter(|n| !bots.get(*n).is_some_and(|b| b.finished)).take(n)
         .enumerate().map(|(i, n)| (n.to_string(), i % ORDER.len())).collect();
-    *DRAFT.lock().unwrap() = pick;
+    *DRAFT.lock() = pick;
 }
 
 /// This Steel is questing now (the session skips its combat ticks, recovery and the stranded check).
 pub fn active(name: &str) -> bool {
-    (DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some())
+    (DRAFT.lock().contains_key(name) || guest_of(name).is_some())
         && !lock_bots().get(name).is_some_and(|b| b.finished || b.rest_until.is_some_and(|t| Instant::now() < t))
 }
 
@@ -508,7 +509,7 @@ pub fn for_bot(id: &str, name: &str) -> bool {
 }
 
 /// Drafted for quests (resting or not): the eater covers its walks to and from the combat sites too.
-pub fn drafted(name: &str) -> bool { DRAFT.lock().unwrap().contains_key(name) || guest_of(name).is_some() }
+pub fn drafted(name: &str) -> bool { DRAFT.lock().contains_key(name) || guest_of(name).is_some() }
 
 /// This Steel's current quest id, if it's on one.
 pub fn current(name: &str) -> Option<&'static str> {
@@ -558,7 +559,7 @@ fn escape_plan(name: &str, w: &World, cur: Option<&'static str>) -> Option<Vec<A
     let on_hazeel = cur == Some("hazeelcult");
     if !on_hazeel { if let Some(v) = super::auto::hazeel::escape_actions(w) { return Some(v); } }
     // and Jungle Potion's Rogue's Purse cave (quest::auto::jungle)
-    let on_jungle = BOTS.lock().unwrap().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
+    let on_jungle = BOTS.lock().get(name).and_then(|b| b.run.as_ref()).is_some_and(|r| r.quest.id == "junglepotion");
     if !on_jungle { if let Some(v) = super::auto::jungle::escape_actions(w) { return Some(v); } }
     // and Death Plateau's (Saba's cave, Tenzing's hut and yard, the secret way, Harold's room: quest::death::leave)
     // (the two quests share Tenzing's hut, yard and the secret way, and each walks them itself: neither escape on either)
@@ -590,10 +591,10 @@ pub fn plan(name: &str, w: &World, rt: &HashMap<String, Route>) -> Option<Vec<Ac
     let esc = escape_plan(name, w, cur);
     if let Some(b) = lock_bots().get_mut(name) { b.escaping = esc.is_some(); }
     if esc.is_some() { return esc; }
-    let offset = DRAFT.lock().unwrap().get(name).copied().unwrap_or(0);
+    let offset = DRAFT.lock().get(name).copied().unwrap_or(0);
     // this Steel's quest list: every green entry is a confirmed completion
     if let Some(d) = super::db() {
-        let mut c = CONFIRMED.lock().unwrap();
+        let mut c = CONFIRMED.lock();
         for id in ORDER {
             if !c.contains(id) && d.quests.get(super::qkey(id)).and_then(|q| super::qstate(w, q.com)) == Some(super::QState::Done) {
                 c.insert(id);
@@ -833,7 +834,7 @@ fn plan_bot(name: &str, b: &mut Bot, w: &World, rt: &HashMap<String, Route>, off
                 if let Some(why) = refused(name) { give_up(name, b, id, &format!("no coins in the bank and none from the treasury ({why})")); continue; }
                 // the whole count the step is short of (Harold's dice: up to 1100), never under the default
                 let want = super::NEED_COINS.with(|c| c.replace(0)).max(QUEST_COINS);
-                if coin_ask(name).is_none() { log(format!("{name}: QUEST {id} out of coins: to the treasury for {want}")); COIN_ASK.lock().unwrap().insert(name.to_string(), want); }
+                if coin_ask(name).is_none() { log(format!("{name}: QUEST {id} out of coins: to the treasury for {want}")); COIN_ASK.lock().insert(name.to_string(), want); }
                 match coin_trip(name, w) {
                     Some(v) => return Some(v),
                     None => { give_up(name, b, id, "no coins in the bank and no treasury spot"); continue; }
@@ -950,7 +951,7 @@ static POCKET_TRIPS: LazyLock<Mutex<HashMap<String, (String, &'static super::box
 /// tile), then the re-plan failed "no path from (0, 2899, 3465) to 0,2901,3465~0" (2026-11-22). Drop the plan (not a
 /// failure): the next plan starts from where the bot is. True when it dropped.
 pub fn pocket_trip_tick(name: &str, w: &World, exec: &mut crate::exec::Exec) -> bool {
-    let mut trips = POCKET_TRIPS.lock().unwrap();
+    let mut trips = POCKET_TRIPS.lock();
     let (Some(Action::Travel(g)), Some((x, z, l))) = (&exec.current, w.pos()) else { trips.remove(name); return false };
     let key = g.key();
     match trips.get(name) {
@@ -992,7 +993,7 @@ pub fn survival_tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mu
     // "walk rec_35" over White Wolf Mountain) or the gap between quests is just as deadly (DIED at 2863,3446, 2026-11-19)
     // poisoned within reach of death: an antipoison, the strange fruit or food, any quest (Ned Steel died of poison in
     // fishingcompo, where only junglepotion's override drank, 2026-11-22). Poison takes hp to 0 (survive::poison_peril)
-    let mut eaters = EATERS.lock().unwrap();
+    let mut eaters = EATERS.lock();
     let eater = eaters.entry(name.to_string()).or_default();
     if eater.cure(w, out) {
         drop(eaters);
@@ -1149,7 +1150,7 @@ mod tests {
         let n = "Test Coins Steel";
         assert_eq!(coin_ask(n), None);
         // (coin_trip needs the fleet sites, which unit tests don't load: the ask it makes is what the session reads)
-        COIN_ASK.lock().unwrap().insert(n.to_string(), QUEST_COINS);
+        COIN_ASK.lock().insert(n.to_string(), QUEST_COINS);
         assert_eq!(coin_ask(n), Some(QUEST_COINS));
         coins_refused(n, "Talc holds 0");
         assert_eq!(coin_ask(n), None, "a refusal ends the ask");
@@ -1183,7 +1184,7 @@ mod tests {
         let Some(d) = super::super::db() else { return }; // no quests.json in this checkout
         if super::super::quest("auto:hazeelcult").is_none() { return; } // no compiled quest graph
         let name = "test hazeel done Steel";
-        DRAFT.lock().unwrap().insert(name.to_string(), ORDER.iter().position(|q| *q == "auto:hazeelcult").unwrap());
+        DRAFT.lock().insert(name.to_string(), ORDER.iter().position(|q| *q == "auto:hazeelcult").unwrap());
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
         w.me.pos = Some((3222, 3218, 0));
@@ -1230,7 +1231,7 @@ mod tests {
     fn a_quest_done_in_its_pocket_escapes_first() {
         let Some(d) = super::super::db() else { return }; // no quests.json in this checkout
         let name = "test pip done Steel";
-        DRAFT.lock().unwrap().insert(name.to_string(), 0);
+        DRAFT.lock().insert(name.to_string(), 0);
         lock_bots().entry(name.to_string()).or_default().run = Some(Run::new(super::super::quest("priestperil").unwrap()));
         let mut w = World::default();
         w.inv.slots = vec![None; 28];
@@ -1378,13 +1379,13 @@ mod tests {
         let rest: Vec<&'static str> = ORDER.iter().copied().filter(|x| *x != "troll").collect();
         let mut b = Bot { run: Some(Run::new(q)), ..Default::default() };
         b.done.extend(rest.iter().copied());
-        HOLD.lock().unwrap().insert("troll".to_string());
+        HOLD.lock().insert("troll".to_string());
         let on = HashMap::new();
         let conf: HashSet<&'static str> = ORDER.iter().copied().collect();
         let _ = plan_bot(name, &mut b, &w, &HashMap::new(), 0, &on, &conf);
         assert!(b.run.as_ref().is_none_or(|r| r.quest.id != "troll"), "held: off troll");
-        assert!(LOG.lock().unwrap().iter().any(|l| l.contains("QUEST hold: Ivo Steel leaves troll")));
-        HOLD.lock().unwrap().clear();
+        assert!(LOG.lock().iter().any(|l| l.contains("QUEST hold: Ivo Steel leaves troll")));
+        HOLD.lock().clear();
         assert!(held("troll") == false && matches!(pick(&Bot { done: rest.iter().copied().collect(), ..Default::default() }, 0, &on, Instant::now(), &conf, |q| !held(q)), Pick::Quest("troll")));
         let mut b = Bot { run: Some(Run::new(q)), ..Default::default() };
         b.done.extend(rest.iter().copied());

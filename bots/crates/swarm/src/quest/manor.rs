@@ -13,7 +13,8 @@
 //! Rooms (flood fill of the web walking collision with doors closed, tests/manor_pockets.rs): the ladder room S (rooms
 //! 7 and 8 joined), the oil room 9, 5, 6, 14 (rooms 1 and 4 joined), 2 and 3.
 use std::collections::{HashMap, VecDeque};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 
 use crate::exec::{Action, Cond};
 use crate::world::World;
@@ -140,7 +141,7 @@ fn action(step: Step, room: Room) -> Action {
 /// lever state it could be in leaves a way: then it holds).
 pub fn toward(name: &str, w: &World, goal: Room) -> Option<Vec<Action>> {
     let room = room_of(w)?;
-    let mut all = BELIEF.lock().unwrap();
+    let mut all = BELIEF.lock();
     let bel = all.entry(name.to_string()).or_insert(Belief { mask: u64::MAX, pending: None });
     observe(bel, w, room);
     if room == goal { return None; }
@@ -175,7 +176,7 @@ pub fn escape(name: &str, w: &World) -> Option<Vec<Action>> {
 }
 
 /// forget a bot's belief (it left the basement)
-pub fn forget(name: &str) { BELIEF.lock().unwrap().remove(name); }
+pub fn forget(name: &str) { BELIEF.lock().remove(name); }
 
 #[cfg(test)]
 mod tests {

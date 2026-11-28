@@ -14,7 +14,8 @@
 //!    window was the Architect's; leftovers go back into the bank. The Architect's tally (architect.rs) is the record.
 //! A finished entry is kept in `.tui/deliver.json` (a re-read control file never runs it twice).
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use rs_proto::chat::norm_name;
@@ -40,13 +41,13 @@ const DONE_PATH: &str = ".tui/deliver.json";
 static ENTRIES: Mutex<Vec<Delivery>> = Mutex::new(Vec::new());
 /// asked in code (`request`); the control key only replaces `ENTRIES`
 static REQS: Mutex<Vec<Delivery>> = Mutex::new(Vec::new());
-fn all() -> Vec<Delivery> { ENTRIES.lock().unwrap().iter().chain(REQS.lock().unwrap().iter()).cloned().collect() }
+fn all() -> Vec<Delivery> { ENTRIES.lock().iter().chain(REQS.lock().iter()).cloned().collect() }
 static DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(std::fs::read_to_string(DONE_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()));
 static ACTIVE: LazyLock<Mutex<HashMap<String, Hand>>> = LazyLock::new(Default::default);
 static ABANDONED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// ask for a delivery (any job, any pod: the entry only needs to reach the giver's own process)
-pub fn request(d: Delivery) { let mut e = REQS.lock().unwrap(); if !e.contains(&d) { e.push(d); } }
+pub fn request(d: Delivery) { let mut e = REQS.lock(); if !e.contains(&d) { e.push(d); } }
 pub fn parse(v: &serde_json::Value) -> Vec<Delivery> {
     v.as_array().map(|a| a.iter().filter_map(|e| Some(Delivery {
         from: e["from"].as_str()?.to_string(),
@@ -54,14 +55,14 @@ pub fn parse(v: &serde_json::Value) -> Vec<Delivery> {
         work: e["work"].as_str().map(str::to_string), tag: e["tag"].as_str().unwrap_or("").to_string(),
     }).filter(|d: &Delivery| !d.items.is_empty())).collect()).unwrap_or_default()
 }
-pub fn set_control(v: &serde_json::Value) { *ENTRIES.lock().unwrap() = parse(v); }
-fn done(key: &str) -> bool { DONE.lock().unwrap().contains(key) }
-fn mark_done(key: &str) { let mut d = DONE.lock().unwrap(); d.insert(key.to_string()); if let Ok(t) = serde_json::to_string(&*d) { let _ = std::fs::write(DONE_PATH, t); } }
+pub fn set_control(v: &serde_json::Value) { *ENTRIES.lock() = parse(v); }
+fn done(key: &str) -> bool { DONE.lock().contains(key) }
+fn mark_done(key: &str) { let mut d = DONE.lock(); d.insert(key.to_string()); if let Ok(t) = serde_json::to_string(&*d) { let _ = std::fs::write(DONE_PATH, t); } }
 fn next_for(name: &str) -> Option<Delivery> {
-    let ab = ABANDONED.lock().unwrap();
+    let ab = ABANDONED.lock();
     all().iter().find(|e| e.from.eq_ignore_ascii_case(name) && !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| t.elapsed() > RETRY)).cloned()
 }
-pub fn busy(name: &str) -> bool { ACTIVE.lock().unwrap().contains_key(name) }
+pub fn busy(name: &str) -> bool { ACTIVE.lock().contains_key(name) }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase { Fetch, Trade, Return }
@@ -197,7 +198,7 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, busy_exec: bool) -> Do {
 /// Every think, any job: start our next delivery at a `safe` moment, and run it. true while one runs (the caller skips
 /// the bot's own plan and role loop).
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<crate::army::Shared>>, safe: bool) -> bool {
-    let mut active = ACTIVE.lock().unwrap();
+    let mut active = ACTIVE.lock();
     if !active.contains_key(name) {
         let Some(d) = next_for(name) else { return false };
         if !safe || w.region() != Region::Surface || crate::army::in_trade(w) { return false; }
@@ -205,14 +206,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         active.insert(name.to_string(), Hand::new(d, Instant::now()));
         drop(active);
         exec.set(vec![]);
-        sh.lock().unwrap().event(format!("{name}: {line}"));
-        active = ACTIVE.lock().unwrap();
+        sh.lock().event(format!("{name}: {line}"));
+        active = ACTIVE.lock();
     }
     if active.get(name).is_some_and(|h| h.phase != Phase::Return && !all().contains(&h.d)) {
         active.remove(name);
         drop(active);
         exec.set(vec![]);
-        sh.lock().unwrap().event(format!("{name}: DELIVER cancelled (no longer requested)")); return false;
+        sh.lock().event(format!("{name}: DELIVER cancelled (no longer requested)")); return false;
     }
     let Some(h) = active.get_mut(name) else { return false };
     let busy_exec = exec.busy() && !exec.traveling();
@@ -233,11 +234,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
                 let key = h.d.key(); active.remove(name);
                 drop(active);
                 mark_done(&key);
-                sh.lock().unwrap().event(format!("{name}: DELIVER done")); return false;
+                sh.lock().event(format!("{name}: DELIVER done")); return false;
             }
             if h.phase == Phase::Return {
                 drop(active);
-                sh.lock().unwrap().event(format!("{name}: DELIVER {why}"));
+                sh.lock().event(format!("{name}: DELIVER {why}"));
                 return true;
             }
             // nothing to give from the fetch
@@ -245,14 +246,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             active.remove(name);
             drop(active);
             mark_done(&key);
-            sh.lock().unwrap().event(format!("{name}: DELIVER {why}")); return false;
+            sh.lock().event(format!("{name}: DELIVER {why}")); return false;
         }
         Do::Abandon(why) => {
             let key = h.d.key();
             active.remove(name);
             drop(active);
-            ABANDONED.lock().unwrap().insert(key, Instant::now()); exec.set(vec![]);
-            sh.lock().unwrap().event(format!("{name}: DELIVER abandoned ({why})")); return false;
+            ABANDONED.lock().insert(key, Instant::now()); exec.set(vec![]);
+            sh.lock().event(format!("{name}: DELIVER abandoned ({why})")); return false;
         }
     }
     true
