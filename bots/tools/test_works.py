@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for works.py sync: allocation, percentages, stage crossings, over-delivery, idempotence.  python3 bots/tools/test_works.py"""
-import importlib.util, os, unittest
+import importlib.util, json, os, unittest
 
 spec = importlib.util.spec_from_file_location("works", os.path.join(os.path.dirname(__file__), "works.py"))
 works = importlib.util.module_from_spec(spec); spec.loader.exec_module(works)
@@ -167,6 +167,20 @@ class TollsV2(unittest.TestCase):
                 else: self.assertEqual(a["qty"], works.size(a), a)
             if owner != "unbanked":
                 self.assertIn("keystone", ks.values(), d["metadata"]["name"])
+
+
+class Tally(unittest.TestCase):
+    def test_tally_merges_pods_and_dedupes(self):
+        import tempfile
+        a, b = row(2, "Ada", "yew_logs", 300), row(1, "Bo", "big_bones", 700)
+        c = dict(a); c["items"] = [dict(a["items"][0], n=301)]     # same time and partner, another trade
+        with tempfile.TemporaryDirectory() as d:
+            f1, f2 = os.path.join(d, "old.jsonl"), os.path.join(d, "new.jsonl")
+            open(f1, "w").write("\n".join(json.dumps(x) for x in (a, b)) + "\nnot json\n")
+            open(f2, "w").write("\n".join(json.dumps(x) for x in (b, c)) + "\n")
+            rows = works.read_tally(f"{f1},{f2}")
+        self.assertEqual(len(rows), 3, "b is in both pods' files: once")
+        self.assertEqual([r["at"] for r in rows], [1, 2, 2], "time order")
 
 
 if __name__ == "__main__":
