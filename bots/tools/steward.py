@@ -37,6 +37,7 @@ DELIVER_CAP = 50_000      # items per deliver entry (one note stack is one slot;
 RUNES_CAP = 400_000       # runes and shafts stack in one slot, and their tolls are counted in hundreds of thousands
 MAX_NEW = 3               # new entries per house per run (each is a trade)
 SETTLE_S = 45 * 60        # an entry not seen in the tally by then is dropped (deliver.rs gives up after 30 min)
+ORDERS_EVERY = 6 * 3600   # a house announces changed orders at most this often
 CLOSED = ("Paid", "Built", "Unlocked")
 # accounts whose pack is working stock, never a giver: the Crafter mid-craft, Smiths at the furnace, Steels in a fight,
 # the desks (their packs are what they hand out)
@@ -249,6 +250,17 @@ def plan_house(house, ctx, prev, items, lv=None):
         it = e["items"][0]
         f = flight_arch if e.get("to", ARCHITECT) == ARCHITECT else flight_cons
         f[it["item"]] = f.get(it["item"], 0) + it["n"]
+    # the steward's book: what it received and hasn't passed on. It banks what it receives, and its bank isn't visible,
+    # so its pack alone would read 0 and the next run would send the same stock again.
+    book = dict(prev.get("book") or {})
+    for e in settled:
+        it = e["items"][0]
+        if e.get("to", ARCHITECT) != ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + e["rise"]
+        elif e["rise"] < it["n"]: book[it["item"]] = 0          # it gave short: it had no more
+    for e in expired:
+        it = e["items"][0]
+        if e.get("to", ARCHITECT) == ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + it["n"]   # never given
+    cons_live = {(e["from"], e["items"][0]["item"]) for e in live if e.get("to", ARCHITECT) != ARCHITECT}
     issued = list(live); new = 0
     for item, need in owed.items():
         hs = [h for h in mine if h["item"] == item]
@@ -273,7 +285,7 @@ def plan_house(house, ctx, prev, items, lv=None):
             rec["requests"] += gap_requests(house, item, need, lv, mine, ctx)
         if not steward or need <= 0: continue
         # consolidation: bring the reserve (less what's in flight to the Architect) to the steward
-        at_steward = hold.get((steward, item), 0)
+        at_steward = max(hold.get((steward, item), 0), book.get(item, 0))
         want = min(res, need - flight_arch.get(item, 0)) - at_steward - flight_cons.get(item, 0)
         kind = "keystone" if "keystone" in kinds else ("stretch" if "stretch" in kinds else "bulk")
         # a move must be worth a trip: at least MIN_MOVE, and for bulk a twentieth of what is owed (a woodcutter's 3,000
@@ -282,7 +294,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         small = 0
         for h in sorted(hs, key=lambda h: -h["n"]):
             if want <= 0 or new >= MAX_NEW: break
-            if h["account"] in (None, steward) or job.get(h["account"]) in PROTECTED_JOBS: continue
+            if h["account"] in (None, steward) or job.get(h["account"]) in PROTECTED_JOBS or (h["account"], item) in cons_live: continue
             n = min(h["n"], want, cap_of(item))
             if n < min(least, want): small += 1; continue
             e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
@@ -296,13 +308,16 @@ def plan_house(house, ctx, prev, items, lv=None):
         if want > 0 and stuck:
             rec["notes"].append(f"{item}: " + ", ".join(f"{h['account']} ({job[h['account']]}) holds {h['n']}" for h in stuck)
                                 + " as working stock: not a giver (it reaches a bank through its own job)")
-        # delivery: what the steward holds now, to the Works in build order
-        give = min(at_steward, need - flight_arch.get(item, 0))
-        for r in [r for r in rows if r["item"] == item and r["owed"] > 0]:
-            if give <= 0 or new >= MAX_NEW: break
-            n = min(give, r["owed"], cap_of(item))
+        # delivery: what the steward holds, to the first Work in build order that still asks. One entry per item in
+        # flight at a time: each settles on its own rise of the tally, so none is mistaken for another and re-sent.
+        if flight_arch.get(item): continue
+        r = next((r for r in rows if r["item"] == item and r["owed"] > 0), None)
+        n = min(at_steward, need, r["owed"] if r else 0, cap_of(item))
+        if n > 0 and new < MAX_NEW:
             e = entry(house, seq, steward, ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item), owner_pod.get(steward)); seq += 1; new += 1
-            rec["deliver"].append(e); issued.append(e); give -= n
+            rec["deliver"].append(e); issued.append(e)
+            book[item] = max(0, book.get(item, 0) - n)
+    rec["book"] = {k: v for k, v in book.items() if v}
     rec["requests"] = merge_requests(rec["requests"])
     rec["issued"] = issued
     rec["nextSeq"] = seq
@@ -361,9 +376,12 @@ def events(prev, rec):
     """what changed since the last record, for the posts: orders, deliveries, keystones landed, asks"""
     ev = []
     def order_key(r): return json.dumps({k: r.get(k) for k in ("type", "item", "skill", "job", "to")}, sort_keys=True)
-    old_orders = {order_key(r) for r in prev.get("requests") or []} | {f"reserve:{k}" for k in prev.get("reserve") or {}}
-    new_orders = {order_key(r) for r in rec["requests"]} | {f"reserve:{k}" for k in rec["reserve"]}
-    if new_orders != old_orders:
+    # orders: when the standing orders (not the reserve, which moves every run) differ from the last ones announced,
+    # and at most every ORDERS_EVERY, so packs filling and emptying don't post every ten minutes
+    new_orders = sorted({order_key(r) for r in rec["requests"] if r["type"] != "ask"})
+    rec["ordersPosted"], rec["ordersAt"] = prev.get("ordersPosted"), prev.get("ordersAt", 0)
+    if new_orders != rec["ordersPosted"] and rec["now"] - rec["ordersAt"] >= ORDERS_EVERY:
+        rec["ordersPosted"], rec["ordersAt"] = new_orders, rec["now"]
         ev.append({"id": f"orders-{rec['now']}", "type": "orders", "requests": [r for r in rec["requests"] if r["type"] != "ask"],
                    "reserve": rec["reserve"]})
     for e in rec["settled"]:
@@ -501,6 +519,9 @@ def post_text(rec, ev, titles, work_titles):
         body = [v["open"], "Orders for the house."]
         if held: body.append("Held for the Architect, not to be spent: " + ", ".join(held) + ".")
         body += [l for l in lines if l]
+        asked = rec.get("asked") or []
+        if asked:
+            body.append("Asked of us: " + listing([f"{count(a['n'], a['item'])} for {mid(titles.get(a['by'], a['by']))}" for a in asked[:3]]) + ".")
         body.append(v["close"])
     elif ev["type"] == "delivery":
         what = count(ev["n"], ev["item"]) if ev["n"] < 13 else f"{ev['n']:,} {name(ev['item'])}"
@@ -538,7 +559,7 @@ def swarm(pod, *args):
 
 
 def read_ctx():
-    states, ctl = {}, {}
+    states, ctl, fallbacks = {}, {}, []
     for p in PODS:
         try: states[p] = json.loads(swarm(p, "state"))
         except Exception as e: print(f"steward: no state from {p} ({e})", file=sys.stderr); states[p] = None
@@ -551,7 +572,7 @@ def read_ctx():
         repo = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(open(os.path.join(ROOT, "infra/k8s/army/factions.yaml"))) if d}
         for f in facs:
             if not f["spec"].get("steward") and (repo.get(f["metadata"]["name"]) or {}).get("steward"):
-                f["spec"]["steward"] = repo[f["metadata"]["name"]]["steward"]
+                f["spec"]["steward"] = repo[f["metadata"]["name"]]["steward"]; fallbacks.append(f"faction {f['metadata']['name']}")
                 print(f"steward: {f['metadata']['name']}: spec.steward from the repo (not applied yet)", file=sys.stderr)
     except (ImportError, OSError) as e:
         print(f"steward: no repo factions.yaml fallback ({e})", file=sys.stderr)
@@ -564,7 +585,9 @@ def read_ctx():
         if any("kind" not in a for a in w["spec"]["aspects"]) and w["metadata"]["name"] in repo_w:
             w["spec"] = repo_w[w["metadata"]["name"]]
             print(f"steward: {w['metadata']['name']}: v2 spec from the repo (not applied yet)", file=sys.stderr)
-    return {"works": works, "factions": facs, "bots": kjson("bots"), "states": states, "control": ctl, "now": int(time.time())}
+            fallbacks.append(f"work {w['metadata']['name']}")
+    return {"works": works, "factions": facs, "bots": kjson("bots"), "states": states, "control": ctl, "now": int(time.time()),
+            "fallbacks": fallbacks}
 
 
 def rec_path(house):
@@ -589,6 +612,10 @@ def plan_all(ctx):
         recs[h] = plan_house(h, ctx, prev, items, lv)
         recs[h]["prevReserveItems"] = {p: list(v) for p, v in (prev.get("reservePods") or {}).items()}
         recs[h]["posted"] = prev.get("posted", [])
+    # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
+    for h, r in recs.items():
+        r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h
+                      for q in ro["requests"] if q["type"] == "ask" and q["to"] == h]
     return recs
 
 
@@ -601,6 +628,7 @@ def summary(r):
     for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} [{e['tag']}]")
     for e in r["deliver"]: out.append(f"  deliver     {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> Architect for {e['work']} [{e['tag']}]")
     for q in r["requests"]: out.append(f"  request {json.dumps(q)}")
+    for q in r.get("asked") or []: out.append(f"  asked of us {json.dumps(q)}")
     for n in r["notes"]: out.append(f"  note: {n}")
     for e in r["events"]: out.append(f"  event {e['type']}: {e['id']}")
     return "\n".join(out)
@@ -635,6 +663,8 @@ def cmd_plan(house, do_apply):
         for pod, p in control_patches(recs, {k: v for k, v in ctx["control"].items() if v}, stewards, houses).items():
             print(f"  {pod}: {json.dumps(p)[:1200]}")
         return
+    if ctx["fallbacks"]:
+        sys.exit("steward: refusing --apply: the live cluster lacks " + ", ".join(ctx["fallbacks"]) + " (apply the CRDs, works.yaml and factions.yaml first; works sync would book v2 items against v1 specs)")
     apply(recs, ctx, houses)
 
 
@@ -666,11 +696,13 @@ def cmd_post(house, do_apply, fresh=False):
             tag = "REJECTED (not in the canon: " + ", ".join(bad) + ")" if bad else ("posted" if do_apply else "dry run")
             print(f"--- {rec['steward']} -> {thread} [{ev['type']}] {tag}\n{body}\n")
             if bad or not do_apply or not thread: continue
-            architect.api("post", {"thread": thread, "author": rec["steward"], "body": body})
+            try:
+                architect.api("post", {"thread": thread, "author": rec["steward"], "body": body})
+            except Exception as e:
+                print(f"    post failed ({e}); it is retried on the next run", file=sys.stderr); continue
             architect.log({"thread": thread, "steward": rec["steward"], "event": ev["id"], "body": body})
-            posted.add(ev["id"])
-        if do_apply:
-            rec["posted"] = sorted(posted)
+            # recorded after each post, so a later failure can't post this one twice
+            posted.add(ev["id"]); rec["posted"] = sorted(posted)
             json.dump(rec, open(rec_path(h), "w"), indent=1)
 
 

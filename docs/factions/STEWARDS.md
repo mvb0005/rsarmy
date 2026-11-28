@@ -122,6 +122,18 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
   house per run.
 - An entry stays in flight until the house's delivered total rises past its base, and is dropped after 45 min. A new
   entry always gets a fresh tag, so the `from>items#tag` key that deliver.rs marks done is never reused.
+- **One Architect entry per item is in flight at a time**, so each one settles on its own rise of the tally.
+- **The steward's book.** The steward banks what it receives, and its bank isn't visible. So the record keeps a `book`:
+  - plus what a settled consolidation brought;
+  - minus each delivery issued;
+  - plus a delivery that expired unseen;
+  - zero after a short delivery.
+  The steward's stock is the larger of its pack and its book.
+- **Orders** are announced when the standing requests change, at most every 6 h. The reserve is left out, because it
+  moves every run.
+- **An ask is a demand row** on the house asked (`asked` in its record and its orders post).
+- `--apply` refuses to run while the live cluster still lacks the v2 Works or `spec.steward`, which the planner then
+  reads from the repo. Otherwise works sync would book v2 items against v1 specs.
 
 ## Scenes and video
 - **Milestones are scenes:**
