@@ -766,6 +766,7 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     pass(&format!("check-health: the oak checked (Farming xp now {xp})"));
     // chop to a stump (the wild oak's loop), then it regrows at the next tick, chop again, dig the stump
     for round in 1..=2 {
+        a.drop_all(&[oak_logs]).await?;
         let logs0 = a.count(oak_logs);
         let _ = a.op(1, tx, tz, tbase).await?;
         a.wait("the stump", 240, |b| is(b, "stump")).await?;
