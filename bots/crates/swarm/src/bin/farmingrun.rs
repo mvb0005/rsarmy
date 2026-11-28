@@ -65,6 +65,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     // --disease: once per run cycle, while the bot chops, the harness makes a growing crop diseased (~farmdisease); the
     // bot must see it in its view and come back to cure it before the next growth tick kills it
     let mut sick_sent = false;
+    let mut sick_seq: Option<u64> = None;
     let t0 = Instant::now();
     let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
     let g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
@@ -159,13 +160,19 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                     // growth tick toward the next due minute (a tick at a time, so a disease shows before the crop dies,
                     // as it would on the wall clock while the bot chops within view)
                     let since = *chop_since.get_or_insert_with(Instant::now);
+                    if let Some(q) = sick_seq {
+                        if w.msg_since(q, "can't be diseased now") { sick_sent = false; sick_seq = None; }
+                        else if w.msg_since(q, "is diseased") { sick_seq = None; }
+                    }
                     if disease && !sick_sent && since.elapsed() > Duration::from_secs(5) {
                         // the first patch growing (planted, not yet due) by the bot's own memory: patch ids are the site's order
                         if let Some(i) = fst.mem.iter().position(|m| m.crop.is_some() && m.due.is_some_and(|t| t > now + 5)) {
                             let pid = d.sites["falador"].patches[i].patch;
                             println!("{name}: harness: ~farmdisease {pid} ({})", d.sites["falador"].patches[i].label);
                             ss.out.cheat(&format!("~farmdisease {pid}"));
+                            // the cheat refuses a crop in its first stage (as the real roll): try again after the next tick
                             sick_sent = true;
+                            sick_seq = Some(w.msg_seq);
                             chop_since = None;
                         }
                     }

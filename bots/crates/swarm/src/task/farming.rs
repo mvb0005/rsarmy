@@ -161,6 +161,9 @@ pub struct State {
     /// counts: views contradicted by the server's answer (STALEVIEW), refusals that came with a new view (a growth
     /// tick between the plan and the op: harmless, the next step plans on the new view), ops with no answer at all
     pub stale: u32,
+    /// patches that drew a STALEVIEW this run: a second one skips the patch for the rest of the run (the Inspect
+    /// didn't change what the bot is shown, so the next op would be refused again)
+    stale_patches: Vec<usize>,
     pub races: u32,
     pub unanswered: u32,
     /// a refusal after the op's own success (a resend of the same op landing second)
@@ -225,7 +228,15 @@ fn check_answer(site: &Site, w: &World, st: &mut State) -> Option<Vec<Action>> {
             let t = nearest_tile(w, p);
             return Some(vec![Action::Wait { until: Cond::LocNot(t[0], t[1], id), timeout: 2 }]);
         }
-        st.stale += 1; st.inspect = Some(i);
+        st.stale += 1;
+        if st.stale_patches.contains(&i) {
+            st.events.push(format!("FARM STALEVIEW {} again after an Inspect: patch skipped this run", p.label));
+            st.stale_patches.push(i);
+            st.pending = None; st.refused_at = None;
+            return None;
+        }
+        st.stale_patches.push(i);
+        st.inspect = Some(i);
         st.events.push(format!("FARM STALEVIEW {}: shown {id}, the server said \"{m}\" (fallback: Inspect)", p.label));
     } else {
         st.races += 1;
@@ -281,7 +292,7 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
     if let Some(v) = check_answer(site, w, st) { return Some(v); }
     if !st.on_run {
         if !due(d, sp, w, st) { return None; }
-        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false; st.store = None; st.tree_done = false;
+        st.on_run = true; st.arrived = None; st.did.clear(); st.picks = 0; st.stowing = false; st.store = None; st.tree_done = false; st.stale_patches.clear();
     }
     let o = &d.objs;
     let (lx, lz) = (site.leprechaun[0], site.leprechaun[1]);
@@ -355,6 +366,7 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
         return Some(vec![Action::PatchOp { op: 2, obj: None, base: p.base, x: t[0], z: t[1], until: Cond::Msg("This is"), timeout: 20 }]);
     }
     for i in order {
+        if st.stale_patches.iter().filter(|j| **j == i).count() > 1 { continue; }
         let p = &site.patches[i];
         let Some(id) = shown(w, p) else {
             // no view yet (the zone's views arrive on load): Inspect re-sends it
