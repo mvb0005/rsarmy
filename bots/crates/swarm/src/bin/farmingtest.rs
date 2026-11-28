@@ -299,12 +299,16 @@ async fn main() -> Result<()> {
     let seq = a.op(1, ax, az, abase).await?;
     a.wait("the harvest to end", 120, move |b| b.w.msg_since(seq, "now empty") || b.w.msg_since(seq, "run out of inventory space")).await?;
     let mut got = a.count(potato) - p0;
-    if !a.w.msg_since(seq, "now empty") {
-        // a big yield: drop this lot and pick the rest (the lives carry on)
+    let mut seq = seq;
+    let mut round = 0;
+    while !a.w.msg_since(seq, "now empty") {
+        // a big yield: drop this lot and pick the rest (the lives carry on), as often as the pack fills
+        round += 1;
+        anyhow::ensure!(round <= 6, "FAIL harvest: still not empty after {round} packs");
         println!("harvest: inventory full after {got}; dropping them and picking the rest");
         a.drop_all(&[potato]).await?;
-        let seq = a.op(1, ax, az, abase).await?;
-        a.wait_msg(seq, "now empty", 120).await?;
+        seq = a.op(1, ax, az, abase).await?;
+        a.wait("the harvest to end", 120, move |b| b.w.msg_since(seq, "now empty") || b.w.msg_since(seq, "run out of inventory space")).await?;
         got += a.count(potato);
     }
     println!("harvest: {got} potatoes from 4 lives (3 + compost) at Farming 99");

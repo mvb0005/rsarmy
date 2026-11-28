@@ -21,11 +21,11 @@ use tokio::io::AsyncReadExt;
 
 /// the Falador trees the test Woodcutters chop: fleet-sites.json trees_normal within view of the patches
 /// (farming::WATCH_RADIUS of the leprechaun: a disease is seen at its tick and cured before the next)
-fn trees(root: &str, at: [i32; 2]) -> Result<Vec<(u16, i32, i32)>> {
+fn trees(root: &str, at: [i32; 2], radius: i32) -> Result<Vec<(u16, i32, i32)>> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/data/fleet-sites.json"))?)?;
     let s = v["sites"].as_array().context("sites")?.iter().find(|s| s["name"] == "trees_normal").context("trees_normal")?;
     Ok(s["locs"].as_array().unwrap().iter().map(|l| (l[0].as_u64().unwrap() as u16, l[1].as_i64().unwrap() as i32, l[2].as_i64().unwrap() as i32))
-        .filter(|l| (l.1 - at[0]).abs().max((l.2 - at[1]).abs()) <= farming::WATCH_RADIUS).collect())
+        .filter(|l| (l.1 - at[0]).abs().max((l.2 - at[1]).abs()) <= radius).collect())
 }
 
 fn wall_min() -> i64 { (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60) as i64 }
@@ -82,7 +82,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     let mut emptied = false;
     let mut had_items = false;
     let mut kit_told = false;
-    let mut nest_seen: Vec<String> = vec![];
+    let (mut nest_q, mut logs_seen) = (0u64, 0usize);
     let mut regive = 0;
     // the ~farmcheck in flight: (msg_seq before it, when sent)
     let mut check: Option<(u64, Instant)> = None;
@@ -213,9 +213,12 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
             if ex.busy() { break; }
             if nest {
                 // the nest proof: nests, then the sapling, else chop
-                if let Some(n) = w.recent.iter().rev().take(4).find(|(_, m)| m.contains("out of the bird's nest")).map(|(_, m)| m.clone()) {
-                    if !nest_seen.contains(&n) { println!("{name}: NEST {n} ({:.0} s)", t0.elapsed().as_secs_f64()); nest_seen.push(n); }
+                for (q, m) in w.recent.iter().filter(|(q, m)| *q > nest_q && (m.contains("nest") || m.contains("seed") || m.contains("sapling") || m.contains("plant pot"))) {
+                    println!("{name}: NEST msg {q}: {m} ({:.0} s)", t0.elapsed().as_secs_f64());
                 }
+                nest_q = w.msg_seq;
+                logs_seen = w.recent.iter().filter(|(_, m)| m.starts_with("You get some")).count();
+                let _ = logs_seen;
                 if let Some(t) = d.trees.iter().chain(&d.fruit_trees).find(|t| w.has(t.sapling)) {
                     println!("{name}: NEST PASS: a {} sapling from a nest's seed after {:.0} s", t.name, t0.elapsed().as_secs_f64());
                     ss.out.logout(); ss.flush().await?;
@@ -331,7 +334,9 @@ async fn main() -> Result<()> {
     anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): farmingrun uses cheats");
     swarm::webwalk::service::Service::get().context("no webwalk data (scripts/gen-webwalk.sh)")?;
     let d = farming::data().context("farming.json")?;
-    let trees = Arc::new(trees(root, d.sites["falador"].leprechaun)?);
+    // --nest: the wider Falador trees (no crops to watch; more trees, more logs, more nests)
+    let radius = if std::env::args().any(|a| a == "--nest") { 30 } else { farming::WATCH_RADIUS };
+    let trees = Arc::new(trees(root, d.sites["falador"].leprechaun, radius)?);
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
     let claims = Arc::new(Mutex::new(Claims::default()));
     let tally = Arc::new(Mutex::new(vec![]));
