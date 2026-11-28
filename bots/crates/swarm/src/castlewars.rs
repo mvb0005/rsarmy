@@ -584,7 +584,9 @@ struct Trip { key: String, sworn: bool, home: (u8, i32, i32), stage: Stage, brai
     /// the game-over payout message seen (the tickets land in the same tick as the teleport to the lobby), and when it ended
     paid: bool, over: Option<std::time::Instant>,
     /// a game was too far on to earn tickets: wait in the lobby until this, then go in for the next one
-    rejoin: Option<std::time::Instant> }
+    rejoin: Option<std::time::Instant>,
+    /// lobby-chest deposits tried for what may not go in (a bank that won't take them ends the trip)
+    deposits: u32 }
 
 /// a whole trip (ring, travel, waiting up to a game's length, the game, the way home) is abandoned after this
 pub const TRIP_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -652,7 +654,7 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
         if !safe || w.frames < 20 || w.chat.is_some() || w.main_if.is_some() || exec.in_dialog() { return false; }
         let sworn = e.sworn || sworn_label;
         exec.set(vec![]);
-        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new(), paid: false, over: None, rejoin: None };
+        let t = Trip { key: e.key(), sworn, home: (level, x, z), stage: Stage::Ring, brain: Brain::default(), start: std::time::Instant::now(), played: false, ring_tried: false, tickets0: w.inv.count(OBJ_TICKET), said: String::new(), paid: false, over: None, rejoin: None, deposits: 0 };
         trips.insert(name.to_string(), t);
         event(format!("CASTLEWARS: leaving its job at ({x},{z},{level}) for a game{}", if sworn { " (sworn Unbanked: no bank)" } else { "" }));
     }
@@ -720,6 +722,12 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
             if in_lobby(x, z) && v.team == 0 && !t.sworn {
                 let bad = banned(w);
                 if !bad.is_empty() {
+                    t.deposits += 1;
+                    if t.deposits > 3 {
+                        event(format!("CASTLEWARS SKIP: the lobby chest didn't take {bad:?} in 3 tries; back to its job"));
+                        t.stage = Stage::Home;
+                        return true;
+                    }
                     exec.set(vec![Action::BankOps { booth: (LOC_BANKCHEST, BANKCHEST.0, BANKCHEST.1), ops: bad.iter().map(|o| BankOp::DepositAll(*o)).collect(), timeout: 30 }]);
                     let _ = exec.tick(w, out);
                     return true;

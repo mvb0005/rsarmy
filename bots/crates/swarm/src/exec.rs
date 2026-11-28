@@ -145,6 +145,10 @@ pub enum Action {
     Dice { bet: u32, after: u64, timeout: u64 },
 }
 
+/// bank chests open with op1 ("Use"; castlewars_bankchest 4483), booths with op2 ("Bank")
+pub const BANK_CHESTS: [u16; 1] = [4483];
+pub fn booth_op(loc: u16) -> u8 { if BANK_CHESTS.contains(&loc) { 1 } else { 2 } }
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum BankOp {
     /// deposit every `obj` we carry (bank_side:inv INV_BUTTON4; certs are un-noted on deposit)
@@ -1013,7 +1017,7 @@ impl Exec {
                 else if elapsed > Duration::from_secs(*timeout) { if open { out.close_modal(); } return self.fail(format!("bank: withdraw {obj} timed out (open {open}, bank has {})", w.bank.count(*obj))); }
                 else if !open {
                     if since_send >= Duration::from_secs(6) && still >= Duration::from_millis(1200) && w.chat.is_none() {
-                        let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(2, booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
+                        let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(booth_op(booth.0), booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
                     }
                     Status::Running
                 } else {
@@ -1048,7 +1052,7 @@ impl Exec {
                         // UseOnLoc does; the server's op handler closes it anyway (clearPendingAction → closeModal).
                         let box_open = w.chat.is_some() && w.chat != self.st.chat_cleared;
                         if box_open || w.main_if.is_some() { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
-                        let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(2, booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
+                        let a = self.appr(booth.0, booth.1, booth.2); out.op_loc_from(booth_op(booth.0), booth.0, booth.1, booth.2, a, run); self.st.last_send = Some(now);
                     }
                     return Status::Running;
                 }

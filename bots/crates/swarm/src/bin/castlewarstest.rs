@@ -123,6 +123,31 @@ async fn main() -> Result<()> {
     anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): castlewarstest uses cheats");
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
     if game > 0 { return full_game(&ep, &prefix, game).await; }
+    // --chest: the lobby's bank chest through Exec's BankOps (the trip's deposit and ticket banking): logs in, deposits
+    if std::env::var("CW_CHEST").is_ok() {
+        let mut b = vec![Bot::login(&ep, &format!("{prefix}chest")).await?];
+        step(&mut b, 1500).await?;
+        b[0].ss.out.cheat("~cwready");
+        step(&mut b, 1500).await?;
+        step(&mut b, 1500).await?;
+        b[0].ss.out.cheat("give logs 1");
+        step(&mut b, 1200).await?;
+        b[0].ss.out.cheat("give obj377_4067 3");
+        step(&mut b, 1500).await?;
+        let before = (b[0].w.inv.count(1511), b[0].w.inv.count(cw::OBJ_TICKET));
+        let mut exec = swarm::exec::Exec::new(Default::default(), Default::default());
+        exec.set(vec![swarm::exec::Action::BankOps { booth: (cw::LOC_BANKCHEST, cw::BANKCHEST.0, cw::BANKCHEST.1), ops: vec![swarm::exec::BankOp::DepositAll(1511), swarm::exec::BankOp::DepositAll(cw::OBJ_TICKET)], timeout: 30 }]);
+        let t0 = Instant::now();
+        let st = loop {
+            let st = { let bt = &mut b[0]; exec.tick(&bt.w, &mut bt.ss.out) };
+            if !matches!(st, swarm::exec::Status::Running) || t0.elapsed() > Duration::from_secs(40) { break st; }
+            step(&mut b, 300).await?;
+        };
+        let after = (b[0].w.inv.count(1511), b[0].w.inv.count(cw::OBJ_TICKET));
+        anyhow::ensure!(before.0 == 1 && before.1 == 3 && after == (0, 0), "FAIL chest: logs/tickets {before:?} -> {after:?} (finished {})", matches!(st, swarm::exec::Status::Done));
+        println!("PASS chest: the lobby chest took the logs and the tickets {before:?} -> {after:?} in {:.1} s", t0.elapsed().as_secs_f32());
+        return Ok(());
+    }
     if let Some(n) = setup_name {
         let mut b = vec![Bot::login_pw(&ep, &n, "rsarmy-rc").await?];
         step(&mut b, 1500).await?;
