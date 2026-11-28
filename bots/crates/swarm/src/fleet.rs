@@ -3384,6 +3384,7 @@ fn publish_live(name: &str, m: &Member, w: &World, exec: &Exec, sh: &Arc<Mutex<S
         l.online = true; l.pos = w.pos(); l.pid = w.pid; l.region = format!("{:?}", w.region()); l.run_energy = w.run_energy;
         l.state = if exec.busy() { exec.label() } else if let Some(st) = idle_state { st.into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
         l.inv = w.inv.slots.iter().flatten().copied().collect();
+        if let Some(b) = crate::toll::bank_view(w) { l.bank = Some(b); }
         l.worn = w.worn.slots.iter().flatten().copied().collect();
         l.hp = w.stats.get(&3).map(|x| (x.1, crate::duel::base_level(x.0))).unwrap_or((0, 0));
         l.poison = w.poison_left();

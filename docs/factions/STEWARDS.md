@@ -107,13 +107,15 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
 - Tests: `python3 bots/tools/test_steward.py`, `python3 bots/tools/test_works.py`, and `cargo test -p swarm --lib
   architect` (every works.yaml item can be booked).
 
-**How the planner sees stock** (until Bot status carries bank counts):
+**How the planner sees stock:**
+- Bot `status.bank` (toll-plumbing, 2026-11-28): {works.yaml item name: n}, bank + pack with notes and unnoted summed, read
+  each time the bot's bank is open (toll.rs `bank_view`). A bot whose bank this process hasn't seen keeps its stored counts.
+  To avoid patch churn, the write key rounds counts to 2 significant figures; the exact counts go out with the next write.
 - Packs come from swarm state `bots[].inv` and `fleet.bots[].inv`.
 - The pantry is `fleet.pantry`, its owner's pack plus bank.
 - The loot runners' banked counts (since the runner started).
 - The Smiths' bars are `fleet.qm.bars`. These are unattributed: no holder is exported.
-- The planner also reads a Bot `status.bank` ({obj or item: n}) as soon as one exists. That needs a field in the Bot
-  CRD, or the API server prunes it.
+- Per account and item, the largest of these views wins.
 
 **Rules the code adds** (small calls inside STEWARDS.md):
 - A Crafter, Smith, Duelist or desk is never a giver, because its pack is working stock.
@@ -150,7 +152,13 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - It starts only at a safe moment and then owns the bot. In the fleet (`fleet::think`): no trade window now or in the last
     2.5 s, no fletch or bank batch running, no desk turn. In the RC/Steel loop (`rcarmy`): no trade, no desk turn, the Crafter
     between trades, a Steel between fights and meets. While it runs, every role tick yields.
-  - The receiver is always the Architect.
+  - With no `to`, or `to` the Architect, the receiver is the Architect. With `"to": "<account>"` (the planner's consolidation
+    to its steward), each item becomes one `handover` entry. handover.rs runs both sides at the Edgeville bank, as notes for a
+    notable item, keyed `<tag>:<item>`. Only handover has a receiving side for any account.
+    - The steward's pod must also get the entry. steward.py does this: `rpod` is the steward's pod, and `control_patches`
+      writes the entry into the giver's and the receiver's pods.
+    - Unlike an Architect delivery, a giver whose pack + bank holds less than `n` gives nothing and ends at once. The planner
+      sizes `n` from its stock view.
 - **`"reserve"`** (toll.rs), per pod: `"reserve": {"<obj name>": N, ...}`.
   - It is the quantity the house's own consumers must not spend: the house's total across its banks.
   - Approach: each consumer gate subtracts the full reserve from what that gate alone controls. A holder can't see the other
@@ -164,8 +172,7 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - deliver and handover never read it: they are the paths meant to spend it.
 - **`"steward"`** (toll.rs): `"steward": {"<house faction id>": "<account>"}`. It records the steward of each house; it is
   shown in status `toll.steward`, and `toll::is_steward` is there for later use. No behaviour hangs on it yet.
-- **Consolidating stock to the steward is a `"handover"`** (handover.rs), not a `deliver`. Only handover has a receiving
-  side for any account:
+- **A raw `"handover"`** (handover.rs), for a hand-written move (the planner uses `deliver` + `to`):
   `"handover": [{"from": "<holder>", "to": "<steward>", "obj": <base obj id>, "n": N, "bank": "<bank name>", "noted": true, "tag": "<unique>"}]`
   - `obj` is the numeric base id (steel_bar 2353, mithril_ore 447, big_bones 532, swordfish 373, yew_logs 1515, maple_logs
     1517). `noted: true` moves it as notes (obj + 1); runes stack and need no `noted`.
@@ -180,8 +187,9 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - it needs the kube view's `rsarmy.dev/faction` labels: with no labels, nothing changes;
   - On 2026-11-28 Coral and Tuff were not online: their Bot status was last seen 7–8 days earlier, and they are not in swarm-0's
     live list. So the swap won't fire, and Bo Chandl keeps the pen. Until an Oath Hide Runner is online, the planner must move
-    Bo's banked big bones to the Oath steward with a **recurring** handover: Bo → steward, `bank: "edgeville"`, obj 532,
-    noted, a new tag each run. Do this before any Oath delivery, or the bones count as Charter gifts.
+    Bo's banked big bones to the Oath steward on every run, as a `deliver` with `"to"` (Bo → steward, big_bones). Bo is
+    labelled Charter, so the planner has to treat his big bones as Oath stock, or they count as Charter gifts. The Oath
+    steward (factions.yaml) is Tuff, who is offline too, so this move can't complete until an Oath account is online.
 - **The Architect** banks between turns once fewer than 4 slots are free. Its PM work claims persist in
   `.tui/architect-claims.json`. `works.py sync` merges every swarm pod's `.tui/architect-tally.jsonl`, deduped by row
   content, so moving the `architect` group keeps the rows.

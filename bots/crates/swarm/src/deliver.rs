@@ -55,7 +55,27 @@ pub fn parse(v: &serde_json::Value) -> Vec<Delivery> {
         work: e["work"].as_str().map(str::to_string), tag: e["tag"].as_str().unwrap_or("").to_string(),
     }).filter(|d: &Delivery| !d.items.is_empty())).collect()).unwrap_or_default()
 }
-pub fn set_control(v: &serde_json::Value) { *ENTRIES.lock() = parse(v); }
+/// The control key: entries for the Architect run here; an entry with `"to": "<account>"` (not the Architect: the steward planner's
+/// consolidation, docs/factions/STEWARDS.md "Control keys") becomes one hand-over per item (handover.rs: both sides, at the
+/// Edgeville bank, notes for a notable item), since only handover has a receiving side for any account.
+pub fn set_control(v: &serde_json::Value) {
+    let (arch, to): (Vec<serde_json::Value>, Vec<serde_json::Value>) = v.as_array().cloned().unwrap_or_default().into_iter()
+        .partition(|e| e["to"].as_str().is_none_or(|t| norm_name(t) == norm_name(ACCOUNT)));
+    *ENTRIES.lock() = parse(&serde_json::Value::Array(arch));
+    crate::handover::set_deliveries(to_handovers(&serde_json::Value::Array(to)));
+}
+/// `deliver` entries with a `to` → hand-over entries, pure: one per item, key `<tag>:<item>`, at the Edgeville bank
+pub fn to_handovers(v: &serde_json::Value) -> Vec<crate::handover::Entry> {
+    let bank = crate::chatmarket::bank_index("edgeville").unwrap_or(3);
+    v.as_array().into_iter().flatten().filter_map(|e| Some((e["from"].as_str()?, e["to"].as_str()?, e["tag"].as_str().unwrap_or(""), e["items"].as_array()?)))
+        .flat_map(|(from, to, tag, items)| items.iter().filter_map(move |i| {
+            let item = i["item"].as_str()?;
+            let obj = obj_of(item)?;
+            let n = i["n"].as_u64()? as u32;
+            (n > 0).then(|| crate::handover::Entry { from: from.to_string(), to: to.to_string(), obj, n, bank,
+                noted: give_obj(item, true).is_some_and(|g| g != obj), tag: format!("{tag}:{item}") })
+        }).collect::<Vec<_>>()).collect()
+}
 fn done(key: &str) -> bool { DONE.lock().contains(key) }
 fn mark_done(key: &str) { let mut d = DONE.lock(); d.insert(key.to_string()); if let Ok(t) = serde_json::to_string(&*d) { let _ = std::fs::write(DONE_PATH, t); } }
 fn next_for(name: &str) -> Option<Delivery> {
@@ -288,6 +308,23 @@ mod tests {
     use super::*;
     fn hand(items: Vec<(&str, u32)>) -> Hand { Hand::new(Delivery { from: "G".into(), items: items.into_iter().map(|(i, n)| (i.to_string(), n)).collect(), work: Some("slayer".into()), tag: "".into() }, Instant::now()) }
     fn at_bank_world() -> World { let mut w = World::default(); w.me.pos = Some((BOOTH.1, BOOTH.2 + 1, 0)); w }
+    /// `to` entries (the planner's consolidation to a steward) become hand-overs, one per item; the Architect's stay here
+    #[test]
+    fn to_entries_become_handovers() {
+        let v = serde_json::json!([
+            {"from": "Bo Chandl", "to": "Tuff", "items": [{"item": "big_bones", "n": 900}, {"item": "lawrune", "n": 50}], "tag": "stw-iron-oath-00001"},
+            {"from": "Tuff", "items": [{"item": "big_bones", "n": 900}], "work": "slayer", "tag": "stw-iron-oath-00002"},
+            {"from": "Tuff", "to": "architect", "items": [{"item": "big_bones", "n": 5}], "tag": "x"}]);
+        let to: Vec<serde_json::Value> = v.as_array().unwrap().iter().filter(|e| e["to"].as_str().is_some_and(|t| t != "architect")).cloned().collect();
+        let h = to_handovers(&serde_json::Value::Array(to));
+        assert_eq!(h.len(), 2);
+        assert_eq!((h[0].from.as_str(), h[0].to.as_str(), h[0].obj, h[0].n, h[0].noted, h[0].tag.as_str()), ("Bo Chandl", "Tuff", 532, 900, true, "stw-iron-oath-00001:big_bones"));
+        assert_eq!(h[0].give(), 533, "as notes");
+        assert!(!h[1].noted, "runes stack: no notes");
+        assert_eq!(crate::chatmarket::BANK_NAMES[h[0].bank], "edgeville");
+        let arch = parse(&serde_json::json!([v[1], v[2]]));
+        assert_eq!(arch.len(), 2, "no `to`, or `to` the Architect: a delivery");
+    }
     #[test]
     fn fetch_withdraws_as_notes() {
         let mut h = hand(vec![("steel_bar", 5000)]);

@@ -298,6 +298,8 @@ def plan_house(house, ctx, prev, items, lv=None):
             n = min(h["n"], want, cap_of(item))
             if n < min(least, want): small += 1; continue
             e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
+            # a consolidation is a hand-over (deliver.rs to_handovers): the steward's pod runs the receiving side, so it gets the entry too
+            if owner_pod.get(steward): e["rpod"] = owner_pod[steward]
             rec["consolidate"].append(e); issued.append(e); want -= n
         if want > 0 and small:
             rec["notes"].append(f"{item}: {small} holders each under the {least:,} a move is worth (packs only; needs Bot status.bank)")
@@ -410,7 +412,7 @@ def control_patches(recs, current, stewards, houses):
     """pod -> the JSON to merge into its control file. `recs`: every house's record this run (only `houses` are being
     written; the others' entries already in the control files are kept as they are). `current`: pod -> control file."""
     out = {}
-    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]}
+    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]} | {p for r in recs.values() for e in r.get("issued") or [] for p in (e.get("pod"), e.get("rpod")) if p}
     mine_pfx = tuple(f"{TAG}-{h}-" for h in houses)
     for pod in sorted(pods):
         cur = current.get(pod) or {}
@@ -420,7 +422,7 @@ def control_patches(recs, current, stewards, houses):
             r = recs.get(h)
             if not r: continue
             for e in r["issued"]:
-                if e.get("pod") == pod:
+                if pod in (e.get("pod"), e.get("rpod")):
                     ours.append({k: e[k] for k in ("from", "to", "items", "work", "tag") if k in e})
         # reserves: our houses' items set (0 releases one), the others' left alone
         res = {}

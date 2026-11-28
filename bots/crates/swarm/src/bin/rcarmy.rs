@@ -849,6 +849,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     l.pos = w.pos(); l.pid = w.pid; l.run_energy = w.run_energy; l.mining_lvl = w.level(STAT_MINING);
                     l.ess_held = w.inv.count(ESSENCE);
                     l.inv = w.inv.slots.iter().flatten().copied().collect();
+                    if let Some(b) = swarm::toll::bank_view(&w) { l.bank = Some(b); }
                     l.worn = w.worn.slots.iter().flatten().copied().collect();
                     if questing { swarm::quest::carry::save(name, &w); l.quests = swarm::quest::status(&w); if let Some(t) = training { l.quests.push(("_training", t)); } }
                     s.mine_xp_set(name, w.xp(STAT_MINING));

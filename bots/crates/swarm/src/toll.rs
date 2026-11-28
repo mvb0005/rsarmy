@@ -47,6 +47,17 @@ pub fn reserve(obj: u16) -> u32 { RESERVE.lock().get(&obj).copied().unwrap_or(0)
 /// the steward account of a house, if the planner named one
 pub fn steward(house: &str) -> Option<String> { STEWARD.lock().get(house).cloned() }
 pub fn is_steward(name: &str) -> bool { STEWARD.lock().values().any(|a| a.eq_ignore_ascii_case(name)) }
+/// The toll items this bot holds, read while its bank is open (the only time the bank view changes): bank + pack, unnoted and
+/// notes summed, by Architect item name (architect::ITEMS: every item a Work asks for), zero counts left out. None: the bank is
+/// not open now (the last view stands). Bot status `bank` (kube_bots.rs) carries it for the steward planner.
+pub fn bank_view(w: &crate::world::World) -> Option<std::collections::BTreeMap<String, u32>> {
+    if w.main_if != Some(crate::ids::IF_BANK) || !w.bank_seen { return None; }
+    Some(crate::architect::ITEMS.iter().filter_map(|(name, o, notable)| {
+        let n = w.bank.count(*o) + w.inv.count(*o) + if *notable { w.bank.count(o + 1) + w.inv.count(o + 1) } else { 0 };
+        (n > 0).then(|| (name.to_string(), n))
+    }).collect())
+}
+
 /// what a consumer may spend of `have` under reserve `keep` (pure)
 pub fn spendable(have: u32, keep: u32) -> u32 { have.saturating_sub(keep) }
 
@@ -78,6 +89,20 @@ mod tests {
         let s = parse_steward(&serde_json::json!({"falador-charter": "Ada Chandl", "iron-oath": ""}));
         assert_eq!(s.get("falador-charter").map(String::as_str), Some("Ada Chandl"));
         assert!(!s.contains_key("iron-oath"));
+    }
+    #[test]
+    fn bank_view_counts_toll_items_while_open() {
+        let mut w = crate::world::World::default();
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((2353, 900)), Some((1, 5)), Some((563, 40))];
+        w.inv.slots = vec![Some((2354, 100)), Some((532, 3))];
+        assert_eq!(bank_view(&w), None, "bank closed: the last view stands");
+        w.main_if = Some(crate::ids::IF_BANK);
+        let v = bank_view(&w).unwrap();
+        assert_eq!(v.get("steel_bar"), Some(&1000), "bank + pack notes");
+        assert_eq!(v.get("lawrune"), Some(&40));
+        assert_eq!(v.get("big_bones"), Some(&3));
+        assert_eq!(v.len(), 3, "only toll items, no zeros");
     }
     #[test]
     fn spendable_saturates() {

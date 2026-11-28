@@ -162,6 +162,9 @@ pub struct Member { pub name: String, pub job: Job, pub stage: u8,
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
+    /// toll items held, bank + pack, as of the last open bank (toll::bank_view); Bot status `bank`. Not in the status JSON
+    #[serde(skip)]
+    pub bank: Option<std::collections::BTreeMap<String, u32>>,
     pub online: bool,
     pub state: String,
     pub region: String,
